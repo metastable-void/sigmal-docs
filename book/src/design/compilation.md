@@ -151,6 +151,12 @@ Supply A from database rows and B from files in a different working directory. G
 
 For snapshot C change the body of `impl` to `0`. Now the same call must return zero. If the provider changes a required entry while materializing a pinned snapshot, the build must obtain the pinned contents or report the unavailable input. It may retry with a newly identified snapshot. It cannot label a mixture of revisions as the original snapshot. The [checksum export](ffi.md#exporting-a-checksum) exercises the same comparison with an explicit memory grant.
 
+### When an archive refers to an external member
+
+An ordinary archive contains its member objects. A GNU thin archive stores references to them. If a target profile accepts a thin archive, every external member the linker reads must resolve through the build’s input provider. Record the member’s logical identity and exact contents in the snapshot. A database-backed provider can resolve the pair of archive identity and member name to a row. A missing member fails the link even if a file of that name happens to exist on the compiler host. [GNU archive formats](https://sourceware.org/binutils/docs/binutils/ar.html)
+
+For a conformance case, let the entry object call `other()` in an archive member. Build once with that member returning 42. Keep the thin archive bytes unchanged and replace the member with one returning 43. A build pinned to the first snapshot must still produce the 42 result or report that its pinned input is unavailable. A new snapshot using the replacement produces 43. With an ordinary archive containing the first member, removing the loose object still permits the 42 build.
+
 ### Native linker output
 
 The first native artifact covered by reproducible mode is an x86-64 ELF shared library. Compare the entire `.so` as the linker writes it, including ELF headers, section contents and ordering, padding, and any emitted build ID, debug information, or timestamps. For the [checksum export](ffi.md#exporting-a-checksum), the acceptance test compares the two files byte for byte and calls each library from the same C program.

@@ -174,11 +174,11 @@ The [bare wasm32 checksum fixture](compilation.md#a-memory-contract-for-the-chec
 
 ### B4. Reproducible input and output
 
-The [build snapshot contract](compilation.md#comparing-build-inputs) defines input agreement, order-sensitive inputs, and the outcome if pinned contents become unavailable. The three-snapshot `id32` fixture covers identical inputs from different stores and a changed dependency. The byte comparison covers the complete linked Wasm module or ELF shared library. Running this fixture on Sigmal awaits a compiler for the two [target configurations](#b3-target-profiles-and-startup).
+The [build snapshot contract](compilation.md#comparing-build-inputs) defines input agreement, order-sensitive inputs, and the outcome if pinned contents become unavailable. The three-snapshot `id32` fixture covers identical inputs from different stores and a changed dependency. The [thin archive case](compilation.md#when-an-archive-refers-to-an-external-member) changes a linked dependency while the archive bytes stay constant. The byte comparison covers the complete linked Wasm module or ELF shared library. Running this fixture on Sigmal awaits a compiler for the two [target configurations](#b3-target-profiles-and-startup).
 
 ### B5. Embedding in a freestanding host
 
-The [compiler-library fixture](compiler-library.md#acceptance-test) covers startup, resolution, LLVM object emission, LLD linking, and error returns on a single-threaded host without a filesystem. The hosted LLVM and LLD controls cover individual steps. The freestanding port, C buffer-lifetime contract, backend failure policy, and measured memory requirements remain implementation work.
+The [compiler-library fixture](compiler-library.md#acceptance-test) covers startup, resolution, LLVM object emission, LLD linking, and error returns on a single-threaded host without a filesystem. A [hosted backend test](compiler-library.md#what-the-backend-tests-cover) now carries LLVM IR through both linkers using only memory for the objects and linked artifacts. The freestanding port, C buffer-lifetime contract, backend failure policy, and measured memory requirements remain implementation work.
 
 ## Conformance and scope
 
