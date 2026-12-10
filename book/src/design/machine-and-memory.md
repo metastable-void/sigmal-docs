@@ -52,6 +52,26 @@ This script discards each loaded byte and counts how often execution reaches the
 
 Running the script leaves the count at one. Constructing the corresponding Sigmal operation description performs none of these accesses. A checked subregion read tests the grant's range first and can return `Err OutOfBounds` even for an address inside this page. [Bounded-region reads](#bounded-region-reads) · [Preserving the trap through LLVM](llvm-lowering.md#preserving-a-wasm-trap)
 
+### Copying overlapping bytes in Wasm
+
+Consider one unshared wasm32 linear memory with the bulk-memory feature. The raw request takes a destination offset, a source offset, and a byte count, all unsigned 32-bit values. Its caller grants read access to the source bytes and write access to the destination bytes for the execution. The two ranges may overlap. Constructing the description leaves memory untouched. When the handler executes `memory.copy`, it first checks both mathematical end offsets against the current memory size. If either end exceeds that size, the instruction traps before writing any byte. Otherwise each destination byte takes the value its corresponding source byte held before the copy. Bytes outside the destination keep their values. [WebAssembly Core §4.4.7.11](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#exec-memory-copy)
+
+For a one-page memory, a raw copy of two bytes starting at source 65535 traps, even when the destination has plenty of room. A zero-byte copy still checks both positions. Offset 65536 is a valid endpoint and 65537 is out of bounds.
+
+A safe library can expose `copyWithin` on one exclusive region of initialized bytes. The region supplies the authority for both accesses, including when they overlap. The description holds the loan through execution. The caller supplies offsets relative to the region and a count. Both offset-plus-count sums must fit within the region length. A failed check returns `Err BoundsError` before issuing a copy. A successful copy returns `Ok unit`. For a successful empty copy, the handler can return after checking the endpoints. This also covers a region ending at 2³², where its exclusive end has no wasm32 byte address. [Range checks](#checked-ranges-and-disjoint-subregions) · [Deferred borrows](#borrows-in-deferred-computations)
+
+For example, grant five bytes starting at absolute offset 17. Start each row with the hex bytes `11 22 33 44 55`.
+
+| Destination, source, count (relative) | Result | Five bytes after execution |
+| --- | --- | --- |
+| 1, 0, 4 | Success | `11 11 22 33 44` |
+| 0, 1, 4 | Success | `22 33 44 55 55` |
+| 4, 1, 2 | Bounds error, although every address fits in the page | `11 22 33 44 55` |
+| 5, 5, 0 | Success at the exclusive end | `11 22 33 44 55` |
+| 6, 0, 0 | Bounds error on the empty destination | `11 22 33 44 55` |
+
+The [LLVM fixture](llvm-lowering.md#checking-a-copy-within-one-region) exercises both interfaces on the same memory. This byte-copy contract assumes ordinary, unshared RAM. Moving elements that own resources requires the [ownership rules](ownership.md#moving-one-field-of-a-record).
+
 ## Unsafe access and ownership
 
 The layer above raw memory implements ownership. It can establish lifetimes, control borrowing, and grant exclusive access where its interface promises it. For example, a safe region read can use the owner to keep the storage live and a bounds check to validate the offset before issuing the raw load.

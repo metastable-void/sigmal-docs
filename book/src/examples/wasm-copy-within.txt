@@ -1,0 +1,85 @@
+//--- raw.s
+.text
+.globl raw_copy
+.type raw_copy,@function
+raw_copy:
+  .functype raw_copy (i32, i32, i32) -> ()
+  local.get 0
+  local.get 1
+  local.get 2
+  memory.copy 0, 0
+  end_function
+
+//--- within.ll
+target triple = "wasm32-unknown-unknown"
+
+declare void @raw_copy(i32, i32, i32)
+
+; The entry holds an exclusive grant to five initialized bytes at offset 17.
+; Return 0 on success and 1 for a range error.
+define i32 @copy_within(i32 %dst, i32 %src, i32 %count) {
+entry:
+  %d = zext i32 %dst to i64
+  %s = zext i32 %src to i64
+  %n = zext i32 %count to i64
+  %dend = add i64 %d, %n
+  %send = add i64 %s, %n
+  %dok = icmp ule i64 %dend, 5
+  %sok = icmp ule i64 %send, 5
+  %valid = and i1 %dok, %sok
+  br i1 %valid, label %copy, label %error
+copy:
+  %dest = add i32 17, %dst
+  %from = add i32 17, %src
+  call void @raw_copy(i32 %dest, i32 %from, i32 %count)
+  ret i32 0
+error:
+  ret i32 1
+}
+
+//--- host.wast
+(module $host
+  (memory (export "memory") 1 1)
+  (func (export "reset")
+    (i64.store (i32.const 16) (i64.const 0x00b05544332211a0))
+    (i32.store8 (i32.const 65535) (i32.const 0x7e)))
+  (func (export "window") (result i64) (i64.load (i32.const 16)))
+  (func (export "last") (result i32) (i32.load8_u (i32.const 65535))))
+(register "env" $host)
+
+//--- calls.wast
+;; Overlap in either direction, including the bytes just outside the grant.
+(invoke $host "reset")
+(assert_return (invoke "copy_within" (i32.const 1) (i32.const 0) (i32.const 4)) (i32.const 0))
+(assert_return (invoke $host "window") (i64.const 0x00b04433221111a0))
+(invoke $host "reset")
+(assert_return (invoke "copy_within" (i32.const 0) (i32.const 1) (i32.const 4)) (i32.const 0))
+(assert_return (invoke $host "window") (i64.const 0x00b05555443322a0))
+
+;; Copying a nonempty range onto itself succeeds.
+(assert_return (invoke "copy_within" (i32.const 0) (i32.const 0) (i32.const 5)) (i32.const 0))
+(assert_return (invoke $host "window") (i64.const 0x00b05555443322a0))
+
+;; Both endpoints of an empty copy are checked. The grant ends inside the page.
+(invoke $host "reset")
+(assert_return (invoke "copy_within" (i32.const 5) (i32.const 5) (i32.const 0)) (i32.const 0))
+(assert_return (invoke "copy_within" (i32.const 6) (i32.const 0) (i32.const 0)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const 0) (i32.const 6) (i32.const 0)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const 1) (i32.const 4) (i32.const 2)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const 4) (i32.const 1) (i32.const 2)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const -1) (i32.const 0) (i32.const 2)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const 0) (i32.const -1) (i32.const 2)) (i32.const 1))
+(assert_return (invoke "copy_within" (i32.const 1) (i32.const 1) (i32.const -1)) (i32.const 1))
+(assert_return (invoke $host "window") (i64.const 0x00b05544332211a0))
+
+;; A raw copy validates both full ranges before it writes any destination byte.
+(assert_trap (invoke "raw_copy" (i32.const 17) (i32.const 65535) (i32.const 2)) "out of bounds memory access")
+(assert_return (invoke $host "window") (i64.const 0x00b05544332211a0))
+(assert_trap (invoke "raw_copy" (i32.const 65535) (i32.const 17) (i32.const 2)) "out of bounds memory access")
+(assert_return (invoke $host "last") (i32.const 0x7e))
+(assert_return (invoke "raw_copy" (i32.const 65535) (i32.const 17) (i32.const 1)))
+(assert_return (invoke $host "last") (i32.const 0x11))
+(assert_return (invoke "raw_copy" (i32.const 65536) (i32.const 65536) (i32.const 0)))
+(assert_trap (invoke "raw_copy" (i32.const 65537) (i32.const 17) (i32.const 0)) "out of bounds memory access")
+(assert_trap (invoke "raw_copy" (i32.const 17) (i32.const 65537) (i32.const 0)) "out of bounds memory access")
+(assert_trap (invoke "raw_copy" (i32.const -1) (i32.const -1) (i32.const 2)) "out of bounds memory access")

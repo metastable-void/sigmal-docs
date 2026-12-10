@@ -186,6 +186,28 @@ spectest-interp growth.json
 
 The caller passed against LLVM 20.1.8 and LLD at optimization levels zero and two. At the maximum, `grow 1` returns the failure sentinel while `added_pages 1` returns zero. Removing the discarded growth left the memory one page short. Returning the page count after growth from `grow` also failed the caller’s check.
 
+## Checking a copy within one region
+
+The [copy fixture](../examples/wasm-copy-within.txt) links a checked LLVM entry to a raw Wasm `memory.copy` instruction assembled with LLVM MC. The host supplies a single unshared page. Each checked call has exclusive access to five initialized bytes beginning at offset 17. The host inspects memory between calls. The link reserves zero stack bytes, and the two functions use only Wasm locals. The linked module has no data segments. [Copy contract and example results](machine-and-memory.md#copying-overlapping-bytes-in-wasm)
+
+The checked entry widens each offset and the count to 64 bits before adding. It returns 1 for a range error. On success it adds the base to each checked offset, executes the raw copy and returns 0. The host checks both directions of overlap and the bytes immediately outside the grant. It also calls the raw export directly. A source or destination that fits for only the first byte of a two-byte copy traps and leaves that destination byte untouched.
+
+Run `split-file wasm-copy-within.txt inputs`. From `inputs`, build and run the test with LLVM, LLD, and WABT.
+
+```sh
+llvm-mc -triple=wasm32-unknown-unknown -mattr=+bulk-memory -filetype=obj raw.s -o raw.o
+opt -passes='default<O2>' -verify-each within.ll -o within.bc
+llc -O=2 -mattr=+bulk-memory -filetype=obj within.bc -o within.o
+wasm-ld --no-entry --import-memory --initial-memory=65536 --max-memory=65536 \
+    -z stack-size=0 --export=copy_within --export=raw_copy within.o raw.o -o copy.wasm
+wasm2wat copy.wasm -o copy.wat
+cat host.wast copy.wat calls.wast > test.wast
+wast2json test.wast -o test.json
+spectest-interp test.json
+```
+
+With LLVM 20.1.8 and LLD 23.1.5, both the unoptimized and optimized builds passed in WABT and Binaryen. Changing the range checks to 32-bit sums let a request at offset `0xffffffff` succeed. Returning success for every zero count accepted positions beyond the grant. Swapping the operands of the raw instruction reversed the two overlap results.
+
 ## Checking Wasm integer operations through LLVM
 
 For the [Wasm integer operations](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm), the [fixture](../examples/wasm-i32-operations.txt) supplies a raw Wasm script, an LLVM model, and a C caller. The model returns a successful word's 32 bits zero-extended to 64 bits. The distinct value 2³² reports that execution would trap. This encoding belongs to the fixture.
