@@ -105,7 +105,7 @@ A consumer checking the same logical unit revision under the same profile must o
 | --- | --- |
 | Typecheck a call | The checked function type, including dependent parameter and result types, and the declarations needed for conversion. |
 | Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
-| Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Check the declaration before deriving its recursor. |
+| Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
 | Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
 | Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage and borrow contract](ownership.md#ownership-at-a-compile-unit-boundary), respectively. |
 

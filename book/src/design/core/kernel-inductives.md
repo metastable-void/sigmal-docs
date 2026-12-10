@@ -66,12 +66,30 @@ In the constructor computation equation, construct each such hypothesis by apply
 For two already checked, singly recursive structural family declarations, compare their definitions under a correspondence for the two recursive binders. This compares the finite declarations without repeatedly unfolding a reference to the family currently being compared.
 
 1. Compare the parameter and index telescopes in order, bringing corresponding binders into scope. Their roles, types, and declared result universes must agree. Require the same set of constructor keys.
-2. For each matching key, compare its constructor type by conversion under that correspondence. Bound field names may differ. At an application of the two corresponding self references, the heads match. Still compare all supplied parameter and index arguments.
-3. The families agree when every constructor comparison succeeds. To compare two applications of the resulting families, also compare the actual arguments to those applications. Pairing recursive heads alone establishes no equality between different arguments.
+2. For each matching key, compare the constructor fields in telescope order and the result indices by conversion. Treat each self binder as a fresh variable that matches only its counterpart. Compare arguments to the paired heads as usual. External family references still refer to their own checked declarations.
+3. The [recursive children](#generating-the-branch-hypotheses) must correspond in each field. Compare direct children at their indices, function-selected children under corresponding binders, and record children along the same field keys. This preserves the type and order of every induction hypothesis. For applications of agreeing families, compare the supplied arguments as well.
 
 For example, two units can separately declare the book's `Vec` with different local binder names and opposite ordering of `Nil` and `Cons`. Both `Cons` results contain the matched family head applied to `A` and `S k`, so they agree. Changing one result index to `k` fails the comparison against `S k` for a fresh `k`. Likewise, a match between the two declarations does not equate `Vec Nat 0` with `Vec Nat 1`. Recursors select branches by the matching constructor keys. A [local unique symbol](type-system.md#identity-of-a-local-symbol) used as a key retains its site identity during this comparison.
 
 Apply this rule to ordinary inductive declarations. A profile primitive with no checked inductive declaration needs its own conversion rule. The first profile rejects mutually recursive declaration groups.
+
+### Why the self binder must stay distinct
+
+`Left` and `Right` below can come from separately checked units. Both have a direct recursive child at `Next`. The third declaration stores an already defined `Left`.
+
+```sigmal
+Left = #{ Zero; Next : Left -> Left; };
+Right = #{ Next : Right -> Right; Zero; };
+Layer = #{ Zero; Next : Left -> Layer; };
+
+one : Right = Left.Next Left.Zero;
+same : Eq Right one (Right.Next Right.Zero) = Eq.Refl Right one;
+same
+```
+
+In a comparison of `Left` with `Layer`, the domain of `Left.Next` refers to its own binder. The domain of `Layer.Next` refers to the earlier declaration. These uses differ even if an implementation stores the same declaration identifier for both. In an elimination on `Left`, the `Next` branch receives the child and its induction hypothesis. On `Layer` it receives just the stored value. Checking `bad : Layer = one;` must fail. A cached comparison of the closed `Left` and `Right` declarations cannot make a self binder agree with an external reference.
+
+For `one`, the constructor references `Left.Next` and `Right.Next` agree by family and key, as do the two `Zero` references. Their applications compare the supplied arguments. This makes the reflexivity proof check. It also preserves the type of a dependent match across units. For a motive `P : Right -> U 0`, eliminating `one` with branches `base` and `step` reduces to `step Left.Zero base`. That result has type `P (Right.Next Left.Zero)`, which converts to `P one`.
 
 ## Nominal type expressions
 
