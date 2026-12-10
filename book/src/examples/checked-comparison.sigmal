@@ -1,0 +1,17 @@
+Sound = \ (A : $ { 0 }) -> $ { 0 } = &{
+    equal : A -> A -> Bool;
+    sound : \ (x : A) (y : A) -> Eq Bool (equal x y) Bool.True -> Eq A x y;
+};
+
+recognize = \ (A : $ { 0 }) (d : Sound A) (x : A) (y : A) -> Option (Eq A x y) = {
+    b = d.equal x y;
+    P = \ (t : Bool) -> $ { 0 } = Eq Bool b t -> Option (Eq A x y);
+    branch : P b = ^ b : P {
+        True => \ (yes : Eq Bool b Bool.True) -> Option (Eq A x y) =
+            Option.Some (Eq A x y) (d.sound x y yes);
+        False => \ (_no : Eq Bool b Bool.False) -> Option (Eq A x y) =
+            Option.None (Eq A x y);
+    };
+    branch (Eq.Refl Bool b)
+};
+recognize

@@ -118,6 +118,18 @@ The call returns `False`. Another dictionary can compare natural numbers exactly
 
 The kernel uses [definitional equality](core/type-system.md#conversion-and-proofs) to typecheck the call. Selecting a dictionary cannot change that judgment. For example, parity comparison can return `True` for `1` and `3`, while `Eq.Refl Nat 1` still fails at the inductive identity type `Eq Nat 1 3`. A program can choose an ordinary lexical name such as `Eq` for a comparison interface. The spelling of that binding grants no special checking rule.
 
+### Using a comparison result as evidence
+
+Suppose a record has a `size : Nat` field and a caller supplies a key `k : Sym`. The [generic projection](core/index.md#generic-projection-keys) accepts evidence of `Eq Sym sizeKey k`. A library comparison can provide that evidence when it returns `True`. Its dictionary needs a second field certifying that particular comparison. The following unit assumes the level-zero identity family `Eq` and the usual `Bool` and `Option` families in scope. [Compile unit](../examples/checked-comparison.sigmal)
+
+```sigmal
+{{#include ../examples/checked-comparison.sigmal}}
+```
+
+The match remembers how it reached its arm. In the `True` arm, `yes` proves that `d.equal x y` returned `True`, so the call to `d.sound` produces the required equality. At the end of the block, reflexivity supplies the equation between the original call and its own result. A caller matching on `recognize Sym d sizeKey k` can pass the proof from `Some(p)` to `readSize r k p`. If the proof is opaque, the elimination inside `readSize` can remain stuck during checking. Its type still checks.
+
+`None` means this dictionary supplied no proof. For example, a comparator can recognize only `sizeKey` compared with itself and return `False` for every other pair. It satisfies `sound` even when it misses two copies of the same other key. Conversely, a comparator that always returns `True` would need to prove that two distinct keys are equal to satisfy `sound`. A caller that needs a negative answer to rule out equality can also require a proof that the comparison returns `True` at every pair `x, x`. Substituting equals then rules out a `False` answer at equal inputs. The [checked example](../examples/ComparisonEvidence.agda) covers both kinds of comparator and the extra law.
+
 ## Laws and optimization
 
 The operations in these examples carry no proofs of laws. Code that needs a law, such as associativity of an operation, must receive evidence for it. A dependent dictionary can include the proof in a field after the operation it mentions.
