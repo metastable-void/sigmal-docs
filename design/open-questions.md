@@ -37,8 +37,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 29 (settled) | [How are dependent `_` arguments resolved?](core/syntax.md#resolving-argument-holes) | Infer across the whole call, fill the leftmost eligible hole from its lexical default, then infer again. Report any holes left when progress stops. |
 | 30 (settled) | [When does an untyped whole-number literal take type `Nat`?](core/syntax.md#whole-number-fallback) | Whole-call constraints and defaults for eligible `_` arguments take priority. If a numeral’s type is still unconstrained, it takes type `Nat` and inference runs again. |
 | 31 (settled) | [What can ordinary inference recover from a dependent argument?](core/type-system.md#inferring-dependent-arguments) | Reduce the type constraints and match injective constructor arguments. A stuck function constraint is checked again once its input is supplied. |
+| 32 (settled) | [When may an indexed match omit a constructor?](core/type-system.md#coverage-for-indexed-matches) | An index equality that would identify distinct constructors discharges the arm. A stuck comparison alone still requires coverage. |
 
-The first thirty-one decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first thirty-two decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
@@ -52,7 +53,7 @@ Two questions remain. Should source code be able to name ω and its successors? 
 
 Decision 2 adopts [generated recursors](core/type-system.md#structural-recursion-and-induction). The [effect interpreter](effects.md#interpretation) shows how a branch uses the recursive result for a child selected by a continuation.
 
-Direct syntax for recursion by a proved measure remains open. In Euclid’s algorithm the recursive call from `gcd a b` to `gcd b (a mod b)` for positive `b` relies on the proof that `a mod b < b`. A separate question concerns impossible branches in indexed matches. When matching a `Vec A 0`, should the programmer supply the evidence that `Cons` is impossible, or should the elaborator construct it for the kernel to check? [Lean inductive types](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/) · [Lean recursive definitions](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/)
+Direct syntax for recursion by a proved measure remains open. In Euclid’s algorithm the recursive call from `gcd a b` to `gcd b (a mod b)` for positive `b` relies on the proof that `a mod b < b`. [Lean recursive definitions](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/)
 
 ### Assumptions and proof replay
 

@@ -110,6 +110,20 @@ Vec =
 
 Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types.
 
+### Coverage for indexed matches
+
+The checker instantiates each constructor at the scrutinee’s family parameters, takes fresh variables for its fields, and compares its result indices with the scrutinee’s indices. It reduces both sides and compares matching constructors at [injective positions](#inferring-dependent-arguments). If a required equality would equate distinct constructors of the same inductive type, that arm may be omitted. The elaborator uses the contradiction to justify the omission during kernel checking. If the comparisons get stuck and none establishes a contradiction, the match must still cover that constructor.
+
+| Scrutinee type | Required arms | Index comparison |
+| --- | --- | --- |
+| `Vec A 0` | `Nil` | `Cons` would require `S k` to equal `0`. |
+| `Vec A (S n)` | `Cons` | `Nil` would require `0` to equal `S n`. In the `Cons` arm, matching `S k` with `S n` refines `k` to `n`. |
+| `Vec A (double n)` for an unknown `n` | `Nil` and `Cons` | `double n` can reduce to zero or a successor depending on `n`. |
+
+For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match on `xs : Vec A (double n)` is rejected because it omits `Cons`. A [lexical default](syntax.md#lexical-defaults) such as `_ (Nat) = 0;` cannot specialize the bound `n` for coverage. The match must handle every value its declared input type permits.
+
+The `first` function above takes `xs : Vec Nat (S n)`. Its single `Cons` arm can return the head, which has type `Nat`.
+
 ### Structural recursion and induction
 
 The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive.
