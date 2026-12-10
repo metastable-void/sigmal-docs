@@ -89,7 +89,7 @@ Each unit returns a type constructor of type `$ { 0 } -> $ { 0 }`. Suppose the r
 \ (x : .left Nat) -> .right Nat = x
 ```
 
-If `.alias` refers to the same producing unit as `.left`, the analogous function from `.left Nat` to `.alias Nat` checks. Applying `.left` to another element type preserves the constructor site and changes its type argument. An ordinary local alias such as `UserId = Nat;` cannot introduce such a distinction. This encoding uses the existing [structural family comparison](kernel-inductives.md#comparing-separately-declared-families) and the [site identity rule](#identity-of-a-local-symbol). A library can expose ordinary named functions for constructing and inspecting its wrapped values.
+If `.alias` refers to the same producing unit as `.left`, the analogous function from `.left Nat` to `.alias Nat` checks. Applying `.left` to another element type preserves the constructor site and changes its type argument. An ordinary local alias such as `UserId = Nat;` cannot introduce such a distinction. This encoding uses the existing [structural family comparison](kernel-inductives.md#comparing-separately-declared-families) and the [site identity rule](symbols.md#identity-of-a-local-symbol). A library can expose ordinary named functions for constructing and inspecting its wrapped values.
 
 ### Checking a match result
 
@@ -269,63 +269,4 @@ The kernel can check the whole function as a closed term. Its type says exactly 
 
 ## Symbols and static keys
 
-`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry.
-
-In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. A [generic selector](index.md#generic-projection-keys) must justify the requested field in its signature and body. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
-
-### Text-derived symbol identity
-
-The standard constructor has type `Text -> Sym`. Its result has the text constructor tag and the input’s decoded scalar sequence as its payload. For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
-
-| Scalars in the first text | Scalars in the second text | Key comparison |
-| --- | --- | --- |
-| U+0061 | U+0061 | Equal, even from two separately elaborated units. |
-| U+00E9 | U+0065 U+0301 | Distinct, although both can display as é. |
-| U+0041 | U+0061 | Distinct. |
-
-For `count`, the bare key, the quoted key, and injection of `.std.core.TextSym "count"` all supply the same five scalars. A record type containing two of those spellings as field declarations fails the duplicate-key check. An implementation may intern keys, but a consumer importing a type from another unit must compare the underlying symbol values. A user comparison function can offer different text comparisons without affecting key identity.
-
-An escape changes how a key is written. For example, a producer's field named `` `\u{e9}` `` is available to a consumer as `r.é`. A field named `` `e\u{301}` `` is a second key. `TextSym ""` also has a quoted spelling, an opening backtick immediately followed by its closing backtick. [Empty name in a wildcard binding](../compile-units.md#bringing-record-fields-into-scope)
-
-### Other symbol constructors
-
-The first profile also admits natural-number symbols, finite byte-array symbols, and local unique symbols. The constructor is part of the key's identity. A numeric, byte, or local key is always distinct from a text-derived key, even if a diagnostic prints them alike.
-
-- `.std.core.NatSym` maps a `Nat` to a symbol. Two such symbols are equal exactly when their natural numbers are equal. Leading zeros or a different numeral base do not change the number.
-- `.std.core.BytesSym` has type `ByteString -> Sym`. Both the length and every byte in order must agree. A zero byte anywhere in the sequence is significant. This operation accepts an empty byte sequence.
-- A local unique symbol compares by the identity of its introduction. A display name, when present, supplies no equality with another local symbol. Generating or importing this identity must respect [pure normalization](index.md#compile-time-normalization).
-
-With the two standard constructors in scope, `NatSym 0x41` and `NatSym 65` yield one key. `BytesSym b"A"` and `BytesSym b"\x41"` yield another. Both are distinct from `TextSym "A"`, and `BytesSym b"\x00A"` differs from all three. Two resolvers receiving the same numeric or byte payload must produce equal keys for the same constructor. No assignment of process-local intern numbers can alter these results.
-
-The expression `r.@{ NatSym 65 }` selects a numeric field directly. A [wildcard binding](../compile-units.md#bringing-record-fields-into-scope) requires keys with identifier spellings. A numeric or byte key has none. Use an explicit projection to bind its value to a source name.
-
-### Identity of a local symbol
-
-A [named `key = @{};` definition](syntax.md#declaring-a-local-unique-symbol) or the [anonymous identity of a nominal type expression](syntax.md#nominal-type-expressions) introduces a site `s`. The core value `(localSym s)` refers to that particular site. A local site belongs to its resolved logical unit. Distinct introduction sites in that unit are distinct even when they have the same source spelling in different scopes. Two different logical units containing identical source introduce different local symbols. Loading the same pinned unit through two aliases or storage backends preserves its sites. An interface returning a symbol retains the producer's site reference as a dependency.
-
-Calculate site identity **after desugaring and normalization**. Use the producing logical unit, the owning declaration and its normalized definition, and the introduction within that declaration. A unit result can itself own a site. During desugaring, keep track of which introduction each reference came from. Generating a symbol during reduction would make its identity depend on how often the checker unfolds a definition.
-
-A named declaration can be anchored by its enclosing declaration and binding slot. Anonymous enclosing expressions also contribute their structural slots. For instance, two blocks passed as different arguments to one application can each declare a type named `T`. The argument positions distinguish their owners.
-
-Keep an owner’s introductions as distinct binders during normalization. Substituting one key into two fields leaves two references to the same binder. [Expanding a function with several binders](syntax.md#expanding-a-function-with-several-binders) can also use one annotation in both a product and a lambda. Both uses retain the sites of that annotation. Writing two introductions with identical payloads leaves two binders. Replaying the normalized declaration must preserve this correspondence, including when a checker sorts record keys or shares subterms. Exchanging two anonymous introductions in an edit can change which binder a reference denotes. [Replaying two nominal types with the same payload](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
-
-Bound references also let a site occur in its own declaration without embedding its final identity. References to external opaque declarations retain their checked identities. Changing an unrelated sibling leaves the owner’s normalized definition and site intact. Diagnostic spans, formatter whitespace, comments, a counter across the unit, and raw source revision hashes contribute nothing to a brand. Build and proof replay still check the actual dependency snapshot. A brand alone supplies no ownership grant.
-
-| Operation | Result |
-| --- | --- |
-| Call a function twice when its body returns the symbol of one local declaration | Both calls return the same key. Inlining or specializing the function preserves that site. |
-| Import that returned key and use it to project a field in another unit | The projection selects the producer's field, provided the imported key normalizes to that site. |
-| Evaluate two local declarations with identical display names | The keys differ. A display name is not part of the comparison. |
-| Re-export a key through two intermediate units | Both paths refer to the original site. Neither intermediate unit creates a new key. |
-
-A value carrying a local symbol may escape its defining scope. Direct projection can use that value as its key. A wildcard cannot invent an identifier spelling for it. On replay, resolve references against the identified producer inputs and preserve the normalized site correspondence. Matching display names alone cannot establish it.
-
-#### Referring to a site in its own normalized declaration
-
-Suppose a declaration introduces a local symbol, binds it to `x`, and returns a pair containing `x` twice. How can the key include the normalized declaration when that declaration itself mentions the key?
-
-Normalize the body with a bound reference for each introduction. In this example, call the binder `s`. Substituting for `x` gives the template `pair(ref(s), ref(s))`. A completed key can now refer to the logical unit, the owning declaration, this finite template, and the binder `s`. Both elements of the pair carry the same key. If the declaration instead introduces a separate symbol for each element, its template has two distinct binders. The distinction survives even when both symbols have the same display name.
-
-This construction assumes the checker has tracked each reference to its introduction. A producer can store the template once and use private slot numbers for its references. A consumer that renumbers the slots must preserve which binder each slot denotes. Sharing identical subtrees preserves that correspondence only if their bound references agree. References to opaque declarations outside the owner retain their checked identities as usual.
-
-The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
+A field label, constructor name, or import path segment is a value of type `Sym`. The chapter on [symbols and static keys](symbols.md) gives the comparison rules for <span id="text-derived-symbol-identity"></span>[text keys](symbols.md#text-derived-symbol-identity) and <span id="other-symbol-constructors"></span>[numeric and byte keys](symbols.md#other-symbol-constructors). A <span id="identity-of-a-local-symbol"></span>[local key](symbols.md#identity-of-a-local-symbol) identifies its introduction in a logical compile unit, including when <span id="referring-to-a-site-in-its-own-normalized-declaration"></span>[its normalized declaration refers to that site](symbols.md#referring-to-a-site-in-its-own-normalized-declaration).

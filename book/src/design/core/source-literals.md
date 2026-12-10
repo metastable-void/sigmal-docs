@@ -17,7 +17,7 @@ Reject a numeral if the next scalar has the `XID_Continue` property and the gram
 | `0b`, `0b102`, `0X10`, `0xfacez` | Malformed numeral. |
 | `1__0`, `1_`, `0x_ff`, `0b1_2` | Misplaced separator or invalid digit. |
 
-A decimal point belongs to a numeral only when it follows the decimal integer part and the next scalar is an ASCII digit. Thus `1.0` is a decimal literal. In `1.size` and `1._0`, the dot starts a projection, which then needs an operand with that field. In `1 . 0`, `0x1.0`, and `1.0.1`, the parser finds a bare numeral where the projection needs a key. All three are syntax errors. Use `r.@{ NatSym 0 }` for a [numeric field key](type-system.md#other-symbol-constructors). A formatter must preserve the dot inside `1.0`.
+A decimal point belongs to a numeral only when it follows the decimal integer part and the next scalar is an ASCII digit. Thus `1.0` is a decimal literal. In `1.size` and `1._0`, the dot starts a projection, which then needs an operand with that field. In `1 . 0`, `0x1.0`, and `1.0.1`, the parser finds a bare numeral where the projection needs a key. All three are syntax errors. Use `r.@{ NatSym 0 }` for a [numeric field key](symbols.md#other-symbol-constructors). A formatter must preserve the dot inside `1.0`.
 
 A decimal integer part or fractional part may be followed immediately by `e` or `E`, an optional ASCII `+` or `-`, and a decimal digit sequence. For example, `1e3`, `1.25E-2`, and `1e+1_0` are single tokens. `1e`, `1e+`, and `1e_3` are malformed. A radix-prefixed whole number takes no exponent. In `0x1e+3`, `e` is a hex digit and `+` starts a new token. A leading sign always remains outside the numeral, so `-1e-3` applies the ordinary binding `-` to `1e-3`.
 
@@ -186,4 +186,4 @@ Raw CR and LF are payload in all four forms. A raw CR LF pair occupies one sourc
 | `c"\xc0\xaf"` | Bytes `C0 AF 00`. The source spelling is ASCII, and the two payload bytes need no UTF-8 decoding. |
 | `c"\x00"` | Rejected because the decoded payload contains zero. |
 
-Byte-array symbol construction preserves the complete payload, including a zero byte and the empty sequence. A C-string terminator belongs to the C-string value. Converting between those two values needs an explicit operation specifying whether it includes the terminator. [Symbol constructors](type-system.md#other-symbol-constructors)
+Byte-array symbol construction preserves the complete payload, including a zero byte and the empty sequence. A C-string terminator belongs to the C-string value. Converting between those two values needs an explicit operation specifying whether it includes the terminator. [Symbol constructors](symbols.md#other-symbol-constructors)

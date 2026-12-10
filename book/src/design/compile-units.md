@@ -96,7 +96,7 @@ second = @{};
 &{ first = first; second = second; }
 ```
 
-A resolver can use the four returned local symbols as root keys. Give `KeysA`'s two keys values 7 and 11, and `KeysB`'s two keys values 9 and 13. Give the text key `first` the value 17. The client `.@{ .pick.first }` obtains a record at `.pick`, projects its `first` field, and uses the resulting symbol for a second root projection. The producer's checked interface must preserve the introduction that symbol denotes. The two source copies can share parsed text, but their four sites still belong to their respective logical units. [Local symbol identity](core/type-system.md#identity-of-a-local-symbol)
+A resolver can use the four returned local symbols as root keys. Give `KeysA`'s two keys values 7 and 11, and `KeysB`'s two keys values 9 and 13. Give the text key `first` the value 17. The client `.@{ .pick.first }` obtains a record at `.pick`, projects its `first` field, and uses the resulting symbol for a second root projection. The producer's checked interface must preserve the introduction that symbol denotes. The two source copies can share parsed text, but their four sites still belong to their respective logical units. [Local symbol identity](core/symbols.md#identity-of-a-local-symbol)
 
 In each row, `.again` selects `KeysA`. Each result column checks a separate client.
 
@@ -153,7 +153,7 @@ The computed projection `.@{ .std.core.TextSym "a.b" }` also gives `12`. Its nor
 
 Repeat with a second root that omits only the byte key. The last unit fails resolution, while the quoted text key still gives `14`. With a third root that omits only the three-scalar text key containing U+0000, the quoted lookup fails and the byte key still gives `15`. In each case the provider confirms absence.
 
-The compiler can fetch the record at `.a` and project `b` locally. A provider can also represent fields with opaque handles or database rows. Whichever side looks up the key must preserve the symbol and the boundary between projections. Joining names with dots, truncating them at the first zero, or discarding the symbol constructor would merge entries in this example. [Symbol identity](core/type-system.md#text-derived-symbol-identity)
+The compiler can fetch the record at `.a` and project `b` locally. A provider can also represent fields with opaque handles or database rows. Whichever side looks up the key must preserve the symbol and the boundary between projections. Joining names with dots, truncating them at the first zero, or discarding the symbol constructor would merge entries in this example. [Symbol identity](core/symbols.md#text-derived-symbol-identity)
 
 ### Using two resolver roots in one compiler
 
@@ -169,11 +169,11 @@ With `.seed = 7` the unit returns 7. With `.seed = 9` it returns 9. Interleaving
 
 ### Bootstrapping key notation
 
-The front end can identify the three fields in `.std.core.TextSym` from their specified text-derived symbol values for `std`, `core`, and `TextSym`. These values are part of the contract between the resolver and the front end. Obtaining them does not recursively elaborate the source spelling of that path. The resolver can compare their [scalar sequences](core/type-system.md#text-derived-symbol-identity) directly.
+The front end can identify the three fields in `.std.core.TextSym` from their specified text-derived symbol values for `std`, `core`, and `TextSym`. These values are part of the contract between the resolver and the front end. Obtaining them does not recursively elaborate the source spelling of that path. The resolver can compare their [scalar sequences](core/symbols.md#text-derived-symbol-identity) directly.
 
 The selected constructor must supply the standard pure mapping from text to those symbol values. A checked definition or an operation of the selected [kernel profile](core/index.md#trusted-reduction-rules) can provide it. An executable-only mapping that cannot normalize a required key fails that use. Once the constructor is available, bare and quoted key notation elaborate through the same resolver-rooted constructor as explicit source. A local binding named `TextSym` cannot change which constructor the notation uses.
 
-A unit can also return a [local unique symbol](core/type-system.md#identity-of-a-local-symbol). Two consumers of that unit receive the same key. Re-export and specialization preserve the introducing site.
+A unit can also return a [local unique symbol](core/symbols.md#identity-of-a-local-symbol). Two consumers of that unit receive the same key. Re-export and specialization preserve the introducing site.
 
 #### Two names exchanged by a resolver
 
@@ -181,7 +181,7 @@ Give a resolver root the canonical text keys `left` and `right`, holding 7 and 9
 
 Now keep the stored keys and values fixed and change only the function supplied as `.std.core.TextSym`. Have it exchange the keys for `"left"` and `"right"` and construct every other text key correctly. This function is pure, has type `Text -> Sym`, and still maps distinct texts to distinct keys. Yet its result on `"left"` selects 9. That result violates the standard binding’s contract. A conforming root must supply the text-tagged key with the original payload for each input. Checking only the signature or comparing two keys created by the same function misses this error. This case can be checked at a single concrete argument.
 
-The same exchanging function is a valid user binding. Under a conforming root, a client that binds it as `chooseKey` can write `.@{ chooseKey "left" }` to request 9. The application computes an ordinary symbol value, and the explicit projection uses it. Storing the two rows in a database or interning symbols with private integers preserves the results if the resolver retains their logical keys. [Symbol constructors](core/type-system.md#symbols-and-static-keys)
+The same exchanging function is a valid user binding. Under a conforming root, a client that binds it as `chooseKey` can write `.@{ chooseKey "left" }` to request 9. The application computes an ordinary symbol value, and the explicit projection uses it. Storing the two rows in a database or interning symbols with private integers preserves the results if the resolver retains their logical keys. [Symbol constructors](core/symbols.md#symbols-and-static-keys)
 
 ## Bringing record fields into scope
 
@@ -256,7 +256,7 @@ unit = 17;
 
 The first two fields hold a natural two and the exact rational one half. The empty block returns the standard unit constructor. The field `named` holds seventeen because its initializer reads the local binding. Inserting `x : Nat = 2;` before the record makes the check fail. That annotation explicitly names the local alias of the unit type.
 
-The standard operations `.std.core.NatSym` and `.std.core.BytesSym` are available to callers constructing keys explicitly. An ordinary numeral or byte string yields a value of its own carrier. For example, `r.@{ .std.core.NatSym 2 }` selects the field with the [numeric key](core/type-system.md#other-symbol-constructors) for two. On replay the consumer recovers the declarations on which the elaborated term depends. A producer’s lexical spellings alone cannot identify them. [Proof replay](core/index.md#checking-an-imported-declaration-again)
+The standard operations `.std.core.NatSym` and `.std.core.BytesSym` are available to callers constructing keys explicitly. An ordinary numeral or byte string yields a value of its own carrier. For example, `r.@{ .std.core.NatSym 2 }` selects the field with the [numeric key](core/symbols.md#other-symbol-constructors) for two. On replay the consumer recovers the declarations on which the elaborated term depends. A producer’s lexical spellings alone cannot identify them. [Proof replay](core/index.md#checking-an-imported-declaration-again)
 
 ### ASCII names in the standard library
 

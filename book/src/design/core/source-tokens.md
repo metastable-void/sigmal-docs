@@ -16,7 +16,7 @@ A second initial U+FEFF, or one encountered between tokens, is a lexical error. 
 
 The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-standard-library). The source language also admits Unicode identifiers.
 
-The first source profile uses the Unicode 17.0.0 identifier properties. A bare alphanumeric name starts with an `XID_Start` scalar or U+005F (underscore). Subsequent scalars must have the `XID_Continue` property. Consume the longest such run and preserve its scalars exactly. The single unquoted `_` still has its contextual uses. The lexer can recognize both a precomposed `é` and `e` followed by U+0301 as names. They denote distinct keys. U+0301 alone cannot begin a bare alphanumeric identifier. [Unicode identifier properties](https://www.unicode.org/reports/tr31/tr31-43.html) · [Versioned property data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Symbol identity](type-system.md#text-derived-symbol-identity)
+The first source profile uses the Unicode 17.0.0 identifier properties. A bare alphanumeric name starts with an `XID_Start` scalar or U+005F (underscore). Subsequent scalars must have the `XID_Continue` property. Consume the longest such run and preserve its scalars exactly. The single unquoted `_` still has its contextual uses. The lexer can recognize both a precomposed `é` and `e` followed by U+0301 as names. They denote distinct keys. U+0301 alone cannot begin a bare alphanumeric identifier. [Unicode identifier properties](https://www.unicode.org/reports/tr31/tr31-43.html) · [Versioned property data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Symbol identity](symbols.md#text-derived-symbol-identity)
 
 ### Checking a source delivered in pieces
 

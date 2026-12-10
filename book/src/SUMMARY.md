@@ -13,6 +13,7 @@
   - [Lexical defaults](design/core/lexical-defaults.md)
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
+  - [Symbols and static keys](design/core/symbols.md)
   - [Universes](design/core/universes.md)
   - [Numbers and arithmetic](design/core/numbers.md)
   - [Kernel terms for functions and local definitions](design/core/kernel.md)

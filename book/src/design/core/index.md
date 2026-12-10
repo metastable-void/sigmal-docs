@@ -41,7 +41,7 @@ $ { settings.@{ key } }
 
 The projection uses the symbol bound to `key`, so it selects `settings.level`. That field contains `1`, making the final expression definitionally equal to `$ { 1 }`. Compile-time normalization can evaluate pure descriptions of operations without invoking their device or OS handlers.
 
-A symbolic product level can retain a dependency that becomes concrete after import or specialization. [Universe bounds](universes.md#checking-a-symbolic-product-level) · [Symbols and static keys](type-system.md#symbols-and-static-keys) · [Surface syntax](syntax.md)
+A symbolic product level can retain a dependency that becomes concrete after import or specialization. [Universe bounds](universes.md#checking-a-symbolic-product-level) · [Symbols and static keys](symbols.md#symbols-and-static-keys) · [Surface syntax](syntax.md)
 
 ## Generic projection keys
 

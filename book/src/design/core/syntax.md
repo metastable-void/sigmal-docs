@@ -70,7 +70,7 @@ An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type
 
 ### Expanding a function with several binders
 
-In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](type-system.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
+In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](symbols.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
 
 For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
 
@@ -94,7 +94,7 @@ An ordinary definition still takes effect after its initializer. With no outer `
 
 ### Declaring a local unique symbol
 
-In a block or compile unit, a named definition whose whole initializer is `@{}` introduces a [local symbol site](type-system.md#identity-of-a-local-symbol). Write `key = @{};` or `key : Sym = @{};`. Whitespace, comments, and grouping parentheses do not change this rule. The elaborator binds the name to `(localSym s) : Sym`, where `s` is this declaration's identity. Each reference to the name uses that value.
+In a block or compile unit, a named definition whose whole initializer is `@{}` introduces a [local symbol site](symbols.md#identity-of-a-local-symbol). Write `key = @{};` or `key : Sym = @{};`. Whitespace, comments, and grouping parentheses do not change this rule. The elaborator binds the name to `(localSym s) : Sym`, where `s` is this declaration's identity. Each reference to the name uses that value.
 
 The braces in `@{ expr }` still require a `Sym` expression whose value is used as a name or key. The empty form can introduce a site in a named definition or in the [identity position of a nominal type expression](#nominal-type-expressions). A standalone `@{}` outside these forms fails elaboration. A block can introduce a site anywhere a block expression is accepted.
 
@@ -275,7 +275,7 @@ Check coverage for each scrutinee in its own context, including any index refine
 
 For a type that only needs its own identity, write `&@{} { fields }` or `#@{} { constructors }`. These abbreviate `&@ @{} { fields }` and `#@ @{} { constructors }`. The empty braces in the identity position introduce a single anonymous local symbol at that source site. The next brace group is the body. For example, `&@{} {}` returns a nominal type with an empty record payload. A body is required even when it has no fields.
 
-Both spellings elaborate directly to the same branded family application with `(localSym s)` as its identity argument. The shorthand introduces no second site. For example, `X = &@{} {}; Y = &@ @{} {};` binds two distinct types. Each initializer contains its own site, even though both payloads are empty. To give the second name the first type, write `Y = X;`. Evaluating one occurrence twice, importing its result twice, or inlining its enclosing function preserves its site. Reformatting an initializer or replacing its shorthand with the explicit spelling preserves its [normalized introduction site](type-system.md#identity-of-a-local-symbol).
+Both spellings elaborate directly to the same branded family application with `(localSym s)` as its identity argument. The shorthand introduces no second site. For example, `X = &@{} {}; Y = &@ @{} {};` binds two distinct types. Each initializer contains its own site, even though both payloads are empty. To give the second name the first type, write `Y = X;`. Evaluating one occurrence twice, importing its result twice, or inlining its enclosing function preserves its site. Reformatting an initializer or replacing its shorthand with the explicit spelling preserves its [normalized introduction site](symbols.md#identity-of-a-local-symbol).
 
 Supply an explicit identity when separately written expressions need to agree. For example, two units can import the same local key as `.keys.user` and each evaluate `&@ @{ .keys.user } { value : Nat; }`. Both then use the same key and the same payload type.
 
