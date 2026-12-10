@@ -38,6 +38,8 @@ After routing the probe to the provider, omitting the list gave the undefined-sy
 
 The companion list applies to the whole link. A second test used an empty archive and put the call to `hostValue` directly in `entry.o`. The missing list still failed the link, and the supplied list still produced the `env.hostValue` import. A build that checks its permitted foreign imports must account for those contributed by companion lists, even when an archive supplies no code.
 
+The [diskless guest](#running-the-backends-in-a-guest-without-a-filesystem) also compiled the two LLVM inputs, constructed an ordinary archive in memory, and linked four requests in succession. Omitting the list failed, supplying it succeeded, and repeating both requests gave the same outcomes. The guest recorded zero filesystem or descriptor calls during that interval. Its 312-byte Wasm module matched the hosted result byte for byte.
+
 ## Acceptance test
 
 Boot a freestanding test host with the compiler linked in, one thread, and only memory-backed inputs. Neither the compiler nor its dependencies can rely on an OS loader or filesystem at startup. Invoke the Rust API and the C ABI, check the unit, request its relocatable object, and then request the linked artifact. Exercise the Wasm module above and the corresponding x86-64 ELF shared library. For both, require `other` to resolve at link time. An independent target caller checks that the exported `answer()` returns 42. It may run outside the kernel that compiled the artifact.
