@@ -38,4 +38,34 @@ Repeat with the logical object present but defining an unrelated symbol. Expect 
 
 A hosted test using LLVM and LLD 20.1.8 starts with two LLVM IR buffers for each target. The first defines `answer` and calls `other`. The second defines `other` and returns 42. LLVM emits the objects into memory. The test connects the linkers’ object reads, output probes, output removal, and final output buffer to a request-local store. Each LLD driver runs on one thread and returns its artifact as bytes. A missing object and an object defining the wrong symbol both fail. Restoring the original object produces the same bytes as the first successful link.
 
-A system-call trace from LLVM target initialization through the last link observed no filesystem access or child process. The caller then saved the returned buffers for independent execution. A Wasm interpreter and a native C caller both obtained 42 from `answer()`. The hosted runtime still used heap allocation, synchronization, and CPU-affinity queries. The test covers ordinary object inputs on these two targets. Booting the actual Sigmal compiler in a freestanding Rust or C host and measuring its memory use remain open.
+A system-call trace from LLVM target initialization through the last link observed no filesystem access or child process. The caller then saved the returned buffers for independent execution. A Wasm interpreter and a native C caller both obtained 42 from `answer()`. The hosted runtime still used heap allocation, synchronization, and CPU-affinity queries. The test covers ordinary object inputs on these two targets.
+
+### Running the backends in a guest without a filesystem
+
+An x86-64 guest booted a single static ELF image containing the LLVM and LLD libraries, their C and C++ runtimes, and a small implementation of the runtime services they used. QEMU loaded the image through the 32-bit PVH entry point with one CPU, 192 MiB of RAM, and no disk or network device. A C caller and a `no_std` Rust caller used the same C ABI to a test adapter. Their inputs were two LLVM IR units held in memory. This tests the backend portion of the proposed Sigmal library. [x86 direct boot ABI](https://github.com/xen-project/xen/blob/master/docs/misc/pvh.pandoc)
+
+```llvm
+; First unit
+declare i32 @other()
+define i32 @answer() {
+  %value = call i32 @other()
+  ret i32 %value
+}
+```
+
+```llvm
+; Second unit. The next caller can supply 43 here.
+define i32 @other() { ret i32 42 }
+```
+
+The guest initialized both targets, emitted relocatable objects, and ran the Wasm and ELF linkers. Each request exercised the missing object, the unresolved symbol, and the successful retry. After each link test returned its buffer, the harness copied it to an observation port. Outside the guest, a Wasm interpreter invoked the export and a native C caller invoked the ELF shared object. Both obtained 42 from the C caller’s inputs and 43 from the changed Rust inputs. Supplying the original definition from Rust reproduced the C caller’s bytes for each target. Changing the guest heap’s starting address and the runtime’s startup seed also preserved all six buffers. The outputs needed no target C runtime.
+
+The guest ran the libraries’ Linux-targeted runtimes against its own service implementation. It supplied heap and anonymous page allocation, thread-local storage, a one-CPU affinity mask, and the single-threaded wake operations these requests used. The runtime received fixed test bytes during startup. It also tried to read `/proc/self/exe` and probe standard error. All three path or descriptor calls failed, and startup continued. The guest recorded no such calls from target initialization through code generation or linking, including the two ordinary link failures. Other linker options and crash paths need their own tests.
+
+| Measurement for this two-target guest | Observed value |
+| --- | --- |
+| Stripped static boot image, including the runtimes | 112,816,008 bytes (107.6 MiB) |
+| Peak combined heap-break growth and active anonymous mappings, from process-style startup to exit | 2,306,048 bytes |
+| Extent of the application stack touched, measured against a fill pattern after the run | 19,880 bytes |
+
+The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The acceptance test still needs the Sigmal frontend, its public Rust and C interfaces, and measurements on representative compile units.
