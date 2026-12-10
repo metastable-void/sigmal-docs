@@ -62,9 +62,9 @@ To generate an exact decimal spelling of *a* × 2<sup>−*k*</sup>, write the in
 
 The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. At binary32 or binary64, `0` gives positive zero. A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [numeric fallback](lexical-defaults.md#resolving-argument-holes) runs after inference and lexical lookup for explicit `_` arguments.
 
-Given an integer negation dictionary `intNeg : Neg Int`, the binding `- = intNeg.neg;` makes `-1` apply integer negation to `1 : Int`. The result has the [all-ones binary expansion](type-system.md#natural-and-signed-integers). The usual [lexical binding rule for `-`](../typeclasses.md#negation) applies.
+Given an integer negation dictionary `intNeg : Neg Int`, the binding `- = intNeg.neg;` makes `-1` apply integer negation to `1 : Int`. The result has the [all-ones binary expansion](numbers.md#natural-and-signed-integers). The usual [lexical binding rule for `-`](../typeclasses.md#negation) applies.
 
-A machine-integer literal must fit its expected type. For example, `byte : U8 = 0xff;` denotes `255`, and `byte : U8 = 0x100;` is a type error. A value already typed as `Nat` requires an [explicit conversion](type-system.md#integer-conversions) to `U8` even when the value is zero.
+A machine-integer literal must fit its expected type. For example, `byte : U8 = 0xff;` denotes `255`, and `byte : U8 = 0x100;` is a type error. A value already typed as `Nat` requires an [explicit conversion](numbers.md#integer-conversions) to `U8` even when the value is zero.
 
 Read the magnitude exactly before checking the expected type. `0x10000000000000000` and `18446744073709551616` denote the same `Nat` (2⁶⁴), including on a 32-bit target. Both fit `Int`. Both exceed the range of an unsigned 64-bit integer. A wrapping or saturating operation can act only on operands that have already passed this check. A checker that exhausts its resources can report an [incomplete check](kernel.md#conversion-in-this-fragment). Truncating the magnitude would change the judgment.
 
@@ -83,7 +83,7 @@ The elaborator compares the expected type with supported numeric types using ker
 
 A literal checked at a rigid type parameter still needs a supported carrier. For example, `\ (A : $ { 0 }) -> A = 0.5` cannot return a value for every `A`. The caller can instead supply a conversion function whose result has type `A`.
 
-At expected type `Nat`, the resulting core numeral obeys the [zero and successor equations](kernel-inductives.md#natural-numbers). At expected type `Int`, an unsigned source magnitude denotes the same nonnegative mathematical integer. A negative `Int` arises from an ordinary operation, such as the selected negation function. For canonical integer comparison, classify a nonnegative value by its magnitude and a negative value by the natural number one less than its absolute value. The latter payload is zero for −1. This finite comparison respects the [2-adic description](type-system.md#natural-and-signed-integers) and works without a machine word size.
+At expected type `Nat`, the resulting core numeral obeys the [zero and successor equations](kernel-inductives.md#natural-numbers). At expected type `Int`, an unsigned source magnitude denotes the same nonnegative mathematical integer. A negative `Int` arises from an ordinary operation, such as the selected negation function. For canonical integer comparison, classify a nonnegative value by its magnitude and a negative value by the natural number one less than its absolute value. The latter payload is zero for −1. This finite comparison respects the [2-adic description](numbers.md#natural-and-signed-integers) and works without a machine word size.
 
 ## Literal contents
 

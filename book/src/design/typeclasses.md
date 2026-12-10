@@ -42,7 +42,7 @@ In a different scope, the caller can give `-` a generic binding and pass the dic
 
 The call reduces to `i32Neg.neg 1`. With this generic binding, `-1` is a type error because the first argument must be a type. Supplying `I32` fixes the operand type but still leaves the caller free to choose any `Neg I32` dictionary. The checker never infers that choice from the numeral.
 
-Wrapping and saturating negation each have type `I8 -> I8`, so either can supply `Neg I8`. Their addition counterparts can supply `Add 0 I8`. A caller can also bind `-` directly to checked negation, whose type is `I8 -> Result I8 E`, and match on the result. The binding selects the [overflow policy](core/type-system.md#fixed-width-arithmetic).
+Wrapping and saturating negation each have type `I8 -> I8`, so either can supply `Neg I8`. Their addition counterparts can supply `Add 0 I8`. A caller can also bind `-` directly to checked negation, whose type is `I8 -> Result I8 E`, and match on the result. The binding selects the [overflow policy](core/numbers.md#fixed-width-arithmetic).
 
 ## Lexical defaults
 

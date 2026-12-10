@@ -12,6 +12,7 @@
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
   - [Universes](design/core/universes.md)
+  - [Numbers and arithmetic](design/core/numbers.md)
   - [Kernel terms for functions and local definitions](design/core/kernel.md)
   - [Termination of the finite function fragment](design/core/finite-normalization.md)
   - [Checking closed literals](design/core/kernel-literals.md)

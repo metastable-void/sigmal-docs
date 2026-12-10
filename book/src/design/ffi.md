@@ -157,7 +157,7 @@ For a given ABI, an adapter can map constructor keys to explicitly represented t
 
 The adapter can return either the decoded option or an explicit decoding error. Different ABIs can choose different tags, padding, or failure conventions. A nominal identity carries no external tag assignment by itself. Changing a published tag value requires the same compatibility treatment as changing a published field offset. See the [encoder, decoder, and round-trip proof](option-wire.md) for a complete compile unit and tests of all two-byte inputs.
 
-An unbounded `Nat` also needs an explicit representation. A scalar export that promises a `uint32_t` result must establish the value fits or expose an error path. For example, 4,294,967,295 fits, and 4,294,967,296 does not. Taking the low 32 bits is valid only for an interface promising that conversion. [Integer conversions](core/type-system.md#integer-conversions)
+An unbounded `Nat` also needs an explicit representation. A scalar export that promises a `uint32_t` result must establish the value fits or expose an error path. For example, 4,294,967,295 fits, and 4,294,967,296 does not. Taking the low 32 bits is valid only for an interface promising that conversion. [Integer conversions](core/numbers.md#integer-conversions)
 
 ## Published ABI versions
 

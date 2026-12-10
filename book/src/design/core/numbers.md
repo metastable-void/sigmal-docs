@@ -1,0 +1,99 @@
+# Numbers and arithmetic
+
+## Natural and signed integers
+
+`Nat` is the type of nonnegative integers. `Int` is its signed counterpart and contains every mathematical integer. Both types live in `$ { 0 }` and have unbounded range. In particular, addition and multiplication on `Int` give exact integer results at every target word size.
+
+Their binary expansions describe which 2-adic integers belong to each type. Read the least significant bit on the right. A `Nat` has all zeros sufficiently far to the left. An `Int` has either all zeros there (zero or positive) or all ones (negative). For every positive bit count *k*, the rightmost *k* bits of an integer *x* encode the least nonnegative residue of *x* modulo 2ᵏ. For −1 that residue is 2ᵏ − 1, so every bit is one. [Keith Conrad, *The p-adic Expansion of Rational Numbers*](https://kconrad.math.uconn.edu/blurbs/gradnumthy/rationalsinQp.pdf#page=1)
+
+| Integer | Binary expansion |
+| --- | --- |
+| 1 | `...0000000001` |
+| 0 | `...0000000000` |
+| −1 | `...1111111111` |
+| −2 | `...1111111110` |
+
+The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
+
+## Exact rational values
+
+The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](source-literals.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
+
+## Integer conversions
+
+Conversions between integer types are explicit. A value-preserving conversion uses the ranges of the source and destination types to determine its result type.
+
+| Operation | Result |
+| --- | --- |
+| Exact widening | If every source value fits the destination, the operation returns the same mathematical integer directly in the destination type. Examples include `Nat` to `Int` and `I8` to `Int`. |
+| Checked conversion | If any source value lies outside the destination range, the operation returns `Result D E`, where `D` is the destination type and `E` describes the range error. An input that fits yields `Ok` with the exact value in `D`. Any other input yields `Err`. |
+
+For example, `I8` ranges from −128 through 127 inclusive. Converting either endpoint from `Int` to `I8` yields `Ok`. Converting −129 or 128 yields `Err`. Converting −1 from `Int` to `Nat` or `U8` also yields `Err`. The caller handles these results by [ordinary matching](../errors.md#recoverable-errors).
+
+## Extracting a chosen number of bits
+
+For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
+
+```sigmal
+\ (k : Nat) -> Positive k -> Int -> Fin (pow2 k)
+```
+
+A caller that passes through an unknown width gets a result at that same width. The type `Fin (pow2 k)` may still contain `k`. Converting the result to a byte with the eight-bit adapter requires the bound to convert to 256 or an explicit transport along a proof of equality.
+
+At five bits, −1 gives the value 31 in `Fin 32`. At eight bits, −1 and 255 give the same value in `Fin 256`. With `toU8 : Fin 256 -> U8` and `eightPositive : Positive 8` in scope, this function returns `255 : U8` for either input and `0 : U8` for 256.
+
+```sigmal
+\ (x : Int) -> U8 = toU8 (lowBits 8 eightPositive x)
+```
+
+Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives.
+
+The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
+
+## Fixed-width arithmetic
+
+For signed and unsigned fixed-width integers, the library provides checked, wrapping, and saturating addition, subtraction, multiplication, and negation. Each operation takes operands of one integer type `T`. Its contract is defined by the exact mathematical result *r*, the width *w* of `T` in bits, and the range of `T`.
+
+- **Checked** arithmetic returns `Result T E`. An in-range result yields `Ok` carrying *r*. A result below the minimum or above the maximum yields `Err` carrying an overflow error.
+- **Wrapping** arithmetic returns the unique value of `T` congruent to *r* modulo 2ʷ. For a signed type this interprets the low *w* bits in two’s complement.
+- **Saturating** arithmetic returns *r* when it fits, the minimum of `T` when *r* falls below it, and the maximum when *r* exceeds it.
+
+| Operation on already-typed operands | Checked | Wrapping | Saturating |
+| --- | --- | --- | --- |
+| Negate −128 in `I8` | `Err` | −128 | 127 |
+| Add 1 to 255 in `U8` | `Err` | 0 | 255 |
+| Subtract 1 from 0 in `U8` | `Err` | 255 | 0 |
+| Multiply −65 by 2 in `I8` | `Err` | 126 | −128 |
+| Add 1 to 126 in `I8` | `Ok 127` | 127 | 127 |
+
+These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
+
+## Widening, narrowing, and saturating in one call
+
+This compile unit returns a function that widens its first operand exactly and checks whether the second fits in a signed byte. The result record retains the widened operand even when the conversion fails.
+
+```sigmal
+&{ ... } = .integerInputs;
+Sum = Result I8 RangeError;
+\ (left : I8) (right : Int) -> &{ original : Int; sum : Sum; } =
+    &{
+        original = widen left;
+        sum = ^ (narrow right) {
+            Ok(b) => Result.Ok I8 RangeError (saturating.add left b);
+            Err(e) => Result.Err I8 RangeError e;
+        };
+    }
+```
+
+Here `.integerInputs` supplies `I8`, `Int`, `Result`, a range error type `RangeError`, `widen : I8 -> Int`, `narrow : Int -> Result I8 RangeError`, and a [dictionary](../typeclasses.md#addition) whose `add : I8 -> I8 -> I8` saturates. The resolver chooses these fixture names.
+
+| `left : I8` | `right : Int` | `original : Int` | `sum` |
+| ---: | ---: | ---: | --- |
+| 120 | 20 | 120 | `Ok 127` |
+| −120 | −20 | −120 | `Ok` carrying −128 |
+| −1 | 128 | −1 | The range error from `narrow` |
+| 1 | −129 | 1 | The range error from `narrow` |
+
+The exact sum of −1 and 128 is 127, but the third call still fails. The `Ok` arm needs both operands at `I8` before it can call the selected addition.
+
+The [checked integer model](../../examples/IntegerConversions.agda) represents each signed byte by a sign constructor and a magnitude index from 0 through 127. The negative constructor with index `n` denotes −(`n` + 1). It proves that narrowing a widened byte returns that byte and that widening any successfully narrowed integer recovers the original integer. Every integer below −128 or above 127 fails to narrow, however far it lies past the endpoint. The failure propagates for any supplied addition function. An independent Rust run exercised all 65,536 pairs of signed bytes and the two out-of-range inputs −129 and 128 with every possible left operand.
