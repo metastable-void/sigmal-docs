@@ -120,7 +120,7 @@ For a grant of `L` bytes, a range with offset `o` and length `w` is within the g
 
 To split an exclusively borrowed byte range at `p`, check `0 ≤ p ≤ L`. On success, lend the half-open subranges `[0,p)` and `[p,L)` from the same storage. Offset zero in the second view denotes offset `p` in the parent. The parent cannot grant overlapping access while either child or its pending accesses are live. On failure, lend no children and leave the original grant usable. The split can be implemented by a library or by a host satisfying the same contract.
 
-For a four-byte grant, split points 0 and 4 each give one empty child and one four-byte child. Splitting at 5 fails. An empty view owns access to no bytes and authorizes no dereference. Comparing offsets in different views first requires identifying the underlying storage and translating both ranges into it. In-bounds byte access alone establishes neither alignment nor the validity of a typed value.
+For `n` elements, [bounded positions](collections.md#checking-an-element-index-or-a-split-point) use `Fin n` for element positions and `Fin (S n)` for split points, including the final split. Access through either child still requires the appropriate grant and target layout. For a four-byte grant, split points 0 and 4 each give one empty child and one four-byte child. Splitting at 5 fails. An empty view owns access to no bytes and authorizes no dereference. Comparing offsets in different views first requires identifying the underlying storage and translating both ranges into it. In-bounds byte access alone establishes neither alignment nor the validity of a typed value.
 
 ### Width, alignment, and byte order
 

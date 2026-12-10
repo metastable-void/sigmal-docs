@@ -48,6 +48,26 @@ The example gives the core type of `lookup`. In the ownership layer, repeated ca
 
 For a slice of bytes, `Fin n` establishes a position when the slice has `n` initialized elements. Reading that byte also needs a live shared or exclusive grant, and the memory handler executes the read. Keeping the index after the slice’s loan ends preserves its numeric value. A later read needs a live grant for the storage it accesses. [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)
 
+### Checking an element index or a split point
+
+A caller with `requested : Nat` can check it before indexing. In this example `checkIndex n requested` returns `Result (Fin n) BoundsError`. If `requested < n`, `Ok` carries the index whose numeric value is exactly `requested`. Otherwise it returns `Err`. The test works for an unknown input at execution time and for a closed input during pure evaluation.
+
+```sigmal
+readAt = \ (n : Nat) (xs : Vec Nat n) (requested : Nat) -> Result Nat BoundsError =
+    ^ (checkIndex n requested) {
+        Ok(i) => Result.Ok Nat BoundsError (lookup Nat n xs i);
+        Err(e) => Result.Err Nat BoundsError e;
+    };
+```
+
+For the two-element table above, requesting 1 returns `Ok 42`. Requesting 2 returns the bounds error. The error arm makes no call to `lookup`. A checked slice read tests its element bound before issuing a load. [Bounded-region reads](machine-and-memory.md#bounded-region-reads)
+
+Splitting admits one more position than indexing. For `n` initialized elements there are `n + 1` places to cut, from before the first element through after the last. A checked cut can therefore take type `Fin (S n)`. A raw `c : Nat` is a valid cut exactly when `c ≤ n`. The pieces have lengths `c` and `n − c`. Spare capacity beyond `n` belongs to neither piece. At `n = 0`, zero is the sole cut and both pieces are empty. The same zero cannot index an element. [Checked position laws](../examples/VectorLookup.agda)
+
+An element has a cut on each side. For an index with numeric value `i`, choose cut `i` to put that element in the right piece or cut `S i` to put it in the left. At position one in the example table, both cuts are valid and only the second includes `42` in the left piece.
+
+Suppose a slice length fits an unsigned eight-bit field and the slice contains 255 elements. Position 255 is a valid cut and gives lengths 255 and 0. It fails as an element index. Computing `S n` in that field would wrap the bound to zero. A target can check `c ≤ n` directly, even though the mathematical bound of `Fin 256` exceeds the largest eight-bit value. A request of 256 fails both checks before any narrowing could turn it into position zero.
+
 ## Buffers and slices
 
 A buffer can lend its initialized elements as a slice. Borrowing a slice or taking an in-bounds subslice copies no elements. A slice can also borrow suitably aligned, initialized storage supplied at entry, so freestanding code can use slices without an allocator. Shared borrows may overlap. A mutable borrow requires exclusive access to its range. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)

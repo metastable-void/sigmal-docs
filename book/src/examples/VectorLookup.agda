@@ -57,3 +57,51 @@ negativeOddSlot = refl
 
 pastEnd : within 2 2 ≡ nothing
 pastEnd = refl
+
+module CheckedPositions where
+  open import Agda.Builtin.Equality renaming (_≡_ to _≡′_; refl to refl′)
+  open import Agda.Builtin.Maybe using (just)
+  open import Agda.Builtin.Nat using (_+_)
+  open import ErrorContinuation using (Result; ok; err)
+  open import IntegerConversions using (magnitude; recognize; pastBound)
+  open import SignedResidues using (last; lastValue; boundedIndex; indexValue)
+  open import WellFounded using (_≤_; _<_)
+
+  data BoundsError : Set where
+    outOfBounds : BoundsError
+
+  -- Passing the identity function to this operation checks a number into Fin n.
+  checked : ∀ {B : Set} (n requested : N) → (Fin n → B) → Result B BoundsError
+  checked n requested use with within n requested
+  ... | nothing = err outOfBounds
+  ... | just i = ok (use i)
+
+  atPosition : ∀ {B : Set} {n requested} (use : Fin n → B) (i : Fin n) →
+               magnitude i ≡′ requested → checked n requested use ≡′ ok (use i)
+  atPosition use i refl′ rewrite recognize i = refl′
+
+  inBounds : ∀ {B : Set} {n requested} (use : Fin (succ n) → B) (p : requested ≤ n) →
+             checked (succ n) requested use ≡′ ok (use (boundedIndex p))
+  inBounds use p = atPosition use (boundedIndex p) (indexValue p)
+
+  outOfRange : ∀ {B : Set} n extra (use : Fin n → B) →
+               checked n (n + extra) use ≡′ err outOfBounds
+  outOfRange n extra use rewrite pastBound n extra = refl′
+
+  -- No element, including the last one, has the numeric value of the length.
+  beforeEnd : ∀ {n} (i : Fin n) → magnitude i < n
+  beforeEnd first = s≤ z≤
+  beforeEnd (next i) = s≤ (beforeEnd i)
+
+  finalCut : ∀ {B : Set} n (use : Fin (succ n) → B) →
+             checked (succ n) n use ≡′ ok (use (last n))
+  finalCut n use = atPosition use (last n) (lastValue n)
+
+  readTable : N → Result N BoundsError
+  readTable requested = checked 2 requested (BoundedLookup.lookup N 2 table)
+
+  lastElement : readTable 1 ≡′ ok 42
+  lastElement = refl′
+
+  endIsNotAnElement : readTable 2 ≡′ err outOfBounds
+  endIsNotAnElement = refl′
