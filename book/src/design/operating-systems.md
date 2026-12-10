@@ -10,6 +10,30 @@ An OS library may use the [foreign function interface](ffi.md) to call existing 
 
 An OS library can return a handle owned by a safe scope. When that scope exits normally with the handle still in its care, the program's explicit effect handler executes its close. An interface that borrows a caller-owned handle leaves responsibility for closing it with the caller. A handler closing several owned handles documents their order, and the resource API specifies how it reports a close failure alongside the body result. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
 
+## A static x86-64 Linux executable
+
+A Linux process starts with an argument count on the stack. A pure function can use that count without depending on Linux. Suppose `.countInputs` supplies `U64`, `U32`, and exact word comparison `sameCount : U64 -> U64 -> Bool`. This complete unit returns 42 when called with one and 43 for any other count.
+
+```sigmal
+&{ ... } = .countInputs;
+\ (count : U64) -> U32 = ^ (sameCount count 1) {
+    True => 42;
+    False => 43;
+}
+```
+
+For a standalone Linux executable, the build supplies an entry adapter. On entry the x86-64 System V LP64 ABI gives the process a 16-byte-aligned stack with the count in its first eight bytes. The adapter reads that word, calls the selected function, and passes its result to the Linux exit service. The fixture starts only one thread, so the raw `exit` system call terminates the process. Returning from an ordinary foreign call and terminating a process have different calling contracts. [AMD64 process initialization](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [Linux x86-64 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) · [Linux system call convention](https://man7.org/linux/man-pages/man2/syscall.2.html)
+
+The [entry adapter](../examples/process-entry.s) and [LLVM function](../examples/process-status.ll) build as separate relocatable objects. In a directory containing both files, the following commands produce a static executable.
+
+```sh
+llvm-mc -triple=x86_64-unknown-linux-musl -filetype=obj process-entry.s -o entry.o
+llc -O=2 -filetype=obj process-status.ll -o status.o
+ld.lld -static -e _start -o probe entry.o status.o
+```
+
+On x86-64 Linux, invoking `./probe` from a shell gave status 42. Invoking `./probe x` gave 43. The linked ELF image had no interpreter or shared-library dependency. Tracing the second invocation showed only the launch and the exit system call. Omitting `status.o` failed to link at the unresolved function. A Sigmal backend can supply that object once it implements the function’s scalar ABI. The entry adapter makes no use of the filesystem, environment strings, or a C runtime.
+
 ## An x86-64 UEFI application loaded from memory
 
 On this target the linker produces a PE32+ image with the EFI application subsystem. The firmware calls its entry point using the x64 `EFIAPI` convention. The first argument is the application’s image handle, the second is a pointer to its EFI system table, and the result is an `EFI_STATUS`. A Sigmal entry adapter can accept this ABI and lend the program just the fields and services it uses. [UEFI image entry points](https://uefi.org/specs/UEFI/2.10/04_EFI_System_Table.html) · [Rust’s UEFI target](https://doc.rust-lang.org/rustc/platform-support/unknown-uefi.html)
