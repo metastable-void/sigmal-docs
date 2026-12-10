@@ -50,6 +50,12 @@ Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extractio
 
 The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
 
+### Taking fewer bits from an earlier result
+
+Choose positive widths *k* and *w* with *k* ≤ *w*. Take the low *w* bits of an `Int`, read the resulting finite index as a nonnegative integer, and take its low *k* bits. The result is the same value of `Fin (2ᵏ)` as taking *k* bits of the original integer directly. For example, the eight-bit result for −1 has value 255. Taking its low five bits gives 31. A checked conversion of 255 to an index below 32 would instead report a range error.
+
+To see why the widths agree, write *x* = *q* × 2ʷ + *r*, where 0 ≤ *r* < 2ʷ. Since 2ᵏ divides 2ʷ, *x* and *r* differ by a multiple of 2ᵏ, even when *q* is negative. They therefore have the same least nonnegative residue modulo 2ᵏ. The [checked width proof](../../examples/ResidueWidths.agda) establishes equality of the two finite indices for either sign of `Int` and any *w* = *k* + *extra*. It uses the quotient equations for the existing `lowBits` operation.
+
 ## Fixed-width arithmetic
 
 For signed and unsigned fixed-width integers, the library provides checked, wrapping, and saturating addition, subtraction, multiplication, and negation. Each operation takes operands of one integer type `T`. Its contract is defined by the exact mathematical result *r*, the width *w* of `T` in bits, and the range of `T`.
