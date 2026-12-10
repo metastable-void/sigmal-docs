@@ -88,6 +88,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 76 (settled) | [Can replay normalize a noncanonical rational payload?](core/kernel-literals.md#rational-examples) | Reject it. A canonical literal carries a reduced pair with positive denominator. Zero has denominator one. |
 | 77 (settled) | [How does the kernel compare closed floating-point values?](core/kernel-literals.md#floating-point-conversion) | Preserve every binary32 and binary64 bit pattern. Conversion compares the format and bits, including zero signs and NaN payloads. Program equality uses an ordinary dictionary. |
 | 78 (settled) | [When does a local nominal identity survive an edit?](core/type-system.md#identity-of-a-local-symbol) | Calculate the site after desugaring and normalization. Reformatting, equivalent shorthand, and an edit to an unrelated declaration preserve an unchanged site in the same logical unit. |
+| 79 (settled) | [How does a recursive call supply a decrease proof?](core/well-founded-recursion.md) | The function-value shorthand binds a callback that accepts the smaller input and its proof. It expands to the ordinary checked accessibility recursor. |
 
 ## Core and proof checking
 
@@ -101,7 +102,7 @@ Decision 33 requires an [explicit lift between distinct finite levels](core/type
 
 Decision 2 adopts [generated recursors](core/type-system.md#structural-recursion-and-induction). The [effect interpreter](effects.md#interpretation) shows how a branch uses the recursive result for a child selected by a continuation.
 
-Direct syntax for recursion by a proved measure remains open. In Euclid’s algorithm the recursive call from `gcd a b` to `gcd b (a mod b)` for positive `b` relies on the proof that `a mod b < b`. [Lean recursive definitions](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/)
+Decision 79 adopts [surface shorthand for well-founded recursion](core/well-founded-recursion.md#surface-shorthand). Euclid’s algorithm passes the remainder and its strict bound to the callback. Its checked term eliminates an ordinary accessibility witness.
 
 ### Assumptions and proof replay
 

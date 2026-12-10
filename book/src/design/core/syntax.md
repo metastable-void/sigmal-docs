@@ -98,6 +98,7 @@ When several surface forms express the same construct, they must desugar to one 
 | `A -> B` | `\ (_ : A) -> B` with a fresh, unused binder |
 | `\ (x : A) (y : B) -> C` | `\ (x : A) -> \ (y : B) -> C` |
 | `\ (x : A) (y : B) -> C = e` | `\ (x : A) -> (\ (y : B) -> C) = (\ (y : B) -> C = e)` |
+| `\ (x : A) ^ (down = cert) -> B = body` | A lambda calling the checked [accessibility recursor](well-founded-recursion.md#surface-shorthand) at `x` and `cert` |
 | `f x y` | `(f x) y`, two applications |
 | A bare key `k` | `@{ .std.core.TextSym "k" }` |
 | `r.k` or `` r.`k` `` | `r.@{ .std.core.TextSym "k" }` |

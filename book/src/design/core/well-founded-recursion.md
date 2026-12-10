@@ -1,0 +1,64 @@
+# Recursion with a decrease proof
+
+Euclid's algorithm recurses from `gcd a b` to `gcd b (a mod b)` when `b` is positive. The remainder is smaller than `b`, but it can be the result of an ordinary library call. It need not occur as a constructor field of `b`. Sigmal lets the call supply the decrease proof explicitly.
+
+## The library construction
+
+Fix a type `A` and a relation `R` where `R y x` is the type of evidence that `y` is smaller than `x`. The ordinary inductive family `Acc A R x` says that every smaller value is itself accessible. Here and in the equations below, the concrete finite universe arguments are implicit in the mathematical notation.
+
+```text
+Acc A R : A -> U(max(a,r))                 where A : U a, R : A -> A -> U r
+Intro : (x : A) -> ((y : A) -> R y x -> Acc A R y) -> Acc A R x
+```
+
+The [positivity check](kernel-inductives.md#checking-a-directly-recursive-declaration) admits the child function. Its two domains are free of `Acc`. The declaration has uniform parameters `A, R` after the fixed level arguments and one index `x`. A witness for a particular `x` suffices for a call. A proof `(x : A) -> Acc A R x` supplies one for every input.
+
+For a result family `P : A -> U p`, the ordinary library function `wfRec` has the following interface and constructor equation.
+
+```text
+step  : (x : A) -> ((y : A) -> R y x -> P y) -> P x
+wfRec A R P step : (x : A) -> Acc A R x -> P x
+
+wfRec A R P step x (Intro x children)
+  → step x (λ y edge. wfRec A R P step y (children y edge))
+```
+
+Define `wfRec` by the [generated recursor](kernel-inductives.md#generating-the-branch-hypotheses) for `Acc` with motive `λ x cert. P x`. Its branch receives `x`, `children`, and the recursive results indexed by `y` and `edge`. It passes those results to `step x`. Each recursive use follows a child of the current witness. At a neutral witness the elimination can stay stuck. Substituting a different proof of accessibility for the same input does not supply a conversion equation between the two calls. A proof or a compiler optimization relying on that substitution needs its own justification. [Agda's accessibility construction](https://agda.github.io/agda-stdlib/master/Induction.WellFounded.html)
+
+## Surface shorthand
+
+```sigmal
+\ (x : A) ^ (down = certificate) -> B = body
+```
+
+The clause follows the last named parameter in a function **value**. Parameters before `x` stay fixed. Check `certificate` in their scope and that of `x`. Its type must expose the checked family `.std.core.Acc a r A R x`, up to conversion. The carrier and relation must be well formed in the fixed context before `x`. The result annotation `B` may depend on `x` and must have a fixed finite universe `p` in that context extended with `x`. The name `down` binds an ordinary argument in `body` only. At current input `x`, `down y edge` checks `edge : R y x` and returns `B[y/x]`.
+
+Let `P = λ x. B`. With fresh internal binders, elaborate the displayed value to this one term. Here λ abbreviates a checked lambda with the annotations determined above.
+
+```text
+λ x. .std.core.wfRec a r p A R P
+       (λ current recur. body[current/x, recur/down])
+       x certificate
+```
+
+The substitution is capture-avoiding. Earlier parameters remain ordinary outer lambdas. A trailing argument that can change at the recursive call belongs in the result function, as in `Nat -> Nat` below. The two resolver-rooted library names refer to checked declarations and require no open prelude or lexical default. For each concrete level instantiation the consumer can replay the ordinary inductive and function definitions. The shorthand introduces no new kernel term, trusted reduction rule, or binding for the function being defined.
+
+The parser recognizes the exact token `^` followed by `(name = expression)` between the last parameter and the result arrow. The binder must name a variable. Recognize at most one such clause, and require a function body. Its parenthesized `=` belongs to the clause. A clause in a function type annotation is an error. In an expression, `^ x { … }` still starts a match, and `^^` still names an ordinary identifier.
+
+## Euclid’s algorithm
+
+Assume `accessible b` supplies accessibility for strict less-than on `Nat`. Let `divide a b` return `None` at zero divisor and `Some r` otherwise. Its record contains `r.value`, the remainder of dividing `a` by `b`, and `r.smaller`, evidence that the remainder is less than `b`.
+
+```sigmal
+gcdAt = \ (b : Nat) ^ (down = accessible b) -> Nat -> Nat =
+    \ (a : Nat) -> Nat = ^ divide a b {
+        None => a;
+        Some(r) => down r.value r.smaller b;
+    };
+gcd = \ (a : Nat) (b : Nat) -> Nat = gcdAt b a;
+gcd 21 15
+```
+
+Here `down r.value r.smaller` returns a function that takes the next dividend. Calling it with `b` takes the next step. The divisors are 15, 6, 3, and 0, giving result 3. Replacing `r.value` with `b` in the call would require evidence that `b < b`. The stored proof has the wrong type. An abstract user comparison returning a Boolean supplies no such proof either.
+
+The [standalone Agda fixture](../../examples/WellFounded.agda) checks the library expansion, constructs the accessibility and remainder witnesses, and reduces `gcd 21 15` and `gcd 21 0` by reflexivity. Run `agda --no-libraries WellFounded.agda` in a scratch directory containing the fixture.
