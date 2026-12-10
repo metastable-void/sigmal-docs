@@ -293,6 +293,7 @@ The checker instantiates each constructor at the scrutinee’s family parameters
 For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match on `xs : Vec A (double n)` is rejected because it omits `Cons`. A [lexical default](lexical-defaults.md#lexical-defaults) such as `_ (Nat) = 0;` cannot specialize the bound `n` for coverage. The match must handle every value its declared input type permits.
 
 A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](kernel-inductives.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result. A [checked search under successors](kernel-inductives.md#finding-a-contradiction-in-natural-number-indices) constructs the contradiction when two natural-number indices first differ several constructors deep.
+An explicit arm can eliminate `Eq Nat n (S n)` using [checked induction](kernel-inductives.md#when-a-number-would-equal-its-own-successor). Independent `n` and `m` can satisfy `n = S m`.
 
 #### When one index determines the type of the next
 

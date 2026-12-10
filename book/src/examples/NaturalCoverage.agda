@@ -72,3 +72,26 @@ findsClash = refl
 -- Assigning zero to the residual would make the two indices equal.
 stuck : search (s (hole zero)) (s z) ≡ none
 stuck = refl
+
+-- The constructor search stops here. Induction on the shared input supplies a proof.
+noNext : (n : N) → n ≡ succ n → Empty
+noNext zero e = transport classify e unit
+noNext (succ k) e = noNext k (peel e)
+
+fromEmpty : {A : Set} → Empty → A
+fromEmpty ()
+
+data Reading (n m : N) : Set where
+  payload : N → Reading n m
+  step    : n ≡ succ m → Reading n m
+
+readSame : (n : N) → Reading n n → N
+readSame n (payload x) = x
+readSame n (step e) = fromEmpty (noNext n e)
+
+payloadRoundTrip : (n : N) (w : Reading n n) → payload (readSame n w) ≡ w
+payloadRoundTrip n (payload x) = refl
+payloadRoundTrip n (step e) = fromEmpty (noNext n e)
+
+reachableStep : (m : N) → Reading (succ m) m
+reachableStep m = step refl

@@ -261,7 +261,33 @@ The search starts with a checked homogeneous equality `e : Eq Nat left right` in
 
 For example, an arm at index two facing a required index `S (S (S n))` can apply congruence twice. It obtains `Eq Nat 0 (S n)` and then `Empty`, even when `n` is unknown. In contrast, comparing `S n` with `S 0` leaves `Eq Nat n 0`. The substitution `n = 0` makes that equality reflexive. Treating a stuck comparison as a mismatch would drop a reachable arm.
 
-The [checked search and replay example](../../examples/NaturalCoverage.agda) represents each unreduced subexpression by a variable. A successful search records where the two constructor keys differ and how many successors surround them. Replay constructs a function from the assumed equality to `Empty` for **every** valuation of those variables. This certificate describes how to build an ordinary proof. The kernel still checks the resulting branch. A failed search leaves any other indices and any separately supplied proof available for coverage. For instance, it stops on `n` and `S n` even though a separate induction could rule out their equality.
+The [checked search and replay example](../../examples/NaturalCoverage.agda) represents each unreduced subexpression by a variable. A successful search records where the two constructor keys differ and how many successors surround them. Replay constructs a function from the assumed equality to `Empty` for **every** valuation of those variables. The kernel checks the resulting branch. If the search stops, an explicit arm can use a separate proof.
+
+### When a number would equal its own successor
+
+The constructor comparison stops on `n` and `S n` while `n` is unknown. A programmer can prove `noNext : (n : Nat) -> Eq Nat n (S n) -> Empty` by induction on `n`. The motive is `λ n. Eq Nat n (S n) -> Empty`.
+
+- At zero, an argument `e : Eq Nat 0 (S 0)` lets us transport `unit` in the family that gives `Unit` at zero and `Empty` at a successor. Defining this family by Nat elimination uses the constant motive `λ _. U 0` at level 1, since `U 0 : U 1`. The transported value has type `Empty`.
+- At `S k`, the argument has type `Eq Nat (S k) (S (S k))`. Applying congruence of `pred` to it gives `Eq Nat k (S k)`, exactly the argument the induction hypothesis needs.
+
+A constructor can carry the equality as a field. Assume `Nat`, its successor `S`, `Eq`, and the proof `noNext` above are in scope.
+
+```sigmal
+Reading = \ (n : Nat) (m : Nat) -> $ { 0 } = #{
+    Payload : Nat -> Reading n m;
+    Step : Eq Nat n (S m) -> Reading n m;
+};
+readSame = \ (n : Nat) (w : Reading n n) -> Nat = ^ w {
+    Payload(x) => x;
+    Step(e) => ^ (noNext n e) {};
+};
+```
+
+Both `n` and `m` are uniform parameters of `Reading`. Matching on `w` alone cannot exclude `Step` by its result indices. Inside that arm, `noNext n e` has type `Empty`. The inner match therefore has no arms and checks at the expected type `Nat`.
+
+For every `w : Reading n n`, rebuilding `Reading.Payload n n (readSame n w)` gives a value provably equal to `w`. In the `Payload` arm the equality holds by reflexivity. In the `Step` arm the same contradiction supplies the equality proof. [Checked fixture](../../examples/NaturalCoverage.agda)
+
+Keeping the parameters independent changes what can be proved. For any `m`, `Reading.Step (S m) m (Eq.Refl Nat (S m))` is a value of `Reading (S m) m`. A generic reader for `Reading n m` cannot apply `noNext n` to its field `e : Eq Nat n (S m)`. [Empty elimination](#equality-and-empty-elimination)
 
 ### An accumulator with a dependent type
 
