@@ -10,6 +10,15 @@ open import Agda.Builtin.Equality using (_≡_; refl)
 fixed : Set₁
 fixed = Nat → Set
 
+-- A constant codomain keeps its universe even at an empty domain.
+data Void : Set where
+
+EmptyDomain : Set₂
+EmptyDomain = Void → Set₁
+
+choose-vacuously : EmptyDomain
+choose-vacuously ()
+
 genericIdentity : Setω
 genericIdentity = (u : Level) (A : Set u) → A → A
 

@@ -413,6 +413,17 @@ throughAlias = refl
 wrongLevel : outcome (WithBudget.infer 3 nil✓ (Let (U 0) (U 0) (var 0))) ≡ rejected
 wrongLevel = refl
 
+-- The context supplies a small type A. Product formation never asks for an A.
+module FixedProduct where
+  domain = param nil (U 0)
+  productType = Pi (var 0) (U 1)
+
+  exact-level : outcome (WithBudget.replay 0 domain (U 2) productType) ≡ accepted
+  exact-level = refl
+
+  smaller-level : outcome (WithBudget.replay 0 domain (U 1) productType) ≡ rejected
+  smaller-level = refl
+
 -- Replay a result against each supplied dependency, even when its declared type stays U 1.
 consumerType consumer : Term
 consumerType = Pi (var 0) (U 0)

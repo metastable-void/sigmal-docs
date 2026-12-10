@@ -50,6 +50,20 @@ Let `G` stand for the full type of the universe-generic identity above. The chec
 
 Given `api : R`, the field `api.id` still has type `G`. Applying it at finite levels zero and one does not change the type of the stored field between calls. No entry in the table requires a source spelling for the universe at ω.
 
+### A function with an empty domain
+
+Suppose `Empty : $ { 0 }` has no constructors. The type `Empty -> $ { 1 }` lives in `$ { 2 }`. The ordinary product rule takes the maximum of zero for the domain type and two for the constant codomain type. Checking that rule requires no value of `Empty`. A program can define a function of this type by eliminating its argument.
+
+```sigmal
+T : $ { 2 } = Empty -> $ { 1 };
+choose : T = \ (e : Empty) -> $ { 1 } = ^ e {};
+choose
+```
+
+The empty match has expected type `$ { 1 }`. Its constant motive returns that universe, so the motive takes values in `$ { 2 }`. The empty branch map checks. Changing the annotation on `T` to `$ { 1 }` fails when the checker compares the product’s inferred universe with that annotation. The checker does not lower a type’s universe by proving that a function can never be called. The [finite checker](../../examples/FunctionNormalization.agda) accepts the level-two claim and rejects the level-one claim for any supplied small domain type. The [empty-domain fixture](../../examples/UniverseBounds.agda) also constructs the function. [Empty elimination](kernel-inductives.md#equality-and-empty-elimination)
+
+The same reasoning gives `&{ witness : Empty; carrier : $ { 1 }; }` level two. The levels of its field types are fixed independently of the first field’s value. A genuinely varying level over a binder is a separate case. In particular, the rule below for retaining a bound over a [finite enumeration](#a-symbolic-bound-over-a-finite-enumeration) requires at least one constructor.
+
 ## Checking a symbolic product level
 
 The level of a product over `Nat` can depend on a function supplied by the caller. For example, if `f : Nat -> Nat`, the product `(n : Nat) -> $ { f n }` has codomain level `S (f n)` at each `n`. Here `S` is the successor of the level, since the codomain is a universe itself. Knowing that each result is finite gives the bound ω. It does not establish that the product lives at ω.
