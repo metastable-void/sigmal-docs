@@ -75,6 +75,8 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 63 (settled) | [How are body and cleanup failures reported?](ownership.md#cleanup-order-and-failure) | The resource API declares the policy. It receives the body outcome and the cleanup outcomes. |
 | 64 (settled) | [When may a caller move one record field?](ownership.md#moving-one-field-of-a-record) | Independently owned fields can move separately. A whole-record obligation requires a checked splitting operation. |
 | 65 (settled) | [What if branch refinement makes two defaults match?](core/syntax.md#when-a-match-arm-makes-defaults-ambiguous) | Report ambiguity at a new hole if several registrations match in the nearest matching scope. An explicit argument or an inner registration selects the value. |
+| 66 (settled) | [Which whitespace separates tokens?](core/syntax.md#source-text-and-bare-names) | Use Unicode 17.0.0 `White_Space`. Only CR and LF terminate line comments before end of input. |
+| 67 (settled) | [How does the lexer handle an initial U+FEFF?](core/syntax.md#source-text-and-bare-names) | Ignore one at the start of each unit, whether the resolver supplies UTF-8 bytes or decoded scalars. |
 
 ## Core and proof checking
 

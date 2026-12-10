@@ -4,7 +4,13 @@ A compile unit is an expression with local bindings. Names are case-sensitive. B
 
 ## Source text and bare names
 
-A source unit is a sequence of Unicode scalar values. The standard byte encoding is UTF-8. Reject malformed encoding before tokenization, including in a comment or quoted name. A resolver that already supplies decoded text can deliver the same scalar sequence directly. The source has no dependency on a host locale or filesystem encoding. A CR LF pair counts as one line ending. A lone CR or LF also ends the line, including a line comment. [UTF-8 encoding](https://www.rfc-editor.org/rfc/rfc3629.html#section-4)
+A source unit is a sequence of Unicode scalar values. The standard byte encoding is UTF-8, independent of the host locale and filesystem. A resolver may also supply decoded scalars. Reject malformed UTF-8 anywhere in the unit, including in a comment or quoted name. Ignore one U+FEFF if it is the first scalar of the unit (UTF-8 bytes `EF BB BF`). Apply this rule once per unit, including when the resolver supplies decoded text. [UTF-8 encoding](https://www.rfc-editor.org/rfc/rfc3629.html#section-4)
+
+Chunk boundaries have no lexical meaning. In `f::[µ]::x`, a split between the bytes `C2 B5` of `µ` or between the two closing colons gives the same two name tokens `f` and `x`. An incomplete multibyte sequence at the end of the unit is an encoding error. So are the bytes `C0 AF` inside the comment.
+
+Between tokens, whitespace is exactly the Unicode 17.0.0 `White_Space` property. For example, U+00A0 (no-break space) and U+2028 (line separator) both separate `f` from `x` in an application. CR, LF, and a CR LF pair are the line endings that terminate a line comment. The pair counts as one line ending even across chunks. U+0085, U+2028, and U+2029 inside a line comment belong to its text. [Unicode 17 whitespace data](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt)
+
+A second initial U+FEFF, or one encountered between tokens, is a lexical error. A U+FEFF inside a text literal, quoted identifier, or comment is part of its contents.
 
 The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-standard-library). The source language also admits Unicode identifiers.
 
@@ -38,6 +44,8 @@ The first profile's ASCII ordinary-symbol characters are shown below. A space in
 ```
 
 Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. The standalone sigils `&`, `#`, `$`, and `@` introduce their specified brace forms when followed by a brace. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+
+For example, U+2118 (`℘`) is both a mathematical symbol and an `XID_Start` character. Thus `a℘b` is one alphanumeric name, while `+℘b` gives the symbolic name `+` followed by the alphanumeric name `℘b`. U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name. [Unicode 17 identifier data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Unicode 17 general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 
 Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole run has exactly that spelling. The ordinary symbol alphabet includes `=` as a constituent of longer names. The exact unquoted `^` starts a match in an expression. Use the quoted identifier to refer to a function named `^`. The name `^^` needs no quotation. A token following an alphanumeric identifier starts its own run.
 
@@ -511,7 +519,7 @@ Similarly, the standalone literal `&{ A = Nat; x = 0; }` gives `x` its concrete 
 
 Outside strings, quoted identifiers, and comments, the lexer reads a run of consecutive colons as a whole. A single `:` retains its grammatical role. A run of two or more starts a comment, even when it touches the preceding token. Each comment counts as whitespace between tokens.
 
-- **Line comment.** Unless the run is immediately followed by `[`, the comment extends to the end of the line or the end of input. Exactly three colons introduce a documentation line. Other runs of two or more introduce ordinary line comments. Both `:::note` and `::: note` are doc comments. In `:: [note]`, the bracket belongs to the ordinary line comment’s text.
+- **Line comment.** Unless the run is immediately followed by `[`, the comment extends up to the next CR, LF, or end of input. Exactly three colons introduce a documentation line. Other runs of two or more introduce ordinary line comments. Both `:::note` and `::: note` are doc comments. In `:: [note]`, the bracket belongs to the ordinary line comment’s text.
 - **Block comment.** An immediate `[` opens a block. After exactly two colons, the lexer recognizes `::[[` before `::[`. The double bracket opens a documentation block. Every other block uses a single opening bracket, including `:::[` with its three-colon fence.
 - **Closing fence.** An ordinary block ends at the first `]` immediately followed by a full run of exactly the opening number of colons. A documentation block ends at the first `]]` immediately followed by a full run of exactly two colons. Other text is literal, including apparent openers. Blocks can span lines, and reaching the end of input before the closing fence is a syntax error.
 
@@ -544,3 +552,7 @@ Parsers accept compact comment spellings. The default formatter must put a space
 | `:: [already a line comment]` | `:: [already a line comment]` |
 | `:::note` | `::: note` |
 | `::[[note]]::` | `::[[ note ]]::` |
+
+A formatter must also preserve the end of a colon run. In `x::[c]:: : T`, the run of two colons closes the block, and the next colon annotates `x`. The formatted spelling is `x ::[ c ]:: : T`. In `x::[c]:::T`, the run of three colons leaves the block unclosed at end of input. Similarly, `::[x]::::[y]::` is one block with `]::::[` in its text. A space between the two fences in `::[x]:: ::[y]::` gives two separate blocks.
+
+In a line comment, replacing U+2028 with LF can turn the rest of the comment into code. The formatter must keep that text inside the comment.
