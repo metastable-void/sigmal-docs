@@ -42,7 +42,20 @@ Checking against an expected type uses conversion. If `Γ ⊢ t : A`, `B` is a w
 (let x A v t)          →  t[v/x]
 ```
 
-Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the interface supplies a trusted reduction rule. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The remaining conversion choices, including eta for functions and records, are tracked in [K5](../implementation-gaps.md#k5-definitional-equality).
+Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the interface supplies a trusted reduction rule. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The kernel applies [no function or record eta rule](type-system.md#conversion-and-proofs). A comparison dictionary is an ordinary argument and cannot add a conversion rule.
+
+## Conversion in this fragment
+
+Conversion compares well-typed terms in the same context under the same kernel profile. A reference implementation for the finite-level terms in this chapter can normalize both sides and compare the results as follows.
+
+- Substitute at a lambda application or local definition. Unfold transparent checked definitions and use only the computation rules supplied by the profile. Compare universe levels by their natural-number values. Distinct finite levels fail conversion.
+- Compare two products, or two lambdas, by comparing their domains, bringing both bound variables into correspondence, and comparing their scoped components under that correspondence. For lambdas this includes the checked result annotations. An outer variable stays distinct from every freshly introduced binder.
+- A variable or opaque declaration at the head of an application can leave a *neutral* term, a computation which cannot reduce further in this context. Two such applications compare by the identities of their heads and the conversion of corresponding arguments. The fact that two results are both stuck supplies no equality on its own. A lambda and an unknown function variable have different normal forms.
+- For concrete-key [records](kernel-records.md), reduce literal projections and compare matching keys and values. For the [recursors specified here](kernel-inductives.md), eliminate a known constructor using its branch equation. Two stuck eliminations with the same checked family compare their motives, parameters, keyed branches, indices, and scrutinees under the ordinary binding rules. General structural comparison between separately declared recursive families requires the rules tracked in [K6](../implementation-gaps.md#k6-structural-type-identity).
+
+For example, in a context with a bound `f : Nat -> Nat` and checked `zero : Nat`, `(app f (let x Nat zero x))` converts to `(app f zero)`. Replacing the head on the second side with a different bound variable `g : Nat -> Nat` fails conversion. A Boolean comparison of the two functions, if a library supplies one, is irrelevant to this check.
+
+A checker may share subterms, delay substitutions, or compare heads before reducing arguments. For a completed judgment it must produce the same answer. Exhausting a time or memory budget before comparison finishes yields an incomplete check. It supplies neither a proof of equality nor evidence of distinct normal forms that could justify omitting a match arm.
 
 ## Worked judgments
 
@@ -72,4 +85,4 @@ Inside the outer body, unfolding `T` allows `zero` to check at type `T`. The inn
 
 The result is alpha-equivalent to `(lam z A A y)` for fresh `z`. Returning `(lam y A A y)` would change the result into the identity function. Both terms have the same type, so testing the result type alone would miss this error.
 
-Open and ω-level universe expressions, records, and inductive declarations and eliminators still need their own kernel term forms and judgments. The [gap register](../implementation-gaps.md#k1-a-checkable-core) tracks that work.
+The [kernel rules for records](kernel-records.md) extend these judgments to dependent field lists and projection. [Constructors and recursors](kernel-inductives.md) give elimination terms for the families used in the book. The first profile admits directly checked positive shapes. Source parameter/index selection and general formation with open or higher levels still need rules. The [gap register](../implementation-gaps.md#k1-a-checkable-core) tracks that work.

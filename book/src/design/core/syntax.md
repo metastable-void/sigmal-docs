@@ -1,6 +1,14 @@
 # Surface syntax
 
-A compile unit is an expression with local bindings. Names are case-sensitive. A bare alphanumeric identifier starts with a letter or underscore and can continue with letters, digits, and underscores. Only the single, unquoted `_` has the special uses described below. Symbolic names such as `+` are identifiers too. Unquoted tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
+A compile unit is an expression with local bindings. Names are case-sensitive. Bare alphanumeric identifiers follow the Unicode rule below. Only the single, unquoted `_` has the special uses described below. Symbolic names such as `+` are identifiers too. Unquoted tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
+
+## Source text and bare names
+
+A source unit is a sequence of Unicode scalar values. The standard byte encoding is UTF-8. Reject malformed encoding before tokenization, including in a comment or quoted name. A resolver that already supplies decoded text can deliver the same scalar sequence directly. The source has no dependency on a host locale or filesystem encoding. A CR LF pair counts as one line ending. A lone CR or LF also ends the line, including a line comment. [UTF-8 encoding](https://www.rfc-editor.org/rfc/rfc3629.html#section-4)
+
+The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-standard-library). The source language also admits Unicode identifiers.
+
+The first source profile uses the Unicode 17.0.0 identifier properties. A bare alphanumeric name starts with an `XID_Start` scalar or U+005F (underscore). Subsequent scalars must have the `XID_Continue` property. Consume the longest such run and preserve its scalars exactly. The single unquoted `_` still has its contextual uses. The lexer can recognize both a precomposed `é` and `e` followed by U+0301 as names. They denote distinct keys. U+0301 alone cannot begin a bare alphanumeric identifier. [Unicode identifier properties](https://www.unicode.org/reports/tr31/tr31-43.html) · [Versioned property data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Symbol identity](type-system.md#text-derived-symbol-identity)
 
 ## Symbolic identifiers
 
@@ -20,6 +28,31 @@ Each square bracket can be bound on its own. `[]` is a third identifier with its
 When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence. With `! = Not;`, write `! (! x)` to apply `Not` twice. The expression `!! x` looks up `!!` and applies it once. If `!!` has no binding, the name lookup fails. A binding such as `~ = !!;` makes `~` refer to the same value as `!!`.
 
 At the start of a token, `-` immediately followed by a digit forms a one-character identifier. The lexer reads `-1` as `-` followed by `1`, and the parser builds the same application as for `- 1`. The binding in scope determines the operation. For example, with `- = \ (n : Nat) -> Nat = n;`, `-1` evaluates to `1`. An unbound `-` is a name error. With `- = 3;`, the application is a type error. [Binding `-` to negation](../typeclasses.md#negation)
+
+### Classifying a symbolic run
+
+The first profile's ASCII ordinary-symbol characters are shown below. A space in this display separates characters.
+
+```text
+! # $ % & ' * + - / < = > ? @ [ ] ^ | ~
+```
+
+Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. The standalone sigils `&`, `#`, `$`, and `@` introduce their specified brace forms when followed by a brace. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+
+Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole run has exactly that spelling. The ordinary symbol alphabet includes `=` as a constituent of longer names. The exact unquoted `^` starts a match in an expression. Use the quoted identifier to refer to a function named `^`. The name `^^` needs no quotation. A token following an alphanumeric identifier starts its own run.
+
+| Input | Tokens |
+| --- | --- |
+| `x=1` | name `x`, binding `=`, numeral `1` |
+| `a>=b` | name `a`, name `>=`, name `b` |
+| `A->B` | name `A`, function arrow, name `B` |
+| `A->>B` | name `A`, name `->>`, name `B` |
+| `x==y` | name `x`, name `==`, name `y` |
+| `x!-1` | name `x`, name `!-`, numeral `1` |
+| `-1` | name `-`, numeral `1` |
+| `^^ x` | name `^^`, name `x` |
+
+The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The default formatter can add spaces while preserving the tokens.
 
 ## Quoted identifiers
 
@@ -56,6 +89,20 @@ When several surface forms express the same construct, they must desugar to one 
 
 Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `g f x` the first argument to `g` is `f`. A bare identifier in an expression refers to its lexical binding.
 
+### Projection and application
+
+At the start of an operand, a dot followed by a key starts from the resolver root. After an operand, consume its following dot projections before looking for another argument. Whitespace and comments on either side of a dot do not change this rule. Parentheses start a new expression and can make a resolver-rooted value the argument of an application.
+
+| Input | Parse |
+| --- | --- |
+| `f.x`, `f .x`, `f . x` | Project `x` from `f`. |
+| `f (.x)` | Apply `f` to field `x` of the resolver root. |
+| `f x.y`, `f x .y` | Apply `f` to the projection of `y` from `x`. |
+| `(f x).y` | Project `y` from the result of applying `f` to `x`. |
+| `.a.b c` | Select `a` then `b` from the root and apply the result to `c`. |
+
+Application associates to the left and binds more tightly than the nondependent function arrow. The arrow associates to the right. Thus `F A -> B -> C` means `(F A) -> (B -> C)`. A trailing dot without a key is a syntax error.
+
 ## Literals
 
 The parser reads decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals as exact whole numbers. The base determines how to read the digits. For example, `0b11110000`, `0xf0`, and `240` have the same numeric value, as do `0o777` and `511`, or `0x10` and `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors.
@@ -73,6 +120,29 @@ At the start of a token, `b"` and `c"` each introduce a single literal. Whitespa
 - A byte string (`b"…"`) denotes the sequence of bytes in its payload. Unescaped characters must be ASCII. For example, `b"A"` and `b"\x41"` denote the same one-byte value. `b"\x01\x02\xff"` contains exactly three bytes, and `b"\x00"` contains one zero byte.
 - A C string (`c"…"`) encodes unescaped characters as UTF-8. After decoding escapes, the checker rejects any zero byte in the payload, including a final `\x00`, then appends one zero byte to form the checked C-string value. Thus `c"foo"` contains `66 6F 6F 00` in hexadecimal, and `c""` contains just `00`. Taking its address for a foreign call is an [explicit FFI operation](../ffi.md#abi-contract).
 
+### Recognizing the expected carrier
+
+The elaborator compares the expected type with supported numeric types using kernel conversion. The local spelling of a type name cannot change a literal's meaning. For example, with the standard byte type in scope, `Octet = U8; n : Octet = 0xff;` binds `n` to 255. Setting `n : Octet = 0x100;` fails the range check. If a local binding called `U8` instead denotes `Bool`, a numeral checked against that binding needs a Boolean value and fails. No equality or arithmetic dictionary can give a numeric literal an unrelated type.
+
+At expected type `Nat`, the resulting core numeral obeys the [zero and successor equations](kernel-inductives.md#natural-numbers). At expected type `Int`, an unsigned source magnitude denotes the same nonnegative mathematical integer. A negative `Int` arises from an ordinary operation, such as the selected negation function. For canonical integer comparison, classify a nonnegative value by its magnitude and a negative value by the natural number one less than its absolute value. The latter payload is zero for −1. This finite comparison respects the [2-adic description](type-system.md#natural-and-signed-integers) and works without a machine word size.
+
+### Literal contents
+
+The value of a plain text literal is its decoded sequence of Unicode scalars. A byte literal yields immutable bytes, and a C-string literal yields a checked, terminated byte sequence. Every literal denotes a pure value, including on a target with no C ABI. Materializing a target address remains a separate operation.
+
+| Source | Value |
+| --- | --- |
+| `""` | Empty text. |
+| `b""` | Zero bytes. |
+| `c""` | One byte, `00`. |
+| `"é"` with U+00E9 in the source | One scalar, U+00E9. |
+| `b"é"` | Lexical error because the unescaped scalar is outside ASCII. |
+| `c"é"` with U+00E9 in the source | Bytes `C3 A9 00`. |
+| `c"\xff"` | Bytes `FF 00`. The escape contributes its specified byte directly. |
+| `c"\x00"` | Rejected because the decoded payload contains zero. |
+
+Byte-array symbol construction preserves the complete payload, including a zero byte and the empty sequence. A C-string terminator belongs to the C-string value. Converting between those two values needs an explicit operation specifying whether it includes the terminator. [Symbol constructors](type-system.md#other-symbol-constructors)
+
 ## Bindings and functions
 
 `=` binds a name and `:` introduces a type annotation. A definition ends with `;`. Two bindings in the same scope must have distinct names, including bindings introduced by desugaring. The final expression gives the value of the unit.
@@ -85,6 +155,31 @@ identity 0 Nat 3
 The name `identity` alone denotes a function value. Applying it to a level supplies a `u` that must normalize to a concrete natural number. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
+
+### Declaring a local unique symbol
+
+In a block or compile unit, a named definition whose whole initializer is `@{}` introduces a [local symbol site](type-system.md#identity-of-a-local-symbol). Write `key = @{};` or `key : Sym = @{};`. Whitespace, comments, and grouping parentheses do not change this rule. The elaborator binds the name to `(localSym s) : Sym`, where `s` is this declaration's identity. Each reference to the name uses that value.
+
+The braces in `@{ expr }` still require a `Sym` expression whose value is used as a name or key. The empty form can introduce a site in a named definition or in the [identity position of a nominal type expression](#nominal-type-expressions). A standalone `@{}` outside these forms fails elaboration. A block can introduce a site anywhere a block expression is accepted.
+
+For example, this producer returns both a key and a record with a field named by that key.
+
+```sigmal
+key = @{};
+&{
+    token = key;
+    data = &{ @{ key } = 17; };
+}
+```
+
+If the resolver supplies that unit as `.producer`, the following consumer returns `17`.
+
+```sigmal
+api = .producer;
+api.data.@{ api.token }
+```
+
+Declaring another `key = @{};` in the consumer and projecting `api.data.@{ key }` fails. The consumer's new site names no field in the producer's record.
 
 ### Underscores in bindings and arguments
 
@@ -125,6 +220,24 @@ An expected result type can also settle a hole. With only the two defaults above
 
 The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../machine-and-memory.md#unsafe-access-and-ownership), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
 
+#### Nested calls and expected types
+
+Parentheses in an argument group its expression. They do not commit its holes or numerals before a known parameter type from the surrounding call has been applied. Propagate ordinary constraints in both directions through the application tree before looking up an eligible default. Apply each lookup at the lexical position of its hole. The leftmost rule uses the source positions of the holes, and checking restarts after an insertion. A partial application has only the arguments actually supplied.
+
+For example, assume the universe-generic `identity` above and the bindings below.
+
+```sigmal
+takeByte = \ (x : U8) -> U8 = x;
+_ ($ { 0 }) = Int;
+takeByte (identity 0 _ 7)
+```
+
+The parameter of `takeByte` requires the inner result to have type `U8`. That fixes the missing type to `U8` before the default for `$ { 0 }` can be used. The argument becomes `identity 0 U8 7` and the unit returns `7 : U8`. Replacing 7 with 300 fails the range check at `U8`. With an explicitly typed binding `n : Int = identity 0 _ 7;`, the later call `takeByte n` fails because a typed integer requires an explicit conversion.
+
+An inference variable may be solved only by a term well typed in the scope where the hole was created. After reduction, assigning a variable to itself supplies no new constraint. Assigning it to a term that still contains that variable would create a cyclic substitution and is forbidden. If the occurrence lies inside a stuck computation, retain the equation when another argument could make it reduce. A solution also cannot refer to an inner binder that would escape its scope. When both sides are rigid constructor forms, incompatible constructors fail the comparison. A stuck computation may need another argument before comparison can proceed.
+
+For example, let `same` take a type `A : $ { 0 }` followed by two values of type `A`. In `same _ flag count` with `flag : Bool` and `count : Nat`, the argument types already conflict. No choice of a lexical default can repair them. If a necessary constraint is still stuck when inference, eligible defaults, and numeral fallback have all stopped, the call fails checking.
+
 #### Whole-number fallback
 
 With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after ordinary inference. The numeral takes type `Nat`, and the next inference pass fills the hole, giving `identity 0 Nat 1`.
@@ -140,7 +253,7 @@ With `_ ($ { 0 }) = U8;` in scope, the following cases distinguish a requested t
 
 ## Block expressions
 
-A block `{ ... }` opens a lexical scope. Like a compile-unit body, it contains local definitions followed by an optional final expression. The checker passes the block’s expected type, if any, to its final expression. That expression gives the block its value. Both `{}` and `{ x = 1; }` yield the unit value.
+A block `{ ... }` opens a lexical scope. Like a compile-unit body, it contains local definitions followed by an optional final expression. The checker passes the block’s expected type, if any, to its final expression. That expression gives the block its value. Both `{}` and `{ x = 1; }` yield the [sole constructor of `Unit`](kernel-inductives.md#unit), including when no prelude is open.
 
 An ordinary nonrecursive binding takes effect after its right-hand side. It can shadow an outer name for the rest of the block. After the closing brace, lookup resumes in the enclosing scope. Two definitions of the same name in one block are an error, including names introduced by `&{ ... } = r;`. Given negation dictionaries for signed 32-bit and 64-bit integers, this unit returns a record with one field of each type.
 
@@ -190,6 +303,78 @@ asNat
 ```
 
 Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). Omitting the motive in a non-dependent match uses the constant family returning the match's result type.
+
+### Nominal type expressions
+
+`&@ Id { ... }` evaluates to a nominal record type. `#@ Id { ... }` evaluates to a nominal inductive type. The operand after the marker supplies identity. Neither expression binds that operand as a type name or adds names to the enclosing scope. To name the result, use an ordinary binding. The binding's terminating semicolon belongs to that definition. A compile unit can also return a nominal type expression directly.
+
+For a type that only needs its own identity, write `&@{} { fields }` or `#@{} { constructors }`. These abbreviate `&@ @{} { fields }` and `#@ @{} { constructors }`. The empty braces in the identity position introduce a single anonymous local symbol at that source site. The next brace group is the body. For example, `&@{} {}` returns a nominal type with an empty record payload. A body is required even when it has no fields.
+
+Both spellings elaborate directly to the same branded family application with `(localSym s)` as its identity argument. The shorthand introduces no second site. Two written occurrences have distinct sites. Evaluating one occurrence twice, importing its result twice, or inlining its enclosing function preserves its site.
+
+Supply an explicit identity when separately written expressions need to agree. For example, two units can import the same local key as `.keys.user` and each evaluate `&@ @{ .keys.user } { value : Nat; }`. Both then use the same key and the same payload type.
+
+For an explicit identity, the position uses the existing key grammar. Bare `UserId` supplies the text symbol for that spelling, as in a field label. Quoting a name supplies the same text-derived key. To supply a symbol value computed by an expression, write `@{ e }` in the identity position and normalize `e : Sym`. The operand has no binding scope, even inside the body. A recursive self-reference, when present, belongs to the enclosing inductive definition.
+
+| Inputs at two uses | Type comparison |
+| --- | --- |
+| `X = &@ Tag { v : Nat; }; Y = &@ Tag { v : Nat; };` | `X` and `Y` denote the same type. No prior binding of `Tag` is needed. |
+| The same bare key, but field `v` has type `Bool` in the second expression | The payload types differ, so the record types differ. |
+| `a = @{}; b = @{};` followed by `&@ @{ a } { v : Nat; }` and `&@ @{ b } { v : Nat; }` | The distinct sites give distinct types even though the fields agree. |
+| Two aliases of the same exported local symbol used as the identity of the same shape | Both expressions denote the same type across units. |
+
+With `Nat` in scope, the following unit uses two fresh sites and evaluates to `7`.
+
+```sigmal
+User = &@{} { value : Nat; };
+Order = &@{} { value : Nat; };
+u : User = &{ value = 7; };
+o : Order = &{ value = u.value; };
+o.value
+```
+
+Replacing the initializer of `o` with `u` fails. Writing `Alias = User;` followed by `a : Alias = u;` succeeds. A parameterized type constructor uses the ordinary function syntax. Its body can be a nominal type expression.
+
+```sigmal
+Box = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
+    Wrap : A -> Box A;
+};
+Box
+```
+
+Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The exact symbolic runs `&@` and `#@` introduce the forms when followed by their identity operand and brace body. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
+
+### Empty record notation
+
+The parser produces one empty-record expression for `&{}`. In a type position or when the expected type reduces to a universe, it elaborates to the empty record type `(RecT [])`, which lives in `$ { 0 }`. In a value position, including one with no expected type, it elaborates to the empty record value `(rec (RecT []) [])`. Check the resulting term against the surrounding expectation in the usual way. [Kernel record terms](kernel-records.md#terms-and-scope)
+
+| Expression or definition | Outcome |
+| --- | --- |
+| `R : $ { 0 } = &{};` | Binds the empty record type to `R`. |
+| `r : R = &{};` with the preceding binding | Binds the empty record value. |
+| `&{}` as the unannotated final expression | Returns the empty record value. |
+| `R : $ { 1 } = &{};` | Fails. The empty record type lives at level zero and crossing levels requires a lift. |
+| `{}` | Returns the nullary inductive constructor of `Unit`. |
+
+For a nonempty record, `:` introduces a field type and `=` introduces a field value. A single literal mixing field types and initializers has neither form and is rejected. A value can itself be a type, as in `&{ elementType = Nat; }`.
+
+### Scope of record initializers
+
+A value field binds its key as a name for later **initializers in source order**. Resolve its own initializer in the scope just before that field. A matching outer name is therefore visible in the field's own initializer and is shadowed for subsequent initializers. These binders end at the record's closing brace. A duplicate key, including a duplicate discovered by normalizing a computed label, is an error.
+
+For example, suppose `A` outside the literal denotes `Bool`. In `&{ A = Nat; x = A; }`, the value of `x` is the type `Nat`. In `&{ x = A; A = Nat; }`, the value of `x` is the type `Bool`. Reordering the source can change which binding an initializer refers to. The [structural comparison of already elaborated records](kernel-records.md#structural-comparison) still matches their keys.
+
+Elaborate references to earlier initializers through fresh local definitions. For example, for `&{ A = Nat; x = A; }` the value bindings are `a = Nat` followed by `v = a`, and the core literal selects `a` and `v` for its two fields. Each initializer has a single binding. The field type required by an expected record comes from that record's dependency order. It need not be known when names in the initializer are first resolved. In `d : HasDefault = &{ default = 0; A = U8; };`, the supplied `A = U8` fixes the expected type of `0` to `U8`. It does not put a later source name in scope earlier. A checker must finish with well-scoped, nonrecursive core lets and checked field terms. It cannot accept a cyclic type or value to satisfy those constraints.
+
+Record compatibility requires exactly the expected set of keys and convertible corresponding field types. A function taking `&{ a : Nat; b : Nat; }` rejects a record with an additional field `c`. Given such a record `r`, the caller can explicitly pass `&{ a = r.a; b = r.b; }`. This also makes the selection visible to ownership checking when a field is noncopyable.
+
+### Inferring a record value's type
+
+When a literal has no expected record type, check its initializers in source order. Each new field has the type inferred for its initializer. Substitute the already bound field values into that type to express it in the enclosing context. Preserve dependencies on enclosing parameters, and introduce no dependency between public fields just because one initializer used another.
+
+For example, in `&{ A = Nat; f = \ (x : A) -> A = x; }`, the lambda's annotations refer to the preceding field, whose value is `Nat`. The synthesized record type is `&{ A : $ { 0 }; f : Nat -> Nat; }`. If the expected record type is `&{ A : $ { 0 }; f : A -> A; }`, the same literal checks against that dependent interface. A value previously bound at the inferred concrete type keeps its type. A caller can construct the literal at the dependent expectation when its initializers justify the relationship. An arbitrary value of the concrete interface supplies no evidence that its `A` field equals `Nat`.
+
+Similarly, the standalone literal `&{ A = Nat; x = 0; }` gives `x` its concrete type `Nat`. Against `&{ A : $ { 0 }; x : A; }`, supplying `A = U8` gives `0` the expected type `U8`. The field's type in the interface still refers to its record's own `A`.
 
 ## Comments
 

@@ -26,6 +26,24 @@ The projection uses the symbol bound to `key`, so it selects `settings.level`. T
 
 The [type system](type-system.md) defines conversion and the types of levels and keys. [Surface syntax](syntax.md) gives their spelling.
 
+## Generic projection keys
+
+A function over `k : Sym` must justify every projection at its declared input type. For example, suppose `r` has type `&{ size : Nat; }`. A body that selects `r.@{ k }` cannot by itself implement `Sym -> Nat`. Calling it later with the key for `size` would leave the same function ill-typed for other symbols.
+
+A signature can restrict its domain with evidence. In this example, `Eq`, `Refl`, `Nat`, and `Sym` refer to the checked definitions in scope. The match makes the evidence explicit to the checker.
+
+```sigmal
+sizeKey = .std.core.TextSym "size";
+readSize = \ (r : &{ size : Nat; }) (k : Sym)
+             (p : Eq Sym sizeKey k) -> Nat
+           = ^ p { Refl => r.@{ k }; };
+readSize (&{ size = 3; }) sizeKey Refl
+```
+
+In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch elaborates to the ordinary projection of `size`, whose type is `Nat`. The core elimination on `p` has constant motive `λ k p. Nat` and branch `(get r size)`. Thus the call returns `3`. Passing a distinct concrete key with `Refl` fails when checking the proof argument. Removing the match and projecting at the unknown `k` also fails. Having a proof in scope alone does not rewrite a key. [Equality elimination](kernel-inductives.md#equality-and-empty-elimination)
+
+A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. At every projection that reaches the kernel in this example, the refined key normalizes to a concrete symbol. After resolution the kernel can normalize the supplied Sigmal definition. It cannot perform device accesses or call executable-only host code to compute a key.
+
 ## Host implementations and definitional equality
 
 A function supplied only by the host is opaque to the type checker by default. The checker can use the function’s declared type to check a call. Using the result as [evidence for a theorem](type-system.md#host-supplied-evidence) requires a separate justification. To reduce that call during normalization, it needs a Sigmal definition or a pure, total reduction rule specified by the interface and explicitly trusted by the checker. Providing executable host code does not add a reduction rule.
@@ -33,3 +51,25 @@ A function supplied only by the host is opaque to the type checker by default. T
 For example, suppose a Sigmal library defines `inc : Nat -> Nat` as the successor function. The checker uses that definition to reduce `$ { inc 1 }` to `$ { 2 }`. Compiled code may use a host implementation that agrees with the definition. If `inc` has only a host implementation and no trusted reduction rule, `inc 1` still has type `Nat`, but `$ { inc 1 }` fails to typecheck because its level cannot normalize to a concrete number.
 
 Allocation and device access remain explicit effects. The checker can normalize a description of a read without executing the read or using its runtime result in a proof.
+
+## Trusted reduction rules
+
+The checker runs under a versioned kernel profile. The profile identifies its primitive declarations and fixes their typing and reduction rules. Only a change of profile can add or replace a trusted rule. A compile unit can define a reducible Sigmal function using the rules already present. A resolver, FFI description, host executable, or comparison dictionary has no authority to install a rule.
+
+Before replay, identify the exact rules required by the input and check that the selected profile supplies them. If a required rule is unknown or different, report an unsupported or mismatched profile. A consumer may separately recheck the original declarations under a different profile. Success under one profile alone establishes no judgment under another.
+
+A profile author must establish that its primitive reductions preserve typing and termination and that overlapping reductions agree up to conversion. For example, two rules for the same closed text constructor call that yield distinct symbol values cannot belong to a valid profile. Replacing a checked operation with faster executable code must preserve its behavior. Such a replacement adds no rule available to normalization. A read of a clock whose value changes between calls belongs in an effect interface.
+
+## Checking an imported declaration again
+
+A checker replaying a proof needs the claim, the core term offered as evidence, and the declarations on which either depends. For each reference, it must be able to recover the checked type and the definitions or trusted reduction rules that conversion uses. The input also identifies the kernel rules used for checking. The resolver can supply these inputs separately or as one package. Their logical contents determine the judgment.
+
+1. Check referenced declarations and their dependencies under the same kernel rules. A previously checked result can be reused if its rules and dependency inputs still agree. A missing dependency leaves replay incomplete.
+2. Form the premise context from the explicit parameters, including parameters of function type and dependent record fields. An executable-only declaration supplies no closed logical evidence. A host may provide a checked Sigmal definition and use an executable implementation of it when running compiled code.
+3. Check the claimed type and check the core evidence against it in that context. A closed exported theorem has no remaining free premises. A conditional theorem abstracts over its premises, so its function type records what an application must supply.
+
+For example, assume a host supplies only executable code for `bad : Unit -> Eq Nat 0 1`. From a variable `h` of that type and `unit : Unit`, the checker can derive `h unit : Eq Nat 0 1`. Abstracting over `h` gives a valid conditional theorem. Replacing `h` with a reference to the executable supplies no evidence that the theorem can be used unconditionally. The same rule applies if `h` is obtained from a record returned by another unit. It applies whenever a term is used as evidence, including when the type in question is given through a transparent alias.
+
+For a separate-compilation check, let a producer define a transparent `n : Nat = 0;` and return `Refl` at `Eq Nat n 0`. Replay succeeds with the original definition. If the dependency instead defines `n : Nat = 1;`, the old term fails at the new type even though the dependency's name and machine type agree. A consumer may replay against the original pinned inputs or recheck using the changed inputs. A cache keyed only by the external name would give the wrong answer.
+
+These rules specify the information a consumer must recover. The interchange encoding and the initial inventory of primitives still need specification. The [kernel profile](#trusted-reduction-rules) owns the rules.

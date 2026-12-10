@@ -26,6 +26,21 @@ The layer above raw memory implements ownership. It can establish lifetimes, con
 
 On a freestanding target, the ownership layer can turn memory granted at entry into a checked region. If it receives exclusive writable storage, it can build an allocator over that storage and pass the allocator to code that needs it. A raw entry point requires no heap or global allocator.
 
+### What a safe interface must preserve
+
+The pure kernel can type a function that places its argument in two record fields. Whether executing code may give both fields independent access to one writable grant is a separate judgment of the safe ownership layer. An interface admitting two runtime uses must require copyability or otherwise justify those uses. A closure, dictionary, default argument, or record field cannot hide an additional use.
+
+A separately checked safe call must establish the access it transfers or borrows, the grants retained by its result or pending work, and when the caller can reuse them. The safe implementation may encode these conditions in Sigmal types and checked evidence or supply them through the safe layer's checker. A host implementation must satisfy the same conditions. An unchecked assertion by a host is an unsafe boundary and cannot serve as a kernel proof.
+
+| Client operation | Required outcome |
+| --- | --- |
+| Supply a copied shared-read handle to a function that performs two reads | Allowed when the handle and its captures are copyable and the grant remains live. Each executed read still occurs. |
+| Supply an exclusive action to a generic function that puts its argument into two independently usable fields | Reject at the safe boundary. The core typing of the ordinary pair constructor alone supplies no copy permission. |
+| Build a record with the same fields as an ownership interface | Matching structural fields supplies no fresh storage grant. Every operation that needs one must obtain its authority from a valid source. |
+| Construct a public nominal wrapper around a number equal to a machine address | The wrapper distinguishes types. It grants access only if the checked interface also establishes the required authority. |
+
+In a branch that moves an exclusive handle, its old binding becomes unusable. After a join, a use of that binding must be valid along every path that can reach it. For example, if one branch moves `x` into a returned action while another retains `x`, a common following statement cannot use `x` unconditionally. Two inserted references to the same noncopyable lexical default undergo exactly the checks that two written references would. Merely mentioning a value in a type during checking issues no request and grants no extra runtime access.
+
 ### Borrows in deferred computations
 
 A deferred computation that borrows a region carries that borrow for as long as it can still access the region. This includes access by a continuation or by another usable copy of the description. A function may return the computation if the caller can keep the borrow valid through its use.
@@ -38,6 +53,17 @@ Suppose a function borrows a nonempty buffer and returns a computation that read
 | Construct the read, release the buffer, then execute the read. | Rejected. Offset zero was in bounds at construction, but the borrow would outlive its storage. |
 
 If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
+
+### When a pending operation releases a borrow
+
+| Execution state | Consequence of discarding the user-visible handle |
+| --- | --- |
+| Constructed, never started | The description can release its capture if no other usable handle or continuation retains it. No device request occurred. |
+| Started, still pending | The executor must keep the storage grant live for the device. Dropping the user's reference cannot make the bytes available for conflicting use. |
+| Cancellation requested | The same restriction lasts until the executor knows that further access is impossible. Requesting cancellation alone supplies no such evidence. |
+| Completed, or cancellation confirmed with no further access | The pending use releases its grant. Any reusable handle still capable of starting another access continues to hold its own borrow. |
+
+For instance, if the last user-visible handle to a pending write disappears, an implementation can transfer the grant to a pending-operation table. It can also use another ownership representation with the same lifetime. Reusing the bytes while the device can still write is invalid in either representation. A target on which cancellation cannot be confirmed must keep the grant live until completion or until its execution contract otherwise establishes quiescence.
 
 ### Moving and running a borrowed action
 
@@ -73,6 +99,14 @@ A layer above raw memory can expose a region with a known byte length. Its check
 
 The check uses the length of the granted region, even if the backing memory extends beyond it. If an in-bounds load faults, the [raw operation’s target contract](#raw-memory-access) governs that fault. The bounds error reports only a failed range check. [Handling a recoverable error](errors.md#recoverable-errors)
 
+### Checked ranges and disjoint subregions
+
+For a grant of `L` bytes, a range with offset `o` and length `w` is within the grant exactly when `0 ≤ o ≤ L` and `0 ≤ w ≤ L − o` in mathematical integers. Check the offset before subtracting. The rule accepts a zero-length range at `L`. A load of positive width at that offset fails the check. In a 32-bit calculation, adding 4 to offset 4,294,967,294 wraps to 2. Such a four-byte range fails even in a grant of 4,294,967,295 bytes. The wrapped end is no evidence for bounds.
+
+To split an exclusively borrowed byte range at `p`, check `0 ≤ p ≤ L`. On success, lend the half-open subranges `[0,p)` and `[p,L)` from the same storage. Offset zero in the second view denotes offset `p` in the parent. The parent cannot grant overlapping access while either child or its pending accesses are live. On failure, lend no children and leave the original grant usable. The split can be implemented by a library or by a host satisfying the same contract.
+
+For a four-byte grant, split points 0 and 4 each give one empty child and one four-byte child. Splitting at 5 fails. An empty view owns access to no bytes and authorizes no dereference. Comparing offsets in different views first requires identifying the underlying storage and translating both ranges into it. In-bounds byte access alone establishes neither alignment nor the validity of a typed value.
+
 ## Storage identity and overlapping regions
 
 A memory value identifies storage. Passing it to a function preserves that identity. Deriving a subregion changes the range of offsets in view and preserves the identity of each byte in that range.
@@ -98,10 +132,24 @@ A pure model can represent the device as a queue. Each read removes its head and
 
 An [operating system](operating-systems.md) may supply mappings or enforce access permissions on a hosted target. A machine address alone does not grant a program access to an OS service.
 
+### A processor operation with an explicit handler
+
+For an x86 environment that grants access to `CPUID`, a CPU capability can supply the following request. The caller passes the leaf and subleaf as unsigned 32-bit words and receives the four result words when the request executes.
+
+```sigmal
+&{
+    cpuid : U32 -> U32 -> M (&{ eax : U32; ebx : U32; ecx : U32; edx : U32; });
+}
+```
+
+The x86 handler supplies the leaf in EAX and the subleaf in ECX for leaves that use it. It returns the instruction's EAX, EBX, ECX, and EDX values. The profile must say where execution is permitted and give the instruction's ordering and failure contract when it exposes that behavior. A model handler can instead look up the pair in an explicitly supplied table. Neither elaborating the request nor checking the result type queries the build host's CPU. [Intel instruction reference](https://www.intel.com/content/dam/develop/external/us/en/documents/architecture-instruction-set-extensions-programming-reference-806695.pdf#page=17)
+
+A bare Wasm target has no implicit x86 CPU capability. If an entry requires one and has no implementation or declared host import to supply it, the build reports the missing requirement. Code consuming a result record already supplied by its caller has no such dependency.
+
 ## Allocation and representation
 
 The pure core gives values immutable semantics. A backend needs representations for records and inductive values that support projection and pattern matching. An allocator can manage storage explicitly, and a library can provide a default allocator or reference-counted values. Freestanding execution requires no tracing garbage collector or mandatory managed runtime.
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-Lifetime syntax, how the safe layer establishes disjointness, the borrow-checking algorithm, and destruction remain [open design questions](open-questions.md).
+The checked split above establishes disjointness for adjacent subregions. Lifetime syntax, other forms of disjointness evidence, the borrow-checking algorithm, and destruction remain [open design questions](open-questions.md).

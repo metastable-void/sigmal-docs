@@ -48,6 +48,22 @@ The frame stores a type `X : $ { 0 }`. That field places the frame, and this def
 
 The `pure` operation constructs a finished result. To bind a program to a function `g`, apply `g` to the value in a `Pure` node. At a `Step`, keep the answer type and request, and replace the continuation with one that binds `f.k x` to `g`. Constructing this description performs no I/O.
 
+### Sequencing across two universes
+
+For fixed `Op`, this dictionary sequences the displayed `Free`. All names in it are ordinary bindings. The carrier maps types in `$ { 0 }` to types in `$ { 1 }`.
+
+```sigmal
+&{
+    pure : \ (A : $ { 0 }) -> A -> Free Op A;
+    bind : \ (A : $ { 0 }) (B : $ { 0 })
+           -> Free Op A -> (A -> Free Op B) -> Free Op B;
+}
+```
+
+The dictionary type lives in `$ { 1 }`. Each operation quantifies over small types, and its largest computation type is `Free Op B : $ { 1 }`. For `p : Free Op A` and `g : A -> Free Op B`, the two equations are `bind A B (Pure a) g = g a` and `bind A B (Step f) g = Step f′`. The new frame keeps `f.X` and `f.op` and uses `λ x. bind A B (f.k x) g` as its continuation. The [recursor for continuation children](core/kernel-inductives.md#a-continuation-as-a-family-of-children) justifies that recursive occurrence by taking the motive at `p` to be `(A -> Free Op B) -> Free Op B` and applying the result to `g`.
+
+The interpreter below can return a computation in a smaller carrier `M : $ { 0 } -> $ { 0 }`. Its `m.bind` sequences that carrier. Supplying the small-carrier dictionary where the displayed `Free` dictionary is required fails the carrier-type check.
+
 ## Interpretation
 
 A handler translates a request for an answer of type `X` into a computation of type `M X`. The caller chooses `M` and supplies its sequencing operations. For `Op` and `M` of type `$ { 0 } -> $ { 0 }`, the handler is an ordinary record.
@@ -75,3 +91,20 @@ A Sigmal program can run an infinite loop only through an explicit effect system
 For one connection, the server can use a network capability to obtain request bytes and pass them to a pure parser of type `Bytes -> Result Request ParseError`. The parser needs only the bytes. The server inspects its result and chooses the next effect, such as writing a response or closing the connection.
 
 The repetition belongs to the execution semantics of the server effect. The connection-handling function still has to terminate when it constructs its computation.
+
+### A reference execution for a repeating handler
+
+Here is a complete protocol for a sequential server handler. It is one possible capability supplied by an environment. Its state holds the listener and either the pending accept, the active connection, or the terminal outcome. Its connection function is a total Sigmal function with interface `Connection -> M (Result Unit E)`. It constructs a description to run on the active connection.
+
+| Current state and event | Next state and observation |
+| --- | --- |
+| Ready to accept | Issue one accept request and record it as pending. |
+| The pending accept has no answer | Keep waiting on that request. Issue no second accept and invoke no continuation. |
+| Accept delivers connection `c` | Transfer `c` to the active handler, construct its description once, and run it. |
+| The handler returns `Ok unit` | Close its connection once, then become ready to accept. |
+| The handler returns `Err e` | Close its connection once and finish with `Err e`. A later success continuation does not run. |
+| The target executes an abort | End this execution without returning a value to either continuation. Any external resource reclamation follows the target's abort contract. |
+
+For this model, assume accept and close succeed when they complete and the handler relinquishes all connection borrows before it returns. One transition is a total function of the current model state and an explicit event. A test can iterate that function on a finite list of events. With connections `a` and `b` handled successfully and no third answer, the trace is `accept, handle(a), close(a), accept, handle(b), close(b), accept`. Further polls without input leave the last accept pending. If `b` returns `Err e`, the trace ends at `close(b)` with result `Err e`. If it aborts during handling, the ordinary close continuation is never reached. The execution engine can keep accepting indefinitely. Checking the description or evaluating any finite model trace terminates.
+
+A generic sequencing dictionary need not implement this protocol. A library that requires exactly one response to each completed request must specify that behavior in its handler contract. A continuation that holds an exclusive borrow can be retained only while its grant remains live. Running it twice in succession needs a reusable handle and completion of the first run. Starting both runs with overlapping exclusive access fails the ownership requirement. Skipping a continuation does not by itself cancel work already using its captures. [Borrowed actions](machine-and-memory.md#moving-and-running-a-borrowed-action)

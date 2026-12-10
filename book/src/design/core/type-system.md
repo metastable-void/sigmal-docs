@@ -6,6 +6,21 @@ Sigmal's pure core is a dependently typed calculus with structural type identity
 
 Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative.
 
+### Crossing finite universe levels
+
+Finite universes are exact. A term whose type is `$ { i }` checks at an expected universe `$ { j }` by conversion when the two levels normalize to the same natural number. A strict inequality `i < j` does not supply a conversion. This rule applies to arguments, result annotations, fields, and lexical default lookup.
+
+To use a small type at a higher finite level, explicitly construct its **lift**. For finite levels `i < j` and `A : $ { i }`, the lifted type lives in `$ { j }`. It has an introduction map from `A` and an elimination map back to `A`. Unwrapping a just-wrapped value computes to the original value. A one-constructor family declared in the destination universe can provide these operations in a library. The following names stand for a lift from level zero to level one and its operations.
+
+| Expression | Judgment |
+| --- | --- |
+| `identity 1 Nat 3` | Rejected. The type argument must live in `$ { 1 }`. |
+| `identity 1 ($ { 0 }) Nat` | Accepted. The type argument `$ { 0 }` itself lives in `$ { 1 }`. |
+| `identity 1 (Lift01 Nat) (up01 Nat 3)` | Accepted with result type `Lift01 Nat`. |
+| `down01 Nat (up01 Nat 3)` | Reduces to `3 : Nat`. |
+
+Here `identity` is the [universe-generic function](syntax.md#bindings-and-functions). The lift makes a higher-level carrier available explicitly. Its name and the names of its maps are ordinary library bindings.
+
 ## Natural and signed integers
 
 `Nat` is the type of nonnegative integers. `Int` is its signed counterpart and contains every mathematical integer. Both types live in `$ { 0 }` and have unbounded range. In particular, addition and multiplication on `Int` give exact integer results at every target word size.
@@ -70,11 +85,24 @@ Suppose the universe level of a result type depends on a parameter `u : Nat`. If
 
 For example, consider the type of [`identity`](syntax.md#bindings-and-functions). At a fixed level `u`, the type `\ (A : $ { u }) -> A -> A` lives one level above `u` because it quantifies over types in `$ { u }`. Binding `u` gives the full type `\ (u : Nat) (A : $ { u }) -> A -> A`. Its level is ω. A compile unit may return the function itself, store it in a record, or pass it as an argument before choosing any finite level.
 
-The checker infers ω. Source expressions of the form `$ { e }` still require a finite natural number, so ω cannot serve as the `u` argument to `identity`. Predicativity also applies at ω. Classifying the universe at ω itself requires the higher level ω + 1.
+The first profile has no source spelling for ω or its successors. The checker infers these levels for types that require them. Source expressions of the form `$ { e }` still require a finite natural number, so ω cannot serve as the `u` argument to `identity`. Predicativity also applies at ω. Classifying the universe at ω itself requires the higher level ω + 1.
+
+### Storing a universe-generic function
+
+Let `G` stand for the full type of the universe-generic identity above. The checker assigns `G` level ω. In a product whose domain and codomain levels are already determined independently of its binder, take their maximum. The same maximum rule applies to a record with a fixed finite list of independently determined field levels. For comparison, every finite level is below ω, and ω is below its successor.
+
+| Type being classified | Level | Reason |
+| --- | --- | --- |
+| `&{ id : G; count : Nat; }` | ω | Its field types live at ω and zero. |
+| `R -> Nat`, where `R` is that record type | ω | The domain type lives at ω and the result type at zero. |
+| The universe classifying `G` | ω + 1 | The universe at ω itself has the successor level. |
+| `Nat -> $ { 0 }` | 1 | The result type is a fixed universe, independent of the argument. |
+
+Given `api : R`, the field `api.id` still has type `G`. Applying it at finite levels zero and one does not change the type of the stored field between calls. No entry in the table requires a source spelling for the universe at ω.
 
 ## Records and dependent fields
 
-A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies.
+The [kernel rules for records](kernel-records.md) define formation, field checking, structural comparison, and projection for concrete keys. A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies.
 
 ```sigmal
 HasDefault = &{
@@ -91,13 +119,13 @@ natDefault.default
 
 For any `d : HasDefault`, the projection `d.default` has type `d.A`. When checking `natDefault`, substituting `Nat` for `A` makes the expected type of `default` concrete. The record type `HasDefault` itself lives in `$ { 1 }` because one of its fields ranges over `$ { 0 }`.
 
-Record type equality compares keys and the types at matching keys, with references to corresponding fields identified. Reordering independent declarations preserves the type when the bindings stay the same. For instance, `empty : A` and `append : A -> A -> A` can appear in either order after a field `A`. Records with entirely independent fields follow the same rule. Two record values of the same type compare structurally by their corresponding fields. These rules specify type checking and equality. A foreign interface that exposes the record directly selects its [target layout](../ffi.md#foreign-record-layout).
+Record type equality requires the same key set and compares the types at matching keys, with references to corresponding fields identified. There is no implicit width subtyping. Reordering independent declarations preserves the type when the bindings stay the same. For instance, `empty : A` and `append : A -> A -> A` can appear in either order after a field `A`. Records with entirely independent fields follow the same rule. Two record literals of the same type compare structurally by their corresponding fields. These rules specify type checking and equality. A foreign interface that exposes the record directly selects its [target layout](../ffi.md#foreign-record-layout).
 
 A dependent pair (Σ-type) packages a value `a : A` with a value of type `B a`. With `A` and `B` in scope, `&{ first : A; second : B first; }` expresses that pair with named projections. The same relationship can also be expressed with a single inductive constructor taking `a` and then an argument of type `B a`. The two representations support the same pairing operation. Choosing an inductive representation does not make its type definitionally equal to a record type.
 
 ## Inductive families and elimination
 
-An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family, and recursive occurrences must be strictly positive. Here `S` is the successor on natural numbers.
+An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family. The first profile checks [strict positivity for direct children, products, and structural record fields](kernel-inductives.md#checking-a-directly-recursive-declaration). Nested recursive occurrences under another family and mutual declaration groups are unsupported. Here `S` is the successor on natural numbers.
 
 ```sigmal
 Vec =
@@ -108,7 +136,28 @@ Vec =
     };
 ```
 
-Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types.
+Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types under a [correspondence for their recursive binders](kernel-inductives.md#comparing-separately-declared-families).
+
+### A type constructor with a unique identity
+
+A [nominal type expression such as `&@ UserId { value : Nat; }`](syntax.md#nominal-type-expressions) returns a type with an identity and ordinary public field names. A local unique symbol can also serve directly as the key of a data constructor. For example, let two **distinct** logical compile units each contain exactly this source.
+
+```sigmal
+brand = @{};
+Box = \ (A : $ { 0 }) -> $ { 0 }
+    = #{
+        @{ brand } : A -> Box A;
+    };
+Box
+```
+
+Each unit returns a type constructor of type `$ { 0 } -> $ { 0 }`. Suppose the resolver supplies the first as `.left` and the second as `.right`. The declarations have different constructor keys because the two `brand` sites belong to different units. Consequently `.left Nat` and `.right Nat` are distinct types even though both wrap a single `Nat`. The following function fails at its body.
+
+```sigmal
+\ (x : .left Nat) -> .right Nat = x
+```
+
+If `.alias` refers to the same producing unit as `.left`, the analogous function from `.left Nat` to `.alias Nat` checks. Applying `.left` to another element type preserves the constructor site and changes its type argument. An ordinary local alias such as `UserId = Nat;` cannot introduce such a distinction. This encoding uses the existing [structural family comparison](kernel-inductives.md#comparing-separately-declared-families) and the [site identity rule](#identity-of-a-local-symbol). A library can expose ordinary named functions for constructing and inspecting its wrapped values.
 
 ### Coverage for indexed matches
 
@@ -126,7 +175,7 @@ The `first` function above takes `xs : Vec Nat (S n)`. Its single `Cons` arm can
 
 ### Structural recursion and induction
 
-The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive.
+The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive. The [kernel equations](kernel-inductives.md) give the branch types and reductions for natural numbers, vectors, equality, empty elimination, and continuation children.
 
 For `Vec A`, write `P n v` for the desired result type at `v : Vec A n`. The `Nil` branch supplies a result of type `P 0 Nil`. The `Cons` branch receives `k`, the element `a`, the tail `xs : Vec A k`, and the recursive result of type `P k xs`. From these it must produce a result of type `P (S k) (Cons k a xs)`.
 
@@ -135,6 +184,10 @@ A constructor can also store a family of children in a record. In [`Free Op A`](
 ## Conversion and proofs
 
 Definitional equality uses reduction and structural comparison. Applying a lambda substitutes its argument into the body. Projecting a field of a record literal selects its value. Matching a known constructor selects its branch. At const-required positions the checker compares normalized values.
+
+Kernel conversion compares terms by reduction and structure, including under binders. It has no eta rule for functions or records. For an unknown `f : A -> B`, the expression `\ (x : A) -> B = f x` is a lambda and does not convert to `f` merely by removing its fresh argument. If `f` unfolds to the identity function, reducing under the lambda can still make the two terms alpha-equivalent. For an unknown `d : HasDefault`, the literal `&{ A = d.A; default = d.default; }` likewise does not convert to `d`. Projecting either expression at `default` gives definitionally equal terms.
+
+Program-level equality uses the [comparison dictionary](../typeclasses.md#equality-dictionaries) selected by the caller. Its Boolean result has no role in conversion.
 
 For claims that conversion alone cannot establish, supply a proof. Propositional equality is itself an inductive family. For example, equality at the lowest universe can be written as follows.
 
@@ -165,6 +218,45 @@ The kernel can check the whole function as a closed term. Its type says exactly 
 
 ## Symbols and static keys
 
-`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. Construction and equality must be deterministic for fixed inputs and implementation. Symbols require no global registry.
+`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry.
 
-In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
+In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. A [generic selector](index.md#generic-projection-keys) must justify the requested field in its signature and body. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
+
+### Text-derived symbol identity
+
+For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
+
+| Scalars in the first text | Scalars in the second text | Key comparison |
+| --- | --- | --- |
+| U+0061 | U+0061 | Equal, even from two separately elaborated units. |
+| U+00E9 | U+0065 U+0301 | Distinct, although both can display as é. |
+| U+0041 | U+0061 | Distinct. |
+
+For `count`, the bare key, the quoted key, and injection of `.std.core.TextSym "count"` all supply the same five scalars. A record type containing two of those spellings as field declarations fails the duplicate-key check. An implementation may intern keys, but a consumer importing a type from another unit must compare the underlying symbol values. A user comparison function can offer different text comparisons without affecting key identity.
+
+### Other symbol constructors
+
+The first profile also admits natural-number symbols, finite byte-array symbols, and local unique symbols. The constructor is part of the key's identity. A numeric, byte, or local key is always distinct from a text-derived key, even if a diagnostic prints them alike.
+
+- `.std.core.NatSym` maps a `Nat` to a symbol. Two such symbols are equal exactly when their natural numbers are equal. Leading zeros or a different numeral base do not change the number.
+- `.std.core.BytesSym` maps a finite byte sequence to a symbol. Both the length and every byte in order must agree. A zero byte anywhere in the sequence is significant. This operation accepts an empty byte sequence.
+- A local unique symbol compares by the identity of its introduction. A display name, when present, supplies no equality with another local symbol. Generating or importing this identity must respect [pure normalization](index.md#compile-time-normalization).
+
+With the two standard constructors in scope, `NatSym 0x41` and `NatSym 65` yield one key. `BytesSym b"A"` and `BytesSym b"\x41"` yield another. Both are distinct from `TextSym "A"`, and `BytesSym b"\x00A"` differs from all three. Two resolvers receiving the same numeric or byte payload must produce equal keys for the same constructor. No assignment of process-local intern numbers can alter these results.
+
+The expression `r.@{ NatSym 65 }` selects a numeric field directly. A [wildcard binding](../compile-units.md#bringing-record-fields-into-scope) requires keys with identifier spellings. A numeric or byte key has none. Use an explicit projection to bind its value to a source name.
+
+### Identity of a local symbol
+
+A [named `key = @{};` definition](syntax.md#declaring-a-local-unique-symbol) or the [anonymous identity of a nominal type expression](syntax.md#nominal-type-expressions) introduces a site `s`. The core value `(localSym s)` refers to that particular site. A site is identified within a resolved logical unit and its pinned definition. Distinct introduction sites in that unit are distinct even when they have the same source spelling in different scopes. Two different logical units containing identical source introduce different local symbols. Loading the same pinned unit through two aliases or storage backends preserves its sites. An interface returning a symbol retains the producer's site reference as a dependency.
+
+For a fixed source input, a producer can identify each site by its ordinal among named and anonymous local-symbol introduction sites in source order, paired with the logical unit and its input identity. A producer of checked terms instead carries the site identities of its checked declarations. A consumer must preserve the correspondence on replay. A physical pathname, database-generated row number unrelated to logical identity, memory address, or counter incremented during evaluation cannot determine the key.
+
+| Operation | Result |
+| --- | --- |
+| Call a function twice when its body returns the symbol of one local declaration | Both calls return the same key. Inlining or specializing the function preserves that site. |
+| Import that returned key and use it to project a field in another unit | The projection selects the producer's field, provided the imported key normalizes to that site. |
+| Evaluate two local declarations with identical display names | The keys differ. A display name is not part of the comparison. |
+| Re-export a key through two intermediate units | Both paths refer to the original site. Neither intermediate unit creates a new key. |
+
+A value carrying a local symbol may escape its defining scope. Direct projection can use that value as its key. A wildcard cannot invent an identifier spelling for it. If a new revision is checked, the build must resolve its references against the identified producer inputs. Merely finding a declaration with the old display name does not establish that it is the earlier site.

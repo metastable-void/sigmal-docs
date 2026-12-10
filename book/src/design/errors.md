@@ -22,3 +22,9 @@ An effectful operation can return `M (Result A E)`. Its continuation receives th
 A target may supply an explicit abort capability for unrecoverable failures. A panic operation using that capability constructs a computation of type `M A`. Executing the abort stops that computation before its continuation receives an `A`. Constructing the description obeys the ordinary [totality rule](core/index.md#evaluation), so panic cannot supply a missing value or proof in the pure core.
 
 Returning `Err e` gives the caller a value to inspect. Executing an abort offers no such recovery through `Result`. Whether a target also supports stack unwinding is an [open design question](open-questions.md).
+
+### Executing an abort at a boundary
+
+A build binding for a function that can abort must account for that outcome. A normal ABI return is possible only when the computation produced a value of the declared result type. For an abort-only binding, execution passes control to the supplied abort handler and never runs the ordinary continuation. In particular, a caller borrowing a buffer until normal return cannot assume that a pending device access has completed just because abort was requested.
+
+For example, suppose `read` has type `M (Result U8 E)` and a continuation starts a second read on `Ok`. If the first operation completes with `Err e`, a matching error branch can return `Err e` and skip the second request. If the target aborts during the first operation, neither match branch receives a value. A binding that promises an ordinary C result must specify how it handles the terminal outcome, for example by transferring control to a nonreturning target handler. Cross-language unwinding requires a separately declared ABI and cleanup contract on both sides. [Borrow release](machine-and-memory.md#when-a-pending-operation-releases-a-borrow) · [Foreign binding descriptions](ffi.md#logical-binding-description)

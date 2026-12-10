@@ -1,0 +1,155 @@
+# Constructors and recursors
+
+A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. They cover motives at any concrete finite level. [Inductive families](type-system.md#inductive-families-and-elimination)
+
+## Core forms
+
+```text
+(ctor D k)
+(elim D ℓ params P branches indices t)
+```
+
+`D` identifies a checked family declaration. Its interface distinguishes uniform parameters from indices and gives a type for each constructor. `(ctor D k)` has the declared constructor type abstracted over the family's parameters. Applying it to parameters and constructor fields uses ordinary application. Its result determines the indices. A constructor name in the examples below abbreviates its reference with the indicated parameters supplied.
+
+In `elim`, first check the parameters against the family parameter telescope (an ordered list in which later types can use earlier arguments). The motive `P` takes the family's indices and a value at those indices and returns a type in `(U ℓ)`. Check each branch against its generated type, with one branch per constructor key. Check the supplied indices and the scrutinee `t : D params indices`. The result type is `P indices t`. Looking up branches by key makes the term independent of constructor declaration order.
+
+When the scrutinee reduces to a saturated constructor, select its branch and apply the computation equation for that constructor. When the scrutinee stays neutral, such as a bound variable, the elimination can stay neutral at its checked result type. Surface coverage may omit impossible arms. Kernel elimination still accounts for every constructor through its motive and branches.
+
+The following equations use ordinary mathematical application and lambda notation for [core applications and annotated lambdas](kernel.md). Their binder and result types are supplied by the displayed branch interfaces. Each recursor name abbreviates the single `elim` form above.
+
+## Checking a directly recursive declaration
+
+The first kernel checks one family at a time. Its core declaration supplies a parameter telescope, an index telescope, a result universe, and constructors keyed by distinct symbols. Check the telescopes and result sort before putting the family's own head in scope for its constructor signatures. Each constructor supplies an ordered telescope of fields and a result headed by this family. Check the fields successively, then check that the result applies the family to its unchanged uniform parameters and to well-typed indices. The constructor's full outer telescope is peeled off before checking the shapes of its fields.
+
+At a fixed finite result level, every stored constructor field must have a type whose universe is at most that level. For example, storing `X : (U 0)` requires at least level one. An external parameter `A : (U 0)` shared by every constructor does not itself constitute a stored field. A family at level zero can store an element of `A`. Formation does not coerce a low-universe type argument into a higher expected universe.
+
+For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
+
+| Field shape | Check and recursive children |
+| --- | --- |
+| A type with no occurrence of the family | Check it as an ordinary field. It contributes no recursive child. |
+| The family applied to its uniform parameters and indices | Check the parameters and indices in scope. The arguments must themselves be free of the family head. The value in the field is one child at those indices. |
+| A dependent product | Its domain must be free of the family. Apply the same shape check to its codomain under the binder. A value of the product supplies the children selected by an argument. |
+| A structural record type | Check each field by these same rules in its dependent field context. Obtain each child through its record projection. |
+
+An occurrence in a product domain is rejected even under two nested arrows. For example, a field of type `Bad -> Nat` fails, as does an alias that unfolds to that type. A recursive occurrence under another type constructor, such as `List (Tree A)` while defining `Tree`, needs a nested-inductive rule and is unsupported in this profile. Mutually recursive declaration groups are also unsupported. Report those forms at declaration checking. They cannot supply a recursor or a trusted rule.
+
+The check admits `Vec A k` as a direct tail and the frame field `k : X -> Free Op A` as a function selecting a child. The result indices of constructors are checked separately from the field shapes. For example, `Vec A (S k)` is the result of `Cons`, while its child has type `Vec A k`.
+
+### Generating the branch hypotheses
+
+Pass the constructor's original field arguments to its branch in telescope order. Then, in the same order, pass one induction hypothesis per field containing any recursive children. For a direct child `v : D params i`, its hypothesis has type `P i v`. For a function-valued field `f`, abstract over its argument and derive the hypothesis for `f x`. For a record field, project its recursive components from the actual record value, substituting its earlier projections in dependent types. If precisely one component contributes a hypothesis, pass that hypothesis directly. If several contribute, pass a record of hypotheses keyed by those components. This keeps independent record fields reorderable. A field containing no children adds no hypothesis.
+
+In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The `Step` branch below receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
+
+## Comparing separately declared families
+
+For two already checked, singly recursive structural family declarations, compare their definitions under a correspondence for the two recursive binders. This compares the finite declarations without repeatedly unfolding a reference to the family currently being compared.
+
+1. Compare the parameter and index telescopes in order, bringing corresponding binders into scope. Their roles, types, and declared result universes must agree. Require the same set of constructor keys.
+2. For each matching key, compare its constructor type by conversion under that correspondence. Bound field names may differ. At an application of the two corresponding self references, the heads match. Still compare all supplied parameter and index arguments.
+3. The families agree when every constructor comparison succeeds. To compare two applications of the resulting families, also compare the actual arguments to those applications. Pairing recursive heads alone establishes no equality between different arguments.
+
+For example, two units can separately declare the book's `Vec` with different local binder names and opposite ordering of `Nil` and `Cons`. Both `Cons` results contain the matched family head applied to `A` and `S k`, so they agree. Changing one result index to `k` fails the comparison against `S k` for a fresh `k`. Likewise, a match between the two declarations does not equate `Vec Nat 0` with `Vec Nat 1`. Recursors select branches by the matching constructor keys. A [local unique symbol](type-system.md#identity-of-a-local-symbol) used as a key retains its site identity during this comparison.
+
+Apply this rule to ordinary inductive declarations. A profile primitive with no checked inductive declaration needs its own conversion rule. The first profile rejects mutually recursive declaration groups.
+
+## Nominal type expressions
+
+The surface expressions [`&@ Id { … }` and `#@ Id { … }`](syntax.md#nominal-type-expressions) return types carrying an identity. Two types with different identities can expose the same fields or constructor names and carry the same data. An ordinary type alias preserves the type value it refers to. Ordinary record and inductive expressions keep their structural comparison rules.
+
+### Expansion of a nominal family
+
+Let `b : Sym` stand for the normalized key supplied by the source expression. For an anonymous identity, `b` is the single `(localSym s)` introduced by the identity operand at this site. For a supplied key, use its normalized value without minting another identity. Translate a nominal inductive body to an ordinary structural family with one additional uniform parameter `brand : Sym`. Translate each recursive reference to use that same parameter. The value of the expression is the underlying family applied to `b` and its other supplied arguments. Introduction, matching, and induction use the ordinary core constructor and eliminator with the brand supplied. A constructor keeps its public key.
+
+For a one-constructor family with payload type `A`, the following terms show the expansion.
+
+```text
+Wrapped (brand : Sym) (A : U 0) : U 0
+  Wrap : A -> Wrapped brand A
+
+Wrapped userKey Nat
+Wrapped orderKey Nat
+```
+
+Conversion compares the structural family and all its arguments, including the brand. With distinct keys, the last two terms are distinct types. Sharing a key also cannot make incompatible payload types convertible. For a parameterized or indexed family, keep the parameters and indices in the comparison. A family inside a function can depend on an enclosing binder. To close such an interface, abstract the free locals needed by the family and their types in dependency order and carry their arguments. The same brand cannot make an earlier payload readable at a different captured type.
+
+Aliasing or re-exporting the type value preserves its identity. The brand parameter can be erased when it has no runtime use. Elaboration requires no runtime symbol allocation, global registration, or conversion between incompatible types.
+
+### Expansion of a nominal record
+
+Use the same family construction for a nominal record, with one constructor taking the underlying structural record as its payload. To check a record literal against the nominal type, check its fields against the underlying record type and then apply the wrapper constructor. To project a field, eliminate the wrapper to obtain the payload and apply the ordinary record projection. For a dependent field, earlier field projections in its result type use the same expansion. The checked interface exposes these introduction and projection rules to consumers.
+
+For two nominal record types `UserId` and `OrderId` both declaring `value : Nat`, a variable `u : UserId` cannot be returned directly as an `OrderId`. A function with result annotation `OrderId` can explicitly return `&{ value = u.value; }`. It constructs a new value at the required type. With `Alias = UserId;`, the same variable can be returned directly as an `Alias`. These judgments depend only on core conversion and elaboration of the literal. An equality dictionary can choose how to compare ID values without changing these judgments.
+
+A public nominal record with a public initializer still allows its callers to construct values. An ownership interface that grants authority additionally needs checked construction and usage restrictions. Foreign layout remains an explicit [ABI choice](../ffi.md#foreign-record-layout).
+
+## Unit
+
+The first profile supplies an ordinary inductive type `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. The abstract core value is `(ctor Unit unit)`, where `Unit` identifies that family and the second `unit` is its constructor key.
+
+A block or compile unit with no final expression elaborates to this constructor after its local definitions. The elaborator uses the profile's checked declarations even when no prelude has been opened. An empty block therefore has type `Unit`. In `{ unit = 7; {} }` the local name denotes a number, and the empty inner block still returns the standard constructor. A discarded effect description followed by the implicit unit result performs no effect.
+
+For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Unit ℓ [] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
+
+## Natural numbers
+
+For `n : Nat`, let `P n : (U ℓ)`. Supply `z : P 0` and a step taking `k : Nat` and `ih : P k` to `P (S k)`. Write `N n : P n` for this elimination of `n`.
+
+```text
+N 0      → z
+N (S k)  → step k (N k)
+```
+
+A numeral checked at `Nat` represents zero followed by its number of successors. Consequently `4` converts to `S 3`, and `0` cannot convert to `S k`. Binary or other compact internal representations must give the same comparisons and the same recursor equations. Taking `P n = Nat`, `z = 0`, and `step k ih = S (S ih)` gives `N 2 = 4`. At a variable `n`, this computation supplies no rule for guessing `n` from `N n`.
+
+## Vectors
+
+Fix `A : (U 0)`. For `n : Nat` and `xs : Vec A n`, let `P n xs : (U ℓ)`. Each key determines a branch type.
+
+| Key | Branch type |
+| --- | --- |
+| `Nil` | `P 0 Nil` |
+| `Cons` | For `k : Nat`, `a : A`, `tail : Vec A k`, and `ih : P k tail`, return `P (S k) (Cons k a tail)`. |
+
+With these branches, write `V n xs` for the eliminator. Its type is `P n xs`.
+
+```text
+V 0 Nil                    → nilBranch
+V (S k) (Cons k a tail)    → consBranch k a tail (V k tail)
+```
+
+For a right fold with `seed : B` and `step : A -> B -> B`, take the constant motive `P n xs = B`, the empty branch `seed`, and the cons branch `λ k a tail ih. step a ih`. On a two-element vector containing `a` then `b`, the result reduces to `step a (step b seed)`.
+
+**The head of a nonempty vector.** Define `HeadResult : Nat -> (U 0)` by natural-number elimination, with `HeadResult 0 = Unit` and `HeadResult (S k) = A`. The motive of this Nat elimination returns `(U 0)`, whose own type is `(U 1)`. Now instantiate vector elimination as follows, with `unit : Unit`.
+
+```text
+params    = [A]
+P         = λ n xs. HeadResult n
+branches  = { Nil ↦ unit, Cons ↦ λ k a tail ih. a }
+indices   = [S n]
+scrutinee = xs : Vec A (S n)
+```
+
+The `Nil` branch checks at `Unit`, and the `Cons` branch checks at `A`. The resulting type reduces to `A` at the supplied index `S n`. This derives the single-arm source example without a primitive cast or an unchecked assertion that the missing arm is impossible. A scrutinee of type `Vec A (double n)` with unknown `n` does not give the same reduction. [Surface coverage](type-system.md#coverage-for-indexed-matches)
+
+## Equality and empty elimination
+
+Fix `A : (U 0)` and `x : A` in the book's equality family. Its index is `y : A`. The motive takes `y` and `p : Eq A x y` to a type `P y p`. The sole branch has type `P x Refl`. Given `p : Eq A x y`, the eliminator returns `P y p`, reducing to that branch when applied at `x, Refl`.
+
+For transport along `p`, take `B : A -> (U ℓ)` and `b : B x`. The core elimination is `(elim Eq ℓ [A, x] (λ y p. B y) {Refl ↦ b} [y] p)`. Its type is `B y`, and transporting along `Refl` returns `b`. A proposed `Refl : Eq Nat 0 1` fails checking at the index, before elimination.
+
+For a checked family `Empty : (U 0)` with no parameters, indices, or constructors, `(elim Empty ℓ [] P {} [] e)` has type `P e` under `e : Empty`. The empty branch map is complete. This term still requires an argument `e` to produce a result.
+
+## A continuation as a family of children
+
+Fix the parameters `Op` and `A` from the [Free definition](../effects.md#the-free-construction). For `p : Free Op A`, let `P p : (U ℓ)`. The `Pure` branch takes `a : A` to `P (Pure a)`. The `Step` branch takes the frame `f` and a function `ih : (x : f.X) -> P (f.k x)` to `P (Step f)`. Write `F p` for the eliminator with those branches.
+
+```text
+F (Pure a)  → pureBranch a
+F (Step f)  → stepBranch f (λ x. F (f.k x))
+```
+
+For the interpreter, `P p = M A`, `pureBranch a = m.pure A a`, and `stepBranch f ih = m.bind f.X A (h.handle f.X f.op) ih`. The step receives one function it can apply to an answer. Reduction does not enumerate all possible answers or run a device. A call on the original `Step f` has no corresponding recursive hypothesis. Giving the parent a local alias does not create one.
+
+The [declaration checker](#checking-a-directly-recursive-declaration) establishes the child shapes used here. Source syntax still needs a rule for obtaining its parameter and index telescopes.

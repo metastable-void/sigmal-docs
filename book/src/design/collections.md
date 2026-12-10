@@ -18,6 +18,12 @@ A buffer can lend its initialized elements as a slice. Borrowing a slice or taki
 
 Growing beyond capacity requires an explicit allocator and can fail. Safe code must keep the borrowed storage valid. In particular, it cannot reallocate a buffer while a slice of it is live. A deferred traversal holds its borrow while it or any pending read can still access the elements. Converting a list to a buffer is an explicit traversal that may allocate. [Deferred borrows](machine-and-memory.md#borrows-in-deferred-computations) · [Recoverable errors](errors.md#recoverable-errors)
 
+### Reserving space without losing the buffer
+
+A safe fallible reserve operation takes an explicit allocator, a buffer with initialized length `n`, and a requested additional capacity `k` in elements. On success its capacity is at least `n + k`, its length is still `n`, and its initialized elements have the same values in the same order. While reallocation is possible, no overlapping slice or pending access may use the old allocation. On a range, layout, or allocation error, the caller retains the original allocation, length, capacity, and initialized elements.
+
+Compute the requested element count and storage extent without machine wraparound before making a request. If the allocator cannot represent the layout, return an error. For a four-byte element, an allocation of 1,073,741,824 elements needs 4,294,967,296 bytes. An allocator with a 32-bit byte count cannot supply that request. Passing it a wrapped count of zero would violate the reserve contract. These outcomes allow a caller to retry, choose another allocator, or release the original buffer. A capacity growth factor remains an implementation choice.
+
 ## Ordered folds
 
 A caller can traverse any of these sequences by supplying a dictionary with a `foldLeft` operation. Starting with the caller’s seed, it applies the supplied step once per element, from first to last, passing each result to the next step. An empty sequence returns the seed. For example, with collection type `C`, accumulator type `B`, and result constructor `M` in scope, a dictionary for bytes has this record type.

@@ -34,6 +34,30 @@ The build takes an explicit export description. Each entry selects a checked Sig
 
 Export entries can use explicitly represented scalars and borrowed buffers. For a scalar, the description gives its target type and how to interpret its bits. For a buffer, it identifies the memory, the start and length representations, the length unit, the permitted accesses, and the duration of the borrow. The build rejects an export whose signature it cannot represent. An adapter can expose a record through scalars or a borrowed buffer. Passing a record directly requires an [explicit foreign record layout](#foreign-record-layout).
 
+### Logical binding description
+
+A build can receive the following information as structured values. A producer can store those values in a database, pass them through an API, or decode them from a file. The same checks apply in each case.
+
+| Part | Meaning |
+| --- | --- |
+| Direction and endpoint | For an export, identify a checked compile-unit value and any field projections and static arguments selecting the adapter. For an import, identify the checked local declaration the external implementation will supply. |
+| Target and external binding | Identify the target ABI, calling convention, external name, and optional version. A Wasm host import also identifies its import module. |
+| Ordered signature | Give the external parameter representations in calling order and the result representation. Associate them with the adapter's checked parameter and result types. |
+| Grants | For each borrowed range, give its memory identity or source, start argument, length argument and unit, required access, and lifetime. State the empty-range rule. |
+| Execution | Identify the checked adapter or supplied handler responsible for converting a target call into the selected computation, and for returning its ABI result. |
+
+Here are three instances. `sum` denotes the checked adapter for the checksum function and its byte-reading handler. For the native import, the local wrapper describes the foreign call as an effect and supplies its result to the continuation when executed. All three bindings use unversioned lookup.
+
+| Part | Native export | Native import | Bare wasm32 export |
+| --- | --- | --- | --- |
+| Endpoint | Export `sum` | Supply local foreign declaration `foreignSum` | Export `sum` |
+| External binding | x86-64 System V C ABI, `checksum` | x86-64 System V C ABI, `checksum` | Wasm function export `checksum` |
+| Arguments and result | `const uint8_t *data, size_t len` returning `uint32_t` | Same C declaration | `i32 offset, i32 len` returning `i32`, all interpreted as unsigned bits |
+| Memory | Per-call pointer, beginning at `data` | Lend the memory named by `data` for this call | Instance linear memory defined and exported as `memory`, beginning at `offset` |
+| Grant | Read `len` bytes until return. Permit null when `len = 0`. | Same grant, with no retention after return | Read `len` bytes until return under the [range rule](#exporting-a-checksum), including an empty range at a representable end offset. |
+
+Resolve the endpoint and check its static arguments before comparing the ABI signature. Check that each grant refers to arguments and a memory present in that binding. Reject a missing selector, incompatible argument or result representation, or two competing definitions of the same external export in the same target namespace. For example, selecting a proof of a byte-range property where the descriptor requires a function returning a 32-bit word fails before linking. A valid unversioned native import still requires its author to match the foreign implementation's actual signature and memory contract.
+
 ### Exporting a checksum
 
 Suppose a compile unit returns a function that sums the bytes of a read-only buffer modulo 2³². Two builds select that function and give it the external name `checksum`.
@@ -70,4 +94,6 @@ For the header above, suppose version 1 puts `len` at offset 4 and version 2 put
 
 When a caller requires a version, its [foreign import description](#binding-a-foreign-import) selects it. For example, a target can use distinct external names such as `update_header_v1` and `update_header_v2`. An old caller can then link to the adapter under its original name. A successful name lookup alone cannot verify the field offsets of a foreign binary that claims to implement that version.
 
-The concrete syntax for import, export, and layout descriptions and the version-binding mechanisms supported on each target remain open.
+A published calling contract also protects an existing caller's use of the function. Changing a calling convention, strengthening a precondition, or weakening a promised lifetime guarantee can break a caller even when all the scalar widths stay the same. For example, a provider that used to finish reading a borrowed buffer before returning cannot start retaining its pointer under the old contract. To keep offering that version, use an adapter that meets the original lifetime guarantee. Otherwise publish the incompatible contract under a distinguishable version.
+
+The serialized syntax for binding and layout descriptions and the version-binding mechanisms supported on each target remain open.

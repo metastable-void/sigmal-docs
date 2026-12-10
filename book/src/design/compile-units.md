@@ -1,6 +1,6 @@
 # Compile units and imports
 
-A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. A trailing definition with no final expression yields the unit value. Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
+A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. An empty unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
 
 For example, with `+` bound to natural-number addition, a unit can return an increment function directly.
 
@@ -39,13 +39,35 @@ A consumer can pass the premise on explicitly. The following unit returns a theo
 = .fromFacts n (&{ zero = p; })
 ```
 
+The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition.
+
 ## Resolver
+
+In reproducible mode resolution supplies one [identified input snapshot](compilation.md#comparing-build-inputs) even when the storage provider allows concurrent updates.
 
 A resolver supplies the root for dot-starting projections. Given that root, `.std.core` means projecting `std` and then `core`. A binding such as `core = .std.core;` binds the resulting value by the ordinary binding rule. A dot-starting expression can appear anywhere a value is expected. A bare dot has no value of its own.
 
 The resolver determines how to obtain the units and values represented by the root. One implementation might read files, another might fetch objects from object storage, and another might read rows from a relational database. The language assumes no filesystem, including on the development host. Record keys in an import do not prescribe paths, filenames, or a storage protocol.
 
 Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name. Switching between resolvers that supply the same logical unit identities and values preserves the artifact bytes in [reproducible mode](compilation.md#reproducible-builds) when the other build inputs agree.
+
+### Requests, dependencies, and cycles
+
+For each accessed field of the resolver root, obtain its logical identity, its type, and the input needed to check or replay its value. Check the portions of the root's record interface needed for that projection, including any earlier field on which the selected type depends. Applying further projections to the value uses ordinary record typing. A resolver can supply these parts on demand. A program using `.lib.parse` makes no assumption that every other root field is a small type or even that the entire root can be materialized as a source expression.
+
+An absent key fails resolution of the requested path. A value present at the path but failing its claimed type fails checking. Neither failure can turn into a runtime lookup. Within a successful check, all uses of one identified definition must agree, including uses through alternate root keys.
+
+The first profile rejects cycles in the dependency graph needed to check an entry unit. An edge from A to B means that A needs B's checked type, value, or definition to check A. A mention inside a function body can introduce such an edge even if the function never executes. Account for import paths used during normalization as well as direct source references. Report the cycle with the logical keys or identities that form its chain.
+
+For example, with A importing B and B importing an alias for A, checking the entry A fails with the chain A, B, A. With A importing B and C, both importing the same D, checking A can reuse D and succeeds if the declarations check. Concurrent requests for D are insufficient evidence of a cycle. The error requires a path of dependencies back to a unit on that path. A resolver can use files, rows, or objects for both cases. The [snapshot rules](compilation.md#comparing-build-inputs) additionally pin the inputs in reproducible mode.
+
+### Bootstrapping key notation
+
+The front end can identify the three fields in `.std.core.TextSym` from their specified text-derived symbol values for `std`, `core`, and `TextSym`. These values are part of the contract between the resolver and the front end. Obtaining them does not recursively elaborate the source spelling of that path. The resolver can compare their [scalar sequences](core/type-system.md#text-derived-symbol-identity) directly.
+
+The selected constructor must supply the standard pure mapping from text to those symbol values. A checked definition or an operation of the selected [kernel profile](core/index.md#trusted-reduction-rules) can provide it. An executable-only mapping that cannot normalize a required key fails that use. Once the constructor is available, bare and quoted key notation elaborate through the same resolver-rooted constructor as explicit source. A local binding named `TextSym` cannot change which constructor the notation uses.
+
+A unit can also return a [local unique symbol](core/type-system.md#identity-of-a-local-symbol). Two consumers of that unit receive the same key. Re-export and specialization preserve the introducing site.
 
 ## Bringing record fields into scope
 
@@ -65,8 +87,14 @@ Nat = preludeValue.Nat;
 Bool = preludeValue.Bool;
 ```
 
-The expansion binds each field through a projection of the same record, including when its type depends on another field. Every key must name a valid identifier, and a duplicate binding in the same scope is an error. For a conflicting or non-identifier key, bind the record and project the field under a name of your choice. The wildcard opens one level. It introduces no recursive imports or implicit prelude.
+The expansion binds each field through a projection of the same record, including when its type depends on another field. Every key must name a valid identifier, and a duplicate binding in the same scope is an error. For a conflicting or non-identifier key, bind the record and project the field under a name of your choice. A text key with a quoted identifier spelling, such as `->` or `_`, binds the corresponding ordinary name. Such a key cannot turn the wildcard expansion into an arrow or a discard. The wildcard opens one level. It introduces no recursive imports or implicit prelude.
 
 ## Standard library names
 
 The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services.
+
+### ASCII names in the standard library
+
+Every name in the standard `.std` interface uses ASCII. This includes every segment of a resolver path below `.std` and the named fields, constructors, and operations that the standard library exposes as its own vocabulary. Each such name is a text-derived symbol whose scalars are all in U+0000 through U+007F, and it must obey the ordinary rules for its use as a name. A byte-array symbol containing ASCII bytes is still a byte key and cannot serve as an ASCII text name.
+
+For example, `.std.core.TextSym` is a valid standard name. Publishing an operation under `.std.core.⊕` would violate the standard naming rule, although `⊕` is a valid Sigmal identifier. A program may bind that name to a standard operation in its own scope. The restriction is on names supplied by `.std`. Calling `.std.core.TextSym "é"` still yields the Unicode key for U+00E9. Standard library operations can carry or return user-supplied non-ASCII keys as data.

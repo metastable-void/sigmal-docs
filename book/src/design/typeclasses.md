@@ -98,6 +98,24 @@ Monad =
 
 A conversion between interfaces is an ordinary function. For instance, given `m : Monad M`, an implementation of `map` can use `m.bind A B xs (\ (x : A) -> M B = m.pure B (f x))`. The conversion constructs a Functor dictionary containing that implementation. A conversion to Applicative can use `m.pure` directly and implement `ap` by sequencing its two arguments with `m.bind`.
 
+## Equality dictionaries
+
+A program can choose any well-typed implementation of its equality operation. For example, a library can use this record for Boolean comparison at level zero.
+
+```sigmal
+Compare = \ (A : $ { 0 }) -> $ { 0 } = &{
+    equal : A -> A -> Bool;
+};
+never : Compare Nat = &{
+    equal = \ (x : Nat) (y : Nat) -> Bool = False;
+};
+never.equal 3 3
+```
+
+The call returns `False`. Another dictionary can compare natural numbers exactly, or report whether their parities agree. The caller can select any of them explicitly or via an ordinary lexical default. The field's type requires a total function. A caller relying on a law such as reflexivity must also require evidence for that particular operation. The `never` dictionary satisfies the comparison interface and cannot supply a proof that its comparison returns `True` for every value compared with itself.
+
+The kernel uses [definitional equality](core/type-system.md#conversion-and-proofs) to typecheck the call. Selecting a dictionary cannot change that judgment. For example, parity comparison can return `True` for `1` and `3`, while `Refl` still fails at the inductive identity type `Eq Nat 1 3`. A program can choose an ordinary lexical name such as `Eq` for a comparison interface. The spelling of that binding grants no special checking rule.
+
 ## Laws and optimization
 
 The operations in these examples carry no proofs of laws. Code that needs a law, such as associativity of an operation, must receive evidence for it. A dependent dictionary can include the proof in a field after the operation it mentions.
