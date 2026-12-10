@@ -70,6 +70,31 @@ With `ratNeg : Neg Rat` supplying this function, the following compile unit retu
 &{ half = -0.50; zero = -0.0; }
 ```
 
+## Replaying text and byte strings
+
+One ordinary expansion uses a list of checked scalars for `Text` and a list of `Fin 256` for `ByteString`. The element type fixes the carrier even when the list is empty. Here `validScalar` is a total function on `Nat`. It returns true for 0 through 0xD7FF and 0xE000 through 0x10FFFF, inclusive. This accepts unassigned code points and noncharacters within those ranges. [Unicode 17.0, definition D76](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-3/#G25539)
+
+```sigmal
+Holds = \ (b : Bool) -> $ { 0 } = #{ Yes : Holds Bool.True; };
+Scalar = #{ Make : \ (n : Nat) -> Holds (validScalar n) -> Scalar; };
+Text = List Scalar;
+ByteString = List (Fin 256);
+```
+
+These example names stand for checked declarations in a profile. For each scalar number `n`, the decoder checks `validScalar n`. On success, `Holds.Yes` supplies the witness for `Scalar.Make n`. The expansion uses this constructor even if a producer can prove validity some other way. For each byte, the decoder checks the number against the bound 256 and retains the resulting finite index. One invalid element rejects the whole payload, even after a valid prefix.
+
+| Carrier | Logical payload (hexadecimal numbers) | Result |
+| --- | --- | --- |
+| `Text` | `FEFF 0000 10FFFF` | Three scalars, including the leading U+FEFF and the NUL. |
+| `Text` | `0061 D83D DE00` | Rejected at the first surrogate. A UTF-16 surrogate pair cannot occupy two scalar slots. |
+| `Text` | `00E9` | One scalar, U+00E9. The sequence `00C3 00A9` would contain two scalars. |
+| `ByteString` | `C3 A9 00 FF` | Four octets in order. Every octet value is allowed at every position. |
+| `ByteString` | `00 FF 100` | Rejected because hexadecimal 100 is 256. Narrowing it to zero would change the payload. |
+
+The table begins after any decoding required by the interface’s storage format. A profile that stores text as UTF-8 must decode `C3 A9` to the single scalar U+00E9 and reject ill-formed UTF-8. With the byte carrier those same two bytes remain two octets. Both carriers admit an empty payload, so the interface must still identify the carrier. A checker comparing an empty text with an empty byte string checks their types.
+
+The [Agda fixture](../../examples/SequenceLiterals.agda) proves that replaying an encoding recovers the whole value, including the scalar witnesses. In the other direction, re-encoding any successful replay recovers exactly the supplied numbers in order. The proof uses the sole constructor of `Holds` and the ordinary [bounded-natural check](../collections.md#checking-an-element-index-or-a-split-point). A checker using packed storage must preserve these values in each supported operation. For instance, exposing the head of the text containing U+1F600 gives one scalar with that number, even on a host that uses two UTF-16 code units to store it.
+
 ## The terminator in a C string
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.
