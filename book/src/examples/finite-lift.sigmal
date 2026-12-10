@@ -1,0 +1,17 @@
+Lift01 = \ (A : $ { 0 }) -> $ { 1 } = #{
+    Up : A -> Lift01 A;
+};
+up01 = Lift01.Up;
+down01 = \ (A : $ { 0 }) (y : Lift01 A) -> A = ^ y {
+    Up(x) => x;
+};
+Eq1 = \ (A : $ { 1 }) (x : A) (y : A) -> $ { 1 } = #{
+    Refl : Eq1 A x x;
+};
+Law = \ (A : $ { 0 }) (y : Lift01 A) -> $ { 1 } =
+    Eq1 (Lift01 A) (up01 A (down01 A y)) y;
+roundTrip = \ (A : $ { 0 }) (y : Lift01 A) -> Law A y =
+    ^ y : (Law A) {
+        Up(x) => Eq1.Refl (Lift01 A) (up01 A x);
+    };
+roundTrip

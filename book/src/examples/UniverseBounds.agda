@@ -46,6 +46,31 @@ asLevel : Nat → Level
 asLevel zero = lzero
 asLevel (suc n) = lsuc (asLevel n)
 
+-- Explicit crossing from level zero to one.
+data Lift01 (A : Set) : Set₁ where
+  up01 : A → Lift01 A
+
+down01 : ∀ {A} → Lift01 A → A
+down01 (up01 x) = x
+
+down-after-up : ∀ {A} (x : A) → down01 (up01 x) ≡ x
+down-after-up x = refl
+
+up-after-down : ∀ {A} (y : Lift01 A) → up01 (down01 y) ≡ y
+up-after-down (up01 x) = refl
+
+data Lift12 (A : Set₁) : Set₂ where
+  up12 : A → Lift12 A
+
+down12 : ∀ {A} → Lift12 A → A
+down12 (up12 x) = x
+
+storedCarrier : Lift12 Set
+storedCarrier = up12 Nat
+
+seven : down12 storedCarrier
+seven = 7
+
 record Packet : Setω where
   field
     n       : Nat

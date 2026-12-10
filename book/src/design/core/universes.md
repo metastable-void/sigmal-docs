@@ -17,6 +17,18 @@ To use a small type at a higher finite level, explicitly construct its **lift**.
 
 Here `identity` is the [universe-generic function](syntax.md#bindings-and-functions). The lift makes a higher-level carrier available explicitly. Its name and the names of its maps are ordinary library bindings.
 
+### A lift as an ordinary library type
+
+The following unit defines the lift, both maps, and the equality family used to state a round trip. It returns the proof function. The constructor stores one value of type `A`. Its type lives at level zero, which satisfies the field bound for a family declared at level one. Level zero and level one keep their usual exact meanings throughout the declaration. [Compile unit](../../examples/finite-lift.sigmal) · [Constructor field bounds](kernel-inductives.md#checking-a-directly-recursive-declaration)
+
+```sigmal
+{{#include ../../examples/finite-lift.sigmal}}
+```
+
+For any `x : A`, the match in `down01 A (up01 A x)` reduces and returns `x`, even when `x` is a variable. Starting with an unknown `y : Lift01 A` gives a different computation. The match inside `up01 A (down01 A y)` waits for a constructor, so reflexivity alone cannot prove the round trip at `y`. The motive `Law A` makes the claim depend on the scrutinee. In the `Up(x)` branch both endpoints reduce to `up01 A x` and reflexivity checks. The equality family takes its carrier at level one because that carrier is `Lift01 A`.
+
+A type can itself be the value being wrapped. Suppose `Lift12` is the same construction from level one to two. Since `Nat : $ { 0 }` and `$ { 0 } : $ { 1 }`, the expression `box = up12 ($ { 0 }) Nat;` binds an element of `Lift12 ($ { 0 })`. An annotation `n : box = 7;` fails because `box` has a wrapper type where the checker needs a universe. In `n : down12 ($ { 0 }) box = 7;` the annotation reduces to `Nat`. The [Agda fixture](../../examples/UniverseBounds.agda) checks both round trips and this recovered carrier with cumulativity disabled.
+
 ## Functions over finite universe levels
 
 Suppose the universe level of a result type depends on a parameter `u : Nat`. If that level is finite for every `u`, then ω, the least infinite ordinal, bounds it for every `u`. For a product ranging over all finite levels as in `identity` below, the checker assigns level ω and checks the result type once with `u` bound. An application at a specified numeral supplies a `Nat` that converts to that numeral. An ordinary function type such as `Nat -> Nat` still lies in `$ { 0 }`.
