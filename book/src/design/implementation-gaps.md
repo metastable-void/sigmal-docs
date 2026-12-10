@@ -178,7 +178,7 @@ The [build snapshot contract](compilation.md#comparing-build-inputs) defines inp
 
 ### B5. Embedding in a freestanding host
 
-The [compiler-library fixture](compiler-library.md#acceptance-test) covers startup, resolution, LLVM object emission, LLD linking, and error returns on a single-threaded host without a filesystem. A [hosted backend test](compiler-library.md#what-the-backend-tests-cover) now carries LLVM IR through both linkers using only memory for the objects and linked artifacts. The freestanding port, C buffer-lifetime contract, backend failure policy, and measured memory requirements remain implementation work.
+The [compiler-library fixture](compiler-library.md#acceptance-test) covers startup, resolution, LLVM object emission, LLD linking, and error returns on a single-threaded host without a filesystem. A [hosted backend test](compiler-library.md#what-the-backend-tests-cover) now carries LLVM IR through both linkers using only memory for the objects and linked artifacts. The [byte-range cases](compiler-library.md#reading-exactly-the-supplied-bytes) cover a nonterminated input, an empty unit, and a missing key. The freestanding port, C buffer-lifetime contract, backend failure policy, and measured memory requirements remain implementation work.
 
 ## Conformance and scope
 
