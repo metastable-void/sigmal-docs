@@ -62,7 +62,17 @@ A local definition needs a slightly different premise. Given `Γ ⊢ v : A` and 
 
 For the application of a lambda at its declared product, the lambda rule already checks `Γ, x : A ⊢ t : B`. The application checks `Γ ⊢ a : A` and has type `B[a/x]`. Substitution with an empty Δ gives the reduct `t[a/x]` that same type. The let rule checks its body under the actual local definition and assigns the whole expression type `B[v/x]`. Discharging that definition gives the same type for `t[v/x]`.
 
-These derivations use the product or definition supplied by the typing rule itself. If a lambda’s type was converted before application, the full preservation proof must also show that convertible product types agree on their domains and corresponding codomains. Other obligations include reduction in contexts and each profile’s primitive rules. The next chapters give the principal cases for [record projection](kernel-records.md#why-literal-projection-preserves-types) and [inductive elimination](kernel-inductives.md#why-a-constructor-step-preserves-its-motive).
+These derivations use the product or definition supplied by the typing rule itself. A lambda whose type was converted before application also needs the product comparison below. The next chapters give the principal cases for [record projection](kernel-records.md#why-literal-projection-preserves-types) and [inductive elimination](kernel-inductives.md#why-a-constructor-step-preserves-its-motive).
+
+### What conversion of two products tells the checker
+
+Suppose a lambda checked at `(Pi x A B)` is applied through the type `(Pi y C D)`. If these products convert, their domains must convert, and so must their codomains with the two bound variables brought into correspondence. The checker can then use an argument checked at `C` where the lambda body expects `A`. This property is called *product injectivity*. It concerns the `Pi` form in the kernel. An ordinary function `F` can still have equal results at different arguments.
+
+For the two reduction equations above, the result follows from confluence. Take any conversion between the products, allowing equations in either direction and inside annotations. Both products can reduce to a common term. A reduction starting at a product can change only its domain and codomain. The common term therefore has a domain reachable from both `A` and `C`, and a codomain reachable from both `B` and `D`. Likewise, distinct concrete universes cannot convert, and a product cannot convert to a variable or an application headed by a rigid declaration with no reduction rule.
+
+The [checked confluence proof](../../examples/FunctionConversion.agda) allows a *parallel step* to contract several redexes already present in a term. For instance, one step may substitute into the body of a lambda while another first reduces its argument. Capture-avoiding substitution takes related bodies and arguments to related results. This joins the two reductions. The proof checks all overlaps, including those under binders and in `let`, and shows that each parallel step can be taken as a sequence of single contractions. The [term and substitution definitions](../../examples/FunctionTerms.agda) retain both annotations of every lambda.
+
+The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. Applying the result in a context with transparent definitions also requires justifying their expansion, and typing the common reduct requires preservation. Confluence alone gives no terminating evaluation strategy. A profile that adds computation rules must establish confluence for the enlarged relation.
 
 ## Conversion in this fragment
 

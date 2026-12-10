@@ -50,7 +50,7 @@ The [surface record rules](core/syntax.md#scope-of-record-initializers) fix init
 
 ### K1. A checkable core
 
-The [kernel rules for functions and local definitions](core/kernel.md) now cover contexts, binding, substitution, and typing for the concrete finite-universe fragment. The [substitution argument](core/kernel.md#substitution-in-a-dependent-context) covers the principal application and let reductions, including a dependent context tail. The [record judgments](core/kernel-records.md) give structural record types, typed literals, and a [preservation argument for projection](core/kernel-records.md#why-literal-projection-preserves-types). [Constructor checking and elimination](core/kernel-inductives.md) cover directly positive shapes. The [natural-number normal-form proof](core/kernel-inductives.md#when-a-natural-number-normal-form-is-a-numeral) covers a simply typed fragment and an explicit opaque input. For the same simple types, a [checked evaluation proof](core/kernel-inductives.md#evaluating-closed-natural-number-programs) establishes termination and determinism of closed natural-number evaluation. K1 remains open for general open and higher-level formation, generic keys, and a complete term grammar covering these extensions. The complete calculus also needs a surface-to-core mapping and an account of type preservation, termination, decidable conversion, and closed normal forms in the presence of opaque declarations.
+The [kernel rules for functions and local definitions](core/kernel.md) now cover contexts, binding, substitution, and typing for the concrete finite-universe fragment. The [substitution argument](core/kernel.md#substitution-in-a-dependent-context) covers the principal application and let reductions, including a dependent context tail. A [checked confluence proof](core/kernel.md#what-conversion-of-two-products-tells-the-checker) establishes product injectivity for raw β and let conversion. The [record judgments](core/kernel-records.md) give structural record types, typed literals, and a [preservation argument for projection](core/kernel-records.md#why-literal-projection-preserves-types). [Constructor checking and elimination](core/kernel-inductives.md) cover directly positive shapes. The [natural-number normal-form proof](core/kernel-inductives.md#when-a-natural-number-normal-form-is-a-numeral) covers a simply typed fragment and an explicit opaque input. For the same simple types, a [checked evaluation proof](core/kernel-inductives.md#evaluating-closed-natural-number-programs) establishes termination and determinism of closed natural-number evaluation. K1 remains open for general open and higher-level formation, generic keys, and a complete term grammar covering these extensions. The complete calculus also needs a surface-to-core mapping and an account of type preservation, termination, decidable conversion, and closed normal forms in the presence of opaque declarations.
 
 ### K2. Primitive environment
 
@@ -66,7 +66,7 @@ The [finite and symbolic level rules](core/type-system.md#checking-a-symbolic-pr
 
 ### K5. Definitional equality
 
-[Decision 34](core/type-system.md#conversion-and-proofs) excludes function and record eta. [Program equality](typeclasses.md#equality-dictionaries) accepts any well-typed implementation. [Conversion in the finite fragment](core/kernel.md#conversion-in-this-fragment) specifies normalization, binding correspondence, neutral terms, and an incomplete check on resource exhaustion. Remaining work includes the treatment of proof terms, primitive computation rules, injectivity for inference, and conversion across all supported family and universe forms.
+[Decision 34](core/type-system.md#conversion-and-proofs) excludes function and record eta. [Program equality](typeclasses.md#equality-dictionaries) accepts any well-typed implementation. [Conversion in the finite fragment](core/kernel.md#conversion-in-this-fragment) specifies normalization, binding correspondence, neutral terms, and an incomplete check on resource exhaustion. [Product injectivity](core/kernel.md#what-conversion-of-two-products-tells-the-checker) follows for β and let with rigid references. Remaining work includes the treatment of proof terms, primitive computation rules, injectivity for inference, and conversion across all supported family and universe forms.
 
 ### K6. Structural type identity
 
@@ -192,5 +192,13 @@ These four fixtures exercise rules from several chapters at once.
 | Foreign checksum | Complete Sigmal units and build descriptions for bare wasm32 and the x86-64 shared library, plus ordinary foreign callers | Expect `314` for `[17, 42, 255]`, `297` for `[42, 255]`, and `0` for empty input. Compare each target's repeated linked output byte for byte. |
 
 Record each fixture's bindings, inputs, expected result or rejection phase, and any target grants it assumes. The C caller and Wasm script passed against a freestanding Rust implementation built through LLVM. The remaining checksum test is to elaborate the Sigmal unit, link it for each target, and run those same callers against both builds of each artifact. [Checksum verification results](open-questions.md#bare-webassembly-and-reproducibility)
+
+To replay the book’s Agda proofs, copy the `.agda` files from `book/src/examples/` into one scratch directory. Some proofs import a neighboring file. The following command checked the set with Agda 2.8.0 and its built-in modules. Run it in that directory.
+
+```sh
+for proof in ./*.agda; do
+    agda --no-libraries "$proof" || exit 1
+done
+```
 
 A first profile can explicitly defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. Documentation tools still need an attachment rule for a doc comment between two declarations. Formatter tests should show which declaration it documents and whether reformatting preserves the attachment and token stream. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
