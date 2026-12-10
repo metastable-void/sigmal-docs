@@ -27,6 +27,20 @@ Suppose a function borrows a nonempty buffer and returns a computation that read
 
 If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
 
+### Shared and mutable byte ranges
+
+In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. Two independently usable borrows may coexist if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.
+
+Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-byte region. The following cases assume that borrow is still live.
+
+| Additional borrow | Safe-layer outcome |
+| --- | --- |
+| A shared borrow of byte 4 | Allowed. Both borrows permit reads. |
+| A mutable borrow of byte 4 | Rejected. Scheduling the write after the read does not end a borrow that the read can use again. |
+| A mutable borrow of byte 5 | Allowed. The two one-byte ranges are disjoint. |
+
+If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
+
 ## Bounded-region reads
 
 A layer above raw memory can expose a region with a known byte length. Its checked read can have type `Region -> Offset -> M (Result U8 BoundsError)`. For a 16-byte region, offsets 0 through 15 are in bounds. Reading offset 16 returns `Err OutOfBounds` without issuing a machine load. At offset 15, the operation issues a load and returns `Ok byte` if the load succeeds.
@@ -37,7 +51,7 @@ A bounds check establishes that the offset is inside the region. A machine fault
 
 A memory value identifies storage. Passing it to a function preserves that identity. Deriving a subregion changes the range of offsets in view and preserves the identity of each byte in that range.
 
-Consider a 16-byte region `r` of ordinary RAM with byte 4 initially zero. Let `s` be a four-byte subregion starting at offset 4 of `r`. In a single thread, sequence a store of `42` at offset 0 of `s` followed by a checked read at offset 4 of `r`. Constructing the store leaves the byte at zero. If both accesses succeed and there is no intervening write, the read must return `Ok 42`. Both offsets designate the same byte.
+Consider a 16-byte region `r` of ordinary RAM with byte 4 initially zero. Let `s` be a four-byte subregion starting at offset 4 of `r`. In a single thread, execute a store of `42` at offset 0 of `s`. End the mutable borrow, then take a shared borrow and perform a checked read at offset 4 of `r`. Constructing the store leaves the byte at zero. If both accesses succeed and there is no intervening write, the read must return `Ok 42`. Both offsets designate the same byte.
 
 This outcome is required of a pure memory model and of compiled programs. A pure model can represent regions as views into one explicit memory state and pass the state produced by the store to the read.
 
@@ -64,4 +78,4 @@ The pure core gives values immutable semantics. A backend needs representations 
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-Lifetime syntax, the borrow-checking algorithm, and the rules for exclusive access and destruction remain [open design questions](open-questions.md).
+Lifetime syntax, how the safe layer establishes disjointness, the borrow-checking algorithm, and destruction remain [open design questions](open-questions.md).

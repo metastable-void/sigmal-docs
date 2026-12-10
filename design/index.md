@@ -9,6 +9,8 @@ Sigmal’s four layers let a programmer move from C-level machine operations thr
 | 3. [Typed capabilities and effects](effects.md) | Supply the operations a caller can request, specify their result types, and sequence them. A handler interprets requests in a model or on a target. |
 | 4. [Pure computation and reasoning](core/index.md) | Compute with values and types, and express proofs. A function can operate directly on supplied data without acquiring it from a device. |
 
+Each upper layer can be written in Sigmal using one or more lower layers, or the host environment can supply its implementation directly. Both implementations must satisfy the same interface and semantics. For example, a freestanding allocator can manage a region of raw memory, while a host can supply an allocator backed by its own memory manager. In either case, code that allocates receives the allocator explicitly.
+
 Consider an [HTTP server](effects.md#unbounded-repetition) on a freestanding target. Its driver describes reads from a network device. The ownership layer keeps the receive buffer live while it is borrowed, and a network handler sequences the reads. The parser takes the resulting bytes and returns a request or a parse error. A proof about how the parser handles malformed input refers to the very function the server calls. Checking that proof requires no device or network handler.
 
 ## Language reference
