@@ -10,6 +10,8 @@ Chunk boundaries have no lexical meaning. In `f::[µ]::x`, a split between the b
 
 Between tokens, whitespace is exactly the Unicode 17.0.0 `White_Space` property. For example, U+00A0 (no-break space) and U+2028 (line separator) both separate `f` from `x` in an application. CR, LF, and a CR LF pair are the line endings that terminate a line comment. The pair counts as one line ending even across chunks. U+0085, U+2028, and U+2029 inside a line comment belong to its text. [Unicode 17 whitespace data](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt)
 
+The grammar uses the resulting token stream for grouping and statement boundaries. Whitespace can separate two tokens, and a line ending can terminate a line comment. Indentation and newlines do not open scopes or insert semicolons. For example, the two tokens in `f x` still form one application when `x` starts on the next line.
+
 A second initial U+FEFF, or one encountered between tokens, is a lexical error. A U+FEFF inside a text literal, quoted identifier, or comment is part of its contents.
 
 The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-standard-library). The source language also admits Unicode identifiers.

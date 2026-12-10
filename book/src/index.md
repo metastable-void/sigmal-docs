@@ -6,7 +6,7 @@ Sigmal is a total formal language for systems programming. Evaluating a well-typ
 
 Sigmal’s ambition is to be more Haskell than Haskell about purity, more Coq than Coq about proof, and lower-level than Rust.
 
-The [language overview](design/index.md) introduces the four layers. For a first example of Sigmal code, see [compile units and imports](design/compile-units.md).
+The [language overview](design/index.md) introduces the four layers and explains the [design rationale](design/index.md#design-rationale). For a first example of Sigmal code, see [compile units and imports](design/compile-units.md).
 
 ## Licensing
 
