@@ -6,9 +6,9 @@ open import Agda.Builtin.Bool using (Bool; true; false)
 open import FunctionTerms
 open import FunctionConversion using (U)
 open import FunctionTyping using (Context; nil; param; local; Valid; param✓; Formed; atLevel)
-open import FunctionChecking using (yes; no; incomplete; module Check)
-open import FunctionNormalization using (Answer; module WithBudget; complete; exhausted; natEq; termEq)
-open import ReplayBudget using (limited)
+open import FunctionChecking using (Judgment; yes; no; incomplete; module Requests; module Rules)
+open import FunctionNormalization using (Answer; Work; Budget; limit; module WithBudget; module WithNormalForms;
+                                         complete; exhausted; natEq; termEq)
 
 -- Keys are distinct natural labels for resolved symbols in this example.
 data Field : Set where
@@ -33,14 +33,27 @@ included (x ∷ xs) ys with contains x ys
 ... | true = included xs ys
 ... | false = false
 
-data Attempt (P : Set) : Set where
-  invalid pending : Attempt P
-  done : P → Attempt P
+data Result (E P : Set) : Set where
+  invalid : Result E P
+  stopped : E → Result E P
+  done : P → Result E P
 
-andThen : ∀ {P Q} → Attempt P → (P → Attempt Q) → Attempt Q
+Attempt = Result Budget
+pattern pending = stopped limit
+
+andThen : ∀ {E P Q} → Result E P → (P → Result E Q) → Result E Q
 andThen invalid f = invalid
-andThen pending f = pending
+andThen (stopped e) f = stopped e
 andThen (done x) f = f x
+
+decision : ∀ {E P} → Judgment E P → Result E P
+decision (yes p) = done p
+decision (no _) = invalid
+decision (incomplete e) = stopped e
+
+normalValue : ∀ {E Γ t i} → Work E (Answer Γ t i) → Result E Term
+normalValue (complete a) = done (Answer.value a)
+normalValue (exhausted e) = stopped e
 
 -- The next field is checked in the context of all preceding fields.
 data Telescope (Γ : Context) : Set where
@@ -84,29 +97,6 @@ same-reference x y eq = sym (decode-encode x) ∙ (cong decode eq ∙ decode-enc
 references : List Nat → Ren
 references earlier i = encode (resolve earlier i)
 
-module Bounded (k : Nat) where
-  module C = Check (limited k)
-
-  check : ∀ {Γ} → Valid Γ → List Nat → List Field → Attempt (Telescope Γ)
-  check g earlier [] = done end
-  check g earlier (labelled label A ∷ fs) with contains label earlier
-  ... | true = invalid
-  ... | false with C.formationOf g (C.infer g A)
-  ...   | no _ = invalid
-  ...   | incomplete _ = pending
-  ...   | yes a@(atLevel _ p) =
-    andThen (check (param✓ g p) (label ∷ earlier) fs) (λ tail → done (bind label a tail))
-
-  -- The renaming lifts under binders internal to the field type. Its
-  -- result is a comparison term and never an input to type checking.
-  collect : ∀ {Γ} → Valid Γ → List Nat → Telescope Γ → Attempt (List Field)
-  collect g earlier end = done []
-  collect g earlier (bind label a@(atLevel _ p) tail) with WithBudget.service k g a
-  ... | exhausted _ = pending
-  ... | complete normalized =
-    andThen (collect (param✓ g p) (label ∷ earlier) tail) λ fields →
-    done (labelled label (ren (references earlier) (Answer.value normalized)) ∷ fields)
-
 matches : Field → List Field → Bool
 matches f [] = false
 matches f@(labelled label t) (labelled other u ∷ fields) with natEq label other
@@ -121,19 +111,44 @@ allMatch (x ∷ xs) ys with matches x ys
 ... | false = false
 ... | true = allMatch xs ys
 
+Normalizer : Set → Set
+Normalizer E = ∀ {Γ t} → Valid Γ → (a : Formed Γ t) → Work E (Answer Γ t (Formed.level a))
+
+module Using {E : Set} (normalize : Normalizer E) where
+  inspect : ∀ {P} → Requests.Plan P → Result E P
+  inspect plan = decision (Requests.run (WithNormalForms.conversion normalize) plan)
+
+  check : ∀ {Γ} → Valid Γ → List Nat → List Field → Result E (Telescope Γ)
+  check g earlier [] = done end
+  check g earlier (labelled label A ∷ fs) with contains label earlier
+  ... | true = invalid
+  ... | false = andThen (inspect (Rules.formationOf g (Rules.infer g A))) λ { (atLevel i p) →
+    andThen (check (param✓ g p) (label ∷ earlier) fs) λ tail → done (bind label (atLevel i p) tail) }
+
+  -- Renaming lifts under binders in the field type. The resulting
+  -- comparison term is never an input to type checking.
+  collect : ∀ {Γ} → Valid Γ → List Nat → Telescope Γ → Result E (List Field)
+  collect g earlier end = done []
+  collect g earlier (bind label a@(atLevel _ p) tail) =
+    andThen (normalValue (normalize g a)) λ t →
+    andThen (collect (param✓ g p) (label ∷ earlier) tail) λ fields →
+    done (labelled label (ren (references earlier) t) ∷ fields)
+
+  byKeys : ∀ {Γ} → Valid Γ → Telescope Γ → Telescope Γ → Bool → Bool → Result E Bool
+  byKeys g left right true true =
+    andThen (collect g [] left) λ as →
+    andThen (collect g [] right) λ bs → done (allMatch as bs)
+  byKeys _ _ _ _ _ = done false
+
+  compareFields : Context → List Field → List Field → Result E Bool
+  compareFields Γ xs ys =
+    andThen (inspect (Rules.validateContext Γ)) λ g →
+    andThen (check g [] xs) λ left →
+    andThen (check g [] ys) λ right →
+    byKeys g left right (included (keys xs) (keys ys)) (included (keys ys) (keys xs))
+
 compare : Nat → Context → List Field → List Field → Attempt Bool
-compare k Γ xs ys with Check.validateContext (limited k) Γ
-... | incomplete _ = pending
-... | no _ = invalid
-... | yes g = andThen (Bounded.check k g [] xs) λ left →
-              andThen (Bounded.check k g [] ys) λ right →
-              byKeys g left right (included (keys xs) (keys ys)) (included (keys ys) (keys xs))
-  where
-    byKeys : Valid Γ → Telescope Γ → Telescope Γ → Bool → Bool → Attempt Bool
-    byKeys g left right true true =
-      andThen (Bounded.collect k g [] left) λ as →
-      andThen (Bounded.collect k g [] right) λ bs → done (allMatch as bs)
-    byKeys _ _ _ _ _ = done false
+compare k = Using.compareFields (WithBudget.service k)
 
 module Cases where
   -- A : U 0, F : A -> U 0, constA : A -> U 0 := lambda x. A
