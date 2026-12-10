@@ -15,3 +15,9 @@ mdbook serve book
 ```
 
 Run `mdbook build book` for a static build in `book/html/`. GitHub Actions builds pull requests and publishes the book when changes land on `main`.
+
+## Licensing
+
+The Sigmal specification and its fixtures are dedicated to the public domain under `CC0-1.0`. [CC0 dedication](LICENSE)
+
+The Rust reference implementation will be dual-licensed under `Apache-2.0 OR MPL-2.0`. Users may choose either license. [Apache License 2.0](https://spdx.org/licenses/Apache-2.0.html) · [Mozilla Public License 2.0](https://spdx.org/licenses/MPL-2.0.html)
