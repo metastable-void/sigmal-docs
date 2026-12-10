@@ -374,7 +374,32 @@ The client consisting only of `.bundle.picked` returns 7 for all three producers
 
 ## Standard library names
 
-The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services. The [decrease-proof clause](core/well-founded-recursion.md#surface-shorthand) uses the checked `.std.core.Acc` family and `.std.core.wfRec` function.
+The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services.
+
+### Checking source without an open prelude
+
+The frontend obtains its standard declarations from the selected profile and resolver. Opening a prelude brings names into lexical scope. The following source forms work without that binding.
+
+| Source form | What the frontend needs |
+| --- | --- |
+| A bare or quoted field key, as in `r.size` | The resolver-rooted `.std.core.TextSym` applied to the decoded name. The three segments of the constructor’s own path use the [bootstrap keys](#bootstrapping-key-notation). |
+| A block or unit with no final expression | The checked [`Unit` family and its sole constructor](core/kernel-inductives.md#unit). Their standard names are `.std.core.Unit` and `.std.core.unit`. |
+| A function with a decrease-proof clause | The [checked family and function](core/well-founded-recursion.md#surface-shorthand) at `.std.core.Acc` and `.std.core.wfRec`. |
+| A numeral or a universe level | The [numeric carrier](core/source-literals.md#recognizing-the-expected-carrier) selected by the literal rules. The expression inside `$ { … }` checks at the profile’s `Nat`. |
+| A text, byte, or C-string literal | The [carrier](core/source-literals.md#literal-contents) designated for that spelling, respectively `Text`, `ByteString`, or `CString`. |
+
+For example, the following unit gives the local names `Nat` and `Rat` to the unit type and binds `unit` to seventeen.
+
+```sigmal
+Nat = .std.core.Unit;
+Rat = Nat;
+unit = 17;
+&{ whole = 2; half = 0.5; block = {}; named = unit; }
+```
+
+The first two fields hold a natural two and the exact rational one half. The empty block returns the standard unit constructor. The field `named` holds seventeen because its initializer reads the local binding. Inserting `x : Nat = 2;` before the record makes the check fail. That annotation explicitly names the local alias of the unit type.
+
+The standard operations `.std.core.NatSym` and `.std.core.BytesSym` are available to callers constructing keys explicitly. An ordinary numeral or byte string yields a value of its own carrier. For example, `r.@{ .std.core.NatSym 2 }` selects the field with the [numeric key](core/type-system.md#other-symbol-constructors) for two. On replay the consumer recovers the declarations on which the elaborated term depends. A producer’s lexical spellings alone cannot identify them. [Proof replay](core/index.md#checking-an-imported-declaration-again)
 
 ### ASCII names in the standard library
 
