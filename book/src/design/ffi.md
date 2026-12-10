@@ -122,6 +122,27 @@ The record occupies eight bytes with four-byte alignment. Byte 0 holds `tag`, by
 
 The build rejects a direct record binding if the layout is missing or the field mapping cannot be represented on the target. A new compiler can change the internal representation and convert fields at the boundary to preserve a published layout.
 
+### Passing records by value on x86-64 System V
+
+For an ordinary, unpacked C struct on the x86-64 System V LP64 target, the call depends on the representations of its fields and the registers available at that point in the signature. Consider two fixed-argument functions.
+
+```c
+{{#include ../examples/check-aggregates.c:signatures}}
+```
+
+`Sample` occupies 16 bytes with alignment 8. The ABI classifies its first eight bytes as SSE and its next eight as INTEGER. Changing `count` to a second `double` preserves size, alignment, and offsets but changes the second class to SSE. A binding that checks only offsets would miss the incompatible call.
+
+| Function | Arguments at entry | Result on return |
+| --- | --- | --- |
+| `bump` | `s.value` in `xmm0`, `s.count` in `rdi`, `bias` in `xmm1`. | `value` in `xmm0`, `count` in `rax`. |
+| `capture` | The caller supplies the result address in `rdi`. Arguments `a` through `e` take `rsi`, `rdx`, `rcx`, `r8`, and `r9`. The whole `Sample` goes on the stack. The trailing `scale` uses `xmm0`. | The callee writes the 24-byte `Snapshot` to the supplied storage and returns that address in `rax`. |
+
+`Snapshot` has three eight-byte fields and is a MEMORY-class result on this target. In `capture`, the hidden result pointer counts toward the integer argument registers. With no integer register left for `s.count`, the ABI rolls back the tentative assignment of `s.value` to `xmm0`. The next argument, `scale`, can use that register. The C parameter `s` still has by-value semantics. [x86-64 psABI, parameter passing and return values](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+An LLVM adapter can express `capture` with a `void` IR return, an `sret` pointer for the result, and a `byval` pointer for the stack argument. The caller and definition must agree on the ABI-affecting attributes and alignment. Splitting `s` into independent `double` and integer parameters would take `s.value` in `xmm0` and move `scale` to `xmm1`. A C caller using this declaration puts `scale` in `xmm0`. The target backend implements the machine-level return in `rax`. These rules apply to this C ABI. A bare Wasm export needs its own external signature. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes)
+
+The conformance caller checks both layouts, then calls both functions. Its `bump` provider adds the bias to the value and increments the count. Its `capture` provider copies the value and scale and adds `10000*a + 1000*b + 100*c + 10*d + e` to the count, using unsigned 64-bit arithmetic. A count above 2³² detects truncation, and the five decimal place values distinguish the integer argument positions. The caller exits zero when both records contain the expected fields. [Complete C11 caller](../examples/check-aggregates.c)
+
 ### Encoding constructor values at a foreign boundary
 
 For a given ABI, an adapter can map constructor keys to explicitly represented tags and payloads. For example, define a wire format for `Option U8` as exactly two bytes. The first byte is 0 for `None` or 1 for `Some`; the second is zero for `None` and the payload for `Some`. The caller grants read access to both initialized bytes. The decoder checks the range and these encodings before constructing a Sigmal value.

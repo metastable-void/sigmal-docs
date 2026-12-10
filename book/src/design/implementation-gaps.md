@@ -152,7 +152,7 @@ The [logical binding description](ffi.md#logical-binding-description) gives endp
 
 ### F2. What can cross each ABI
 
-[Foreign record layout](ffi.md#foreign-record-layout) maps field keys to external offsets. The [tagged-value decoder](ffi.md#encoding-constructor-values-at-a-foreign-boundary) checks valid and invalid representations and the range of an unbounded integer at a scalar boundary. The [callback contract](ffi.md#callbacks-and-captured-values) covers synchronous and retained captures. Remaining work includes complete per-target scalar and aggregate tables, variadics, target callback support, and any supported foreign unwinding.
+[Foreign record layout](ffi.md#foreign-record-layout) maps field keys to external offsets. The [x86-64 System V calls](ffi.md#passing-records-by-value-on-x86-64-system-v) exercise a mixed floating-point and integer record, exhaustion of the integer argument registers, and a result returned through caller-provided storage. The [tagged-value decoder](ffi.md#encoding-constructor-values-at-a-foreign-boundary) checks valid and invalid representations and the range of an unbounded integer at a scalar boundary. The [callback contract](ffi.md#callbacks-and-captured-values) covers synchronous and retained captures. Remaining work includes complete per-target scalar and aggregate tables, variadics, target callback support, and any supported foreign unwinding.
 
 ### F3. Linking and failure
 
