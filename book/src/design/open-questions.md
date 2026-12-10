@@ -129,7 +129,7 @@ Decision 34 settles [record and function eta](core/type-system.md#conversion-and
 
 The [family comparison](core/kernel-inductives.md#comparing-separately-declared-families) for separately declared singly recursive families pairs their recursive binders and compares all constructor keys, field types, and result indices. If mutual families are admitted, their declaration groups will need a corresponding rule.
 
-The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) require lowering to preserve every runtime use. An equality proof used only to check transport can disappear. The `default` payload of `HasDefault` must survive when the program returns it. Source annotations that would require a proof or argument to be erased remain an open design choice.
+The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) require lowering to preserve every runtime use. An equality proof used only to check transport can disappear. The `default` payload of `HasDefault` must survive when the program returns it. The [argument translation](argument-erasure.md#checking-which-arguments-a-residual-function-needs) checks when a natural argument can be omitted or replaced by its known value in a pure function body. Source annotations that would require a proof or argument to be erased remain an open design choice.
 
 ### Symbols, binders, and imports
 

@@ -244,3 +244,43 @@ module JointBounds where
 
   independentUnbounded : ∀ k → Upper₂ gap k → Empty
   independentUnbounded k bound = aboveSelf k (bound 0 k)
+
+-- Here the level occurs in an ordinary result field as well as in the type of A.
+record Report (u : Nat) (A : Set (asLevel u)) : Set (asLevel u) where
+  constructor report-fields
+  field
+    levelSeen seed : Nat
+    item : A
+
+report : (seed u : Nat) (A : Set (asLevel u)) → A → Report u A
+report seed u A x = report-fields u seed x
+
+module ReportUses (seed : Nat) where
+  first = report seed 0 Nat seed
+  second = report seed 1 (Lift01 Nat) (up01 seed)
+
+  same-first : Report.item first ≡ seed
+  same-first = refl
+
+  same-second : down01 (Report.item second) ≡ seed
+  same-second = refl
+
+  first-level : Report.levelSeen first ≡ 0
+  first-level = refl
+
+  second-level : Report.levelSeen second ≡ 1
+  second-level = refl
+
+  retains-seed : ∀ u (A : Set (asLevel u)) (x : A) → Report.seed (report seed u A x) ≡ seed
+  retains-seed u A x = refl
+
+  -- Two successive universes supply the type and value arguments at any n+2.
+  observed-level : Nat → Nat
+  observed-level n = Report.levelSeen
+    (report seed (suc (suc n)) (Set (asLevel (suc n))) (Set (asLevel n)))
+
+  exact-level : ∀ n → observed-level n ≡ suc (suc n)
+  exact-level n = refl
+
+  past-u64 : observed-level 0xfffffffffffffffe ≡ 0x10000000000000000
+  past-u64 = exact-level 0xfffffffffffffffe
