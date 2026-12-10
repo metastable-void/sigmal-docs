@@ -12,4 +12,21 @@ Structural equality in the core does not establish binary compatibility. For ins
 
 A source import obtains the value of a [compile unit](compile-units.md) through a resolver. A foreign import refers to an external entity supplied by a linker or host. A compile unit can return a type or proof regardless of what representations a particular ABI can export.
 
-The per-target declarations for imports and exports, supported external types, and compatibility guarantees across compiler versions remain open.
+## Selecting a foreign export
+
+The build takes an explicit export description. Each entry selects a checked Sigmal function or adapter, gives its external name, and specifies the target calling convention and the representation of its arguments and result. A compile unit can return a function directly or expose it in a record. The build chooses which function to export in either case. The description is a build input and can come from any storage the build uses.
+
+The initial export interface supports explicitly represented scalars and borrowed buffers. For a scalar, the description gives its target type and how to interpret its bits. For a buffer, it identifies the memory, the start and length representations, the length unit, the permitted accesses, and the duration of the borrow. The build rejects an export whose signature it cannot represent. An adapter can expose data from a Sigmal record through scalars or a buffer. Direct record layout remains a [separate decision](open-questions.md#foreign-calls-and-layout).
+
+### Exporting a checksum
+
+Suppose a compile unit returns a function that sums the bytes of a read-only buffer modulo 2³². Two builds select that function and give it the external name `checksum`.
+
+| Target | Caller-visible signature | Buffer contract |
+| --- | --- | --- |
+| Native target using its C ABI | `uint32_t checksum(const uint8_t *data, size_t len)` | `len` counts bytes starting at `data`. For a nonempty input, the caller supplies that many live, readable bytes. |
+| Bare wasm32 | `(param i32 i32) (result i32)` | The parameters are an unsigned byte offset and byte count in the instance’s linear memory exported as `memory`. The result bits represent an unsigned 32-bit sum. |
+
+For either export the caller keeps the bytes readable and unmodified until return. The function retains no access afterward. Bytes `17, 42, 255` yield `314`. An empty input yields `0` without a load, so the native example accepts a null pointer with length zero. For the Wasm example with memory size `s` in bytes, a valid range satisfies `offset ≤ s` and `len ≤ s − offset` in mathematical integers. This admits an empty range at a representable end offset and excludes ranges whose end would wrap in 32-bit arithmetic.
+
+The concrete export-description syntax, declarations for foreign imports, and compatibility guarantees across compiler versions remain open.

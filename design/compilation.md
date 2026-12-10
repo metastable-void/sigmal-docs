@@ -1,6 +1,6 @@
 # Compilation and artifacts
 
-Sigmal supports ahead-of-time compilation. Elaboration translates surface notation to the pure core. Type checking uses normalization where the language requires it. Lowering and target code generation must preserve the meaning of the checked program, including the caller's choice of dictionaries and capabilities.
+Sigmal supports ahead-of-time compilation. Elaboration translates surface notation to the pure core. Type checking uses normalization where the language requires it. Lowering and target code generation must preserve the meaning of the checked program, including the caller's choice of dictionaries and capabilities. To make a Sigmal function callable from foreign code, the build supplies an [export description](ffi.md#selecting-a-foreign-export) for that target. The same function can have different native and WebAssembly descriptions.
 
 ## Machine objects
 
@@ -20,4 +20,4 @@ Backends must give records deterministic representations and support pattern mat
 
 A compiler may inline or specialize functions, eliminate unused values, or fuse operation descriptions. These transformations must preserve observable behavior and the termination of pure evaluation. For example, a backend can share the description of a [device read](machine-and-memory.md). If execution sequences that read twice, the generated code must perform both accesses in order whenever both are reached, even if the first result is unused. A backend must also preserve reads through [overlapping regions](machine-and-memory.md#storage-identity-and-overlapping-regions). Distinct parameters alone do not establish that the underlying bytes are disjoint.
 
-For identical source, resolved inputs, implementation settings, and target, compilation must produce semantically equivalent artifacts. Byte-for-byte reproducibility across toolchains remains open.
+For identical source, resolved inputs, export descriptions, implementation settings, and target, compilation must produce semantically equivalent artifacts. Byte-for-byte reproducibility across toolchains remains open.

@@ -10,9 +10,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
 | 3 (settled) | [How does a theorem expose a host assumption?](core/type-system.md#host-supplied-evidence) | Each undischarged premise appears as a parameter, directly or in a record. Imports preserve it. |
 | 4 (settled) | [Which borrowed actions can be copied?](machine-and-memory.md#moving-and-running-a-borrowed-action) | A handle that captures a mutable borrow moves between holders and supports successive exclusive runs. |
-| 5 | [What crosses the first foreign ABI?](#foreign-calls-and-layout) | A native object and a bare Wasm artifact that another program can actually call |
+| 5 (settled) | [How does a build export a function?](ffi.md#selecting-a-foreign-export) | A target-specific export description binds a function to an external name and an ABI for scalars and borrowed buffers. |
 
-Decision 5 asks how a build identifies a [foreign export](#foreign-calls-and-layout) and how a caller learns the representation of its arguments and results.
+The first five decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
 
 ## Core and proof checking
 
@@ -96,7 +96,9 @@ An ordinary RAM read, a consuming device read, and a synchronization operation h
 
 ### Foreign calls and layout
 
-The [FFI spec](ffi.md) distinguishes resolver imports from foreign symbols. Decide where an export binds a Sigmal value to its external name, signature, and ABI. One option is an explicit export description supplied to the build. Another is a declaration attached to the definition. I would start with an export description and a small set of explicitly represented scalars and buffers. A compile unit returning a type, proof, or arbitrary record remains a valid unit whether it has a foreign export or not.
+Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-foreign-export) for explicitly represented scalars and borrowed buffers. Its concrete syntax and the form of foreign import declarations remain open.
+
+The [checksum example](ffi.md#exporting-a-checksum) was exercised with a Rust implementation compiled for a native C caller and a bare wasm32 caller. Both returned `314` for all three bytes, `297` for the last two, and `0` for empty input. The native caller passed a null pointer for the empty input. The Wasm caller passed the end offset of the exported memory. These runs checked the calling conventions independently of a Sigmal compiler.
 
 Decide foreign data layout independently from structural equality. Reordered independent fields are equal as Sigmal record types. A foreign caller needs particular offsets. One option requires explicit boundary representations or adapters. Another standardizes a canonical layout and a versioning policy for exportable types. The first leaves internal layouts flexible, with a possible conversion cost. Rust’s distinct representation contracts illustrate the issue. Try exporting two logically equivalent records with different source field orders to a caller expecting a specific layout. State how it learns offsets, alignment, and discriminants and who owns any returned storage. For a foreign routine retaining a buffer, the borrow must survive the call or ownership must transfer. [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html) · [Sigmal ABI contract](ffi.md#abi-contract)
 
