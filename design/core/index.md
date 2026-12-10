@@ -12,7 +12,7 @@ The type checker uses definitional equality to compare terms by reduction and st
 
 ## Compile-time normalization
 
-A projection key can be any const-normalizable expression of type `Sym`. A universe level can be any const-normalizable expression of type `Nat`. A generic definition may use parameters in either expression. At each concrete use, after substituting the arguments, the projection key must normalize to a symbol naming a field of the record, and the universe level must normalize to a natural number. For example, a definition may use `$ { n }` with a parameter `n : Nat`. An argument that normalizes to `2` gives `$ { 2 }`. A value available only at runtime cannot supply that level.
+A projection key can be any const-normalizable expression of type `Sym`. The level expression in `$ { e }` can be any const-normalizable `Nat`. The checker can also [infer level ω](type-system.md#functions-over-finite-universe-levels) for a function type that ranges over all finite levels. A generic definition may use parameters in either expression. At each concrete use, after substituting the arguments, the projection key must normalize to a symbol naming a field of the record, and the universe level must normalize to a natural number. For example, a definition may use `$ { n }` with a parameter `n : Nat`. An argument that normalizes to `2` gives `$ { 2 }`. A value available only at runtime cannot supply that level.
 
 ```sigmal
 settings = &{ level = 1; };

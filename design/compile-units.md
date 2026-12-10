@@ -20,6 +20,14 @@ zero = 0;
 
 A consumer can project `start` and `next` from this value. The binding `zero` is local to the unit. Returning a record is one way of choosing which names to expose. Passing a value between units is separate from exporting a native or WebAssembly symbol across an [ABI](ffi.md).
 
+A unit can return the [universe-generic identity function](core/type-system.md#functions-over-finite-universe-levels) as its final expression.
+
+```sigmal
+\ (u : Nat) (A : $ { u }) (x : A) -> A = x
+```
+
+If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can use `.api.id 0 Nat 3` to obtain `3` and `.api.id 1 ($ { 0 }) Nat` to obtain `Nat`. Both projections select the same function.
+
 ## Resolver
 
 A resolver supplies the root for dot-starting projections. Given that root, `.std.core` means projecting `std` and then `core`. A binding such as `core = .std.core;` binds the resulting value by the ordinary binding rule. A dot-starting expression can appear anywhere a value is expected. A bare dot has no value of its own.

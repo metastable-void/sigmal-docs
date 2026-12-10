@@ -6,25 +6,21 @@ These are proposals for review. The linked specification pages record the decisi
 
 | Review order | Decision | What depends on it |
 | --- | --- | --- |
-| 1 | [What is the type of a universe-generic definition?](#universe-generic-definitions) | Whether the existing `identity` can be passed around before its level is supplied |
+| 1 (settled) | [Can a compile unit return a universe-generic function?](core/type-system.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
 | 2 | [Which recursive definitions can the kernel check?](#recursion-and-induction) | Total programs over `Vec` and `Free`, type-level computation, and proofs by induction |
 | 3 | [Which host assumptions can appear in a closed theorem?](#assumptions-and-proof-replay) | Proof reuse across hosts and verification of imported evidence |
 | 4 | [Which computations can be copied?](#borrows-in-functions-and-effect-descriptions) | The interface between the pure evaluator, explicit effects, and safe memory access |
 | 5 | [What crosses the first foreign ABI?](#foreign-calls-and-layout) | A native object and a bare Wasm artifact that another program can actually call |
 
-For a first discussion, decide whether a compile unit may return an unapplied universe-generic family, and what a consumer could do with it. The choice between the two kernel designs below turns on that example.
+The next decision is which recursive calls the kernel accepts. The [effect interpreter](effects.md#interpretation) gives a concrete case for decision 2.
 
 ## Core and proof checking
 
 ### Universe-generic definitions
 
-The [surface example](core/syntax.md#bindings-and-functions) takes an ordinary natural number `u` and then `A : $ { u }`. Concrete instantiations are settled. The gap is the *unapplied* `identity`. Quantifying over every natural level gives no single finite upper bound for the universes of all its instances. This matters when a compile unit returns `identity` or a record stores it as a field.
+Decision 1 settled the status of an unapplied universe-generic function. It is a first-class value. The [type system](core/type-system.md#functions-over-finite-universe-levels) gives the level of its type, and the [compile-unit example](compile-units.md) shows a consumer calling the same imported field at two finite levels. Agda’s `Setω` provides a precedent for a sort above the finite universes. [Agda universe levels](https://agda.readthedocs.io/en/latest/language/universe-levels.html)
 
-A generic declaration could describe a family of core terms, with a term in an ordinary universe once the level is supplied. Alternatively, the calculus could assign an explicit larger sort to the polymorphic value, making storage and higher-order use possible with additional formation rules. Lean parameterizes declarations over universe levels. Agda's treatment of a function ranging over levels illustrates why a sort above the finite hierarchy can become necessary. Sigmal’s ability to compute a level from any const-normalizable `Nat` is a separate, settled requirement. [Lean universes](https://lean-lang.org/doc/reference/latest/The-Type-System/Universes/) · [Agda universe levels](https://agda.readthedocs.io/en/latest/language/universe-levels.html)
-
-**Suggested first decision.** Prototype declaration-level families. Keep the existing notation and concrete applications. Before accepting this option, decide whether an uninstantiated family must itself be a first-class compile-unit result. If yes, specify its sort or representation first. Separately decide whether a type at one level is implicitly usable at a higher level (cumulativity) or needs an explicit lift. The latter keeps equality tests simpler but introduces conversions.
-
-**Cases.** Check `identity 0 Nat 3` and `identity 1 ($ { 0 }) Nat`. Try returning bare `identity` through an import and projecting it from a record. Test using `Nat` where a type in `$ { 1 }` is expected. For a level expression that stays opaque, report the argument and the universe position that needs its value.
+Two questions remain. Should source code be able to name ω and its successors? Should a type at one finite level be implicitly usable at a higher one (cumulativity), or should that require an explicit lift? To distinguish the latter choices, try passing `Nat` where a type in `$ { 1 }` is expected.
 
 ### Recursion and induction
 
