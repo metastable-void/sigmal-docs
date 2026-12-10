@@ -22,6 +22,12 @@ In `RecT`, field binder `xᵢ` scopes over the types of subsequent fields. The p
 
 All substitutions preserve binding. A checker can keep a substitution environment instead of repeatedly copying terms.
 
+### Collisions between computed keys
+
+Check key distinctness after normalizing the key expressions. For example, with `n = .std.core.NatSym 16;`, the type `&{ @{ n } : Nat; @{ .std.core.NatSym 0x10 } : Bool; }` repeats one natural-number key and fails formation. Replacing the second key with `.std.core.TextSym "16"` gives distinct keys because the constructors differ. A second alias for `n` from another compile unit would give the same collision.
+
+The same check applies to a literal before matching its initializers to an expected record. A caller cannot supply two initializers for one key by choosing different spellings. For a proposed function of two unrestricted keys `k, j : Sym`, distinct binder names do not establish that a record containing both labels is well formed. The caller could pass the same symbol twice. Generic [projection justified by equality evidence](index.md#generic-projection-keys) illustrates how a branch can refine a key before checking a concrete record operation.
+
 ## Structural comparison
 
 First check that each record type is well formed in its own declaration order. Require equal key sets. Compare the types at matching keys by conversion, identifying the field binders by key and preserving the identities of outer variables. One way to perform the comparison is to normalize each field type in its own context, representing earlier field variables by neutral references to their keys in *this* record. Compare those terms with corresponding field references identified. A nested record introduces its own binders, even if it reuses a key from the enclosing record. Two literals at the same record type compare at corresponding keys by conversion of their initializers.

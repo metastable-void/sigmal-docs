@@ -156,6 +156,12 @@ The name `identity` alone denotes a function value. Applying it to a level suppl
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
 
+### Scope of an inductive self-reference
+
+In `Bool = #{ … };`, the constructor signatures can refer to the family being checked as `Bool`. In `Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #{ … };`, they can refer to `Vec` at its declared family type. The same rule applies to a nominal family body. Check the header before introducing the self-reference, then check the constructor signatures under that reference. A later sibling definition is out of scope. Every recursive occurrence must pass [declaration checking](kernel-inductives.md#checking-a-directly-recursive-declaration).
+
+An ordinary definition still takes effect after its initializer. With no outer `x`, `x = x;` fails. Structural recursion in function bodies has its own [recursor rule](type-system.md#structural-recursion-and-induction).
+
 ### Declaring a local unique symbol
 
 In a block or compile unit, a named definition whose whole initializer is `@{}` introduces a [local symbol site](type-system.md#identity-of-a-local-symbol). Write `key = @{};` or `key : Sym = @{};`. Whitespace, comments, and grouping parentheses do not change this rule. The elaborator binds the name to `(localSym s) : Sym`, where `s` is this declaration's identity. Each reference to the name uses that value.
@@ -238,6 +244,12 @@ An inference variable may be solved only by a term well typed in the scope where
 
 For example, let `same` take a type `A : $ { 0 }` followed by two values of type `A`. In `same _ flag count` with `flag : Bool` and `count : Nat`, the argument types already conflict. No choice of a lexical default can repair them. If a necessary constraint is still stuck when inference, eligible defaults, and numeral fallback have all stopped, the call fails checking.
 
+#### Inference at a local definition
+
+Finish checking an ordinary local initializer before introducing its name. An annotation on the definition gives the initializer its expected type. Without an annotation, infer the initializer's type using the arguments, holes, and defaults at that definition. Later callers see that checked type. Checking the final expression of a block against an expected type can constrain a call in that expression.
+
+For example, with no defaults in scope, `n = identity 0 _ 7;` binds `n : Nat`. A later `takeByte n` fails. Writing `n : U8 = identity 0 _ 7;` fixes the type at the definition and the call succeeds. Writing `takeByte { identity 0 _ 7 }` also succeeds because the call inside the block is its final expression. In `takeByte { n = identity 0 _ 7; n }` the initializer has already fixed `n : Nat`.
+
 #### Whole-number fallback
 
 With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after ordinary inference. The numeral takes type `Nat`, and the next inference pass fills the hole, giving `identity 0 Nat 1`.
@@ -274,6 +286,31 @@ Every definition must typecheck, including unused ones. Local inductives and rec
 
 **Parsing braces.** A record or wildcard pattern (`&`), inductive (`#`), universe (`$`), or symbol injection (`@`) consumes its own braces. A bare block can be an argument, so `f { x }` means `f ({ x })`. In a match scrutinee or motive, a bare `{` at the header’s delimiter depth opens the arms of the innermost pending match. Thus `^ f x { ... }` matches on `f x`, and `^ x : P { ... }` uses `P` as the motive. Parenthesize a block at that level, as in `^ f ({ x }) { ... }` or `^ x : ({ P }) { ... }`. An arm result can start directly with a block.
 
+### Parsing a block or compile unit
+
+A block ends at its matching `}`. A compile unit ends at the end of its input. Both use the same body grammar. In this grammar, `name` includes quoted and injected names, and `annotation` is an expression checked as a type.
+
+```text
+body        ::= definition* expression?
+definition  ::= name (":" annotation)? "=" expression ";"
+              | "_" "=" expression ";"
+              | "_" "(" annotation ")" "=" expression ";"
+              | "&" "{" "..." "}" "=" expression ";"
+```
+
+At a body boundary, a name followed by a single `:` or the binding token `=` starts a definition. For an injected name, inspect the token after its matching closing brace. Recognize the discard, default registration, and wildcard by their complete left sides. Otherwise parse the final expression up to the end of the body. Delimiters inside parentheses, braces, or literals belong to their own construct. The lexer has already distinguished `=` from an identifier such as `==`. For example, `{ f x }` returns an application. To check and discard that application, write `{ _ = f x; }`. An extra semicolon after a bare result has no production.
+
+A definition annotation ends at its binding `=`. After a function binder list and `->`, read its result annotation up to the enclosing delimiter or an available function-body `=`. At the same delimiter depth, an `=` reserved by an enclosing annotation ends that annotation. Parentheses enclose a fresh expression, so a type may contain a parenthesized function value with its own `=`. After the function-body `=`, an expression can itself be a function value.
+
+```sigmal
+keep : Nat -> Nat -> Nat =
+    \ (x : Nat) -> (Nat -> Nat) =
+        \ (y : Nat) -> Nat = x;
+keep 7 9
+```
+
+The first `=` starts the initializer. The next starts the outer function body, and the last starts the inner body. The unit returns `7`. In `f : \ (x : Nat) -> Nat = g;`, the same-depth `=` ends the definition annotation. The initializer is `g`.
+
 ## Records, inductives, and matching
 
 | Form | Meaning |
@@ -303,6 +340,27 @@ asNat
 ```
 
 Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). Omitting the motive in a non-dependent match uses the constant family returning the match's result type.
+
+### Referring to constructors
+
+In an expression, a bare constructor name follows ordinary lexical lookup. A family expression returns its type value. Its constructor list introduces no bindings in the surrounding block. To obtain a constructor value, qualify its key with the family, as in `Vec.Nil` or `Vec.Cons`. A library can return those values in a record, and a caller can bind them under any names.
+
+The parser reads `D.k` with the usual dot rule. When the receiver exposes a checked inductive family, the elaborator selects the constructor with that key from its interface. For an unapplied family this produces `(ctor D k)`. Supply the family's uniform parameters and then the constructor fields by ordinary application. For a receiver already specialized at a prefix of uniform parameters, carry those arguments into the constructor reference. Thus `(Vec Nat).Cons` and `Vec.Cons Nat` produce the same partial application. Once a receiver supplies an index, qualify the family before that index. For example, use `Vec.Nil Nat` to construct the empty vector at index zero. An alias of the same family provides the same constructors. A nominal family supplies its own brand during this expansion. A record receiver still projects a field. An unknown type with no known family interface cannot supply a constructor by name.
+
+In a match arm the constructor key comes from the pattern. Look it up in the family of the scrutinee, with the scrutinee's parameters fixed. A same-named local value has no effect on that lookup. The fields bound by the pattern have scope in that arm. Constructor keys can use the same quoted and computed key syntax as their declarations.
+
+For example, assume `Nat`, `S`, `List`, and `Vec` in scope. This unit returns a one-element vector containing `7`.
+
+```sigmal
+Nil = List.Nil Nat;
+xs : List Nat = Nil;
+empty : Vec Nat 0 = Vec.Nil Nat;
+prepend = Vec.Cons Nat;
+one = prepend 0 7 empty;
+^ empty { Nil => one; }
+```
+
+The expression `Nil` binds `xs` to the empty list. The pattern `Nil` matches the empty vector. The partial application `prepend` fixes the element type and still expects the tail length, element, and tail. Replacing `Vec.Nil Nat` in the definition of `empty` with bare `Nil` fails because the lexical value has type `List Nat`. Without the first binding or another lexical import, bare `Nil` in the definition of `xs` is unbound even at that expected type. [Core constructor references](kernel-inductives.md#core-forms)
 
 ### Nominal type expressions
 

@@ -65,8 +65,11 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 55 (settled) | [Can source name ω in the first profile?](core/type-system.md#functions-over-finite-universe-levels) | Higher levels are inferred internally. `$ { e }` continues to require a finite `Nat`. |
 | 56 (settled) | [Which recursive shapes does the first kernel admit?](core/kernel-inductives.md#checking-a-directly-recursive-declaration) | Check direct children, products with nonrecursive domains, and structural record fields. Diagnose nested and mutual recursive declarations. |
 | 57 (settled) | [How does an expression request its own nominal identity?](core/syntax.md#nominal-type-expressions) | `&@{} { … }` and `#@{} { … }` abbreviate an explicit `@{}` identity. Supply the same key at different sites when their identities should agree. |
+| 58 (settled) | [Which family arguments are parameters?](core/kernel-inductives.md#inferring-the-parameter-prefix) | Infer the longest leading prefix passed unchanged at every constructor result and recursive occurrence. Record the parameters and remaining indices explicitly in checked core. |
+| 59 (settled) | [How does a bare constructor name resolve?](core/syntax.md#referring-to-constructors) | Expressions use lexical lookup. Match patterns select the key from the scrutinee's family. Qualifying a constructor gives a value that can be bound or partially applied. |
+| 60 (settled) | [Who enforces ownership across compile units?](machine-and-memory.md#ownership-at-a-compile-unit-boundary) | An upper-layer checker verifies moves and borrows at compile time. Each safe interface publishes checked usage and borrow information. |
 
-The first fifty-seven decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first sixty decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
@@ -114,7 +117,7 @@ Decision 15 settles tokenization for runs of [ordinary symbol characters](core/s
 
 Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](machine-and-memory.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
-How should safe function signatures express lifetime relationships and copy requirements so a separately checked caller can enforce them? I would start with explicit requirements at safe API boundaries and infer local moves and borrows. A useful test is importing a generic function that puts its argument into two fields. Its signature must let the caller reject an action holding a mutable borrow and accept an otherwise copyable shared read. Rust’s mutable closures and Idris 2’s usage annotations illustrate different ways to expose these constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+Decision 60 requires [checked ownership information at each safe boundary](machine-and-memory.md#ownership-at-a-compile-unit-boundary). Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
 **Rust cross-check.** The Rust type checker accepted two successive calls to a moved closure that increments a byte. It also accepted copying a closure that shares a read borrow. A generic helper requiring `Copy` rejected a tuple containing the mutable closure (`E0277`), using the original binding after moving it failed (`E0382`), and keeping two futures that mutably borrow the same closure failed (`E0499`). Dropping the backing vector while a closure could still read it failed (`E0505`).
 

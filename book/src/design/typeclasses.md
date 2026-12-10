@@ -107,14 +107,14 @@ Compare = \ (A : $ { 0 }) -> $ { 0 } = &{
     equal : A -> A -> Bool;
 };
 never : Compare Nat = &{
-    equal = \ (x : Nat) (y : Nat) -> Bool = False;
+    equal = \ (x : Nat) (y : Nat) -> Bool = Bool.False;
 };
 never.equal 3 3
 ```
 
 The call returns `False`. Another dictionary can compare natural numbers exactly, or report whether their parities agree. The caller can select any of them explicitly or via an ordinary lexical default. The field's type requires a total function. A caller relying on a law such as reflexivity must also require evidence for that particular operation. The `never` dictionary satisfies the comparison interface and cannot supply a proof that its comparison returns `True` for every value compared with itself.
 
-The kernel uses [definitional equality](core/type-system.md#conversion-and-proofs) to typecheck the call. Selecting a dictionary cannot change that judgment. For example, parity comparison can return `True` for `1` and `3`, while `Refl` still fails at the inductive identity type `Eq Nat 1 3`. A program can choose an ordinary lexical name such as `Eq` for a comparison interface. The spelling of that binding grants no special checking rule.
+The kernel uses [definitional equality](core/type-system.md#conversion-and-proofs) to typecheck the call. Selecting a dictionary cannot change that judgment. For example, parity comparison can return `True` for `1` and `3`, while `Eq.Refl Nat 1` still fails at the inductive identity type `Eq Nat 1 3`. A program can choose an ordinary lexical name such as `Eq` for a comparison interface. The spelling of that binding grants no special checking rule.
 
 ## Laws and optimization
 

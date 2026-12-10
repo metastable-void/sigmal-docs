@@ -26,11 +26,11 @@ Give the grammar and result types of plain text, bytes, and terminated C strings
 
 ### S3. Expression grammar
 
-The [projection and application rules](core/syntax.md#projection-and-application) distinguish `f .x` from `f (.x)` and fix the associativity of calls and arrows. Complete the grammar for unit and block bodies, definition lookahead, type annotations, and match arms. Give an unambiguous parse for a lambda returning another lambda. [Block delimiters](core/syntax.md#block-expressions)
+The [projection and application rules](core/syntax.md#projection-and-application) distinguish `f .x` from `f (.x)` and fix the associativity of calls and arrows. The [body grammar](core/syntax.md#parsing-a-block-or-compile-unit) covers definition lookahead, annotation delimiters, and a lambda returning another lambda. Match-arm grammar and coverage are tracked in [K9](#k9-patterns-and-equality-evidence).
 
 ### S4. Names and declarations
 
-Specify how a family binds its own name, how its constructors enter scope, and how to qualify or disambiguate them. The examples use `Nil` and `Cons` for both lists and vectors. Put both families in one block and resolve a constructor in a value, a pattern, and a partial application. Define which declarations may refer to later names or to themselves, including inside a block, and how an escaping local type is represented. Ordinary value bindings already have sequential scope. [Bindings](core/syntax.md#bindings-and-functions) · [Collections](collections.md)
+[Constructor lookup](core/syntax.md#referring-to-constructors) covers a lexical `Nil`, a pattern in another family, and partial application of `Vec.Cons`. A family expression introduces no constructor bindings in the enclosing scope. [Inductive self-reference](core/syntax.md#scope-of-an-inductive-self-reference) gives the family its checked header in constructor signatures. The general treatment of recursive function bodies and escaping local definitions still needs a source-to-core rule. Ordinary value bindings already have sequential scope. [Bindings](core/syntax.md#bindings-and-functions) · [Collections](collections.md)
 
 ### S5. Record syntax and scope
 
@@ -42,13 +42,13 @@ The [surface record rules](core/syntax.md#scope-of-record-initializers) fix init
 
 ### S7. Constraints and defaults
 
-[Nested-call inference](core/syntax.md#nested-calls-and-expected-types) now specifies expected-type propagation before defaults, lexical lookup at the hole, scope and occurs checks, and failures from contradictory or stuck constraints. It gives the inner `U8` identity and conflicting-argument examples. Still to specify are inference across unannotated local definitions and constructor selection inside projections and patterns. The agreed leftmost eligible default and final numeral fallback must give the same result in every implementation. A dictionary or proof inserted by lookup is still a use of its binding. [Argument holes](core/syntax.md#resolving-argument-holes) · [Dependent inference](core/type-system.md#inferring-dependent-arguments) · [Typeclasses](typeclasses.md#lexical-defaults)
+[Nested-call inference](core/syntax.md#nested-calls-and-expected-types) now specifies expected-type propagation before defaults, lexical lookup at the hole, scope and occurs checks, and failures from contradictory or stuck constraints. It gives the inner `U8` identity and conflicting-argument examples. [Local definitions](core/syntax.md#inference-at-a-local-definition) finish inference at the initializer. [Constructor lookup](core/syntax.md#referring-to-constructors) resolves qualified values and family-directed patterns. The agreed leftmost eligible default and final numeral fallback must give the same result in every implementation. A dictionary or proof inserted by lookup is still a use of its binding. [Argument holes](core/syntax.md#resolving-argument-holes) · [Dependent inference](core/type-system.md#inferring-dependent-arguments) · [Typeclasses](typeclasses.md#lexical-defaults)
 
 ## Kernel, universes, and proofs
 
 ### K1. A checkable core
 
-The [kernel rules for functions and local definitions](core/kernel.md) now cover contexts, binding, substitution, and typing for the concrete finite-universe fragment. Worked judgments cover curried identity, a local type alias, and capture avoidance. The [record judgments](core/kernel-records.md) add structural record types, typed literals, and projections at concrete keys. [Constructor checking and elimination](core/kernel-inductives.md) cover directly positive shapes. K1 remains open for general open and higher-level formation, generic keys, and the interface between source declarations and the kernel telescopes. The complete calculus also needs a surface-to-core mapping and an account of type preservation, termination, decidable conversion, and closed normal forms in the presence of opaque declarations.
+The [kernel rules for functions and local definitions](core/kernel.md) now cover contexts, binding, substitution, and typing for the concrete finite-universe fragment. Worked judgments cover curried identity, a local type alias, and capture avoidance. The [record judgments](core/kernel-records.md) add structural record types, typed literals, and projections at concrete keys. [Constructor checking and elimination](core/kernel-inductives.md) cover directly positive shapes. K1 remains open for general open and higher-level formation, generic keys, and a complete term grammar covering these extensions. The complete calculus also needs a surface-to-core mapping and an account of type preservation, termination, decidable conversion, and closed normal forms in the presence of opaque declarations.
 
 ### K2. Primitive environment
 
@@ -60,7 +60,7 @@ Give a decidable level language and its equality, ordering, successor, and produ
 
 ### K4. Static arguments under binders
 
-[Decision 35](core/index.md#generic-projection-keys) requires a generic function to justify a projection at declaration. Its equality-based example covers an unapplied selector, partial application, and valid and invalid concrete keys. Remaining questions include record types with multiple computed labels, dependencies in the resolution of key expressions, and the static obligations on forwarding universe levels. A device result or opaque host call cannot supply a concrete level or key by execution.
+[Decision 35](core/index.md#generic-projection-keys) requires a generic function to justify a projection at declaration. Its equality-based example covers an unapplied selector, partial application, and valid and invalid concrete keys. [Computed-key collisions](core/kernel-records.md#collisions-between-computed-keys) cover two keys that become equal through normalization or import. Remaining questions include generic record formation with evidence of distinctness, dependencies in key expressions, and the static obligations on forwarding universe levels. A device result or opaque host call cannot supply a concrete level or key by execution.
 
 ### K5. Definitional equality
 
@@ -72,7 +72,7 @@ Give a decidable level language and its equality, ordering, successor, and produ
 
 ### K7. Admissible inductives
 
-Specify how parameters and indices are declared or inferred. In the displayed `Vec` and `Eq`, some arguments stay fixed across constructors while others vary. The [direct positivity checker](core/kernel-inductives.md#checking-a-directly-recursive-declaration) specifies canonical children, constructor-result checking, finite-level storage bounds, and rejection of nested or mutual recursion. Source parameter/index selection and higher result-level formation remain. [Inductive families](core/type-system.md#inductive-families-and-elimination) · [Free](effects.md#the-free-construction)
+The [parameter-prefix rule](core/kernel-inductives.md#inferring-the-parameter-prefix) gives the source split for `Vec`, `Eq`, `ConsoleOp`, and `Free`. The checked declaration carries both telescopes. The [direct positivity checker](core/kernel-inductives.md#checking-a-directly-recursive-declaration) specifies canonical children, constructor-result checking, finite-level storage bounds, and rejection of nested or mutual recursion. Higher result-level formation remains open. [Inductive families](core/type-system.md#inductive-families-and-elimination) · [Free](effects.md#the-free-construction)
 
 ### K8. Recursors and termination
 
@@ -80,7 +80,7 @@ The [core eliminators](core/kernel-inductives.md) specify branch types, finite m
 
 ### K9. Patterns and equality evidence
 
-Specify constructor selection, field binders, admissible patterns, duplicate or overlapping arms, motive inference, and how branch refinements propagate into the result context. Define the exact kernel derivation justifying an omitted impossible arm. The [nonempty vector head](core/kernel-inductives.md#vectors), [transport, and empty elimination](core/kernel-inductives.md#equality-and-empty-elimination) now have kernel derivations. Arbitrary indexed omissions still need a general elaboration rule. A kernel should check each result without trusting the frontend's coverage verdict. A stuck index such as `double n` still requires both arms. [Coverage](core/type-system.md#coverage-for-indexed-matches) · [Equality](core/type-system.md#conversion-and-proofs)
+[Constructor lookup](core/syntax.md#referring-to-constructors) selects the key in the scrutinee's family. Specify admissible field patterns, duplicate or overlapping arms, motive inference, and how branch refinements propagate into the result context. Define the exact kernel derivation justifying an omitted impossible arm. The [nonempty vector head](core/kernel-inductives.md#vectors), [transport, and empty elimination](core/kernel-inductives.md#equality-and-empty-elimination) now have kernel derivations. Arbitrary indexed omissions still need a general elaboration rule. A kernel should check each result without trusting the frontend's coverage verdict. A stuck index such as `double n` still requires both arms. [Coverage](core/type-system.md#coverage-for-indexed-matches) · [Equality](core/type-system.md#conversion-and-proofs)
 
 ### K10. Trusted code and proof replay
 
@@ -94,7 +94,7 @@ The [resolver contract](compile-units.md#requests-dependencies-and-cycles) speci
 
 ### U2. Separate checking
 
-Specify what a consumer needs to know about an imported value for conversion, specialization, proofs, and ownership. Define the observable difference, if any, between checking the producer's source again and using its checked interface. The [proof-dependency fixture](core/index.md#checking-an-imported-declaration-again) specifies invalidation for a transparent definition used in a public type and the outcome with either pinned input. The cache layout can be private. [Importing a theorem](compile-units.md#importing-a-theorem) · [Host opacity](core/index.md#host-implementations-and-definitional-equality)
+[Separate checking](compile-units.md#checking-a-separately-supplied-value) specifies what a consumer needs for conversion, specialization, family constructors, proof replay, and ownership. Source and checked interfaces for the same inputs must agree. The two-alias nominal record example tests that an interface preserves local identities. The [proof-dependency fixture](core/index.md#checking-an-imported-declaration-again) specifies invalidation for a transparent definition used in a public type and the outcome with either pinned input. The cache layout can be private. [Importing a theorem](compile-units.md#importing-a-theorem) · [Host opacity](core/index.md#host-implementations-and-definitional-equality)
 
 ### U3. Standard interfaces and numerics
 
@@ -124,7 +124,7 @@ Define what a compiler must preserve for ordinary RAM, device registers, and any
 
 ### O1. Enforcing safe authority
 
-[Safe-interface obligations](machine-and-memory.md#what-a-safe-interface-must-preserve) distinguish kernel typing from authority to copy a handle, fabricate a grant, or use a raw address. The rules apply to separately checked and host-supplied interfaces. The representation of usage constraints and protected raw operations still needs a concrete checker or checked encoding. [Four layers](index.md) · [Ownership](machine-and-memory.md#unsafe-access-and-ownership)
+[Safe-interface obligations](machine-and-memory.md#what-a-safe-interface-must-preserve) distinguish kernel typing from authority to copy a handle, fabricate a grant, or use a raw address. The rules apply to separately checked and host-supplied interfaces. The [upper-layer ownership checker](machine-and-memory.md#ownership-at-a-compile-unit-boundary) checks the producer, publishes usage and borrow obligations, and checks calls through separately supplied interfaces. Formal representation of the judgments, source notation, and the encoding of trusted raw boundaries remain open. [Four layers](index.md) · [Ownership](machine-and-memory.md#unsafe-access-and-ownership)
 
 ### O2. Moves, borrows, and scope
 

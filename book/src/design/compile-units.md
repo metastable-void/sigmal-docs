@@ -30,7 +30,7 @@ If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .
 
 ## Importing a theorem
 
-Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Refl; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because `Refl` cannot fill the required field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.
+Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Eq.Refl Nat 0; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because the same proof cannot fill a field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.
 
 A consumer can pass the premise on explicitly. The following unit returns a theorem whose type exposes `p`, even though the imported function receives the evidence inside a record.
 
@@ -40,6 +40,30 @@ A consumer can pass the premise on explicitly. The following unit returns a theo
 ```
 
 The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition.
+
+## Checking a separately supplied value
+
+A consumer checking the same logical unit revision under the same profile must obtain the same type, conversion judgments, and usable constructors whether the resolver supplies source or checked core. A checked interface identifies the unit's result and type, and carries or references the declarations needed by the consumer. What must travel depends on the use.
+
+| Consumer use | Information needed |
+| --- | --- |
+| Typecheck a call | The checked function type, including dependent parameter and result types, and the declarations needed for conversion. |
+| Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
+| Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Check the declaration before deriving its recursor. |
+| Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
+| Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage and borrow contract](machine-and-memory.md#ownership-at-a-compile-unit-boundary), respectively. |
+
+For example, let `.ids` and `.again` resolve to the same revision of a unit returning `&@{} { value : Nat; }`. With `Nat` in scope, this consumer returns `7` through either resolver representation.
+
+```sigmal
+x : .ids = &{ value = 7; };
+y : .again = x;
+y.value
+```
+
+If `.again` instead names a *different logical unit* with identical source, checking the initializer of `y` fails. If both producers intentionally use the same imported key for the same payload, the initializer checks. A consumer can also qualify a constructor of a returned inductive family directly. When `.vectors` supplies the book's `Vec`, `.vectors.Nil Nat` has type `.vectors Nat 0`. The consumer gains a lexical name for that value only by binding it or importing a record field.
+
+A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](machine-and-memory.md#what-a-safe-interface-must-preserve)
 
 ## Resolver
 

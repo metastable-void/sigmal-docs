@@ -136,6 +136,8 @@ Vec =
     };
 ```
 
+In `Vec A n`, every constructor result and recursive occurrence passes `A` unchanged. `Nil` returns `Vec A 0`, so `n` is an index. The elaborator [infers the longest uniform prefix](kernel-inductives.md#inferring-the-parameter-prefix) and writes both telescopes into the checked declaration. For `Eq A x y` below, `Refl` returns `Eq A x x`, making `A` and `x` parameters and `y` the index.
+
 Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types under a [correspondence for their recursive binders](kernel-inductives.md#comparing-separately-declared-families).
 
 ### A type constructor with a unique identity
@@ -171,7 +173,7 @@ The checker instantiates each constructor at the scrutinee’s family parameters
 
 For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match on `xs : Vec A (double n)` is rejected because it omits `Cons`. A [lexical default](syntax.md#lexical-defaults) such as `_ (Nat) = 0;` cannot specialize the bound `n` for coverage. The match must handle every value its declared input type permits.
 
-The `first` function above takes `xs : Vec Nat (S n)`. Its single `Cons` arm can return the head, which has type `Nat`.
+A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match.
 
 ### Structural recursion and induction
 
@@ -203,7 +205,7 @@ Dependent elimination on equality gives transport. The core does not search for 
 
 ### Host-supplied evidence
 
-A host may supply a proof term. The core checker checks it against the claimed type by the same rules it uses for a proof from a Sigmal compile unit. For example, `Refl` checks at `Eq Nat 0 0`. The checker rejects it at `Eq Nat 0 1` because `0` and `1` are distinct normal forms.
+A host may supply a proof term. The core checker checks it against the claimed type by the same rules it uses for a proof from a Sigmal compile unit. For example, `Eq.Refl Nat 0` checks at `Eq Nat 0 0`. The checker rejects it at `Eq Nat 0 1` because `0` and `1` are distinct normal forms.
 
 A theorem that relies on an unproved claim must take the claim as an explicit parameter, either directly or as a field of a record parameter. This requirement follows the evidence through projections, function calls, and imports. The proof interface admits no user-declared axioms. A host declaration such as `p : Eq Nat 0 1` can state a premise. To discharge it, the caller must supply evidence the kernel can check, including any proof dependencies.
 

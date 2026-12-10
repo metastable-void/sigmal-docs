@@ -9,7 +9,7 @@ A match or structurally recursive function elaborates to a recursor for a checke
 (elim D ℓ params P branches indices t)
 ```
 
-`D` identifies a checked family declaration. Its interface distinguishes uniform parameters from indices and gives a type for each constructor. `(ctor D k)` has the declared constructor type abstracted over the family's parameters. Applying it to parameters and constructor fields uses ordinary application. Its result determines the indices. A constructor name in the examples below abbreviates its reference with the indicated parameters supplied.
+`D` identifies a checked family declaration. Its interface distinguishes uniform parameters from indices and gives a type for each constructor. `(ctor D k)` has the declared constructor type abstracted over the family's parameters. Applying it to parameters and constructor fields uses ordinary application. Its result determines the indices. A constructor name in the equations below abbreviates its reference with the indicated parameters supplied. In source, [family qualification](syntax.md#referring-to-constructors) produces this constructor reference. A bare constructor in an expression requires a lexical binding.
 
 In `elim`, first check the parameters against the family parameter telescope (an ordered list in which later types can use earlier arguments). The motive `P` takes the family's indices and a value at those indices and returns a type in `(U ℓ)`. Check each branch against its generated type, with one branch per constructor key. Check the supplied indices and the scrutinee `t : D params indices`. The result type is `P indices t`. Looking up branches by key makes the term independent of constructor declaration order.
 
@@ -17,9 +17,28 @@ When the scrutinee reduces to a saturated constructor, select its branch and app
 
 The following equations use ordinary mathematical application and lambda notation for [core applications and annotated lambdas](kernel.md). Their binder and result types are supplied by the displayed branch interfaces. Each recursor name abbreviates the single `elim` form above.
 
+## Inferring the parameter prefix
+
+In a source family `D a₁ … aₙ`, the leading binders that every constructor passes through unchanged are its uniform parameters. The rest are its indices. The source elaborator computes the split once for the whole family.
+
+1. Resolve binders and expand constructor shorthand. An omitted constructor result stands for the family applied to its header arguments. Inspect the application of `D` in each constructor result and every recursive occurrence in its fields, including children selected by a function or record. Use the same transparent reductions as the declaration checker to expose these applications.
+2. Starting at the first argument, compare the actual argument at that position in **every** application with the corresponding fresh header variable by kernel conversion. Stop at the first position where any comparison fails. A constructor-local binder that shadows a header binder has a different identity. A stuck comparison cannot establish that a parameter stays fixed. When there are no constructors, the entire header is the uniform prefix.
+3. Record the two telescopes explicitly in the checked declaration, preserving binder order and dependencies. Recheck each constructor in the context of the parameters and its own fields. The constructor's result gives an expression for each index, using the parameters and fields in scope. To use a length `k` specific to a constructor, bind `k : Nat` among its fields as `Vec.Cons` does. The index telescope does not put an extra argument in scope for the constructor.
+
+The kernel takes the recorded split as input and checks the uniform arguments at every result and recursive occurrence. A consumer replaying the declaration needs no source text. A nominal family's desugaring adds its identity to the uniform parameters. It preserves the inferred split of the source arguments.
+
+| Source family | Uniform parameters | Indices | Deciding occurrence |
+| --- | --- | --- | --- |
+| `Vec A n` | `A` | `n` | `Nil : Vec A 0` fixes the second argument to zero. The recursive tail also uses its own length `k`. |
+| `Eq A x y` | `A, x` | `y` | `Refl : Eq A x x` passes `x` in the third position, where the header has `y`. |
+| `ConsoleOp X` | none | `X` | `GetByte : ConsoleOp U8` fixes the answer type. |
+| `Free Op A` | `Op, A` | none | Each constructor result and the continuation's recursive child pass both variables unchanged. |
+
+For example, the checked header for `Vec` records parameters `[A : U 0]` and indices `[n : Nat]`. The checked header for `Eq` records parameters `[A : U 0, x : A]` and indices `[y : A]`. A caller still writes `Eq Nat 0 1`. The split determines what a constructor fixes and what the motive can vary during elimination.
+
 ## Checking a directly recursive declaration
 
-The first kernel checks one family at a time. Its core declaration supplies a parameter telescope, an index telescope, a result universe, and constructors keyed by distinct symbols. Check the telescopes and result sort before putting the family's own head in scope for its constructor signatures. Each constructor supplies an ordered telescope of fields and a result headed by this family. Check the fields successively, then check that the result applies the family to its unchanged uniform parameters and to well-typed indices. The constructor's full outer telescope is peeled off before checking the shapes of its fields.
+The first kernel checks one family at a time. Its core declaration supplies a parameter telescope, an index telescope, a result universe, and constructors keyed by distinct symbols. Check the telescopes and result sort before putting the family's own head in scope for its constructor signatures. Each constructor supplies an ordered telescope of fields and a result headed by this family. Check the fields successively, then check that the result applies the family to its unchanged uniform parameters and to well-typed indices. The arguments of this result application must be free of the family head. For example, for a family `D : (U 0) -> (U 0)`, a constructor result `D (D Nat)` fails this check. A constructor result `D Nat` passes it. The constructor's full outer telescope is peeled off before checking the shapes of its fields.
 
 At a fixed finite result level, every stored constructor field must have a type whose universe is at most that level. For example, storing `X : (U 0)` requires at least level one. An external parameter `A : (U 0)` shared by every constructor does not itself constitute a stored field. A family at level zero can store an element of `A`. Formation does not coerce a low-universe type argument into a higher expected universe.
 
@@ -152,4 +171,4 @@ F (Step f)  → stepBranch f (λ x. F (f.k x))
 
 For the interpreter, `P p = M A`, `pureBranch a = m.pure A a`, and `stepBranch f ih = m.bind f.X A (h.handle f.X f.op) ih`. The step receives one function it can apply to an answer. Reduction does not enumerate all possible answers or run a device. A call on the original `Step f` has no corresponding recursive hypothesis. Giving the parent a local alias does not create one.
 
-The [declaration checker](#checking-a-directly-recursive-declaration) establishes the child shapes used here. Source syntax still needs a rule for obtaining its parameter and index telescopes.
+The [parameter-prefix rule](#inferring-the-parameter-prefix) keeps `Op` and `A` fixed throughout this elimination. The [declaration checker](#checking-a-directly-recursive-declaration) establishes that `f.k x` selects a child.

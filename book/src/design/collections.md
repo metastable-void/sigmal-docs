@@ -10,6 +10,8 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 | `Slice A` | A shared, read-only borrow of a contiguous range of initialized elements, with a length in elements and constant-time indexing. |
 | `SliceMut A` | An exclusive borrow of such a range that also permits writes. |
 
+`List.Nil Nat` and `Vec.Nil Nat` give empty sequences at different types. In a match, the scrutinee's family determines which `Nil` the pattern selects. [Constructor lookup](core/syntax.md#referring-to-constructors)
+
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
 ## Buffers and slices

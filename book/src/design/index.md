@@ -5,7 +5,7 @@ Sigmal’s four layers let a programmer move from C-level machine operations thr
 | Layer | Responsibility |
 | --- | --- |
 | 1. [Unsafe machine access](machine-and-memory.md) | Describe operations on explicitly supplied memory, CPU facilities, and devices. The caller upholds each operation’s safety conditions. |
-| 2. [Ownership and allocation](machine-and-memory.md#unsafe-access-and-ownership) | Manage storage and expose safe interfaces such as a bounded view that keeps its backing storage live. |
+| 2. [Ownership and allocation](machine-and-memory.md#unsafe-access-and-ownership) | Manage storage and check moves and borrows at compile time. Each safe interface publishes the obligations that its callers must satisfy. |
 | 3. [Typed capabilities and effects](effects.md) | Supply the operations a caller can request, specify their result types, and sequence them. A handler interprets requests in a model or on a target. |
 | 4. [Pure computation and reasoning](core/index.md) | Compute with values and types, and express proofs. A function can operate directly on supplied data without acquiring it from a device. |
 

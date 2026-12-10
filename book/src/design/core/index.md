@@ -30,23 +30,23 @@ The [type system](type-system.md) defines conversion and the types of levels and
 
 A function over `k : Sym` must justify every projection at its declared input type. For example, suppose `r` has type `&{ size : Nat; }`. A body that selects `r.@{ k }` cannot by itself implement `Sym -> Nat`. Calling it later with the key for `size` would leave the same function ill-typed for other symbols.
 
-A signature can restrict its domain with evidence. In this example, `Eq`, `Refl`, `Nat`, and `Sym` refer to the checked definitions in scope. The match makes the evidence explicit to the checker.
+A signature can restrict its domain with evidence. In this example, `Eq`, `Nat`, and `Sym` refer to checked definitions in scope. The pattern `Refl` comes from the `Eq` family. The match makes the evidence explicit to the checker.
 
 ```sigmal
 sizeKey = .std.core.TextSym "size";
 readSize = \ (r : &{ size : Nat; }) (k : Sym)
              (p : Eq Sym sizeKey k) -> Nat
            = ^ p { Refl => r.@{ k }; };
-readSize (&{ size = 3; }) sizeKey Refl
+readSize (&{ size = 3; }) sizeKey (Eq.Refl Sym sizeKey)
 ```
 
-In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch elaborates to the ordinary projection of `size`, whose type is `Nat`. The core elimination on `p` has constant motive `λ k p. Nat` and branch `(get r size)`. Thus the call returns `3`. Passing a distinct concrete key with `Refl` fails when checking the proof argument. Removing the match and projecting at the unknown `k` also fails. Having a proof in scope alone does not rewrite a key. [Equality elimination](kernel-inductives.md#equality-and-empty-elimination)
+In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch elaborates to the ordinary projection of `size`, whose type is `Nat`. The core elimination on `p` has constant motive `λ k p. Nat` and branch `(get r size)`. Thus the call returns `3`. Passing a distinct concrete key with the same proof fails when checking the proof argument. Removing the match and projecting at the unknown `k` also fails. Having a proof in scope alone does not rewrite a key. [Equality elimination](kernel-inductives.md#equality-and-empty-elimination)
 
 A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. At every projection that reaches the kernel in this example, the refined key normalizes to a concrete symbol. After resolution the kernel can normalize the supplied Sigmal definition. It cannot perform device accesses or call executable-only host code to compute a key.
 
 ## Host implementations and definitional equality
 
-A function supplied only by the host is opaque to the type checker by default. The checker can use the function’s declared type to check a call. Using the result as [evidence for a theorem](type-system.md#host-supplied-evidence) requires a separate justification. To reduce that call during normalization, it needs a Sigmal definition or a pure, total reduction rule specified by the interface and explicitly trusted by the checker. Providing executable host code does not add a reduction rule.
+A function supplied only by the host is opaque to the type checker by default. The checker can use the function’s declared type to check a call. Using the result as [evidence for a theorem](type-system.md#host-supplied-evidence) requires a separate justification. To reduce that call during normalization, it needs a Sigmal definition or a pure, total reduction rule supplied by the selected kernel profile. Providing executable host code does not add a reduction rule.
 
 For example, suppose a Sigmal library defines `inc : Nat -> Nat` as the successor function. The checker uses that definition to reduce `$ { inc 1 }` to `$ { 2 }`. Compiled code may use a host implementation that agrees with the definition. If `inc` has only a host implementation and no trusted reduction rule, `inc 1` still has type `Nat`, but `$ { inc 1 }` fails to typecheck because its level cannot normalize to a concrete number.
 
@@ -70,6 +70,6 @@ A checker replaying a proof needs the claim, the core term offered as evidence, 
 
 For example, assume a host supplies only executable code for `bad : Unit -> Eq Nat 0 1`. From a variable `h` of that type and `unit : Unit`, the checker can derive `h unit : Eq Nat 0 1`. Abstracting over `h` gives a valid conditional theorem. Replacing `h` with a reference to the executable supplies no evidence that the theorem can be used unconditionally. The same rule applies if `h` is obtained from a record returned by another unit. It applies whenever a term is used as evidence, including when the type in question is given through a transparent alias.
 
-For a separate-compilation check, let a producer define a transparent `n : Nat = 0;` and return `Refl` at `Eq Nat n 0`. Replay succeeds with the original definition. If the dependency instead defines `n : Nat = 1;`, the old term fails at the new type even though the dependency's name and machine type agree. A consumer may replay against the original pinned inputs or recheck using the changed inputs. A cache keyed only by the external name would give the wrong answer.
+For a separate-compilation check, let a producer define a transparent `n : Nat = 0;` and return `Eq.Refl Nat 0` at `Eq Nat n 0`. Replay succeeds with the original definition. If the dependency instead defines `n : Nat = 1;`, the old term fails at the new type even though the dependency's name and machine type agree. A consumer may replay against the original pinned inputs or recheck using the changed inputs. A cache keyed only by the external name would give the wrong answer.
 
 These rules specify the information a consumer must recover. The interchange encoding and the initial inventory of primitives still need specification. The [kernel profile](#trusted-reduction-rules) owns the rules.

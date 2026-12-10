@@ -4,12 +4,12 @@
 
 A function that can report a recoverable failure returns `Result A E`. This is an ordinary inductive type with two constructors. `Ok` carries a value of type `A` and `Err` carries an error of type `E`. Both are values that pure code can construct and inspect.
 
-Propagation uses exhaustive matching. Suppose `result` has type `Result A E` and `next` has type `A -> Result B E`. With the constructors in scope, the following expression has type `Result B E`.
+Propagation uses exhaustive matching. Suppose `result` has type `Result A E` and `next` has type `A -> Result B E`. The pattern keys come from `Result A E`. The error branch constructs a value at the new success type `B`.
 
 ```sigmal
 ^ result {
   Ok(x)  => next x;
-  Err(e) => Err e;
+  Err(e) => Result.Err B E e;
 }
 ```
 
