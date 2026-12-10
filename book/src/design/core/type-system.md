@@ -219,6 +219,18 @@ Eq =
 
 Dependent elimination on equality gives transport. The core does not search for a proof, rewrite by user-supplied laws automatically, or identify functions by extensional reasoning.
 
+### Two proofs of membership in one list
+
+Suppose a list contains the number 7 twice. “7 occurs in this list” can be expressed by an inductive family. `Here` identifies the head occurrence, while `Later` supplies evidence for an occurrence in the tail. Both witnesses prove the same claim. A caller can inspect which occurrence its witness describes.
+
+```sigmal
+{{#include ../../examples/membership-evidence.sigmal}}
+```
+
+With `Nat`, its successor `S`, and `List` in scope, the unit returns `&{ left = 0; right = 1; }`. In the family declaration, `x` is the uniform parameter and the list is the index. The `Later` branch receives an induction hypothesis for `prev`. Taking its successor gives the position in the larger list. No comparison of the list elements or search for a witness takes place. [Compile unit](../../examples/membership-evidence.sigmal) · [Structural recursion](#a-recursive-call-in-a-match-arm)
+
+For these inputs, a function of just the member and the list would have to return both 0 and 1 to implement `position`. The [Agda fixture](../../examples/DependentReductions.agda) proves this impossible. It also checks a function that follows the witness to read the selected *element*. That result equals `x` for every list and witness, by induction. An implementation with `x` available can therefore return it directly for the element operation. Erasing the choice of occurrence in `position` would change its result. [Erasure at an entry point](../compilation.md#erasure-and-storage-at-an-entry-point)
+
 ### Host-supplied evidence
 
 A host may supply a proof term. The core checker checks it against the claimed type by the same rules it uses for a proof from a Sigmal compile unit. For example, `Eq.Refl Nat 0` checks at `Eq Nat 0 0`. The checker rejects it at `Eq Nat 0 1` because `0` and `1` are distinct normal forms.

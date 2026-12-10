@@ -1,0 +1,15 @@
+Occurs = \ (x : Nat) (xs : List Nat) -> $ { 0 } = #{
+    Here : \ (tail : List Nat) -> Occurs x (List.Cons Nat x tail);
+    Later : \ (y : Nat) (tail : List Nat) -> Occurs x tail ->
+        Occurs x (List.Cons Nat y tail);
+};
+position = \ (x : Nat) (xs : List Nat) (p : Occurs x xs) -> Nat = ^ p {
+    Here(tail) => 0;
+    Later(y, tail, prev) => S (position x tail prev);
+};
+empty = List.Nil Nat;
+one = List.Cons Nat 7 empty;
+two = List.Cons Nat 7 one;
+first = Occurs.Here 7 one;
+second = Occurs.Later 7 7 one (Occurs.Here 7 empty);
+&{ left = position 7 two first; right = position 7 two second; }

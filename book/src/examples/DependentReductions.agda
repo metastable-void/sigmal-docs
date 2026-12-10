@@ -89,3 +89,44 @@ chainDepth (succ n) i = succEq (chainDepth n i)
 
 fanDepth : (n : N) → depth fan n ≡ succ n
 fanDepth n = succEq (chainDepth n n)
+
+module Membership where
+  open import Agda.Builtin.List using (List; []; _∷_)
+
+  data Occurs (x : N) : List N → Set where
+    here : ∀ tail → Occurs x (x ∷ tail)
+    later : ∀ y tail → Occurs x tail → Occurs x (y ∷ tail)
+
+  position : ∀ {x xs} → Occurs x xs → N
+  position (here tail) = zero
+  position (later y tail p) = succ (position p)
+
+  two = 7 ∷ 7 ∷ []
+
+  first second : Occurs 7 two
+  first = here (7 ∷ [])
+  second = later 7 (7 ∷ []) (here [])
+
+  first-position : position first ≡ 0
+  first-position = refl
+
+  second-position : position second ≡ 1
+  second-position = refl
+
+  data Empty : Set where
+
+  clash : ∀ {n} → n ≡ 0 → n ≡ 1 → Empty
+  clash refl ()
+
+  cannot-forget-position :
+    (f : N → List N → N) → (∀ x xs (p : Occurs x xs) → f x xs ≡ position p) → Empty
+  cannot-forget-position f agrees = clash (agrees 7 two first) (agrees 7 two second)
+
+  -- Read the list element selected by the evidence.
+  element : ∀ {x} (xs : List N) → Occurs x xs → N
+  element (head ∷ tail) (here .tail) = head
+  element (head ∷ tail) (later .head .tail p) = element tail p
+
+  element-is-member : ∀ x xs (p : Occurs x xs) → element xs p ≡ x
+  element-is-member x .(x ∷ tail) (here tail) = refl
+  element-is-member x .(y ∷ tail) (later y tail p) = element-is-member x tail p
