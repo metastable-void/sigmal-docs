@@ -65,6 +65,8 @@ For strict positivity, expose transparent aliases and inspect each field type wi
 
 An occurrence in a product domain is rejected even under two nested arrows. For example, a field of type `Bad -> Nat` fails, as does an alias that unfolds to that type. A recursive occurrence under another type constructor, such as `List (Tree A)` while defining `Tree`, needs a nested-inductive rule and is unsupported in this profile. Mutually recursive declaration groups are also unsupported. Report those forms at declaration checking. They cannot supply a recursor or a trusted rule.
 
+A stuck application also needs its arguments checked. Suppose a parameter `F` takes a small type to a small type. A proposed field of type `F (D F)` in the family `D F` fails the occurrence check. The caller could choose `F = λ A. A -> Nat`, which puts the family in a function domain. Inspect the complete checked term, including arguments inserted by elaboration. Keep the distinguished self binder separate from any external declaration with the same spelling. If exposing a required transparent form exhausts the checker’s budget, the result is an incomplete check. [Kernel conversion](kernel.md#conversion-in-this-fragment)
+
 The check admits `Vec A k` as a direct tail and the frame field `k : X -> Free Op A` as a function selecting a child. The result indices of constructors are checked separately from the field shapes. For example, `Vec A (S k)` is the result of `Cons`, while its child has type `Vec A k`.
 
 ### Generating the branch hypotheses
@@ -72,6 +74,29 @@ The check admits `Vec A k` as a direct tail and the frame field `k : X -> Free O
 Pass the constructor's original field arguments to its branch in telescope order. Then, in the same order, pass one induction hypothesis per field containing any recursive children. For a direct child `v : D params i`, its hypothesis has type `P i v`. For a function-valued field `f`, abstract over its argument and derive the hypothesis for `f x`. For a record field, project its recursive components from the actual record value, substituting its earlier projections in dependent types. If precisely one component contributes a hypothesis, pass that hypothesis directly. If several contribute, pass a record of hypotheses keyed by those components. This keeps independent record fields reorderable. A field containing no children adds no hypothesis.
 
 In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The `Step` branch below receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
+
+### Recursive children inside nested fields
+
+The two fields named `child` in this declaration belong to different records. Their projections must remain distinct when generating induction hypotheses.
+
+```sigmal
+PairTree = #{
+    End;
+    Branch : &{
+        left : &{ tag : Nat; child : PairTree; };
+        right : &{ child : PairTree; };
+    } -> PairTree;
+};
+PairTree
+```
+
+For a motive `P`, the `Branch` arm takes the frame `f` and one record of hypotheses. Its type has fields `left : P (f.left.child)` and `right : P (f.right.child)`. The `tag` contributes no child. Each inner record contributes just one, so `ih.left` is already the hypothesis about `f.left.child`. Using the innermost key for both hypotheses would lose which subtree each describes. A checker can enumerate the two independent fields in either order and still build the same record by key.
+
+For example, take a constant `Nat` motive, give `End` the score 1, and compute `2 × ih.left + ih.right` at a branch. A branch over two leaves scores 3. Placing that branch on the left of a new root and a leaf on the right gives 7. Placing it on the right gives 5. The calculation depends on which child each key selects.
+
+Applications and projections can also alternate. For a field `g : Nat -> &{ take : Bool -> D; }` of a family `D`, the hypothesis takes `i : Nat` and `b : Bool` and yields `P (((g i).take) b)`. Construct it by applying `g` to `i`, projecting `take`, and applying the result to `b`. The single recursive component in the record introduces no record wrapper around that hypothesis.
+
+The [checked field-shape algorithm](../../examples/PositiveFields.agda) takes resolved fields after type checking and normalization. For each shape it either proves the occurrence rule above or refutes it. For every admitted shape it proves that the generated hypotheses reach exactly the prescribed paths through applications and projections. It also checks the `PairTree` branch for an arbitrary motive, computes both example scores, and verifies the order of operations in the alternating example. Field types, key distinctness, uniform arguments, and universe levels are premises supplied by the declaration checker.
 
 ### Why a constructor step preserves its motive
 
