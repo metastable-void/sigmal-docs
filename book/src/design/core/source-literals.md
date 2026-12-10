@@ -58,6 +58,15 @@ The midpoints in this table are exact mathematical values. Each row gives three 
 
 To generate an exact decimal spelling of *a* × 2<sup>−*k*</sup>, write the integer *a* × 5<sup>*k*</sup> followed by `e-` and the decimal digits of *k*. This works even for the binary64 cases. The last row catches a different mistake. For example, `340282356779733661637539395458142568447` exceeds the largest finite binary32 value but still rounds to it. Increasing that literal by one reaches the midpoint and must report overflow.
 
+The [boundary-case generator](../../examples/decimal-boundaries.rs) writes all 18 inputs in full, including the 1,075-place cases. It uses integer arithmetic to construct each decimal coefficient and checks the expected bits by parsing directly into the selected Rust float type. From a copy of the fixture, run
+
+```sh
+rustc --edition=2024 decimal-boundaries.rs -o decimal-boundaries
+./decimal-boundaries > cases.tsv
+```
+
+Each row gives the format, expected bits or `overflow`, and one Sigmal numeral, separated by tabs. Check each numeral with an explicit expected floating-point type. The subnormal cases use decimal exponents. The overflow cases use whole-number spellings, which would infer `Nat` if checked alone. Of the 18 rows, four must produce literal-overflow diagnostics. On a host with binary32 and binary64, parsing first into binary64 and narrowing gave three wrong binary32 answers. The input just above the first midpoint rounded to zero. The input just below the second rounded to the smallest normal. The input just below the third rounded to infinity.
+
 ## Checking a whole number
 
 The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. At binary32 or binary64, `0` gives positive zero. A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [numeric fallback](lexical-defaults.md#resolving-argument-holes) runs after inference and lexical lookup for explicit `_` arguments.
