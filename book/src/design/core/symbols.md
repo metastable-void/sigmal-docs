@@ -30,6 +30,23 @@ With the two standard constructors in scope, `NatSym 0x41` and `NatSym 65` yield
 
 The expression `r.@{ NatSym 65 }` selects a numeric field directly. A [wildcard binding](../compile-units.md#bringing-record-fields-into-scope) requires keys with identifier spellings. A numeric or byte key has none. Use an explicit projection to bind its value to a source name.
 
+### Replaying a closed symbol key
+
+For a closed key, the first profile fixes the constructor and what identifies its payload. An independent checker can interpret the four cases as a sum of ordinary values. The table starts after the interface's storage format has been decoded.
+
+| Form | What the checker recovers |
+| --- | --- |
+| Text key | A finite sequence of Unicode scalars in order. An empty sequence, NUL, or leading U+FEFF is valid. The rules for a bare source identifier apply only when lexing source. |
+| Natural key | One exact `Nat`. The numeral’s source radix and the machine’s word width have no bearing on its identity. |
+| Byte key | A finite sequence of octets in order, including any trailing zeros. An element above 255 makes the supplied payload invalid. |
+| Local key | The introducing site in the producer’s logical unit and normalized declaration. Resolve an interface-local reference using that interface’s evidence. |
+
+Different constructors give different keys. Within one constructor compare the recovered values. For text and bytes, the [ordinary expansions](kernel-literals.md#replaying-text-and-byte-strings) let the checker compare exact sequences even when the two producers use different storage representations. The three public injections simply attach their constructor to the checked argument in this interpretation. A local key comes from a verified introduction or a reference to one. A private slot number has meaning only through that reference. The resolver still supplies the [bootstrap keys](../compile-units.md#bootstrapping-key-notation) that identify the standard text constructor.
+
+Suppose two checked interfaces use private tables. The left table’s slot 0 designates site A. The right table’s slots 0 and 1 designate B and A respectively. Compare the left key with each right key. The first pair is distinct and the second is equal. If the right interface later supplies slot 2 as another reference to A, it too compares equal. While the checker lacks the evidence for slot 2, it cannot use that reference to establish either equality or distinctness. A reference known to be outside its table is invalid. [Provider failures](../compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+
+The [Agda fixture](../../examples/ClosedSymbols.agda) takes a decision procedure for the identity of already resolved sites. For closed keys it returns either an equality witness or a refutation. It proves that replay succeeds exactly for payloads and references representing the recovered key. Supplying missing evidence preserves every completed comparison when earlier resolutions stay fixed. The fixture checks malformed scalars and oversized octets, and distinguishes an empty text key from an empty byte key. This establishes the comparison law for these four closed forms. Checking a generic projection still requires the appropriate [evidence about its key](index.md#generic-projection-keys).
+
 ## Identity of a local symbol
 
 A [named `key = @{};` definition](syntax.md#declaring-a-local-unique-symbol) or the [anonymous identity of a nominal type expression](syntax.md#nominal-type-expressions) introduces a site `s`. The core value `(localSym s)` refers to that particular site. A local site belongs to its resolved logical unit. Distinct introduction sites in that unit are distinct even when they have the same source spelling in different scopes. Two different logical units containing identical source introduce different local symbols. Loading the same pinned unit through two aliases or storage backends preserves its sites. An interface returning a symbol retains the producer's site reference as a dependency.

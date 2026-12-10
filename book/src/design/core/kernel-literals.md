@@ -154,6 +154,8 @@ A payload with binary32 bits `3F800000` expands to the floating-point value 1. I
 
 ## Replaying a proof from another unit
 
+A symbol constructor keeps the exact checked argument when forming the key. [Replaying a closed symbol key](symbols.md#replaying-a-closed-symbol-key) covers the text, natural, byte, and local cases across independent interfaces.
+
 Suppose `.raw` resolves to a transparent unit whose value is `b"\xff"`. With the standard `Sym` and `Eq` in scope, this consumer proves an equality of byte-derived keys.
 
 ```sigmal
