@@ -24,7 +24,7 @@ $ { settings.@{ key } }
 
 The projection uses the symbol bound to `key`, so it selects `settings.level`. That field contains `1`, making the final expression definitionally equal to `$ { 1 }`. Compile-time normalization can evaluate pure descriptions of operations without invoking their device or OS handlers.
 
-The [type system](type-system.md) defines conversion and the types of levels and keys. [Surface syntax](syntax.md) gives their spelling.
+The [type system](type-system.md) defines conversion and the types of levels and keys. [Surface syntax](syntax.md) gives their spelling. A [symbolic product level](type-system.md#checking-a-symbolic-product-level) records unresolved dependence across an import or specialization.
 
 ## Generic projection keys
 

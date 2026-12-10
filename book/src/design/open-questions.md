@@ -90,6 +90,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 78 (settled) | [When does a local nominal identity survive an edit?](core/type-system.md#identity-of-a-local-symbol) | Calculate the site after desugaring and normalization. Reformatting, equivalent shorthand, and an edit to an unrelated declaration preserve an unchanged site in the same logical unit. |
 | 79 (settled) | [How does a recursive call supply a decrease proof?](core/well-founded-recursion.md) | The function-value shorthand binds a callback that accepts the smaller input and its proof. It expands to the ordinary checked accessibility recursor. |
 | 80 (settled) | [Does the ownership layer need a second type system?](ownership.md#one-typing-judgment-with-usage-information) | Use the ordinary typed term and its conversion rules. Safe checking also accounts for moves, loans, captures, and cleanup at each relevant occurrence. |
+| 81 (settled) | [What if a product over `Nat` has an unknown level?](core/type-system.md#checking-a-symbolic-product-level) | Carry its level symbolically through checking and replay. Specialization simplifies it. A use at a particular level still requires conversion. |
 
 ## Core and proof checking
 
@@ -97,7 +98,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 
 Decision 1 settled the status of an unapplied universe-generic function. It is a first-class value. The [type system](core/type-system.md#functions-over-finite-universe-levels) gives the level of its type, and the [compile-unit example](compile-units.md) shows a consumer calling the same imported field at two finite levels. Agda’s `Setω` provides a precedent for a sort above the finite universes. [Agda universe levels](https://agda.readthedocs.io/en/latest/language/universe-levels.html)
 
-Decision 33 requires an [explicit lift between distinct finite levels](core/type-system.md#crossing-finite-universe-levels). The first profile keeps ω and its successors internal to the checker. The [specialization example](core/type-system.md#a-level-that-changes-after-specialization) tests the remaining open-level rule with one finite outcome and one outcome at ω.
+Decision 33 requires an [explicit lift between distinct finite levels](core/type-system.md#crossing-finite-universe-levels). The first profile keeps ω and its successors internal to the checker. The [specialization example](core/type-system.md#a-level-that-changes-after-specialization) checks decision 81 by specializing one symbolic level to 1 and to ω.
 
 ### Recursion and induction
 

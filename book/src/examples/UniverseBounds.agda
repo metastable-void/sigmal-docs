@@ -1,0 +1,42 @@
+{-# OPTIONS --safe --without-K --no-cumulativity #-}
+
+module UniverseBounds where
+
+open import Agda.Primitive using (Level; Setω)
+open import Agda.Builtin.Nat using (Nat; zero; suc)
+open import Agda.Builtin.Bool using (Bool; true; false)
+
+fixed : Set₁
+fixed = Nat → Set
+
+genericIdentity : Setω
+genericIdentity = (u : Level) (A : Set u) → A → A
+
+omegaUniverse : Setω₁
+omegaUniverse = Setω
+
+data _≤_ : Nat → Nat → Set where
+  zero≤ : {n : Nat} → zero ≤ n
+  suc≤  : {m n : Nat} → m ≤ n → suc m ≤ suc n
+
+data Empty : Set where
+
+aboveSelf : (n : Nat) → suc n ≤ n → Empty
+aboveSelf zero ()
+aboveSelf (suc n) (suc≤ p) = aboveSelf n p
+
+level : Bool → Nat → Nat
+level true  n = zero
+level false n = n
+
+Bound : Bool → Nat → Set
+Bound b k = (n : Nat) → suc (level b n) ≤ k
+
+oneBoundsTrue : Bound true 1
+oneBoundsTrue n = suc≤ zero≤
+
+oneIsLeast : (k : Nat) → Bound true k → 1 ≤ k
+oneIsLeast k bound = bound zero
+
+falseHasNoFiniteBound : (k : Nat) → Bound false k → Empty
+falseHasNoFiniteBound k bound = aboveSelf k (bound k)

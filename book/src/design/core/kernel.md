@@ -14,7 +14,7 @@ t, A, B ::= x                 bound variable
           | (let x A v t)     local definition with initializer v and body t
 ```
 
-The source arrow `A -> B` expands to `(Pi x A B)` with a fresh, unused `x`. The application `f x y` expands to `(app (app f x) y)`. The grammar uses `(U i)` for `$ { e }` once `e : Nat` normalizes to the concrete level `i`.
+The source arrow `A -> B` expands to `(Pi x A B)` with a fresh, unused `x`. The application `f x y` expands to `(app (app f x) y)`. The grammar uses `(U i)` for `$ { e }` once `e : Nat` normalizes to the concrete level `i`. The [symbolic product rule](type-system.md#checking-a-symbolic-product-level) extends this concrete fragment when the bound variable ranges over `Nat`.
 
 The letters `A` and `B` range over the same terms as `t`. In a type position the term must itself have a universe as its type. In `Pi`, the binder scopes over `B`. In `lam`, it scopes over both `B` and `t`. In `let`, it scopes over `t` alone. Occurrences of `x` and `c` identify their respective binder or declaration. Consistently renaming a binder and its bound occurrences preserves the term up to **alpha-equivalence**.
 
