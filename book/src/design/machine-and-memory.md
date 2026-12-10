@@ -14,6 +14,16 @@ The [checksum export](ffi.md#exporting-a-checksum) shows both forms. Its native 
 
 Suppose instances A and B have distinct memories. Byte zero holds `17` in A and `42` in B. Executing the same one-byte read at offset zero returns `17` in A and `42` in B. If both instances bind the same memory instead, offset zero designates the same byte. The binding determines storage identity.
 
+### Growing a wasm32 linear memory
+
+A raw handler can expose the current page count and a request to grow a particular linear memory. Constructing either description is pure. Running it requires the corresponding grant for that memory. Consider a single-threaded wasm32 instance with standard 65,536-byte pages. The raw `memory.grow` operand is an unsigned page count. On success the instruction returns the old page count, preserves the existing bytes at their offsets, and appends zero-filled pages. On failure it returns the `i32` bit pattern `0xffffffff` and leaves the memory untouched. A request that exceeds the declared maximum must fail. A request within the maximum can also fail, depending on the embedder’s resources. [Wasm growth instruction](https://www.w3.org/TR/wasm-core-1/#exec-memory-grow) · [Growing a memory instance](https://www.w3.org/TR/wasm-core-1/#grow-mem)
+
+For example, start with one page and a maximum of three. Store 17 at offset 65535. Growing by three fails and a byte load at 65536 still traps. If growing by one succeeds, it returns 1. A raw read at 65535 still gives 17, and a raw read at 65536 now gives zero. Another instance importing the same memory sees the same bytes.
+
+At the wasm32 limit of 65,536 pages the byte length is 2³². Every byte offset still fits in a 32-bit word, including the last one, `0xffffffff`. A bounds check that computes the length by multiplying the page count by 65,536 in 32-bit arithmetic would wrap to zero. [Checked range arithmetic](#checked-ranges-and-disjoint-subregions)
+
+A caller holding a [checked region](#bounded-region-reads) of length 65536 still has that original range. Reading its offset 65536 gives a bounds error even after growth. An allocator can issue a grant covering the added bytes under its own contract. A later `memory.size` alone establishes how many pages exist. It supplies no ownership of a particular range. [LLVM lowering and caller](compilation.md#observing-wasm-memory-growth)
+
 ## Raw memory access
 
 Each unsafe operation specifies the conditions its caller must uphold when the operation executes. For a raw RAM load, the addressed bytes must still be live and readable. A store requires writable storage, and some operations also require a particular alignment. Constructing a well-typed description of an access does not prove those conditions hold.

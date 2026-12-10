@@ -1,0 +1,61 @@
+//--- growth.ll
+target triple = "wasm32-unknown-unknown"
+
+declare i32 @llvm.wasm.memory.size.i32(i32)
+declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
+
+define i32 @pages() {
+  %count = call i32 @llvm.wasm.memory.size.i32(i32 0)
+  ret i32 %count
+}
+
+define i32 @grow(i32 %delta) {
+  %old = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %delta)
+  ret i32 %old
+}
+
+define i32 @added_pages(i32 %delta) {
+  %before = call i32 @llvm.wasm.memory.size.i32(i32 0)
+  %ignored = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %delta)
+  %after = call i32 @llvm.wasm.memory.size.i32(i32 0)
+  %added = sub i32 %after, %before
+  ret i32 %added
+}
+//--- calls.wast
+(register "target")
+(module
+  (import "target" "memory" (memory 1 3))
+  (import "target" "pages" (func $pages (result i32)))
+  (import "target" "grow" (func $grow (param i32) (result i32)))
+  (import "target" "added_pages" (func $added (param i32) (result i32)))
+  (export "pages" (func $pages))
+  (export "grow" (func $grow))
+  (export "added_pages" (func $added))
+  (func (export "write") (param $offset i32) (param $byte i32)
+    (i32.store8 (local.get $offset) (local.get $byte)))
+  (func (export "read") (param $offset i32) (result i32)
+    (i32.load8_u (local.get $offset))))
+
+(assert_return (invoke "pages") (i32.const 1))
+(assert_return (invoke "write" (i32.const 65535) (i32.const 17)))
+(assert_trap (invoke "read" (i32.const 65536)) "out of bounds memory access")
+(assert_return (invoke "grow" (i32.const 3)) (i32.const -1))
+(assert_return (invoke "pages") (i32.const 1))
+(assert_return (invoke "read" (i32.const 65535)) (i32.const 17))
+(assert_trap (invoke "read" (i32.const 65536)) "out of bounds memory access")
+
+(assert_return (invoke "grow" (i32.const 1)) (i32.const 1))
+(assert_return (invoke "pages") (i32.const 2))
+(assert_return (invoke "read" (i32.const 65535)) (i32.const 17))
+(assert_return (invoke "read" (i32.const 65536)) (i32.const 0))
+(assert_return (invoke "write" (i32.const 65536) (i32.const 42)))
+
+(assert_return (invoke "added_pages" (i32.const 1)) (i32.const 1))
+(assert_return (invoke "pages") (i32.const 3))
+(assert_return (invoke "read" (i32.const 65536)) (i32.const 42))
+(assert_return (invoke "read" (i32.const 131072)) (i32.const 0))
+(assert_return (invoke "added_pages" (i32.const 1)) (i32.const 0))
+(assert_return (invoke "grow" (i32.const 1)) (i32.const -1))
+(assert_return (invoke "grow" (i32.const -1)) (i32.const -1))
+(assert_return (invoke "pages") (i32.const 3))
+(assert_return (invoke "read" (i32.const 65536)) (i32.const 42))

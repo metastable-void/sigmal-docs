@@ -188,6 +188,25 @@ For this fixed-size memory and one-byte displacement, `icmp ult i32 %base, 65535
 
 With LLVM 20.1.8 at `O2` and LLD, the guarded Wasm export returned normally for 65534, trapped for 65535 and `0xffffffff`, and recorded one completion. Replacing the guard with an unused plain load made the first out-of-bounds call return normally.
 
+#### Observing Wasm memory growth
+
+The [memory-growth fixture](../examples/wasm-memory-growth.txt) exports three operations on one memory. `pages` reads its size. `grow` returns the raw Wasm result. `added_pages` reads the size before and after a growth request and returns the difference. Its caller observes the change even though the function discards the instruction’s own result. The instance runs without concurrent writers or other growers. [Raw growth contract](machine-and-memory.md#growing-a-wasm32-linear-memory)
+
+The caller imports the exported memory into a second module and reads and writes it with ordinary Wasm instructions. It checks the maximum-size failure, preservation of the last byte of the first page, access to newly added pages, and zero initialization. The success cases exercise an embedder that grants both in-range requests. To reproduce the check, split the fixture with `split-file wasm-memory-growth.txt inputs` and run these commands in `inputs` with LLVM, LLD, and WABT.
+
+```sh
+opt -passes='default<O2>' -verify-each growth.ll -o growth.bc
+llc -O=2 -filetype=obj growth.bc -o growth.o
+wasm-ld --no-entry --initial-memory=65536 --max-memory=196608 -z stack-size=0 \
+  --export-memory --export=pages --export=grow --export=added_pages growth.o -o growth.wasm
+wasm2wat growth.wasm -o growth.wat
+cat growth.wat calls.wast > growth.wast
+wast2json growth.wast -o growth.json
+spectest-interp growth.json
+```
+
+The caller passed against LLVM 20.1.8 and LLD at optimization levels zero and two. At the maximum, `grow 1` returns the failure sentinel while `added_pages 1` returns zero. Removing the discarded growth left the memory one page short. Returning the page count after growth from `grow` also failed the caller’s check.
+
 #### Checking Wasm integer operations through LLVM
 
 For the [Wasm integer operations](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm), the [fixture](../examples/wasm-i32-operations.txt) supplies a raw Wasm script, an LLVM model, and a C caller. The model returns a successful word's 32 bits zero-extended to 64 bits. The distinct value 2³² reports that execution would trap. This encoding belongs to the fixture.
