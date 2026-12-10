@@ -17,7 +17,7 @@ The table describes logical inputs. A profile that permits a compact form must i
 | `Nat` | A finite nonnegative integer *n* stands for zero followed by *n* successors. At 4, matching the successor constructor exposes predecessor 3. [Natural-number elimination](kernel-inductives.md#natural-numbers) |
 | `Int` | The two cases are *n* and −(*n* + 1), with a natural payload in either case. The negative case with payload zero expands to −1. |
 | `Rat` | Supply a signed numerator *p* and a positive denominator *q* with `gcd(abs(p), q) = 1`. Thus zero has denominator 1. Construct the checked rational for that pair. |
-| Fixed-width integer | Check the exact integer against the signed or unsigned range of the selected carrier. A target-sized carrier needs the width selected for that input. |
+| Fixed-width integer | Check the exact integer against the signed or unsigned range of the selected carrier. A [target-sized word](../compile-units.md#replaying-a-proof-about-a-target-sized-word) uses the producer’s checked width on replay. |
 | `Text` | Construct the sequence of Unicode scalars in order. Reject surrogate code points and values above U+10FFFF. A leading U+FEFF in this payload is data. Only the [source decoder](source-tokens.md#source-text-and-bare-names) strips a unit’s initial mark. |
 | `ByteString` | Construct the finite sequence of octets in order, preserving each zero byte. |
 | `CString` | In the complete byte sequence, check that the last byte is zero and all earlier bytes are nonzero. `FF 00` is valid. An empty sequence and `41 00 42 00` fail. `00` represents the empty C string. |

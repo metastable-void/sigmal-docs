@@ -181,6 +181,24 @@ Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a 
 
 The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
 
+### Replaying a proof about a target-sized word
+
+Suppose `.target.Word` supplies a checked unsigned word type and `.target.wrappingInc` supplies its transparent wrapping increment. These paths are example bindings for numeric carriers recognized by the profile. In one build the resolver supplies the 32-bit type and operation. In another it supplies their 64-bit counterparts. Both types live in `$ { 0 }`. With `Eq` in scope, check the same source in each build.
+
+```sigmal
+W = .target.Word;
+x : W = 0xffff_ffff;
+y = .target.wrappingInc x;
+p : Eq W y 0 = Eq.Refl W y;
+&{ value = y; proof = p; }
+```
+
+At 32 bits, `x` is the largest word and `y` reduces to zero. The proof checks. At 64 bits, the literal still fits, but `y` reduces to 4,294,967,296. The proof then fails. For comparison, changing the initializer of `x` to `0x1_0000_0000` makes the 32-bit build fail earlier, at the literal. These outcomes use the supplied wrapping operation. Natural-number arithmetic stays exact.
+
+A consumer on a 64-bit host can replay the original 32-bit proof. Its interface must identify the producer’s carrier and operation, including the width on which they depend. If the consumer can recover those inputs, it checks the proof at the original type. To use its value at the wider word type requires a conversion. Zero-extending the original `y` gives a 64-bit zero. Zero-extending `x` and then incrementing it gives 4,294,967,296. Executing a compiled call at either width also requires backend support for the chosen representation.
+
+The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bits as the payload. It proves that increasing the width by adding high zero bits preserves the represented natural number. It also checks that a successful increment adds exactly one and that carry past the last bit occurs precisely on the all-ones vector. In this fixture a packed payload supplies one bit per position. Its decoder rejects a 32-bit sequence supplied as a complete 64-bit payload. [Interface literal rules](core/kernel-literals.md#replaying-a-payload)
+
 ## Resolver
 
 In reproducible mode resolution supplies one [identified input snapshot](compilation.md#comparing-build-inputs) even when the storage provider allows concurrent updates.
