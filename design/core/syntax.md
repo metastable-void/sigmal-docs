@@ -92,9 +92,29 @@ An identifier such as `_unused_param` binds an ordinary name. It can be referenc
 
 In a parameter list, `(_ : A)` accepts an argument of type `A` and introduces no name for it. In a block or compile unit, `_ = (expr);` checks the expression and discards its value. The parentheses are optional. This form introduces no binding or default, so several discards can appear in the same scope. As with any other trailing definition, `{ _ = 1; }` yields the unit value. Discarding a value follows the ordinary ownership rules. Discarding an effect description leaves the described effect unexecuted.
 
-At the start of a definition in a block or compile unit, `_ (T) = value;` registers `value` as the lexical default for dictionary type `T`. The parentheses around `T` are required. For example, `_ (Neg I8) = wrappingNeg;` registers the dictionary, whereas `_ = (wrappingNeg);` discards it. The name `default` remains an ordinary identifier.
+As an argument, bare `_` asks the checker to fill that position. `f x _` requests a second argument. `f x` applies `f` only to `x`.
 
-As an argument, bare `_` asks the checker to fill that position. The checker first uses ordinary type constraints from the call, including the other arguments and the expected result. If the argument remains undetermined and its dictionary type is known, the checker looks up the [lexical default](../typeclasses.md#lexical-defaults) for that type. An unresolved or ambiguous argument is a compile-time error. `f x _` asks the checker to supply a second argument. `f x` applies `f` only to `x`.
+### Lexical defaults
+
+At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Two defaults for definitionally equal types in the same scope are an error, including registrations under different names for the same type. The word `default` remains an ordinary identifier.
+
+For each explicit `_` argument, the checker first uses ordinary inference from the arguments and expected result. If the argument is still undetermined but its expected type is known, lookup selects the nearest visible default for that type and inserts a reference to the binding. Lookup uses [definitional equality](type-system.md#conversion-and-proofs). It never tries registrations to guess an unknown expected type. If inference and lookup leave an argument unresolved or ambiguous, the call is a compile-time error.
+
+For example, suppose `inc : Nat -> Nat` and `b : Bool` are in scope along with `identity` from the example above.
+
+```sigmal
+_ (Nat) = 3;
+_ ($ { 0 }) = Nat;
+&{
+    next = inc _;
+    idNat = identity 0 _;
+    flag = identity 0 _ b;
+}
+```
+
+The first registration supplies a number, so `next` is `inc 3`. The second supplies a type, so `idNat` is `identity 0 Nat`. In `flag`, the argument `b` already determines the missing type as `Bool`, and the call gives `b`. All `Nat` parameters see the same `Nat` default in a given scope regardless of their names.
+
+The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../machine-and-memory.md#unsafe-access-and-ownership), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
 
 ## Block expressions
 

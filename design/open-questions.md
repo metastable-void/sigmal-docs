@@ -31,9 +31,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 23 (settled) | [Which 2-adic bit expansions belong to `Nat` and `Int`?](core/type-system.md#natural-and-signed-integers) | The high bits of a `Nat` are eventually zero. For `Int`, the high bits are eventually zero or eventually one. |
 | 24 (settled) | [How does a value cross integer types?](core/type-system.md#integer-conversions) | Exact widening returns the destination value directly. A conversion that can fail returns `Result`. Low-bit extraction explicitly selects an unsigned residue. |
 | 25 (settled) | [How does fixed-width arithmetic handle overflow?](core/type-system.md#fixed-width-arithmetic) | Callers select checked, wrapping, or saturating addition, subtraction, multiplication, and negation through ordinary bindings. |
-| 26 (settled) | [How does a caller request a default dictionary?](typeclasses.md#lexical-defaults) | A bare `_` requests an argument. Ordinary inference runs first, then the nearest lexical default can fill a known dictionary type. |
+| 26 (settled) | [How does a caller request a default argument?](core/syntax.md#lexical-defaults) | A bare `_` requests an argument. Ordinary inference runs first. If the argument is still undetermined and its expected type is known, the checker uses the nearest default for that type. |
 | 27 (settled) | [What does an underscore mean in a binding?](core/syntax.md#underscores-in-bindings-and-arguments) | `_ = expr;` discards the value and binds no name. An underscore-prefixed name remains usable and suppresses the unused-binding warning. |
-| 28 (settled) | [How does a scope register a default dictionary?](typeclasses.md#lexical-defaults) | `_ (T) = value;` registers the checked value for `T` from that declaration to the end of the scope. An inner registration can shadow it. |
+| 28 (settled) | [How does a scope register a default value?](core/syntax.md#lexical-defaults) | For any type `T`, `_ (T) = value;` registers the checked value from that declaration to the end of the scope. An inner registration can shadow it. |
 
 The first twenty-eight decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 

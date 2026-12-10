@@ -46,9 +46,7 @@ Wrapping and saturating negation each have type `I8 -> I8`, so either can supply
 
 ## Lexical defaults
 
-The declaration `_ (T) = value;` checks `value` against dictionary type `T` using the defaults already in scope. It binds the value once to a fresh internal name. That binding becomes the default for `T` after the declaration and remains visible through the rest of the scope unless shadowed. An inner declaration can therefore use an outer default in its initializer.
-
-An argument written as `_` can request that default. After ordinary inference determines the requested type, lookup selects the nearest enclosing registration of that type visible at the call site. Types match by [definitional equality](core/type-system.md#conversion-and-proofs), so two names for the same structural record type share a key. Two registrations for the same key in one scope are an error. Lookup never chooses an operand type by trying registered dictionaries.
+A dictionary is one application of the [lexical default rule](core/syntax.md#lexical-defaults). For example, `_ (Neg I8) = wrappingNeg;` registers a value of type `Neg I8`. An inner registration for `Neg I8` shadows it. Defaults for other types remain in scope.
 
 For the generic `-` above, suppose `x : I8` holds −128 and both negation dictionaries are in scope.
 
@@ -62,8 +60,6 @@ inner = {
 ```
 
 In both calls, `x` determines the first argument, `I8`. The call inside the block uses `saturatingNeg` and yields 127. The call in the final record uses `wrappingNeg` and yields −128. Writing `- I8 wrappingNeg x` selects wrapping negation in either scope.
-
-Elaboration inserts the dictionary as an ordinary argument. A nested registration therefore cannot change a choice already captured in a function or a partial application. An imported unit can supply dictionary values. Using one as a default in the importing scope requires an explicit registration there.
 
 ## Functor
 
