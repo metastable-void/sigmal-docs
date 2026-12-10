@@ -40,7 +40,7 @@ lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) 
 };
 ```
 
-In `Next`, the constructor’s bound `S j` matches `S k`, so `prev` fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/kernel-inductives.md#looking-up-an-element-at-a-finite-index)
+In `Next`, the constructor’s bound `S j` matches `S k`, so `prev` fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/indexed-elimination.md#looking-up-an-element-at-a-finite-index)
 
 Consider a two-element table containing `17` and `42` in that order. Checking the natural number 2 against the bound fails. Deliberately taking the low bit of `2 : Int` instead supplies position zero and selects `17`. Taking the low bit of −1 supplies position one and selects `42`. The same `Fin 2` can select a position in any other two-element table. [Low-bit extraction](core/numbers.md#extracting-a-chosen-number-of-bits)
 

@@ -113,9 +113,9 @@ The first match returns a small type on each branch. The second match supplies `
 
 For a non-dependent match, check the arms against a common result type in the enclosing scope. A known type expected of the match supplies that type, so in a function returning `U8` the arms `True => 0;` and `False => 255;` both check as bytes. When synthesizing a result, constraints from the arms must determine a common type without letting any arm-local variable escape. The [ordinary inference and numeral rules](lexical-defaults.md#numeric-literal-fallback) apply. Supplying an explicit motive expresses a result that varies with the scrutinee.
 
-For a family `Empty` with no constructors, `\ (A : $ { 0 }) (e : Empty) -> A = ^ e {}` checks. The function’s return annotation supplies `A`. With an explicit motive `P : Empty -> $ { 0 }`, `^ e : P {}` has type `P e`. In an initializer with neither an expected type nor a motive, an empty match has no arm from which to infer a result type. Replacing `Empty` by `Unit` in the function fails coverage because `Unit` has a reachable constructor. [Empty elimination](kernel-inductives.md#equality-and-empty-elimination)
+For a family `Empty` with no constructors, `\ (A : $ { 0 }) (e : Empty) -> A = ^ e {}` checks. The function’s return annotation supplies `A`. With an explicit motive `P : Empty -> $ { 0 }`, `^ e : P {}` has type `P e`. In an initializer with neither an expected type nor a motive, an empty match has no arm from which to infer a result type. Replacing `Empty` by `Unit` in the function fails coverage because `Unit` has a reachable constructor. [Empty elimination](indexed-elimination.md#equality-and-empty-elimination)
 
-An omitted impossible arm still needs justification in checked core. For example, the [vector head derivation](kernel-inductives.md#vectors) uses an internal motive that returns `Unit` at zero and the element type at a successor. Its result agrees with the required source type at the actual scrutinee index. Merely omitting the constructor from the kernel branch map would fail checking.
+An omitted impossible arm still needs justification in checked core. For example, the [vector head derivation](indexed-elimination.md#vectors) uses an internal motive that returns `Unit` at zero and the element type at a successor. Its result agrees with the required source type at the actual scrutinee index. Merely omitting the constructor from the kernel branch map would fail checking.
 
 ### Coverage for indexed matches
 
@@ -129,8 +129,8 @@ The checker instantiates each constructor at the scrutinee’s family parameters
 
 For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match on `xs : Vec A (double n)` is rejected because it omits `Cons`. A [lexical default](lexical-defaults.md#lexical-defaults) such as `_ (Nat) = 0;` cannot specialize the bound `n` for coverage. The match must handle every value its declared input type permits.
 
-A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](kernel-inductives.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result. A [checked search under successors](kernel-inductives.md#finding-a-contradiction-in-natural-number-indices) constructs the contradiction when two natural-number indices first differ several constructors deep.
-An explicit arm can eliminate `Eq Nat n (S n)` using [checked induction](kernel-inductives.md#when-a-number-would-equal-its-own-successor). Independent `n` and `m` can satisfy `n = S m`. A [repeated constructor index](kernel-inductives.md#when-a-constructor-repeats-an-index) can link two otherwise compatible comparisons and give a contradiction.
+A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](indexed-elimination.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](indexed-elimination.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result. A [checked search under successors](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices) constructs the contradiction when two natural-number indices first differ several constructors deep.
+An explicit arm can eliminate `Eq Nat n (S n)` using [checked induction](indexed-elimination.md#when-a-number-would-equal-its-own-successor). Independent `n` and `m` can satisfy `n = S m`. A [repeated constructor index](indexed-elimination.md#when-a-constructor-repeats-an-index) can link two otherwise compatible comparisons and give a contradiction.
 
 #### When a function computes the index
 
@@ -170,11 +170,11 @@ readMore = \ (n : Nat) (t : Entry Bool.True (S n)) -> Vec Nat n = ^ t {
 
 Check the indices in dependency order. The first index excludes `Flag`. At `Bool.True` both second indices have type `Nat`, and `0` conflicts with `S n`, excluding `Zero`. On `Entry.More n xs` the result is the stored `xs : Vec Nat n`. Equating the Boolean field of `Flag` with the natural number `S n` would itself be ill-typed.
 
-For `Entry Bool.True (double n)`, the first index still excludes `Flag`. Both remaining arms are reachable across calls. At `n = 0` the scrutinee can be `Entry.Zero`. At `n = 1`, `Entry.More 1 xs` fits for any one-element vector `xs`. One unresolved index preserves the coverage information already obtained from the other. [Core derivation](kernel-inductives.md#eliminating-at-two-dependent-indices)
+For `Entry Bool.True (double n)`, the first index still excludes `Flag`. Both remaining arms are reachable across calls. At `n = 0` the scrutinee can be `Entry.Zero`. At `n = 1`, `Entry.More 1 xs` fits for any one-element vector `xs`. One unresolved index preserves the coverage information already obtained from the other. [Core derivation](indexed-elimination.md#eliminating-at-two-dependent-indices)
 
 ### Structural recursion and induction
 
-The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive. The [kernel equations](kernel-inductives.md) give the branch types and reductions for natural numbers, vectors, equality, empty elimination, and continuation children.
+The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive. The kernel equations give the branch types and reductions for [natural numbers](kernel-inductives.md#natural-numbers), [continuation children](kernel-inductives.md#a-continuation-as-a-family-of-children), and [indexed families such as vectors and equality](indexed-elimination.md).
 
 [Recursion with a decrease proof](well-founded-recursion.md) applies the same kernel rule to an accessibility witness. For instance, Euclid’s algorithm recurses on a computed remainder by supplying evidence that it is smaller than the current divisor.
 
@@ -218,7 +218,7 @@ foldFrom
 
 Here the motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`. Replace the prefix `foldFrom A B step k tail` with that hypothesis. The remaining application becomes `ih (step acc x)`. The accumulator can change freely within its type. Moving the call back to the parent `xs` still fails the structural check, even inside the lambda. For elements `a` then `b`, applying the result to `seed` reduces to `step (step seed a) b`. The empty vector returns `seed`. [Ordered folds](../collections.md#ordered-folds)
 
-A function result can also take an accumulator whose type changes with its length. The [vector reversal derivation](kernel-inductives.md#an-accumulator-with-a-dependent-type) checks this case with the same recursor.
+A function result can also take an accumulator whose type changes with its length. The [vector reversal derivation](indexed-elimination.md#an-accumulator-with-a-dependent-type) checks this case with the same recursor.
 
 ## Conversion and proofs
 

@@ -19,6 +19,7 @@
   - [Checking closed literals](design/core/kernel-literals.md)
   - [Kernel rules for records](design/core/kernel-records.md)
   - [Constructors and recursors](design/core/kernel-inductives.md)
+    - [Eliminating indexed families](design/core/indexed-elimination.md)
   - [Recursion with a decrease proof](design/core/well-founded-recursion.md)
 - [Typeclasses](design/typeclasses.md)
 - [Collections](design/collections.md)
