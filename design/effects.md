@@ -25,7 +25,7 @@ For a signature `Op : $ { 0 } -> $ { 0 }` and a continuation result type `R`, on
 }
 ```
 
-Given such a frame `f`, interpreting `f.op` produces an answer of type `f.X`. That is exactly the argument type of `f.k`. A handler for `ConsoleOp` must produce a byte in the read branch and a unit value in the write branch. This follows from the constructor indices.
+In a frame `f`, the request `f.op` has type `Op f.X` and its continuation accepts an argument of type `f.X`. The constructor indices determine which answer the continuation receives when the operation completes. For `GetByte` it receives a byte, and for `PutByte` it receives the unit value.
 
 ## The Free construction
 
@@ -50,14 +50,21 @@ The `pure` operation constructs a finished result. To bind a program to a functi
 
 ## Interpretation
 
-A handler for the signature above supplies an operation of the following type.
+A handler translates a request for an answer of type `X` into a computation of type `M X`. The caller chooses `M` and supplies its sequencing operations. For `Op` and `M` of type `$ { 0 } -> $ { 0 }`, the handler is an ordinary record.
 
 ```sigmal
 &{
-  handle : \ (X : $ { 0 }) -> Op X -> X;
+  handle : \ (X : $ { 0 }) -> Op X -> M X;
 }
 ```
 
-To run a finished program, return its result. To run a step with frame `f` and handler `h`, obtain `h.handle f.X f.op`, pass that answer to `f.k`, and continue with the resulting program.
+Fix a handler `h` and a [dictionary](typeclasses.md) `m : Monad M`. The interpreter `interpret` maps `Free Op A` to `M A`. For `Pure x` it returns `m.pure A x`. For `Step f` it sequences the request and the continuation as follows.
 
-A pure handler can compute a simulated answer. A target handler can implement the same request using an explicitly supplied serial device, an OS library, or a foreign call. An actual read may wait for input. The totality guarantee for evaluating the pure description does not impose a deadline on the device.
+```sigmal
+m.bind f.X A (h.handle f.X f.op)
+  (\ (x : f.X) -> M A = interpret (f.k x))
+```
+
+Here `f.k` receives the answer `x` when the request completes. A handler that can compute answers directly in the pure core is the special case `M X = X`. A stateful model can instead make `M X` a pure function of explicit model state.
+
+For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. Execution may observe different answers on successive requests or wait for input. The [machine and memory example](machine-and-memory.md) shows how this distinction applies to two reads of the same address.

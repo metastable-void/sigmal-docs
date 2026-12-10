@@ -8,6 +8,17 @@ The next layer gives that memory structure. For example, it can reserve regions 
 
 The target determines which operations it supports. On a bare WebAssembly target, a memory operation can address linear memory. On a machine with a memory-mapped device, target-specific code can access device registers. An operation on a device is observable and belongs to the execution interface. Compile-time normalization cannot perform it.
 
+For example, a device capability `device` can supply `read8 : Addr -> M U8`. Given a sequencing dictionary `m : Monad M` and a register address `addr`, this program reads the register twice and returns the second byte.
+
+```sigmal
+read = device.read8 addr;
+m.bind U8 U8 read (\ (firstByte : U8) -> M U8 = read)
+```
+
+Binding `read` constructs one description. Executing the program performs the first read, then performs the second if the first completes. On a device where reading consumes a byte, both reads are observable even though the continuation discards `firstByte`.
+
+A pure model can represent the device as a queue. Each read removes its head and passes the remaining queue to the next computation. Starting with bytes `17` and `42` produces `42` and an empty queue. A read from an empty queue can return a model outcome meaning “waiting for input.” Evaluating that model is a pure calculation. Running the same sequence against hardware uses the target's device access operation. Both interpretations use the [same sequencing interface](effects.md).
+
 An [operating system](operating-systems.md) may supply mappings or enforce access permissions on a hosted target. A machine address alone does not grant a program access to an OS service.
 
 ## Allocation and representation
