@@ -13,7 +13,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 1 (settled) | [Can a compile unit return a universe-generic function?](core/universes.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
 | 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
 | 3 (settled) | [How does a theorem expose a host assumption?](core/type-system.md#host-supplied-evidence) | Each undischarged premise appears as a parameter, directly or in a record. Imports preserve it. |
-| 4 (settled) | [Which borrowed actions can be copied?](machine-and-memory.md#moving-and-running-a-borrowed-action) | A handle that captures a mutable borrow moves between holders and supports successive exclusive runs. |
+| 4 (settled) | [Which borrowed actions can be copied?](region-borrows.md#moving-and-running-a-borrowed-action) | A handle that captures a mutable borrow moves between holders and supports successive exclusive runs. |
 | 5 (settled) | [How does a build export a function?](ffi.md#selecting-a-foreign-export) | A target-specific export description binds a function to an external name and an ABI for scalars and borrowed buffers. |
 | 6 (settled) | [How does a record cross a foreign interface directly?](ffi.md#foreign-record-layout) | The interface selects a target layout that fixes the field representations and offsets, size, and alignment. |
 | 7 (settled) | [What does a published ABI version fix?](ffi.md#published-abi-versions) | Callers can rely on field mappings, record size, and alignment for that target and version. |
@@ -145,7 +145,7 @@ Decision 15 settles tokenization for runs of [ordinary symbol characters](core/s
 
 ### Borrows in functions and effect descriptions
 
-Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](machine-and-memory.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
+Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](region-borrows.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
 Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Decision 80 places this information on the ordinary typing judgment. Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
@@ -155,7 +155,7 @@ Decision 60 requires [checked ownership information at each safe boundary](owner
 
 A [checked runtime split](machine-and-memory.md#checked-ranges-and-disjoint-subregions) can establish disjointness for adjacent ranges, including splits at the endpoints. A general interface for caller-provided disjointness evidence remains open.
 
-The [pending-operation rules](machine-and-memory.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Abort-time reclamation and reference-count cycles remain open.
+The [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Abort-time reclamation and reference-count cycles remain open.
 
 ### Effect interfaces and optimization
 

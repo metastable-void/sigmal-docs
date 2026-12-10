@@ -58,7 +58,7 @@ Consider one unshared wasm32 linear memory with the bulk-memory feature. The raw
 
 For a one-page memory, a raw copy of two bytes starting at source 65535 traps, even when the destination has plenty of room. A zero-byte copy still checks both positions. Offset 65536 is a valid endpoint and 65537 is out of bounds.
 
-A safe library can expose `copyWithin` on one exclusive region of initialized bytes. The region supplies the authority for both accesses, including when they overlap. The description holds the loan through execution. The caller supplies offsets relative to the region and a count. Both offset-plus-count sums must fit within the region length. A failed check returns `Err BoundsError` before issuing a copy. A successful copy returns `Ok unit`. For a successful empty copy, the handler can return after checking the endpoints. This also covers a region ending at 2³², where its exclusive end has no wasm32 byte address. [Range checks](#checked-ranges-and-disjoint-subregions) · [Deferred borrows](#borrows-in-deferred-computations)
+A safe library can expose `copyWithin` on one exclusive region of initialized bytes. The region supplies the authority for both accesses, including when they overlap. The description holds the loan through execution. The caller supplies offsets relative to the region and a count. Both offset-plus-count sums must fit within the region length. A failed check returns `Err BoundsError` before issuing a copy. A successful copy returns `Ok unit`. For a successful empty copy, the handler can return after checking the endpoints. This also covers a region ending at 2³², where its exclusive end has no wasm32 byte address. [Range checks](#checked-ranges-and-disjoint-subregions) · [Deferred borrows](region-borrows.md#borrows-in-deferred-computations)
 
 For example, grant five bytes starting at absolute offset 17. Start each row with the hex bytes `11 22 33 44 55`.
 
@@ -78,65 +78,7 @@ The layer above raw memory implements ownership. It can establish lifetimes, con
 
 On a freestanding target, the ownership layer can turn memory granted at entry into a checked region. If it receives exclusive writable storage, it can build an allocator over that storage and pass the allocator to code that needs it. A raw entry point requires no heap or global allocator.
 
-The [ownership and cleanup rules](ownership.md) specify how the safe layer checks transfers, borrows, and close obligations across calls. The following examples apply those rules to memory that a deferred operation can still access.
-
-### Borrows in deferred computations
-
-A deferred computation that borrows a region carries that borrow for as long as it can still access the region. This includes access by a continuation or by another usable copy of the description. A function may return the computation if the caller can keep the borrow valid through its use.
-
-Suppose a function borrows a nonempty buffer and returns a computation that reads its first byte.
-
-| Sequence | Safe-layer outcome |
-| --- | --- |
-| Keep the borrow valid, execute the read, discard the description, then release the buffer. | Accepted. The buffer is live when the read executes. |
-| Construct the read, release the buffer, then execute the read. | Rejected. Offset zero was in bounds at construction, but the borrow would outlive its storage. |
-
-If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
-
-### When a pending operation releases a borrow
-
-| Execution state | Consequence of discarding the user-visible handle |
-| --- | --- |
-| Constructed, never started | The description can release its capture if no other usable handle or continuation retains it. No device request occurred. |
-| Started, still pending | The executor must keep the storage grant live for the device. Dropping the user's reference cannot make the bytes available for conflicting use. |
-| Cancellation requested | The same restriction lasts until the executor knows that further access is impossible. Requesting cancellation alone supplies no such evidence. |
-| Completed, or cancellation confirmed with no further access | The pending use releases its grant. Any reusable handle still capable of starting another access continues to hold its own borrow. |
-
-For instance, if the last user-visible handle to a pending write disappears, an implementation can transfer the grant to a pending-operation table. It can also use another ownership representation with the same lifetime. Reusing the bytes while the device can still write is invalid in either representation. A target on which cancellation cannot be confirmed must keep the grant live until completion or until its execution contract otherwise establishes quiescence.
-
-### Moving and running a borrowed action
-
-In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs. A containing record can transfer just the [independently owned field captured by a closure](ownership.md#capturing-one-owned-field-in-a-closure).
-
-Suppose `bump` adds one to a borrowed byte of ordinary RAM, initially zero. Assume each write succeeds and no other code writes that byte.
-
-| Sequence | Safe-layer outcome |
-| --- | --- |
-| Run `bump` to completion twice in succession. | Accepted. The byte holds `2` after the second run. |
-| Move `bump` to `next`, then run `bump`. | Rejected. The handle now belongs to `next`. |
-| Start a run, then start another while the first write is pending. | Rejected. The first run still holds the exclusive borrow of the handle. |
-
-A generic function that constructs `&{ left = x; right = x; }` needs a copyable argument. The safe layer rejects `bump` as that argument, even inside a record or a closure. An action that captures only a shared read borrow and otherwise copyable values can be copied. Its copies keep the shared borrow live until none can use it and all pending accesses have ended.
-
-### Shared and mutable byte ranges
-
-In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. Two independently usable borrows may coexist if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.
-
-Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-byte region. The following cases assume that borrow is still live.
-
-| Additional borrow | Safe-layer outcome |
-| --- | --- |
-| A shared borrow of byte 4 | Allowed. Both borrows permit reads. |
-| A mutable borrow of byte 4 | Rejected. Scheduling the write after the read does not end a borrow that the read can use again. |
-| A mutable borrow of byte 5 | Allowed. The two one-byte ranges are disjoint. |
-
-If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
-
-### Reborrowing a range
-
-A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
-
-For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
+<span id="shared-and-mutable-byte-ranges"></span>[Shared and mutable borrows](region-borrows.md#shared-and-mutable-byte-ranges) describe which bytes may be read or written. A <span id="reborrowing-a-range"></span>[reborrow](region-borrows.md#reborrowing-a-range) can lend access to a smaller range. A <span id="borrows-in-deferred-computations"></span>[deferred computation](region-borrows.md#borrows-in-deferred-computations) can retain that access between calls. Its owner must account for <span id="when-a-pending-operation-releases-a-borrow"></span>[pending operations](region-borrows.md#when-a-pending-operation-releases-a-borrow) and for any <span id="moving-and-running-a-borrowed-action"></span>[action that can run again](region-borrows.md#moving-and-running-a-borrowed-action).
 
 ## Bounded-region reads
 
@@ -222,7 +164,7 @@ This interface permits concurrent atomic access to the designated word. It grant
 
 ### Publishing one word to another caller
 
-A one-use publisher and a reader share two disjoint, four-byte-aligned words in coherent RAM. The library initializes the atomic flag to zero before sharing its endpoints. Only the publisher may write either word. Its safe contract transfers this permission into the once-usable publish request. Executing the request stores one `U32` payload and gives up permission to edit it again. A release store of one to the flag then publishes the frozen payload and uses the publisher’s final permission to write the flag. Constructing the request changes no RAM. [Ownership of a deferred action](#moving-and-running-a-borrowed-action)
+A one-use publisher and a reader share two disjoint, four-byte-aligned words in coherent RAM. The library initializes the atomic flag to zero before sharing its endpoints. Only the publisher may write either word. Its safe contract transfers this permission into the once-usable publish request. Executing the request stores one `U32` payload and gives up permission to edit it again. A release store of one to the flag then publishes the frozen payload and uses the publisher’s final permission to write the flag. Constructing the request changes no RAM. [Ownership of a deferred action](region-borrows.md#moving-and-running-a-borrowed-action)
 
 Each execution of the reader’s request makes one acquire load of the flag. On zero it returns `NotReady` without reading the payload. On one it reads the payload and returns a copy. The release store is the only write of one, so observing that write establishes the ordering from the payload store to this read. The library supplies the conditional read permission and keeps both words live. The flag alone cannot give an arbitrary pointer those permissions. The reader can repeat its request after success because nobody may modify the published payload or reset the flag.
 

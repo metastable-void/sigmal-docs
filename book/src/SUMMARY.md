@@ -29,6 +29,7 @@
 
 - [Machine and memory](design/machine-and-memory.md)
 - [Ownership and cleanup](design/ownership.md)
+  - [Borrowed regions and deferred operations](design/region-borrows.md)
 - [Effects and handlers](design/effects.md)
 - [Errors and abort](design/errors.md)
 - [Operating systems](design/operating-systems.md)

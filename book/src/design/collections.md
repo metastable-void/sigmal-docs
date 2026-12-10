@@ -46,7 +46,7 @@ Consider a two-element table containing `17` and `42` in that order. Checking th
 
 The example gives the core type of `lookup`. In the ownership layer, repeated calls can return the same copyable element by value. Returning an owned, noncopyable element requires a checked transfer. A shared lookup can instead return a loan tied to the owner. [Ownership at a compile-unit boundary](ownership.md#ownership-at-a-compile-unit-boundary)
 
-For a slice of bytes, `Fin n` establishes a position when the slice has `n` initialized elements. Reading that byte also needs a live shared or exclusive grant, and the memory handler executes the read. Keeping the index after the slice’s loan ends preserves its numeric value. A later read needs a live grant for the storage it accesses. [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)
+For a slice of bytes, `Fin n` establishes a position when the slice has `n` initialized elements. Reading that byte also needs a live shared or exclusive grant, and the memory handler executes the read. Keeping the index after the slice’s loan ends preserves its numeric value. A later read needs a live grant for the storage it accesses. [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
 
 ### Checking an element index or a split point
 
@@ -70,9 +70,9 @@ Suppose a slice length fits an unsigned eight-bit field and the slice contains 2
 
 ## Buffers and slices
 
-A buffer can lend its initialized elements as a slice. Borrowing a slice or taking an in-bounds subslice copies no elements. A slice can also borrow suitably aligned, initialized storage supplied at entry, so freestanding code can use slices without an allocator. Shared borrows may overlap. A mutable borrow requires exclusive access to its range. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)
+A buffer can lend its initialized elements as a slice. Borrowing a slice or taking an in-bounds subslice copies no elements. A slice can also borrow suitably aligned, initialized storage supplied at entry, so freestanding code can use slices without an allocator. Shared borrows may overlap. A mutable borrow requires exclusive access to its range. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
 
-Growing beyond capacity requires an explicit allocator and can fail. Safe code must keep the borrowed storage valid. In particular, it cannot reallocate a buffer while a slice of it is live. A deferred traversal holds its borrow while it or any pending read can still access the elements. Converting a list to a buffer is an explicit traversal that may allocate. [Deferred borrows](machine-and-memory.md#borrows-in-deferred-computations) · [Recoverable errors](errors.md#recoverable-errors)
+Growing beyond capacity requires an explicit allocator and can fail. Safe code must keep the borrowed storage valid. In particular, it cannot reallocate a buffer while a slice of it is live. A deferred traversal holds its borrow while it or any pending read can still access the elements. Converting a list to a buffer is an explicit traversal that may allocate. [Deferred borrows](region-borrows.md#borrows-in-deferred-computations) · [Recoverable errors](errors.md#recoverable-errors)
 
 ### Reserving space without losing the buffer
 
@@ -149,4 +149,4 @@ The caller fixes the accumulator type once for the fold. The usage judgment trac
 | Put the current handle into an accumulating list of owned handles | Reject the callback. Consuming the handle requires a grant that the shared element loan cannot supply. |
 | Return a closure in the accumulator that will inspect the current handle later using this loan | Reject the escape even when the callback only reads the handle. |
 
-When the dictionary returns a deferred computation, that computation carries the slice borrow and any owned seed until it transfers those obligations, is released unstarted, or finishes using them during execution. Pending reads keep the slice borrow live. Executing a fold that transfers a noncopyable seed to its result does not leave the seed available for another run. Any close still takes place through the explicit resource handler. [Closure transfer](ownership.md#returning-a-closure-that-borrows-an-owner) · [Borrows in deferred computations](machine-and-memory.md#borrows-in-deferred-computations)
+When the dictionary returns a deferred computation, that computation carries the slice borrow and any owned seed until it transfers those obligations, is released unstarted, or finishes using them during execution. Pending reads keep the slice borrow live. Executing a fold that transfers a noncopyable seed to its result does not leave the seed available for another run. Any close still takes place through the explicit resource handler. [Closure transfer](ownership.md#returning-a-closure-that-borrows-an-owner) · [Borrows in deferred computations](region-borrows.md#borrows-in-deferred-computations)

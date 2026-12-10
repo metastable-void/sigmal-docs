@@ -1,0 +1,61 @@
+# Borrowed regions and deferred operations
+
+A region grant identifies the storage, the bytes it covers, and the accesses it permits. A safe function can lend part of the region or return an action that retains the loan. A pending device write can keep the loan live after the caller drops its last handle. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Ownership at a compile-unit boundary](ownership.md#ownership-at-a-compile-unit-boundary)
+
+## Shared and mutable byte ranges
+
+In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. Two independently usable borrows may coexist if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.
+
+Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-byte region. The following cases assume that borrow is still live.
+
+| Additional borrow | Safe-layer outcome |
+| --- | --- |
+| A shared borrow of byte 4 | Allowed. Both borrows permit reads. |
+| A mutable borrow of byte 4 | Rejected. Scheduling the write after the read does not end a borrow that the read can use again. |
+| A mutable borrow of byte 5 | Allowed. The two one-byte ranges are disjoint. |
+
+If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
+
+## Reborrowing a range
+
+A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
+
+For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
+
+## Borrows in deferred computations
+
+A deferred computation that borrows a region carries that borrow for as long as it can still access the region. This includes access by a continuation or by another usable copy of the description. A function may return the computation if the caller can keep the borrow valid through its use.
+
+Suppose a function borrows a nonempty buffer and returns a computation that reads its first byte.
+
+| Sequence | Safe-layer outcome |
+| --- | --- |
+| Keep the borrow valid, execute the read, discard the description, then release the buffer. | Accepted. The buffer is live when the read executes. |
+| Construct the read, release the buffer, then execute the read. | Rejected. Offset zero was in bounds at construction, but the borrow would outlive its storage. |
+
+If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
+
+## When a pending operation releases a borrow
+
+| Execution state | Consequence of discarding the user-visible handle |
+| --- | --- |
+| Constructed, never started | The description can release its capture if no other usable handle or continuation retains it. No device request occurred. |
+| Started, still pending | The executor must keep the storage grant live for the device. Dropping the user's reference cannot make the bytes available for conflicting use. |
+| Cancellation requested | The same restriction lasts until the executor knows that further access is impossible. Requesting cancellation alone supplies no such evidence. |
+| Completed, or cancellation confirmed with no further access | The pending use releases its grant. Any reusable handle still capable of starting another access continues to hold its own borrow. |
+
+For instance, if the last user-visible handle to a pending write disappears, an implementation can transfer the grant to a pending-operation table. It can also use another ownership representation with the same lifetime. Reusing the bytes while the device can still write is invalid in either representation. A target on which cancellation cannot be confirmed must keep the grant live until completion or until its execution contract otherwise establishes quiescence.
+
+## Moving and running a borrowed action
+
+In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs. A containing record can transfer just the [independently owned field captured by a closure](ownership.md#capturing-one-owned-field-in-a-closure).
+
+Suppose `bump` adds one to a borrowed byte of ordinary RAM, initially zero. Assume each write succeeds and no other code writes that byte.
+
+| Sequence | Safe-layer outcome |
+| --- | --- |
+| Run `bump` to completion twice in succession. | Accepted. The byte holds `2` after the second run. |
+| Move `bump` to `next`, then run `bump`. | Rejected. The handle now belongs to `next`. |
+| Start a run, then start another while the first write is pending. | Rejected. The first run still holds the exclusive borrow of the handle. |
+
+A generic function that constructs `&{ left = x; right = x; }` needs a copyable argument. The safe layer rejects `bump` as that argument, even inside a record or a closure. An action that captures only a shared read borrow and otherwise copyable values can be copied. Its copies keep the shared borrow live until none can use it and all pending accesses have ended.
