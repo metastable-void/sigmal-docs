@@ -99,6 +99,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 87 (settled) | [May an escaping closure silently acquire an owner it borrows?](ownership.md#returning-a-closure-that-borrows-an-owner) | The loan keeps its lifetime. Pass the owner to a checked ownership-library function to transfer it into the closure. Ordinary lambda syntax suffices. |
 | 88 (settled) | [Can a freestanding kernel host the reference compiler?](compiler-library.md) | The Rust library and its C ABI must accept caller-supplied storage and return linked bytes through embedded LLVM and LLD, with no filesystem or subprocess. |
 | 89 (settled) | [How does a match inspect a constructor field?](core/syntax.md#matching-a-field-with-a-second-match) | Each arm names one constructor and binds its fields. Use a second explicit `^` match to inspect a field. A match has at most one arm per normalized constructor key. |
+| 90 (settled) | [What type holds a chosen number of low bits?](core/type-system.md#extracting-a-chosen-number-of-bits) | At positive width `k`, extracting low bits from `Int` yields `Fin (2^k)`. Convert `Fin 256` explicitly to `U8` at eight bits. |
 
 ## Core and proof checking
 

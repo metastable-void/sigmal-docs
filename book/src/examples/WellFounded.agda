@@ -13,11 +13,7 @@ wfRec : (A : Set) (R : A → A → Set) (P : A → Set) →
 wfRec A R P step x (intro .x children) =
   step x (λ y edge → wfRec A R P step y (children y edge))
 
-data N : Set where
-  zero : N
-  suc  : N → N
-
-{-# BUILTIN NATURAL N #-}
+open import Agda.Builtin.Nat public using (zero; suc) renaming (Nat to N)
 
 data _≤_ : N → N → Set where
   z≤ : {n : N} → zero ≤ n

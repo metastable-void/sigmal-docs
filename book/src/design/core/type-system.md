@@ -51,7 +51,25 @@ Conversions between integer types are explicit. A value-preserving conversion us
 
 For example, `I8` ranges from −128 through 127 inclusive. Converting either endpoint from `Int` to `I8` yields `Ok`. Converting −129 or 128 yields `Err`. Converting −1 from `Int` to `Nat` or `U8` also yields `Err`. The caller handles these results by [ordinary matching](../errors.md#recoverable-errors).
 
-**Low-bit extraction** is a separate explicit operation. For a positive bit count *k*, it takes the low *k* bits of the input’s 2-adic expansion and returns their unsigned value, the least nonnegative residue modulo 2ᵏ. Extracting eight bits from −1 gives `255 : U8`. Extracting eight bits from 256 gives `0 : U8`.
+### Extracting a chosen number of bits
+
+For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. A value of `Fin M` represents a natural number strictly below *M*. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings.
+
+```sigmal
+\ (k : Nat) -> Positive k -> Int -> Fin (pow2 k)
+```
+
+A caller that passes through an unknown width gets a result at that same width. The type `Fin (pow2 k)` may still contain `k`. Converting the result to a byte with the eight-bit adapter requires the bound to convert to 256 or an explicit transport along a proof of equality.
+
+At five bits, −1 gives the value 31 in `Fin 32`. At eight bits, −1 and 255 give the same value in `Fin 256`. With `toU8 : Fin 256 -> U8` and `eightPositive : Positive 8` in scope, this function returns `255 : U8` for either input and `0 : U8` for 256.
+
+```sigmal
+\ (x : Int) -> U8 = toU8 (lowBits 8 eightPositive x)
+```
+
+Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives.
+
+The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
 
 ### Fixed-width arithmetic
 
