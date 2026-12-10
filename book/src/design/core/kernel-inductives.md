@@ -48,6 +48,23 @@ Box.Wrap Nat 7
 
 After unfolding `I`, one beta step changes `I A` to `A`. The whole header is uniform, so `Box.Wrap` takes the type parameter and then its payload. The [finite checker fixture](../../examples/FunctionNormalization.agda) checks this argument comparison under a bound type variable. With the identity body already available it reports an unfinished check at zero steps and establishes conversion at one step. In contrast, the closed `0` in the result of `Vec.Nil` cannot convert to the header’s rigid length variable, so that position begins the index telescope.
 
+### Where the prefix ends
+
+Suppose a family has header `Tagged tag n`, with both arguments of type `Nat`, and a single constructor `Start : Tagged tag 0;`. The uniform prefix is `tag`. The constructor call `Tagged.Start 7` has type `Tagged 7 0`, and its match pattern is just `Start`. If the author declares the arguments in the opposite order and writes `Start : Tagged 0 tag;`, zero ends the prefix at the first position. The later `tag` is now an index and is unavailable in that constructor signature. To store it, write `Start : \ (k : Nat) -> Tagged 0 k;`. The pattern for this version is `Start(k)`.
+
+A later argument’s type can itself depend on the position where the prefix ends. This unit returns an inhabitant of `Pin 0 (Fin.First 0)`. The [bounded natural family](../collections.md#indexing-a-vector-with-a-bounded-natural) gives `Fin.First k` the type `Fin (S k)`.
+
+```sigmal
+Pin = \ (n : Nat) (i : Fin (S n)) -> $ { 0 } = #{
+    Origin : Pin 0 (Fin.First 0);
+};
+Pin.Origin
+```
+
+Zero differs from the fresh `n`, so both arguments are indices. To check `Origin`, substitute zero into the second argument type. This gives `Fin (S 0)`, exactly the type of `Fin.First 0`. Comparing that value with the header variable `i : Fin (S n)` at the header’s type would reject the valid declaration. Conversely, `Origin : Pin 0 (Fin.First 1);` fails because the bound is two, and `Origin : Pin 0;` fails because the second argument is missing. Ending the prefix search still leaves the entire constructor result to check.
+
+At every position within an agreeing prefix, substitution of the earlier actual arguments gives a type convertible to the corresponding header argument’s type. This justifies comparing the next pair at a common type. A completed split supplies agreement at every occurrence in each retained position and, if an index follows, a failed conversion at its first position. Those facts determine one length. Adding occurrences to the same comparison problem can shorten that length or leave it unchanged. The [prefix fixture](../../examples/UniformPrefix.agda) proves both properties, exercises a conversion that exhausts its allowance, and checks the dependent argument types of `Pin` in the finite function kernel.
+
 ### When a recursive field changes the parameter split
 
 The following declaration fails even though both constructors return `D n`.
