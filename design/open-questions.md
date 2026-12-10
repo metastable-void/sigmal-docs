@@ -6,7 +6,7 @@
 | [Surface syntax](core/syntax.md) | Would sequencing or pattern notation justify another spelling? Each shorthand needs an expansion to the existing form. |
 | [Typeclasses](typeclasses.md) | Which standard dictionaries should carry law proofs? How should specialization work across separately compiled code? |
 | [Effects](effects.md) | Should a library track effects in types? How should it combine capability passing and Free programs, and when can a compiler eliminate intermediate constructors? |
-| [Machine and memory](machine-and-memory.md) | How does low-level code first gain access to memory on each target? What rules govern ownership, borrowing, aliasing, reference counting, and destruction? |
+| [Machine and memory](machine-and-memory.md) | How does each target represent and pass the explicit memory input at entry? What rules govern ownership, borrowing, aliasing, reference counting, and destruction? |
 | [Foreign interfaces](ffi.md) | How should code declare external symbols? Which layouts are stable, how is compatibility checked at link time, and how long do ABI guarantees last? |
 | [Compilation](compilation.md) | Which path emits bare WebAssembly? What inputs must a build record to reproduce artifacts across environments? Can elaboration, normalization, or lowering be mechanically verified? |
 

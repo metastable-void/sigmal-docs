@@ -1,8 +1,10 @@
 # Machine and memory
 
-At the lowest execution layer, a program works with memory supplied by its environment. The machine layer describes the CPU or execution engine and the memory it can address. This layer is meaningful on a freestanding target with no operating system.
+At the lowest Sigmal layer, every machine operation and every resource it uses must be explicit. The entry contract identifies the memory the execution environment supplies and any CPU or device facilities the program can use. This rule applies even on a freestanding target with a single address space.
 
-The next layer gives that memory structure. For example, it can reserve regions for different uses or build an allocator over a region. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. The exact way memory becomes available to Sigmal code at entry is open.
+For example, an interface could express a one-byte RAM read as `machine.load8 memory offset`. The caller supplies the machine interface, the memory to read, and the offset within it. For a valid offset, the expression describes a computation that returns the byte when executed.
+
+The next layer gives that memory structure. For example, it can reserve regions for different uses or build an allocator over a region. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. How each target represents and supplies memory at entry remains open.
 
 ## Machine operations
 
