@@ -17,8 +17,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 9 (settled) | [How does a program receive memory at entry?](machine-and-memory.md#memory-at-entry) | Each entry declares its memory source and access grant. A binding can be established per instance or supplied per call. |
 | 10 (settled) | [What happens when a raw access violates its preconditions?](machine-and-memory.md#raw-memory-access) | The target contract governs execution. Checked regions provide portable bounds errors. |
 | 11 (settled) | [How does the first compiler emit bare Wasm?](compilation.md#bare-webassembly) | LLVM emits relocatable Wasm objects, and LLD links the callable module. |
+| 12 (settled) | [When must two builds produce identical bytes?](compilation.md#reproducible-builds) | Reproducible mode covers the complete linked bare Wasm module for identical logical inputs and a pinned toolchain. |
 
-The first eleven decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) can also serve as a test case for the open question of byte-for-byte reproducibility.
+The first twelve decisions are settled. The remaining reproducibility question concerns native linking and packaging.
 
 ## Core and proof checking
 
@@ -118,7 +119,9 @@ Decision 8 puts an optional version requirement in the [foreign import descripti
 
 Decision 11 selects [LLVM and LLD for bare WebAssembly](compilation.md#bare-webassembly). A freestanding Rust implementation of `checksum` exercised this toolchain independently of a Sigmal frontend. LLVM emitted a wasm32 object. LLD linked it with `--no-entry`, and the resulting module exported only `checksum` and `memory`. It had no imports or start function. A host called the linked binary and got `314` for bytes `17, 42, 255`, `297` for the last two, and `0` for an empty range at the end of memory.
 
-For reproducibility, choose semantic equivalence only, byte identity with pinned inputs and toolchain, or byte identity across supported toolchains. Each stronger guarantee enlarges the compatibility surface. I would retain semantic equivalence as the language guarantee and investigate byte identity with a recorded build environment first. Include resolved unit identities, compiler and linker versions, target features, ABI profile, and any trusted reduction-rule set. Rebuild from a different storage backend and working directory. The Reproducible Builds definition makes source, build instructions, and environment part of the comparison. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
+Decision 12 adopts [reproducible mode for bare Wasm](compilation.md#reproducible-builds). A toolchain check retrieved the same two Rust source units first from files and then from PostgreSQL rows. Each build ran in its own working directory with the same compiler, LLVM backend, LLD linker, and options. The complete modules compared byte for byte, including the `name`, `producers`, and `target_features` custom sections. The `checksum` export returned `314` for the three test bytes.
+
+Should the native guarantee cover the linked executable or shared object? Should it also cover a packaged or signed artifact? These outputs can have different producers and inputs. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
 
 ### What should be verified first?
 

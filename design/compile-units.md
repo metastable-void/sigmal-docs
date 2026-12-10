@@ -45,7 +45,7 @@ A resolver supplies the root for dot-starting projections. Given that root, `.st
 
 The resolver determines how to obtain the units and values represented by the root. One implementation might read files, another might fetch objects from object storage, and another might read rows from a relational database. The language assumes no filesystem, including on the development host. Record keys in an import do not prescribe paths, filenames, or a storage protocol.
 
-Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name.
+Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name. Switching between resolvers that supply the same logical unit identities and values preserves the artifact bytes in [reproducible mode](compilation.md#reproducible-builds) when the other build inputs agree.
 
 ## Bringing record fields into scope
 
