@@ -1,0 +1,33 @@
+# Termination of the finite function fragment
+
+For the [kernel terms for functions and local definitions](kernel.md), every sequence of β contractions, let contractions, and definition unfoldings starting from a well-typed term is finite. This includes reducing inside a domain, a lambda’s result annotation, or an unused initializer. The argument assumes concrete finite universe levels, a finite, well-formed context, and declarations whose types and transparent bodies all belong to the same fragment. A nonrecursive definition can use earlier declarations. Rigid declarations have no computation rule.
+
+## Translation into a normalizing calculus
+
+Translate raw source terms into the pure type system λC<sup>∞</sup> as the target. Its sorts include a predicative hierarchy with successors and products at the maximum of the two levels. Every well-typed target term is strongly normalizing for β-reduction, including under binders. The translation of local definitions follows Severi and Poll. Sigmal’s explicit lambda result annotation needs one further application of the identity function. [Severi and Poll, Theorem 7 and Definition 27](https://www.cs.ru.nl/E.Poll/papers/dpts.pdf) · [Luo, *ECC, an Extended Calculus of Constructions*](https://www.cs.rhul.ac.uk/~zhaohui/LICS89.pdf)
+
+Write `A*` for the translation in the current environment. Map an assumption to its corresponding target variable and a definition to the translation of its initializer in the preceding environment. Treat rigid declarations as distinct assumptions of their translated types. All auxiliary binders below are fresh.
+
+| Source form | Target term |
+| --- | --- |
+| `(U i)` | Sort `i + 1`. All source universes map into the predicative part of the target. |
+| `(Pi x A B)` | `Π x : A*. B*`, translating the codomain under the assumption `x`. |
+| `(app f a)` | `f* a*`. |
+| `(lam x A B t)` | `λ x : A*. (λ y : B*. y) t*`, translating both `B` and `t` under `x`. |
+| `(let x A v t)` | `(λ z : A*. b) v*`, where `b` is the translation of `t` with `x` mapped to `v*`. The binder `z` is unused. |
+
+Translation commutes with capture-avoiding substitution. Translating `t[a/x]` gives the same term, up to binder names, as translating `t` with `x` mapped to the translation of `a`. This follows by induction on the syntax. Under a fresh binder, weaken the translation of the argument. In a nested let, apply the induction first to its initializer, then to its body with that translated initializer in the environment.
+
+Only the starting source term needs a typing derivation. Translate that derivation one rule at a time. Universe successor and product maximum commute with the shift by one. In a lambda, `t* : B*`, so the inner identity application has exactly type `B*`. In a let, the body may use `x = v` during checking. The translation sends both sides of that equation to the same term. The target body type has a sort, since target types are well formed and each sort has a successor. Weakening under the unused `z` therefore types the outer function. Its application has the translation of the source result type by substitution. In the source application rule, the function’s type reduces to a product. Target subject reduction and conversion justify applying the translated function at that product. The steps below also show that source conversion gives target β-convertibility, as required by the conversion typing rule.
+
+## Accounting for each reduction
+
+Applying a translated lambda takes two target β-steps. The first supplies the argument to the translated body and its annotation. The second removes the identity at that annotation. Contracting a translated let takes one β-step, leaving its body with the initializer already supplied. A reduction inside an annotation or initializer also has a place to run. In particular, if a let initializer changes, reduce its translated argument and replay the change in each copy used in the translated body. The argument is present even when there are no such copies.
+
+The [checked simulation](../../examples/FiniteTranslation.agda) proves that translation commutes with renaming and substitution and sends **every** single β or let contraction to a nonempty sequence, wherever it occurs. Its target lambda uses the existing raw term representation with a fixed, irreducible result-annotation slot. Omitting that slot gives an ordinary target lambda. The fixture checks the syntactic simulation. The typing argument above and the published target normalization theorem supply the other parts of the proof.
+
+For example, under `A : U 0`, the local definition `T = A` lets `λ x : T. x` check with declared result `A`. Replacing the let with a function over an arbitrary `T : U 0` would lose this equality. The translation above uses `A*` in the body and leaves a separate occurrence of the initializer in the argument.
+
+Unfolding a defined variable can take zero target steps. These unfoldings alone terminate. To see this, give an assumption weight 1. When adding a definition with initializer of weight *w* in the preceding context, give its variable weight *w* + 1. An occurrence of that variable therefore weighs one more than its written body. Give each compound term weight one plus the sum of its components, measuring bound components in their extended context. A lookup strictly lowers this natural-number weight. If it occurs inside a let initializer, the initializer’s contribution decreases and the weights of its uses in the body can only decrease. Fresh binders keep earlier variables and their weights distinct.
+
+An infinite source sequence would either contain infinitely many β or let contractions, inducing an infinite target sequence, or end in infinitely many variable unfoldings, contradicting the weight decrease. Thus normalization terminates on checked terms in this fragment. A checker can expand local definitions, normalize, and compare the resulting source terms. [Confluence and local expansion](kernel.md#what-conversion-of-two-products-tells-the-checker) justify that comparison. The target translation is used only in the termination proof. Comparing target terms could erase distinctions between source annotations. Symbols with computation rules, inductive recursors, and inferred infinite levels each need their own normalization argument.

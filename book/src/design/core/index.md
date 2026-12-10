@@ -4,7 +4,7 @@ Sigmal's core is a minimal Calculus of Inductive Constructions (CIC). Terms incl
 
 ## Evaluation
 
-Sigmal is total. Evaluation of every well-typed Sigmal term terminates. Pure evaluation admits no infinite loops or unrestricted recursion. A general fixed-point combinator such as the Y combinator is neither provided nor definable. Structural recursion follows the [recursor generated for the inductive type](type-system.md#structural-recursion-and-induction). For example, a list constructor exposes its tail as a child, so a function processing the list can recurse on that tail.
+Sigmal is total. Evaluation of every well-typed Sigmal term terminates. Pure evaluation admits no infinite loops or unrestricted recursion. A general fixed-point combinator such as the Y combinator is neither provided nor definable. Structural recursion follows the [recursor generated for the inductive type](type-system.md#structural-recursion-and-induction). For example, a list constructor exposes its tail as a child, so a function processing the list can recurse on that tail. The [finite function fragment](finite-normalization.md) has a termination argument for dependent functions and local definitions.
 
 Evaluation is pure and gives the same value for the same inputs. An infinite loop requires an [explicit effect system](../effects.md#unbounded-repetition). A term can construct a description of repeated work in finitely many steps. Executing that description on the target can repeat the work indefinitely.
 

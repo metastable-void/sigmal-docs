@@ -72,7 +72,7 @@ For the two reduction equations above, the result follows from confluence. Take 
 
 The [checked confluence proof](../../examples/FunctionConversion.agda) allows a *parallel step* to contract several redexes already present in a term. For instance, one step may substitute into the body of a lambda while another first reduces its argument. Capture-avoiding substitution takes related bodies and arguments to related results. This joins the two reductions. The proof checks all overlaps, including those under binders and in `let`, and shows that each parallel step can be taken as a sequence of single contractions. The [term and substitution definitions](../../examples/FunctionTerms.agda) retain both annotations of every lambda.
 
-The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. Typing a reduct requires a preservation argument, and confluence alone gives no terminating evaluation strategy. A profile that adds computation rules must establish confluence for the enlarged relation.
+The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. Typing a reduct requires a preservation argument, and a [separate termination argument](finite-normalization.md) accounts for reductions in annotations and unused initializers. A profile that adds computation rules must establish confluence for the enlarged relation.
 
 ### Comparing terms under local definitions
 
