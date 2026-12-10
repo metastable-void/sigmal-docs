@@ -19,6 +19,7 @@ Consider an [HTTP server](effects.md#unbounded-repetition) on a freestanding tar
 - [Surface syntax](core/syntax.md) defines notation and its expansion.
 - [Compile units and imports](compile-units.md) describes unit values and resolver-supplied imports.
 - [Typeclasses](typeclasses.md) defines explicit dictionaries for library abstractions.
+- [Collections](collections.md) covers lists, length-indexed vectors, owned buffers, borrowed slices, and ordered folds.
 - [Errors and abort](errors.md) covers recoverable error values and explicit abort capabilities.
 
 ## Targets and external interfaces
