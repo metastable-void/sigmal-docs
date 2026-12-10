@@ -36,8 +36,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 28 (settled) | [How does a scope register a default value?](core/syntax.md#lexical-defaults) | For any type `T`, `_ (T) = value;` registers the checked value from that declaration to the end of the scope. An inner registration can shadow it. |
 | 29 (settled) | [How are dependent `_` arguments resolved?](core/syntax.md#resolving-argument-holes) | Infer across the whole call, fill the leftmost eligible hole from its lexical default, then infer again. Report any holes left when progress stops. |
 | 30 (settled) | [When does an untyped whole-number literal take type `Nat`?](core/syntax.md#whole-number-fallback) | Whole-call constraints and defaults for eligible `_` arguments take priority. If a numeral’s type is still unconstrained, it takes type `Nat` and inference runs again. |
+| 31 (settled) | [What can ordinary inference recover from a dependent argument?](core/type-system.md#inferring-dependent-arguments) | Reduce the type constraints and match injective constructor arguments. A stuck function constraint is checked again once its input is supplied. |
 
-The first thirty decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first thirty-one decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 

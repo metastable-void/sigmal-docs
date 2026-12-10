@@ -56,6 +56,14 @@ These policies apply after the operands have been checked. The [literal rules](s
 
 The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` under that binding, with finite levels `u` and `v` in scope outside the binder, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.
 
+### Inferring dependent arguments
+
+When checking a call, the checker reduces its type constraints using the same rules as [definitional equality](#conversion-and-proofs). When both sides reduce to the same constructor, the checker compares arguments at injective positions. At such a position, equal constructor values must have equal arguments. If reduction gets stuck on a function of an unknown argument, the checker retains the constraint. It rechecks the constraint once another argument, the expected result type, or a [lexical default](syntax.md#resolving-argument-holes) supplies the missing information. Ordinary inference does not search for inputs that make an arbitrary function produce a given result.
+
+For example, suppose `first` takes `(n : Nat)` followed by `(xs : Vec Nat (S n))`. Given `four : Vec Nat 4`, the call `first _ four` equates the length `S n` with `4`. Since `4` is `S 3` and successor is injective, the call elaborates to `first 3 four`, even with `_ (Nat) = 2;` in scope.
+
+Now suppose `pairs` takes `(n : Nat)` followed by `(xs : Vec Nat (double n))`, and `six : Vec Nat 6`. Let `double` recurse on its input, with `double 0` reducing to `0` and `double (S k)` reducing to `S (S (double k))`. In `pairs _ six`, reduction of `double n` needs to know the constructor of `n`. If nothing else determines `n` and there is no `Nat` default, the checker reports the unresolved argument. Both `pairs 3 six` and `pairs _ six` with `_ (Nat) = 3;` pass because `double 3` reduces to `6`. With `_ (Nat) = 2;` the latter call fails because `double 2` reduces to `4`.
+
 ### Functions over finite universe levels
 
 Suppose the universe level of a result type depends on a parameter `u : Nat`. If that level is finite for every `u`, then ω, the least infinite ordinal, bounds it for every `u`. The checker can use ω as the level of the dependent function type. It checks the result type once with `u` bound. A concrete application supplies a const-normalizable `Nat` for that parameter. An ordinary function type such as `Nat -> Nat` still lies in `$ { 0 }`.

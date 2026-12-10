@@ -100,7 +100,7 @@ At a definition boundary in a block or compile unit, `_ (T) = value;` registers 
 
 #### Resolving argument holes
 
-1. Run ordinary inference on the whole call using all arguments and the expected result type, if any. Leave a whole-number literal’s type open whenever those constraints do not yet determine it.
+1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a whole-number literal’s type open whenever those constraints do not yet determine it.
 2. Among unresolved `_` arguments (holes) whose expected type is known and has a visible default, select the leftmost in source order. Insert a reference to the nearest lexical default for that type, matching by [definitional equality](type-system.md#conversion-and-proofs). Return to step 1 after each insertion.
 3. When no hole is eligible for lexical lookup, assign `Nat` to any whole-number literal whose type is still unconstrained. If this fixes a type, return to step 1 so the new constraint can resolve a hole or make it eligible for lookup.
 
