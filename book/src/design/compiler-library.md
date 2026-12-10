@@ -40,6 +40,16 @@ The companion list applies to the whole link. A second test used an empty archiv
 
 The [diskless guest](#running-the-backends-in-a-guest-without-a-filesystem) also compiled the two LLVM inputs, constructed an ordinary archive in memory, and linked four requests in succession. Omitting the list failed, supplying it succeeded, and repeating both requests gave the same outcomes. The guest recorded zero filesystem or descriptor calls during that interval. Its 312-byte Wasm module matched the hosted result byte for byte.
 
+### Returning a complete artifact
+
+A caller may have enough working memory to link an artifact and still lack space to keep the result. A port that accepts an output-size limit can check it when LLD asks for a buffer of a known size. That limit applies to the artifact bytes. The linker also needs working memory.
+
+With LLD 20.1.8, refusing to create the output buffer returned an ordinary link error for both Wasm and ELF. Refusing the final buffer commit had a different outcome. The ELF driver reported an error. The Wasm writer called its fatal-error handler, and the hosted test process exited before the library call returned. [Wasm output creation and commit](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Writer.cpp#L1718-L1737) · [ELF output commit](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/Writer.cpp#L356-L362)
+
+One adapter keeps the writable buffer private to the request. It checks the limit before allocating that buffer. At the linker’s commit step, it transfers the completed allocation into the request result without allocating or calling the host. Once the driver returns success, the adapter can hand the bytes to the caller. If the port delivers to a fallible destination, that destination can decline the bytes at this point and the adapter can return a delivery error. Receiving bytes successfully and later choosing to store them are separate operations.
+
+The test export returned 42. Its Wasm module occupied 261 bytes and its ELF shared object 1,840 bytes. For each target, a limit one byte below the artifact size returned an error, and the exact limit produced the original bytes. A destination that declined delivery received no successful artifact. The next request completed and reproduced the original bytes. These cases exercise the output limit and delivery contract. Heap exhaustion elsewhere in LLVM or LLD still needs the port’s own failure contract.
+
 ## Acceptance test
 
 Boot a freestanding test host with the compiler linked in, one thread, and only memory-backed inputs. Neither the compiler nor its dependencies can rely on an OS loader or filesystem at startup. Invoke the Rust API and the C ABI, check the unit, request its relocatable object, and then request the linked artifact. Exercise the Wasm module above and the corresponding x86-64 ELF shared library. For both, require `other` to resolve at link time. An independent target caller checks that the exported `answer()` returns 42. It may run outside the kernel that compiled the artifact.
