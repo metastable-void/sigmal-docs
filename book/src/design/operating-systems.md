@@ -113,3 +113,25 @@ A byte consumer can take a reader, a handle, and the sequencing operations for `
 A hosted adapter can borrow a handle supplied by the OS. A freestanding model can use an explicit finite queue and cursor. Given the same bytes 17 and 42 followed by end of input, both adapters must deliver `Some 17`, `Some 42`, and `None` in that order on three successful reads. A read that is still waiting has returned none of these results. The pure byte consumer needs neither a handle nor a filesystem once it has been passed a byte.
 
 The build or caller must supply the adapter's dependencies explicitly. Selecting a hosted reader for a bare target that cannot provide its required service fails that selection. Selecting the queue adapter for the same target requires only the state supplied by its caller.
+
+### Polling a reader with no bytes available
+
+The [Rust fixture](../examples/pending-reader.rs) compares a nonblocking Unix stream with a queue in memory. The queue takes its unread bytes and the number of live writers as explicit state. Both readers answer the same sequence of requests. The host creates an unnamed pair of connected sockets, clones the writer handle, and gives the adapter the only reader. The fixture runs on one thread, sends in one direction, and requests exactly one byte per attempt. [Unnamed socket pairs and cloned handles](https://doc.rust-lang.org/std/os/unix/net/struct.UnixStream.html#method.pair) · [Receive outcomes](https://man7.org/linux/man-pages/man2/recv.2.html)
+
+| State when the executor attempts a read | Outcome |
+| --- | --- |
+| The queue is empty and both writer handles are open | The request stays pending and retains its borrow of the reader. |
+| One writer handle closes while the other is still open | The same request stays pending on its next attempt. |
+| The last writer sends the bytes 17, 0, and 42, then closes | The pending request completes with `Ok (Some 17)`. The next two requests give `Ok (Some 0)` and `Ok (Some 42)`. |
+| Both writers have closed and all three bytes have been read | The next request completes with `Ok None`. |
+
+Here the executor chooses when to try again. A `WouldBlock` return leaves no OS read or wakeup registration in flight. At that point this adapter can cancel the request and release the borrow immediately. The fixture cancels one empty read, sends 99, and receives 99 on a fresh request before running the table. An executor that submits work to a device must establish that the device has stopped using the buffer before it releases the corresponding loan. [Pending work and cancellation](machine-and-memory.md#when-a-pending-operation-releases-a-borrow)
+
+The fixture also injects `PermissionDenied` and `Interrupted` in separate runs. This adapter reports either as an error for that request. In each run the caller explicitly retries on the same handle and receives 42. In the socket test, keeping the final writer handle open after sending the three bytes changes the last outcome to pending. [Rust read contract](https://doc.rust-lang.org/std/io/trait.Read.html#method.read)
+
+On a Unix host, run the fixture from a scratch directory containing its source.
+
+```sh
+rustc --edition=2024 pending-reader.rs -o check-reader
+./check-reader
+```
