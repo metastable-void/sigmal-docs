@@ -9,6 +9,7 @@
 - [Surface syntax](design/core/syntax.md)
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
+  - [Kernel terms for functions and local definitions](design/core/kernel.md)
 - [Typeclasses](design/typeclasses.md)
 - [Collections](design/collections.md)
 

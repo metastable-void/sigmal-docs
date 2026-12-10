@@ -1,0 +1,75 @@
+# Kernel terms for functions and local definitions
+
+What should a checker receive for `\ (A : $ { 0 }) (x : A) -> A = x`? The frontend resolves names, expands the two binders, and supplies the annotations. The kernel checks the resulting term against a context and previously checked declarations. It needs no source text, resolver, or lexical defaults.
+
+This section gives the rules for variables, references to checked declarations, concrete finite universes, dependent functions, application, and nonrecursive local definitions. It uses the following abstract notation. Implementations can choose how to store binders and terms.
+
+```text
+t, A, B ::= x                 bound variable
+          | c                 reference to a declaration
+          | (U i)             universe at a concrete natural level i
+          | (Pi x A B)        dependent function type
+          | (lam x A B t)     function with result annotation B and body t
+          | (app f a)         application
+          | (let x A v t)     local definition with initializer v and body t
+```
+
+The source arrow `A -> B` expands to `(Pi x A B)` with a fresh, unused `x`. The application `f x y` expands to `(app (app f x) y)`. The grammar uses `(U i)` for `$ { e }` once `e : Nat` normalizes to the concrete level `i`.
+
+The letters `A` and `B` range over the same terms as `t`. In a type position the term must itself have a universe as its type. In `Pi`, the binder scopes over `B`. In `lam`, it scopes over both `B` and `t`. In `let`, it scopes over `t` alone. Occurrences of `x` and `c` identify their respective binder or declaration. Consistently renaming a binder and its bound occurrences preserves the term up to **alpha-equivalence**.
+
+## Checking rules
+
+Write `Γ ⊢ t : A` when term `t` has type `A` in local context `Γ`. The empty context is well formed. Extend a well-formed context with a fresh variable `x : A` after establishing `Γ ⊢ A : (U i)` for some `i`. A local definition `x : A = v` also requires `Γ ⊢ v : A` before extension. Freshness refers to binder identity. Two nested binders can have the same source spelling.
+
+| Term | Premises and resulting type |
+| --- | --- |
+| `x` or `c` | A variable has the type recorded for its binder in `Γ`. A declaration reference has the type in its checked interface. An out-of-scope variable or unknown reference fails checking. |
+| `(U i)` | Has type `(U (i+1))`, where `i+1` denotes the successor of the concrete level. |
+| `(Pi x A B)` | If `Γ ⊢ A : (U i)` and `Γ, x : A ⊢ B : (U j)`, the type is `(U (max i j))`. Here both levels are concrete. |
+| `(lam x A B t)` | Check that `(Pi x A B)` is a type and that `Γ, x : A ⊢ t : B`. The lambda has type `(Pi x A B)`. |
+| `(app f a)` | The type of `f` must reduce to a product `(Pi x A B)`, possibly after unfolding definitions. Check `Γ ⊢ a : A`. The result has type `B[a/x]`. |
+| `(let x A v t)` | Check that `A` is a type and `Γ ⊢ v : A`. Find a type `B` for `t` under `Γ, x : A = v`, where `x` may unfold to `v`. The whole term has type `B[v/x]` in `Γ`. |
+
+Checking against an expected type uses conversion. If `Γ ⊢ t : A`, `B` is a well-formed type, and `A` and `B` are definitionally equal in `Γ`, then `Γ ⊢ t : B`. These rules apply after elaboration, so even an unannotated source binding has a type annotation in its core `let`.
+
+## Substitution and reduction
+
+`B[a/x]` substitutes `a` for the free occurrences of the binder `x` in `B`. It preserves the identity of every free variable in `a`. An implementation using names can rename an intervening binder to a fresh name before descending under it.
+
+```text
+(app (lam x A B t) a)  →  t[a/x]
+(let x A v t)          →  t[v/x]
+```
+
+Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the interface supplies a trusted reduction rule. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The remaining conversion choices, including eta for functions and records, are tracked in [K5](../implementation-gaps.md#k5-definitional-equality).
+
+## Worked judgments
+
+**A curried dependent function.** The identity function at finite level zero elaborates to this closed term. The `Pi` in the outer lambda is its result annotation.
+
+```text
+(lam A (U 0) (Pi x A A)
+  (lam x A A x))
+```
+
+In the context `A : (U 0), x : A`, the innermost body `x` has type `A`. The whole term has type `(Pi A (U 0) (Pi x A A))`, which belongs to `(U 1)`. If the inner body is changed from `x` to `A`, checking fails. The body would have type `(U 0)` where the bound type `A` is required.
+
+**A local type alias.** Assume the checked declarations `Nat : (U 0)` and `zero : Nat`, with `zero` denoting `0` at type `Nat`. The source block `{ T = Nat; x : T = 0; x }` elaborates to the following term.
+
+```text
+(let T (U 0) Nat
+  (let x T zero x))
+```
+
+Inside the outer body, unfolding `T` allows `zero` to check at type `T`. The inner let has type `T`. Substituting `Nat` for `T` gives the whole block type `Nat` in the empty local context. The term reduces to `zero`. Applying the identity above first to `Nat` and then to this block also yields `zero : Nat`. With the initializer `(U 0)` in place of `zero`, the inner binding fails to check.
+
+**Capture avoidance.** In the context `A : (U 0), y : A`, evaluate the following application. Its final argument refers to the outer `y`.
+
+```text
+(app (lam x A (Pi y A A) (lam y A A x)) y)
+```
+
+The result is alpha-equivalent to `(lam z A A y)` for fresh `z`. Returning `(lam y A A y)` would change the result into the identity function. Both terms have the same type, so testing the result type alone would miss this error.
+
+Open and ω-level universe expressions, records, and inductive declarations and eliminators still need their own kernel term forms and judgments. The [gap register](../implementation-gaps.md#k1-a-checkable-core) tracks that work.

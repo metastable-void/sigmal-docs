@@ -48,7 +48,7 @@ Define where a whole call begins and ends for nested calls, partial applications
 
 ### K1. A checkable core
 
-Publish the abstract grammar of terms, types, binders, declarations, and contexts, and the rules for well-formedness, typing, substitution, and conversion. Identify the core form of every surface construct and where checking still needs an expected type. State the invariants these rules must preserve. Reduction must preserve types and terminate, conversion must be decidable, and the account of closed normal forms must explain where an opaque application can remain stuck. A fresh binder introduced by shorthand must not capture a free variable. Check the core expansion of a curried dependent function and a block returning a local type alias, without a resolver, surface parser, or lexical-default search. [Pure core](core/index.md) · [Surface expansions](core/syntax.md#one-form-for-each-construct)
+The [kernel rules for functions and local definitions](core/kernel.md) now cover contexts, binding, substitution, and typing for the concrete finite-universe fragment. Worked judgments cover curried identity, a local type alias, and capture avoidance. K1 remains open for the term forms and judgments for open and higher levels, records and projections, inductive declarations, constructors, and recursors. The complete calculus also needs a surface-to-core mapping and an account of type preservation, termination, decidable conversion, and closed normal forms in the presence of opaque declarations.
 
 ### K2. Primitive environment
 
