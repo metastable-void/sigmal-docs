@@ -5,6 +5,7 @@ module UniverseBounds where
 open import Agda.Primitive using (Level; lzero; lsuc; Setω)
 open import Agda.Builtin.Nat using (Nat; zero; suc)
 open import Agda.Builtin.Bool using (Bool; true; false)
+open import Agda.Builtin.Equality using (_≡_; refl)
 
 fixed : Set₁
 fixed = Nat → Set
@@ -62,8 +63,19 @@ large = record { n = 1; Carrier = Set; item = Nat }
 unpack : (p : Packet) → Carrier p
 unpack p = item p
 
-data _≡_ {A : Set} (x : A) : A → Set where
-  refl : x ≡ x
+slowZero : Nat → Nat
+slowZero zero = zero
+slowZero (suc n) = slowZero n
+
+everyZero : (n : Nat) → slowZero n ≡ zero
+everyZero zero = refl
+everyZero (suc n) = everyZero n
+
+oneBoundsSlow : (n : Nat) → suc (slowZero n) ≤ 1
+oneBoundsSlow n rewrite everyZero n = suc≤ zero≤
+
+oneIsLeastForSlow : (k : Nat) → ((n : Nat) → suc (slowZero n) ≤ k) → 1 ≤ k
+oneIsLeastForSlow k bound = bound zero
 
 readSmall : unpack small ≡ 7
 readSmall = refl
