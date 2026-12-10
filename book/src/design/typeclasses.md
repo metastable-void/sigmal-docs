@@ -130,6 +130,32 @@ The match remembers how it reached its arm. In the `True` arm, `yes` proves that
 
 `None` means this dictionary supplied no proof. For example, a comparator can recognize only `sizeKey` compared with itself and return `False` for every other pair. It satisfies `sound` even when it misses two copies of the same other key. Conversely, a comparator that always returns `True` would need to prove that two distinct keys are equal to satisfy `sound`. A caller that needs a negative answer to rule out equality can also require a proof that the comparison returns `True` at every pair `x, x`. Substituting equals then rules out a `False` answer at equal inputs. The [checked example](../examples/ComparisonEvidence.agda) covers both kinds of comparator and the extra law.
 
+### Looking up one of two fields by a supplied key
+
+The [packet reader](core/index.md#selecting-a-field-whose-type-depends-on-the-record) has two selectors. One reads `count : Nat` and the other reads `item : p.A`. A library can accept any `k : Sym` and return evidence that one of these selectors applies, or a proof that neither does. Here is its result type, with `Select` from the reader and an empty inductive type `Empty` in scope.
+
+```sigmal
+Lookup = \ (A : $ { 0 }) (k : Sym) -> $ { 1 } = #{
+    Found : \ (T : $ { 0 }) -> Select A k T -> Lookup A k;
+    Missing : (\ (T : $ { 0 }) -> Select A k T -> Empty) -> Lookup A k;
+};
+```
+
+Take an explicit `d : Sound Sym` as above. Ask the caller for two more proofs, one that `d.equal countKey countKey` returns `True` and one that `d.equal itemKey itemKey` returns `True`. Evaluate `d.equal k countKey` first. If it returns `False`, evaluate `d.equal k itemKey`. Keep the equation between each Boolean result and its call, as in `recognize`. On a hit, `d.sound` gives an identity between `k` and that field’s key. Eliminating the identity gives a selector at `k`. Return it together with the selected type.
+
+If both comparisons return `False`, suppose a selector at `k` existed. Its `Count` branch sets `k` to `countKey`. The recorded miss then contradicts the first self-comparison proof. The `Item` branch contradicts the second proof in the same way. This gives exactly the function required by `Missing`. The two self-comparisons suffice because those are the only constructors of `Select`.
+
+| Input key | Result on the example packets |
+| --- | --- |
+| `countKey` on `numbers` | The selector reads `3 : Nat`. |
+| `itemKey` on `numbers` or `flag` | The selector reads `17 : Nat` or `Bool.True : Bool`, respectively. |
+| `TextSym "A"` | `Missing`. The packet contains its carrier field, but this reader exposes only the count and the item. |
+| `NatSym 0` | `Missing`. Neither selector has a numeric key. |
+
+The keys are the distinct text symbols `count` and `item`. An input cannot match both. A caller receiving `Found(T, s)` can read a value of type `T` and return it paired with that type. This package lives in `$ { 1 }`. For an input supplied at runtime, the reader still projects at the two fixed keys in its checked branches.
+
+The [Agda fixture](../examples/PacketLookup.agda) proves that transporting a selector along any key identity preserves the value read. Equality elimination reduces the proof to reflexivity at the original key. Its sample dictionary recognizes equal text keys and returns false for every other pair, even two copies of `NatSym 0`. All four cases in the table compute with that dictionary. A call with an opaque comparison or identity proof can stay neutral during checking.
+
 ## Laws and optimization
 
 The operations in these examples carry no proofs of laws. Code that needs a law, such as associativity of an operation, must receive evidence for it. A dependent dictionary can include the proof in a field after the operation it mentions.

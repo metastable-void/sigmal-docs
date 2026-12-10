@@ -80,7 +80,7 @@ At an unknown selector the match stays neutral and its result has type `T`. The 
 
 A caller can also forward a request from another unit. Given `q : Request p.A`, projecting `q.which` supplies exactly `Select p.A q.k q.T`. The call in `run` therefore returns `q.T` even when `q` is a variable. Reading `q.k` uses the known field named `k`. Projecting `p.@{ q.k }` directly would leave the key neutral. Matching on `q.which` is what justifies each concrete projection.
 
-The unit returns `count = 3`, `item = 17`, and `enabled = Bool.True`. In the first two calls the packet and the return type agree, yet the fields hold different values. A backend can specialize the calls or retain enough information to select the field. The return type alone cannot determine which value to load. [Argument erasure](../argument-erasure.md)
+The unit returns `count = 3`, `item = 17`, and `enabled = Bool.True`. In the first two calls the packet and the return type agree, yet the fields hold different values. A backend can specialize the calls or retain enough information to select the field. The return type alone cannot determine which value to load. A library can construct the selector from a supplied key. [Argument erasure](../argument-erasure.md) · [Looking up a packet field](../typeclasses.md#looking-up-one-of-two-fields-by-a-supplied-key)
 
 ## Host implementations and definitional equality
 

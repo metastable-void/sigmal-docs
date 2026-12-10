@@ -24,11 +24,15 @@ recognize d x y = branch (equal d x y) refl
 -- A caller can require this extra law for its chosen operation.
 data Empty : Set where
 
-rules-out : ∀ {A} (d : Sound A) → (∀ x → equal d x x ≡ true) →
-            ∀ {x y} → equal d x y ≡ false → x ≡ y → Empty
-rules-out d reflexive {x} {y} no refl with equal d x x | reflexive x | no
+rules-out-at : ∀ {A} (d : Sound A) {x y} → equal d y y ≡ true →
+               equal d x y ≡ false → x ≡ y → Empty
+rules-out-at d {y = y} self miss refl with equal d y y | self | miss
 ... | true  | _  | ()
 ... | false | () | _
+
+rules-out : ∀ {A} (d : Sound A) → (∀ x → equal d x x ≡ true) →
+            ∀ {x y} → equal d x y ≡ false → x ≡ y → Empty
+rules-out d reflexive {y = y} = rules-out-at d (reflexive y)
 
 data Key : Set where
   size capacity : Key
