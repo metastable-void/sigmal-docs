@@ -18,7 +18,7 @@ Sigmal combines a pure, total formal language with ahead-of-time compilation for
 
 | Topic | What it defines |
 | --- | --- |
-| [Machine and memory](machine-and-memory.md) | CPU operations, memory supplied to running code, and allocation |
+| [Machine and memory](machine-and-memory.md) | Unsafe machine operations, explicit memory inputs, and upper-layer ownership |
 | [Operating systems](operating-systems.md) | Services available through OS-specific libraries |
 | [Foreign function interface](ffi.md) | Calls and data exchanged across an ABI boundary |
 | [Compilation and artifacts](compilation.md) | Machine object emission through LLVM, bare WebAssembly, and linking |
