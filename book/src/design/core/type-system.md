@@ -71,6 +71,36 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 
 These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
+### Widening, narrowing, and saturating in one call
+
+This compile unit returns a function that widens its first operand exactly and checks whether the second fits in a signed byte. The result record retains the widened operand even when the conversion fails.
+
+```sigmal
+&{ ... } = .integerInputs;
+Sum = Result I8 RangeError;
+\ (left : I8) (right : Int) -> &{ original : Int; sum : Sum; } =
+    &{
+        original = widen left;
+        sum = ^ (narrow right) {
+            Ok(b) => Result.Ok I8 RangeError (saturating.add left b);
+            Err(e) => Result.Err I8 RangeError e;
+        };
+    }
+```
+
+Here `.integerInputs` supplies `I8`, `Int`, `Result`, a range error type `RangeError`, `widen : I8 -> Int`, `narrow : Int -> Result I8 RangeError`, and a [dictionary](../typeclasses.md#addition) whose `add : I8 -> I8 -> I8` saturates. The resolver chooses these fixture names.
+
+| `left : I8` | `right : Int` | `original : Int` | `sum` |
+| ---: | ---: | ---: | --- |
+| 120 | 20 | 120 | `Ok 127` |
+| −120 | −20 | −120 | `Ok` carrying −128 |
+| −1 | 128 | −1 | The range error from `narrow` |
+| 1 | −129 | 1 | The range error from `narrow` |
+
+The exact sum of −1 and 128 is 127, but the third call still fails. The `Ok` arm needs both operands at `I8` before it can call the selected addition.
+
+The [checked integer model](../../examples/IntegerConversions.agda) represents each signed byte by a sign constructor and a magnitude index from 0 through 127. The negative constructor with index `n` denotes −(`n` + 1). It proves that narrowing a widened byte returns that byte and that widening any successfully narrowed integer recovers the original integer. It also checks that a failed conversion propagates for any supplied addition function. An independent Rust run exercised all 65,536 pairs of signed bytes and the two out-of-range inputs −129 and 128 with every possible left operand.
+
 ## Functions
 
 The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` under that binding, with finite levels `u` and `v` in scope outside the binder, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.
