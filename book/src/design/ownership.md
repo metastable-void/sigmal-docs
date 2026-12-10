@@ -76,6 +76,34 @@ On `One(a)` the result owns `a` and the handler has nothing to close. On `Two(a,
 
 A returned borrow must also survive cleanup. If `h` instead borrows storage kept alive by `_spare`, returning `h` while closing `_spare` fails the ownership check. An interface can return both together when its contract keeps the owner live for the borrow. [Scope-exit cleanup](#scope-exit-cleanup) · [Nominal patterns](core/syntax.md#destructuring-nominal-values)
 
+## Capturing one owned field in a closure
+
+When a lambda uses an outer binding, check which part of that binding the elaborated body needs at runtime. A reference to a public field uses the same resolved projection as an ordinary [partial move](#moving-one-field-of-a-record). If the field can be owned independently and the body only needs that field, capture the field. This applies to nominal records too. The generated wrapper projection adds no use of the entire owner. A reference that occurs only in a type can remain available to the kernel without capturing a runtime handle.
+
+Apply the existing usage judgment at two points. At formation, move or lend each required grant from the enclosing state `Ω` to the closure environment under its checked capture contract. A moved grant carries its cleanup obligation. A loan still constrains its source. To establish the invocation contract, the producer checks the body with those captures and the permissions promised for its arguments. At application the caller checks that contract against its state. For every returning path, account for what the result or pending work holds and which captures remain usable. A promise of repeated calls requires the permissions for the next call to be available again under the contract’s stated completion conditions.
+
+Suppose `p` owns two independent handles of type `Handle`. Each must be closed once through the enclosing resource handler unless it moves to another owner. This block returns a closure and the right handle.
+
+```sigmal
+{
+    takeLeft = \ (_unused : Unit) -> Handle = p.left;
+    &{ later = takeLeft; now = p.right; }
+}
+```
+
+| Point in the program | Who owns the handles? |
+| --- | --- |
+| The closure is formed | Its environment takes `p.left`. The original scope still owns `p.right`. Moving `p.left` again or using the whole `p` fails. |
+| The block returns | The result owns both the closure in `later` and the independent handle in `now`. The producer has transferred both cleanup obligations. |
+| A caller applies `later` to `unit` | The call moves the captured handle to its result. Calling that same closure a second time would need the handle it has already returned. |
+| A caller instead leaves scope with the uncalled closure | Its environment still owns the left handle. Normal scope exit arranges one close through the caller’s handler. Any right handle still owned follows its own cleanup contract. |
+
+The closure has ordinary type `Unit -> Handle`. Its usage contract records what it captures and what a call does with those captures. Moving an owner *into* a closure does not by itself limit the closure to one call. For example, a closure that lends its captured handle to an inspection operation can run again once the loan ends, provided the checked operation returns the authority needed for another call. Copying such a closure still requires permission to duplicate its captures. A result or pending request that retains an exclusive loan prevents a conflicting reentrant call. If only one arm calls `later`, a second unconditional call after the join fails. The arm that still owns the uncalled closure keeps its cleanup obligation. [Borrowed actions](machine-and-memory.md#moving-and-running-a-borrowed-action)
+
+Collect captures across the whole body, including solved arguments and nested closures. If a use requires an intact `p`, capture the whole binding with sufficient authority if available and check the projected uses through it. Reject that capture if `p` was already partially moved. Capturing the parent and its field as two independently owned grants would double-count the field. If the pair’s contract requires cleaning it up intact, returning `p.left` still requires a checked split. An escaping closure must carry every loan it can use, with an owner that lives long enough.
+
+Across a compile-unit boundary the caller needs the closure’s transfer and invocation contract even when the producer hides its environment layout. A function that promises to call a callback twice cannot accept `later` from this example. The planned Rust reference implementation must reuse the same [typed binders and field identities](#one-typing-judgment-with-usage-information) as the kernel to establish these facts. Rust’s closure specification also gives examples of field-level capture. [Rust Reference](https://doc.rust-lang.org/reference/types/closure.html#capture-precision)
+
 ## Ownership at a compile-unit boundary
 
 The upper layer enforces moves and borrows at compile time by checking the [usage of the typed term](#one-typing-judgment-with-usage-information). It checks the producer’s implementation against its published contract and each safe caller against the same contract. Ownership introduces no kernel reduction rule. Safe calls use ordinary application syntax.

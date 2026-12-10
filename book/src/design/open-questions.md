@@ -95,6 +95,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 83 (settled) | [Does the checker enumerate constructor choices to compute a universe level?](core/type-system.md#a-symbolic-bound-over-a-finite-enumeration) | Keep a varying bound symbolic for a nonempty enumeration. An application or record initializer checks its dependent type at the constructor actually supplied. |
 | 84 (settled) | [Must a generic caller turn a stored level into a numeral to forward it?](core/kernel-records.md#forwarding-a-stored-level) | A matching static level expression suffices. A call at a specified concrete level still needs conversion to that numeral. |
 | 85 (settled) | [May a record field’s universe depend jointly on its row and column?](core/kernel-records.md#a-level-depending-on-two-stored-fields) | Close the level over its independent selectors in one symbolic bound. Their declaration order has no effect on the bound. |
+| 86 (settled) | [What does a closure capture when it only moves `p.left`?](ownership.md#capturing-one-owned-field-in-a-closure) | Capture the independently owned field. Its sibling stays available. A whole-record obligation still requires a checked split. |
 
 ## Core and proof checking
 
