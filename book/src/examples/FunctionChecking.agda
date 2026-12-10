@@ -94,123 +94,161 @@ module ReplayEvidence where
       resultType : Formed Γ T
       resultTerm : Γ ⊢ t ∶ T
 
-module Check {E : Set} (conversion : Conversion E) where
-  open ReplayEvidence public
-  open Conversion conversion
+-- All conversion questions concern types that have already checked.
+module Requests where
+  data Question : Set where
+    compareTypes : ∀ {Γ A B} → Valid Γ → Formed Γ A → Formed Γ B → Question
+    exposeSort exposeProduct : ∀ {Γ T} → Valid Γ → Formed Γ T → Question
 
-  checking : ∀ {Γ t A} → Valid Γ → Formed Γ A → Judgment E (Typed Γ t) → Judgment E (Γ ⊢ t ∶ A)
-  checking g a (incomplete e) = incomplete e
-  checking g a (no missing) = no (λ p → missing (_ , p))
-  checking g a (yes (_ , p)) with compare g (typeFormed g p) a
-  ... | incomplete e = incomplete e
-  ... | yes eq = yes (convert p (formation a) eq)
-  ... | no distinct = no (λ q → distinct (unique p q))
+  Claim : Question → Set
+  Claim (compareTypes {Γ} {A} {B} _ _ _) = In (env Γ) A B
+  Claim (exposeSort {Γ} {T} _ _) = SortHead Γ T
+  Claim (exposeProduct {Γ} {T} _ _) = ProductHead Γ T
 
-  formationOf : ∀ {Γ t} → Valid Γ → Judgment E (Typed Γ t) → Judgment E (Formed Γ t)
-  formationOf g (incomplete e) = incomplete e
-  formationOf g (no missing) = no (λ a → missing (_ , formation a))
-  formationOf g (yes (_ , p)) with asSort g (typeFormed g p)
+  query : ∀ {E} → Conversion E → (q : Question) → Judgment E (Claim q)
+  query c (compareTypes g a b) = Conversion.compare c g a b
+  query c (exposeSort g p) = Conversion.asSort c g p
+  query c (exposeProduct g p) = Conversion.asProduct c g p
+
+  data Plan (P : Set) : Set where
+    prove : P → Plan P
+    refute : (P → Empty) → Plan P
+    ask : (q : Question) → (Claim q → Plan P) → (P → Claim q) → Plan P
+
+  -- A later judgment Q must imply the prerequisite P. That gives the
+  -- caller its counterproof if the prerequisite fails.
+  require : ∀ {P Q} → Plan P → (Q → P) → (P → Plan Q) → Plan Q
+  require (prove p) needed next = next p
+  require (refute absent) needed next = refute (λ q → absent (needed q))
+  require (ask q then necessary) needed next =
+    ask q (λ p → require (then p) needed next) (λ result → necessary (needed result))
+
+  run : ∀ {E P} → Conversion E → Plan P → Judgment E P
+  run c (prove p) = yes p
+  run c (refute absent) = no absent
+  run c (ask q then necessary) with query c q
+  ... | yes p = run c (then p)
+  ... | no absent = no (λ result → absent (necessary result))
   ... | incomplete e = incomplete e
-  ... | yes (i , eq) = yes (atLevel i (convert p (universe′ i) eq))
-  ... | no absent = no (λ a → absent (_ , unique p (formation a)))
+
+module Rules where
+  open Requests
+  open ReplayEvidence
+
+  checking : ∀ {Γ t A} → Valid Γ → Formed Γ A → Plan (Typed Γ t) → Plan (Γ ⊢ t ∶ A)
+  checking g a typed = require typed (λ p → _ , p) λ { (_ , p) →
+    ask (compareTypes g (typeFormed g p) a)
+        (λ eq → prove (convert p (formation a) eq)) (unique p) }
+
+  formationOf : ∀ {Γ t} → Valid Γ → Plan (Typed Γ t) → Plan (Formed Γ t)
+  formationOf g typed = require typed (λ a → _ , formation a) λ { (_ , p) →
+    ask (exposeSort g (typeFormed g p))
+        (λ { (i , eq) → prove (atLevel i (convert p (universe′ i) eq)) })
+        (λ a → _ , unique p (formation a)) }
 
   FunctionAt : Context → Term → Set
   FunctionAt Γ f = Σ Term (λ A → Σ Term (λ B → Γ ⊢ f ∶ Pi A B))
 
+  functionOf : ∀ {Γ f} → Valid Γ → Plan (Typed Γ f) → Plan (FunctionAt Γ f)
+  functionOf g typed = require typed (λ { (_ , _ , p) → _ , p }) λ { (_ , p) →
+    ask (exposeProduct g (typeFormed g p))
+        (λ { (head A B formed eq) → prove (A , B , convert p (formation formed) eq) })
+        (λ { (A , B , q) → head A B (typeFormed g q) (unique p q) }) }
+
+  checkArgument : ∀ {Γ f a A B} → Valid Γ → Γ ⊢ f ∶ Pi A B → Plan (Typed Γ a) →
+                  Plan (Typed Γ (App f a))
+  checkArgument {Γ} {f} {a} {A} g opProof possible with productParts (formation (typeFormed g opProof))
+  ... | both dom _ = require (checking g dom possible) needed (λ x → prove (_ , apply′ opProof x))
+    where
+      convertArgument : Applied Γ f a → Γ ⊢ a ∶ A
+      convertArgument (call _ _ h x) with localPiInjective (unique h opProof)
+      ... | both eq _ = convert x (formation dom) eq
+
+      needed : Typed Γ (App f a) → Γ ⊢ a ∶ A
+      needed (_ , p) = convertArgument (callParts p)
+
+  left : ∀ {A B : Set} → Both A B → A
+  left (both a b) = a
+
+  right : ∀ {A B : Set} → Both A B → B
+  right (both a b) = b
+
+  infer : ∀ {Γ} → Valid Γ → (t : Term) → Plan (Typed Γ t)
+  infer {Γ} g (var i) with lookup Γ i
+  ... | yes (_ , p) = prove (_ , variable′ p)
+  ... | no absent = refute (λ { (_ , p) → absent (lookupOf p) })
+  infer g (node (constant c) end) = refute (λ { (_ , p) → unresolved p })
+  infer g (U i) = prove (_ , universe′ i)
+  infer g (Pi A B) =
+    require (formationOf g (infer g A)) (λ { (_ , p) → left (productParts p) }) λ { (atLevel _ a) →
+    let inner = param✓ g a in
+    require (formationOf inner (infer inner B)) (λ { (_ , p) → right (productParts p) }) λ { (atLevel _ b) →
+    prove (_ , product a b) } }
+  infer g (Lam A B t) =
+    require (formationOf g (infer g A)) (λ { (_ , p) → LambdaParts.domain (lambdaParts p) }) λ { (atLevel _ a) →
+    let inner = param✓ g a in
+    require (formationOf inner (infer inner B)) (λ { (_ , p) → LambdaParts.result (lambdaParts p) }) λ cod →
+    require (checking inner cod (infer inner t)) (λ { (_ , p) → LambdaParts.term (lambdaParts p) }) λ body →
+    prove (_ , lambda a (formation cod) body) }
+  infer g (App f a) =
+    require (functionOf g (infer g f)) (λ { (_ , p) → _ , _ , Applied.operator (callParts p) })
+      (λ { (_ , _ , opProof) → checkArgument g opProof (infer g a) })
+  infer g (Let A v t) =
+    require (formationOf g (infer g A)) (λ { (_ , p) → LetParts.annotation (letParts p) }) λ dom →
+    require (checking g dom (infer g v)) (λ { (_ , p) → LetParts.value (letParts p) }) λ x →
+    let inner = local✓ g (formation dom) x in
+    require (infer inner t) (λ { (_ , p) → LetParts.bodyType (letParts p) }) λ { (_ , body) →
+    prove (_ , let′ (formation dom) x body) }
+
+  validateContext : (Γ : Context) → Plan (Valid Γ)
+  validateContext nil = prove nil✓
+  validateContext (param Γ A) =
+    require (validateContext Γ) (λ { (param✓ g _) → g }) λ g →
+    require (formationOf g (infer g A)) (λ { (param✓ _ a) → atLevel _ a }) λ { (atLevel _ a) →
+    prove (param✓ g a) }
+  validateContext (local Γ A v) =
+    require (validateContext Γ) (λ { (local✓ g _ _) → g }) λ g →
+    require (formationOf g (infer g A)) (λ { (local✓ _ a _) → atLevel _ a }) λ dom →
+    require (checking g dom (infer g v)) (λ { (local✓ _ _ x) → x }) λ x →
+    prove (local✓ g (formation dom) x)
+
+  replay : (Γ : Context) (T t : Term) → Plan (Interface Γ T t)
+  replay Γ T t =
+    require (validateContext Γ) Interface.contextOK λ g →
+    require (formationOf g (infer g T)) Interface.resultType λ a →
+    require (checking g a (infer g t)) Interface.resultTerm λ p →
+    prove (checked g a p)
+
+module Check {E : Set} (conversion : Conversion E) where
+  open ReplayEvidence public
+  open Rules public using (FunctionAt)
+
+  private
+    continue : ∀ {P Q} → Judgment E P → (Q → P) →
+               (Requests.Plan P → Requests.Plan Q) → Judgment E Q
+    continue (yes p) needed step = Requests.run conversion (step (Requests.prove p))
+    continue (no absent) needed step = no (λ q → absent (needed q))
+    continue (incomplete e) needed step = incomplete e
+
+  checking : ∀ {Γ t A} → Valid Γ → Formed Γ A → Judgment E (Typed Γ t) → Judgment E (Γ ⊢ t ∶ A)
+  checking g a typed = continue typed (λ p → _ , p) (Rules.checking g a)
+
+  formationOf : ∀ {Γ t} → Valid Γ → Judgment E (Typed Γ t) → Judgment E (Formed Γ t)
+  formationOf g typed = continue typed (λ a → _ , formation a) (Rules.formationOf g)
+
   functionOf : ∀ {Γ f} → Valid Γ → Judgment E (Typed Γ f) → Judgment E (FunctionAt Γ f)
-  functionOf g (incomplete e) = incomplete e
-  functionOf g (no missing) = no (λ { (_ , _ , p) → missing (_ , p) })
-  functionOf g (yes (T , p)) with asProduct g (typeFormed g p)
-  ... | incomplete e = incomplete e
-  ... | yes (head A B formed eq) = yes (A , B , convert p (formation formed) eq)
-  ... | no absent = no (λ { (A , B , q) → absent (head A B (typeFormed g q) (unique p q)) })
+  functionOf g typed = continue typed (λ { (_ , _ , p) → _ , p }) (Rules.functionOf g)
 
   checkArgument : ∀ {Γ f a A B} → Valid Γ → Γ ⊢ f ∶ Pi A B → Judgment E (Typed Γ a) →
                   Judgment E (Typed Γ (App f a))
-  checkArgument {Γ} {f = fun} {a} {A} g f possible with productParts (formation (typeFormed g f))
-  ... | both dom cod with checking g dom possible
-  ...   | incomplete e = incomplete e
-  ...   | yes x = yes (_ , apply′ f x)
-  ...   | no wrong = no (λ { (_ , p) → contradict (callParts p) })
-    where
-      contradict : Applied Γ fun a → Empty
-      contradict (call _ _ h x) with localPiInjective (unique h f)
-      ... | both eq _ = wrong (convert x (formation dom) eq)
+  checkArgument g opProof possible =
+    continue possible (λ { (_ , p) → _ , Applied.operand′ (callParts p) }) (Rules.checkArgument g opProof)
 
   infer : ∀ {Γ} → Valid Γ → (t : Term) → Judgment E (Typed Γ t)
-  infer {Γ} g (var i) with lookup Γ i
-  ... | yes (_ , p) = yes (_ , variable′ p)
-  ... | no absent = no (λ { (_ , p) → absent (lookupOf p) })
-  infer g (node (constant c) end) = no (λ { (_ , p) → unresolved p })
-  infer g (U i) = yes (_ , universe′ i)
-  infer g (Pi A B) with formationOf g (infer g A)
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (_ , p) → invalid (domainOf p) })
-    where
-      domainOf : ∀ {Γ A B T} → Γ ⊢ Pi A B ∶ T → Formed Γ A
-      domainOf p with productParts p
-      ... | both dom _ = dom
-  ... | yes (atLevel i a) with formationOf (param✓ g a) (infer (param✓ g a) B)
-  ...   | incomplete e = incomplete e
-  ...   | no invalid = no (λ { (_ , p) → invalid (resultOf p) })
-    where
-      resultOf : ∀ {Γ A B T} → Γ ⊢ Pi A B ∶ T → Formed (param Γ A) B
-      resultOf p with productParts p
-      ... | both _ cod = cod
-  ...   | yes (atLevel j b) = yes (_ , product a b)
-  infer g (Lam A B t) with formationOf g (infer g A)
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (_ , p) → invalid (LambdaParts.domain (lambdaParts p)) })
-  ... | yes (atLevel i a) with formationOf (param✓ g a) (infer (param✓ g a) B)
-  ...   | incomplete e = incomplete e
-  ...   | no invalid = no (λ { (_ , p) → invalid (LambdaParts.result (lambdaParts p)) })
-  ...   | yes cod with checking (param✓ g a) cod (infer (param✓ g a) t)
-  ...     | incomplete e = incomplete e
-  ...     | no wrong = no (λ { (_ , p) → wrong (LambdaParts.term (lambdaParts p)) })
-  ...     | yes body = yes (_ , lambda a (formation cod) body)
-  infer g (App f a) with functionOf g (infer g f)
-  ... | incomplete e = incomplete e
-  ... | no missing = no (λ { (_ , p) → missing (_ , _ , Applied.operator (callParts p)) })
-  ... | yes (A , B , h) = checkArgument g h (infer g a)
-  infer g (Let A v t) with formationOf g (infer g A)
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (_ , p) → invalid (LetParts.annotation (letParts p)) })
-  ... | yes dom with checking g dom (infer g v)
-  ...   | incomplete e = incomplete e
-  ...   | no wrong = no (λ { (_ , p) → wrong (LetParts.value (letParts p)) })
-  ...   | yes x with infer (local✓ g (formation dom) x) t
-  ...     | incomplete e = incomplete e
-  ...     | no missing = no (λ { (_ , p) → missing (LetParts.bodyType (letParts p)) })
-  ...     | yes (_ , body) = yes (_ , let′ (formation dom) x body)
+  infer g t = Requests.run conversion (Rules.infer g t)
 
   validateContext : (Γ : Context) → Judgment E (Valid Γ)
-  validateContext nil = yes nil✓
-  validateContext (param Γ A) with validateContext Γ
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (param✓ g _) → invalid g })
-  ... | yes g with formationOf g (infer g A)
-  ...   | incomplete e = incomplete e
-  ...   | no invalid = no (λ { (param✓ _ a) → invalid (atLevel _ a) })
-  ...   | yes (atLevel _ a) = yes (param✓ g a)
-  validateContext (local Γ A v) with validateContext Γ
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (local✓ g _ _) → invalid g })
-  ... | yes g with formationOf g (infer g A)
-  ...   | incomplete e = incomplete e
-  ...   | no invalid = no (λ { (local✓ _ a _) → invalid (atLevel _ a) })
-  ...   | yes dom with checking g dom (infer g v)
-  ...     | incomplete e = incomplete e
-  ...     | no wrong = no (λ { (local✓ _ _ x) → wrong x })
-  ...     | yes x = yes (local✓ g (formation dom) x)
+  validateContext Γ = Requests.run conversion (Rules.validateContext Γ)
 
   replay : (Γ : Context) (T t : Term) → Judgment E (Interface Γ T t)
-  replay Γ T t with validateContext Γ
-  ... | incomplete e = incomplete e
-  ... | no invalid = no (λ { (checked g _ _) → invalid g })
-  ... | yes g with formationOf g (infer g T)
-  ...   | incomplete e = incomplete e
-  ...   | no invalid = no (λ { (checked _ a _) → invalid a })
-  ...   | yes a with checking g a (infer g t)
-  ...     | incomplete e = incomplete e
-  ...     | no wrong = no (λ { (checked _ _ p) → wrong p })
-  ...     | yes p = yes (checked g a p)
+  replay Γ T t = Requests.run conversion (Rules.replay Γ T t)

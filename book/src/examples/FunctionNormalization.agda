@@ -258,6 +258,34 @@ data Work (E P : Set) : Set where
   complete : P → Work E P
   exhausted : E → Work E P
 
+-- Once the normal forms are available, these decisions use no service.
+compareAnswers : ∀ {Γ A B i j} → Answer Γ A i → Answer Γ B j → Decide (In (env Γ) A B)
+compareAnswers (answer t _ p et) (answer u _ q eu) with termEq t u
+... | yes refl = yes (trans et (reverse eu))
+... | no diff = no (λ e → diff (sameNormal p q (trans (reverse et) (trans e eu))))
+
+sortAnswer : ∀ {Γ T i} → Answer Γ T i → Decide (SortHead Γ T)
+sortAnswer (answer t _ n eq) with which t
+... | sort i refl = yes (i , eq)
+... | prod A B refl = no (λ { (_ , e) → conflict (sortShape n (trans (reverse eq) e)) })
+  where
+    conflict : ∀ {A B i} → Pi A B ≡ U i → Empty
+    conflict ()
+... | neither noSort _ = no (λ { (_ , e) → noSort (sortShape n (trans (reverse eq) e)) })
+
+productAnswer : ∀ {Γ T i} → Answer Γ T i → Decide (ProductHead Γ T)
+productAnswer (answer t p n eq) with which t
+... | prod A B refl = yes (head A B (atLevel _ p) eq)
+... | sort i refl = no (λ { (head _ _ _ e) → conflict (piShape n (trans (reverse eq) e)) })
+  where
+    conflict : ∀ {i} → IsPi (U i) → Empty
+    conflict ()
+... | neither _ noPi = no (λ { (head _ _ _ e) → noPi (piShape n (trans (reverse eq) e)) })
+
+liftDecision : ∀ {E P} → Decide P → Judgment E P
+liftDecision (yes p) = yes p
+liftDecision (no absent) = no absent
+
 module WithNormalForms {E : Set}
   (normalType : ∀ {Γ t} → Valid Γ → (p : Formed Γ t) → Work E (Answer Γ t (Formed.level p))) where
 
@@ -265,27 +293,13 @@ module WithNormalForms {E : Set}
   Conversion.compare conversion g a b with normalType g a | normalType g b
   ... | exhausted e | _ = incomplete e
   ... | complete _ | exhausted e = incomplete e
-  ... | complete (answer t _ p et) | complete (answer u _ q eu) with termEq t u
-  ...   | yes refl = yes (trans et (reverse eu))
-  ...   | no diff = no (λ e → diff (sameNormal p q (trans (reverse et) (trans e eu))))
+  ... | complete left | complete right = liftDecision (compareAnswers left right)
   Conversion.asSort conversion g a with normalType g a
   ... | exhausted e = incomplete e
-  ... | complete (answer t p n eq) with which t
-  ...   | sort i refl = yes (i , eq)
-  ...   | prod A B refl = no (λ { (_ , e) → conflict (sortShape n (trans (reverse eq) e)) })
-    where
-      conflict : ∀ {A B i} → Pi A B ≡ U i → Empty
-      conflict ()
-  ...   | neither noSort _ = no (λ { (_ , e) → noSort (sortShape n (trans (reverse eq) e)) })
+  ... | complete answer′ = liftDecision (sortAnswer answer′)
   Conversion.asProduct conversion g a with normalType g a
   ... | exhausted e = incomplete e
-  ... | complete (answer t p n eq) with which t
-  ...   | prod A B refl = yes (head A B (atLevel _ p) eq)
-  ...   | sort i refl = no (λ { (head _ _ _ e) → conflict (piShape n (trans (reverse eq) e)) })
-    where
-      conflict : ∀ {i} → IsPi (U i) → Empty
-      conflict ()
-  ...   | neither _ noPi = no (λ { (head _ _ _ e) → noPi (piShape n (trans (reverse eq) e)) })
+  ... | complete answer′ = liftDecision (productAnswer answer′)
 
   open Check conversion public using (infer; replay)
 

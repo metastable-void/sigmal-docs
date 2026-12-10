@@ -46,4 +46,4 @@ The reverse implication fails on raw input. Compare `(lam x (U 0) (U 0) x)` with
 
 Symbols with computation rules, inductive recursors, and inferred infinite levels each need their own normalization argument.
 
-The [decision procedure](kernel.md#checking-raw-input) uses termination only on types for which it already has typing evidence. It can also return an incomplete check when a chosen reduction budget runs out.
+The [decision procedure](kernel.md#checking-raw-input) uses termination only on types for which it already has typing evidence. It can also return an incomplete check when a chosen reduction budget runs out. A [whole-check proof](kernel.md#when-a-finite-allowance-settles-the-whole-check) follows the successive queries to show that replay eventually finishes at a finite allowance under this termination premise.

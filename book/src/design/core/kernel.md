@@ -128,6 +128,29 @@ The executable checker gives each normalization request its own step allowance. 
 
 At allowance zero, inference reports an incomplete check for the local alias above. At one it accepts. If the lambda instead declares its result as `U 1`, zero again gives an incomplete check, but one now exposes the mismatch and inference rejects the term. For fixed inputs, two runs of inference or interface replay cannot give opposite completed verdicts. An acceptance supplies the very typing or interface evidence that a rejection rules out.
 
+### When a finite allowance settles the whole check
+
+In an application, the checker first exposes the function’s product type. The argument check then uses the domain it found. For example, take this context in declaration order, with `:=` denoting a transparent local definition in the kernel.
+
+```text
+A : U 1 := U 0
+B : U 1 := A
+F : U 1 := (U 0 -> U 0)
+f : F
+x : B
+```
+
+Replaying `f x` at `U 0` needs one unfolding to expose the product at `F`. Checking the argument requires two unfoldings in a single normalization request, from `B` through `A` to `U 0`. At zero or one step per request, replay is incomplete. At two it accepts. Changing the claimed result to `U 1` still leaves the check incomplete at one step. At two the checker finishes checking the application and rejects the result claim. Both verdicts persist at every larger allowance.
+
+For the finite function fragment, the same two properties hold for arbitrary inputs to this checker.
+
+- Once a bounded run finishes, increasing the allowance for each request preserves its verdict and evidence. This holds for both acceptance and rejection and requires no assumption about unfinished runs.
+- Given [termination of normalization on formed types](finite-normalization.md#typing-the-translation), every fixed inference or replay reaches the unrestricted answer at some finite allowance and keeps it at every larger allowance. Replay includes validating the supplied context. The input term or claimed type can be ill typed.
+
+The [Agda proof](../../examples/ReplayBudget.agda) follows the conversion questions asked by the [executable checker](../../examples/FunctionChecking.agda). The checker builds its requests by structural recursion over the raw context and term. Each path through the request tree is finite. Each question carries the typing evidence for its inputs. A successful answer determines the next question. A negative answer refutes a prerequisite and ends that branch. To construct a sufficient allowance, take the maximum of the bound for the current question and the bound for the continuation selected by its answer. Exhaustion supplies neither answer. This gives a bound for this derivation without assuming one allowance suffices for every source program.
+
+The evidence comparison is between two executions of the same checker. Another implementation can use a different normalization strategy and produce its own checked evidence. Step counts in the example apply to the fixture’s reduction strategy.
+
 ## Worked judgments
 
 **A curried dependent function.** The identity function at finite level zero elaborates to this closed term. The `Pi` in the outer lambda is its result annotation.
