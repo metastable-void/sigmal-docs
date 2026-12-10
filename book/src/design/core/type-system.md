@@ -254,7 +254,7 @@ In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to
 
 ### Text-derived symbol identity
 
-The standard constructor has type `Text -> Sym`. For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
+The standard constructor has type `Text -> Sym`. Its result has the text constructor tag and the input’s decoded scalar sequence as its payload. For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
 
 | Scalars in the first text | Scalars in the second text | Key comparison |
 | --- | --- | --- |

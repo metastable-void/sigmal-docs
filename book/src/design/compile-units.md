@@ -267,6 +267,14 @@ The selected constructor must supply the standard pure mapping from text to thos
 
 A unit can also return a [local unique symbol](core/type-system.md#identity-of-a-local-symbol). Two consumers of that unit receive the same key. Re-export and specialization preserve the introducing site.
 
+#### Two names exchanged by a resolver
+
+Give a resolver root the canonical text keys `left` and `right`, holding 7 and 9 respectively. Supply the standard constructor at its bootstrap path. Checking `.left`, the quoted projection `` .`left` ``, and `.@{ .std.core.TextSym "left" }` must give 7 in each case. An implementation of the standard function can forward its argument to a checked constructor. Unfolding and applying that wrapper at `"left"` gives the same key.
+
+Now keep the stored keys and values fixed and change only the function supplied as `.std.core.TextSym`. Have it exchange the keys for `"left"` and `"right"` and construct every other text key correctly. This function is pure, has type `Text -> Sym`, and still maps distinct texts to distinct keys. Yet its result on `"left"` selects 9. That result violates the standard binding’s contract. A conforming root must supply the text-tagged key with the original payload for each input. Checking only the signature or comparing two keys created by the same function misses this error. This case can be checked at a single concrete argument.
+
+The same exchanging function is a valid user binding. Under a conforming root, a client that binds it as `chooseKey` can write `.@{ chooseKey "left" }` to request 9. The application computes an ordinary symbol value, and the explicit projection uses it. Storing the two rows in a database or interning symbols with private integers preserves the results if the resolver retains their logical keys. [Symbol constructors](core/type-system.md#symbols-and-static-keys)
+
 ## Bringing record fields into scope
 
 `&{ ... } = expr;` binds the immediate named fields of a record in the current lexical scope. The three dots are a single wildcard in this binding pattern. The fields come from the static record type of `expr`. The right-hand side is evaluated once. A [nominal record](core/syntax.md#destructuring-nominal-values) supplies its public fields through the same projections. The original value keeps its nominal type.
