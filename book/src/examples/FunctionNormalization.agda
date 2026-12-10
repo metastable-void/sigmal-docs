@@ -3,6 +3,7 @@
 module FunctionNormalization where
 
 open import FunctionTerms
+open import Agda.Builtin.Nat using (_+_)
 open import FunctionConversion hiding (product)
 import FunctionConversion as Raw
 open import LocalDefinitions
@@ -204,11 +205,13 @@ record Answer (Γ : Context) (t : Term) (i : Nat) : Set where
     agrees : In (env Γ) t value
 open Answer
 
+prependStep : ∀ {Γ t u i} → Reduce (env Γ) t u → Answer Γ u i → Answer Γ t i
+prependStep r (answer v p n eq) = answer v p n (trans (asEquation r) eq)
+
 normalize : ∀ {Γ t i} → Valid Γ → Γ ⊢ t ∶ U i → Terminates (env Γ) t → Answer Γ t i
 normalize {Γ} {t} g typing (allSteps smaller) with next (env Γ) t
 ... | halt ready = answer t typing ready (raw equal)
-... | advance p with normalize g (preserve g typing p) (smaller p)
-...   | answer u typed ready rest = answer u typed ready (trans (asEquation p) rest)
+... | advance p = prependStep p (normalize g (preserve g typing p) (smaller p))
 
 still : ∀ {Γ t u} → Finished Γ t → Seq t u → t ≡ u
 still n stop = refl
@@ -296,14 +299,35 @@ module DecideTypes (termination : FiniteTermination) where
 data Budget : Set where
   limit : Budget
 
+prependWork : ∀ {Γ t u i} → Reduce (env Γ) t u → Work Budget (Answer Γ u i) → Work Budget (Answer Γ t i)
+prependWork r (exhausted e) = exhausted e
+prependWork r (complete a) = complete (prependStep r a)
+
 bounded : ∀ {Γ t i} → Nat → Valid Γ → Γ ⊢ t ∶ U i → Work Budget (Answer Γ t i)
 bounded {Γ} {t} k g p with next (env Γ) t
 ... | halt n = complete (answer t p n (raw equal))
 ... | advance reduction with k
 ...   | zero = exhausted limit
-...   | suc j with bounded j g (preserve g p reduction)
-...     | exhausted e = exhausted e
-...     | complete (answer u q n eq) = complete (answer u q n (trans (asEquation reduction) eq))
+...   | suc j = prependWork reduction (bounded j g (preserve g p reduction))
+
+-- Raising the allowance preserves a completed answer and its evidence.
+extendBudget : ∀ {Γ t i} k extra (g : Valid Γ) (p : Γ ⊢ t ∶ U i) (a : Answer Γ t i) →
+               bounded k g p ≡ complete a → bounded (k + extra) g p ≡ complete a
+extendBudget {Γ} {t} k extra g p a with next (env Γ) t
+... | halt _ = λ eq → eq
+... | advance r with k
+...   | zero = λ ()
+...   | suc j with bounded j g (preserve g p r) in atJ
+...     | exhausted _ = λ ()
+...     | complete b = λ eq → cong (prependWork r) (extendBudget j extra g (preserve g p r) b atJ) ∙ eq
+
+-- Count the steps selected by next along an accessible reduction path.
+sufficientBudget : ∀ {Γ t i} (g : Valid Γ) (p : Γ ⊢ t ∶ U i) (h : Terminates (env Γ) t) →
+                   Σ Nat (λ k → bounded k g p ≡ complete (normalize g p h))
+sufficientBudget {Γ} {t} g p (allSteps smaller) with next (env Γ) t
+... | halt _ = zero , refl
+... | advance r with sufficientBudget g (preserve g p r) (smaller r)
+...   | k , eq = suc k , cong (prependWork r) eq
 
 module WithBudget (k : Nat) where
   service : ∀ {Γ t} → Valid Γ → (p : Formed Γ t) → Work Budget (Answer Γ t (Formed.level p))
@@ -312,10 +336,28 @@ module WithBudget (k : Nat) where
 
 data Outcome : Set where accepted rejected unfinished : Outcome
 
-outcome : ∀ {P} → Judgment Budget P → Outcome
+outcome : ∀ {E P} → Judgment E P → Outcome
 outcome (yes _) = accepted
 outcome (no _) = rejected
 outcome (incomplete _) = unfinished
+
+-- Judgments for the same proposition cannot disagree, even across different allowances.
+verdictAgreement : ∀ {E F P} (j : Judgment E P) (j′ : Judgment F P) →
+                   outcome j ≡ accepted → outcome j′ ≡ rejected → Empty
+verdictAgreement (yes p) (no refute) _ _ = refute p
+verdictAgreement (yes _) (yes _) _ ()
+verdictAgreement (yes _) (incomplete _) _ ()
+verdictAgreement (no _) _ ()
+verdictAgreement (incomplete _) _ ()
+
+inferAgreement : ∀ k j {Γ} (g : Valid Γ) t →
+                 outcome (WithBudget.infer k g t) ≡ accepted →
+                 outcome (WithBudget.infer j g t) ≡ rejected → Empty
+inferAgreement k j g t = verdictAgreement (WithBudget.infer k g t) (WithBudget.infer j g t)
+
+replayAgreement : ∀ k j Γ T t → outcome (WithBudget.replay k Γ T t) ≡ accepted →
+                  outcome (WithBudget.replay j Γ T t) ≡ rejected → Empty
+replayAgreement k j Γ T t = verdictAgreement (WithBudget.replay k Γ T t) (WithBudget.replay j Γ T t)
 
 aliasIdentity : Term
 aliasIdentity = Let (U 1) (U 0) (Lam (var 0) (U 0) (var 0))
@@ -325,6 +367,15 @@ atZero = refl
 
 atOne : outcome (WithBudget.infer 1 nil✓ aliasIdentity) ≡ accepted
 atOne = refl
+
+aliasMismatch : Term
+aliasMismatch = Let (U 1) (U 0) (Lam (var 0) (U 1) (var 0))
+
+mismatchAtZero : outcome (WithBudget.infer 0 nil✓ aliasMismatch) ≡ unfinished
+mismatchAtZero = refl
+
+mismatchAtOne : outcome (WithBudget.infer 1 nil✓ aliasMismatch) ≡ rejected
+mismatchAtOne = refl
 
 badLambda : Term
 badLambda = Lam (U 0) (U 0) (App (var 0) (var 0))

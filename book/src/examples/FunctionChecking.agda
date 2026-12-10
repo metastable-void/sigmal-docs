@@ -84,7 +84,18 @@ letParts : ∀ {Γ A v t T} → Γ ⊢ Let A v t ∶ T → LetParts Γ A v t
 letParts (let′ a x t) = definition (atLevel _ a) x (_ , t)
 letParts (convert p _ _) = letParts p
 
+-- The replay evidence depends only on the interface and its dependency context.
+module ReplayEvidence where
+  record Interface (Γ : Context) (T t : Term) : Set where
+    pattern
+    constructor checked
+    field
+      contextOK : Valid Γ
+      resultType : Formed Γ T
+      resultTerm : Γ ⊢ t ∶ T
+
 module Check {E : Set} (conversion : Conversion E) where
+  open ReplayEvidence public
   open Conversion conversion
 
   checking : ∀ {Γ t A} → Valid Γ → Formed Γ A → Judgment E (Typed Γ t) → Judgment E (Γ ⊢ t ∶ A)
@@ -191,14 +202,6 @@ module Check {E : Set} (conversion : Conversion E) where
   ...     | incomplete e = incomplete e
   ...     | no wrong = no (λ { (local✓ _ _ x) → wrong x })
   ...     | yes x = yes (local✓ g (formation dom) x)
-
-  record Interface (Γ : Context) (T t : Term) : Set where
-    pattern
-    constructor checked
-    field
-      contextOK : Valid Γ
-      resultType : Formed Γ T
-      resultTerm : Γ ⊢ t ∶ T
 
   replay : (Γ : Context) (T t : Term) → Judgment E (Interface Γ T t)
   replay Γ T t with validateContext Γ
