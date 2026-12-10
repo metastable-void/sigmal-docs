@@ -204,6 +204,10 @@ A first profile can explicitly defer proof-assistant tactics, effect rows, error
 
 ## Replaying the proof fixtures
 
+The book uses Agda to check definitions and proofs that later examples can import. For instance, the default lookup proof calls the same checked conversion service as interface replay. Agda’s `--without-K` setting also suits the equality examples. A proof that equality witnesses for `Nat` are unique must establish that fact for `Nat`. The kernel fixture defines Sigmal terms and conversion explicitly, so a different proof assistant can check the same rules. The project will implement its reference compiler in Rust. [Natural-number equality witnesses](core/kernel-inductives.md#matching-an-equality-with-both-endpoints-fixed) · [Agda’s restrictions on equality matching](https://agda.readthedocs.io/en/v2.8.0/language/without-k.html)
+
+A Lean formalization can represent Sigmal witnesses as data in `Type` when a program inspects them. For example, the two witnesses for 7 in the list `[7, 7]` return different positions. Encoding that family in Lean’s `Prop` would lose this distinction because Lean treats proofs of the same proposition as definitionally equal. [Sigmal membership example](core/type-system.md#two-proofs-of-membership-in-one-list) · [Lean’s rules for propositions](https://lean-lang.org/doc/reference/latest/The-Type-System/Propositions/)
+
 `mdbook build book` renders the chapters and copies the examples into `book/html/examples/`. To check the proofs, copy all the `.agda` files from that directory or from `book/src/examples/` into one empty directory. Some fixtures import their neighbors. From the copy, run this loop with Agda 2.8.0 and its built-in modules. It stops at the first error or warning and keeps generated `.agdai` files out of the book sources.
 
 ```sh
