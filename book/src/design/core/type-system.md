@@ -326,7 +326,7 @@ In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to
 
 ### Text-derived symbol identity
 
-For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
+The standard constructor has type `Text -> Sym`. For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler key exactly when their decoded Unicode scalar sequences agree element by element. The rule covers field and constructor keys, lexical names, and resolver path segments. All accepted spellings that decode to the same sequence select the same key. Case folding and Unicode normalization would alter this equality and must not be applied.
 
 | Scalars in the first text | Scalars in the second text | Key comparison |
 | --- | --- | --- |
@@ -336,12 +336,14 @@ For text values `s` and `t`, `TextSym s` and `TextSym t` are the same compiler k
 
 For `count`, the bare key, the quoted key, and injection of `.std.core.TextSym "count"` all supply the same five scalars. A record type containing two of those spellings as field declarations fails the duplicate-key check. An implementation may intern keys, but a consumer importing a type from another unit must compare the underlying symbol values. A user comparison function can offer different text comparisons without affecting key identity.
 
+An escape changes how a key is written. For example, a producer's field named `` `\u{e9}` `` is available to a consumer as `r.é`. A field named `` `e\u{301}` `` is a second key. `TextSym ""` also has a quoted spelling, an opening backtick immediately followed by its closing backtick. [Empty name in a wildcard binding](../compile-units.md#bringing-record-fields-into-scope)
+
 ### Other symbol constructors
 
 The first profile also admits natural-number symbols, finite byte-array symbols, and local unique symbols. The constructor is part of the key's identity. A numeric, byte, or local key is always distinct from a text-derived key, even if a diagnostic prints them alike.
 
 - `.std.core.NatSym` maps a `Nat` to a symbol. Two such symbols are equal exactly when their natural numbers are equal. Leading zeros or a different numeral base do not change the number.
-- `.std.core.BytesSym` maps a finite byte sequence to a symbol. Both the length and every byte in order must agree. A zero byte anywhere in the sequence is significant. This operation accepts an empty byte sequence.
+- `.std.core.BytesSym` has type `ByteString -> Sym`. Both the length and every byte in order must agree. A zero byte anywhere in the sequence is significant. This operation accepts an empty byte sequence.
 - A local unique symbol compares by the identity of its introduction. A display name, when present, supplies no equality with another local symbol. Generating or importing this identity must respect [pure normalization](index.md#compile-time-normalization).
 
 With the two standard constructors in scope, `NatSym 0x41` and `NatSym 65` yield one key. `BytesSym b"A"` and `BytesSym b"\x41"` yield another. Both are distinct from `TextSym "A"`, and `BytesSym b"\x00A"` differs from all three. Two resolvers receiving the same numeric or byte payload must produce equal keys for the same constructor. No assignment of process-local intern numbers can alter these results.

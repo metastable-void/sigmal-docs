@@ -81,6 +81,9 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 69 (settled) | [Can a decimal point be part of a numeral?](core/syntax.md#numeral-tokens) | Digits on both sides of an adjacent decimal point form a fractional literal. A dot before a field name still starts a projection. |
 | 70 (settled) | [How are decimals and scientific notation interpreted?](core/syntax.md#exact-decimals-and-floating-point-rounding) | A decimal point or `e`/`E` exponent denotes an exact rational. At an expected integer type the value must be integral and fit. Binary32 and binary64 round once to nearest, ties to even, including subnormals. Report overflow if rounding would give infinity. |
 | 71 (settled) | [What if several literals share an unknown type?](core/syntax.md#resolving-argument-holes) | After inference and eligible lexical defaults, use `Rat` if any spelling has a decimal point or exponent. Use `Nat` if all are whole-number spellings. |
+| 72 (settled) | [How do strings and quoted names decode escapes and line endings?](core/syntax.md#escapes-and-line-endings) | All four forms preserve raw CR and LF. Byte and C strings admit byte escapes. Text, names, and C strings admit scalar escapes. Decode once, then check the C terminator invariant. |
+| 73 (settled) | [Can a wildcard open an empty text key?](compile-units.md#bringing-record-fields-into-scope) | Yes. Empty backticks name `TextSym ""`. A wildcard binds that name just as it would any other text key. |
+| 74 (settled) | [What types do the string literals have?](core/syntax.md#literal-contents) | Text, byte, and C-string literals have types `Text`, `ByteString`, and `CString` respectively, independent of length. Conversion to a length-indexed vector and obtaining a target pointer are explicit. |
 
 ## Core and proof checking
 

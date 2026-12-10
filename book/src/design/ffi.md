@@ -10,7 +10,7 @@ Both sides of a call must agree on the target application binary interface (ABI)
 
 A source import obtains the value of a [compile unit](compile-units.md) through a resolver. A foreign import refers to an external entity supplied by a linker or host. A compile unit can return a type or proof regardless of what representations a particular ABI can export.
 
-A [C-string literal](core/syntax.md#literals) supplies a pure value. To pass `c"foo"` to a C parameter of type `const char *`, the caller explicitly obtains a pointer to its terminated bytes in target memory. All four bytes, including the terminator, must remain readable for as long as the foreign code may use the pointer.
+A [C-string literal](core/syntax.md#literal-contents) supplies a pure `CString` value. To pass `c"foo"` to a C parameter of type `const char *`, the caller explicitly obtains a pointer to its terminated bytes in target memory. All four bytes, including the terminator, must remain readable for as long as the foreign code may use the pointer. If the C API also requires UTF-8 text, the binding must satisfy that requirement separately. For example, `c"\xff"` has a valid terminator but its payload is invalid UTF-8.
 
 ## Binding a foreign import
 
@@ -94,7 +94,7 @@ step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
 \ (input : Bytes) -> M U32 = bytes.foldLeft step 0 input
 ```
 
-For this fixture the resolver supplies exactly seven fields in `.checksumInputs`. `U8` and `U32` are the standard unsigned types. `Bytes` is a shared slice of `U8`, and `M` is the result constructor of the selected memory handler. `widen : U8 -> U32` is exact. `wrapAdd : U32 -> U32 -> U32` adds modulo 2³². The `bytes` dictionary supplies the [ordered fold](collections.md#ordered-folds) with type `(U32 -> U8 -> U32) -> U32 -> Bytes -> M U32`. These local names identify fixture inputs. A target can implement them without an allocator.
+For this fixture the resolver supplies exactly seven fields in `.checksumInputs`. `U8` and `U32` are the standard unsigned types. `Bytes` is a shared slice of `U8`, and `M` is the result constructor of the selected memory handler. `widen : U8 -> U32` is exact. `wrapAdd : U32 -> U32 -> U32` adds modulo 2³². The `bytes` dictionary supplies the [ordered fold](collections.md#ordered-folds) with type `(U32 -> U8 -> U32) -> U32 -> Bytes -> M U32`. Here `Bytes` names the borrowed parameter. To pass bytes from a `ByteString` literal, the caller must supply a slice whose storage stays readable for the call. A target can implement them without an allocator.
 
 Both builds select that returned function and give the adapter the external name `checksum`. The adapter lends the caller's region as `input`, runs the resulting computation with the memory handler, and returns the 32-bit result after the borrow ends. The seed is zero at the fold's accumulator type `U32`. An empty slice reaches the result without calling `step`.
 

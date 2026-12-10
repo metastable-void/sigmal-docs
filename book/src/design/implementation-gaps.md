@@ -22,7 +22,7 @@ The [source profile](core/syntax.md#source-text-and-bare-names) fixes UTF-8 deco
 
 ### S2. Text, quoted names, and literals
 
-The [numeral grammar](core/syntax.md#numeral-tokens) distinguishes `1a` (a malformed numeral), `1_000` (a whole number), and `1.0` (a decimal fraction). [Whole-number checking](core/syntax.md#checking-a-whole-number) includes a finite universe whose successor exceeds 64 bits. Check [decimal rounding](core/syntax.md#exact-decimals-and-floating-point-rounding) directly at the expected format, including the two decimals that binary64 rounds to the same value but binary32 distinguishes. [Literal contents](core/syntax.md#literal-contents) specify the byte and C-string payloads. The remaining string grammar must cover escapes in each literal and in backtick names, raw line endings, and malformed escapes.
+The [numeral grammar](core/syntax.md#numeral-tokens) distinguishes `1a` (a malformed numeral), `1_000` (a whole number), and `1.0` (a decimal fraction). [Whole-number checking](core/syntax.md#checking-a-whole-number) includes a finite universe whose successor exceeds 64 bits. Check [decimal rounding](core/syntax.md#exact-decimals-and-floating-point-rounding) directly at the expected format, including the two decimals that binary64 rounds to the same value but binary32 distinguishes. [Literal contents](core/syntax.md#literal-contents) give the `Text`, `ByteString`, and `CString` types and their payloads. The [escape rules](core/syntax.md#escapes-and-line-endings) distinguish raw bytes from encoded scalars and preserve raw CR LF in all four quoted forms. Compare the keys of a raw CR LF and an escaped `\r\n`, then check that a lone LF gives a different key.
 
 ### S3. Expression grammar
 
@@ -38,7 +38,7 @@ The [surface record rules](core/syntax.md#scope-of-record-initializers) fix init
 
 ### S6. Symbol identity and bootstrap
 
-[Text-derived symbol identity](core/type-system.md#text-derived-symbol-identity) now fixes cross-unit comparisons. The [bootstrap key contract](compile-units.md#bootstrapping-key-notation) resolves `.std.core.TextSym`, and wildcard bindings preserve reserved-looking text keys as ordinary names. [Numeric and byte keys](core/type-system.md#other-symbol-constructors) compare by tag and payload across units and require explicit projection when brought into scope. [Local unique symbols](core/type-system.md#identity-of-a-local-symbol) retain the producer's declaration identity on import and reuse. The declaration [`key = @{};`](core/syntax.md#declaring-a-local-unique-symbol) and its successful and failing cross-unit projections are specified. Source escaping belongs to S2.
+[Text-derived symbol identity](core/type-system.md#text-derived-symbol-identity) now fixes cross-unit comparisons. The [bootstrap key contract](compile-units.md#bootstrapping-key-notation) resolves `.std.core.TextSym`, and wildcard bindings preserve reserved-looking text keys as ordinary names. [Numeric and byte keys](core/type-system.md#other-symbol-constructors) compare by tag and payload across units and require explicit projection when brought into scope. [Local unique symbols](core/type-system.md#identity-of-a-local-symbol) retain the producer's declaration identity on import and reuse. The declaration [`key = @{};`](core/syntax.md#declaring-a-local-unique-symbol) and its successful and failing cross-unit projections are specified. Every text key has a quoted spelling, including the [empty name](compile-units.md#bringing-record-fields-into-scope).
 
 ### S7. Constraints and defaults
 

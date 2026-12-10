@@ -66,7 +66,7 @@ The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the follow
 
 ## Quoted identifiers
 
-A name in backticks expands to `@{ .std.core.TextSym s }`, where `s` is a string literal containing the text between the backticks. For example, `` `...` `` expands to `@{ .std.core.TextSym "..." }`. The qualified constructor comes from the resolver root even when a local binding is named `TextSym`.
+A name in backticks expands to `@{ .std.core.TextSym s }`, where `s` is the text value decoded from the quoted name. The expansion passes that value directly to `TextSym`. Read [escapes](#escapes-and-line-endings) once, while scanning the name. For example, `` `...` `` expands to `@{ .std.core.TextSym "..." }`. The qualified constructor comes from the resolver root even when a local binding is named `TextSym`.
 
 The surrounding syntax determines how the symbol is used. In a binding it names the variable, in an expression it refers to the binding in scope, and after `.` it selects a field. Thus `` `count` `` and `count` refer to the same binding. Bare letter names and symbolic names follow separate token rules. Use backticks to combine them in one name, as in `` `ready?` `` or `` `read-byte` ``.
 
@@ -79,6 +79,13 @@ id `->`
 ```
 
 The first line expands to `@{ .std.core.TextSym "->" } = 3;` and the call to `id @{ .std.core.TextSym "->" }`. The bare `->` in the function definition introduces the result type.
+
+The following compile unit returns `7`. The field key contains five scalars. The double quote and the two colons are part of its name.
+
+```sigmal
+r = &{ `a"::b` = 7; };
+r.`a"::b`
+```
 
 ## One form for each construct
 
@@ -188,12 +195,31 @@ At expected type `Nat`, the resulting core numeral obeys the [zero and successor
 
 ### Literal contents
 
-The value of a plain text literal is its decoded sequence of Unicode scalars. A byte literal yields immutable bytes, and a C-string literal yields a checked, terminated byte sequence. Every literal denotes a pure value, including on a target with no C ABI. Materializing a target address remains a separate operation.
+A text literal has type `Text`, a finite sequence of Unicode scalars. A byte literal has type `ByteString`, a finite immutable sequence of bytes. A C-string literal has type `CString`, whose byte sequence ends in a single NUL and has no earlier NUL. Length is part of the value. For example, `b"A"` and `b"AB"` both check at `ByteString`, and `c""` and `c"AB"` both check at `CString`. These are pure values on every target. Obtaining a length-indexed vector or a pointer into target memory requires an explicit operation. [Collection types](../collections.md)
 
-At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. In either literal, `\xHH` consumes exactly two hexadecimal digits and contributes one byte.
+At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. A comment also separates the tokens. In `b::[note]::"A"`, the name `b` is followed by the text argument `"A"`.
 
 - A byte string (`b"…"`) denotes the sequence of bytes in its payload. Unescaped characters must be ASCII. For example, `b"A"` and `b"\x41"` denote the same one-byte value. `b"\x01\x02\xff"` contains exactly three bytes, and `b"\x00"` contains one zero byte.
 - A C string (`c"…"`) encodes unescaped characters as UTF-8. After decoding escapes, the checker rejects any zero byte in the payload, including a final `\x00`, then appends one zero byte to form the checked C-string value. Thus `c"foo"` contains `66 6F 6F 00` in hexadecimal, and `c""` contains just `00`. Taking its address for a foreign call is an [explicit FFI operation](../ffi.md#abi-contract).
+
+### Escapes and line endings
+
+Double quotes delimit text, byte strings, and C strings. Backticks delimit quoted identifiers. Scan up to the next unescaped closing delimiter. A backslash starts an escape from the table. An unknown escape, a missing closing delimiter, or an escape cut short at the end of input is a lexical error.
+
+| Spelling | Where it is accepted | Decoded value |
+| --- | --- | --- |
+| `\\` | All four forms | One backslash. |
+| `\n`, `\r`, `\t`, `\0` | All four forms | LF, CR, tab, or NUL. A NUL in a C-string payload fails the subsequent check. |
+| `\"` | Double-quoted forms | One double quote. |
+| `` \` `` | Backtick names | One backtick. |
+| `\xHH` | Byte and C strings | One byte from two ASCII hex digits. |
+| `\u{H…}` | Text, backtick names, and C strings | One Unicode scalar. In a C string, append its UTF-8 bytes. |
+
+In `\xHH` and `\u{…}`, a hex digit is an ASCII `0`–`9`, `a`–`f`, or `A`–`F`. A scalar escape requires one to six digits inside its braces. Leading zeros count toward the limit. Reject a value in `D800`–`DFFF` or above `10FFFF`. For example, `\u{000041}` denotes `A`. The spellings `\u{}`, `\u{0000041}`, `\u{d800}`, `\u{110000}`, and `\u{4_1}` are lexical errors. A pair of surrogate escapes cannot encode a supplementary scalar. Write that scalar directly or use one escape such as `\u{1f600}`. [Unicode scalar values](https://www.unicode.org/glossary/#unicode_scalar_value)
+
+Decode each escape once. For example, `"\u{5c}n"` contains a backslash and the letter `n`. The produced backslash cannot introduce another escape. Similarly, `"\u{22}"` contains a double quote. It takes the closing quote in the source to end the literal.
+
+Raw CR and LF are payload in all four forms. A raw CR LF pair occupies one source line ending and contributes two scalars, or bytes `0D 0A` in byte and C strings. Preserve this distinction when the resolver supplies decoded text or splits a chunk between CR and LF. A backslash followed by a physical line ending is an unknown escape. The formatter must preserve the decoded value of each string and the key of each quoted name.
 
 | Source | Value |
 | --- | --- |
@@ -201,9 +227,14 @@ At the start of a token, `b"` and `c"` each introduce a single literal. Whitespa
 | `b""` | Zero bytes. |
 | `c""` | One byte, `00`. |
 | `"é"` with U+00E9 in the source | One scalar, U+00E9. |
+| `b"\x4142"` | Bytes `41 34 32`. Only `41` belongs to the escape. |
 | `b"é"` | Lexical error because the unescaped scalar is outside ASCII. |
+| `b"\u{41}"`, `"\x41"` | Lexical errors. Write `b"\x41"` for the byte or `"\u{41}"` for the scalar. |
 | `c"é"` with U+00E9 in the source | Bytes `C3 A9 00`. |
+| `c"\u{e9}"` | Bytes `C3 A9 00`. |
+| `c"\xe9"` | Bytes `E9 00`. |
 | `c"\xff"` | Bytes `FF 00`. The escape contributes its specified byte directly. |
+| `c"\xc0\xaf"` | Bytes `C0 AF 00`. The source spelling is ASCII, and the two payload bytes need no UTF-8 decoding. |
 | `c"\x00"` | Rejected because the decoded payload contains zero. |
 
 Byte-array symbol construction preserves the complete payload, including a zero byte and the empty sequence. A C-string terminator belongs to the C-string value. Converting between those two values needs an explicit operation specifying whether it includes the terminator. [Symbol constructors](type-system.md#other-symbol-constructors)

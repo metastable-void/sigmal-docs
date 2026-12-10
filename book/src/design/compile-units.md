@@ -1,6 +1,6 @@
 # Compile units and imports
 
-A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. An empty unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
+A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an optional expression. When present, that final expression gives the unit its value. An empty unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
 
 For example, with `+` bound to natural-number addition, a unit can return an increment function directly.
 
@@ -167,7 +167,15 @@ Nat = preludeValue.Nat;
 Bool = preludeValue.Bool;
 ```
 
-The expansion binds each field through a projection of the same record, including when its type depends on another field. Every key must name a valid identifier, and a duplicate binding in the same scope is an error. For a conflicting or non-identifier key, bind the record and project the field under a name of your choice. A text key with a quoted identifier spelling, such as `->` or `_`, binds the corresponding ordinary name. Such a key cannot turn the wildcard expansion into an arrow or a discard. The wildcard opens one level. It introduces no recursive imports or implicit prelude.
+The expansion binds each field through a projection of the same record, including when its type depends on an earlier field. Every text-derived key has a [quoted identifier spelling](core/syntax.md#quoted-identifiers), including the empty key. Reserved-looking keys such as `->` and `_` bind ordinary names. A nontext key or a duplicate binding in the current scope makes the whole wildcard binding fail. Bind the record itself and project the fields you want in that case. The wildcard opens only the record’s immediate fields.
+
+Here the last line refers to the empty name. The unit evaluates to `7`.
+
+```sigmal
+r = &{ `` = 7; };
+&{ ... } = r;
+``
+```
 
 ## Standard library names
 
@@ -177,4 +185,4 @@ The standard library uses resolver-rooted names. `.std.core` provides the pure f
 
 Every name in the standard `.std` interface uses ASCII. This includes every segment of a resolver path below `.std` and the named fields, constructors, and operations that the standard library exposes as its own vocabulary. Each such name is a text-derived symbol whose scalars are all in U+0000 through U+007F, and it must obey the ordinary rules for its use as a name. A byte-array symbol containing ASCII bytes is still a byte key and cannot serve as an ASCII text name.
 
-For example, `.std.core.TextSym` is a valid standard name. Publishing an operation under `.std.core.⊕` would violate the standard naming rule, although `⊕` is a valid Sigmal identifier. A program may bind that name to a standard operation in its own scope. The restriction is on names supplied by `.std`. Calling `.std.core.TextSym "é"` still yields the Unicode key for U+00E9. Standard library operations can carry or return user-supplied non-ASCII keys as data.
+For example, `.std.core.TextSym` is a valid standard name. Publishing an operation under `.std.core.⊕` would violate the standard naming rule, although `⊕` is a valid Sigmal identifier. A program may bind that name to a standard operation in its own scope. The restriction is on names supplied by `.std`. Calling `.std.core.TextSym "é"` still yields the Unicode key for U+00E9. Standard library operations can carry or return user-supplied non-ASCII keys as data. Quoting a standard name with escapes applies the same test to the decoded key. The all-ASCII source spelling `` `\u{e9}` `` still denotes a non-ASCII key.

@@ -12,6 +12,8 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 
 `List.Nil Nat` and `Vec.Nil Nat` give empty sequences at different types. In a match, the scrutinee's family determines which `Nil` the pattern selects. [Constructor lookup](core/syntax.md#referring-to-constructors)
 
+`ByteString` holds immutable bytes of any finite length. A function taking `ByteString` accepts both `b"A"` and `b"AB"`. A caller that needs the length in the type can explicitly obtain a `Vec U8 n` at the string’s length `n`. A `Slice U8` carries a borrow of storage, with the corresponding lifetime obligations. [Literal types](core/syntax.md#literal-contents)
+
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
 ## Buffers and slices
