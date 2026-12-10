@@ -82,6 +82,8 @@ Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extractio
 
 The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
 
+A freestanding caller can encode the result in exactly ⌈*k*/8⌉ bytes. At width 257, −(2²⁵⁶ + 1) gives 32 bytes of `FF` followed by `00`. The top byte contains one significant bit and seven padding bits, all zero. [Extracting low bits into a byte buffer](../llvm-lowering.md#extracting-low-bits-into-a-byte-buffer)
+
 ### Taking fewer bits from an earlier result
 
 Choose positive widths *k* and *w* with *k* ≤ *w*. Take the low *w* bits of an `Int`, read the resulting finite index as a nonnegative integer, and take its low *k* bits. The result is the same value of `Fin (2ᵏ)` as taking *k* bits of the original integer directly. For example, the eight-bit result for −1 has value 255. Taking its low five bits gives 31. A checked conversion of 255 to an index below 32 would instead report a range error.

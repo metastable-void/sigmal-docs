@@ -1,6 +1,6 @@
 # Testing arithmetic and memory operations through LLVM
 
-Each fixture supplies an input to the backend and a caller that observes the result. The exact successor uses a Rust implementation compiled through LLVM. Other fixtures start with LLVM IR or compare a lowering with a raw Wasm instruction. The entry contract determines which results, state changes, and traps a Sigmal backend must reproduce. [Compilation and artifacts](compilation.md#lowering-selected-arithmetic-and-memory-operations)
+Each fixture supplies an input to the backend and a caller that observes the result. The exact successor and low-bit extraction use Rust implementations compiled through LLVM. Other fixtures start with LLVM IR or compare a lowering with a raw Wasm instruction. The entry contract determines which results, state changes, and traps a Sigmal backend must reproduce. [Compilation and artifacts](compilation.md#lowering-selected-arithmetic-and-memory-operations)
 
 ## Computing an exact successor in caller-supplied storage
 
@@ -30,6 +30,33 @@ wasm-dis check.wasm -o check.wat
 cp check.wat check.wast
 printf '%s\n' '(assert_return (invoke "check_successor") (i32.const 0))' >> check.wast
 wasm-shell check.wast
+```
+
+## Extracting low bits into a byte buffer
+
+The pure operation returns an index in `Fin (2ᵏ)` for any positive width *k*. A caller can ask for its unsigned value in exactly ⌈*k*/8⌉ bytes, least significant byte first. This example takes the width as a target `usize`, a sign with two possible values, a readable payload slice, and a separate writable output slice. The caller checks that the requested width fits before calling this adapter. The byte layout and storage limit belong to the adapter. [Source operation and quotient equations](core/numbers.md#extracting-a-chosen-number-of-bits)
+
+The input carries a sign and the natural payload *n* as bytes, least significant first. An empty payload means zero and a nonempty one must end in a nonzero byte. For a nonnegative input, copy the low bytes, supplying zeros beyond the payload. For a negative input, complement each of those bytes. To see why, write *r* for the low *k* bits of *n*. Then 2ᵏ − 1 − *r* is in range and is congruent to −(*n* + 1) modulo 2ᵏ. In either case, clear the unused high bits of the last output byte.
+
+| Width | Input integer | Output bytes, least significant first |
+| ---: | --- | --- |
+| 5 | −1 | `1F` |
+| 257 | 2²⁵⁶ | 32 zero bytes, then `01` |
+| 257 | −(2²⁵⁶ + 1) | 32 `FF` bytes, then `00` |
+| 257 | 2²⁵⁷ | 33 zero bytes |
+| 257 | −(2²⁵⁷ + 1) | 32 `FF` bytes, then `01` |
+| 265 | −(2²⁵⁶ + 1) | 32 `FF` bytes, then `FE 01` |
+
+The `00` in the third row belongs to the result. The requested width determines its length even when the value has fewer significant bits. Bytes past that length keep their original contents. A zero width, a malformed input, or a short output span gives an error before the first write. The adapter can test capacity using the quotient and remainder of *k* divided by eight. Even at the maximum `usize`, it need never form *k* + 7 or 2ᵏ. If the output is short, the caller can retry with a larger span.
+
+The [Rust fixture](../examples/low-bits.rs) compares both signs of eight payloads at every width from 1 through 97 with exact arithmetic modulo 2ᵏ. It also checks the wide cases above and inspects the output after each error. These checks passed on x86-64 Linux with musl and on bare wasm32. Run the native fixture with `rustc --edition=2024 low-bits.rs -o check` followed by `./check`. To repeat the Wasm check, run these commands in a directory containing the fixture.
+
+```sh
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=cdylib \
+    -Cpanic=abort -Copt-level=2 low-bits.rs -o low.wasm
+wasm-dis low.wasm -o low.wast
+printf '%s\n' '(assert_return (invoke "check_low_bits") (i32.const 0))' >> low.wast
+wasm-shell low.wast
 ```
 
 ## Checking the optimized operations
