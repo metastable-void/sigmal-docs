@@ -36,6 +36,21 @@ For two `Int` values with natural payloads *n* and *m*, a single positive width 
 
 The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](source-literals.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
 
+## A pure addition dictionary for binary32
+
+A library can supply an `Add` record for binary32 whose result bits are determined by its two arguments. Consider this contract. For finite inputs, add their exact values and round once to binary32, to nearest with ties to even. Preserve subnormals. Overflow gives the infinity with the sum’s sign. An exact zero has positive sign unless both operands are negative zero. If one argument is infinite and the other finite, return the infinity. Like-signed infinities give that infinity. Opposite infinities or a NaN argument give the positive quiet NaN with bits `7FC00000`. The caller selects this dictionary explicitly or through its lexical default. [Addition dictionaries](../typeclasses.md#addition)
+
+| Left bits | Right bits | Result bits | Reason |
+| --- | --- | --- | --- |
+| `3F800000` | `33800000` | `3F800000` | The exact sum is halfway between 1 and the next value. The significand of 1 is even. |
+| `3F800001` | `33800000` | `3F800002` | At the next midpoint the upper significand is even. |
+| `00800000` | `807FFFFF` | `00000001` | Subtracting the largest subnormal from the smallest normal leaves the smallest subnormal. |
+| `7F7FFFFF` | `73000000` | `7F800000` | At the overflow midpoint, arithmetic gives positive infinity. A [finite source literal](source-literals.md#exact-decimals-and-floating-point-rounding) that rounds there is an error. |
+| `80000000` | `80000000` | `80000000` | Both arguments are negative zero. |
+| `FFC12345` | `3F800000` | `7FC00000` | The dictionary specifies the NaN result of arithmetic. |
+
+The last row leaves the input’s bits observable. Importing that same input through a checked interface or passing it through an identity function preserves `FFC12345`. The dictionary specifies what a call computes. Its existence gives the kernel no new reduction rule and commits no other dictionary to the same NaN policy. [Floating-point conversion](kernel-literals.md#floating-point-conversion) · [Testing this addition through LLVM](../llvm-lowering.md#adding-binary32-with-a-specified-nan-result)
+
 ## Integer conversions
 
 Conversions between integer types are explicit. A value-preserving conversion uses the ranges of the source and destination types to determine its result type.

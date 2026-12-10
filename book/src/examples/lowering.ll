@@ -59,6 +59,19 @@ define double @binary64_from_bits(i64 %bits) {
   ret double %value
 }
 
+; The caller establishes nearest-even rounding with gradual underflow and masked exceptions. FP status flags are unobserved.
+define i32 @add_binary32(i32 %left, i32 %right) {
+entry:
+  %x = bitcast i32 %left to float
+  %y = bitcast i32 %right to float
+  %sum = fadd float %x, %y
+  %bits = bitcast float %sum to i32
+  %magnitude = and i32 %bits, 2147483647
+  %nan = icmp ugt i32 %magnitude, 2139095040
+  %result = select i1 %nan, i32 2143289344, i32 %bits
+  ret i32 %result
+}
+
 define i32 @read_second(ptr %read, ptr %state) {
   call i32 %read(ptr %state)
   %second = call i32 %read(ptr %state)

@@ -87,6 +87,7 @@ Each caller exercises an operation at a specified entry. A Sigmal backend can us
 | <a id="checking-a-shared-counter"></a>[Atomic updates](llvm-lowering.md#checking-a-shared-counter) | Discarding a ticket still increments the shared counter. |
 | <a id="checking-publication-across-two-memory-locations"></a>[Publishing a word](llvm-lowering.md#checking-publication-across-two-memory-locations) | A reader that sees the published flag must also see the published value. |
 | <a id="passing-floating-point-bit-patterns"></a>[Floating-point bit patterns](llvm-lowering.md#passing-floating-point-bit-patterns) | A bit-preserving adapter returns signed zeros and NaN payloads exactly. |
+| [Binary32 addition](llvm-lowering.md#adding-binary32-with-a-specified-nan-result) | A dictionary can specify the bits of a NaN result and distinguish the two signed zeros. |
 | <a id="preserving-a-wasm-trap"></a>[Discarded Wasm loads](llvm-lowering.md#preserving-a-wasm-trap) | A promised trap remains observable when the loaded value is unused. |
 | <a id="observing-wasm-memory-growth"></a>[Wasm memory growth](llvm-lowering.md#observing-wasm-memory-growth) | The request returns the previous size or the failure sentinel and can change a later size query. |
 | <a id="checking-wasm-integer-operations-through-llvm"></a>[Wasm division, remainder, and shifts](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) | Division and remainder have different outcomes at signed overflow. Shifts use the target’s masked count. |

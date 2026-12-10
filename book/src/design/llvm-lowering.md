@@ -135,6 +135,30 @@ wasm-shell bits-test.wast
 
 Both unoptimized and optimized builds passed on x86-64 System V and bare wasm32. The Wasm checks used Binaryen 120. In a negative control, the binary32 reader replaced every NaN with `7FC00000`. Both callers rejected that result for input `7FC00001`. These cases exercise transport across the specified interfaces. A floating-point arithmetic operation needs its own contract for exceptional results.
 
+## Adding binary32 with a specified NaN result
+
+For the [binary32 addition dictionary](core/numbers.md#a-pure-addition-dictionary-for-binary32), an arithmetic instruction can supply the rounded sum. Core Wasm permits several bit patterns for some NaN results. To meet this dictionary’s contract, the [LLVM function](../examples/lowering.ll) takes two 32-bit patterns, bitcasts them to floats, performs one unflagged `fadd`, and inspects the result bits. With the sign bit removed, a pattern greater than `7F800000` is a NaN. The function returns `7FC00000` in that case and returns the original result bits in every other case. LLVM’s `nnan` and `nsz` flags would let the optimizer assume away cases admitted by the dictionary. [LLVM fast-math flags](https://releases.llvm.org/20.1.0/docs/LangRef.html#fast-math-flags) · [WebAssembly addition](https://webassembly.github.io/spec/core/exec/numerics.html#op-fadd) · [LLVM floating-point environment](https://releases.llvm.org/20.1.0/docs/LangRef.html#floating-point-environment)
+
+This lowering relies on nearest-even rounding, gradual underflow, disabled floating-point traps, and unobservable status flags. A native entry that permits the caller to change rounding or observe flags after return must account for that state. It could preserve and restore the environment around a properly compiled adapter or use an integer implementation. For example, an x86-64 hardware addition of 1 and 2⁻²⁴ gave `3F800000` at nearest-even and `3F800001` at upward rounding. Adding opposite infinities with exceptions masked raised the invalid flag. A pure checked function with only the two input words cannot consult ambient rounding or expose that change of status. A machine operation that deliberately observes such state needs an explicit contract.
+
+The [Rust caller](../examples/check-binary32-add.rs) checks the LLVM result against an integer calculation. At an effective exponent difference of 26 or more, the smaller magnitude lies below a quarter of one unit in the larger significand’s last place. Even at a power of two, whose lower neighbor can be closer, the larger value is the nearest. At smaller differences both signed significands fit in a 64-bit integer after alignment. The caller rounds their exact sum once. It checks all 65,536 exponent-field pairs under all four sign combinations and adds specific cases for cancellation, midpoint ties, overflow, and signaling NaNs. These tests exercise particular input pairs at each exponent.
+
+To run the native check, build `lowering.o` as in the [optimized operations example](#checking-the-optimized-operations), then link it into the caller. For Wasm, use the same bitcode and a Rust toolchain with the bare wasm32 target.
+
+```sh
+rustc --edition=2021 -Copt-level=2 check-binary32-add.rs -C link-arg=lowering.o -o check-add
+./check-add
+llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj lowering.bc -o add-wasm.o
+rustc --edition=2021 --target=wasm32-unknown-unknown --crate-type=cdylib \
+    -Cpanic=abort -Copt-level=2 check-binary32-add.rs -C link-arg=add-wasm.o -o add.wasm
+wasm-dis add.wasm -o add.wat
+cp add.wat add.wast
+printf '%s\n' '(assert_return (invoke "check_addition") (i32.const 0))' >> add.wast
+wasm-shell add.wast
+```
+
+Both callers passed at optimization levels zero and two on x86-64 musl and bare wasm32. On x86-64, returning the raw arithmetic bits failed on opposite infinities. Reducing the integer reference’s exponent cutoff to 25 also failed. At `3F800000` plus `B37FFFFF`, the closer value is the immediate neighbor below 1.
+
 ## Preserving a Wasm trap
 
 In the [one-page load example](machine-and-memory.md#a-discarded-wasm-load-that-can-trap), the caller discards the byte but observes whether the call completes. Lowering the address to a wrapping 32-bit addition followed by a plain LLVM load loses two guarantees. The addition can map an out-of-range effective address to zero. The optimizer can also remove the unused load, leaving no instruction to trap.

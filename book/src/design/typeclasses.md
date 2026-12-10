@@ -21,7 +21,7 @@ addNat = + 0 Nat natAdd;
 addNat 2 3
 ```
 
-A caller can supply another `Add 0 Nat` to select a different implementation for the same operand type. In a scope where the two-argument operation should be called `+`, the caller can bind `+ = natAdd.add;` directly.
+A caller can supply another `Add 0 Nat` to select a different implementation for the same operand type. In a scope where the two-argument operation should be called `+`, the caller can bind `+ = natAdd.add;` directly. The [binary32 example](core/numbers.md#a-pure-addition-dictionary-for-binary32) shows what one such dictionary promises for NaNs and signed zeros.
 
 ## Negation
 
