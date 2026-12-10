@@ -76,7 +76,7 @@ The [parameter-prefix rule](core/kernel-inductives.md#inferring-the-parameter-pr
 
 ### K8. Recursors and termination
 
-The [core eliminators](core/kernel-inductives.md) specify branch types, finite motive levels, and computation for the example families, including a vector fold and the `Free` interpreter. [Branch hypothesis generation](core/kernel-inductives.md#generating-the-branch-hypotheses) gives the field order and recursive results for the supported shapes. The [source right fold](core/type-system.md#a-recursive-call-in-a-match-arm) elaborates a call on a child to its hypothesis and rejects a call on the parent. The same rule applies to a function-valued child. Higher motive levels and inference of motives with varying accumulator arguments still need rules.
+The [core eliminators](core/kernel-inductives.md) specify branch types, finite motive levels, and computation for the example families, including a vector fold and the `Free` interpreter. [Branch hypothesis generation](core/kernel-inductives.md#generating-the-branch-hypotheses) gives the field order and recursive results for the supported shapes. The [source right fold](core/type-system.md#a-recursive-call-in-a-match-arm) elaborates a call on a child to its hypothesis and rejects a call on the parent. The same rule applies to a function-valued child. A [left fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator) uses an explicit function result for a changing seed. A [vector reversal](core/kernel-inductives.md#an-accumulator-with-a-dependent-type) does the same for a length-indexed accumulator. Automatically generalizing other arguments and admitting motives at inferred infinite levels remain open.
 
 ### K9. Patterns and equality evidence
 

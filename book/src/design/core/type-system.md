@@ -261,6 +261,24 @@ For a function-valued child, apply the hypothesis to the same selector argument.
 
 After elaboration, the right-hand side contains only the checked recursor, its arguments, and its branches. Binding the resulting function makes it an ordinary first-class value for the rest of the scope. For a vector with elements `a` and `b` in that order, the generated term reduces to `step a (step b seed)`. No target handler or termination assumption enters this calculation.
 
+#### A recursive call with a changing accumulator
+
+For a left fold, let recursion on the vector return a function that accepts the current accumulator. All arguments before the vector's index stay fixed. With `Vec` and its constructors as above, the following compile unit returns the fold.
+
+```sigmal
+foldFrom = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+             (n : Nat) (xs : Vec A n) -> B -> B = ^ xs {
+    Nil => \ (acc : B) -> B = acc;
+    Cons(k, x, tail) => \ (acc : B) -> B =
+        foldFrom A B step k tail (step acc x);
+};
+foldFrom
+```
+
+Here the motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`. Replace the prefix `foldFrom A B step k tail` with that hypothesis. The remaining application becomes `ih (step acc x)`. The accumulator can change freely within its type. Moving the call back to the parent `xs` still fails the structural check, even inside the lambda. For elements `a` then `b`, applying the result to `seed` reduces to `step (step seed a) b`. The empty vector returns `seed`. [Ordered folds](../collections.md#ordered-folds)
+
+A function result can also take an accumulator whose type changes with its length. The [vector reversal derivation](kernel-inductives.md#an-accumulator-with-a-dependent-type) checks this case with the same recursor.
+
 ## Conversion and proofs
 
 Definitional equality uses reduction and structural comparison. Applying a lambda substitutes its argument into the body. Projecting a field of a record literal selects its value. Matching a known constructor selects its branch. At const-required positions the checker compares normalized values.

@@ -188,6 +188,19 @@ Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons 
 
 The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
+### An accumulator with a dependent type
+
+Consider reversing a vector onto an existing vector. Fix `A : U 0` and write `revInto n xs m acc` for reversing `xs : Vec A n` onto `acc : Vec A m`. Define its output length `advance n m` by Nat elimination on `n` with result type `Nat -> Nat`. The zero branch returns `λ m. m` and the successor branch returns `λ k ih m. ih (S m)`. Thus `advance (S k) m` reduces to `advance k (S m)` even when both lengths are variables.
+
+```text
+P n xs   = (m : Nat) -> Vec A m -> Vec A (advance n m)
+nil      = λ m acc. acc
+cons     = λ k x tail ih m acc. ih (S m) (Vec.Cons A m x acc)
+revInto  = λ n xs. elim Vec 0 [A] P {Nil ↦ nil, Cons ↦ cons} [n] xs
+```
+
+In the cons branch, `ih` accepts any length and an accumulator of that length. Prepending `x` gives it a vector of length `S m`. The result has length `advance k (S m)`, which converts to the required `advance (S k) m` by the defining equation. For input elements `a` then `b`, reduction yields `Vec.Cons A (S m) b (Vec.Cons A m a acc)`. This holds for an unknown original accumulator. The input tail supplies the recursive hypothesis while the accumulator grows. [Source rule for function-valued results](type-system.md#a-recursive-call-with-a-changing-accumulator)
+
 ## Eliminating at two dependent indices
 
 In the [`Entry` example](type-system.md#when-one-index-determines-the-type-of-the-next), the checked family has no parameters and indices `[b : Bool, i : Pick b]`. Fix the caller's `n : Nat`. Let `I` be the record type with fields `b : Bool` and `i : Pick b`, and write `pack b i` for its record literal. The match in `readMore` elaborates to an elimination followed by an application.
