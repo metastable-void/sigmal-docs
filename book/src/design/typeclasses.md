@@ -46,7 +46,7 @@ Wrapping and saturating negation each have type `I8 -> I8`, so either can supply
 
 ## Lexical defaults
 
-A dictionary is one application of the [lexical default rule](core/syntax.md#lexical-defaults). For example, `_ (Neg I8) = wrappingNeg;` registers a value of type `Neg I8`. An inner registration for `Neg I8` shadows it. Defaults for other types remain in scope.
+A dictionary is one application of the [lexical default rule](core/lexical-defaults.md#lexical-defaults). For example, `_ (Neg I8) = wrappingNeg;` registers a value of type `Neg I8`. An inner registration for `Neg I8` shadows it. Defaults for other types remain in scope.
 
 For the generic `-` above, suppose `x : I8` holds −128 and both negation dictionaries are in scope.
 
@@ -61,7 +61,7 @@ inner = {
 
 In both calls, `x` determines the first argument, `I8`. The call inside the block uses `saturatingNeg` and yields 127. The call in the final record uses `wrappingNeg` and yields −128. Writing `- I8 wrappingNeg x` selects wrapping negation in either scope.
 
-For a call with a numeral, suppose the generic `-` has only `_ (Neg I8) = wrappingNeg;` in scope and the result has no expected type. In `- _ _ 1`, the operand type is still an inference variable. Searching the dictionary registrations to choose `I8` would make the operand type depend on which dictionaries happen to be visible. The numeral falls back to `Nat`, leaving the dictionary hole at `Neg Nat` unresolved. Writing `- I8 _ 1` selects the registered dictionary and gives −1 at `I8`. [Argument holes](core/syntax.md#resolving-argument-holes)
+For a call with a numeral, suppose the generic `-` has only `_ (Neg I8) = wrappingNeg;` in scope and the result has no expected type. In `- _ _ 1`, the operand type is still an inference variable. Searching the dictionary registrations to choose `I8` would make the operand type depend on which dictionaries happen to be visible. The numeral falls back to `Nat`, leaving the dictionary hole at `Neg Nat` unresolved. Writing `- I8 _ 1` selects the registered dictionary and gives −1 at `I8`. [Argument holes](core/lexical-defaults.md#resolving-argument-holes)
 
 ## Functor
 

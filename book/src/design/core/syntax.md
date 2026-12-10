@@ -190,105 +190,12 @@ As an argument, bare `_` asks the checker to fill that position. `f x _` request
 
 ### Lexical defaults
 
-At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Reject a new registration if its type is definitionally equal, at that declaration, to one already registered in the same scope. This includes two names for the same type. The word `default` remains an ordinary identifier.
+At a definition boundary, `_ (T) = value;` registers a default of any type `T` in the current scope. For example, with `inc : Nat -> Nat` in scope, `{ _ (Nat) = 3; inc _ }` calls `inc 3`. An explicit argument bypasses that lookup. [Lexical defaults](lexical-defaults.md)
 
-#### Resolving argument holes
-
-1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a numeric literal’s type open whenever those constraints do not yet determine it.
-2. Among unresolved `_` arguments whose expected type is known and has at least one matching registration, select the leftmost hole in source order. Match by [definitional equality](type-system.md#conversion-and-proofs) at the hole. Search scopes from inner to outer and stop at the first scope with a match. If exactly one registration matches there, insert a reference to it and return to step 1. If several match there, report an ambiguity at the hole and identify the matching declarations.
-3. When no hole is eligible for lexical lookup, group literals whose carrier is the same unresolved type variable after ordinary inference. Choose `Rat` for a group containing any decimal-point or exponent spelling, and `Nat` for a group containing only whole-number spellings. Apply this rule to each unconstrained group independently. Return to step 1 after filling the carrier types so that the new constraints reach any remaining holes.
-
-Once these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
-
-For example, suppose `inc : Nat -> Nat` and `b : Bool` are in scope along with `identity` from the example above.
-
-```sigmal
-_ (Nat) = 3;
-_ ($ { 0 }) = Nat;
-&{
-    next = inc _;
-    idNat = identity 0 _;
-    value = identity 0 _ _;
-    flag = identity 0 _ b;
-}
-```
-
-The first registration supplies `3` wherever a `Nat` argument needs a default, regardless of the parameter’s name. Thus `next` is `inc 3`. The second supplies a type, so `idNat` is `identity 0 Nat`. In `value`, the first hole takes `Nat` from the default for `$ { 0 }`. Rerunning inference gives the second hole expected type `Nat`, whose default is `3`. The call elaborates to `identity 0 Nat 3`. In `flag`, the supplied argument `b` determines the missing type as `Bool` during ordinary inference.
-
-An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = Bool.False;` before the call makes it elaborate to `identity 0 Bool Bool.False` and return the `False` constructor.
-
-The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../ownership.md#what-a-safe-interface-must-preserve), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
-
-#### Defaults under type parameters
-
-Check registrations and holes in a generic function with its parameters in scope. A bound type parameter is a known, rigid type. A registration for `A` can fill a hole of type `A` there. A registration for `Nat` alone cannot fill it, even if a later caller supplies `Nat` for `A`. Use a registration only when conversion establishes a match without assigning an inference variable. A variable discarded by reduction does not prevent a match.
-
-```sigmal
-pickBoth = \ (A : $ { 0 }) (B : $ { 0 }) (a : A) (b : B)
-             -> &{ first : A; second : B; } = {
-    _ (A) = a;
-    _ (B) = b;
-    &{ first = identity 0 A _; second = identity 0 B _; }
-};
-pickBoth Nat Nat 11 22
-```
-
-The two registration types are distinct while checking the body. The first hole selects the binding for `a` and the second selects the binding for `b`. Specialization substitutes into these checked references. The call returns `&{ first = 11; second = 22; }`. Repeating the duplicate-registration check after substitution would reject this valid call. If a consumer instead writes `pickBoth Nat Nat _ 22` with `_ (Nat) = 99;` in scope, its own hole supplies 99 for `a`, so the first field is 99.
-
-Duplicate detection still uses conversion. For example, if `Marker = \ (T : $ { 0 }) -> $ { 0 } = Nat;`, then `Marker A` and `Marker B` both reduce to `Nat` in the generic body. Registering defaults for both in one scope is a duplicate at the second declaration. Merely having a proof of equality in scope does not add a conversion rule.
-
-#### When a match arm makes defaults ambiguous
-
-Suppose a function takes `n, m : Nat`, freely reusable vectors `xs : Vec Nat n` and `ys : Vec Nat m`, and a proof `p : Eq Nat n m`. It registers `_ (Vec Nat n) = xs;` and `_ (Vec Nat m) = ys;` in the same scope. Both registrations check there. In the `Refl` arm of a match on `p`, the length `m` refines to `n`. A new hole sees both registrations at the same type.
-
-| Expression in the `Refl` arm | Outcome |
-| --- | --- |
-| `identity 0 (Vec Nat n) _` | Report ambiguity at `_` and point to both registrations. |
-| `identity 0 (Vec Nat n) xs` | Return `xs`. The argument is explicit. |
-| `{ _ (Vec Nat n) = ys; identity 0 (Vec Nat n) _ }` | Return `ys`. The inner scope supplies the only match consulted. |
-
-At length one, `xs` might contain 11 and `ys` might contain 22. Source order would silently choose between different results. An arm that makes no such lookup remains valid, and entering it preserves references already resolved outside the arm.
-
-#### Nested calls and expected types
-
-Parentheses in an argument group its expression. They do not commit its holes or numerals before a known parameter type from the surrounding call has been applied. Propagate ordinary constraints in both directions through the application tree before looking up an eligible default. Apply each lookup at the lexical position of its hole. The leftmost rule uses the source positions of the holes, and checking restarts after an insertion. A partial application has only the arguments actually supplied.
-
-For example, assume the universe-generic `identity` above and the bindings below.
-
-```sigmal
-takeByte = \ (x : U8) -> U8 = x;
-_ ($ { 0 }) = Int;
-takeByte (identity 0 _ 7)
-```
-
-The parameter of `takeByte` requires the inner result to have type `U8`. That fixes the missing type to `U8` before the default for `$ { 0 }` can be used. The argument becomes `identity 0 U8 7` and the unit returns `7 : U8`. Replacing 7 with 300 fails the range check at `U8`. With an explicitly typed binding `n : Int = identity 0 _ 7;`, the later call `takeByte n` fails because a typed integer requires an explicit conversion.
-
-An inference variable may be solved only by a term well typed in the scope where the hole was created. After reduction, assigning a variable to itself supplies no new constraint. Assigning it to a term that still contains that variable would create a cyclic substitution and is forbidden. If the occurrence lies inside a stuck computation, retain the equation when another argument could make it reduce. A solution also cannot refer to an inner binder that would escape its scope. When both sides are rigid constructor forms, incompatible constructors fail the comparison. A stuck computation may need another argument before comparison can proceed.
-
-For example, let `same` take a type `A : $ { 0 }` followed by two values of type `A`. In `same _ flag count` with `flag : Bool` and `count : Nat`, the argument types already conflict. No choice of a lexical default can repair them. If a necessary constraint is still stuck when inference, eligible defaults, and numeral fallback have all stopped, the call fails checking.
-
-#### Inference at a local definition
-
-Finish checking an ordinary local initializer before introducing its name. An annotation on the definition gives the initializer its expected type. Without an annotation, infer the initializer's type using the arguments, holes, and defaults at that definition. Later callers see that checked type. Checking the final expression of a block against an expected type can constrain a call in that expression.
-
-For example, with no defaults in scope, `n = identity 0 _ 7;` binds `n : Nat`. A later `takeByte n` fails. Writing `n : U8 = identity 0 _ 7;` fixes the type at the definition and the call succeeds. Writing `takeByte { identity 0 _ 7 }` also succeeds because the call inside the block is its final expression. In `takeByte { n = identity 0 _ 7; n }` the initializer has already fixed `n : Nat`.
-
-<a id="whole-number-fallback"></a>
-
-#### Numeric literal fallback
-
-With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after ordinary inference. The numeral takes type `Nat`, and the next inference pass fills the hole, giving `identity 0 Nat 1`.
-
-For a function `same` taking a type and two arguments of that type, `same _ 1 0.5` and `same _ 0.5 1` both choose `Rat` when the shared type is otherwise unconstrained. `same _ 1 2` chooses `Nat`. With `_ ($ { 0 }) = U8;` in scope, `same _ 1 0.5` selects `U8` first and fails at `0.5`. Fallback cannot retry a call whose selected type rejected an argument.
-
-With `_ ($ { 0 }) = U8;` in scope, the following cases distinguish a requested type default from numeral fallback.
-
-| Source | Outcome |
-| --- | --- |
-| `identity 0 _ 1` | The type hole takes the lexical default `U8`. The result is `1 : U8`. |
-| `n : Int = identity 0 _ 1;` | The result annotation fixes the hole as `Int` during ordinary inference. The binding holds `1 : Int`. |
-| `identity 0 _ 300` | Compile-time range error. Once the hole selects `U8`, the literal must fit its range of 0 through 255. |
-| `1` | The standalone literal has type `Nat`. Only an explicit hole requests a lexical default. |
+- <span id="resolving-argument-holes"></span>[Resolving argument holes](lexical-defaults.md#resolving-argument-holes) gives the order of inference, lookup, and literal fallback.
+- <span id="defaults-under-type-parameters"></span>[Defaults under type parameters](lexical-defaults.md#defaults-under-type-parameters) and <span id="when-a-match-arm-makes-defaults-ambiguous"></span>[defaults in a match arm](lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) explain when registrations can share a type.
+- <span id="nested-calls-and-expected-types"></span>[Nested calls](lexical-defaults.md#nested-calls-and-expected-types) and <span id="inference-at-a-local-definition"></span>[local definitions](lexical-defaults.md#inference-at-a-local-definition) show how far an expected type reaches.
+- <span id="numeric-literal-fallback"></span><span id="whole-number-fallback"></span>[Numeric literal fallback](lexical-defaults.md#numeric-literal-fallback) determines the carrier of unconstrained numerals.
 
 ## Block expressions
 
