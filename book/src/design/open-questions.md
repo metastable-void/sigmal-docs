@@ -121,7 +121,7 @@ Decision 3 adopts [explicit premises](core/type-system.md#host-supplied-evidence
 
 [Proof replay](core/index.md#checking-an-imported-declaration-again) requires the claim, checkable evidence, its dependencies, and the selected kernel rules. With only an executable implementation of the evidence field, the consumer can check the theorem with its premise still explicit. At `n = 0`, `Eq.Refl Nat 0` discharges the premise. At `n = 1`, the executable alone cannot produce checked evidence of `Eq Nat 0 1`. The portable encoding for exchanging this material remains open.
 
-Decision 36 fixes the [authority for trusted reduction rules](core/index.md#trusted-reduction-rules). The first profile still needs its primitive inventory and computation equations.
+Decision 36 fixes the [authority for trusted reduction rules](core/index.md#trusted-reduction-rules). The first profile still needs its primitive inventory, a [justification for declarations used in closed proofs](core/index.md#justifying-an-opaque-declaration), and its computation equations.
 
 ### Structural equality, dependent fields, and erasure
 
