@@ -46,6 +46,16 @@ For `-0.0`, the binding of `-` determines how its argument checks. If it denotes
 
 The two literals near 1 round to the same binary64 value. Narrowing that intermediate value to binary32 would give `3f800000` for both. A checker must preserve the distinction in the last decimal place when the expected format is binary32.
 
+### Exponents beyond a machine word
+
+The exponent in `1e18446744073709551616` is 2⁶⁴. It fits the source grammar on a 32-bit or 64-bit host. At expected binary32 or binary64, this literal overflows. The spelling `1e-18446744073709551616` rounds to positive zero at either format. At `Nat` the positive-exponent spelling denotes an integer, and the negative-exponent spelling fails the integrality check. At `Rat` both denote positive, nonzero rationals. Materializing an enormous exact value can exhaust a checker's resources. That outcome is an incomplete check. [Checking a whole number](#checking-a-whole-number)
+
+With a zero significand, the exponent cannot change the value. At `Rat`, `0e18446744073709551616` gives `0/1`, and at binary32 or binary64 it gives positive zero. The lexer must still finish checking the numeral. The joined suffix in `0e18446744073709551616x` makes it malformed.
+
+For a nonzero significand, let `n` count its decimal digits after dropping leading zeros. With fractional digit count `f` and signed exponent `e`, let `D = n − 1 + e − f`. The exact value is at least `10^D` and less than `10^(D+1)`. For example, write `0.`, then 400 zeros, then `1e401`. Its value is exactly one. Testing the raw exponent against 308 before accounting for all 401 fractional digits would incorrectly report binary64 overflow.
+
+For binary32, `D > 38` guarantees overflow and `D < −46` guarantees positive zero. For binary64, the corresponding bounds are `D > 308` and `D < −324`. The boundary magnitudes still need rounding. At binary32, `1e-46` rounds to zero and `9e-46` to the smallest subnormal. At binary64, `1e-324` and `3e-324` give the same two outcomes. The [fixture](../../examples/decimal-boundaries.rs) checks the four boundary values by integer comparison and exercises the large exponents with both Rust float parsers.
+
 ### Why equivalent decimals give the same rational
 
 At expected type `Rat`, the spellings `0.2`, `0.20`, and `2e-1` all yield numerator 1 and denominator 5. Once the digits and exponent have been read, each spelling gives a nonnegative numerator `a` and a positive denominator `b`. For significand `m`, fractional digit count `f`, and signed exponent `e`, one such pair is `a = m × 10^max(e, 0)` and `b = 10^(f + max(−e, 0))`. An implementation can cancel powers of ten earlier. Compute the greatest common divisor `g` of the pair. Since `b` is positive and `g` divides it, `g` is positive. Divide both numbers by `g` to obtain `u, v`. Then `a = g × u`, `b = g × v`, and `v` is positive. If `d` divides both quotients, `g × d` divides both original numbers and hence divides `g`. Cancelling the positive factor `g` shows that `d` divides 1. The pair therefore passes the interface’s [coprimality check](kernel-literals.md#rational-examples).

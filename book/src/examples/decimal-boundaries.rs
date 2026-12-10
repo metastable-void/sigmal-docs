@@ -227,3 +227,24 @@ fn every_boundary_in_a_small_format() {
         }
     }
 }
+
+#[test]
+fn exponents_and_fractional_digits() {
+    let positive = "1e18446744073709551616";
+    let negative = "1e-18446744073709551616";
+    let zero = "0e18446744073709551616";
+    let cancelled = format!("0.{}1e401", "0".repeat(400));
+    for (text, b32, b64) in [
+        (positive, f32::INFINITY, f64::INFINITY),
+        (negative, 0.0, 0.0),
+        (zero, 0.0, 0.0),
+        (cancelled.as_str(), 1.0, 1.0),
+    ] {
+        assert_eq!(text.parse::<f32>().unwrap().to_bits(), b32.to_bits());
+        assert_eq!(text.parse::<f64>().unwrap().to_bits(), b64.to_bits());
+    }
+    assert_eq!(BINARY32.round("1", 46), Some(0));
+    assert_eq!(BINARY32.round("9", 46), Some(1));
+    assert_eq!(BINARY64.round("1", 324), Some(0));
+    assert_eq!(BINARY64.round("3", 324), Some(1));
+}
