@@ -36,6 +36,10 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 
 The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
 
+### Exact rational values
+
+The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](syntax.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
+
 ### Integer conversions
 
 Conversions between integer types are explicit. A value-preserving conversion uses the ranges of the source and destination types to determine its result type.

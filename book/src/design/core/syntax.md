@@ -57,6 +57,8 @@ Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole
 | `A->>B` | name `A`, name `->>`, name `B` |
 | `x==y` | name `x`, name `==`, name `y` |
 | `x!-1` | name `x`, name `!-`, numeral `1` |
+| `x=-1` | name `x`, name `=-`, numeral `1` |
+| `x= -1` | name `x`, binding `=`, name `-`, numeral `1` |
 | `-1` | name `-`, numeral `1` |
 | `^^ x` | name `^^`, name `x` |
 
@@ -113,30 +115,85 @@ Application associates to the left and binds more tightly than the nondependent 
 
 ## Literals
 
-The parser reads decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals as exact whole numbers. The base determines how to read the digits. For example, `0b11110000`, `0xf0`, and `240` have the same numeric value, as do `0o777` and `511`, or `0x10` and `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors.
+### Numeral tokens
 
-The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [whole-number fallback](#whole-number-fallback) runs after inference and lexical lookup for explicit `_` arguments.
+A numeral starts with an ASCII digit. The prefixes `0b`, `0o`, and `0x` select binary, octal, and hexadecimal. Every other numeral starts in decimal. A digit sequence contains at least one digit valid for its base. Hex digits include `a` through `f` and `A` through `F`. A single underscore may separate two digits in the same sequence. Ignore the underscores when computing the value. Leading zeros leave the base unchanged.
+
+Reject a numeral if the next scalar has the `XID_Continue` property and the grammar cannot consume it. In `f 42ms`, the joined suffix makes the numeral malformed. In `f 42 ms`, the call has two arguments. An identifier that starts with a letter can contain digits, as in `x42`. [Identifier properties](#source-text-and-bare-names)
+
+| Source | Interpretation |
+| --- | --- |
+| `0b1111_0000`, `0xF0`, `240` | Whole number 240. |
+| `0o777`, `511` | Whole number 511. |
+| `010`, `1_0` | Decimal ten. |
+| `0xCA_FE` | Hexadecimal CAFE, or 51966. |
+| `0b`, `0b102`, `0X10`, `0xfacez` | Malformed numeral. |
+| `1__0`, `1_`, `0x_ff`, `0b1_2` | Misplaced separator or invalid digit. |
+
+A decimal point belongs to a numeral only when it follows the decimal integer part and the next scalar is an ASCII digit. Thus `1.0` is a decimal literal. In `1.size` and `1._0`, the dot starts a projection, which then needs an operand with that field. In `1 . 0`, `0x1.0`, and `1.0.1`, the parser finds a bare numeral where the projection needs a key. All three are syntax errors. Use `r.@{ NatSym 0 }` for a [numeric field key](type-system.md#other-symbol-constructors). A formatter must preserve the dot inside `1.0`.
+
+A decimal integer part or fractional part may be followed immediately by `e` or `E`, an optional ASCII `+` or `-`, and a decimal digit sequence. For example, `1e3`, `1.25E-2`, and `1e+1_0` are single tokens. `1e`, `1e+`, and `1e_3` are malformed. A radix-prefixed whole number takes no exponent. In `0x1e+3`, `e` is a hex digit and `+` starts a new token. A leading sign always remains outside the numeral, so `-1e-3` applies the ordinary binding `-` to `1e-3`.
+
+### Exact decimals and floating-point rounding
+
+A spelling with a decimal point or exponent is a decimal literal. Read its significand digits as one nonnegative integer *m*, omitting the point and underscores. Let *f* count the digits after the point and let *e* be the signed decimal exponent. Each defaults to zero when absent. The exact value is *m* × 10<sup>*e* − *f*</sup>. Thus `1.25`, `01.250`, and `125e-2` all denote 5/4. Read the significand and exponent independently of the host word size.
+
+Without an expected type, a decimal literal gives an exact rational value. Write `Rat` here for the profile’s rational type. At `Rat`, all spellings elaborate to the rational with the reduced numerator and positive denominator, with `0/1` for zero. For example, `0.1` gives `1/10` and `1e3` gives `1000/1`. A whole-number literal checked at `Rat` gives its magnitude over one. These fractions describe values. `/` in source keeps its ordinary lexical binding.
+
+At an expected integer type, check integrality before range. `n : Nat = 2.0;` binds two, and `$ { 1e3 }` denotes `$ { 1000 }`. `n : Nat = 2.5;` fails because the reduced denominator is two. `b : U8 = 256.0;` fails the range check. These rules interpret source literals. Once `q = 2.0;` has inferred `Rat`, using `q` as a `Nat` requires a separate conversion.
+
+At an expected IEEE binary32 or binary64 type, round the exact value directly to that format, to nearest with ties to an even significand. Include subnormals. Exact zero and positive values rounded to zero give positive zero. If rounding would give infinity, report literal overflow at that type. The expected format fixes the result regardless of host precision or runtime rounding mode. These rules also apply to a whole-number literal checked at a floating-point type. [IEEE rounding in the WebAssembly specification](https://www.w3.org/TR/wasm-core-1/#rounding)
+
+For `-0.0`, the binding of `-` determines how its argument checks. If it denotes IEEE binary32 negation, the literal checks at binary32 as positive zero and the call produces negative zero. If it denotes rational negation, the result is the single rational zero.
+
+| Source | Expected format | Result (hexadecimal bits) |
+| --- | --- | --- |
+| `0.1` | binary32 | `3dcccccd` |
+| `0.1` | binary64 | `3fb999999999999a` |
+| `1.000000059604644775390625` | binary32 | `3f800000` (tie at 1 + 2⁻²⁴) |
+| `1.000000059604644775390626` | binary32 | `3f800001` (just above the tie) |
+| `1e-45` | binary32 | `00000001` (smallest positive subnormal) |
+| `1e-46` | binary32 | `00000000` |
+| `3.4028235e38` | binary32 | `7f7fffff` (largest finite value) |
+| `3.4028236e38` | binary32 | Literal overflow. |
+
+The two literals near 1 round to the same binary64 value. Narrowing that intermediate value to binary32 would give `3f800000` for both. A checker must preserve the distinction in the last decimal place when the expected format is binary32.
+
+### Checking a whole number
+
+The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. At binary32 or binary64, `0` gives positive zero. A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [numeric fallback](#resolving-argument-holes) runs after inference and lexical lookup for explicit `_` arguments.
 
 Given an integer negation dictionary `intNeg : Neg Int`, the binding `- = intNeg.neg;` makes `-1` apply integer negation to `1 : Int`. The result has the [all-ones binary expansion](type-system.md#natural-and-signed-integers). The usual [lexical binding rule for `-`](../typeclasses.md#negation) applies.
 
 A machine-integer literal must fit its expected type. For example, `byte : U8 = 0xff;` denotes `255`, and `byte : U8 = 0x100;` is a type error. A value already typed as `Nat` requires an [explicit conversion](type-system.md#integer-conversions) to `U8` even when the value is zero.
 
+Read the magnitude exactly before checking the expected type. `0x10000000000000000` and `18446744073709551616` denote the same `Nat` (2⁶⁴), including on a 32-bit target. Both fit `Int`. Both exceed the range of an unsigned 64-bit integer. A wrapping or saturating operation can act only on operands that have already passed this check. A checker that exhausts its resources can report an [incomplete check](kernel.md#conversion-in-this-fragment). Truncating the magnitude would change the judgment.
+
+Universe levels use the same exact arithmetic. In this declaration the hexadecimal level is 2⁶⁴ − 1. Its successor in the type annotation is 2⁶⁴. [Finite universe rule](kernel.md#checking-rules)
+
+```sigmal
+u : $ { 18446744073709551616 } = $ { 0xffffffffffffffff };
+u
+```
+
 With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128.
-
-At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. In either literal, `\xHH` consumes exactly two hexadecimal digits and contributes one byte.
-
-- A byte string (`b"…"`) denotes the sequence of bytes in its payload. Unescaped characters must be ASCII. For example, `b"A"` and `b"\x41"` denote the same one-byte value. `b"\x01\x02\xff"` contains exactly three bytes, and `b"\x00"` contains one zero byte.
-- A C string (`c"…"`) encodes unescaped characters as UTF-8. After decoding escapes, the checker rejects any zero byte in the payload, including a final `\x00`, then appends one zero byte to form the checked C-string value. Thus `c"foo"` contains `66 6F 6F 00` in hexadecimal, and `c""` contains just `00`. Taking its address for a foreign call is an [explicit FFI operation](../ffi.md#abi-contract).
 
 ### Recognizing the expected carrier
 
 The elaborator compares the expected type with supported numeric types using kernel conversion. The local spelling of a type name cannot change a literal's meaning. For example, with the standard byte type in scope, `Octet = U8; n : Octet = 0xff;` binds `n` to 255. Setting `n : Octet = 0x100;` fails the range check. If a local binding called `U8` instead denotes `Bool`, a numeral checked against that binding needs a Boolean value and fails. No equality or arithmetic dictionary can give a numeric literal an unrelated type.
+
+A literal checked at a rigid type parameter still needs a supported carrier. For example, `\ (A : $ { 0 }) -> A = 0.5` cannot return a value for every `A`. The caller can instead supply a conversion function whose result has type `A`.
 
 At expected type `Nat`, the resulting core numeral obeys the [zero and successor equations](kernel-inductives.md#natural-numbers). At expected type `Int`, an unsigned source magnitude denotes the same nonnegative mathematical integer. A negative `Int` arises from an ordinary operation, such as the selected negation function. For canonical integer comparison, classify a nonnegative value by its magnitude and a negative value by the natural number one less than its absolute value. The latter payload is zero for −1. This finite comparison respects the [2-adic description](type-system.md#natural-and-signed-integers) and works without a machine word size.
 
 ### Literal contents
 
 The value of a plain text literal is its decoded sequence of Unicode scalars. A byte literal yields immutable bytes, and a C-string literal yields a checked, terminated byte sequence. Every literal denotes a pure value, including on a target with no C ABI. Materializing a target address remains a separate operation.
+
+At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. In either literal, `\xHH` consumes exactly two hexadecimal digits and contributes one byte.
+
+- A byte string (`b"…"`) denotes the sequence of bytes in its payload. Unescaped characters must be ASCII. For example, `b"A"` and `b"\x41"` denote the same one-byte value. `b"\x01\x02\xff"` contains exactly three bytes, and `b"\x00"` contains one zero byte.
+- A C string (`c"…"`) encodes unescaped characters as UTF-8. After decoding escapes, the checker rejects any zero byte in the payload, including a final `\x00`, then appends one zero byte to form the checked C-string value. Thus `c"foo"` contains `66 6F 6F 00` in hexadecimal, and `c""` contains just `00`. Taking its address for a foreign call is an [explicit FFI operation](../ffi.md#abi-contract).
 
 | Source | Value |
 | --- | --- |
@@ -209,9 +266,9 @@ At a definition boundary in a block or compile unit, `_ (T) = value;` registers 
 
 #### Resolving argument holes
 
-1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a whole-number literal’s type open whenever those constraints do not yet determine it.
+1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a numeric literal’s type open whenever those constraints do not yet determine it.
 2. Among unresolved `_` arguments whose expected type is known and has at least one matching registration, select the leftmost hole in source order. Match by [definitional equality](type-system.md#conversion-and-proofs) at the hole. Search scopes from inner to outer and stop at the first scope with a match. If exactly one registration matches there, insert a reference to it and return to step 1. If several match there, report an ambiguity at the hole and identify the matching declarations.
-3. When no hole is eligible for lexical lookup, assign `Nat` to any whole-number literal whose type is still unconstrained. If this fixes a type, return to step 1 so the new constraint can resolve a hole or make it eligible for lookup.
+3. When no hole is eligible for lexical lookup, group literals whose carrier is the same unresolved type variable after ordinary inference. Choose `Rat` for a group containing any decimal-point or exponent spelling, and `Nat` for a group containing only whole-number spellings. Apply this rule to each unconstrained group independently. Return to step 1 after filling the carrier types so that the new constraints reach any remaining holes.
 
 Once these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
 
@@ -291,6 +348,8 @@ For example, with no defaults in scope, `n = identity 0 _ 7;` binds `n : Nat`. A
 #### Whole-number fallback
 
 With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after ordinary inference. The numeral takes type `Nat`, and the next inference pass fills the hole, giving `identity 0 Nat 1`.
+
+For a function `same` taking a type and two arguments of that type, `same _ 1 0.5` and `same _ 0.5 1` both choose `Rat` when the shared type is otherwise unconstrained. `same _ 1 2` chooses `Nat`. With `_ ($ { 0 }) = U8;` in scope, `same _ 1 0.5` selects `U8` first and fails at `0.5`. Fallback cannot retry a call whose selected type rejected an argument.
 
 With `_ ($ { 0 }) = U8;` in scope, the following cases distinguish a requested type default from numeral fallback.
 
