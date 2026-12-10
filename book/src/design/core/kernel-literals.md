@@ -25,6 +25,24 @@ The table describes logical inputs. A profile that permits a compact form must i
 
 Source escapes, radix prefixes, decimal rounding, and lexical defaults have already been resolved. Replaying a `ByteString` containing the bytes `5C 6E` preserves both bytes. Replaying `CString` preserves the single terminator. A source decimal that rounds to infinity is still a [literal overflow](source-literals.md#exact-decimals-and-floating-point-rounding). Validating a binary32 payload checks that it denotes a value of that type. Establishing that it is the correctly rounded translation of a particular source decimal also requires checking that translation.
 
+## The two signed integer constructors
+
+The negative tag stores one less than the absolute value. A profile can realize the two logical cases with the following ordinary family. The names here illustrate the profile's choice of constructors, and `S` names natural-number successor.
+
+```sigmal
+Signed = #{
+    Nonnegative : Nat -> Signed;
+    NegativeStep : Nat -> Signed;
+};
+absolute = \ (x : Signed) -> Nat = ^ x {
+    Nonnegative(n) => n;
+    NegativeStep(n) => S n;
+};
+absolute (Signed.NegativeStep 0)
+```
+
+With this family selected as the signed carrier, a compact negative tag and payload zero expand to `Signed.NegativeStep 0`. The match returns 1. The nonnegative tag with the same payload expands to `Signed.Nonnegative 0`, whose absolute value is zero. These constructors can be distinguished by ordinary elimination at any payload. Replay uses the checked constructor references recorded by the profile, independently of the source binding for `-`. [Checked magnitude used for rational numerators](../../examples/RationalLiteral.agda) · [Negation and literals](source-literals.md) · [Finite bits and sign extension](numbers.md#reconstructing-an-integer-from-its-bits)
+
 ## Rational examples
 
 At expected type `Rat`, the source literals `0.5` and `0.50` both produce the payload (1, 2). A purported canonical payload (2, 4), (0, 7), or (1, 0) fails validation. An ordinary checked function can of course compute one half from two and four using the arithmetic declared by its library.

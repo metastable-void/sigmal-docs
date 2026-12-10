@@ -7,8 +7,8 @@ open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Equality using (_≡_; refl)
 
-data Signed : Set where
-  nonnegative negative : N → Signed
+open import Agda.Builtin.Int public using ()
+  renaming (Int to Signed; pos to nonnegative; negsuc to negative)
 
 magnitude : Signed → N
 magnitude (nonnegative n) = n

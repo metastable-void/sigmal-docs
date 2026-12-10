@@ -15,6 +15,23 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 
 The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
 
+### Reconstructing an integer from its bits
+
+Keep the low *w* bits as a number *r* in `Fin (2ʷ)` and specify which bit repeats above them. A tail of zeros gives the integer *r*. A tail of ones gives *r* − 2ʷ. In the [signed literal representation](kernel-literals.md#the-two-signed-integer-constructors), the latter has negative tag and natural payload (2ʷ − 1) − *r*. For example, a single low bit `0` can belong to either 0 or −2. [Negative integers in base *p*, §3](https://kconrad.math.uconn.edu/blurbs/gradnumthy/rationalsinQp.pdf#page=4)
+
+| Low bits retained | All higher bits zero | All higher bits one |
+| --- | ---: | ---: |
+| None | 0 | −1 |
+| `0` | 0 | −2 |
+| `1` | 1 | −1 |
+| `10000000` | 128 | −128 |
+
+Keeping one more bit preserves the integer. With a zero tail the low number stays *r*. With a one tail it becomes 2ʷ + *r*, which at the new width gives (2ʷ + *r*) − 2ʷ⁺¹ = *r* − 2ʷ. Two descriptions give the same integer exactly when extending the shorter one to the longer width makes both the low bits and the tails agree. Width zero is useful in this description. The public [low-bit operation](#extracting-a-chosen-number-of-bits) takes a positive width.
+
+Every signed literal has such a description. For natural payload *n*, any width with *n* < 2ʷ suffices when the tag supplies the tail. If a caller instead has a function giving the bit at each position, a proof that its value is the decoded integer must account for every position beyond the cut. A witness that all those bits equal the stated tail suffices when the low bits also match. Reading any fixed number of positions alone cannot establish that fact.
+
+For two `Int` values with natural payloads *n* and *m*, a single positive width with 2ʷ − 1 > *n* + *m* suffices to distinguish unequal values. At this width the low number of a nonnegative input is its payload, and that of a negative input is the payload's complement in 2ʷ − 1. Equal low numbers for opposite signs would force *n* + *m* = 2ʷ − 1. The [checked proof](../../examples/IntegerTails.agda) derives propositional equality of the integers from agreement at every positive width by using just one such width. A checker can compare two closed literals directly by tag and payload.
+
 ## Exact rational values
 
 The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](source-literals.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
