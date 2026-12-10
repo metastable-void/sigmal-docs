@@ -17,6 +17,20 @@ Write the safe judgment schematically as `Γ ; Ω ⊢ t : A ▷ outcomes`. The o
 
 Check the elaborated occurrences before an optimization discards or duplicates them. For example, suppose `consume h` transfers an owned handle and its contract arranges a close through the handler. Even if the result is always `unit`, replacing the call by `unit` during usage checking would lose both the transfer and the close. A type annotation can still mention the original binding when it costs no runtime access. If an inferred argument would *read* the moved handle at runtime, its use fails. Substitution in a type and substitution in executable code use the same binders, with these different obligations.
 
+### Two uses of the same handle
+
+Let `h : H` own one grant, and let `pass : H -> H` take that grant and return it in its result. This transfer issues no machine request. All three expressions below have the ordinary type `H`.
+
+| Expression | Who owns the grant? |
+| --- | --- |
+| `pass h` | The result owns it. |
+| `{ moved = pass h; pass moved }` | The initializer transfers it to `moved`. The final call transfers it to the result. |
+| `{ moved = pass h; pass h }` | The initializer transfers it to `moved`. The second call through `h` fails the usage check. |
+
+In the third expression, ordinary let substitution discards the unused binding and produces the first expression. A checker that receives only that reduct has lost the occurrence that moved `h`. The core can still use this reduction when comparing types. A compiler that reduces the term earlier must retain the original usage obligations.
+
+The [Agda fixture](../examples/HandleTransfer.agda) passes each expression through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the typing derivation that checker returns. It tracks the current holder through applications of `pass` and handle bindings, and it skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. This single-grant example covers transfers. Borrows, closures, cleanup, and branch joins need their own usage rules.
+
 ### A callback with the right type and the wrong permissions
 
 Suppose `inspect` and `consume` both have type `Handle -> M Unit`. The first borrows its argument for a run and returns with the loan ended. The second moves the handle. A safe `twice` promises to retain its input handle and sequences two completed runs of its callback on that handle. Its callback contract requires a temporary borrow on each run and permission to invoke the callback again. Passing `inspect` satisfies those requirements. Passing `consume` fails at the call to `twice`. The first run would take the authority that the second run needs. A callback capturing a once-usable action can also fail the second-invocation requirement.
