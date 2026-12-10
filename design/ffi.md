@@ -10,6 +10,8 @@ Both sides of a call must agree on the target application binary interface (ABI)
 
 A source import obtains the value of a [compile unit](compile-units.md) through a resolver. A foreign import refers to an external entity supplied by a linker or host. A compile unit can return a type or proof regardless of what representations a particular ABI can export.
 
+A [C-string literal](core/syntax.md#literals) supplies a pure value. To pass `c"foo"` to a C parameter of type `const char *`, the caller explicitly obtains a pointer to its terminated bytes in target memory. All four bytes, including the terminator, must remain readable for as long as the foreign code may use the pointer.
+
 ## Binding a foreign import
 
 On targets with a C ABI, Sigmal can import and export ordinary C ABI functions whose signatures it can represent. The Sigmal caller describes the external name, target calling convention, argument and result representations, and any borrow or ownership conditions. If the caller requires a published ABI version, the import description states it. Omitting the version uses the target’s ordinary lookup for that name. A library with a matching ABI links unchanged, without a wrapper or Sigmal metadata.

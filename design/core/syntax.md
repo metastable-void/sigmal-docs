@@ -54,6 +54,15 @@ When several surface forms express the same construct, they must desugar to one 
 
 Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `g f x` the first argument to `g` is `f`. A bare identifier in an expression refers to its lexical binding.
 
+## Literals
+
+Decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals all denote a `Nat`. The base changes only how the digits are read. For example, `0b11110000` and `0xf0` both desugar to `240`, `0o777` to `511`, and `0x10` to `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors. Converting a `Nat` to a machine integer requires an explicit conversion.
+
+At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. In either literal, `\xHH` consumes exactly two hexadecimal digits and contributes one byte.
+
+- A byte string (`b"…"`) denotes the sequence of bytes in its payload. Unescaped characters must be ASCII. For example, `b"A"` and `b"\x41"` denote the same one-byte value. `b"\x01\x02\xff"` contains exactly three bytes, and `b"\x00"` contains one zero byte.
+- A C string (`c"…"`) encodes unescaped characters as UTF-8. After decoding escapes, the checker rejects any zero byte in the payload, including a final `\x00`, then appends one zero byte to form the checked C-string value. Thus `c"foo"` contains `66 6F 6F 00` in hexadecimal, and `c""` contains just `00`. Taking its address for a foreign call is an [explicit FFI operation](../ffi.md#abi-contract).
+
 ## Bindings and functions
 
 `=` binds a name and `:` introduces a type annotation. A definition ends with `;`. Two bindings in the same scope must have distinct names, including bindings introduced by desugaring. The final expression gives the value of the unit.
