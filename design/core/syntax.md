@@ -60,7 +60,7 @@ Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `
 
 The parser reads decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals as exact whole numbers. The base determines how to read the digits. For example, `0b11110000`, `0xf0`, and `240` have the same numeric value, as do `0o777` and `511`, or `0x10` and `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors.
 
-The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`.
+The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [whole-number fallback](#whole-number-fallback) runs after inference and lexical lookup for explicit `_` arguments.
 
 Given an integer negation dictionary `intNeg : Neg Int`, the binding `- = intNeg.neg;` makes `-1` apply integer negation to `1 : Int`. The result has the [all-ones binary expansion](type-system.md#natural-and-signed-integers). The usual [lexical binding rule for `-`](../typeclasses.md#negation) applies.
 
@@ -100,11 +100,11 @@ At a definition boundary in a block or compile unit, `_ (T) = value;` registers 
 
 #### Resolving argument holes
 
-1. Run ordinary inference on the whole call using all the arguments and the expected result type, if any. Resolve as many explicit `_` arguments (holes) as those constraints determine. Stop when no holes remain.
-2. Among the remaining holes whose expected type is known and has a visible default, select the leftmost in source order. Insert a reference to the nearest lexical default for that type, matching by [definitional equality](type-system.md#conversion-and-proofs).
-3. Rerun inference on the whole call after that single insertion. It can now resolve earlier holes or determine the expected types of later ones. Repeat until all holes are filled.
+1. Run ordinary inference on the whole call using all arguments and the expected result type, if any. Leave a whole-number literal’s type open whenever those constraints do not yet determine it.
+2. Among unresolved `_` arguments (holes) whose expected type is known and has a visible default, select the leftmost in source order. Insert a reference to the nearest lexical default for that type, matching by [definitional equality](type-system.md#conversion-and-proofs). Return to step 1 after each insertion.
+3. When no hole is eligible for lexical lookup, assign `Nat` to any whole-number literal whose type is still unconstrained. If this fixes a type, return to step 1 so the new constraint can resolve a hole or make it eligible for lookup.
 
-If holes remain and none is eligible for a default after inference, the call is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
+Once these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
 
 For example, suppose `inc : Nat -> Nat` and `b : Bool` are in scope along with `identity` from the example above.
 
@@ -124,6 +124,19 @@ The first registration supplies `3` wherever a `Nat` argument needs a default, r
 An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = False;` before the call makes it elaborate to `identity 0 Bool False` and yield `False`.
 
 The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../machine-and-memory.md#unsafe-access-and-ownership), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
+
+#### Whole-number fallback
+
+With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after ordinary inference. The numeral takes type `Nat`, and the next inference pass fills the hole, giving `identity 0 Nat 1`.
+
+With `_ ($ { 0 }) = U8;` in scope, the following cases distinguish a requested type default from numeral fallback.
+
+| Source | Outcome |
+| --- | --- |
+| `identity 0 _ 1` | The type hole takes the lexical default `U8`. The result is `1 : U8`. |
+| `n : Int = identity 0 _ 1;` | The result annotation fixes the hole as `Int` during ordinary inference. The binding holds `1 : Int`. |
+| `identity 0 _ 300` | Compile-time range error. Once the hole selects `U8`, the literal must fit its range of 0 through 255. |
+| `1` | The standalone literal has type `Nat`. Only an explicit hole requests a lexical default. |
 
 ## Block expressions
 

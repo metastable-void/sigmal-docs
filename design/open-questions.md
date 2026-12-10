@@ -35,8 +35,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 27 (settled) | [What does an underscore mean in a binding?](core/syntax.md#underscores-in-bindings-and-arguments) | `_ = expr;` discards the value and binds no name. An underscore-prefixed name remains usable and suppresses the unused-binding warning. |
 | 28 (settled) | [How does a scope register a default value?](core/syntax.md#lexical-defaults) | For any type `T`, `_ (T) = value;` registers the checked value from that declaration to the end of the scope. An inner registration can shadow it. |
 | 29 (settled) | [How are dependent `_` arguments resolved?](core/syntax.md#resolving-argument-holes) | Infer across the whole call, fill the leftmost eligible hole from its lexical default, then infer again. Report any holes left when progress stops. |
+| 30 (settled) | [When does an untyped whole-number literal take type `Nat`?](core/syntax.md#whole-number-fallback) | Whole-call constraints and defaults for eligible `_` arguments take priority. If a numeral’s type is still unconstrained, it takes type `Nat` and inference runs again. |
 
-The first twenty-nine decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first thirty decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
