@@ -82,6 +82,23 @@ Compute the requested element count and storage extent without machine wraparoun
 
 A queued [foreign callback](ffi.md#unregistering-a-queued-callback) can retain the address of an element between calls. Even on a single thread, growing the buffer by moving that element would invalidate the saved address. The foreign interface must first release the loan, or the library must keep the context in storage whose address the growth preserves.
 
+### Allocating aligned slots from entry memory
+
+A freestanding program can build a small allocator over an exclusive grant of ordinary RAM. Consider an arena that hands out consecutive slots from its remaining bytes. The target layout in this example stores three payload bytes at a four-byte-aligned address. The allocator reserves four bytes per slot, including padding after the last element. A fresh buffer built on a two-slot grant has capacity two and initialized length zero. Initializing the first value leaves the second slot vacant.
+
+Suppose the backing block starts at a 16-byte-aligned address, and the entry grant covers offsets `[1, 12)` in that block. The first aligned slot starts at offset 4. Requests below each start with the original grant unless described as a retry.
+
+| Request | Result |
+| --- | --- |
+| Two slots | Skip offsets 1 through 3. Grant `[4, 12)`, containing slots `[4, 8)` and `[8, 12)`. No bytes remain in the arena. |
+| Three slots | Fail. Only eight aligned bytes are available. Retrying with two slots succeeds at offset 4. |
+| Two slots with the grant shortened to `[1, 11)` | Fail. The second payload would fit at offsets 8 through 10, but its full slot would extend to 12. |
+| One slot twice | The grants begin at offsets 4 and 8. The caller can still use the first grant after receiving the second. |
+
+For a positive count and stride, compute the padding to the first aligned address from the actual start of the remaining region. Check that the padding fits, then compare the requested count with `floor((remaining bytes − padding) / stride)`. This avoids overflowing a machine-sized byte extent. A checked multiplication followed by the same byte-range test gives the same result when the remaining length fits that size. On failure the allocator must still own the original suffix. On success it advances past the granted slots, including their padding. The granted slots include their trailing bytes, which carry no element value. The backing owner keeps the skipped prefix out of use for the arena’s lifetime. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions) · [Zero-stride elements](#elements-with-zero-storage-stride)
+
+The [Rust fixture](../examples/aligned-slots.rs) carves exclusive slices of uninitialized byte storage from a caller-supplied block. It checks every subrange of a 16-byte block for five payload sizes, five alignments, and counts from one through five. It also rejects a count whose four-byte extent would wrap to zero. The same `no_std` allocator compiled to objects for bare wasm32 and freestanding x86-64. A bare Wasm caller retried after both failures, wrote 17 and 42 to the two grants, and read both values back. Run the hosted tests with `rustc --edition=2024 --test aligned-slots.rs -o check-slots` and `./check-slots`. [Rust allocation layouts](https://doc.rust-lang.org/core/alloc/struct.Layout.html#method.pad_to_align) · [Pointer alignment offsets](https://doc.rust-lang.org/core/primitive.pointer.html#method.align_offset)
+
 ### Initializing a buffer of owned handles
 
 Consider a builder that starts empty and requests space for at least four handles from an explicit allocator. Its initializer acquires one noncopyable handle per index, in increasing order. A successful acquisition transfers one handle to the builder. A failed acquisition leaves no handle outstanding for that call and returns an error independent of the buffer. The initializer has no access to the buffer itself. This fixture runs synchronously. Its resource handler closes handles in reverse acquisition order, then releases the original storage grant. Close and release both succeed. [Cleanup order and failure](ownership.md#cleanup-order-and-failure)
