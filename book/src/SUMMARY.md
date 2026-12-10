@@ -7,6 +7,7 @@
 - [Language overview](design/index.md)
 - [Compile units and imports](design/compile-units.md)
 - [Surface syntax](design/core/syntax.md)
+  - [Source tokens, comments, and formatting](design/core/source-tokens.md)
   - [Source literals](design/core/source-literals.md)
   - [Lexical defaults](design/core/lexical-defaults.md)
 - [Pure core](design/core/index.md)

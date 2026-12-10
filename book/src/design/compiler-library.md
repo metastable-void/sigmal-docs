@@ -22,11 +22,11 @@ A storage callback may take an opaque logical identity. When it takes a Sigmal k
 
 ### Reading exactly the supplied bytes
 
-A successful byte lookup grants read access to exactly the supplied length. The buffer can be read-only and the next byte can be inaccessible. An adapter that needs alignment, writable storage, or a trailing zero must obtain those properties itself. In particular, a compiler cannot call `strlen` on a compile unit or expose a padding byte to the lexer. A successful lookup of zero bytes and a missing key have different outcomes. [Compile-unit results](compile-units.md) · [Source encoding](core/syntax.md#source-text-and-bare-names)
+A successful byte lookup grants read access to exactly the supplied length. The buffer can be read-only and the next byte can be inaccessible. An adapter that needs alignment, writable storage, or a trailing zero must obtain those properties itself. In particular, a compiler cannot call `strlen` on a compile unit or expose a padding byte to the lexer. A successful lookup of zero bytes and a missing key have different outcomes. [Compile-unit results](compile-units.md) · [Source encoding](core/source-tokens.md#source-text-and-bare-names)
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. If the build requests a relocatable object, a present zero-length buffer fails object-format validation. It cannot satisfy that request as an empty linker script.
 
-A host can also assemble a complete source buffer from several parts before passing it to the compiler. The [source partition fixture](core/syntax.md#checking-a-source-delivered-in-pieces) gives expected results for splits inside tokens and for a failed read inside a UTF-8 sequence.
+A host can also assemble a complete source buffer from several parts before passing it to the compiler. The [source partition fixture](core/source-tokens.md#checking-a-source-delivered-in-pieces) gives expected results for splits inside tokens and for a failed read inside a UTF-8 sequence.
 
 ### When the provider cannot finish a lookup
 

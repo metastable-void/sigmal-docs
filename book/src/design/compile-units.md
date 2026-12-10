@@ -258,7 +258,7 @@ Nat = preludeValue.Nat;
 Bool = preludeValue.Bool;
 ```
 
-The expansion binds each field through a projection of the same record, including when its type depends on an earlier field. Every text-derived key has a [quoted identifier spelling](core/syntax.md#quoted-identifiers), including the empty key. Reserved-looking keys such as `->` and `_` bind ordinary names. A nontext key or a duplicate binding in the current scope makes the whole wildcard binding fail. Bind the record itself and project the fields you want in that case. The wildcard opens only the record’s immediate fields.
+The expansion binds each field through a projection of the same record, including when its type depends on an earlier field. Every text-derived key has a [quoted identifier spelling](core/source-tokens.md#quoted-identifiers), including the empty key. Reserved-looking keys such as `->` and `_` bind ordinary names. A nontext key or a duplicate binding in the current scope makes the whole wildcard binding fail. Bind the record itself and project the fields you want in that case. The wildcard opens only the record’s immediate fields.
 
 Here the last line refers to the empty name. The unit evaluates to `7`.
 
