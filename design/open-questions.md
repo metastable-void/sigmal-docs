@@ -16,8 +16,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 8 (settled) | [How does a foreign import select a version?](ffi.md#binding-a-foreign-import) | An import can require a version or use the ordinary target lookup for a C ABI symbol. |
 | 9 (settled) | [How does a program receive memory at entry?](machine-and-memory.md#memory-at-entry) | Each entry declares its memory source and access grant. A binding can be established per instance or supplied per call. |
 | 10 (settled) | [What happens when a raw access violates its preconditions?](machine-and-memory.md#raw-memory-access) | The target contract governs execution. Checked regions provide portable bounds errors. |
+| 11 (settled) | [How does the first compiler emit bare Wasm?](compilation.md#bare-webassembly) | LLVM emits relocatable Wasm objects, and LLD links the callable module. |
 
-The first ten decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining question about bare WebAssembly emission.
+The first eleven decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) can also serve as a test case for the open question of byte-for-byte reproducibility.
 
 ## Core and proof checking
 
@@ -115,7 +116,7 @@ Decision 8 puts an optional version requirement in the [foreign import descripti
 
 ### Bare WebAssembly and reproducibility
 
-Native machine objects already go through LLVM. For bare Wasm, choose between LLVM’s Wasm backend plus a linker and direct emission from checked core or a lower-level representation. The former reuses lowering work. The latter gives direct control of imports, memory declarations, and validation but adds a backend to maintain. The Wasm port of LLD documents `--no-entry` and its handling of signature mismatches. I would try the LLVM path first with a callable byte read. Inspect the module’s memory binding and exports, check for unintended WASI imports or startup requirements, validate it, and compare valid and invalid reads against the entry contract. Try direct emission if a requirement is hard to express or validate through LLVM. [Compilation targets](compilation.md) · [LLD WebAssembly port](https://lld.llvm.org/WebAssembly.html)
+Decision 11 selects [LLVM and LLD for bare WebAssembly](compilation.md#bare-webassembly). A freestanding Rust implementation of `checksum` exercised this toolchain independently of a Sigmal frontend. LLVM emitted a wasm32 object. LLD linked it with `--no-entry`, and the resulting module exported only `checksum` and `memory`. It had no imports or start function. A host called the linked binary and got `314` for bytes `17, 42, 255`, `297` for the last two, and `0` for an empty range at the end of memory.
 
 For reproducibility, choose semantic equivalence only, byte identity with pinned inputs and toolchain, or byte identity across supported toolchains. Each stronger guarantee enlarges the compatibility surface. I would retain semantic equivalence as the language guarantee and investigate byte identity with a recorded build environment first. Include resolved unit identities, compiler and linker versions, target features, ABI profile, and any trusted reduction-rule set. Rebuild from a different storage backend and working directory. The Reproducible Builds definition makes source, build instructions, and environment part of the comparison. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
 

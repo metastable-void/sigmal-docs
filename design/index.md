@@ -23,6 +23,6 @@ Consider an [HTTP server](effects.md#unbounded-repetition) on a freestanding tar
 
 ## Targets and external interfaces
 
-[OS-specific libraries](operating-systems.md) can implement capabilities on a hosted target. A freestanding target can supply its own implementations. Either can use the [foreign function interface](ffi.md) to call code outside Sigmal. [Compilation and artifacts](compilation.md) covers machine object emission through LLVM, bare WebAssembly, and linking.
+[OS-specific libraries](operating-systems.md) can implement capabilities on a hosted target. A freestanding target can supply its own implementations. Either can use the [foreign function interface](ffi.md) to call code outside Sigmal. [Compilation and artifacts](compilation.md) describes how LLVM emits native and WebAssembly objects and how each target links them.
 
 See [open design questions](open-questions.md) for decisions still to be made.

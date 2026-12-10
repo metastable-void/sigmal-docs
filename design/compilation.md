@@ -10,9 +10,11 @@ A caller can enter a shared object through an exported function. An OS loader ca
 
 ## Bare WebAssembly
 
-A bare WebAssembly module is an initial output target, including for `wasm32-unknown-unknown`. It can expose functions to its host and use linear memory without an OS. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
+For `wasm32-unknown-unknown`, the first compiler lowers checked Sigmal code to LLVM IR. LLVM’s WebAssembly backend emits relocatable Wasm objects. LLD’s WebAssembly linker (`wasm-ld`) links them into a bare module with the exports selected by the build. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
 
-The choice of how to emit bare WebAssembly remains open. A WebAssembly module is an output artifact. Source-level dependencies are [compile units and imports](compile-units.md).
+For the [checksum export](ffi.md#exporting-a-checksum), the module defines and exports its linear memory. A host can instantiate it with no imports and call `checksum(offset, len)` immediately. This example has no start function. Linking with `--no-entry` lets the build omit the conventional `_start` symbol. [LLD WebAssembly port](https://lld.llvm.org/WebAssembly.html)
+
+The linked module is an output artifact. The resolver supplies Sigmal’s source-level dependencies as [compile units](compile-units.md).
 
 ## Code generation
 
