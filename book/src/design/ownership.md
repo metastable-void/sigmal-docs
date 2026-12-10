@@ -29,7 +29,9 @@ Let `h : H` own one grant, and let `pass : H -> H` take that grant and return it
 
 In the third expression, ordinary let substitution discards the unused binding and produces the first expression. A checker that receives only that reduct has lost the occurrence that moved `h`. The core can still use this reduction when comparing types. A compiler that reduces the term earlier must retain the original usage obligations.
 
-The [Agda fixture](../examples/HandleTransfer.agda) passes each expression through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the typing derivation that checker returns. It tracks the current holder through applications of `pass` and handle bindings, and it skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. This single-grant example covers transfers. Borrows, closures, cleanup, and branch joins need their own usage rules.
+Now add `tag : H -> Tag`, which borrows its argument until the call returns and yields a copyable tag. `{ seen = tag h; pass h }` checks because the borrow has ended before the move. After `moved = pass h;`, the checker permits `tag moved` and rejects `tag h`. A temporary borrow ends without returning a moved grant to its former holder.
+
+The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. It covers a single grant and a borrow that ends on return. Escaping loans, closures, cleanup, and branch joins need further rules.
 
 ### A callback with the right type and the wrong permissions
 
