@@ -167,6 +167,14 @@ A pure model can represent the device as a queue. Each read removes its head and
 
 An [operating system](operating-systems.md) may supply mappings or enforce access permissions on a hosted target. A machine address alone does not grant a program access to an OS service.
 
+### Sharing an atomic counter
+
+A machine library can lend two callers access to one initialized, four-byte-aligned `U32` counter in shared RAM. Each grant permits an atomic increment and keeps the storage live. The library can expose a request of type `M U32`. Constructing that request leaves the counter untouched. Each time a handler executes it, one indivisible operation reads the old word, adds one modulo 2³², and returns the old word. Discarding the result still advances the counter.
+
+A pure model can take a finite schedule and thread one word through the requests in that order. With the counter at 17 and one completed request from each of two callers, one caller receives 17, the other receives 18, and the final word is 19. A schedule in which both receive 17 is invalid. Starting at 4,294,967,295 returns that value and leaves zero. Independently constructed grants for *different* counters can of course return the same number.
+
+This interface permits concurrent atomic access to the designated word. It grants neither caller an ordinary mutable slice of the word. Each holder can learn from its result that the other holder has advanced the counter. The backing word stays live and all concurrent accesses in this example are atomic. The order of increments on this counter alone supplies no guarantee about when another caller can read an unrelated payload. [LLVM and WebAssembly counter fixture](compilation.md#checking-a-shared-counter)
+
 ### A processor operation with an explicit handler
 
 For an x86 environment that grants access to `CPUID`, a CPU capability can supply the following request. The caller passes the leaf and subleaf as unsigned 32-bit words and receives the four result words when the request executes.

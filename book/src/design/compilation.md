@@ -99,6 +99,21 @@ rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
 
 Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the functions with the fixture’s signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
 
+#### Checking a shared counter
+
+For the [counter request](machine-and-memory.md#sharing-an-atomic-counter), the LLVM fixture issues `atomicrmw add` with `monotonic` ordering and four-byte alignment. When the caller discards the result, the second export performs the same update and returns nothing. The x86-64 backend can emit a locked increment in that case. On a Wasm target with threads and shared linear memory, both exports can use `i32.atomic.rmw.add`. The stronger ordering of that Wasm instruction meets the counter’s contract. [LLVM atomic read-modify-write](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomicrmw-instruction) · [WebAssembly atomic memory accesses](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md#atomic-memory-accesses)
+
+The native caller starts two threads with the same counter at zero. Each makes 4,096 calls. After both threads join, their combined return values must contain each integer from 0 through 8,191 once, and the counter must hold 8,192. A separate case exercises wraparound and discards one result. To run it on x86-64, build the [LLVM input](../examples/atomic-counter.ll) and [Rust caller](../examples/check-atomic-counter.rs) in a scratch directory.
+
+```sh
+opt -passes='default<O2>' -verify-each atomic-counter.ll -o counter.bc
+llc -O=2 -relocation-model=pic -filetype=obj counter.bc -o counter.o
+rustc --edition=2021 check-atomic-counter.rs -C link-arg=counter.o -o check-counter
+./check-counter
+```
+
+The native run passed with LLVM 20.1.8. Deleting the update whose result the caller discards failed the wraparound case. Inspection of the x86-64 object showed a locked `xadd` for the returned ticket and a locked `inc` for the discarded one. A load followed by a separate store could pass a particular run if the threads happened to take turns. In the Wasm test, two instances imported the same shared memory and used offset 64. Running them on two joined threads with WABT’s `wasm2c` runtime gave the same set of tickets. A second memory remained at zero. A target offering this interface needs a conforming atomic implementation. The library promises no particular instruction or lock-free progress.
+
 #### Passing floating-point bit patterns
 
 An interface can promise to return the bits of a binary32 or binary64 value, or to construct a value with supplied bits. The [closed literal rules](core/kernel-literals.md#floating-point-conversion) distinguish signed zeros and individual NaN payloads. Where a caller can observe those bits, lowering must preserve them across the call. A same-width LLVM `bitcast` implements both directions. Numeric conversion or arithmetic could change the result. [LLVM bitcast](https://llvm.org/docs/LangRef.html#bitcast-to-instruction)

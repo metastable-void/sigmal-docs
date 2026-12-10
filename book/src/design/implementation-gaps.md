@@ -124,7 +124,7 @@ Give each supported target a precise inventory of scalar types, memory identitie
 
 ### M3. Observable operations
 
-The [RAM observation rules](machine-and-memory.md#what-a-ram-optimization-must-preserve) cover overlapping and disjoint views and calls that may modify a grant. The [consuming read](machine-and-memory.md#machine-operations) has an observable access count. Shared memory, external writers, interrupts, atomics, and fences still need target-specific synchronization and ordering contracts. A target that admits those actors must specify which observations a compiled program can make.
+The [RAM observation rules](machine-and-memory.md#what-a-ram-optimization-must-preserve) cover overlapping and disjoint views and calls that may modify a grant. The [consuming read](machine-and-memory.md#machine-operations) has an observable access count. A [shared counter](machine-and-memory.md#sharing-an-atomic-counter) gives a per-location atomic contract. Ordering across locations, external writers, interrupts, and fences still need target-specific contracts. A target that admits those actors must specify which observations a compiled program can make.
 
 ### O1. Enforcing safe authority
 
@@ -166,7 +166,7 @@ The [logical binding description](ffi.md#logical-binding-description) gives endp
 
 ### B2. Resources and LLVM behavior
 
-The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) exercise all signed-byte additions under all three policies, overlapping and disjoint RAM views, a discarded consuming read, and [bit-preserving floating-point calls](compilation.md#passing-floating-point-bit-patterns) on native and bare Wasm targets. They run against LLVM input today. A Sigmal backend must reproduce these observations from checked source. Concrete target storage limits, failure contracts, and the full pointer model remain open. [Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) · [Allocation](machine-and-memory.md#allocation-and-representation)
+The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) exercise all signed-byte additions under all three policies, overlapping and disjoint RAM views, a discarded consuming read, and [bit-preserving floating-point calls](compilation.md#passing-floating-point-bit-patterns) on native and bare Wasm targets. A [shared counter fixture](compilation.md#checking-a-shared-counter) exercises two concurrent callers and a discarded atomic result. These fixtures run against LLVM input today. A Sigmal backend must reproduce these observations from checked source. Concrete target storage limits, failure contracts, and the full pointer model remain open. [Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) · [Allocation](machine-and-memory.md#allocation-and-representation)
 
 ### B3. Target profiles and startup
 
