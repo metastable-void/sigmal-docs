@@ -81,7 +81,7 @@ Now suppose `pairs` takes `(n : Nat)` followed by `(xs : Vec Nat (double n))`, a
 
 ### Functions over finite universe levels
 
-Suppose the universe level of a result type depends on a parameter `u : Nat`. If that level is finite for every `u`, then ω, the least infinite ordinal, bounds it for every `u`. The checker can use ω as the level of the dependent function type. It checks the result type once with `u` bound. A concrete application supplies a const-normalizable `Nat` for that parameter. An ordinary function type such as `Nat -> Nat` still lies in `$ { 0 }`.
+Suppose the universe level of a result type depends on a parameter `u : Nat`. If that level is finite for every `u`, then ω, the least infinite ordinal, bounds it for every `u`. For a product ranging over all finite levels as in `identity` below, the checker assigns level ω and checks the result type once with `u` bound. A concrete application supplies a const-normalizable `Nat` for that parameter. An ordinary function type such as `Nat -> Nat` still lies in `$ { 0 }`.
 
 For example, consider the type of [`identity`](syntax.md#bindings-and-functions). At a fixed level `u`, the type `\ (A : $ { u }) -> A -> A` lives one level above `u` because it quantifies over types in `$ { u }`. Binding `u` gives the full type `\ (u : Nat) (A : $ { u }) -> A -> A`. Its level is ω. A compile unit may return the function itself, store it in a record, or pass it as an argument before choosing any finite level.
 
@@ -99,6 +99,21 @@ Let `G` stand for the full type of the universe-generic identity above. The chec
 | `Nat -> $ { 0 }` | 1 | The result type is a fixed universe, independent of the argument. |
 
 Given `api : R`, the field `api.id` still has type `G`. Applying it at finite levels zero and one does not change the type of the stored field between calls. No entry in the table requires a source spelling for the universe at ω.
+
+#### A level that changes after specialization
+
+An upper bound for an open expression need not be its exact level after substitution. This example isolates the remaining formation question without requiring any arithmetic dictionary.
+
+```sigmal
+level = \ (b : Bool) (u : Nat) -> Nat = ^ b {
+    True => 0;
+    False => u;
+};
+```
+
+Write `T(b)` here for the type `\ (u : Nat) -> $ { level b u }`. At `Bool.True` it reduces to `Nat -> $ { 0 }`, which has level 1. At `Bool.False` it ranges over all finite universes and has level ω. With `b` still bound, a checker cannot select either branch by evaluating `level b u`.
+
+Checking the open family and then substituting `Bool.True` must preserve its checked typing judgment. Rechecking the specialized source must also accept the finite judgment above. The rule for the open case still has to specify how the kernel represents and compares its level information. Merely storing ω as the unique inferred level before substitution and insisting on 1 as the unique level afterward leaves these two checks inconsistent. The concrete-level maximum rule and the source spelling `$ { e }` remain as specified.
 
 ## Records and dependent fields
 
@@ -161,6 +176,30 @@ Each unit returns a type constructor of type `$ { 0 } -> $ { 0 }`. Suppose the r
 
 If `.alias` refers to the same producing unit as `.left`, the analogous function from `.left Nat` to `.alias Nat` checks. Applying `.left` to another element type preserves the constructor site and changes its type argument. An ordinary local alias such as `UserId = Nat;` cannot introduce such a distinction. This encoding uses the existing [structural family comparison](kernel-inductives.md#comparing-separately-declared-families) and the [site identity rule](#identity-of-a-local-symbol). A library can expose ordinary named functions for constructing and inspecting its wrapped values.
 
+### Checking a match result
+
+For `^ x : P { … }`, first obtain the checked family, uniform parameters, and indices of `x`. Check that `P` accepts those indices and the scrutinee at those indices and returns a type. For each constructor, substitute its result indices and its constructed value into `P` to get the branch's expected result type. The match returns `P` applied to the original indices and scrutinee. A nominal brand is already among the fixed family parameters.
+
+For example, assume `Bool` has the two nullary constructors used in the [surface grammar](syntax.md#records-inductives-and-matching).
+
+```sigmal
+Pick = \ (b : Bool) -> $ { 0 } = ^ b {
+    True => Nat;
+    False => Bool;
+};
+choose = \ (b : Bool) -> Pick b = ^ b : Pick {
+    True => 7;
+    False => Bool.False;
+};
+choose Bool.True
+```
+
+The first match returns a small type on each branch. The second match supplies `Pick` as its motive. Its `True` arm checks at `Nat` and its `False` arm at `Bool`. The final application reduces to `7 : Nat`. In the `False` arm, replacing `Bool.False` with `7` fails because a numeral cannot inhabit `Bool`. In the header, `Pick b` alone would be the result type at one input. The annotation calls for the family `Pick`.
+
+For a non-dependent match, check the arms against a common result type in the enclosing scope. A known type expected of the match supplies that type, so in a function returning `U8` the arms `True => 0;` and `False => 255;` both check as bytes. When synthesizing a result, constraints from the arms must determine a common type without letting any arm-local variable escape. The [ordinary inference and numeral rules](syntax.md#whole-number-fallback) apply. Supplying an explicit motive expresses a result that varies with the scrutinee.
+
+An omitted impossible arm still needs justification in checked core. For example, the [vector head derivation](kernel-inductives.md#vectors) uses an internal motive that returns `Unit` at zero and the element type at a successor. Its result agrees with the required source type at the actual scrutinee index. Merely omitting the constructor from the kernel branch map would fail checking.
+
 ### Coverage for indexed matches
 
 The checker instantiates each constructor at the scrutinee’s family parameters, takes fresh variables for its fields, and compares its result indices with the scrutinee’s indices. It reduces both sides and compares matching constructors at [injective positions](#inferring-dependent-arguments). If a required equality would equate distinct constructors of the same inductive type, that arm may be omitted. The elaborator uses the contradiction to justify the omission during kernel checking. If the comparisons get stuck and none establishes a contradiction, the match must still cover that constructor.
@@ -173,7 +212,7 @@ The checker instantiates each constructor at the scrutinee’s family parameters
 
 For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match on `xs : Vec A (double n)` is rejected because it omits `Cons`. A [lexical default](syntax.md#lexical-defaults) such as `_ (Nat) = 0;` cannot specialize the bound `n` for coverage. The match must handle every value its declared input type permits.
 
-A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match.
+A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](kernel-inductives.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result.
 
 ### Structural recursion and induction
 
@@ -182,6 +221,26 @@ The kernel derives a recursor from each accepted inductive declaration. It takes
 For `Vec A`, write `P n v` for the desired result type at `v : Vec A n`. The `Nil` branch supplies a result of type `P 0 Nil`. The `Cons` branch receives `k`, the element `a`, the tail `xs : Vec A k`, and the recursive result of type `P k xs`. From these it must produce a result of type `P (S k) (Cons k a xs)`.
 
 A constructor can also store a family of children in a record. In [`Free Op A`](../effects.md#the-free-construction), the field `k : X -> Free Op A` places the recursive occurrence in the result of the continuation. For a motive `P` on programs, the branch for `Step f` gets a function of type `\ (x : f.X) -> P (f.k x)`. Applying it selects the recursive result for that child. Calling the interpreter on the original `Step f` again would require a recursive result for the parent, so the checker rejects that call. Strict positivity also rules out a constructor field of type `Bad -> Nat` in a declaration of `Bad`.
+
+#### A recursive call in a match arm
+
+A named function can use its own name in a constructor arm to refer to the recursive result for a child. For example, this right fold keeps its element type, accumulator type, combining function, and seed fixed. It recurses on the tail of the vector.
+
+```sigmal
+fold = \ (A : $ { 0 }) (B : $ { 0 }) (step : A -> B -> B)
+          (seed : B) (n : Nat) (xs : Vec A n) -> B = ^ xs {
+    Nil => seed;
+    Cons(k, x, tail) => step x (fold A B step seed k tail);
+};
+```
+
+Check the function's annotated header first. In its defining match, use the type of the scrutinee to obtain the family and its parameters. Abstract the scrutinee and its indices in the result type to form the motive. Here the motive is `λ n xs. B`. In each arm, introduce the constructor fields and the [recursive hypotheses generated for that constructor](kernel-inductives.md#generating-the-branch-hypotheses).
+
+For a call to this definition inside the arm, check its ordinary argument types. Then check that its fixed arguments agree by conversion, its vector argument is the child supplied by a hypothesis, and its index agrees with that child's index. Replace the call with that hypothesis. In the example the two branches become `seed` and `λ k x tail ih. step x ih`. A transparent local alias for `tail` works by the same rule. Changing the call to `fold A B step seed n xs` asks for a result on the original vector. No hypothesis supplies it, so the definition fails. Both calls have ordinary result type `B`; checking the argument types alone would admit a loop.
+
+For a function-valued child, apply the hypothesis to the same selector argument. In the `Free` example the result for `f.k answer` is `resume answer`. A branch can put `λ answer. resume answer` in another function or record and still use the ordinary recursor. A bare reference to the function being defined gives no unrestricted recursive value.
+
+After elaboration, the right-hand side contains only the checked recursor, its arguments, and its branches. Binding the resulting function makes it an ordinary first-class value for the rest of the scope. For a vector with elements `a` and `b` in that order, the generated term reduces to `step a (step b seed)`. No target handler or termination assumption enters this calculation.
 
 ## Conversion and proofs
 

@@ -26,40 +26,7 @@ The layer above raw memory implements ownership. It can establish lifetimes, con
 
 On a freestanding target, the ownership layer can turn memory granted at entry into a checked region. If it receives exclusive writable storage, it can build an allocator over that storage and pass the allocator to code that needs it. A raw entry point requires no heap or global allocator.
 
-### What a safe interface must preserve
-
-The pure kernel can type a function that places its argument in two record fields. Whether executing code may give both fields independent access to one writable grant is a separate judgment of the safe ownership layer. An interface admitting two runtime uses must require copyability or otherwise justify those uses. A closure, dictionary, default argument, or record field cannot hide an additional use.
-
-A separately checked safe call must establish the access it transfers or borrows, the grants retained by its result or pending work, and when the caller can reuse them. The upper-layer ownership checker verifies these conditions and publishes them with the safe interface. It can use checked Sigmal types and evidence to establish individual obligations. A host implementation must satisfy the same conditions. An unchecked assertion by a host is an unsafe boundary and cannot serve as a kernel proof.
-
-| Client operation | Required outcome |
-| --- | --- |
-| Supply a copied shared-read handle to a function that performs two reads | Allowed when the handle and its captures are copyable and the grant remains live. Each executed read still occurs. |
-| Supply an exclusive action to a generic function that puts its argument into two independently usable fields | Reject at the safe boundary. The core typing of the ordinary pair constructor alone supplies no copy permission. |
-| Build a record with the same fields as an ownership interface | Matching structural fields supplies no fresh storage grant. Every operation that needs one must obtain its authority from a valid source. |
-| Construct a public nominal wrapper around a number equal to a machine address | The wrapper distinguishes types. It grants access only if the checked interface also establishes the required authority. |
-
-In a branch that moves an exclusive handle, its old binding becomes unusable. After a join, a use of that binding must be valid along every path that can reach it. For example, if one branch moves `x` into a returned action while another retains `x`, a common following statement cannot use `x` unconditionally. Two inserted references to the same noncopyable lexical default undergo exactly the checks that two written references would. Merely mentioning a value in a type during checking issues no request and grants no extra runtime access.
-
-### Ownership at a compile-unit boundary
-
-The upper-layer ownership checker enforces moves and borrows at compile time. It checks the producer against its published contract and checks each safe caller against the same contract. The kernel checks the ordinary term and its type. Ownership judgments add no reduction rule to the kernel. Safe calls use ordinary application syntax.
-
-A published safe interface accompanies the value it describes, including a function returned in a record or captured in a closure. It must give the importing checker enough information to answer these questions.
-
-| At a call | What the interface specifies |
-| --- | --- |
-| Which inputs does the callee use? | For each resource-bearing argument or capture, whether the call moves it, copies it under a copyability requirement, or borrows it with shared or exclusive access. Identify the storage and range of each borrow in terms of the inputs or supplied grants. |
-| What can escape? | For each return path, which grants or borrows a result, closure, or pending operation retains. Identify the source and lifetime of each. Distinguish a fresh grant from a view into caller-owned storage. |
-| When can the caller use the storage again? | Which accesses end on return, and which require release of a returned value, completion of an operation, or confirmed cancellation. A recoverable failure can have different ownership consequences from success. |
-
-The producer checks the body with the permissions promised for its parameters. Moving an input consumes the old binding on that path. Copying a resource requires evidence of copyability. Borrowing requires a live grant with compatible access for the borrowed range. The checker follows these uses through projections, applications, captures, and branch results. Each return must justify its advertised grants and account for every borrow that can still access the storage. A body that stores a borrowed buffer in a returned closure cannot publish a contract claiming that its last borrow ends on return.
-
-The consumer instantiates these obligations at the actual arguments, checks for conflicts with its own live grants, and records the moves and borrows justified by the call. Re-exporting a function preserves the obligations. Wrapping it in another function requires checking the wrapper against its own published contract. A matching core function type alone cannot justify a call involving a noncopyable resource. A raw or host implementation exposed to safe clients needs an explicit trusted boundary for any execution guarantees that the checker cannot establish. Such a boundary contributes no evidence to a pure proof.
-
-For example, suppose one unit exports `deferWrite`, which borrows one byte exclusively and returns an unstarted reusable write action. Its checked result contract retains the input borrow. A second unit obtains the action and moves it into `next`. An attempt to overwrite the byte through the original owner now fails at the caller, even if the producer's source is unavailable. If `next` is released unused, with no other retained access, the caller regains access. If a write has started, the [pending-operation rules](#when-a-pending-operation-releases-a-borrow) also apply. Checking the producer from source and replaying its safe interface must give the same call-site judgments. The wire encoding and source notation for usage contracts remain open.
-
-A safe caller also needs the provenance of an operation that reaches raw memory. For instance, a foreign function may accept a pointer and length and promise to stop using the bytes when it returns. A safe wrapper can borrow the indicated storage for the call if its trusted foreign contract gives that guarantee. If the foreign function retains the pointer, the wrapper must retain the grant for the longer lifetime. Giving the raw function a new lexical name, packing it into a dictionary, or importing it through another unit cannot shorten that lifetime. An ordinary address integer or a public record with matching fields supplies no grant. [Foreign bindings](ffi.md#logical-binding-description)
+The [ownership and cleanup rules](ownership.md) specify how the safe layer checks transfers, borrows, and close obligations across calls. The following examples apply those rules to memory that a deferred operation can still access.
 
 ### Borrows in deferred computations
 
@@ -113,6 +80,12 @@ Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-by
 
 If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
 
+### Reborrowing a range
+
+A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
+
+For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
+
 ## Bounded-region reads
 
 A layer above raw memory can expose a region with a known byte length. Its checked read can have type `Region -> Offset -> M (Result U8 BoundsError)`. For a 16-byte region, offsets 0 through 15 are in bounds. Reading offset 16 returns `Err OutOfBounds` without issuing a machine load. At offset 15, the operation issues a load and returns `Ok byte` if the load succeeds.
@@ -127,6 +100,14 @@ To split an exclusively borrowed byte range at `p`, check `0 ≤ p ≤ L`. On su
 
 For a four-byte grant, split points 0 and 4 each give one empty child and one four-byte child. Splitting at 5 fails. An empty view owns access to no bytes and authorizes no dereference. Comparing offsets in different views first requires identifying the underlying storage and translating both ranges into it. In-bounds byte access alone establishes neither alignment nor the validity of a typed value.
 
+### Width, alignment, and byte order
+
+An interface for a typed load specifies the memory and range, access width in bytes, required alignment, byte order, and which bit patterns represent valid results. An ordinary RAM read needs initialized bytes that remain readable until the operation finishes. A safe adapter must establish those conditions before issuing a raw operation. It can obtain alignment from the allocation contract, prove it for a derived pointer, or check it through an operation the target supplies. Offset zero in a subregion inherits the alignment of that subregion's actual start.
+
+For example, let an ordinary RAM grant start at a four-byte-aligned address. Bytes at offsets 1 through 4 contain `44 33 22 11` in hexadecimal. A four-byte aligned read at offset 1 fails the alignment check, even though all four bytes fit. A checked adapter that reports this failure must issue no raw load on that path. A read specified to allow unaligned input and decode little-endian bytes returns `0x11223344`. A big-endian decoder on the same bytes returns `0x44332211`. On stable RAM the adapter can implement either decoder with four valid byte reads when its contract permits them.
+
+A device register can require a single access of a specified width. Four byte reads may acknowledge or consume four events. The adapter needs a target operation satisfying the register's width, alignment, and observable access count. When the target provides no such operation, it cannot implement that interface by silently splitting the access.
+
 ## Storage identity and overlapping regions
 
 A memory value identifies storage. Passing it to a function preserves that identity. Deriving a subregion changes the range of offsets in view and preserves the identity of each byte in that range.
@@ -134,6 +115,12 @@ A memory value identifies storage. Passing it to a function preserves that ident
 Consider a 16-byte region `r` of ordinary RAM with byte 4 initially zero. Let `s` be a four-byte subregion starting at offset 4 of `r`. In a single thread, execute a store of `42` at offset 0 of `s`. End the mutable borrow, then take a shared borrow and perform a checked read at offset 4 of `r`. Constructing the store leaves the byte at zero. If both accesses succeed and there is no intervening write, the read must return `Ok 42`. Both offsets designate the same byte.
 
 This outcome is required of a pure memory model and of compiled programs. A pure model can represent regions as views into one explicit memory state and pass the state produced by the store to the read.
+
+### Reuse of released storage
+
+A live grant covers a storage range for a specified lifetime. Finishing an allocation's lifetime ends the safe authority derived from that allocation, including its views. Returning the same numeric base address from a later allocation grants access under the new allocation's contract. An old address, saved offset, or ownership wrapper alone cannot authorize use of the new storage.
+
+For example, suppose an allocator reuses a one-byte slot. Write 17 under the first grant and release it after its borrows end. Under the second grant initialize the byte to 42. A read authorized by the new grant now returns 42. A checked client cannot issue a read through the released owner. A raw target interface that allows forming an address from an integer still requires whatever current authority its execution contract specifies. No runtime allocation counter is required by this rule.
 
 ## Machine operations
 
@@ -172,4 +159,4 @@ The pure core gives values immutable semantics. A backend needs representations 
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-The checked split above establishes disjointness for adjacent subregions. Lifetime syntax, other forms of disjointness evidence, the borrow-checking algorithm, and destruction remain [open design questions](open-questions.md).
+The [checked split](#checked-ranges-and-disjoint-subregions) establishes disjointness for adjacent subregions. The [ownership layer](ownership.md) specifies transfers, borrows, and normal cleanup. Lifetime syntax, general disjointness evidence, and abort-time reclamation remain [open design questions](open-questions.md).

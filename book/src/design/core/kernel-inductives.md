@@ -103,6 +103,12 @@ For two nominal record types `UserId` and `OrderId` both declaring `value : Nat`
 
 A public nominal record with a public initializer still allows its callers to construct values. An ownership interface that grants authority additionally needs checked construction and usage restrictions. Foreign layout remains an explicit [ABI choice](../ffi.md#foreign-record-layout).
 
+### Destructuring at a fixed brand
+
+For a nominal record with underlying record type `R`, let `payload u` abbreviate elimination on `u` at its checked family and brand. The motive returns `R` and the sole branch returns its payload argument. On a wrapped record `r`, this reduces to `r`. For an unknown `u`, `payload u` still has type `R`. A field projection elaborates to `(get (payload u) k)`. A wildcard binds its right-hand side once and expands to these same field projections. Dependent fields use projections from that same payload. For fields `A : U 0` and `x : A`, the extracted `x` has type `(get (payload u) A)`.
+
+For `Box Nat`, the match `^ b { Wrap(x) => x; }` elaborates to the ordinary family eliminator with parameters `[brand, Nat]`, no indices, constant motive `Nat`, and branch `λ x. x`. It reduces to `7` on `Box.Wrap Nat 7`. The source pattern contributes only the stored constructor fields. The brand is already fixed when the kernel checks the scrutinee. Neither form of elimination adds a conversion between two differently branded types. [Surface examples](syntax.md#destructuring-nominal-values)
+
 ## Unit
 
 The first profile supplies an ordinary inductive type `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. The abstract core value is `(ctor Unit unit)`, where `Unit` identifies that family and the second `unit` is its constructor key.
@@ -110,6 +116,17 @@ The first profile supplies an ordinary inductive type `Unit : (U 0)` with one nu
 A block or compile unit with no final expression elaborates to this constructor after its local definitions. The elaborator uses the profile's checked declarations even when no prelude has been opened. An empty block therefore has type `Unit`. In `{ unit = 7; {} }` the local name denotes a number, and the empty inner block still returns the standard constructor. A discarded effect description followed by the implicit unit result performs no effect.
 
 For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Unit ℓ [] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
+
+## A match that computes its result type
+
+For the [source definitions of `Pick` and `choose`](type-system.md#checking-a-match-result), take `Bool : (U 0)` with nullary constructors `True` and `False`. Neither constructor supplies fields or induction hypotheses. Written with the core eliminator, the definitions have the following bodies.
+
+```text
+Pick b   = elim Bool 1 [] (λ _. U 0) {True ↦ Nat, False ↦ Bool} [] b
+choose b = elim Bool 0 [] Pick       {True ↦ 7,   False ↦ False} [] b
+```
+
+In the first line the motive returns `U 0`, which itself belongs to `U 1`. The branch expressions `Nat` and `Bool` each inhabit `U 0`. In the second line `Pick` returns a small type. At `False` that type reduces to `Bool`, so the `False` constructor checks there. At `True` it reduces to `Nat`, and `choose True` returns 7. With a bound variable `b`, the checked result type stays `Pick b`; neither branch is chosen by type inference.
 
 ## Natural numbers
 
@@ -151,6 +168,25 @@ scrutinee = xs : Vec A (S n)
 ```
 
 The `Nil` branch checks at `Unit`, and the `Cons` branch checks at `A`. The resulting type reduces to `A` at the supplied index `S n`. This derives the single-arm source example without a primitive cast or an unchecked assertion that the missing arm is impossible. A scrutinee of type `Vec A (double n)` with unknown `n` does not give the same reduction. [Surface coverage](type-system.md#coverage-for-indexed-matches)
+
+### Returning a tail at a refined index
+
+The following source function uses both disjointness of constructors and injectivity of successor. Its result mentions the caller's `n`.
+
+```sigmal
+tailOf = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = ^ xs {
+    Cons(k, a, tail) => tail;
+};
+```
+
+Fix `A` and `n`. Use the vector recursor at the motive `Q i ys = Eq Nat i (S n) -> Vec A n`. It returns a function asking for evidence of the index at which the source match is performed. The two core branches account for both constructors.
+
+- In the `Nil` branch, assume `e : Eq Nat 0 (S n)`. Define `Z : Nat -> U 0` by Nat elimination with `Z 0 = Unit` and `Z (S j) = Empty`. Transport `unit : Z 0` along `e` to obtain a value of `Z (S n)`, which reduces to `Empty`. Empty elimination then supplies `Vec A n` under that assumption. This branch needs no source arm or inhabitant of `Empty` in the caller's context.
+- In the `Cons` branch, take the fields `k, a, tail`, the unused recursive hypothesis, and `e : Eq Nat (S k) (S n)`. Define `pred 0 = 0` and `pred (S j) = j` by Nat elimination. Congruence of `pred` along `e` gives `p : Eq Nat k n`. Congruence itself is equality elimination, with reflexivity in its sole branch. Transport `tail : Vec A k` along `p` in the family `λ j. Vec A j` to obtain `Vec A n`.
+
+Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons A n a tail`, both congruence and transport reduce on reflexivity, leaving the original tail. Every step uses the [ordinary equality and empty eliminators](#equality-and-empty-elimination). If the input were `Vec A (double n)` for unknown `n`, assuming the empty case would give `Eq Nat 0 (double n)`. The expression `Z (double n)` can stay stuck. This derivation supplies no contradiction for omitting that arm.
+
+The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
 ## Equality and empty elimination
 

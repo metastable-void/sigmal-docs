@@ -50,6 +50,8 @@ A function supplied only by the host is opaque to the type checker by default. T
 
 For example, suppose a Sigmal library defines `inc : Nat -> Nat` as the successor function. The checker uses that definition to reduce `$ { inc 1 }` to `$ { 2 }`. Compiled code may use a host implementation that agrees with the definition. If `inc` has only a host implementation and no trusted reduction rule, `inc 1` still has type `Nat`, but `$ { inc 1 }` fails to typecheck because its level cannot normalize to a concrete number.
 
+To implement a checked pure operation at runtime, a host replacement must produce a value permitted by the checked operation for every supported input and preserve its observable behavior under the entry's resource contract. For example, a host optimization for exact `Nat` successor cannot use a wrapping machine increment for all inputs. Returning a truncated number after overflow would invalidate callers that used the checked definition. A routine whose answer depends on an unpassed clock or mutable global needs an explicit effect interface. A replacement callable by the backend does not make its machine code available to kernel conversion.
+
 Allocation and device access remain explicit effects. The checker can normalize a description of a read without executing the read or using its runtime result in a proof.
 
 ## Trusted reduction rules

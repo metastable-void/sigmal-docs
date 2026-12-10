@@ -28,6 +28,31 @@ A unit can return the [universe-generic identity function](core/type-system.md#f
 
 If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can use `.api.id 0 Nat 3` to obtain `3` and `.api.id 1 ($ { 0 }) Nat` to obtain `Nat`. Both projections select the same function.
 
+## Returning a locally defined type
+
+A unit can return a type defined inside a block, including one whose constructors mention an outer argument. The local binding leaves scope at the closing brace. The returned value still carries the checked family and the arguments captured by its definition.
+
+```sigmal
+makeBox = \ (A : $ { 0 }) -> $ { 0 } = {
+    Local = #@{} { Wrap : A -> Local; };
+    Local
+};
+makeBox
+```
+
+Suppose the resolver supplies this unit as `.boxes`. A consumer can use the returned family without the producer's local name.
+
+```sigmal
+Small = .boxes Nat;
+Flag = .boxes Bool;
+box : Small = Small.Wrap 7;
+^ box { Wrap(n) => n; }
+```
+
+The result is `7 : Nat`. Both calls to `.boxes` reach the same anonymous brand site. The constructor in `Small` takes a `Nat`; the one in `Flag` takes a `Bool`. Checking `b : Flag = box;` therefore fails. Calling `.boxes Nat` again yields the same type as `Small`.
+
+To close a result, substitute transparent local bindings into its type where needed and retain a checked declaration for each local family the result still references. Abstract the free enclosing variables required by that declaration or its interface, together with the variables needed by their types, in dependency order. Apply the captured arguments to the declaration and to its constructor and eliminator references. Here `Small.Wrap` already carries the brand and `A = Nat`, so its only source argument is the payload. The consumer needs the resulting declarations and dependencies for [separate checking](#checking-a-separately-supplied-value). It needs no access to the producer's lexical scope. Any runtime borrow captured by a returned value still has to satisfy its [ownership contract](ownership.md#ownership-at-a-compile-unit-boundary).
+
 ## Importing a theorem
 
 Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Eq.Refl Nat 0; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because the same proof cannot fill a field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.
@@ -51,7 +76,7 @@ A consumer checking the same logical unit revision under the same profile must o
 | Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
 | Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Check the declaration before deriving its recursor. |
 | Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
-| Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage and borrow contract](machine-and-memory.md#ownership-at-a-compile-unit-boundary), respectively. |
+| Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage and borrow contract](ownership.md#ownership-at-a-compile-unit-boundary), respectively. |
 
 For example, let `.ids` and `.again` resolve to the same revision of a unit returning `&@{} { value : Nat; }`. With `Nat` in scope, this consumer returns `7` through either resolver representation.
 
@@ -63,7 +88,7 @@ y.value
 
 If `.again` instead names a *different logical unit* with identical source, checking the initializer of `y` fails. If both producers intentionally use the same imported key for the same payload, the initializer checks. A consumer can also qualify a constructor of a returned inductive family directly. When `.vectors` supplies the book's `Vec`, `.vectors.Nil Nat` has type `.vectors Nat 0`. The consumer gains a lexical name for that value only by binding it or importing a record field.
 
-A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](machine-and-memory.md#what-a-safe-interface-must-preserve)
+A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
 ## Resolver
 
@@ -95,7 +120,7 @@ A unit can also return a [local unique symbol](core/type-system.md#identity-of-a
 
 ## Bringing record fields into scope
 
-`&{ ... } = expr;` binds the immediate named fields of a record in the current lexical scope. The three dots are a single wildcard in this binding pattern. The fields come from the static record type of `expr`. The right-hand side is evaluated once.
+`&{ ... } = expr;` binds the immediate named fields of a record in the current lexical scope. The three dots are a single wildcard in this binding pattern. The fields come from the static record type of `expr`. The right-hand side is evaluated once. A [nominal record](core/syntax.md#destructuring-nominal-values) supplies its public fields through the same projections. The original value keeps its nominal type.
 
 For example, suppose the resolver supplies `.std.core.prelude` with exactly the fields `Nat` and `Bool`. Then
 

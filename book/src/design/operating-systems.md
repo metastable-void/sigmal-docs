@@ -8,6 +8,8 @@ A filesystem is one possible OS service. Neither a running program nor the compi
 
 An OS library may use the [foreign function interface](ffi.md) to call existing library code. Other libraries can use that same interface on targets without an OS.
 
+An OS library can return a handle owned by a safe scope. When that scope exits normally with the handle still in its care, the program's explicit effect handler executes its close. An interface that borrows a caller-owned handle leaves responsibility for closing it with the caller. A handler closing several owned handles documents their order, and the resource API specifies how it reports a close failure alongside the body result. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
+
 ## A reader shared between two environments
 
 A byte consumer can take a reader, a handle, and the sequencing operations for `M`. For this interface the reader offers `next : Handle -> M (Result (Option U8) ReadError)`. The handle is borrowed for each pending read. The caller retains ownership and keeps it valid until that read completes or cancellation is confirmed. Executing a request attempts to obtain one byte. Its completed result has the following meanings.

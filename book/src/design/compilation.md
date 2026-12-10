@@ -16,19 +16,56 @@ For the [checksum export](ffi.md#exporting-a-checksum), the module defines and e
 
 The linked module is an output artifact. The resolver supplies Sigmal’s source-level dependencies as [compile units](compile-units.md).
 
+### A memory contract for the checksum fixture
+
+Use one defined, unshared wasm32 memory for this fixture, with minimum and maximum both one 65,536-byte page. Export only `memory` and `checksum : (i32, i32) -> i32`. The module has no imports or start function. Its code and any linked support must fit the selected features and storage grants. [WebAssembly memory instances](https://webassembly.github.io/spec/core/exec/runtime.html#memory-instances) · [LLD memory options](https://lld.llvm.org/WebAssembly.html)
+
+| Half-open byte range | Use in this build |
+| --- | --- |
+| `[0, 32768)` | Reserved for the implementation's linear-memory stack, statics, and any scratch data. Any segments used for those purposes must fit here. |
+| `[32768, 65536)` | Caller-owned exchange buffer. The caller can fill it between calls. The function receives read access to the specified slice until return. |
+
+After instantiation, write bytes 17, 42, and 255 at offsets 32768 through 32770. Call `checksum(32768, 3)` and expect 314. Call `checksum(32769, 2)` and expect 297. The call `checksum(65536, 0)` returns zero. A one-byte input at 65536 is outside memory. A one-byte input at 32767 is inside memory but outside the caller's grant. Both violate the call precondition. The host must leave the lent bytes stable during the call. The artifact's exposed memory size alone cannot establish ownership of a nonempty range.
+
+A WebAssembly test script can make the three calls without an OS import. Place these commands immediately after instantiating the linked module under test. The caller imports that instance's memory and initializes the three bytes in its granted range. The three assertions call the actual exported function through the caller's re-export. [WebAssembly linking tests](https://github.com/WebAssembly/spec/blob/main/test/core/linking.wast)
+
+```wast
+(register "subject")
+(module $caller
+  (import "subject" "memory" (memory 1 1))
+  (import "subject" "checksum" (func $sum (param i32 i32) (result i32)))
+  (data (i32.const 32768) "\11\2a\ff")
+  (export "call" (func $sum)))
+(assert_return (invoke $caller "call" (i32.const 32768) (i32.const 3)) (i32.const 314))
+(assert_return (invoke $caller "call" (i32.const 32769) (i32.const 2)) (i32.const 297))
+(assert_return (invoke $caller "call" (i32.const 65536) (i32.const 0)) (i32.const 0))
+```
+
+The page limit and split belong to this example's build inputs. A larger stack requires a different contract or code that fits this one. Another module can import its memory, support growth, or receive a different exchange range.
+
 ## Code generation
 
-Backends must give records deterministic representations and support pattern matching on inductive constructors. Symbols may use interned names, identifiers, or handles provided their equality remains structural. Universe levels are compile-time information. A target's [ABI](ffi.md) governs any representation visible outside Sigmal.
+Backends must give records deterministic representations and support pattern matching on inductive constructors. A symbol representation must preserve [symbol identity](core/type-system.md#symbols-and-static-keys), including the originating site of a local symbol. Classifying a universe uses a level at compile time. A target's [ABI](ffi.md) governs any representation visible outside Sigmal.
 
 A compiler may inline or specialize functions, eliminate unused values, or fuse operation descriptions. These transformations must preserve observable behavior and the termination of pure evaluation. For example, a backend can share the description of a [device read](machine-and-memory.md). If execution sequences that read twice, the generated code must perform both accesses in order whenever both are reached, even if the first result is unused. A backend must also preserve reads through [overlapping regions](machine-and-memory.md#storage-identity-and-overlapping-regions). Distinct parameters alone do not establish that the underlying bytes are disjoint.
 
 For identical source, resolved inputs, foreign import and export descriptions, implementation settings, and target, compilation must produce semantically equivalent artifacts.
+
+### Preserving projections and matches
+
+A record projection selects the checked key and returns the payload at its dependent field type. For example, a producer returns `&{ right = 42; left = 17; }`. A separately compiled consumer expecting fields in the order `left, right` must get 17 from `r.left`. The build may use a shared layout or insert a conversion between agreed layouts at the boundary. Interpreting the first stored field as `left` solely because the consumer listed it first would return 42.
+
+A match selects the branch for the checked family's constructor key and passes that constructor's fields in their checked order. If one unit lists `Nil` first in its vector family and another lists `Cons` first in the same structural family, a produced `Nil` must enter the `Nil` arm on either side. A tag derived from declaration order needs a compatible mapping at their boundary. An adapter that exposes tags to foreign code also needs an explicit ABI layout. [Family comparison](core/kernel-inductives.md#comparing-separately-declared-families) · [Foreign records](ffi.md#foreign-record-layout)
+
+For a [nominal wrapper](core/kernel-inductives.md#destructuring-at-a-fixed-brand), lowering can represent a one-field value directly by its payload when all uses allow that representation. Projecting `value` from the example `UserId` still returns 7. The caller must first pass the nominal type and ownership checks. Identical machine representations cannot authorize a conversion or an extra move.
 
 ### Erasure and storage at an entry point
 
 Lowering may remove an argument or field when all uses that survive specialization can be implemented without its runtime value. Check this at the uses. A `Nat` parameter can classify a universe in one expression and be the function's returned integer in another. A field containing a type can determine the layout or calling convention of a retained value. A dictionary can select which arithmetic or device operation executes. Removing their source representations is valid only when the generated program still makes each required choice.
 
 For example, specializing `identity 0 Nat` can remove its type argument. Specializing a function that returns its level argument at 3 must still return the number 3. Projecting the `default` field of a checked `HasDefault` must produce the stored payload in its actual representation. An equality proof used only to type a transport can be erased if lowering preserves the value and its required representation on both sides. A compiler cannot drop a branch or a computationally used field solely because its author described it as a proof.
+
+If a safe scope closes an owned handle on normal exit, the generated code must preserve the close requested through its handler even when the returned `Unit` value is unused. Building a description without executing it has no such observable close. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
 
 An entry contract must account for the storage its generated code uses. A backend may place a nonescaping closure in granted stack space, statically reserve finite storage, or use an explicitly supplied allocator. An escaping value must outlive its last use. If the selected implementation needs a storage service the entry cannot supply, that implementation cannot produce a conforming artifact for the entry. A lowering that fits the available resources remains possible. Resource exhaustion during execution follows the declared target contract. It cannot justify returning a truncated `Int` or providing a proof in the checker.
 
@@ -68,3 +105,26 @@ For snapshot C change the body of `impl` to `0`. Now the same call must return z
 The first native artifact covered by reproducible mode is an x86-64 ELF shared library. Compare the entire `.so` as the linker writes it, including ELF headers, section contents and ordering, padding, and any emitted build ID, debug information, or timestamps. For the [checksum export](ffi.md#exporting-a-checksum), the acceptance test compares the two files byte for byte and calls each library from the same C program.
 
 Packaging and signing are separate steps with their own inputs. Reproducibility guarantees for their outputs, for native executables, and for other targets such as PE and EFI remain open.
+
+#### Calling the native checksum
+
+For the native fixture, emit position-independent x86-64 code through LLVM and link an ELF64 shared object for the System V LP64 C ABI. The ordinary loader of a compatible host process maps the object and resolves the unversioned function symbol `checksum`. The caller supplies a valid call stack and the borrowed input range on each call. The shared object exports one application function and needs no external functions, shared-library dependencies, allocator, initialization routine, or process entry point for this computation. The test executable may itself use its usual C runtime. [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI) · [ELF dynamic linking](https://gabi.xinuos.com/elf/08-dynamic.html)
+
+Inspect the linked object for the x86-64 machine type, shared-object type, defined public function, and absence of required external definitions or `DT_NEEDED` dependencies. Then link this ordinary caller against the library. It returns zero on success. The empty call must work without dereferencing or doing arithmetic on a null pointer.
+
+```c
+#include <stddef.h>
+#include <stdint.h>
+
+extern uint32_t checksum(const uint8_t *data, size_t len);
+
+int main(void)
+{
+    const uint8_t data[] = {17, 42, 255};
+    return checksum(data, sizeof data) != 314
+        || checksum(data + 1, 2) != 297
+        || checksum(NULL, 0) != 0;
+}
+```
+
+The bare Wasm caller supplies the same three logical inputs through the [exchange buffer](#a-memory-contract-for-the-checksum-fixture). The two targets must agree on those results. Reproducibility compares the two builds of *each* target independently.

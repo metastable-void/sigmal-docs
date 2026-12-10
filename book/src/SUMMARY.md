@@ -18,6 +18,7 @@
 # Systems programming
 
 - [Machine and memory](design/machine-and-memory.md)
+- [Ownership and cleanup](design/ownership.md)
 - [Effects and handlers](design/effects.md)
 - [Errors and abort](design/errors.md)
 - [Operating systems](design/operating-systems.md)
@@ -26,6 +27,6 @@
 
 ---
 
-[Open design questions](design/open-questions.md)
+[Design decisions and open questions](design/open-questions.md)
 
 [Specification gaps for implementers](design/implementation-gaps.md)

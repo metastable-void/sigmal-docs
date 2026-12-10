@@ -42,7 +42,7 @@ Checking against an expected type uses conversion. If `Γ ⊢ t : A`, `B` is a w
 (let x A v t)          →  t[v/x]
 ```
 
-Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the interface supplies a trusted reduction rule. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The kernel applies [no function or record eta rule](type-system.md#conversion-and-proofs). A comparison dictionary is an ordinary argument and cannot add a conversion rule.
+Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the selected [versioned kernel profile](index.md#trusted-reduction-rules) supplies a rule for that declaration. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The kernel applies [no function or record eta rule](type-system.md#conversion-and-proofs). A comparison dictionary is an ordinary argument and cannot add a conversion rule.
 
 ## Conversion in this fragment
 

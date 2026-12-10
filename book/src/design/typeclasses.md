@@ -122,4 +122,8 @@ The operations in these examples carry no proofs of laws. Code that needs a law,
 
 Signed saturating addition gives a concrete counterexample to associativity. In `I8`, adding 127 and 1 saturates to 127, then adding −1 gives 126. Adding 1 and −1 first gives zero, so the other grouping gives 127. An `Add 0 I8` dictionary alone cannot justify regrouping those additions.
 
+Two dictionaries of type `Monad Option` can produce different results from the same call. Let both implement `pure A x` as `Option.Some A x`. The first dictionary's `bind A B input k` applies `k` to the payload of `Some` and returns `Option.None B` for `None`. The second dictionary's `bind` always returns `Option.None B`. Both operations have the declared types.
+
+For `m : Monad Option`, evaluate `m.bind Nat Nat (m.pure Nat 3) (m.pure Nat)`. With the first dictionary the result is `Option.Some Nat 3`. With the second it is `Option.None Nat`. Replacing that call with `m.pure Nat 3` would change the second program's result. The left-identity law would justify this rewrite only for an implementation that satisfies it.
+
 The compiler may inline a projection or specialize a known dictionary. Any optimization must preserve the caller's choice of implementation. Any future notation for monadic sequencing must desugar to operations on an explicit dictionary.

@@ -160,7 +160,7 @@ An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type
 
 In `Bool = #{ … };`, the constructor signatures can refer to the family being checked as `Bool`. In `Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #{ … };`, they can refer to `Vec` at its declared family type. The same rule applies to a nominal family body. Check the header before introducing the self-reference, then check the constructor signatures under that reference. A later sibling definition is out of scope. Every recursive occurrence must pass [declaration checking](kernel-inductives.md#checking-a-directly-recursive-declaration).
 
-An ordinary definition still takes effect after its initializer. With no outer `x`, `x = x;` fails. Structural recursion in function bodies has its own [recursor rule](type-system.md#structural-recursion-and-induction).
+An ordinary definition still takes effect after its initializer. With no outer `x`, `x = x;` fails. In a recursive function body, a self-call must elaborate to a [recursive result supplied to the current arm](type-system.md#a-recursive-call-in-a-match-arm).
 
 ### Declaring a local unique symbol
 
@@ -222,9 +222,9 @@ _ ($ { 0 }) = Nat;
 
 The first registration supplies `3` wherever a `Nat` argument needs a default, regardless of the parameter’s name. Thus `next` is `inc 3`. The second supplies a type, so `idNat` is `identity 0 Nat`. In `value`, the first hole takes `Nat` from the default for `$ { 0 }`. Rerunning inference gives the second hole expected type `Nat`, whose default is `3`. The call elaborates to `identity 0 Nat 3`. In `flag`, the supplied argument `b` determines the missing type as `Bool` during ordinary inference.
 
-An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = False;` before the call makes it elaborate to `identity 0 Bool False` and yield `False`.
+An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = Bool.False;` before the call makes it elaborate to `identity 0 Bool Bool.False` and return the `False` constructor.
 
-The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../machine-and-memory.md#unsafe-access-and-ownership), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
+The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../ownership.md#what-a-safe-interface-must-preserve), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
 
 #### Nested calls and expected types
 
@@ -282,7 +282,7 @@ The inner `-1` uses `i64Neg.neg`. The `-1` in the record uses `i32Neg.neg`.
 
 A block and a compile-unit body elaborate to the same local definitions around their result. For an ordinary definition, `{ x = v; e }` means “let `x` be `v` in `e`.” The checker can use `v` when checking dependent types in `e`. It substitutes local definitions into the result type as needed to express it in the enclosing scope, avoiding capture. For example, `{ T = Nat; x : T = 0; x }` has type `Nat` outside the block.
 
-Every definition must typecheck, including unused ones. Local inductives and recursive functions obey the usual [positivity and structural recursion rules](type-system.md#structural-recursion-and-induction). Returning an effect description leaves execution to its handler. Returning a closure or deferred action preserves the [borrow requirements on its captures](../machine-and-memory.md#borrows-in-deferred-computations).
+Every definition must typecheck, including unused ones. Local inductives and recursive functions obey the usual [positivity and structural recursion rules](type-system.md#structural-recursion-and-induction). A [locally defined type](../compile-units.md#returning-a-locally-defined-type) can escape with its captured arguments and checked constructor interface. Returning an effect description leaves execution to its handler. Returning a closure or deferred action preserves the [borrow requirements on its captures](../machine-and-memory.md#borrows-in-deferred-computations).
 
 **Parsing braces.** A record or wildcard pattern (`&`), inductive (`#`), universe (`$`), or symbol injection (`@`) consumes its own braces. A bare block can be an argument, so `f { x }` means `f ({ x })`. In a match scrutinee or motive, a bare `{` at the header’s delimiter depth opens the arms of the innermost pending match. Thus `^ f x { ... }` matches on `f x`, and `^ x : P { ... }` uses `P` as the motive. Parenthesize a block at that level, as in `^ f ({ x }) { ... }` or `^ x : ({ P }) { ... }`. An arm result can start directly with a block.
 
@@ -339,7 +339,7 @@ asNat = \ (b : Bool) -> Nat = ^ b {
 asNat
 ```
 
-Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). Omitting the motive in a non-dependent match uses the constant family returning the match's result type.
+Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
 
 ### Referring to constructors
 
@@ -362,13 +362,27 @@ one = prepend 0 7 empty;
 
 The expression `Nil` binds `xs` to the empty list. The pattern `Nil` matches the empty vector. The partial application `prepend` fixes the element type and still expects the tail length, element, and tail. Replacing `Vec.Nil Nat` in the definition of `empty` with bare `Nil` fails because the lexical value has type `List Nat`. Without the first binding or another lexical import, bare `Nil` in the definition of `xs` is unbound even at that expected type. [Core constructor references](kernel-inductives.md#core-forms)
 
+### Binding constructor fields
+
+Write the key alone for a nullary constructor. For a constructor with fields, give its patterns in field order inside parentheses, separated by commas. The count must match the constructor's field telescope. The pattern does not take the family's uniform parameters or the induction hypotheses generated by its recursor.
+
+```sigmal
+first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = ^ xs {
+    Cons(k, x, tail) => x;
+};
+```
+
+Here `Cons` binds its stored length `k`, its head `x : Nat`, and its tail `tail : Vec Nat k`. Matching its result index `S k` with `S n` refines `k` to `n` in the arm. The `Nil` result index is zero, so that arm is impossible. Omitting the binder for `k` would give the wrong arity. In an equality match, `Refl` takes no pattern arguments because its type and fixed endpoint are family parameters.
+
+Each bound name scopes over that arm's result. The same name may be used in another arm. A name bound twice in one pattern is an error. For a dependent constructor field, substitute the preceding field arguments into its type as the constructor signature requires. The [kernel branch rule](kernel-inductives.md#generating-the-branch-hypotheses) also supplies recursive hypotheses for the fields that have children. An ordinary case analysis can ignore them.
+
 ### Nominal type expressions
 
 `&@ Id { ... }` evaluates to a nominal record type. `#@ Id { ... }` evaluates to a nominal inductive type. The operand after the marker supplies identity. Neither expression binds that operand as a type name or adds names to the enclosing scope. To name the result, use an ordinary binding. The binding's terminating semicolon belongs to that definition. A compile unit can also return a nominal type expression directly.
 
 For a type that only needs its own identity, write `&@{} { fields }` or `#@{} { constructors }`. These abbreviate `&@ @{} { fields }` and `#@ @{} { constructors }`. The empty braces in the identity position introduce a single anonymous local symbol at that source site. The next brace group is the body. For example, `&@{} {}` returns a nominal type with an empty record payload. A body is required even when it has no fields.
 
-Both spellings elaborate directly to the same branded family application with `(localSym s)` as its identity argument. The shorthand introduces no second site. Two written occurrences have distinct sites. Evaluating one occurrence twice, importing its result twice, or inlining its enclosing function preserves its site.
+Both spellings elaborate directly to the same branded family application with `(localSym s)` as its identity argument. The shorthand introduces no second site. For example, `X = &@{} {}; Y = &@ @{} {};` binds two distinct types. Each initializer contains its own site, even though both payloads are empty. To give the second name the first type, write `Y = X;`. Evaluating one occurrence twice, importing its result twice, or inlining its enclosing function preserves its site.
 
 Supply an explicit identity when separately written expressions need to agree. For example, two units can import the same local key as `.keys.user` and each evaluate `&@ @{ .keys.user } { value : Nat; }`. Both then use the same key and the same payload type.
 
@@ -401,6 +415,35 @@ Box
 ```
 
 Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The exact symbolic runs `&@` and `#@` introduce the forms when followed by their identity operand and brace body. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
+
+### Destructuring nominal values
+
+For a nominal record, project a public field with `u.value` or bind all its named fields with the existing record wildcard. The type of the right-hand side determines the interface. To require a particular identity, give the input its nominal type.
+
+```sigmal
+UserId = &@{} { value : Nat; };
+readUser = \ (u : UserId) -> Nat = {
+    &{ ... } = u;
+    value
+};
+u : UserId = &{ value = 7; };
+readUser u
+```
+
+The wildcard evaluates its right-hand side once and binds `value` to its field projection. In this example, the body could simply be `u.value`. To select a single field under another name, write `n = u.value;`. The [wildcard binding rules](../compile-units.md#bringing-record-fields-into-scope) also apply here. A nontext key requires an explicit projection such as `n = u.@{ key };`, and a field name that already has a binding in the same scope would make the wildcard fail. Given a separately branded `OrderId` with the same public field, a caller can also project its number. Passing an `OrderId` directly to `readUser` fails at the argument. An alias of `UserId` passes. Destructuring does not retag the input or introduce a name for its brand. A function over an arbitrary `T : $ { 0 }` needs an explicit interface to get a field out of `T`. For example, it can take `get : T -> Nat` and return `get x`. Each caller supplies the accessor for its own type.
+
+Dependent fields keep their types when opened. For `Package = &@{} { A : $ { 0 }; item : A; };` and `p : Package`, the body `{ &{ ... } = p; item }` has type `p.A`. The wildcard binds `A` to `p.A` and `item` to `p.item`. The extracted item can be returned at `Nat` only when the checker can establish the required type equality.
+
+For a nominal inductive, match using the constructor keys in the scrutinee's family. With `Box` as defined above, this unit returns `7`.
+
+```sigmal
+unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap(x) => x; };
+unbox (Box.Wrap Nat 7)
+```
+
+The pattern binds `x : Nat`. The checked family supplies the brand and the parameter `Nat`. Neither appears as a pattern binder. A separately branded family can expose a constructor also named `Wrap`, but its value fails the argument check for `unbox`. Matching an indexed nominal family also uses its checked indices for coverage and branch refinement.
+
+An owning field or constructor argument carries its usual usage obligations into the binding. The safe checker permits a move out of an independently owned field and requires a checked split when cleanup needs the intact value. [Core expansion](kernel-inductives.md#destructuring-at-a-fixed-brand) · [Partial moves](../ownership.md#moving-one-field-of-a-record)
 
 ### Empty record notation
 

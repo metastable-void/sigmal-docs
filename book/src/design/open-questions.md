@@ -1,12 +1,14 @@
-# Open design questions
+# Design decisions and open questions
 
-These are proposals for review. The linked specification pages record the decisions already made. The examples below are cases a future checker or backend should be able to distinguish.
+Each numbered decision links to the chapter that defines its rule. The sections after the table describe outstanding choices and examples a checker or backend can use to distinguish them.
 
 The [specification gaps for implementers](implementation-gaps.md) include questions that arise when two settled rules interact.
 
-## Where to start
+<a id="where-to-start"></a>
 
-| Review order | Decision | What depends on it |
+## Decision history
+
+| ID | Question | Adopted rule |
 | --- | --- | --- |
 | 1 (settled) | [Can a compile unit return a universe-generic function?](core/type-system.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
 | 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
@@ -67,9 +69,11 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 57 (settled) | [How does an expression request its own nominal identity?](core/syntax.md#nominal-type-expressions) | `&@{} { … }` and `#@{} { … }` abbreviate an explicit `@{}` identity. Supply the same key at different sites when their identities should agree. |
 | 58 (settled) | [Which family arguments are parameters?](core/kernel-inductives.md#inferring-the-parameter-prefix) | Infer the longest leading prefix passed unchanged at every constructor result and recursive occurrence. Record the parameters and remaining indices explicitly in checked core. |
 | 59 (settled) | [How does a bare constructor name resolve?](core/syntax.md#referring-to-constructors) | Expressions use lexical lookup. Match patterns select the key from the scrutinee's family. Qualifying a constructor gives a value that can be bound or partially applied. |
-| 60 (settled) | [Who enforces ownership across compile units?](machine-and-memory.md#ownership-at-a-compile-unit-boundary) | An upper-layer checker verifies moves and borrows at compile time. Each safe interface publishes checked usage and borrow information. |
-
-The first sixty decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+| 60 (settled) | [Who enforces ownership across compile units?](ownership.md#ownership-at-a-compile-unit-boundary) | An upper-layer checker verifies moves and borrows at compile time. Each safe interface publishes checked usage and borrow information. |
+| 61 (settled) | [What closes an owned OS handle at scope exit?](ownership.md#scope-exit-cleanup) | Normal exit arranges cleanup through the function's explicit effect handler. Moving the handle transfers the obligation. |
+| 62 (settled) | [Who chooses the order of cleanups in a scope?](ownership.md#cleanup-order-and-failure) | The enclosing resource handler chooses and documents the observable order, respecting outstanding uses. |
+| 63 (settled) | [How are body and cleanup failures reported?](ownership.md#cleanup-order-and-failure) | The resource API declares the policy. It receives the body outcome and the cleanup outcomes. |
+| 64 (settled) | [When may a caller move one record field?](ownership.md#moving-one-field-of-a-record) | Independently owned fields can move separately. A whole-record obligation requires a checked splitting operation. |
 
 ## Core and proof checking
 
@@ -77,7 +81,7 @@ The first sixty decisions are settled. Reproducibility for other native artifact
 
 Decision 1 settled the status of an unapplied universe-generic function. It is a first-class value. The [type system](core/type-system.md#functions-over-finite-universe-levels) gives the level of its type, and the [compile-unit example](compile-units.md) shows a consumer calling the same imported field at two finite levels. Agda’s `Setω` provides a precedent for a sort above the finite universes. [Agda universe levels](https://agda.readthedocs.io/en/latest/language/universe-levels.html)
 
-Decision 33 requires an [explicit lift between distinct finite levels](core/type-system.md#crossing-finite-universe-levels). The first profile keeps ω and its successors internal to the checker.
+Decision 33 requires an [explicit lift between distinct finite levels](core/type-system.md#crossing-finite-universe-levels). The first profile keeps ω and its successors internal to the checker. The [specialization example](core/type-system.md#a-level-that-changes-after-specialization) tests the remaining open-level rule with one finite outcome and one outcome at ω.
 
 ### Recursion and induction
 
@@ -89,7 +93,7 @@ Direct syntax for recursion by a proved measure remains open. In Euclid’s algo
 
 Decision 3 adopts [explicit premises](core/type-system.md#host-supplied-evidence). A theorem can travel through several compile units with its conditions intact. The [import example](compile-units.md#importing-a-theorem) shows both discharging a premise and passing it on to another caller.
 
-[Proof replay](core/index.md#checking-an-imported-declaration-again) requires a recoverable claim and core evidence with their transitive dependencies and kernel rules. The portable encoding remains open. A certificate is one possibility if its decoder can reconstruct the required evidence. In either case, try replaying the dictionary example on a host that has only the executable implementation of the field. The conditional theorem should check on either host. Applying it at `1` with that dictionary must fail.
+[Proof replay](core/index.md#checking-an-imported-declaration-again) requires the claim, checkable evidence, its dependencies, and the selected kernel rules. With only an executable implementation of the evidence field, the consumer can check the theorem with its premise still explicit. At `n = 0`, `Eq.Refl Nat 0` discharges the premise. At `n = 1`, the executable alone cannot produce checked evidence of `Eq Nat 0 1`. The portable encoding for exchanging this material remains open.
 
 Decision 36 fixes the [authority for trusted reduction rules](core/index.md#trusted-reduction-rules). The first profile still needs its primitive inventory and computation equations.
 
@@ -99,7 +103,7 @@ Decision 34 settles [record and function eta](core/type-system.md#conversion-and
 
 The [family comparison](core/kernel-inductives.md#comparing-separately-declared-families) for separately declared singly recursive families pairs their recursive binders and compares all constructor keys, field types, and result indices. If mutual families are admitted, their declaration groups will need a corresponding rule.
 
-Decide separately what survives compilation. An ordinary dependent pair can carry data used by a running program. Calling a field a “proof” is insufficient grounds for discarding it. One option is to retain computationally used fields and erase only values established irrelevant by analysis. Another is to expose a checked erased-argument discipline. Idris 2 uses multiplicities to distinguish erased, linear, and unrestricted arguments. I would prototype explicit erasure for proof-only inputs. Accept a bounds proof used only during checking, and reject a computation that branches at runtime on an erased input. Verify that the `default` payload of `HasDefault` survives when projected. [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) require lowering to preserve every runtime use. An equality proof used only to check transport can disappear. The `default` payload of `HasDefault` must survive when the program returns it. Source annotations that would require a proof or argument to be erased remain an open design choice.
 
 ### Symbols, binders, and imports
 
@@ -117,7 +121,7 @@ Decision 15 settles tokenization for runs of [ordinary symbol characters](core/s
 
 Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](machine-and-memory.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
-Decision 60 requires [checked ownership information at each safe boundary](machine-and-memory.md#ownership-at-a-compile-unit-boundary). Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
 **Rust cross-check.** The Rust type checker accepted two successive calls to a moved closure that increments a byte. It also accepted copying a closure that shares a read borrow. A generic helper requiring `Copy` rejected a tuple containing the mutable closure (`E0277`), using the original binding after moving it failed (`E0382`), and keeping two futures that mutably borrow the same closure failed (`E0499`). Dropping the backing vector while a closure could still read it failed (`E0505`).
 
@@ -125,19 +129,19 @@ Decision 60 requires [checked ownership information at each safe boundary](machi
 
 A [checked runtime split](machine-and-memory.md#checked-ranges-and-disjoint-subregions) can establish disjointness for adjacent ranges, including splits at the endpoints. A general interface for caller-provided disjointness evidence remains open.
 
-The [pending-operation rules](machine-and-memory.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Normal scope-exit cleanup, abort-time reclamation, and reference-count cycles still need target or library rules.
+The [pending-operation rules](machine-and-memory.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Abort-time reclamation and reference-count cycles remain open.
 
 ### Effect interfaces and optimization
 
 `Free Op A` in the [effect draft](effects.md#the-free-construction) returns a type in `$ { 1 }` for `A : $ { 0 }`. The `Monad` example expects a constructor from `$ { 0 }` to `$ { 0 }`. The [two-universe sequencing interface](effects.md#sequencing-across-two-universes) supplies both operations for this encoding. A library can still choose smaller operation codes or direct capability records. A separate question is whether to track the complete set of effects in function types. One option keeps the capabilities as the complete interface. Another lets the type carry a row, a collection of allowed effects. This makes effect combinations visible to callers at the cost of rules for row equality and composition. Koka gives a worked example of row-typed effects. [Sigmal typeclasses](typeclasses.md) · [Koka effect types](https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types-2/)
 
-Which laws may a compiler exploit? The current spec allows ordinary operation dictionaries without proofs. A dictionary named `Monad` is insufficient evidence for reassociating calls to its `bind`. I suggest keeping the operation dictionaries small and packaging law proofs in a separate interface for clients that need them. Inline a known projection or fuse a particular implementation when its semantics justify it. Rewriting by an algebraic law would require checked evidence or a separately justified compiler rule. Publishing specialization material for separate compilation can improve performance but adds a versioned interface and invalidation costs. GHC documents cross-module specialization and rewrite rules as distinct mechanisms. Test with two explicit dictionaries for the same carrier that sequence requests differently. The optimized program must preserve the selected dictionary and its observable requests. [GHC specialization pragmas](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/pragmas.html) · [GHC rewrite rules](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/rewrite_rules.html)
+The [dictionary rules](typeclasses.md#laws-and-optimization) require optimizations to preserve the implementation chosen by the caller. The two `Monad Option` dictionaries in that chapter disagree on a closed call. Neither the carrier nor the dictionary type licenses a rewrite by a monad law. Which specialization information an implementation publishes remains open. Its [checked interface](compile-units.md#checking-a-separately-supplied-value) must preserve the same judgments across units.
 
 ### Failure and scoped control flow
 
 The [error convention](errors.md) already uses `Result` and an explicit abort capability. The open syntax choice is whether explicit matching is sufficient or a shorthand merits a place in the grammar. If `?` is proposed, decide its propagation boundary inside a nested lambda, its interaction with `M (Result A E)`, and its interaction with symbolic names. Rust’s `?` on `Result` can convert the error using `From`. Sigmal requires explicit conversions. I would retain the agreed match expansion and defer a new spelling until an example with two different error types has an unambiguous expansion. Test an error in an effect continuation and verify the outer computation’s following step is skipped exactly where intended. [Rust propagation semantics](https://doc.rust-lang.org/reference/expressions/operator-expr.html#the-try-propagation-expression)
 
-**Abort policy.** An abort-only first target is compatible with the current capability. Adding unwind across frames requires a cleanup policy and a calling convention understood by both sides of an FFI call. A decision for native targets need not apply to firmware or bare Wasm. First decide what an external caller observes on abort. One option lets recoverable failures to cross the boundary through an explicitly represented result. Defer cross-language unwinding until a target contract specifies its cleanup behavior. [Rust on unwinding across FFI](https://doc.rust-lang.org/nomicon/ffi.html#ffi-and-unwinding)
+**Abort at a foreign boundary.** A target with a nonreturning abort handler delivers no ordinary result on that path. A recoverable failure can cross a foreign boundary through an explicitly represented return value. The [boundary contract](errors.md#executing-an-abort-at-a-boundary) gives the two outcomes for a read followed by a continuation. Cross-language unwinding still requires a target-specific calling convention and cleanup policy.
 
 ### Executing a repeating effect
 
@@ -151,7 +155,7 @@ Decision 9 requires an [explicit memory contract for each entry point](machine-a
 
 Decision 10 leaves invalid [raw memory accesses](machine-and-memory.md#raw-memory-access) to the target contract. Native C and bare Wasm checks modeled a 16-byte region with `42` in its last byte. Each returned `42` at offset 15 and took the bounds-error branch at offset 16. A counter confirmed that the second call issued no load. In the Wasm check, region offset 16 was the first address past linear memory. A direct raw byte load at that address trapped.
 
-An ordinary RAM read, a consuming device read, and a synchronization operation have different obligations. LLVM preserves the count and relative order of volatile operations but volatile alone does not synchronize threads. I would describe observations per operation and defer a concurrency memory model until there is a concrete shared-memory use. The existing examples give two checks. Overlapping RAM views observe the successful store of 42. A consuming device read requested twice consumes two bytes even if the first result is unused. Only lower an exclusivity guarantee to LLVM alias information when it is justified for that use. [Sigmal overlapping views](machine-and-memory.md#storage-identity-and-overlapping-regions) · [LLVM volatile memory accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses)
+The [LLVM lowering rules](compilation.md#lowering-selected-arithmetic-and-memory-operations) spell out the observations for RAM and consuming device reads. Overlapping RAM views see the completed store of 42. Two consuming reads in sequence each take a byte, even if the first result is unused. Volatile alone supplies no interthread synchronization. A shared-memory target still needs a concurrency contract. [LLVM volatile memory accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses)
 
 ### Foreign calls and layout
 
@@ -159,7 +163,7 @@ Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-forei
 
 The [checksum example](ffi.md#exporting-a-checksum) was exercised with a Rust implementation compiled for a native C caller and a bare wasm32 caller. Both returned `314` for all three bytes, `297` for the last two, and `0` for empty input. The native caller passed a null pointer for the empty input. The Wasm caller passed the end offset of the exported memory. These runs checked the calling conventions independently of a Sigmal compiler.
 
-Decision 6 requires an [explicit target layout](ffi.md#foreign-record-layout) for a record exposed directly. How an interface spells or references that layout remains open, as does the representation of inductive values, including constructor tags and payloads. [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html)
+Decision 6 requires an [explicit target layout](ffi.md#foreign-record-layout) for a record exposed directly. The [tagged-value example](ffi.md#encoding-constructor-values-at-a-foreign-boundary) fixes the bytes and validation for one adapter. General layout-description syntax and target-specific by-value mappings for inductives remain open. [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html)
 
 A native C caller passed and received the example header by value through a Rust function using the x86-64 System V C ABI. Both sides checked the size, alignment, and offsets. Reversing the C fields still passed the size and alignment checks and failed both offset checks.
 
@@ -179,6 +183,6 @@ Which native artifact should gain the guarantee next? A package or a signed imag
 
 ### What should be verified first?
 
-A replayable core proof, a verified type checker, and a semantics-preserving backend provide different assurances. MetaRocq studies verified checking and erasure. CompCert states its compiler guarantee in terms of observable behavior between particular source and target representations. I would start with a small checkable core format, its judgments, and positive and negative examples. A tactic or an external proof tool could emit this format without becoming part of the trusted checker. Independent replay would cover elaborator output and transitive assumptions. Verifying erasure or lowering would additionally need a semantics of observable target operations. A proof of an application parser by itself cannot certify its LLVM, ABI, or device implementation. [MetaRocq on verified checking and erasure](https://metarocq.github.io/coqcoqcorrect) · [CompCert’s verification scope](https://compcert.org/man/manual001.html)
+The [kernel fragment](core/kernel.md) specifies checkable terms for functions, local definitions, records, and directly recursive families. Independent replay should cover elaborator output and transitive proof dependencies. The remaining [kernel gaps](implementation-gaps.md#k1-a-checkable-core) include higher-level formation and a complete preservation and termination argument. A verified checker and a verified lowering pass would require separate proofs. MetaRocq studies checking and erasure. CompCert specifies compiler correctness in terms of observable source and target behavior. [MetaRocq](https://metarocq.github.io/coqcoqcorrect) · [CompCert’s verification scope](https://compcert.org/man/manual001.html)
 
 One end-to-end test would connect these decisions. Import a verified byte parser through two resolver backends, supply a borrowed buffer through an explicit target entry, check the same proof, and compare its result under a pure model, a native caller, and bare Wasm. The type and proof decisions can be reviewed before a compiler exists. The ABI and code-generation claims require actual artifacts.

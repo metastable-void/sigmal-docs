@@ -28,6 +28,30 @@ The same contract applies when Rust implements the C ABI export. Rust’s defaul
 
 The target maps a requested version to a binding it can distinguish, for example a versioned native symbol or a Wasm import module and name. Binding fails before the call if the target cannot satisfy the request. For an unversioned symbol, the author of the import is responsible for matching the provider’s declaration and safety contract. An effectful call still executes through the [effect handler](effects.md#interpretation).
 
+### When a foreign binding fails
+
+| Input | Required outcome |
+| --- | --- |
+| The build description selects a missing field or attempts to pass a proof as a 32-bit word | Reject the adapter when checking the description. There is no callable export with that contract. |
+| A native import names `checksum_v1` but the only provider exports `checksum_v2` | The required binding is unresolved. Static linking, loading, or lazy binding may diagnose it, according to the selected linker and loader. A successful call requires a provider for `checksum_v1` or a compatible adapter exported under that name. |
+| A Wasm importer requests an external function of type `(i32, i32) -> i32`; the supplied Wasm function has type `(i64, i32) -> i32` | The external function type fails the import check during instantiation. There is no instance in which to call that import. |
+| A native provider exports the requested symbol but treats `len` as an element count of four-byte words | Name resolution can succeed. The provider violates the byte-count contract. A native symbol lookup cannot establish the range or lifetime promises of foreign code. |
+
+A recoverable `Result` from a valid foreign call is a value the function returns. Missing bindings prevent that call from returning any value. An adapter that deliberately implements fallible discovery of an optional service must give that operation its own explicit interface. [WebAssembly instantiation](https://webassembly.github.io/spec/core/exec/modules.html#instantiation) · [ELF dynamic linking](https://gabi.xinuos.com/elf/08-dynamic.html)
+
+### Callbacks and captured values
+
+A native callback binding describes the function pointer's calling convention and full signature, how the foreign code receives the callback's context, and when it may call the function. For example, consider this synchronous C interface on the native checksum target.
+
+```c
+typedef uint32_t (*map_fn)(uint8_t byte, void *context);
+uint32_t map_once(uint8_t byte, map_fn map, void *context);
+```
+
+Suppose its published contract requires a non-null `map`, calls it once with the supplied byte and context, and retains neither argument after return. Sigmal can supply the address of an adapter with the declared C signature and a pointer to separately supplied context storage. The adapter's contract determines how to read that storage and whether it is borrowed or owned. If the context holds an initialized `U32` equal to 100 and the adapter adds the widened byte, calling `map_once` with 42 returns 142. Distinct calls can supply different context values to the same adapter. The binding requires no global callback registry.
+
+A capturing Sigmal closure needs a way to recover its captures. An interface accepting only a plain function pointer can receive a compatible adapter with no runtime captures. Any other mechanism for obtaining the environment must be part of the binding. For a retained callback, the code, context storage, and captured grants must remain live throughout every possible invocation. When unregistering it, the caller must account for calls already in progress. The safe interface must also state whether callbacks can overlap or reenter a call holding an exclusive borrow. The normal-return and abort paths follow the declared [foreign boundary contract](errors.md#executing-an-abort-at-a-boundary). [Callbacks in Rust's C FFI](https://doc.rust-lang.org/nomicon/ffi.html#callbacks-from-c-code-to-rust-functions)
+
 ## Selecting a foreign export
 
 The build takes an explicit export description. Each entry selects a checked Sigmal function or adapter, gives its external name, and specifies the target calling convention and the representation of its arguments and result. A compile unit can return a function directly or expose it in a record. The build chooses which function to export in either case. The description is a build input and can come from any storage the build uses.
@@ -46,6 +70,8 @@ A build can receive the following information as structured values. A producer c
 | Grants | For each borrowed range, give its memory identity or source, start argument, length argument and unit, required access, and lifetime. State the empty-range rule. |
 | Execution | Identify the checked adapter or supplied handler responsible for converting a target call into the selected computation, and for returning its ABI result. |
 
+A [safe wrapper's usage contract](ownership.md#ownership-at-a-compile-unit-boundary) must cover every access permitted by the foreign binding. For example, a wrapper over a retained-pointer call cannot publish a borrow that ends on return. An external C caller still uses the ordinary ABI signature and must satisfy the documented grant.
+
 Here are three instances. `sum` denotes the checked adapter for the checksum function and its byte-reading handler. For the native import, the local wrapper describes the foreign call as an effect and supplies its result to the continuation when executed. All three bindings use unversioned lookup.
 
 | Part | Native export | Native import | Bare wasm32 export |
@@ -60,14 +86,24 @@ Resolve the endpoint and check its static arguments before comparing the ABI sig
 
 ### Exporting a checksum
 
-Suppose a compile unit returns a function that sums the bytes of a read-only buffer modulo 2³². Two builds select that function and give it the external name `checksum`.
+This compile unit returns a function that sums the bytes of a borrowed slice modulo 2³².
+
+```sigmal
+&{ ... } = .checksumInputs;
+step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+\ (input : Bytes) -> M U32 = bytes.foldLeft step 0 input
+```
+
+For this fixture the resolver supplies exactly seven fields in `.checksumInputs`. `U8` and `U32` are the standard unsigned types. `Bytes` is a shared slice of `U8`, and `M` is the result constructor of the selected memory handler. `widen : U8 -> U32` is exact. `wrapAdd : U32 -> U32 -> U32` adds modulo 2³². The `bytes` dictionary supplies the [ordered fold](collections.md#ordered-folds) with type `(U32 -> U8 -> U32) -> U32 -> Bytes -> M U32`. These local names identify fixture inputs. A target can implement them without an allocator.
+
+Both builds select that returned function and give the adapter the external name `checksum`. The adapter lends the caller's region as `input`, runs the resulting computation with the memory handler, and returns the 32-bit result after the borrow ends. The seed is zero at the fold's accumulator type `U32`. An empty slice reaches the result without calling `step`.
 
 | Target | Caller-visible signature | Buffer contract |
 | --- | --- | --- |
 | Native target using its C ABI | `uint32_t checksum(const uint8_t *data, size_t len)` | `len` counts bytes starting at `data`. For a nonempty input, the caller supplies that many live, readable bytes. |
 | Bare wasm32 | `(param i32 i32) (result i32)` | The parameters are an unsigned byte offset and byte count in the instance’s linear memory exported as `memory`. The result bits represent an unsigned 32-bit sum. |
 
-For either export the caller keeps the bytes readable and unmodified until return. The function retains no access afterward. Bytes `17, 42, 255` yield `314`. An empty input yields `0` without a load, so the native example accepts a null pointer with length zero. For the Wasm example with memory size `s` in bytes, a valid range satisfies `offset ≤ s` and `len ≤ s − offset` in mathematical integers. This admits an empty range at a representable end offset and excludes ranges whose end would wrap in 32-bit arithmetic.
+For either export the caller keeps the bytes readable and unmodified until return. The function retains no access afterward. Bytes `17, 42, 255` yield `314`. An empty input yields `0` without a load, so the native example accepts a null pointer with length zero. For the Wasm example with memory size `s` in bytes, a valid range satisfies `offset ≤ s` and `len ≤ s − offset` in mathematical integers. This admits an empty range at a representable end offset and excludes ranges whose end would wrap in 32-bit arithmetic. A nonempty input also requires a grant for those bytes. The [one-page build fixture](compilation.md#a-memory-contract-for-the-checksum-fixture) identifies the caller's exchange buffer.
 
 ## Foreign record layout
 
@@ -85,6 +121,20 @@ struct Header {
 The record occupies eight bytes with four-byte alignment. Byte 0 holds `tag`, bytes 1 through 3 are padding with no Sigmal field value, and bytes 4 through 7 hold `len` in little-endian order. Either Sigmal spelling maps `tag` to offset 0 and `len` to offset 4. Reversing the two fields in the C declaration preserves the size and alignment but changes both offsets, so that declaration is incompatible with this interface.
 
 The build rejects a direct record binding if the layout is missing or the field mapping cannot be represented on the target. A new compiler can change the internal representation and convert fields at the boundary to preserve a published layout.
+
+### Encoding constructor values at a foreign boundary
+
+For a given ABI, an adapter can map constructor keys to explicitly represented tags and payloads. For example, define a wire format for `Option U8` as exactly two bytes. The first byte is 0 for `None` or 1 for `Some`; the second is zero for `None` and the payload for `Some`. The caller grants read access to both initialized bytes. The decoder checks the range and these encodings before constructing a Sigmal value.
+
+| Input bytes in hexadecimal | Result of this decoder |
+| --- | --- |
+| `00 00` | `Option.None U8` |
+| `01 FF` | `Option.Some U8 255` |
+| `02 FF` or `00 FF` | Encoding error under this wire contract. |
+
+The adapter can return either the decoded option or an explicit decoding error. Different ABIs can choose different tags, padding, or failure conventions. A nominal identity carries no external tag assignment by itself. Changing a published tag value requires the same compatibility treatment as changing a published field offset.
+
+An unbounded `Nat` also needs an explicit representation. A scalar export that promises a `uint32_t` result must establish the value fits or expose an error path. For example, 4,294,967,295 fits, and 4,294,967,296 does not. Taking the low 32 bits is valid only for an interface promising that conversion. [Integer conversions](core/type-system.md#integer-conversions)
 
 ## Published ABI versions
 
