@@ -80,6 +80,23 @@ A safe fallible reserve operation takes an explicit allocator, a buffer with ini
 
 Compute the requested element count and storage extent without machine wraparound before making a request. If the allocator cannot represent the layout, return an error. For a four-byte element, an allocation of 1,073,741,824 elements needs 4,294,967,296 bytes. An allocator with a 32-bit byte count cannot supply that request. Passing it a wrapped count of zero would violate the reserve contract. These outcomes allow a caller to retry, choose another allocator, or release the original buffer. A capacity growth factor remains an implementation choice.
 
+### Initializing a buffer of owned handles
+
+Consider a builder that starts empty and requests space for at least four handles from an explicit allocator. Its initializer acquires one noncopyable handle per index, in increasing order. A successful acquisition transfers one handle to the builder. A failed acquisition leaves no handle outstanding for that call and returns an error independent of the buffer. The initializer has no access to the buffer itself. This fixture runs synchronously. Its resource handler closes handles in reverse acquisition order, then releases the original storage grant. Close and release both succeed. [Cleanup order and failure](ownership.md#cleanup-order-and-failure)
+
+After `i` successful insertions the buffer has initialized length `i` and owns precisely those `i` handles. For each of the four insertions, `i < 4 ≤ capacity`, so the builder can move the new handle into slot `i` and advance the length without another allocation. A slice may expose only the initialized prefix. Running element cleanup on a vacant slot is invalid, even if its bytes look like a live handle.
+
+| Outcome | Observations when the handler runs |
+| --- | --- |
+| Allocation fails | Return the allocation error. The initializer has never run and the builder holds no storage grant. |
+| Acquisition at index zero fails | Release the empty allocation and return the acquisition error. There is no close. |
+| Indices zero and one yield handles 17 and 42, then index two fails | Close 42, close 17, release storage, and return the error from index two. Index three is never requested. |
+| All four acquisitions succeed | Return the buffer at length four with all four close obligations. When the caller releases it through this handler, close its elements in reverse order, then release storage. |
+
+On rollback, moving the last element out reduces the initialized length and transfers its close obligation to the handler. The handler consumes that obligation once. Releasing the bare storage while a live element remains, closing a moved handle twice, or exposing a third element after only two successful insertions violates the safe interface. A buffer received from a caller can already own elements. The error rule here concerns the fresh allocation made by this builder.
+
+The [Rust fixture](../examples/initialized-prefix.rs) models one grant with four caller-supplied slots and records the requests made by its handler. It checks allocation failure, failure at each acquisition, and success. On success it checks the trace before the caller releases the buffer and again afterward. An empty slot in the model carries a tag. Raw storage can contain uninitialized bytes until the builder writes the element. Run the fixture from a copy with `rustc --edition=2024 initialized-prefix.rs -o check-prefix` and `./check-prefix`.
+
 ### Elements with zero storage stride
 
 Suppose a target stores the sole `Unit` value in zero bytes and assigns an array of those values a stride of zero bytes. A slice of three initialized elements then occupies zero payload bytes. A fold that adds one to its seed for each element returns three from seed zero. Index two is in bounds and index three is out of bounds, even when their calculated byte offsets are identical.
