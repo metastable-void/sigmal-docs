@@ -4,7 +4,7 @@ The ownership layer checks how a program uses a storage grant or resource handle
 
 ## One typing judgment with usage information
 
-A safe function has one Sigmal type. Elaborate its body once. Resolve its binders, field keys, motives, defaults, and inferred arguments with the ordinary type checker. The ownership layer adds usage information to those same occurrences. It uses the kernel’s rules for type formation, substitution, universe levels, and conversion. A raw program and a proof can use the underlying calculus without acquiring any authority to run safe resource operations.
+A safe function has one Sigmal type. Elaborate its body once. Resolve its binders, field keys, motives, defaults, and inferred arguments with the ordinary type checker. The ownership layer adds usage information to those same occurrences. The planned Rust reference implementation must run usage analysis on the existing typed term and reuse the kernel operations for substitution, universe levels, and conversion. Its own state describes grants, loans, and cleanup. Generated cleanup terms go through the ordinary checker too. A raw program and a proof can use the underlying calculus without acquiring any authority to run safe resource operations.
 
 Write the safe judgment schematically as `Γ ; Ω ⊢ t : A ▷ outcomes`. The ordinary part is `Γ ⊢ t : A`. The input `Ω` records the permissions held on entry, existing loans, and outstanding cleanup. For each reachable outcome the usage part accounts for what remains available, what a result or pending operation retains, and who owes cleanup. It refers to the very binders, projection keys, grants, and argument occurrences of the typed term. Two aliases of a grant still refer to the same storage. An implementation may collect these facts during typing or check them in a pass over its output. Both must accept the same safe calls.
 
@@ -26,6 +26,8 @@ This check applies even if the callee was imported or selected from a dictionary
 ## What a safe interface must preserve
 
 For a function that puts its argument into two record fields, ordinary typing checks the type of each field. The usage premise asks whether both fields can carry independently usable access to that argument. If the argument owns one writable grant, the interface must establish copyability or otherwise justify both uses. A closure, dictionary, default argument, or record field cannot hide an additional use.
+
+A library can call its dictionary `Copy` and provide a function that returns two values. Safe code can use that function if its checked contract accounts for both results. Writing `&{ copyable = Bool.True; }` or registering that record as a lexical default cannot turn one exclusive grant into two. A user-defined name adds no ownership rule.
 
 A separately checked safe call must establish the access it transfers or borrows, the grants retained by its result or pending work, and when the caller can reuse them. The upper-layer ownership checker verifies these conditions and publishes them with the safe interface. It can use checked Sigmal types and evidence to establish individual obligations. A host implementation must satisfy the same conditions. An unchecked assertion by a host is an unsafe boundary and cannot serve as a kernel proof.
 
