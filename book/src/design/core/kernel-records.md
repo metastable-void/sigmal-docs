@@ -118,6 +118,23 @@ In `FromOuter`, the inner `A` has yet to come into scope when the checker reache
 
 The [finite checker fixture](../../examples/FunctionNormalization.agda) tests the comparison after name resolution. With two type variables and an item declared at the outer type, it accepts the item at that type and rejects it at the inner type. Both checks need zero reduction steps.
 
+### When a field dependency reduces away
+
+Assume an outer type `A : $ { 0 }`. Each of these declarations mentions its first field in the type of its second field.
+
+```sigmal
+keepA = \ (_unused : A) -> $ { 0 } = A;
+Left = &{ x : A; y : keepA x; };
+Right = &{ y : A; x : keepA y; };
+asRight = \ (r : Left) -> Right = r;
+```
+
+The function checks. In `Left`, the type of `y` reduces to `A` even with `x` unknown. In `Right`, the type of `x` reduces to the same outer `A` with `y` unknown. Both types therefore have `x : A` and `y : A`. Building one dependency graph from both source texts would give a cycle and reject this function. Each declaration is already in scope order when the checker reduces its field types.
+
+Replace both uses of `keepA` with a parameter `F : A -> $ { 0 }`. Both records still form. At key `x`, the checker now compares `A` with the neutral application `F y`, so the function fails. Comparing two copies of `Left` with that same parameter succeeds. A shared field dependency can remain in the normal form.
+
+The [comparison fixture](../../examples/RecordFieldComparison.agda) accepts raw telescopes with resolved natural-number keys and field types from the finite function fragment. It validates the enclosing context and each declaration, checks the key sets, then normalizes each field type under its original binders. For comparison it gives earlier record fields names derived from their keys and keeps outer variables in a separate range. Renaming lifts under binders inside the field type. For example, exchanging two type fields preserves a later function field of type `x -> y` if the domain and result still refer to those same keys. Reversing the references changes the type. The fixture also rejects an unbound field type and a duplicate key. With one reduction step per request the fixture leaves the comparison of `Left` and `Right` incomplete. Two steps unfold `keepA` and apply its lambda, and the comparison succeeds. A missing key in an otherwise formed record already settles a different comparison at one step.
+
 ### Exchanging independent fields
 
 Suppose a record has `rows : Nat`, `columns : Nat`, and `cells : Vec (Vec U8 columns) rows`. Put `columns` first and the type of `cells` still describes the same matrix. The outer vector has `rows` elements in either declaration. Replacing the outer length with `columns` would ask for three rows in a two-by-three matrix.
