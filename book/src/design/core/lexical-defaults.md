@@ -39,6 +39,8 @@ Suppose the outer scope registers `11` for `Nat`, and an inner scope registers `
 
 The [finite checker fixture](../../examples/FunctionNormalization.agda) tests lookup with two scopes and a hole expecting `U 0`. Comparing a local alias for `U 0` leaves the lookup incomplete at zero steps and selects the inner registration at one step. An inner registration for `U 1` is already distinguishable at zero steps, so the outer registration wins. [Kernel conversion](kernel.md#conversion-in-this-fragment)
 
+An unfinished comparison also matters when admitting a new registration. Suppose the scope already registers a value at `Nat` and a second registration uses a transparent alias for `Nat`. Accepting the second declaration requires ruling out a duplicate in that scope. If conversion runs out of steps, the checker can resume it or report an incomplete check. Once the alias reduces, the checker rejects the duplicate at its declaration.
+
 ## Defaults under type parameters
 
 Check registrations and holes in a generic function with its parameters in scope. A bound type parameter is a known, rigid type. A registration for `A` can fill a hole of type `A` there. A registration for `Nat` alone cannot fill it, even if a later caller supplies `Nat` for `A`. Use a registration only when conversion establishes a match without assigning an inference variable. A variable discarded by reduction does not prevent a match.
@@ -68,6 +70,20 @@ Suppose a function takes `n, m : Nat`, freely reusable vectors `xs : Vec Nat n` 
 | `{ _ (Vec Nat n) = ys; identity 0 (Vec Nat n) _ }` | Return `ys`. The inner scope supplies the only match consulted. |
 
 At length one, `xs` might contain 11 and `ys` might contain 22. Source order would silently choose between different results. An arm that makes no such lookup remains valid, and entering it preserves references already resolved outside the arm.
+
+### Keeping a choice made before refinement
+
+The following unit assumes `Nat`, `Vec`, `Eq`, and the universe-generic `identity` in scope. It returns a function that makes one choice outside a match and another inside the `Refl` arm. [Compile unit](../../examples/refined-defaults.sigmal)
+
+```sigmal
+{{#include ../../examples/refined-defaults.sigmal}}
+```
+
+Let `.choose` supply this unit. Given singleton vectors `xs` containing 11 and `ys` containing 22, the call `.choose 1 1 xs ys (Eq.Refl Nat 1)` returns `xs` in `earlier` and `ys` in `current`. The initializer of `previous` selects the registration for `xs` while `n` and `m` are still independent. The fresh hole sees the arm’s registration for `ys`. Removing that inner registration makes the fresh hole ambiguous. Removing the fresh hole as well and writing `current = previous;` gives `xs` in both fields. Ambiguity concerns the registrations a hole can use, even if a particular caller supplies the same vector twice.
+
+In checked core the arm must justify using `ys` at length `n`. For this example, let `R` denote the declared result record at `n`. Use the equality eliminator with motive `λ j q. Vec Nat j -> R`. At reflexivity the branch receives a vector at length `n` and can put it in `current`. The field `earlier` uses the already chosen binding for `xs`. Apply the result of elimination at `m, p` to `ys : Vec Nat m`. This gives the required record even when `p` has yet to reduce. A consumer of the checked function substitutes the call arguments into this term. Its own default registrations affect only holes at its call site. [Equality elimination](kernel-inductives.md#equality-and-empty-elimination)
+
+The [scope lookup proof](../../examples/LexicalDefaults.agda) uses the finite kernel’s conversion service to compare registration types in the context of a hole. It checks every registration in each scope it visits. A completed answer lists the matching binding positions in the nearest matching scope, or gives an empty list if all scopes miss. Any two completed searches of those same scopes in the same context yield the same list. A singleton supplies an ordinary well-typed variable reference, which stays well typed under substitution. The fixture models the effect of refinement by changing a rigid type parameter into a transparent alias. It also checks the equality eliminator above and its result for the two singleton vectors.
 
 ## Nested calls and expected types
 

@@ -1,0 +1,13 @@
+choose = \ (n : Nat) (m : Nat) (xs : Vec Nat n) (ys : Vec Nat m)
+           (p : Eq Nat n m) -> &{ earlier : Vec Nat n; current : Vec Nat n; } = {
+    _ (Vec Nat n) = xs;
+    _ (Vec Nat m) = ys;
+    previous = identity 0 (Vec Nat n) _;
+    ^ p {
+        Refl => {
+            _ (Vec Nat n) = ys;
+            &{ earlier = previous; current = identity 0 (Vec Nat n) _; }
+        };
+    }
+};
+choose
