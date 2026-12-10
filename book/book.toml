@@ -1,0 +1,15 @@
+[book]
+title = "Sigmal Language Specification"
+description = "The language, type system, and execution model of Sigmal"
+language = "en"
+
+[build]
+build-dir = "html"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/metastable-void/sigmal-docs"
+
+[output.html.redirect]
+"spec-draft-v01.html" = "design/index.html"
+"effect-system-draft-v01.html" = "design/effects.html"

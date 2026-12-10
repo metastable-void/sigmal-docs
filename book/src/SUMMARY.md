@@ -1,0 +1,26 @@
+# Summary
+
+[Introduction](index.md)
+
+# The language
+
+- [Language overview](design/index.md)
+- [Compile units and imports](design/compile-units.md)
+- [Surface syntax](design/core/syntax.md)
+- [Pure core](design/core/index.md)
+  - [Type system](design/core/type-system.md)
+- [Typeclasses](design/typeclasses.md)
+- [Collections](design/collections.md)
+
+# Systems programming
+
+- [Machine and memory](design/machine-and-memory.md)
+- [Effects and handlers](design/effects.md)
+- [Errors and abort](design/errors.md)
+- [Operating systems](design/operating-systems.md)
+- [Foreign function interface](design/ffi.md)
+- [Compilation and artifacts](design/compilation.md)
+
+---
+
+[Open design questions](design/open-questions.md)

@@ -1,9 +1,17 @@
 # Sigmal
 
-Sigmal is a total formal language and a compiled systems programming language for hosted and freestanding environments. Our ambition is to be more Haskell than Haskell about purity, more Coq than Coq about proof, and lower-level than Rust.
+Sigmal is a total formal language for systems programming. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system. Its initial compilation targets are native objects and bare WebAssembly via LLVM.
 
-Consider a driver that reads a byte from a device and decodes it. Building the description of the read is pure and always terminates. The device is read when the target executes that description. A programmer can prove a property of the decoder for every input byte, then call that same decoder in the driver. The proof checker needs no device. At the machine layer, the driver can address memory and issue CPU operations directly. The caller must uphold each operation’s safety conditions. Rust-style ownership is one way a higher layer can meet those conditions.
+In a Sigmal driver, the function that decodes a byte is pure. A program can prove a property of that decoder for every possible input. Reading the byte from a device requires an explicit capability, and the read happens when the target executes the operation. The same decoder can serve in the driver and in its proof.
 
-The core supports dependent types, inductive families, and proofs as values. It has no Y combinator. A program can run an infinite loop only through an explicit effect system. Sigmal uses LLVM to emit native object files and to compile for bare WebAssembly.
+This repository contains the language specification and its design decisions. [Read the published book](https://www.sigmal.org/) or [browse its chapters on GitHub](book/src/SUMMARY.md).
 
-Read the [specification by topic](design/index.md).
+## Working on the specification
+
+Edit chapters under `book/src/` and list new chapters in `book/src/SUMMARY.md`. From the repository root, use [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4) to preview your changes.
+
+```sh
+mdbook serve book
+```
+
+Run `mdbook build book` for a static build in `book/html/`. GitHub Actions builds pull requests and publishes the book when changes land on `main`.
