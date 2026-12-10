@@ -1,6 +1,6 @@
 # Surface syntax
 
-A compile unit is an expression with local bindings. Names are case-sensitive. A name that starts with a letter may also contain letters, digits, and underscores. Symbolic names such as `+` are identifiers too. Tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
+A compile unit is an expression with local bindings. Names are case-sensitive. A bare name that starts with a letter may also contain letters, digits, and underscores. Symbolic names such as `+` are identifiers too. Unquoted tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
 
 ## Symbolic identifiers
 
@@ -19,6 +19,22 @@ Each square bracket can be bound on its own. `[]` is a third identifier with its
 
 When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence. With `! = Not;`, write `! (! x)` to apply `Not` twice. The expression `!! x` looks up `!!` and applies it once. If `!!` has no binding, the name lookup fails. A binding such as `~ = !!;` makes `~` refer to the same value as `!!`.
 
+## Quoted identifiers
+
+A name in backticks expands to `@{ .std.core.TextSym s }`, where `s` is a string literal containing the text between the backticks. For example, `` `...` `` expands to `@{ .std.core.TextSym "..." }`. The qualified constructor comes from the resolver root even when a local binding is named `TextSym`.
+
+The surrounding syntax determines how the symbol is used. In a binding it names the variable, in an expression it refers to the binding in scope, and after `.` it selects a field. Thus `` `count` `` and `count` refer to the same binding. Bare letter names and symbolic names follow separate token rules. Use backticks to combine them in one name, as in `` `ready?` `` or `` `read-byte` ``.
+
+In particular, `` `->` `` is an ordinary identifier that can be bound to any value. This compile unit evaluates to `3`.
+
+```sigmal
+`->` = 3;
+id = \ (n : Nat) -> Nat = n;
+id `->`
+```
+
+The first line expands to `@{ .std.core.TextSym "->" } = 3;` and the call to `id @{ .std.core.TextSym "->" }`. The bare `->` in the function definition introduces the result type.
+
 ## One form for each construct
 
 Sigmal has no macro system. Libraries express abstractions as ordinary values, including functions, types, and proofs. Importing a compile unit supplies its value. Only the language specification defines syntax and binding forms.
@@ -31,12 +47,12 @@ When several surface forms express the same construct, they must desugar to one 
 | `\ (x : A) (y : B) -> C` | `\ (x : A) -> \ (y : B) -> C` |
 | `\ (x : A) (y : B) -> C = e` | `\ (x : A) -> (\ (y : B) -> C) = (\ (y : B) -> C = e)` |
 | `f x y` | `(f x) y`, two applications |
-| A bare key `k` | `@{ TextSym "k" }` in a symbol-key position |
-| `r.k` | `r.@{ TextSym "k" }` |
+| A bare key `k` | `@{ .std.core.TextSym "k" }` |
+| `r.k` or `` r.`k` `` | `r.@{ .std.core.TextSym "k" }` |
 | `r.a.b` | `(r.a).b`, with each key expanded as above |
 | `.a.b` | The same two projections from the resolver-supplied root record |
 
-Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `g f x` the first argument to `g` is `f`. An identifier in a variable position is a lexical reference. Key expansion applies only in key positions.
+Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `g f x` the first argument to `g` is `f`. A bare identifier in an expression refers to its lexical binding.
 
 ## Bindings and functions
 
@@ -61,7 +77,7 @@ An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type
 | `^ x { ... }` | Exhaustive match with a non-dependent result |
 | `^ x : Motive { ... }` | Match with an explicit result family |
 | `$ { e }` | Universe at natural-number level `e` |
-| `@{ e }` | Symbol injection in a key position |
+| `@{ e }` | Use the compile-time `Sym` value of `e` as a name or key |
 
 Whitespace between `&` and `{` has no effect on the parse. For example, `& { ... } = r;` and `&{ ... } = r;` are the same wildcard binding. A library can return the record `r`. The wildcard binding in the caller introduces the field names through ordinary projections. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
@@ -83,7 +99,7 @@ Inside an inductive definition, the shorthand declaration `True;` gives the same
 
 ## Comments
 
-Outside strings and comments, the lexer reads a run of consecutive colons as a whole. A single `:` retains its grammatical role. A run of two or more starts a comment, even when it touches the preceding token. Each comment counts as whitespace between tokens.
+Outside strings, quoted identifiers, and comments, the lexer reads a run of consecutive colons as a whole. A single `:` retains its grammatical role. A run of two or more starts a comment, even when it touches the preceding token. Each comment counts as whitespace between tokens.
 
 - **Line comment.** Unless the run is immediately followed by `[`, the comment extends to the end of the line or the end of input. Exactly three colons introduce a documentation line. Other runs of two or more introduce ordinary line comments. Both `:::note` and `::: note` are doc comments. In `:: [note]`, the bracket belongs to the ordinary line comment’s text.
 - **Block comment.** An immediate `[` opens a block. After exactly two colons, the lexer recognizes `::[[` before `::[`. The double bracket opens a documentation block. Every other block uses a single opening bracket, including `:::[` with its three-colon fence.

@@ -97,6 +97,6 @@ The kernel can check the whole function as a closed term. Its type says exactly 
 
 ## Symbols and static keys
 
-`Sym : $ { 0 }` is the type of structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. Construction and equality must be deterministic for fixed inputs and implementation. Symbols require no global registry.
+`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. Construction and equality must be deterministic for fixed inputs and implementation. Symbols require no global registry.
 
-In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `TextSym "level"` as its key expression. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
+In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
