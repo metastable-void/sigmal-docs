@@ -2,6 +2,8 @@
 
 module WellFounded where
 
+open import Agda.Builtin.Equality public using (_≡_; refl)
+
 data Acc {A : Set} (R : A → A → Set) : A → Set where
   intro : (x : A) → ((y : A) → R y x → Acc R y) → Acc R x
 
@@ -16,9 +18,6 @@ data N : Set where
   suc  : N → N
 
 {-# BUILTIN NATURAL N #-}
-
-data _≡_ {A : Set} (x : A) : A → Set where
-  refl : x ≡ x
 
 data _≤_ : N → N → Set where
   z≤ : {n : N} → zero ≤ n
@@ -74,6 +73,41 @@ remainder (suc a) k with remainder a k
 divide : (a b : N) → Option (Remainder b)
 divide a zero = none
 divide a (suc k) = some (remainder a k)
+
+module DivisionEquation where
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+
+  cong : ∀ {A B : Set} (f : A → B) {x y} → x ≡ y → f x ≡ f y
+  cong f refl = refl
+
+  tight : ∀ {m n} → m ≤ n → less? m n ≡ none → m ≡ n
+  tight {zero} {zero} z≤ _ = refl
+  tight {zero} {suc n} z≤ ()
+  tight {suc m} {suc n} (s≤ bound) noLess with less? m n in comparison
+  ... | none = cong suc (tight bound comparison)
+  ... | some p = impossible noLess
+    where
+      impossible : ∀ {A B : Set} {x : A} → some x ≡ none → B
+      impossible ()
+
+  _+_ : N → N → N
+  x + zero = x
+  x + suc y = suc (x + y)
+
+  multiple : N → N → N
+  multiple b zero = zero
+  multiple b (suc q) = multiple b q + b
+
+  wrap : ∀ q b r a → suc r ≡ b → multiple b q + r ≡ a →
+         multiple b (suc q) ≡ suc a
+  wrap q .(suc r) r a refl p = cong suc p
+
+  quotient : (a k : N) → Σ N (λ q → multiple (suc k) q + value (remainder a k) ≡ a)
+  quotient zero k = zero , refl
+  quotient (suc a) k with remainder a k | quotient a k
+  ... | prev | q , equation with less? (suc (value prev)) (suc k) in comparison
+  ...   | none = suc q , wrap q (suc k) (value prev) a (tight (smaller prev) comparison) equation
+  ...   | some _ = q , cong suc equation
 
 gcdStep : (b : N) → ((y : N) → y < b → N → N) → N → N
 gcdStep b down a with divide a b

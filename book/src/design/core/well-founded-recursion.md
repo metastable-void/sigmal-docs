@@ -63,6 +63,8 @@ Here `down r.value r.smaller` returns a function that takes the next dividend. C
 
 The [standalone Agda fixture](../../examples/WellFounded.agda) checks the library expansion, constructs the accessibility and remainder witnesses, and reduces `gcd 21 15` and `gcd 21 0` by reflexivity. Run `agda --no-libraries WellFounded.agda` in a scratch directory containing the fixture.
 
+A smaller number alone would justify termination even if it were the wrong remainder. For every dividend `a` and positive divisor `b`, the fixture also constructs a quotient `q` and proves `a = q × b + r` for the remainder `r` it returns. On the next dividend, it increments `r` if the result is still below `b`. When the increment reaches `b`, it sets the remainder to zero and increments `q`. Together with `r < b`, the equation identifies the Euclidean remainder.
+
 ### Two witnesses for the same input
 
 The numerical result of this Euclidean algorithm is independent of which accessibility witness the caller supplies. To prove that, fix the divisor `b` and compare the two result functions on the same dividend `a`. Both branches inspect `divide a b`. At zero divisor they both return `a`. On a nonzero divisor they call their respective continuations with the same remainder, the same decrease evidence, and the same next dividend `b`.
