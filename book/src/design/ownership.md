@@ -2,9 +2,30 @@
 
 The ownership layer checks how a program uses a storage grant or resource handle. A safe interface describes what a caller may move, copy, or borrow, and what it must keep live after a call. The [machine layer](machine-and-memory.md#unsafe-access-and-ownership) supplies the underlying grants.
 
+## One typing judgment with usage information
+
+A safe function has one Sigmal type. Elaborate its body once. Resolve its binders, field keys, motives, defaults, and inferred arguments with the ordinary type checker. The ownership layer adds usage information to those same occurrences. It uses the kernel’s rules for type formation, substitution, universe levels, and conversion. A raw program and a proof can use the underlying calculus without acquiring any authority to run safe resource operations.
+
+Write the safe judgment schematically as `Γ ; Ω ⊢ t : A ▷ outcomes`. The ordinary part is `Γ ⊢ t : A`. The input `Ω` records the permissions held on entry, existing loans, and outstanding cleanup. For each reachable outcome the usage part accounts for what remains available, what a result or pending operation retains, and who owes cleanup. It refers to the very binders, projection keys, grants, and argument occurrences of the typed term. Two aliases of a grant still refer to the same storage. An implementation may collect these facts during typing or check them in a pass over its output. Both must accept the same safe calls.
+
+| Occurrence in the typed term | What the usage check does |
+| --- | --- |
+| A reference inspected only to compare types, such as an index in `Vec Byte n` | Use ordinary conversion. Inspection moves no resource and issues no request. |
+| An argument recovered by inference or a lexical default | Use its parameter’s checked usage. If the callee reads the argument during execution, account for how it obtains that value, including any borrow. |
+| A let, projection, or captured variable | Follow the binding to its grant or loan. A move transfers it once. A closure retains each capture it can still use. |
+| A constructor arm followed by a common continuation | Check each reachable arm with its incoming permissions. The continuation may use only permissions justified on every path to it. Preserve path-specific cleanup. |
+
+Check the elaborated occurrences before an optimization discards or duplicates them. For example, suppose `consume h` transfers an owned handle and its contract arranges a close through the handler. Even if the result is always `unit`, replacing the call by `unit` during usage checking would lose both the transfer and the close. A type annotation can still mention the original binding when it costs no runtime access. If an inferred argument would *read* the moved handle at runtime, its use fails. Substitution in a type and substitution in executable code use the same binders, with these different obligations.
+
+### A callback with the right type and the wrong permissions
+
+Suppose `inspect` and `consume` both have type `Handle -> M Unit`. The first borrows its argument for a run and returns with the loan ended. The second moves the handle. A safe `twice` promises to retain its input handle and sequences two completed runs of its callback on that handle. Its callback contract requires a temporary borrow on each run and permission to invoke the callback again. Passing `inspect` satisfies those requirements. Passing `consume` fails at the call to `twice`. The first run would take the authority that the second run needs. A callback capturing a once-usable action can also fail the second-invocation requirement.
+
+This check applies even if the callee was imported or selected from a dictionary. At a higher-order call, the actual value must support every use the parameter contract permits and preserve every grant that contract promises to return. Publish the checked usage summary alongside the ordinary type and associate it with the checked definition, its dependencies, and its profile. Replay or validate that association on import. A stable [nominal brand](core/type-system.md#identity-of-a-local-symbol) identifies a type across builds. It cannot authenticate a usage summary after the producer changes its implementation.
+
 ## What a safe interface must preserve
 
-The pure kernel can type a function that places its argument in two record fields. Whether executing code may give both fields independent access to one writable grant is a separate judgment of the safe ownership layer. An interface admitting two runtime uses must require copyability or otherwise justify those uses. A closure, dictionary, default argument, or record field cannot hide an additional use.
+For a function that puts its argument into two record fields, ordinary typing checks the type of each field. The usage premise asks whether both fields can carry independently usable access to that argument. If the argument owns one writable grant, the interface must establish copyability or otherwise justify both uses. A closure, dictionary, default argument, or record field cannot hide an additional use.
 
 A separately checked safe call must establish the access it transfers or borrows, the grants retained by its result or pending work, and when the caller can reuse them. The upper-layer ownership checker verifies these conditions and publishes them with the safe interface. It can use checked Sigmal types and evidence to establish individual obligations. A host implementation must satisfy the same conditions. An unchecked assertion by a host is an unsafe boundary and cannot serve as a kernel proof.
 
@@ -55,7 +76,7 @@ A returned borrow must also survive cleanup. If `h` instead borrows storage kept
 
 ## Ownership at a compile-unit boundary
 
-The upper-layer ownership checker enforces moves and borrows at compile time. It checks the producer against its published contract and checks each safe caller against the same contract. The kernel checks the ordinary term and its type. Ownership judgments add no reduction rule to the kernel. Safe calls use ordinary application syntax.
+The upper layer enforces moves and borrows at compile time by checking the [usage of the typed term](#one-typing-judgment-with-usage-information). It checks the producer’s implementation against its published contract and each safe caller against the same contract. Ownership introduces no kernel reduction rule. Safe calls use ordinary application syntax.
 
 A published safe interface accompanies the value it describes, including a function returned in a record or captured in a closure. It must give the importing checker enough information to answer these questions.
 

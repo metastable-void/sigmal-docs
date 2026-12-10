@@ -89,6 +89,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 77 (settled) | [How does the kernel compare closed floating-point values?](core/kernel-literals.md#floating-point-conversion) | Preserve every binary32 and binary64 bit pattern. Conversion compares the format and bits, including zero signs and NaN payloads. Program equality uses an ordinary dictionary. |
 | 78 (settled) | [When does a local nominal identity survive an edit?](core/type-system.md#identity-of-a-local-symbol) | Calculate the site after desugaring and normalization. Reformatting, equivalent shorthand, and an edit to an unrelated declaration preserve an unchanged site in the same logical unit. |
 | 79 (settled) | [How does a recursive call supply a decrease proof?](core/well-founded-recursion.md) | The function-value shorthand binds a callback that accepts the smaller input and its proof. It expands to the ordinary checked accessibility recursor. |
+| 80 (settled) | [Does the ownership layer need a second type system?](ownership.md#one-typing-judgment-with-usage-information) | Use the ordinary typed term and its conversion rules. Safe checking also accounts for moves, loans, captures, and cleanup at each relevant occurrence. |
 
 ## Core and proof checking
 
@@ -136,7 +137,7 @@ Decision 15 settles tokenization for runs of [ordinary symbol characters](core/s
 
 Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](machine-and-memory.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
-Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Decision 80 places this information on the ordinary typing judgment. Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
 **Rust cross-check.** The Rust type checker accepted two successive calls to a moved closure that increments a byte. It also accepted copying a closure that shares a read borrow. A generic helper requiring `Copy` rejected a tuple containing the mutable closure (`E0277`), using the original binding after moving it failed (`E0382`), and keeping two futures that mutably borrow the same closure failed (`E0499`). Dropping the backing vector while a closure could still read it failed (`E0505`).
 
