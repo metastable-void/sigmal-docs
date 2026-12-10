@@ -175,6 +175,16 @@ There is a stronger result for the fragment with ordinary functions, `Nat`, zero
 
 The [Agda proof](../../examples/NaturalNormalForms.agda) checks this result for the stated grammar of typed normal forms. It also shows why adding a single function input can leave a successor without a numeral normal form. Normalization of arbitrary terms in the full dependent calculus is a separate proof obligation.
 
+### Evaluating closed natural-number programs
+
+For the same simply typed fragment, every closed term of type `Nat` evaluates to exactly one numeral by a pure call-by-value strategy. This claim also covers terms that use functions as intermediate values. The [checked evaluation proof](../../examples/NaturalEvaluation.agda) represents well-typed terms with variables, lambda, application, local definitions, zero, successor, and the nondependent natural-number recursor. Its result type for a recursion can be any simple type.
+
+An evaluation derivation records how a term returns its value. A lambda returns a closure containing its body and its defining environment. A call evaluates the body in that environment extended by the argument. To recurse on a numeral, start with the base value and apply the step to each predecessor and the corresponding recursive result. These rules contain no execution handler or foreign calls.
+
+The proof associates a property with each type. At `Nat` the value is already a numeral. At `A -> B` the property requires that applying the closure to any argument satisfying the property at `A` has a finite derivation and returns a value satisfying it at `B`. Induction on a typed term establishes this property in every environment of suitable values. The recursor case additionally uses induction on its natural argument. The empty environment supplies the result for closed programs. A second induction on derivations shows that two evaluations of the same term in the same environment return the same value.
+
+One test binds three and doubles it by recursion, obtaining six. Another recurses three times to build a *function* that adds three, then applies it to two and obtains five. A predecessor test returns two for three and proves that returning three would contradict the evaluation rules. This proof establishes termination and determinism for the stated evaluation strategy. Checking conversion under dependent binders and proving termination for every kernel reduction sequence remain separate obligations.
+
 ## Vectors
 
 Fix `A : (U 0)`. For `n : Nat` and `xs : Vec A n`, let `P n xs : (U ℓ)`. Each key determines a branch type.

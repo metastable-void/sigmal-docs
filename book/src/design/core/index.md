@@ -10,7 +10,7 @@ Evaluation is pure and gives the same value for the same inputs. An infinite loo
 
 The type checker uses definitional equality to compare terms by reduction and structure. A claim that needs reasoning beyond this comparison requires an explicit witness. For example, a program can use a proof of equality to transport a value from one type to another.
 
-The [kernel rules for functions and local definitions](kernel.md) show how the checker types an elaborated term and substitutes an argument into a dependent result type.
+The [kernel rules for functions and local definitions](kernel.md) show how the checker types an elaborated term and substitutes an argument into a dependent result type. For ordinary functions and natural-number recursion, the [closed evaluation proof](kernel-inductives.md#evaluating-closed-natural-number-programs) derives a unique numeral for each closed natural-number program.
 
 ## Compile-time normalization
 
