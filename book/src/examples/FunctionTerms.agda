@@ -133,7 +133,7 @@ renRenAt inner ρ θ υ law (suc i) =
   cong suc (law i)
 
 open Fusion names names names (λ ρ θ υ → ∀ i → ρ (θ i) ≡ υ i)
-  (λ ρ θ υ e i → cong var (e i)) renRenAt using () renaming (term to renRen)
+  (λ ρ θ υ e i → cong var (e i)) renRenAt public using () renaming (term to renRen)
 
 subRenAt : (d : Scope) (σ : Sub) (ρ : Ren) (τ : Sub) →
   ((i : Nat) → σ (ρ i) ≡ τ i) → (i : Nat) →
@@ -144,7 +144,7 @@ subRenAt inner σ ρ τ law (suc i) =
   cong (ren suc) (law i)
 
 open Fusion terms names terms (λ σ ρ τ → ∀ i → σ (ρ i) ≡ τ i)
-  (λ σ ρ τ e i → e i) subRenAt using () renaming (term to subRen)
+  (λ σ ρ τ e i → e i) subRenAt public using () renaming (term to subRen)
 
 renSubAt : (d : Scope) (ρ : Ren) (σ : Sub) (τ : Sub) →
   ((i : Nat) → ren ρ (σ i) ≡ τ i) → (i : Nat) →
@@ -157,7 +157,7 @@ renSubAt inner ρ σ τ law (suc i) =
   ∙ cong (ren suc) (law i))
 
 open Fusion names terms terms (λ ρ σ τ → ∀ i → ren ρ (σ i) ≡ τ i)
-  (λ ρ σ τ e i → e i) renSubAt using () renaming (term to renSub)
+  (λ ρ σ τ e i → e i) renSubAt public using () renaming (term to renSub)
 
 subSubAt : (d : Scope) (τ : Sub) (σ : Sub) (υ : Sub) →
   ((i : Nat) → sub τ (σ i) ≡ υ i) → (i : Nat) →
@@ -170,7 +170,7 @@ subSubAt inner τ σ υ law (suc i) =
   ∙ cong (ren suc) (law i))
 
 open Fusion terms terms terms (λ τ σ υ → ∀ i → sub τ (σ i) ≡ υ i)
-  (λ τ σ υ e i → e i) subSubAt using () renaming (term to subSub)
+  (λ τ σ υ e i → e i) subSubAt public using () renaming (term to subSub)
 
 liftId : (d : Scope) (σ : Sub) → ((i : Nat) → σ i ≡ var i) →
          (i : Nat) → liftS d σ i ≡ var i
