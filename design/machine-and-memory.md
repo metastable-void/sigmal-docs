@@ -27,6 +27,20 @@ Suppose a function borrows a nonempty buffer and returns a computation that read
 
 If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
 
+### Moving and running a borrowed action
+
+In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs.
+
+Suppose `bump` adds one to a borrowed byte of ordinary RAM, initially zero. Assume each write succeeds and no other code writes that byte.
+
+| Sequence | Safe-layer outcome |
+| --- | --- |
+| Run `bump` to completion twice in succession. | Accepted. The byte holds `2` after the second run. |
+| Move `bump` to `next`, then run `bump`. | Rejected. The handle now belongs to `next`. |
+| Start a run, then start another while the first write is pending. | Rejected. The first run still holds the exclusive borrow of the handle. |
+
+A generic function that constructs `&{ left = x; right = x; }` needs a copyable argument. The safe layer rejects `bump` as that argument, even inside a record or a closure. An action that captures only a shared read borrow and otherwise copyable values can be copied. Its copies keep the shared borrow live until none can use it and all pending accesses have ended.
+
 ### Shared and mutable byte ranges
 
 In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. Two independently usable borrows may coexist if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.

@@ -9,10 +9,10 @@ These are proposals for review. The linked specification pages record the decisi
 | 1 (settled) | [Can a compile unit return a universe-generic function?](core/type-system.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
 | 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
 | 3 (settled) | [How does a theorem expose a host assumption?](core/type-system.md#host-supplied-evidence) | Each undischarged premise appears as a parameter, directly or in a record. Imports preserve it. |
-| 4 | [Which computations can be copied?](#borrows-in-functions-and-effect-descriptions) | The interface between the pure evaluator, explicit effects, and safe memory access |
+| 4 (settled) | [Which borrowed actions can be copied?](machine-and-memory.md#moving-and-running-a-borrowed-action) | A handle that captures a mutable borrow moves between holders and supports successive exclusive runs. |
 | 5 | [What crosses the first foreign ABI?](#foreign-calls-and-layout) | A native object and a bare Wasm artifact that another program can actually call |
 
-Decision 4 asks how the safe layer enforces exclusive access when a [deferred computation captures a mutable borrow](#borrows-in-functions-and-effect-descriptions).
+Decision 5 asks how a build identifies a [foreign export](#foreign-calls-and-layout) and how a caller learns the representation of its arguments and results.
 
 ## Core and proof checking
 
@@ -56,13 +56,11 @@ The [resolver](compile-units.md#resolver) must already be deterministic and stor
 
 ### Borrows in functions and effect descriptions
 
-The [memory rules](machine-and-memory.md#borrows-in-deferred-computations) settle *which* overlapping accesses are allowed and require a captured borrow to last through every usable copy. The remaining issue is how a safe upper layer enforces that on top of a core where an ordinary function can put its argument into two fields. Hiding a handle’s constructor alone cannot prevent copying it.
+Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](machine-and-memory.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
-**Choice.** Give resource-owning values and closures an affine usage rule (they can be used at most once), enforced when elaborating safe code. Alternatively, use scoped capabilities that require a live execution token or a dynamic exclusivity check each time an operation runs. The first rejects more programs statically and affects higher-order function signatures. The second preserves more ordinary function types but moves an obligation to the interpreter or runtime. In Rust, `FnOnce` supports a consuming call, while `FnMut` permits repeated calls through a mutable receiver. Idris 2 shows how usage information can enter function types. [Rust consuming closures](https://doc.rust-lang.org/std/ops/trait.FnOnce.html) · [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+How should safe function signatures express lifetime relationships and copy requirements so a separately checked caller can enforce them? I would start with explicit requirements at safe API boundaries and infer local moves and borrows. A useful test is importing a generic function that puts its argument into two fields. Its signature must let the caller reject an action holding a mutable borrow and accept an otherwise copyable shared read. Rust’s mutable closures and Idris 2’s usage annotations illustrate different ways to expose these constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
-**Suggested first decision.** Prototype explicit lifetime relationships at safe API boundaries and inference inside function bodies. Preserve reusable shared reads. Try a non-copyable handle for a computation that retains exclusive authority. A unique handle could still be called twice sequentially under a short reborrow. Compare this with consuming the handle on the first run, or borrowing afresh on each execution. Try placing either action into both fields of an ordinary record, dropping one copy, then using the other after the owner is released. The existing use-after-release rejection must survive abstraction through a generic function.
-
-**Rust cross-check.** Three small examples were type-checked. A closure that increments the left half of a split slice can be called twice while the right half is independently writable. Assigning a closure that mutably captures a byte to a second binding and then calling both was rejected as use after move (`E0382`). Dropping a vector before calling a closure that still reads it was rejected as a move while borrowed (`E0505`). These results illustrate three distinct judgments for the proposed Sigmal interface. They exercise Rust's type checker only.
+**Rust cross-check.** The Rust type checker accepted two successive calls to a moved closure that increments a byte. It also accepted copying a closure that shares a read borrow. A generic helper requiring `Copy` rejected a tuple containing the mutable closure (`E0277`), using the original binding after moving it failed (`E0382`), and keeping two futures that mutably borrow the same closure failed (`E0499`). Dropping the backing vector while a closure could still read it failed (`E0505`).
 
 ### Range evidence, release, and pending work
 
