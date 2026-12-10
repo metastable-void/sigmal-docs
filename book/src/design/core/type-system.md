@@ -99,7 +99,7 @@ Here `.integerInputs` supplies `I8`, `Int`, `Result`, a range error type `RangeE
 
 The exact sum of −1 and 128 is 127, but the third call still fails. The `Ok` arm needs both operands at `I8` before it can call the selected addition.
 
-The [checked integer model](../../examples/IntegerConversions.agda) represents each signed byte by a sign constructor and a magnitude index from 0 through 127. The negative constructor with index `n` denotes −(`n` + 1). It proves that narrowing a widened byte returns that byte and that widening any successfully narrowed integer recovers the original integer. It also checks that a failed conversion propagates for any supplied addition function. An independent Rust run exercised all 65,536 pairs of signed bytes and the two out-of-range inputs −129 and 128 with every possible left operand.
+The [checked integer model](../../examples/IntegerConversions.agda) represents each signed byte by a sign constructor and a magnitude index from 0 through 127. The negative constructor with index `n` denotes −(`n` + 1). It proves that narrowing a widened byte returns that byte and that widening any successfully narrowed integer recovers the original integer. Every integer below −128 or above 127 fails to narrow, however far it lies past the endpoint. The failure propagates for any supplied addition function. An independent Rust run exercised all 65,536 pairs of signed bytes and the two out-of-range inputs −129 and 128 with every possible left operand.
 
 ## Functions
 

@@ -2,7 +2,7 @@
 
 module IntegerConversions where
 
-open import Agda.Builtin.Nat using (Nat; zero; suc)
+open import Agda.Builtin.Nat using (Nat; zero; suc; _+_)
 open import Agda.Builtin.Int using (Int; pos; negsuc)
 open import Agda.Builtin.Equality using (_≡_; refl)
 open import Agda.Builtin.Maybe using (Maybe; nothing; just)
@@ -42,11 +42,15 @@ roundTrip : (b : I8) → narrow (widen b) ≡ just b
 roundTrip (nonnegative k) rewrite recognize k = refl
 roundTrip (negative k) rewrite recognize k = refl
 
-tooLow : narrow (negsuc 128) ≡ nothing
-tooLow = refl
+pastBound : ∀ bound extra → within bound (bound + extra) ≡ nothing
+pastBound zero extra = refl
+pastBound (suc bound) extra rewrite pastBound bound extra = refl
 
-tooHigh : narrow (pos 128) ≡ nothing
-tooHigh = refl
+tooLow : ∀ extra → narrow (negsuc (128 + extra)) ≡ nothing
+tooLow extra rewrite pastBound 128 extra = refl
+
+tooHigh : ∀ extra → narrow (pos (128 + extra)) ≡ nothing
+tooHigh extra rewrite pastBound 128 extra = refl
 
 data Empty : Set where
 
@@ -90,8 +94,9 @@ combine add left right with narrow right
 ... | nothing = report (widen left) nothing
 ... | just b = report (widen left) (just (add left b))
 
-outside : ∀ add left → combine add left (pos 128) ≡ report (widen left) nothing
-outside add left = refl
+outside : ∀ add left right → narrow right ≡ nothing →
+          combine add left right ≡ report (widen left) nothing
+outside add left right failure rewrite failure = refl
 
 inside : ∀ add left b → combine add left (widen b) ≡ report (widen left) (just (add left b))
 inside add left b rewrite roundTrip b = refl
