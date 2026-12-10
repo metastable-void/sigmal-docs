@@ -4,7 +4,7 @@ A compile unit is an expression with local bindings. Names are case-sensitive. A
 
 ## Symbolic identifiers
 
-A maximal run of ordinary symbol characters forms a single identifier token. The ordinary symbol alphabet includes `+`, `!`, `~`, `<`, `>`, `[`, and `]`. For example, `!`, `!!`, and `!~` are three distinct names. Likewise, `<<`, `>>`, and `<>` are each single identifiers. Tokenization is independent of which names are in scope.
+A maximal run of ordinary symbol characters forms a single identifier token. The ordinary symbol alphabet includes `+`, `-`, `!`, `~`, `<`, `>`, `[`, and `]`. For example, `!`, `!!`, and `!~` are three distinct names. Likewise, `<<`, `>>`, and `<>` are each single identifiers. Tokenization is independent of which names are in scope.
 
 Both `<` and `>` can be bound to any value. For example, `> = greater;` binds `>` to `greater`, and `> x y` applies that binding. In `A->B` the lexer reads `->` as one function arrow. Likewise, `True=>1` contains the single match-arm arrow `=>`.
 
@@ -18,6 +18,8 @@ Each square bracket can be bound on its own. `[]` is a third identifier with its
 ```
 
 When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence. With `! = Not;`, write `! (! x)` to apply `Not` twice. The expression `!! x` looks up `!!` and applies it once. If `!!` has no binding, the name lookup fails. A binding such as `~ = !!;` makes `~` refer to the same value as `!!`.
+
+At the start of a token, `-` immediately followed by a digit forms a one-character identifier. The lexer reads `-1` as `-` followed by `1`, and the parser builds the same application as for `- 1`. The binding in scope determines the operation. For example, with `- = \ (n : Nat) -> Nat = n;`, `-1` evaluates to `1`. An unbound `-` is a name error. With `- = 3;`, the application is a type error. [Binding `-` to negation](../typeclasses.md#negation)
 
 ## Quoted identifiers
 
@@ -78,7 +80,7 @@ identity 0 Nat 3
 
 The name `identity` alone denotes a function value. Applying it to a level supplies a `u` that must normalize to a concrete natural number. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
-An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application uses whitespace.
+An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
 
 ## Records, inductives, and matching
 

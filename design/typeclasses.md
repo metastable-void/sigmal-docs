@@ -23,6 +23,25 @@ addNat 2 3
 
 A caller can supply another `Add 0 Nat` to select a different implementation for the same operand type. In a scope where the two-argument operation should be called `+`, the caller can bind `+ = natAdd.add;` directly.
 
+## Negation
+
+For types in `$ { 0 }`, a library can describe unary negation with a one-field record.
+
+```sigmal
+Neg = \ (A : $ { 0 }) -> $ { 0 } = &{ neg : A -> A; };
+```
+
+Given `i32Neg : Neg I32` for the signed 32-bit integer type `I32`, a caller can bind `- = i32Neg.neg;`. In that scope, `-1` applies `i32Neg.neg` to `1`. The parameter type of `i32Neg.neg` makes `1` an `I32` literal.
+
+In a different scope, the caller can give `-` a generic binding and pass the dictionary at the call site.
+
+```sigmal
+- = \ (A : $ { 0 }) (ops : Neg A) -> (A -> A) = ops.neg;
+- I32 i32Neg 1
+```
+
+The call reduces to `i32Neg.neg 1`. With this generic binding, `-1` is a type error because the first argument must be a type. Supplying `I32` fixes the operand type but still leaves the caller free to choose any `Neg I32` dictionary. The checker never infers that choice from the numeral.
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.
