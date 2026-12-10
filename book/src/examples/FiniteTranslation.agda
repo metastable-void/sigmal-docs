@@ -121,6 +121,15 @@ inCopies : ∀ t {a b} → Seq a b → Seq (t [ a ]) (t [ b ])
 inCopies t stop = stop
 inCopies t (p then ps) = append (sequential (singleStep (stay t) (parallel p))) (inCopies t ps)
 
+inInitializer : ∀ A t {v w} → Plus v w → Plus (unused A v (t [ v ])) (unused A w (t [ w ]))
+inInitializer A t {v} {w} change =
+  follow (inFrame (argument (Bare A (ren suc (t [ v ])))) change)
+         (inTerm (plug call) (atFrame call) (inTerm (plug body) (atFrame body) shiftedCopies))
+  where
+    call = function w
+    body = bareBody A
+    shiftedCopies = inTerm (ren suc) (renOne suc) (inCopies t (asSeq change))
+
 finish : ∀ {t u v} → One t u → u ≡ v → Plus t v
 finish p refl = first p stop
 
@@ -142,15 +151,8 @@ simulate (inside {f = lam} (later {t = A} (later {t = B} (here {ts = end} p)))) 
   inFrame (bareBody (encode A)) (inFrame (argument (Bare (encode B) (var zero))) (simulate p))
 simulate (inside {f = def} (here {ts = v ▹ t ▹ end} p)) =
   inFrame (function (encode v)) (inFrame (bareDomain (ren suc (encode t [ encode v ]))) (simulate p))
-simulate (inside {f = def} (later {t = A} (here {t = v} {u = w} {ts = t ▹ end} p))) =
-  follow (inFrame (argument oldFunction) change)
-         (inTerm (plug call) (atFrame call) (inTerm (plug body) (atFrame body) shiftedCopies))
-  where
-    change = simulate p
-    oldFunction = Bare (encode A) (ren suc (encode t [ encode v ]))
-    call = function (encode w)
-    body = bareBody (encode A)
-    shiftedCopies = inTerm (ren suc) (renOne suc) (inCopies (encode t) (asSeq change))
+simulate (inside {f = def} (later {t = A} (here {ts = t ▹ end} p))) =
+  inInitializer (encode A) (encode t) (simulate p)
 simulate (inside {f = def} (later {t = A} (later {t = v} (here {ts = end} p)))) =
   inFrame (function (encode v)) (inFrame (bareBody (encode A)) (mapPlus (ren suc) (renOne suc)
     (mapPlus (sub (single (encode v))) (subOne (single (encode v))) (simulate p))))
