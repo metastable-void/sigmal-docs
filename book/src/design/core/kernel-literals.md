@@ -33,6 +33,8 @@ For example, a profile can define a checked rational constructor with fields `p 
 
 The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof implementation of Euclid’s algorithm](well-founded-recursion.md). It constructs the ordinary checked record for `1/2`, `−1/2`, and `0/1`. For `2/4`, `0/7`, or any numerator over zero it returns no value. The equality checked for `1/2` compares the entire decoded record with the ordinary constructor applied to 1, 2, and reflexivity.
 
+For every signed numerator `p` and natural denominator `q`, the decoder succeeds exactly when `q` is positive and every common divisor of `abs(p)` and `q` is 1. The [gcd proof](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor) gives both directions. If the gcd is 1, any common divisor divides 1 and so equals 1. Conversely, the gcd itself is a common divisor. In particular, `q` divides both zero and `q`, so an accepted payload with numerator zero has denominator 1. These judgments concern the supplied pair. Reducing a source fraction to a canonical pair is a separate computation.
+
 ## The terminator in a C string
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.

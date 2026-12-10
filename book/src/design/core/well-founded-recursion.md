@@ -65,6 +65,14 @@ The [standalone Agda fixture](../../examples/WellFounded.agda) checks the librar
 
 A smaller number alone would justify termination even if it were the wrong remainder. For every dividend `a` and positive divisor `b`, the fixture also constructs a quotient `q` and proves `a = q × b + r` for the remainder `r` it returns. On the next dividend, it increments `r` if the result is still below `b`. When the increment reaches `b`, it sets the remainder to zero and increments `q`. Together with `r < b`, the equation identifies the Euclidean remainder.
 
+### Why the result is a greatest common divisor
+
+Write `d ∣ a` for a natural number `t` together with an equality `a = d × t`. The result `g` must divide both inputs, and every common divisor of the inputs must divide `g`. With divisor zero the algorithm returns `a`, which divides both `a` and zero. This also gives `gcd 0 0 = 0` under the same specification.
+
+For positive `b`, use the quotient and remainder equation `a = q × b + r`. A divisor of `b` and `r` divides the sum on the right, hence divides `a`. Conversely, a divisor of `a` and `b` divides the prefix `q × b`. Removing that prefix from `a` leaves a multiple of the same divisor. Thus the recursive call on `b, r` has precisely the common divisors of the original inputs. Induction on the supplied accessibility witness establishes the result for every call.
+
+The [divisibility proof](../../examples/GreatestDivisor.agda) constructs the multiplier in each direction. To remove a prefix, it starts with `d × u + r = d × v`. When both multipliers are successors it cancels one copy of `d` on each side. At `u = 0` the right-hand multiplier witnesses `d ∣ r`. At `v = 0` the sum can only be zero and `r = 0`. These arguments also work for `d = 0`. This gives the [rational validator](kernel-literals.md#rational-examples) a proof about all inputs to its gcd test.
+
 ### Two witnesses for the same input
 
 The numerical result of this Euclidean algorithm is independent of which accessibility witness the caller supplies. To prove that, fix the divisor `b` and compare the two result functions on the same dividend `a`. Both branches inspect `divide a b`. At zero divisor they both return `a`. On a nonzero divisor they call their respective continuations with the same remainder, the same decrease evidence, and the same next dividend `b`.
