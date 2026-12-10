@@ -124,6 +124,49 @@ Compare two builds of the *same* logical `.ids` unit. The first defines `User = 
 
 A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
+### Replaying two nominal types with the same payload
+
+Let `.src` expose the following producer from source and `.iface` expose its checked result. Both identify the same pinned logical unit. The result exposes its type fields transparently. [Producer fixture](../examples/nominal-sites.sigmal)
+
+```sigmal
+{{#include ../examples/nominal-sites.sigmal}}
+```
+
+The call to `twice` passes one type. Substituting its argument for both occurrences of `T` preserves that one introduction. In `separate`, each field introduces a type of its own. All three types have the same payload.
+
+Check two clients separately. Check the first against the source and retain its result as `.made`.
+
+```sigmal
+s : .src.shared.first = &{ value = 5; };
+a : .src.separate.first = &{ value = 7; };
+b : .src.separate.second = &{ value = 11; };
+&{ shared = s; first = a; second = b; }
+```
+
+In a fresh checker, load the producer’s checked interface and expose this second client as `.read`.
+
+```sigmal
+&{
+    shared = \ (x : .iface.shared.second) -> Nat = x.value;
+    first = \ (x : .iface.separate.first) -> Nat = x.value;
+    second = \ (x : .iface.separate.second) -> Nat = x.value;
+}
+```
+
+A third unit combines the two checked clients.
+
+```sigmal
+&{
+    shared = .read.shared (.made.shared);
+    first = .read.first (.made.first);
+    second = .read.second (.made.second);
+}
+```
+
+The result has fields `shared = 5`, `first = 7`, and `second = 11`. Checking `.read.first (.made.second)` or `.read.first (.made.shared)` separately must fail. If a reader interchanges the two independent sites, comparisons inside its copy still distinguish them. The call `.read.first (.made.first)` exposes the swap because its argument and parameter come through different clients.
+
+An implementation can reorder its private site table if each reference still resolves to its producer’s introduction. The [Agda fixture](../examples/LocalSiteReplay.agda) proves that such a renumbering preserves evaluation for site references, pairs, variables, and local bindings. It checks the reordered three-site example and shows that swapping two resolved sites changes the result. It also shows why discarding site origins during substitution loses information. A copied introduction and two independent introductions can yield identical unmarked trees. The fixture assumes the producer has identified its sites. [Identity of a local symbol](core/type-system.md#identity-of-a-local-symbol)
+
 ### Replaying a function with a transparent type dependency
 
 Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a function of type `T -> $ { 0 }` and supplies the core body for `\ (x : T) -> $ { 0 } = x`. Whether that body checks depends on what the producer supplies.
