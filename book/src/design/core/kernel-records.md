@@ -41,19 +41,38 @@ Compute the universe of the record **type** when checking its declaration. First
 - If the normalized level is well formed in the enclosing context alone, use it directly. The field type itself may still mention earlier fields.
 - If the level is pointwise finite and well formed with just one additional earlier field `n : Nat`, close that binder with [`supNat(n. L)`](type-system.md#checking-a-symbolic-product-level). Keep outer parameters free. Use the checked identity of the binder even if another field or parameter has the same spelling.
 - For a pointwise finite level depending on one earlier field of a nonempty enumeration, close the binder over that checked domain as described below.
+- If a pointwise finite level depends on several independent earlier selectors, close them together using the [joint bound](#a-level-depending-on-two-stored-fields).
 - Take the maximum of the contributions, with zero for an empty record. The maximum is associative, commutative, and idempotent, with zero as its identity. Reordering independent fields preserves the level as well as the [record type](#structural-comparison).
 
 Here the three levels before closing field binders are `0`, `S n`, and `n`. The last two each give ω, so their maximum with zero is ω. Constructing `small` specializes the field checks to `Nat : $ { 0 }` and `7 : Nat`. Another value of the very same record type can store `n = 1`, `Carrier = $ { 0 }`, and `item = Nat`. At that level, substituting `Carrier = Nat` would fail the exact-universe check. Supplying only small values never lowers the universe of the declared record type.
 
 For an outer parameter `f : Nat -> Nat`, the type `&{ n : Nat; Carrier : $ { f n }; }` has level `supNat(n. S (f n))`. It can travel through a checked interface before `f` is known. Substituting a function that always returns zero gives level 1. Substituting the identity gives ω.
 
-Closing each field’s level separately matters on replay. Add a second field `B : $ { g n }` and specialize `g` to a function that always returns 7. Its contribution reduces to 8, leaving `max(supNat(n. S (f n)), 8)`. Rechecking the specialized source yields the same level, including when the independent fields `B` and `Carrier` are exchanged. Different fields can depend on different natural fields by the same rule. Joint dependence within one level expression still needs a further formation rule.
+Closing each field’s level separately matters on replay. Add a second field `B : $ { g n }` and specialize `g` to a function that always returns 7. Its contribution reduces to 8, leaving `max(supNat(n. S (f n)), 8)`. Rechecking the specialized source yields the same level, including when the independent fields `B` and `Carrier` are exchanged. Different fields can depend on different natural fields by the same rule.
 
 The same closing rule applies to a single earlier field of a [nonempty finite enumeration](type-system.md#a-symbolic-bound-over-a-finite-enumeration) when the field’s domain is well formed in the enclosing context. For `&{ flag : Bool; A : $ { choose flag }; }`, the bound remains `sup(Bool; flag. S (choose flag))`. With `choose Bool.True = 0` and `choose Bool.False = 3`, a literal storing `Bool.False` must supply a carrier in `$ { 3 }`. Storing that literal leaves the level of the record type symbolic.
 
 If a producer exports `p : Packet`, its consumer has `p.Carrier : $ { p.n }` and `p.item : p.Carrier`. It can return the item at that dependent type even while both projections are neutral. Returning it as a `Nat` would require the carrier to convert to `Nat`, or an explicit transport along suitable evidence. An unknown carrier at level zero can still be `Bool`.
 
 The function `\ (p : Packet) -> p.Carrier = p.item` also has a well-formed function type. Its domain type lives at ω, and its result type lives at the finite level `p.n` for every `p`. The domain level already bounds every result level, so their maximum is ω. This product calculation supplies no lift on the projected value. The [Agda fixture](../../examples/UniverseBounds.agda) checks both package literals and the dependent projection, using a conversion from natural numbers to Agda levels.
+
+### A level depending on two stored fields
+
+Let `f : Nat -> Nat -> Nat` be an outer parameter. A record can have the following fields.
+
+```sigmal
+&{ row : Nat; column : Nat; Cell : $ { f row column }; cell : Cell; }
+```
+
+For `Cell`, close the pointwise finite level `S (f row column)` over both selectors at once. Write its contribution as `sup(row : Nat, column : Nat. S (f row column))`. For `cell`, the body of the bound is `f row column`. As before, take the maximum of the contributions from all fields. No numeral or source-level tuple encoding is needed.
+
+The same formation rule covers any finite number of independent selectors. Each selector’s type must be well formed in the enclosing context and convert there to `Nat` or a [nonempty finite enumeration](type-system.md#a-symbolic-bound-over-a-finite-enumeration). Check the normalized body level in that context extended by just the selectors it needs. An earlier field that determines another selector’s *domain* cannot be dropped by treating the two as independent.
+
+A joint bound ranges over every combination of selector values. After normalization, discard unused binders, since every admitted domain is inhabited. With no binders left, return the body level. With one, use the existing unary rules. Otherwise retain a symbolic bound. It is finite if all remaining domains are finite enumerations, and is at most ω if a natural-number domain remains. Specializing `f` to the constant 7 gives the record level 8. Specializing `f` to `λ i j. i` drops the column binder and gives level ω. Neither simplification requires visiting the possible values of a selector.
+
+To compare two retained joint bounds, look for a bijection between their bound variables. Paired domains must convert, and the bodies must convert under that same correspondence with all free variables left in place. This permits a change in binder order. It preserves repeated uses of a binder. `f i i` uses one variable twice, while `f i j` with independent `i, j` can use two different values. An implementation can check the finite set of possible binder correspondences without enumerating inhabitants of any domain. This permutation applies inside the level bound. Products in a checked field type retain their own binder scopes. An interrupted comparison reports an incomplete check under the [ordinary conversion rules](kernel.md#conversion-in-this-fragment).
+
+Compare the [record types](#structural-comparison) themselves by their keys. Exchanging the declarations of `row` and `column` preserves the record. Changing the carrier to `$ { f column row }` can preserve its universe bound while changing the field type. With `f = λ i j. i`, `row = 0`, and `column = 1`, the original declaration accepts `Cell = Nat` and `cell = 7`. The changed one requires `Cell : $ { 1 }` and rejects that initializer. The [Agda fixture](../../examples/UniverseBounds.agda) checks the original package and proves that exchanging two independently quantified natural arguments preserves every numerical upper bound.
 
 ### Forwarding a stored level
 

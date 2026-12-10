@@ -97,3 +97,22 @@ forward p = idAt (n p) (Carrier p) (item p)
 
 forwardSmall : forward small ≡ 7
 forwardSmall = refl
+
+record Grid (f : Nat → Nat → Nat) : Setω where
+  field
+    row column : Nat
+    Cell : Set (asLevel (f row column))
+    cell : Cell
+
+byRow : Grid (λ i j → i)
+byRow = record { row = 0; column = 1; Cell = Nat; cell = 7 }
+
+readByRow : Grid.cell byRow ≡ 7
+readByRow = refl
+
+Upper₂ : (Nat → Nat → Nat) → Nat → Set
+Upper₂ f k = (i j : Nat) → suc (f i j) ≤ k
+
+swapBound : (f : Nat → Nat → Nat) (k : Nat) →
+            Upper₂ f k → Upper₂ (λ i j → f j i) k
+swapBound f k bound i j = bound j i

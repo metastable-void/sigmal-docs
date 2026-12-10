@@ -163,7 +163,7 @@ The [Agda fixture](../../examples/UniverseBounds.agda) proves that 1 is the leas
 
 ## Records and dependent fields
 
-The [kernel rules for records](kernel-records.md) define formation, field checking, structural comparison, and projection for concrete keys. A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies. A record can also [store its own finite universe level](kernel-records.md#a-universe-level-stored-in-a-record) and expose a value at the corresponding type.
+The [kernel rules for records](kernel-records.md) define formation, field checking, structural comparison, and projection for concrete keys. A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies. A record can also [store its own finite universe level](kernel-records.md#a-universe-level-stored-in-a-record) and expose a value at the corresponding type. A type field may depend jointly on [several independent selectors](kernel-records.md#a-level-depending-on-two-stored-fields).
 
 ```sigmal
 HasDefault = &{
