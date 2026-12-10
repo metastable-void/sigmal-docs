@@ -127,6 +127,21 @@ This three-colon block contains a two-colon closing fence.
 ]:::
 ```
 
+### A closing fence at a chunk boundary
+
+Suppose a provider delivers the following bytes up to and including the last colon. If it confirms the end of the unit there, the comment is complete and the unit returns the function `id`.
+
+```sigmal
+id = \ (x : Nat) -> Nat = x;
+id::[note]::
+```
+
+If the next bytes are `42`, the two colons close the comment and the unit evaluates to `id 42`. If the next bytes are `:continued]::7`, the first closing run has three colons. The comment text is now `note]:::continued`. The later fence closes it and the unit evaluates to `id 7`. If the provider instead reports a read failure, the compiler still needs a complete source before it can return a checked value. [Provider failure rules](../compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+
+Bracket runs can also cross chunks. In `::[[a]::b]]]::z`, the single `]` after `a` belongs to the doc text. Of the three brackets after `b`, the last two close the comment together with the colons. The text is `a]::b]` and the next name is `z`.
+
+The Rust fixture starts at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. It also checks malformed UTF-8 and provider failures. Run it with `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and takes no host imports. [Comment fence fixture](../../examples/comment-fences.rs)
+
 ### Documentation comments
 
 Documentation tools retain the text and source location of each doc comment. The parser treats it as whitespace, and it has no effect on type checking or evaluation. A doc block can quote the ordinary closing fence `]::` in its text.

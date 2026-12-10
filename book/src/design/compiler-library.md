@@ -26,7 +26,7 @@ A successful byte lookup grants read access to exactly the supplied length. The 
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. If the build requests a relocatable object, a present zero-length buffer fails object-format validation. It cannot satisfy that request as an empty linker script.
 
-A host can also assemble a complete source buffer from several parts before passing it to the compiler. The [source partition fixture](core/source-tokens.md#checking-a-source-delivered-in-pieces) gives expected results for splits inside tokens and for a failed read inside a UTF-8 sequence.
+A host can also assemble a complete source buffer from several parts before passing it to the compiler. The source fixtures exercise splits inside tokens, a failed read inside a UTF-8 sequence, and a read that stops at an apparent closing fence. [Source partitions](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Comment fences](core/source-tokens.md#a-closing-fence-at-a-chunk-boundary)
 
 ### When the provider cannot finish a lookup
 
