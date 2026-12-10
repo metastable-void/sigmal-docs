@@ -151,7 +151,7 @@ The resolver may obtain the same units from files, object storage, or database r
 
 ### Comparing build inputs
 
-A reproducible build identifies a finite snapshot before accepting its output. For each dependency consulted during elaboration or linking, the snapshot records its logical identity and the exact input supplied under that identity. For a source unit this can be its source bytes. For a checked input it can be its identified core representation together with the corresponding dependencies and kernel profile. A host implementation selected for code generation also needs an identifiable executable or lowering input. A provider that cannot identify or reproduce a required input cannot claim reproducible output for that build. Reformatting can change this snapshot while preserving every [local brand](core/type-system.md#identity-of-a-local-symbol). The build still records the source it actually used.
+A reproducible build identifies a finite snapshot before accepting its output. For each dependency consulted during elaboration or linking, the snapshot records its logical identity and the exact input supplied under that identity. When the absence of an optional input affects resolution, the snapshot also fixes that lookup’s missing result. Adding the input to the live store cannot change a replay of the pinned snapshot. For a source unit the supplied input can be its source bytes. For a checked input it can be its identified core representation together with the corresponding dependencies and kernel profile. A host implementation selected for code generation also needs an identifiable executable or lowering input. A provider that cannot identify or reproduce a required input cannot claim reproducible output for that build. Reformatting can change this snapshot while preserving every [local brand](core/type-system.md#identity-of-a-local-symbol). The build still records the source it actually used.
 
 Compare named entries by logical key and ordered arguments in their specified order. This matters for linker arguments and linked objects. Include any tool defaults that can alter the bytes in the pinned toolchain or in the explicit settings. Two builders can establish input agreement by comparing the input data, or by resolving content identifiers to that same data. They need no decision procedure for whether two arbitrary function bodies compute the same function. Input identity and an artifact's observable result can be tested independently.
 
@@ -165,6 +165,18 @@ For example, the following snapshot exports an identity function on 32-bit unsig
 Supply A from database rows and B from files in a different working directory. Give each pair of builds the same pinned toolchain, kernel profile, logical source locations, options, and external inputs. Select the entry function under the external name `id32`. On bare wasm32 its signature takes and returns an `i32` carrying unsigned bits. On the x86-64 C ABI it takes and returns a `uint32_t`. For each target separately, the complete linked outputs from A and B must match byte for byte, and calling either with 17 must return 17.
 
 For snapshot C change the body of `impl` to `0`. Now the same call must return zero. If the provider changes a required entry while materializing a pinned snapshot, the build must obtain the pinned contents or report the unavailable input. It may retry with a newly identified snapshot. It cannot label a mixture of revisions as the original snapshot. The [checksum export](ffi.md#exporting-a-checksum) exercises the same comparison with an explicit memory grant.
+
+### When both archives define the requested function
+
+Suppose `entry.o` exports `answer()` and calls `other()`. Two ordinary archives each contain one object defining `other`. The member in `first.a` returns 42, and the one in `second.a` returns 43. All three logical inputs and their contents stay fixed across the following links.
+
+| Ordered arguments after `entry.o` | Observed result with LLD 20.1.8 |
+| --- | --- |
+| `first.a second.a` | `answer()` returns 42. |
+| `second.a first.a` | `answer()` returns 43. |
+| `--whole-archive first.a second.a` | Both members are included. The link reports a duplicate definition of `other`. |
+
+An in-process test supplied both archives from memory and checked these outcomes for a bare wasm32 module and an x86-64 ELF shared object. Repeating the first request after the duplicate-definition error reproduced its linked bytes on each target. A build description can use a map to store the inputs by name. It must also preserve their argument order. [Optional Wasm archive inputs](compiler-library.md#optional-import-lists-for-wasm-archives)
 
 ### When an archive refers to an external member
 
