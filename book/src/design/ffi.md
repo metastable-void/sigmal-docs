@@ -12,6 +12,34 @@ A source import obtains the value of a [compile unit](compile-units.md) through 
 
 A [C-string literal](core/source-literals.md#literal-contents) supplies a pure `CString` value. To pass `c"foo"` to a C parameter of type `const char *`, the caller explicitly obtains a pointer to its terminated bytes in target memory. All four bytes, including the terminator, must remain readable for as long as the foreign code may use the pointer. If the C API also requires UTF-8 text, the binding must satisfy that requirement separately. For example, `c"\xff"` has a valid terminator but its payload is invalid UTF-8.
 
+### Passing a Boolean or decoding a numeric flag
+
+Consider three exports. The native C function `uint32_t from_bool(_Bool flag)` returns 0 for false and 1 for true. The native `uint32_t decode_byte(uint8_t code)` and the bare Wasm `decode_word : (i32) -> i32` each accept a numeric code. Their Sigmal decoders return `Result Bool Unit`. Input 0 gives `Ok` carrying `Bool.False`, input 1 gives `Ok` carrying `Bool.True`, and every other value of the input type gives `Err` carrying `unit`. The two export adapters report these outcomes as the words 0, 1, and 2 respectively.
+
+| Original unsigned value | C call to `from_bool` | C call to `decode_byte` after conversion to `uint8_t` | Direct Wasm call to `decode_word` |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 |
+| 1 | 1 | 1 | 1 |
+| 2 or 255 | 1 | 2 | 2 |
+| 256 | 1 | 0 | 2 |
+| 257 | 1 | 1 | 2 |
+
+At a prototyped C call, converting the integer 256 to `_Bool` gives true. Converting it to `uint8_t` gives zero. Each native callee receives the converted value. A Wasm caller passing 256 to the word export supplies all 32 bits, so validating only the low byte would incorrectly accept it. These bindings choose their own encodings for the Sigmal constructors. [C11 draft, Boolean and unsigned conversions](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=69) · [WebAssembly numeric types](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#syntax-numtype)
+
+Sigmal rejects the literal `256` at an expected type of `U8`. If the caller already holds `256` as a `Nat`, a checked conversion to `U8` returns `Err` before the byte export is called. [Integer conversions](core/numbers.md#integer-conversions)
+
+The [fixture](../examples/flag-bindings.txt) pairs a C11 caller with Rust exports on x86-64 System V. The `_Bool` binding uses a Rust `bool` parameter. The decoders take `u8` or `u32` and check the code before constructing a Boolean. Only `00` and `01` are valid Rust `bool` bit patterns. The caller tests every byte and five wider values. The Wasm assertions call the word export directly, including with the high bit set. Both targets passed at optimization levels 0 and 2. [Rust Boolean representation](https://doc.rust-lang.org/reference/types/boolean.html#bit-validity)
+
+To replay the native case, run `split-file flag-bindings.txt inputs` and use the following commands in `inputs`.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -C panic=abort -C opt-level=2 flags.rs -o flags.o
+cc -std=c11 -O2 caller.c flags.o -o check-flags
+./check-flags
+```
+
+For bare Wasm, add `--target wasm32-unknown-unknown` to the Rust command and link the object with `wasm-ld --no-entry --export=decode_word flags.o -o flags.wasm`. Disassemble the module with `wasm-dis flags.wasm -o flags.wat`. Append `word-assertions.wast` to the module text and run the combined script with `wasm-shell`.
+
 ## Binding a foreign import
 
 On targets with a C ABI, Sigmal can import and export ordinary C ABI functions whose signatures it can represent. The Sigmal caller describes the external name, target calling convention, argument and result representations, and any borrow or ownership conditions. If the caller requires a published ABI version, the import description states it. Omitting the version uses the target’s ordinary lookup for that name. A library with a matching ABI links unchanged, without a wrapper or Sigmal metadata.

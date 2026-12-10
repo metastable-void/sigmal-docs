@@ -1,0 +1,68 @@
+//--- flags.rs
+#![no_std]
+
+#[unsafe(no_mangle)]
+pub extern "C" fn from_bool(flag: bool) -> u32 {
+    u32::from(flag)
+}
+
+fn decode(value: u32) -> Result<bool, ()> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn decode_word(value: u32) -> u32 {
+    match decode(value) {
+        Ok(flag) => u32::from(flag),
+        Err(()) => 2,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn decode_byte(value: u8) -> u32 {
+    decode_word(u32::from(value))
+}
+//--- caller.c
+#include <stdint.h>
+
+extern uint32_t from_bool(_Bool flag);
+extern uint32_t decode_byte(uint8_t code);
+extern uint32_t decode_word(uint32_t code);
+
+int main(void) {
+    for (uint32_t n = 0; n <= UINT8_MAX; ++n) {
+        uint32_t expected = n <= 1 ? n : 2;
+        if (from_bool(n) != (uint32_t)(n != 0) ||
+            decode_byte((uint8_t)n) != expected || decode_word(n) != expected) {
+            return 1;
+        }
+    }
+
+    static const struct {
+        uint32_t n;
+        uint32_t byte_result;
+    } wide[] = {
+        {256, 0}, {257, 1}, {258, 2}, {UINT32_C(0x80000000), 0}, {UINT32_MAX, 2}
+    };
+    for (unsigned i = 0; i < sizeof wide / sizeof wide[0]; ++i) {
+        uint32_t n = wide[i].n;
+        if (from_bool(n) != 1 || decode_byte((uint8_t)n) != wide[i].byte_result ||
+            decode_word(n) != 2) {
+            return 2;
+        }
+    }
+    return 0;
+}
+//--- word-assertions.wast
+(assert_return (invoke "decode_word" (i32.const 0)) (i32.const 0))
+(assert_return (invoke "decode_word" (i32.const 1)) (i32.const 1))
+(assert_return (invoke "decode_word" (i32.const 2)) (i32.const 2))
+(assert_return (invoke "decode_word" (i32.const 255)) (i32.const 2))
+(assert_return (invoke "decode_word" (i32.const 256)) (i32.const 2))
+(assert_return (invoke "decode_word" (i32.const 257)) (i32.const 2))
+(assert_return (invoke "decode_word" (i32.const 0x80000000)) (i32.const 2))
+(assert_return (invoke "decode_word" (i32.const -1)) (i32.const 2))
