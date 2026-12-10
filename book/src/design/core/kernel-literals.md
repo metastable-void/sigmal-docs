@@ -31,6 +31,8 @@ At expected type `Rat`, the source literals `0.5` and `0.50` both produce the pa
 
 For example, a profile can define a checked rational constructor with fields `p : Int`, `q : Nat`, and a witness of `Eq Bool (valid p q) Bool.True`. Here `valid` is a checked total test of the denominator and gcd conditions above. For a canonical closed pair, its test reduces to `Bool.True`. The expansion fills the witness with `Eq.Refl Bool Bool.True` and checks the application. Both spellings of one half then produce the same constructor, numbers, and witness. This argument requires no rule making arbitrary proofs definitionally equal. The validator can use Euclid’s algorithm. A definition checked by structural recursion can give it natural-number fuel. For nonnegative inputs (*a*, *b*), each step with *b* > 0 replaces *b* by *a* mod *b*, which is strictly smaller. The initial *b* bounds the number of such steps.
 
+The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof implementation of Euclid’s algorithm](well-founded-recursion.md). It constructs the ordinary checked record for `1/2`, `−1/2`, and `0/1`. For `2/4`, `0/7`, or any numerator over zero it returns no value. The equality checked for `1/2` compares the entire decoded record with the ordinary constructor applied to 1, 2, and reflexivity.
+
 ## Floating-point conversion
 
 Compare closed floating-point values by format and bits. For binary32, `00000000` and `80000000` denote distinct zeros. The NaN with bits `7FC00001` converts to itself and differs from `7FC00002`. A checker can compare the bit vectors as integers without loading a signaling NaN into a floating-point register. A profile using an ordinary wrapper around bits must preserve all of those distinctions in its expansion.
