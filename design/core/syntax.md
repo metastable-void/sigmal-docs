@@ -1,6 +1,6 @@
 # Surface syntax
 
-A compile unit is an expression with local bindings. Names are case-sensitive. A bare name that starts with a letter may also contain letters, digits, and underscores. Symbolic names such as `+` are identifiers too. Unquoted tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
+A compile unit is an expression with local bindings. Names are case-sensitive. A bare alphanumeric identifier starts with a letter or underscore and can continue with letters, digits, and underscores. Only the single, unquoted `_` has the special uses described below. Symbolic names such as `+` are identifiers too. Unquoted tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
 
 ## Symbolic identifiers
 
@@ -85,6 +85,14 @@ identity 0 Nat 3
 The name `identity` alone denotes a function value. Applying it to a level supplies a `u` that must normalize to a concrete natural number. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
+
+### Underscores in bindings and arguments
+
+An identifier such as `_unused_param` binds an ordinary name. It can be referenced, and binding it twice in the same scope is an error. For any parameter or local name beginning with an underscore, the linter suppresses the unused-binding warning. A quoted underscore (`` `_` ``) also names an ordinary identifier.
+
+In a parameter list, `(_ : A)` accepts an argument of type `A` and introduces no name for it. In a block or compile unit, `_ = (expr);` checks the expression and discards its value. The parentheses are optional. This form introduces no binding or default, so several discards can appear in the same scope. As with any other trailing definition, `{ _ = 1; }` yields the unit value. Discarding a value follows the ordinary ownership rules. Discarding an effect description leaves the described effect unexecuted.
+
+As an argument, bare `_` asks the checker to fill that position. The checker first uses ordinary type constraints from the call, including the other arguments and the expected result. If the argument remains undetermined and its dictionary type is known, the checker looks up the [lexical default](../typeclasses.md#lexical-defaults) for that type. An unresolved or ambiguous argument is a compile-time error. `f x _` asks the checker to supply a second argument. `f x` applies `f` only to `x`.
 
 ## Block expressions
 

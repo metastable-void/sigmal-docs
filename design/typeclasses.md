@@ -44,6 +44,14 @@ The call reduces to `i32Neg.neg 1`. With this generic binding, `-1` is a type er
 
 Wrapping and saturating negation each have type `I8 -> I8`, so either can supply `Neg I8`. Their addition counterparts can supply `Add 0 I8`. A caller can also bind `-` directly to checked negation, whose type is `I8 -> Result I8 E`, and match on the result. The binding selects the [overflow policy](core/type-system.md#fixed-width-arithmetic).
 
+## Lexical defaults
+
+A scope may explicitly register a dictionary value as the default for its full type, such as `Neg I8`. An argument written as `_` can request that default. After ordinary inference determines the requested type, lookup selects the nearest enclosing registration of that type visible at the call site. Types match by [definitional equality](core/type-system.md#conversion-and-proofs), so two names for the same structural record type share a key. Two registrations for the same key in one scope are an error. Lookup never chooses an operand type by trying registered dictionaries.
+
+For the generic `-` above, suppose `x : I8` and the default for `Neg I8` is `wrappingNeg`. Then `- _ _ x` elaborates to `- I8 wrappingNeg x`. The type of `x` determines the first argument, and the registration supplies the second. In a block that registers `saturatingNeg` for `Neg I8`, the same call elaborates to `- I8 saturatingNeg x`. After the block the outer default applies again. An explicit `- I8 wrappingNeg x` selects wrapping negation in either scope.
+
+Elaboration inserts the dictionary as an ordinary argument. A nested registration therefore cannot change a choice already captured in a function or a partial application. An imported unit can supply dictionary values. Using one as a default in the importing scope requires an explicit registration there.
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.
