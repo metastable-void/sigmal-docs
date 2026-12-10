@@ -71,6 +71,36 @@ If a safe scope closes an owned handle on normal exit, the generated code must p
 
 An entry contract must account for the storage its generated code uses. A backend may place a nonescaping closure in granted stack space, statically reserve finite storage, or use an explicitly supplied allocator. An escaping value must outlive its last use. If the selected implementation needs a storage service the entry cannot supply, that implementation cannot produce a conforming artifact for the entry. A lowering that fits the available resources remains possible. Resource exhaustion during execution follows the declared target contract. It cannot justify returning a truncated `Int` or providing a proof in the checker.
 
+### Computing an exact successor in caller-supplied storage
+
+A freestanding entry can compute the successor of a `Nat` or `Int` using a caller's buffer of initialized 32-bit words. In this example, word *i* contributes its unsigned value times (2³²)ⁱ. The least significant word comes first. A length of zero encodes a zero payload. Every nonempty payload ends in a nonzero word. The [signed integer constructors](core/kernel-literals.md#the-two-signed-integer-constructors) interpret that payload *n* as *n* or −(*n* + 1). A `Nat` adapter uses the nonnegative case. Only the first *length* words belong to the payload. This layout is local to the example. A checked integer can cross compile units in its ordinary representation.
+
+For a nonnegative input, skip the initial words equal to `FFFFFFFF` (hex). Set those words to zero and increment the next word. If all the words carry, the result needs one more word containing 1. For base *B* = 2³², the first *i* full words together held *Bⁱ* − 1. Adding 1 accounts for exactly one unit at position *i*. For a negative input with positive payload, decrement the payload, propagating a borrow past each low zero word. Drop a high word if it becomes zero. A negative input with an empty payload represents −1, whose successor is nonnegative zero.
+
+| Input | Available words | Observation |
+| --- | ---: | --- |
+| 2²⁵⁶ − 1 | 8 | Report insufficient storage and preserve the input for a retry. |
+| Same value | 9 | Write eight zero words followed by 1. Return 2²⁵⁶. |
+| −(2²⁵⁶ + 1) | 9 | Return −2²⁵⁶ with eight words in its negative payload. |
+| −1 | 0 | Return zero with an empty payload. |
+
+The entry has exclusive access to the buffer. On success it consumes the old representation and returns the tag and length to use with the updated words. A backend that needs the old value later must preserve it, accounting for any copy in the entry’s storage budget. The adapter checks the input length and canonical form before any write and reports malformed input separately from insufficient capacity.
+
+The retry guarantee applies to each call. Start at 2²⁵⁶ − 2 with eight words and call successor twice. The first call succeeds. The second reports insufficient storage and leaves 2²⁵⁶ − 1 in the buffer. With a ninth word, retrying just the second call produces the requested 2²⁵⁶. Repeating both calls on that intermediate value would overshoot by one. Code that exposes these results must preserve each call’s observable failure and buffer state. The pure successor has an exact mathematical result at either width. [Fixed-width arithmetic](core/numbers.md#fixed-width-arithmetic) · [Storage grants](machine-and-memory.md#allocation-and-representation)
+
+The [Rust fixture](../examples/exact-successor.rs) uses a mutable slice and needs no allocator. It compares nonnegative and negative cases against `i128` for payloads of up to two words, then checks the 256-bit carry, borrow, and retry directly against the expected words. The same fixture passes as a native musl executable and as a bare Wasm module. Run these commands in a directory containing the fixture.
+
+```sh
+rustc --edition=2021 --target=x86_64-unknown-linux-musl -Copt-level=2 exact-successor.rs -o check
+./check
+rustc --edition=2021 --target=wasm32-unknown-unknown --crate-type=cdylib \
+    -Cpanic=abort -Copt-level=2 exact-successor.rs -o check.wasm
+wasm-dis check.wasm -o check.wat
+cp check.wat check.wast
+printf '%s\n' '(assert_return (invoke "check_successor") (i32.const 0))' >> check.wast
+wasm-shell check.wast
+```
+
 ### Lowering selected arithmetic and memory operations
 
 At the `I8` boundary, adding 1 to 127 must yield `Err` for checked addition, −128 for wrapping addition, and 127 for saturating addition. LLVM offers an addition-with-overflow intrinsic for the first behavior and a signed saturating addition intrinsic for the third. Plain eight-bit addition supplies the wrapping bits. Attaching `nsw` to an operation that can overflow would produce LLVM poison on that input, so a backend needs a proof that overflow is impossible on the path where it sets that flag. Similar obligations apply to unsigned no-wrap flags. [LLVM addition](https://llvm.org/docs/LangRef.html#add-instruction) · [LLVM overflow intrinsics](https://llvm.org/docs/LangRef.html#arithmetic-with-overflow-intrinsics) · [LLVM saturation intrinsics](https://llvm.org/docs/LangRef.html#saturation-arithmetic-intrinsics)

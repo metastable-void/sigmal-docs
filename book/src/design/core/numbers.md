@@ -13,7 +13,7 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 | −1 | `...1111111111` |
 | −2 | `...1111111110` |
 
-The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
+The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation. A [freestanding successor](../compilation.md#computing-an-exact-successor-in-caller-supplied-storage) exercises these two cases on a 256-bit input.
 
 ### Reconstructing an integer from its bits
 
