@@ -173,11 +173,13 @@ Decision 8 puts an optional version requirement in the [foreign import descripti
 
 ### Bare WebAssembly and reproducibility
 
-Decision 11 selects [LLVM and LLD for bare WebAssembly](compilation.md#bare-webassembly). A freestanding Rust implementation of `checksum` exercised this toolchain independently of a Sigmal frontend. LLVM emitted a wasm32 object. LLD linked it with `--no-entry`, and the resulting module exported only `checksum` and `memory`. It had no imports or start function. A host called the linked binary and got `314` for bytes `17, 42, 255`, `297` for the last two, and `0` for an empty range at the end of memory.
+Decision 11 selects LLVM and LLD for bare WebAssembly. LLVM emitted a wasm32 object from a freestanding Rust implementation of `checksum`. LLD linked it with `--no-entry`. The module exported only `checksum` and `memory`, defined one 65,536-byte page with a one-page maximum, and had no imports or start function. [Bare WebAssembly](compilation.md#bare-webassembly)
 
 Decision 12 adopts [reproducible mode for bare Wasm](compilation.md#reproducible-builds). A toolchain check retrieved the same two Rust source units first from files and then from PostgreSQL rows. Each build ran in its own working directory with the same compiler, LLVM backend, LLD linker, and options. The complete modules compared byte for byte, including the `name`, `producers`, and `target_features` custom sections. The `checksum` export returned `314` for the three test bytes.
 
 Decision 13 covers the [native linker’s output](compilation.md#native-linker-output), starting with x86-64 ELF shared libraries. A Rust checksum was compiled through LLVM and linked with LLD in two different directories using the same logical source path. The complete `.so` files compared byte for byte with debug information and a build ID present. The same C caller loaded each library and got `314` for all three bytes, `297` for the last two, and `0` for empty input.
+
+The book’s C caller and WebAssembly test script also ran against the same Rust implementation built in two independent directories. Both callers got `314` for the bytes `17, 42, 255` and `297` for the last two. The empty calls returned `0` with `(NULL, 0)` in C and `(65536, 0)` in Wasm. ELF inspection found only `checksum` as a public function, with no unresolved symbols or `DT_NEEDED` entries. Comparing the two builds of each target gave byte-identical shared libraries and byte-identical Wasm modules. [C caller](compilation.md#calling-the-native-checksum) · [Wasm caller](compilation.md#a-memory-contract-for-the-checksum-fixture)
 
 Which native artifact should gain the guarantee next? A package or a signed image would need its own specification of inputs and a comparison of the final bytes produced by that step. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
 
