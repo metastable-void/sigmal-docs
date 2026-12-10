@@ -47,3 +47,13 @@ The reverse implication fails on raw input. Compare `(lam x (U 0) (U 0) x)` with
 Symbols with computation rules, inductive recursors, and inferred infinite levels each need their own normalization argument.
 
 The [decision procedure](kernel.md#checking-raw-input) uses termination only on types for which it already has typing evidence. It can also return an incomplete check when a chosen reduction budget runs out. A [whole-check proof](kernel.md#when-a-finite-allowance-settles-the-whole-check) follows the successive queries to show that replay eventually finishes at a finite allowance under this termination premise.
+
+## Why no closed function can return an inhabitant of every small type
+
+Suppose a closed function `choose` in the finite function fragment had type `(Pi A (U 0) A)`. Introduce a fresh type `X : U 0` and apply the function to `X`. This gives a term of type `X` in a context containing only the type variable `X`. By the [typing translation](#typing-the-translation) and target normalization, it reduces to a normal form. Each reduction preserves its type. Using a fresh type variable makes the argument work in this fragment before any inductive family such as `Empty` has been added.
+
+What could that normal form be? The context variable `X` itself has type `U 0`. Universes and products also have universe types. A lambda has a product type. The variable `X` is a normal form distinct from every universe and cannot convert to a product. A let would still reduce. For a normal application, inspect its operator, which must itself be normal and have a product type. Induction on its typing derivation leaves only a lambda, so the application would contain a β-redex. These cases leave no normal term of type `X`. [Conversion at a product](kernel.md#what-conversion-of-two-products-tells-the-checker)
+
+The [Agda proof](../../examples/ProfileAssumptions.agda) therefore rules out every closed candidate for `choose` in this fragment. It also applies after adding any finite sequence of opaque parameters with [checked witnesses](index.md#justifying-an-opaque-declaration) in the original empty context. Given a particular raw candidate, sufficiently increasing the replay allowance eventually produces a rejection. The allowance can depend on the candidate. The proof uses the external strong-normalization theorem for the target. Extending this result to the full language requires the corresponding arguments for its other formation and computation rules.
+
+The ordinary identity function illustrates what a caller can supply. It takes both `A : $ { 0 }` and `x : A`, and its body returns `x`. The finite checker accepts the identity. It rejects an attempted `choose` whose body returns `A`, since that body has type `$ { 0 }`.

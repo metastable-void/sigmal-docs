@@ -99,3 +99,88 @@ module JointSignature where
 
   incompatible : (T : Set) → T → (T → Void) → Void
   incompatible T x reject = reject x
+
+-- The only variable in this context is a type X : U 0.
+module NoUniversalInhabitant where
+  open import FunctionConversion using (One; Empty; equal; inside; here; contractApp; contractLet)
+  open import LocalDefinitions using (In; raw; reverse; trans)
+  open import FunctionNormalization using (Finished; finished; sortShape; piShape; absurd;
+                                           Terminates; allSteps; advance; halt; next)
+  open import TranslatedTyping using (TargetNormalization; sourceNormalization)
+
+  Normal : Term → Set
+  Normal t = ∀ {u} → One t u → Empty
+
+  data Shape : Term → Term → Set where
+    typeTerm : ∀ {t T} i → In (env oneType) T (U i) → Shape t T
+    functionTerm : ∀ {A B b T} → In (env oneType) T (Pi A B) → Shape (Lam A B b) T
+
+  retag : ∀ {t T V} → In (env oneType) T V → Shape t T → Shape t V
+  retag e (typeTerm i t) = typeTerm i (trans (reverse e) t)
+  retag e (functionTerm f) = functionTerm (trans (reverse e) f)
+
+  sortIsNotPi : ∀ {i A B} → In (env oneType) (Pi A B) (U i) → Empty
+  sortIsNotPi {i} eq with piShape {t = U i} (finished (λ { (inside ()) }) refl) (reverse eq)
+  ... | ()
+
+  classify : ∀ {t T} → Normal t → oneType ⊢ t ∶ T → Shape t T
+  classify n (variable′ hereP) = typeTerm 0 (raw equal)
+  classify n (variable′ (skipP ()))
+  classify n (universe′ i) = typeTerm (suc i) (raw equal)
+  classify n (product {i = i} {j} _ _) = typeTerm (maxN i j) (raw equal)
+  classify n (lambda _ _ _) = functionTerm (raw equal)
+  classify n (apply′ f _) with classify (λ step → n (inside (here step))) f
+  ... | typeTerm i eq = absurd (sortIsNotPi eq)
+  ... | functionTerm _ = absurd (n contractApp)
+  classify n (let′ _ _ _) = absurd (n contractLet)
+  classify n (convert p _ eq) = retag eq (classify n p)
+
+  X-normal : Finished (env oneType) (var 0)
+  X-normal = finished (λ ()) refl
+
+  noNormalX : ∀ {t} → Normal t → oneType ⊢ t ∶ var 0 → Empty
+  noNormalX n p with classify n p
+  ... | typeTerm i e with sortShape X-normal e
+  ...   | ()
+  noNormalX n p | functionTerm e with piShape X-normal e
+  ...   | ()
+
+  noX : ∀ {t} → oneType ⊢ t ∶ var 0 → Terminates (env oneType) t → Empty
+  noX {t} p (allSteps smaller) with next (env oneType) t
+  ... | halt done = noNormalX (Finished.normal done) p
+  ... | advance step = noX (preserve oneType✓ p step) (smaller step)
+
+  opened : ∀ {t} → nil ⊢ t ∶ choiceType → oneType ⊢ App (ren suc t) (var 0) ∶ var 0
+  opened p = apply′ (renameTyped weakenP p) (variable′ hereP)
+
+  noClosedChoice : TargetNormalization → ∀ {t} → nil ⊢ t ∶ choiceType → Empty
+  noClosedChoice target p = noX use (sourceNormalization target oneType✓ use)
+    where use = opened p
+
+  noChoiceWithWitnesses : ∀ {Γ ρ σ t} → TargetNormalization → Witnesses nil Γ ρ σ →
+                          Γ ⊢ t ∶ choiceType → Empty
+  noChoiceWithWitnesses target w proof = noClosedChoice target (originalClaim w choiceType proof)
+
+  module Replay (target : TargetNormalization) where
+    open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
+    open ReplayEvidence using (Interface)
+    open Normalization using (Budget; liftDecision; module WithBudget)
+    open import TranslatedTyping using (finiteNormalization)
+    open import ReplayBudget using (Eventually; mapAt; module Stability)
+    module Runs = Stability (finiteNormalization target)
+
+    verdict : ∀ {t} (d : Decide (Interface nil choiceType t)) →
+              outcome (liftDecision {Budget} d) ≡ rejected
+    verdict (yes entry) = absurd (noClosedChoice target (Interface.resultTerm entry))
+    verdict (no _) = refl
+    verdict (incomplete ())
+
+    rejects : ∀ t → Eventually (λ k → outcome (WithBudget.replay k nil choiceType t) ≡ rejected)
+    rejects t = mapAt (Runs.replay-budget nil choiceType t)
+      (λ k eq → cong outcome eq ∙ verdict (Runs.Full.replay nil choiceType t))
+
+  self-as-value : outcome (replay nil choiceType (Lam (U 0) (var 0) (var 0))) ≡ rejected
+  self-as-value = refl
+
+  ordinary-identity : outcome (replay nil idType poly) ≡ accepted
+  ordinary-identity = refl
