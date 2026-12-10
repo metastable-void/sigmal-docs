@@ -112,6 +112,14 @@ In `FromOuter`, the inner `A` has yet to come into scope when the checker reache
 
 The [finite checker fixture](../../examples/FunctionNormalization.agda) tests the comparison after name resolution. With two type variables and an item declared at the outer type, it accepts the item at that type and rejects it at the inner type. Both checks need zero reduction steps.
 
+### Exchanging independent fields
+
+Suppose a record has `rows : Nat`, `columns : Nat`, and `cells : Vec (Vec U8 columns) rows`. Put `columns` first and the type of `cells` still describes the same matrix. The outer vector has `rows` elements in either declaration. Replacing the outer length with `columns` would ask for three rows in a two-by-three matrix.
+
+At the point of exchange, let the two fields have types `A` and `B`, both well formed before either field is bound. Let the remaining fields have types given by a telescope `rest a b`, where `a : A` and `b : B`. Exchanging their declarations takes values `(a, b, tail)` to `(b, a, tail)`. The tail still has type `rest a b` because references in it follow the field keys. Every projection therefore returns the same type and value, including projections into a tail that depends on both fields.
+
+The [Agda exchange proof](../../examples/RecordExchange.agda) checks this for an arbitrary tail and every field position. It takes already resolved, distinct keys and works at any fixed universe for the field types. Even when both fields have the same type, changing the tail to `rest b a` fails for an arbitrary `rest`. The fixture checks the values and their projection types. Sigmal’s conversion rule above determines when the checker accepts the two record types as equal.
+
 ## A projection with a dependent result
 
 Assume checked declarations `Nat : (U 0)` and `zero : Nat`. Let `R` abbreviate this core type. The variable `a` binds the type of the second field.
