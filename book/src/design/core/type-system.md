@@ -214,6 +214,25 @@ For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match
 
 A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](kernel-inductives.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result.
 
+#### When one index determines the type of the next
+
+The [`Pick` family](#checking-a-match-result) gives `Nat` at `Bool.True` and `Bool` at `Bool.False`. In `Entry b i`, the type of the second index is `Pick b`. Assume `S` names the successor on `Nat`.
+
+```sigmal
+Entry = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
+    Flag : \ (v : Bool) -> Entry Bool.False v;
+    Zero : Entry Bool.True 0;
+    More : \ (k : Nat) (xs : Vec Nat k) -> Entry Bool.True (S k);
+};
+readMore = \ (n : Nat) (t : Entry Bool.True (S n)) -> Vec Nat n = ^ t {
+    More(k, xs) => xs;
+};
+```
+
+Check the indices in dependency order. The first index excludes `Flag`. At `Bool.True` both second indices have type `Nat`, and `0` conflicts with `S n`, excluding `Zero`. On `Entry.More n xs` the result is the stored `xs : Vec Nat n`. Equating the Boolean field of `Flag` with the natural number `S n` would itself be ill-typed.
+
+For `Entry Bool.True (double n)`, the first index still excludes `Flag`. Both remaining arms are reachable across calls. At `n = 0` the scrutinee can be `Entry.Zero`. At `n = 1`, `Entry.More 1 xs` fits for any one-element vector `xs`. One unresolved index preserves the coverage information already obtained from the other. [Core derivation](kernel-inductives.md#eliminating-at-two-dependent-indices)
+
 ### Structural recursion and induction
 
 The kernel derives a recursor from each accepted inductive declaration. It takes a motive and one branch per constructor. Applied to a constructor, the recursor reduces to the corresponding branch with the constructor’s arguments and the recursive results for its children. Structurally recursive definitions elaborate to applications of this recursor. A proof by induction uses the same rule with the claim to be proved as its motive. The [kernel equations](kernel-inductives.md) give the branch types and reductions for natural numbers, vectors, equality, empty elimination, and continuation children.

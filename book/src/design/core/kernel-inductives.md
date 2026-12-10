@@ -188,6 +188,41 @@ Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons 
 
 The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
+## Eliminating at two dependent indices
+
+In the [`Entry` example](type-system.md#when-one-index-determines-the-type-of-the-next), the checked family has no parameters and indices `[b : Bool, i : Pick b]`. Fix the caller's `n : Nat`. Let `I` be the record type with fields `b : Bool` and `i : Pick b`, and write `pack b i` for its record literal. The match in `readMore` elaborates to an elimination followed by an application.
+
+```text
+target  = pack True (S n)
+P b i x = Eq I (pack b i) target -> Vec Nat n
+result  = (elim Entry 0 [] P {Flag ↦ flag, Zero ↦ zero, More ↦ more}
+                [True, S n] t) (Eq.Refl I target)
+```
+
+Define `count : I -> Nat` by cases on the tag. At `True` it returns the natural-number index, and at `False` it returns zero for either Boolean index. This is Bool elimination with motive `λ b. Pick b -> Nat`, applied to the second field. Each branch below receives the equality `e` required by `P`.
+
+| Branch | Checked result |
+| --- | --- |
+| `flag v e` | Congruence of the tag projection yields `Eq Bool False True`. Transport `unit` along this proof in the family that gives `Unit` at `False` and `Empty` at `True`. Eliminate the resulting `Empty` at `Vec Nat n`. |
+| `zero e` | Congruence of `count` yields `Eq Nat 0 (S n)`. The [zero/successor discriminator](#returning-a-tail-at-a-refined-index) gives `Empty`, which eliminates at the same result type. |
+| `more k xs e` | Congruence of `λ p. pred (count p)` yields `Eq Nat k n`. Transport `xs : Vec Nat k` along that proof in `λ j. Vec Nat j`. The vector field belongs to another family and contributes no recursive hypothesis. |
+
+For a variable `t`, the result has type `Vec Nat n`. For `t = Entry.More n xs`, the recursor selects `more` and passes it the constructor fields. Its equality argument is reflexivity, so congruence and transport reduce and the result is `xs`. All three branches are present in checked core.
+
+### Carrying equality through dependent indices
+
+The same construction handles a result type that mentions the scrutinee. Let `D p = Entry p.b p.i`. For `target = pack b₀ i₀` and a result family `M : D target -> U ℓ`, use the following motive.
+
+```text
+P b i x = (e : Eq I (pack b i) target) -> M (transport D e x)
+```
+
+At a constructor, instantiate `b` and `i` with its result indices and `x` with the constructor applied to its fields. The branch receives `e` as an argument to its result function. For an omitted arm, derive `Empty` from the assumptions in that branch and eliminate it at the required result type. For a reachable arm, check its body with any needed transports. After applying the family recursor at the caller's indices and scrutinee `t`, apply its result to `Eq.Refl I target`. Transport reduces on reflexivity, so the checked result has type `M t`. Both endpoints at this last step are the same explicitly constructed record. For any index telescope that packs into `I : U 0`, build the record literal in dependency order and keep the family's uniform parameters fixed in `D`.
+
+For example, if `e : Eq I p q`, congruence of the first projection gives `h : Eq Bool p.b q.b`. To compare the second projections, first transport `p.i` along `h` in `Pick`. The resulting equality has type `Eq (Pick q.b) (transport Pick h p.i) q.i`. Equality elimination on `e` proves it, with reflexivity in its sole branch. This proof works even when `p.b` and `q.b` do not reduce. It describes the evidence a branch can use. A checker that cannot construct a contradiction still needs a branch for the constructor. [Equality and transport](#equality-and-empty-elimination)
+
+At a fixed higher finite level `u`, use the same one-constructor equality declaration with `A : U u` and result in `U u`. Write `Eqᵤ` for this declaration in core notation. A pack `I` with fields `A : U 0` and `x : A` lives in `U 1`, so `Eq₁ I p q` checks. The book's level-zero `Eq` cannot take this `I` as its carrier. If `M` returns a type in `U ℓ`, the product from `e : Eqᵤ I p target` to that result has level `max(u, ℓ)`. Use that level for the family recursor and apply its result to reflexivity as before. [Exact finite levels](type-system.md#crossing-finite-universe-levels)
+
 ## Equality and empty elimination
 
 Fix `A : (U 0)` and `x : A` in the book's equality family. Its index is `y : A`. The motive takes `y` and `p : Eq A x y` to a type `P y p`. The sole branch has type `P x Refl`. Given `p : Eq A x y`, the eliminator returns `P y p`, reducing to that branch when applied at `x, Refl`.
