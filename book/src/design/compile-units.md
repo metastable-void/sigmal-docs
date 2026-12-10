@@ -108,6 +108,7 @@ A consumer checking the same logical unit revision under the same profile must o
 | Replay a compact literal | Its checked carrier, the profile’s validation and expansion, and the dependencies of the ordinary value. A [byte-key proof](core/kernel-literals.md#replaying-a-proof-from-another-unit) exercises both representations. |
 | Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
 | Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
+| Expand a wildcard binding | The complete immediate key set from the checked record type and the dependent types of the projections it introduces. |
 | Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage of the same typed interface](ownership.md#one-typing-judgment-with-usage-information), respectively. |
 
 For example, let `.ids` and `.again` resolve to the same revision of a unit returning `&@{} { value : Nat; }`. With `Nat` in scope, this consumer returns `7` through either resolver representation.
@@ -293,6 +294,24 @@ r = &{ `` = 7; };
 &{ ... } = r;
 ``
 ```
+
+### Which fields a wildcard needs to know
+
+A wildcard depends on the complete set of immediate keys in the checked record type. Returning the values of the fields the client mentions later cannot establish that expansion succeeds. For example, check this client against three versions of a unit available as `.bundle`.
+
+```sigmal
+busy = 9;
+&{ ... } = .bundle;
+picked
+```
+
+| Value returned by the producer | Result of checking the client |
+| --- | --- |
+| `&{ picked = 7; }` | The wildcard binds `picked` and the unit returns 7. |
+| `&{ picked = 7; busy = 11; }` | The wildcard would introduce a second `busy` in this scope. Reject the binding. |
+| `&{ picked = 7; @{ .std.core.NatSym 0 } = 11; }` | The numeric key has no text name for the wildcard to bind. Reject the binding. |
+
+The client consisting only of `.bundle.picked` returns 7 for all three producers. Each producer here supplies a well-formed record. When a resolver delivers a checked interface in pieces, the wildcard client needs evidence that the field list is complete. That evidence can come from the checked record type even if the resolver stores field values separately. A failed read halfway through the list cannot establish that no other public field collides with `busy`. A cached wildcard expansion must account for this dependency when the producer changes. The ordinary projection client still checks the type and dependencies of the selected field. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
 ## Standard library names
 
