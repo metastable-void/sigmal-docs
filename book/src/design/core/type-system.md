@@ -126,6 +126,22 @@ A product with domain level ω and a pointwise finite codomain level has level �
 
 Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
 
+#### A symbolic bound over a finite enumeration
+
+Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.
+
+If `L` reduces to a level independent of `x`, the bound reduces to that level because `D` is inhabited. Otherwise keep the binder. Compare two such bounds by conversion of their domains and of their bodies under corresponding fresh binders. Substitution for an outer parameter can enable further reduction. The checker does not supply constructor values to a neutral variable to calculate every branch. A source program can still perform an explicit exhaustive match.
+
+For example, take `choose Bool.True = 0` and `choose Bool.False = 3`. Let `T` stand for `(b : Bool) -> $ { choose b }`. These judgments answer different questions about a value `g : T`.
+
+| Expression | Judgment |
+| --- | --- |
+| `T` | Its level is `sup(Bool; b. S (choose b))`. Checking `T` against `$ { 4 }` by conversion fails while the bound is neutral. |
+| `g Bool.True` | Its type reduces to `$ { 0 }`. |
+| `g Bool.False` | Its type reduces to `$ { 3 }`. Using it where a type in `$ { 0 }` is required fails. |
+
+Application substitutes the supplied constructor into the **codomain**. The type of the original function still covers both inputs. The [fixture](../../examples/UniverseBounds.agda) proves by cases that 4 is the least numerical upper bound and checks the two application types. That proof contributes no extra kernel conversion rule. This example assumes `g` at its checked type. Constructing a value by an indexed match still requires a motive at an admitted universe.
+
 #### A level that changes after specialization
 
 A Boolean can determine whether a product has a finite level or level ω. The result type below needs no arithmetic dictionary.

@@ -40,6 +40,7 @@ Compute the universe of the record **type** when checking its declaration. First
 
 - If the normalized level is well formed in the enclosing context alone, use it directly. The field type itself may still mention earlier fields.
 - If the level is pointwise finite and well formed with just one additional earlier field `n : Nat`, close that binder with [`supNat(n. L)`](type-system.md#checking-a-symbolic-product-level). Keep outer parameters free. Use the checked identity of the binder even if another field or parameter has the same spelling.
+- For a pointwise finite level depending on one earlier field of a nonempty enumeration, close the binder over that checked domain as described below.
 - Take the maximum of the contributions, with zero for an empty record. The maximum is associative, commutative, and idempotent, with zero as its identity. Reordering independent fields preserves the level as well as the [record type](#structural-comparison).
 
 Here the three levels before closing field binders are `0`, `S n`, and `n`. The last two each give ω, so their maximum with zero is ω. Constructing `small` specializes the field checks to `Nat : $ { 0 }` and `7 : Nat`. Another value of the very same record type can store `n = 1`, `Carrier = $ { 0 }`, and `item = Nat`. At that level, substituting `Carrier = Nat` would fail the exact-universe check. Supplying only small values never lowers the universe of the declared record type.
@@ -48,9 +49,24 @@ For an outer parameter `f : Nat -> Nat`, the type `&{ n : Nat; Carrier : $ { f n
 
 Closing each field’s level separately matters on replay. Add a second field `B : $ { g n }` and specialize `g` to a function that always returns 7. Its contribution reduces to 8, leaving `max(supNat(n. S (f n)), 8)`. Rechecking the specialized source yields the same level, including when the independent fields `B` and `Carrier` are exchanged. Different fields can depend on different natural fields by the same rule. Joint dependence within one level expression still needs a further formation rule.
 
+The same closing rule applies to a single earlier field of a [nonempty finite enumeration](type-system.md#a-symbolic-bound-over-a-finite-enumeration) when the field’s domain is well formed in the enclosing context. For `&{ flag : Bool; A : $ { choose flag }; }`, the bound remains `sup(Bool; flag. S (choose flag))`. With `choose Bool.True = 0` and `choose Bool.False = 3`, a literal storing `Bool.False` must supply a carrier in `$ { 3 }`. Storing that literal leaves the level of the record type symbolic.
+
 If a producer exports `p : Packet`, its consumer has `p.Carrier : $ { p.n }` and `p.item : p.Carrier`. It can return the item at that dependent type even while both projections are neutral. Returning it as a `Nat` would require the carrier to convert to `Nat`, or an explicit transport along suitable evidence. An unknown carrier at level zero can still be `Bool`.
 
 The function `\ (p : Packet) -> p.Carrier = p.item` also has a well-formed function type. Its domain type lives at ω, and its result type lives at the finite level `p.n` for every `p`. The domain level already bounds every result level, so their maximum is ω. This product calculation supplies no lift on the projected value. The [Agda fixture](../../examples/UniverseBounds.agda) checks both package literals and the dependent projection, using a conversion from natural numbers to Agda levels.
+
+### Forwarding a stored level
+
+With the [universe-generic identity](syntax.md#bindings-and-functions) in scope, this function typechecks without inspecting the contents of its argument.
+
+```sigmal
+read = \ (p : Packet) -> p.Carrier = identity p.n p.Carrier p.item;
+read small
+```
+
+The first argument instantiates `u` with the static expression `p.n`. The next argument must have type `$ { p.n }`, which is exactly the declared type of `p.Carrier`. The last argument has type `p.Carrier`. Each comparison uses the same checked projection. None needs to extract a numeral. A consumer can replay these judgments from the checked types even when it has no body for the package. At `small` the call reduces to `7`.
+
+Changing the call to `identity 2 p.Carrier p.item` fails for an arbitrary `p`. The carrier’s declared universe does not convert to `$ { 2 }`. When an interface requires that particular level, the checker must establish the conversion, for example from a transparent package whose level projects to 2. A machine request returning a number cannot discharge that obligation by executing during checking. The [fixture](../../examples/UniverseBounds.agda) checks the generic call and its reduction on `small`.
 
 ### Collisions between computed keys
 

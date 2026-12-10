@@ -70,3 +70,30 @@ readSmall = refl
 
 readLarge : unpack large
 readLarge = 7
+
+choose : Bool → Nat
+choose true = 0
+choose false = 3
+
+fourBounds : (b : Bool) → suc (choose b) ≤ 4
+fourBounds true = suc≤ zero≤
+fourBounds false = suc≤ (suc≤ (suc≤ (suc≤ zero≤)))
+
+fourIsLeast : (k : Nat) → ((b : Bool) → suc (choose b) ≤ k) → 4 ≤ k
+fourIsLeast k bound = bound false
+
+module EnumApplication (g : (b : Bool) → Set (asLevel (choose b))) where
+  first : Set
+  first = g true
+
+  second : Set₃
+  second = g false
+
+idAt : (u : Nat) (A : Set (asLevel u)) → A → A
+idAt u A x = x
+
+forward : (p : Packet) → Carrier p
+forward p = idAt (n p) (Carrier p) (item p)
+
+forwardSmall : forward small ≡ 7
+forwardSmall = refl

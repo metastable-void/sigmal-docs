@@ -14,7 +14,7 @@ The [kernel rules for functions and local definitions](kernel.md) show how the c
 
 ## Compile-time normalization
 
-A projection key can be any const-normalizable expression of type `Sym`. The level expression in `$ { e }` can be any const-normalizable `Nat`. The checker can also [infer level ω](type-system.md#functions-over-finite-universe-levels) for a function type that ranges over all finite levels. A generic definition may use parameters in either expression. At each concrete use, after substituting the arguments, the projection key must normalize to a symbol naming a field of the record, and the universe level must normalize to a natural number. For example, a definition may use `$ { n }` with a parameter `n : Nat`. An argument that normalizes to `2` gives `$ { 2 }`. A value available only at runtime cannot supply that level.
+A projection key can be any const-normalizable expression of type `Sym`. The level expression in `$ { e }` can be any const-normalizable `Nat`. The checker can also [infer level ω](type-system.md#functions-over-finite-universe-levels) for a function type that ranges over all finite levels. A generic definition may use parameters in either expression. A concrete projection requires the key of an actual field. A generic call can forward a checked static level expression wherever its types match by conversion. A use requiring a specific finite level must establish that level. For example, a definition may use `$ { n }` with a parameter `n : Nat`. An argument that normalizes to `2` gives `$ { 2 }`. A value available only at runtime cannot supply that level. [Forwarding a stored level](kernel-records.md#forwarding-a-stored-level)
 
 ```sigmal
 settings = &{ level = 1; };
