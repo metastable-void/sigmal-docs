@@ -159,6 +159,24 @@ The first profile rejects cycles in the dependency graph needed to check an entr
 
 For example, with A importing B and B importing an alias for A, checking the entry A fails with the chain A, B, A. With A importing B and C, both importing the same D, checking A can reuse D and succeeds if the declarations check. Concurrent requests for D are insufficient evidence of a cycle. The error requires a path of dependencies back to a unit on that path. A resolver can use files, rows, or objects for both cases. The [snapshot rules](compilation.md#comparing-build-inputs) additionally pin the inputs in reproducible mode.
 
+### Dots and embedded zeros in resolver keys
+
+Suppose the resolver root supplies the standard core and the five lookups below. Each expression is a separate compile unit. Run each through both the Rust and C interfaces.
+
+| Compile unit | What the resolver supplies | Expected `Nat` |
+| --- | --- | --- |
+| `.a.b` | Root field `a` holds a record with field `b`. | `11` |
+| `` .`a.b` `` | One root field has the three-scalar text name `a.b`. | `12` |
+| `.x` | A root field has the one-scalar text name `x`. | `13` |
+| `` .`x\0y` `` | The text name contains `x`, U+0000, and `y`. | `14` |
+| `.@{ .std.core.BytesSym b"x\x00y" }` | The byte key contains `78 00 79` (hex). | `15` |
+
+The computed projection `.@{ .std.core.TextSym "a.b" }` also gives `12`. Its normalized key is one field name. Splitting that name on the dot would select the nested field and return `11`.
+
+Repeat with a second root that omits only the byte key. The last unit fails resolution, while the quoted text key still gives `14`. With a third root that omits only the three-scalar text key containing U+0000, the quoted lookup fails and the byte key still gives `15`. In each case the provider confirms absence.
+
+The compiler can fetch the record at `.a` and project `b` locally. A provider can also represent fields with opaque handles or database rows. Whichever side looks up the key must preserve the symbol and the boundary between projections. Joining names with dots, truncating them at the first zero, or discarding the symbol constructor would merge entries in this example. [Symbol identity](core/type-system.md#text-derived-symbol-identity)
+
 ### Using two resolver roots in one compiler
 
 Suppose a compiler service checks the following source for two callers. Each supplies the standard `Nat` at `.nat` and its own value at `.seed`.
