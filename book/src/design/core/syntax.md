@@ -18,7 +18,7 @@ When several surface forms express the same construct, they must desugar to one 
 | --- | --- |
 | `A -> B` | `\ (_ : A) -> B` with a fresh, unused binder |
 | `\ (x : A) (y : B) -> C` | `\ (x : A) -> \ (y : B) -> C` |
-| `\ (x : A) (y : B) -> C = e` | `\ (x : A) -> (\ (y : B) -> C) = (\ (y : B) -> C = e)` |
+| `\ (x : A) (y : B) -> C = e` | `(lam x A (Pi y B C) (lam y B C e))`, using the [same annotations](#expanding-a-function-with-several-binders) in both places |
 | `\ (x : A) ^ (down = cert) -> B = body` | A lambda calling the checked [accessibility recursor](well-founded-recursion.md#surface-shorthand) at `x` and `cert` |
 | `f x y` | `(f x) y`, two applications |
 | A bare key `k` | `@{ .std.core.TextSym "k" }` |
@@ -67,6 +67,24 @@ identity 0 Nat 3
 The name `identity` alone denotes a function value. A generic caller can [forward a static level expression](kernel-records.md#forwarding-a-stored-level) and a carrier checked at that level. An application at a particular finite level requires conversion to the specified numeral. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
+
+### Expanding a function with several binders
+
+In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](type-system.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
+
+For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
+
+This unit uses two nominal record types and returns `7 : Nat`.
+
+```sigmal
+copy = \ (A : $ { 0 }) (x : &@{} { value : A; }) -> &@{} { value : A; } =
+    &{ value = x.value; };
+(copy Nat &{ value = 7; }).value
+```
+
+The argument literal checks at the input type. The body constructs a record at the output type. Returning `x` directly would fail because the two written `&@{}` occurrences introduce distinct identities. For the same reason, `copy Nat (copy Nat &{ value = 7; })` fails. Conversely, creating fresh identities when copying the annotations into the outer product would reject the valid definition itself.
+
+For any number of binders, start with the resolved result annotation and body. Work outward one binder at a time. Given the remaining type `T` and term `t`, a binder `(x : A)` produces the type `(Pi x A T)` and term `(lam x A T t)`. The finite-kernel proof checks that this expansion preserves typing for every well-formed sequence of annotations. Substituting for an enclosing variable before or after expansion gives the same core term, including under the new binders. The proof’s nominal example models the resolved input and output types with distinct opaque type families. [Checked expansion](../../examples/FunctionBinders.agda) · [Kernel notation](kernel.md)
 
 ### Scope of an inductive self-reference
 

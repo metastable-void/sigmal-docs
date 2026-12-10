@@ -26,7 +26,7 @@ The [numeral grammar](core/source-literals.md#numeral-tokens) distinguishes `1a`
 
 ### S3. Expression grammar
 
-The [projection and application rules](core/syntax.md#projection-and-application) distinguish `f .x` from `f (.x)` and fix the associativity of calls and arrows. The [body grammar](core/syntax.md#parsing-a-block-or-compile-unit) covers definition lookahead, annotation delimiters, and a lambda returning another lambda. Match-arm grammar and coverage are tracked in [K9](#k9-patterns-and-equality-evidence).
+The [projection and application rules](core/syntax.md#projection-and-application) distinguish `f .x` from `f (.x)` and fix the associativity of calls and arrows. The [body grammar](core/syntax.md#parsing-a-block-or-compile-unit) covers definition lookahead, annotation delimiters, and a lambda returning another lambda. [Function binder expansion](core/syntax.md#expanding-a-function-with-several-binders) preserves nominal sites in annotations shared by a product and a lambda. Match-arm grammar and coverage are tracked in [K9](#k9-patterns-and-equality-evidence).
 
 ### S4. Names and declarations
 
