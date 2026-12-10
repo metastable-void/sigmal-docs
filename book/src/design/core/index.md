@@ -62,6 +62,14 @@ Before replay, identify the exact rules required by the input and check that the
 
 A profile author must establish that its primitive reductions preserve typing and termination and that overlapping reductions agree up to conversion. For example, two rules for the same closed text constructor call that yield distinct symbol values cannot belong to a valid profile. Replacing a checked operation with faster executable code must preserve its behavior. Such a replacement adds no rule available to normalization. A read of a clock whose value changes between calls belongs in an effect interface.
 
+### Comparing opaque primitive declarations
+
+After checking the profile and applying its reduction rules, a primitive reference can remain opaque. Compare such references by the declaration each one identifies in the selected profile. For an applied primitive, compare its arguments as well, including level arguments. A checked interface must carry enough information to recover that declaration. A checker can assign its own table indices after resolution. Exchanging a numerical index requires an agreed mapping to the declarations in that profile. Resolver aliases can lead to the same declaration. Source names, matching ABI layouts, and identical host implementations cannot establish that two declarations are the same.
+
+For example, suppose a test profile supplies two opaque types, `First` and `Second`, both in `$ { 0 }`, with no rule connecting them. A resolver exposes `First` under two keys. A value of that type checks through either alias. Passing it where `Second` is required fails conversion, even if both types use the same machine word. An imported claim that one entry has a different type must fail replay against the profile. This example adds no primitives to the first profile.
+
+Comparing two stuck applications of `F : Nat -> $ { 0 }` uses the same head and argument rule. It supplies no theorem that every function of this type is injective. For instance, a checked function that always returns `Nat` gives convertible results at zero and one while the inputs remain distinct. [Conversion and proofs](type-system.md#conversion-and-proofs)
+
 ## Checking an imported declaration again
 
 A checker replaying a proof needs the claim, the core term offered as evidence, and the declarations on which either depends. For each reference, it must be able to recover the checked type and the definitions or trusted reduction rules that conversion uses. The input also identifies the kernel rules used for checking. The resolver can supply these inputs separately or as one package. Their logical contents determine the judgment.

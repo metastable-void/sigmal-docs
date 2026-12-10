@@ -79,7 +79,7 @@ For two already checked, singly recursive structural family declarations, compar
 
 For example, two units can separately declare the book's `Vec` with different local binder names and opposite ordering of `Nil` and `Cons`. Both `Cons` results contain the matched family head applied to `A` and `S k`, so they agree. Changing one result index to `k` fails the comparison against `S k` for a fresh `k`. Likewise, a match between the two declarations does not equate `Vec Nat 0` with `Vec Nat 1`. Recursors select branches by the matching constructor keys. A [local unique symbol](type-system.md#identity-of-a-local-symbol) used as a key retains its site identity during this comparison.
 
-Apply this rule to ordinary inductive declarations. A profile primitive with no checked inductive declaration needs its own conversion rule. The first profile rejects mutually recursive declaration groups.
+Apply this rule to ordinary inductive declarations. For a profile primitive, apply the profile’s rules and compare any [remaining opaque heads](index.md#comparing-opaque-primitive-declarations) by declaration identity. The first profile rejects mutually recursive declaration groups.
 
 ### Why the self binder must stay distinct
 
