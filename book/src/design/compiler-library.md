@@ -24,9 +24,28 @@ A storage callback may take an opaque logical identity. When it takes a Sigmal k
 
 A successful byte lookup grants read access to exactly the supplied length. The buffer can be read-only and the next byte can be inaccessible. An adapter that needs alignment, writable storage, or a trailing zero must obtain those properties itself. In particular, a compiler cannot call `strlen` on a compile unit or expose a padding byte to the lexer. A successful lookup of zero bytes and a missing key have different outcomes. [Compile-unit results](compile-units.md) · [Source encoding](core/source-tokens.md#source-text-and-bare-names)
 
-For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. If the build requests a relocatable object, a present zero-length buffer fails object-format validation. It cannot satisfy that request as an empty linker script.
+For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. Supplying a zero-length buffer for a required relocatable object produces a format diagnostic. [Object input requirements](#when-a-build-requires-a-relocatable-object)
 
 A host can also assemble a complete source buffer from several parts before passing it to the compiler. The source fixtures exercise splits inside tokens, a failed read inside a UTF-8 sequence, and a read that stops at an apparent closing fence. [Source partitions](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Comment fences](core/source-tokens.md#a-closing-fence-at-a-chunk-boundary)
+
+### When a build requires a relocatable object
+
+A build can require an object even if it contributes no symbols. The input must be a relocatable object for the selected target. The provider reports whether the key exists and supplies the bytes. The compiler checks what those bytes contain. The same logical name can designate a different kind of input in a different build. [Comparing build inputs](compilation.md#comparing-build-inputs)
+
+The [hosted fixture](#what-the-backend-tests-cover) links `entry.o`, `member.o`, and `extra.o`. The first two suffice to implement `answer() = 42`. To make the third object, LLVM compiles an IR module with no definitions. The resulting object has a format header and occupies more than zero bytes. With the other inputs fixed, the Rust and C embedding interfaces must agree on these outcomes for the required key.
+
+| What the provider supplies for `extra.o` | Outcome |
+| --- | --- |
+| The object emitted from the empty module | Link succeeds. The fixture records that it supplied the object, and calling `answer()` returns 42. |
+| The key is absent | Report the missing logical input. |
+| The key is present with zero bytes | Report an object-format error for `extra.o`. |
+| An ordinary archive with no members, or the final artifact from the first link | Report an object-format error. Each is valid in its own role. |
+| A relocatable object from the other backend, or one from the same backend for wasm64 or 32-bit x86 | Report an object-format error for the requested target. |
+| The original object supplied again | Link succeeds and reproduces the first artifact byte for byte with the same build inputs. |
+
+The caller retains the bytes of the first successful artifact while it makes these requests. A failed call gives it a diagnostic and no new artifact. After restoring the original objects, the caller compares the new result with the retained bytes.
+
+Checking only that `answer()` still works would miss an input error here. With the adapter’s object check removed, LLD 20.1.8’s ELF driver interpreted the zero bytes as an empty linker script. A C caller loaded the resulting library and got 42. The Wasm driver reported an unknown file type for the same bytes. The fixture checks the object kind as it hands the supplied buffer to the driver, before the driver can reinterpret it. Target features and symbol resolution still have to agree at link time. [ELF input classification](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/Driver.cpp#L241-L253) · [Wasm input classification](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Driver.cpp#L329-L339)
 
 ### When the provider cannot finish a lookup
 
@@ -82,7 +101,7 @@ Repeat with the logical object present but defining an unrelated symbol. Expect 
 
 ### What the backend tests cover
 
-The [hosted backend fixture](../examples/hosted-memory-link.txt) starts with two LLVM IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. LLVM 20.1.8 emits both objects into memory for each target. During the link, four test adapters handle object reads, output probes, output removal, and the final write. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Restoring it reproduces the first successful artifact byte for byte.
+The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. During the link, four test adapters handle object reads, output probes, output removal, and the final write. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](#when-a-build-requires-a-relocatable-object).
 
 To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The four linker flags name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
 
@@ -96,7 +115,7 @@ c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
 
-Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and all eight link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the bare Wasm module.
+Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and all twenty link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the bare Wasm module.
 
 ```sh
 strace -f -o calls.log -e trace=%file,%desc,%process ./adapter

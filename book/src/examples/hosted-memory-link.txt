@@ -5,6 +5,7 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
 #include <llvm/ADT/Twine.h>
+#include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/FileOutputBuffer.h>
 #include <llvm/Support/MemoryBuffer.h>
 
@@ -38,8 +39,10 @@ static void require(bool condition, const char *message) {
 
 struct Request {
   const Objects &objects;
+  bool wasm;
   Bytes artifact;
   unsigned commits = 0;
+  bool suppliedExtra = false;
 };
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
@@ -61,6 +64,22 @@ readObject(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align>
     return std::make_error_code(std::errc::not_enough_memory);
   if (!bytes.empty())
     std::memcpy(buffer->getBufferStart(), bytes.data(), bytes.size());
+
+  // All three inputs in this build are target relocatable objects.
+  auto object = llvm::object::ObjectFile::createObjectFile(buffer->getMemBufferRef());
+  if (!object) {
+    llvm::consumeError(object.takeError());
+    return std::make_error_code(std::errc::executable_format_error);
+  }
+  const auto &file = **object;
+  bool targetMatches = active->wasm
+      ? file.isWasm() && file.getArch() == llvm::Triple::wasm32
+      : file.isELF() && file.getArch() == llvm::Triple::x86_64 &&
+            file.isLittleEndian() && file.getBytesInAddress() == 8;
+  if (!targetMatches || !file.isRelocatableObject())
+    return std::make_error_code(std::errc::executable_format_error);
+  if (entry->first == "extra.o")
+    active->suppliedExtra = true;
   return std::unique_ptr<llvm::MemoryBuffer>(std::move(buffer));
 }
 
@@ -141,13 +160,13 @@ static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedErr
   const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
-                        "-o", "result", "entry.o", "member.o"};
+                        "-o", "result", "entry.o", "member.o", "extra.o"};
   lld::DriverDef driver = wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
                                : lld::DriverDef{lld::Gnu, lld::elf::link};
   std::string output, diagnostics;
   llvm::raw_string_ostream out(output), err(diagnostics);
   require(active == nullptr, "overlapping link requests");
-  Request request{objects, {}};
+  Request request{objects, wasm, {}};
   active = &request;
   auto result = lld::lldMain(args, out, err, {driver});
   active = nullptr;
@@ -162,6 +181,7 @@ static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedErr
     return {};
   }
   require(result.retCode == 0, diagnostics.c_str());
+  require(request.suppliedExtra, "link skipped required extra.o");
   require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
   return std::move(request.artifact);
 }
@@ -175,13 +195,35 @@ static Bytes exercise(bool wasm) {
   llvm::StringRef source = "define i32 @other() { ret i32 42 }!";
   Bytes member = emit(triple, source.drop_back(), "member");
   objects["member.o"] = member;
+  Bytes emptyObject = emit(triple, "; no definitions\n", "extra");
+  objects["extra.o"] = emptyObject;
   Bytes first = link(wasm, objects);
   objects.erase("member.o");
   link(wasm, objects, "cannot open member.o:");
   objects["member.o"] = emit(triple, "define i32 @unrelated() { ret i32 43 }", "member");
   link(wasm, objects, "undefined symbol: other");
   objects["member.o"] = std::move(member);
-  require(link(wasm, objects) == first, "retry changed the artifact");
+
+  // No symbol in the program depends on extra.o. Its declared input kind still matters.
+  const std::string prefix = "cannot open extra.o: ";
+  const auto missing = std::make_error_code(std::errc::no_such_file_or_directory);
+  const auto badFormat = std::make_error_code(std::errc::executable_format_error);
+  objects.erase("extra.o");
+  link(wasm, objects, prefix + missing.message());
+  objects["extra.o"] = {};
+  link(wasm, objects, prefix + badFormat.message());
+  objects["extra.o"] = {'!', '<', 'a', 'r', 'c', 'h', '>', '\n'}; // empty archive
+  link(wasm, objects, prefix + badFormat.message());
+  objects["extra.o"] = first;
+  link(wasm, objects, prefix + badFormat.message());
+  const char *otherTriple = wasm ? "x86_64-unknown-linux-musl" : "wasm32-unknown-unknown";
+  objects["extra.o"] = emit(otherTriple, "; no definitions\n", "extra");
+  link(wasm, objects, prefix + badFormat.message());
+  const char *otherWidth = wasm ? "wasm64-unknown-unknown" : "i386-unknown-linux-musl";
+  objects["extra.o"] = emit(otherWidth, "; no definitions\n", "extra");
+  link(wasm, objects, prefix + badFormat.message());
+  objects["extra.o"] = std::move(emptyObject);
+  require(link(wasm, objects) == first, "restoring the objects changed the artifact");
   return first;
 }
 
