@@ -63,7 +63,7 @@ At five bits, −1 gives the value 31 in `Fin 32`. At eight bits, −1 and 255 g
 \ (x : Int) -> U8 = toU8 (lowBits 8 eightPositive x)
 ```
 
-Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives.
+Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives. A [checked carrier with a distinct brand](kernel-literals.md#distinguishing-carriers-of-the-same-width) can give a machine integer its own type even when the bounded index has the same range.
 
 The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
 

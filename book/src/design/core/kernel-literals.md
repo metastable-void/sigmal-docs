@@ -110,13 +110,47 @@ Replaying `FF` as a complete C string fails because the required final zero is m
 
 One ordinary checked construction uses an end constructor and a constructor that prepends one nonzero octet. Encoding end writes the one terminator. The [Agda fixture](../../examples/CStringLiteral.agda) proves that replaying the encoding recovers every value and that re-encoding any successful replay recovers every input byte. It also proves, for every sequence of source payload bytes, that appending a zero and replaying gives exactly the source decoder’s result, including rejection. This construction describes an immutable value. A foreign call that needs its address must still arrange readable target storage. [C pointer contract](../ffi.md#abi-contract)
 
+## Distinguishing carriers of the same width
+
+A binary32 value and a `U32` can contain identical bits. An interface that identifies its carrier only by the width 32 loses a distinction the checker needs. The same problem arises if a profile defines both names as transparent aliases of the same structural record. A source alias of `U32` must accept exactly the same literals as `U32`. Naming the same type twice cannot give those aliases different literal semantics.
+
+One profile can distinguish its carriers using ordinary nominal types. Here the two [anonymous brands](syntax.md#nominal-type-expressions) belong to distinct declarations. The example assumes the checked `Vec` and `Bool` bindings.
+
+```sigmal
+Bits32 = Vec Bool 32;
+Unsigned32 = &@{} { bits : Bits32; };
+Binary32 = &@{} { bits : Bits32; };
+fromBits = \ (x : Unsigned32) -> Binary32 = &{ bits = x.bits; };
+toBits = \ (x : Binary32) -> Unsigned32 = &{ bits = x.bits; };
+&{ unsigned = Unsigned32; float = Binary32; fromBits = fromBits; toBits = toBits; }
+```
+
+Passing an `Unsigned32` directly to a parameter of type `Binary32` fails. The `fromBits` function explicitly constructs a value of the second type with the same vector. A profile choosing this representation identifies the checked declarations that implement the two roles. Binding the same source names in another unit does not select those roles. An independent checker can replay both values using the wrapper and vector constructors. The vector’s first element here is the least significant bit. Foreign byte order is a separate [layout decision](../ffi.md#foreign-record-layout).
+
+### Checking the integer payload against its width
+
+For unsigned width *w*, an integer payload *n* fits exactly when 0 ≤ *n* < 2ʷ. Divide *n* by two repeatedly, taking one remainder bit per position starting at the low end. After *w* positions the remaining quotient must be zero. For a signed word of width *j* + 1, the integer is either a nonnegative *n* or −(*n* + 1). In either case require *n* < 2ʲ. In the nonnegative case, use the *j* bits of *n* and a clear sign bit. In the negative case, complement those *j* bits and set the sign bit. This gives unsigned bit magnitude 2ʲ⁺¹ − 1 − *n*.
+
+| Integer payload | At `I8` | At `U8` |
+| ---: | --- | --- |
+| −129 | Out of range | Out of range |
+| −128 | `80` | Out of range |
+| −1 | `FF` | Out of range |
+| 128 | Out of range | `80` |
+| 255 | Out of range | `FF` |
+| 256 | Out of range | Out of range |
+
+The table shows the resulting bits in hexadecimal. These inputs are checked integers. In source, the spelling `-128` first checks the operand of the [lexical negation function](../typeclasses.md#negation). A function taking an `I8` cannot accept the positive literal 128.
+
+The [checked word decoder](../../examples/WordCarriers.agda) proves that every in-range unsigned magnitude packs, an accepted input recovers its exact integer, and replaying a word’s integer recovers all its bits for either signedness. It also proves the magnitude equation for negative encodings. In particular, an implementation cannot make −129 fit in eight signed bits by discarding its high bits. None of the decoding steps needs a new trusted arithmetic rule. A packed implementation must agree with the ordinary checked operations at the identified carrier.
+
 ## Floating-point conversion
 
 Compare closed floating-point values by format and bits. For binary32, `00000000` and `80000000` denote distinct zeros. The NaN with bits `7FC00001` converts to itself and differs from `7FC00002`. A checker can compare the bit vectors as integers without loading a signaling NaN into a floating-point register. A profile using an ordinary wrapper around bits must preserve all of those distinctions in its expansion.
 
 A reflexivity proof about the first NaN therefore checks at identical endpoints. A program’s floating-point comparison can follow IEEE equality and return false on that NaN. [Program equality dictionaries](../typeclasses.md#equality-dictionaries) A machine operation that can return different NaN payloads across targets still needs its own execution or reduction contract. The [LLVM and Wasm fixture](../compilation.md#passing-floating-point-bit-patterns) checks the bit-preserving case. [WebAssembly floating-point operations](https://www.w3.org/TR/wasm-core-1/#floating-point-operations)
 
-A payload with binary32 bits `3F800000` expands to the floating-point value 1. If its interface claims `U32`, the carrier check fails. Replacing its carrier entry by the unsigned one and supplying the integer `1065353216` yields a valid, different term. Likewise, an integer literal `1 : U32` has unsigned value 1. On a target where both carriers occupy four bytes, reinterpreting their bits still requires an explicit operation. [Expected numeric carriers](source-literals.md#recognizing-the-expected-carrier)
+A payload with binary32 bits `3F800000` expands to the floating-point value 1. If its interface claims `U32`, the carrier check fails. Replacing its carrier entry by the unsigned one and supplying the integer `1065353216` yields a valid, different term. Likewise, an integer literal `1 : U32` has unsigned value 1. On a target where both carriers occupy four bytes, reinterpreting their bits still requires an explicit operation. [Expected numeric carriers](source-literals.md#recognizing-the-expected-carrier) At expected binary32, the *source numeral* `0x3F800000` has magnitude 1,065,353,216. Rounding that integer to binary32 gives bits `4E7E0000`. Passing a `U32` with bits `3F800000` through the bit-preserving `fromBits` above gives binary32 1.
 
 ## Replaying a proof from another unit
 
