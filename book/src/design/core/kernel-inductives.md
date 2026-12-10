@@ -165,6 +165,16 @@ N (S k)  → step k (N k)
 
 A numeral checked at `Nat` represents zero followed by its number of successors. Consequently `4` converts to `S 3`, and `0` cannot convert to `S k`. Binary or other compact internal representations must give the same comparisons and the same recursor equations. Taking `P n = Nat`, `z = 0`, and `step k ih = S (S ih)` gives `N 2 = 4`. At a variable `n`, this computation supplies no rule for guessing `n` from `N n`.
 
+### When a natural-number normal form is a numeral
+
+Suppose the checker knows `h : Nat -> Nat` only from its type. Normalizing `h 0` stops at a neutral application. Normalizing `S (h 0)` exposes a successor, but its argument still has no numeral form. The natural-number recursor can take one step on that successor and then stop on the neutral argument. A use requiring a particular numeral cannot obtain it by running a host implementation of `h`. With a transparent definition `h = λ n. n`, those same terms reduce to zero and one.
+
+Even for unknown `h`, reflexivity checks at `Eq Nat (h 0) (h 0)`. Abstracting over `h` gives a closed theorem. Reflexivity alone does not check at `Eq Nat (h 0) 0`. Either judgment follows from conversion under the binder, without assuming which function a caller will provide. [Replaying a proof with explicit premises](index.md#checking-an-imported-declaration-again)
+
+There is a stronger result for the fragment with ordinary functions, `Nat`, zero, fully applied successor, and nondependent natural-number recursion. Unfold transparent definitions and reduce applications, local definitions, and recursors on constructors. A typed normal form at `Nat` is then zero, a successor of a normal form, or a neutral term. In this fragment a neutral term starts at a variable, applies a neutral function, or eliminates a neutral scrutinee. Following the function or scrutinee of each such neutral eventually reaches a variable. In an empty context with no opaque constants, there is no such variable. Induction on the remaining successor chain gives a numeral.
+
+The [Agda proof](../../examples/NaturalNormalForms.agda) checks this result for the stated grammar of typed normal forms. It also shows why adding a single function input can leave a successor without a numeral normal form. Normalization of arbitrary terms in the full dependent calculus is a separate proof obligation.
+
 ## Vectors
 
 Fix `A : (U 0)`. For `n : Nat` and `xs : Vec A n`, let `P n xs : (U ℓ)`. Each key determines a branch type.
