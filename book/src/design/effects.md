@@ -96,7 +96,7 @@ A Sigmal program can run an infinite loop only through an explicit effect system
 
 For one connection, the server can use a network capability to obtain request bytes and pass them to a pure parser of type `Bytes -> Result Request ParseError`. The parser needs only the bytes. The server inspects its result and chooses the next effect, such as writing a response or closing the connection.
 
-The repetition belongs to the execution semantics of the server effect. The connection-handling function still has to terminate when it constructs its computation.
+An ordinary `Free` request can ask for a `Nat` and then issue exactly that many further requests. Every completed path in this example is finite, even though no natural number bounds their lengths for every possible answer. The [tree recursor](core/kernel-inductives.md#a-tree-with-no-finite-bound-on-branch-length) shows how this works. A server that keeps accepting connections needs a different execution contract. Its handler can return to the accept state after each connection, and the connection-handling function terminates each time it constructs a computation.
 
 ### A reference execution for a repeating handler
 

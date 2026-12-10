@@ -282,3 +282,19 @@ F (Step f)  → stepBranch f (λ x. F (f.k x))
 For the interpreter, `P p = M A`, `pureBranch a = m.pure A a`, and `stepBranch f ih = m.bind f.X A (h.handle f.X f.op) ih`. The step receives one function it can apply to an answer. Reduction does not enumerate all possible answers or run a device. A call on the original `Step f` has no corresponding recursive hypothesis. Giving the parent a local alias does not create one.
 
 The [parameter-prefix rule](#inferring-the-parameter-prefix) keeps `Op` and `A` fixed throughout this elimination. The [declaration checker](#checking-a-directly-recursive-declaration) establishes that `f.k x` selects a child.
+
+## A tree with no finite bound on branch length
+
+A node can have one child for each natural number. Let `Tree` have two constructors, `Leaf : Tree` and `Fork : (Nat -> Tree) -> Tree`. The domain of the function field is free of `Tree`. Given `children : Nat -> Tree`, the recursor supplies a hypothesis for `children i` at each `i : Nat`.
+
+Consider this tree, defined by the usual equations for recursion on `Nat`.
+
+```text
+chain 0      = Leaf
+chain (S n)  = Fork (λ i. chain n)
+fan          = Fork chain
+```
+
+After the first choice `n` at the root of `fan`, exactly `n` more edges lead to a leaf, whatever choices follow. One can count the edges by following child `i` at each fork. Use a recursor with constant motive `Nat -> Nat`. Its leaf branch returns `λ i. 0`. Its fork branch takes the child function and the hypothesis `ih : Nat -> (Nat -> Nat)` and returns `λ i. S (ih i i)`. The first application selects the child, and the second supplies the choice for its remaining path.
+
+Induction on `n` gives `depth (chain n) i = n` for every `i`. Thus `depth fan n = S n`, which exceeds any proposed natural bound `n` on the length of all paths from this one root. The recursive call still descends to a child on every step. Checking the branch requires no enumeration of the children. The [Agda fixture](../../examples/DependentReductions.agda) proves both equations.

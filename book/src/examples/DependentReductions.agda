@@ -50,3 +50,31 @@ module VectorElimination
   consStep : (n : N) (x : A) (xs : Vec A n) →
              elim (succ n) (cons n x xs) ≡ step n x xs (elim n xs)
   consStep n x xs = refl
+
+data Tree : Set where
+  leaf : Tree
+  fork : (N → Tree) → Tree
+
+foldTree : {A : Set} → A → ((N → A) → A) → Tree → A
+foldTree base branch leaf = base
+foldTree base branch (fork children) = branch (λ i → foldTree base branch (children i))
+
+chain : N → Tree
+chain zero = leaf
+chain (succ n) = fork (λ _ → chain n)
+
+fan : Tree
+fan = fork chain
+
+depth : Tree → N → N
+depth = foldTree (λ _ → zero) (λ ih i → succ (ih i i))
+
+succEq : {m n : N} → m ≡ n → succ m ≡ succ n
+succEq refl = refl
+
+chainDepth : (n i : N) → depth (chain n) i ≡ n
+chainDepth zero i = refl
+chainDepth (succ n) i = succEq (chainDepth n i)
+
+fanDepth : (n : N) → depth fan n ≡ succ n
+fanDepth n = succEq (chainDepth n n)
