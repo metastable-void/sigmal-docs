@@ -182,7 +182,7 @@ The [compiler-library fixture](compiler-library.md#acceptance-test) covers start
 
 ## Conformance and scope
 
-These four fixtures exercise rules from several chapters at once.
+These five fixtures exercise rules from several chapters at once.
 
 | Fixture | What to supply | What to observe |
 | --- | --- | --- |
@@ -190,6 +190,7 @@ These four fixtures exercise rules from several chapters at once.
 | Conditional proof | The `fromFacts` producer, consumer, and their core declarations | Replay the conditional proof with host code disabled. Accept checked evidence at zero and reject an executable-only claim at one. |
 | Borrowed action | A consuming device model, an owned buffer, and separately checked producer and consumer interfaces | Two successive runs issue two requests. An overlapping exclusive run or premature buffer release is rejected. |
 | Foreign checksum | Complete Sigmal units and build descriptions for bare wasm32 and the x86-64 shared library, plus ordinary foreign callers | Expect `314` for `[17, 42, 255]`, `297` for `[42, 255]`, and `0` for empty input. Compare each target's repeated linked output byte for byte. |
+| Two-byte option | The producer and its proof, a borrowed two-byte range, and the native or Wasm adapter | Every encoded value decodes to itself. Exactly 257 of 65,536 pairs are accepted. Incorrect lengths return before accessing memory. [Source and target tests](option-wire.md) |
 
 Record each fixture's bindings, inputs, expected result or rejection phase, and any target grants it assumes. The C caller and Wasm script passed against a freestanding Rust implementation built through LLVM. The remaining checksum test is to elaborate the Sigmal unit, link it for each target, and run those same callers against both builds of each artifact. [Checksum verification results](open-questions.md#bare-webassembly-and-reproducibility)
 

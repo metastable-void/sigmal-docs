@@ -1,0 +1,29 @@
+&{ ... } = .wireInputs;
+Wire = &{ tag : U8; payload : U8; };
+MaybeByte = Option U8;
+Out = Result MaybeByte Unit;
+none = Option.None U8;
+some = Option.Some U8;
+ok = Result.Ok MaybeByte Unit;
+invalid = Result.Err MaybeByte Unit unit;
+
+encode = \ (x : MaybeByte) -> Wire = ^ x {
+    None => &{ tag = 0; payload = 0; };
+    Some(b) => &{ tag = 1; payload = b; };
+};
+decode = \ (w : Wire) -> Out = ^ (sameByte w.tag 0) {
+    True => ^ (sameByte w.payload 0) {
+        True => ok none;
+        False => invalid;
+    };
+    False => ^ (sameByte w.tag 1) {
+        True => ok (some w.payload);
+        False => invalid;
+    };
+};
+Law = \ (x : MaybeByte) -> $ { 0 } = Eq Out (decode (encode x)) (ok x);
+roundTrip = \ (x : MaybeByte) -> Law x = ^ x : Law {
+    None => Eq.Refl Out (ok none);
+    Some(b) => Eq.Refl Out (ok (some b));
+};
+&{ encode = encode; decode = decode; roundTrip = roundTrip; }

@@ -1,0 +1,44 @@
+# A two-byte format and its proof
+
+This example connects a pure parser, a proof about its result, and a function a C or Wasm caller can use. The [wire format](ffi.md#encoding-constructor-values-at-a-foreign-boundary) stores `None` as the two bytes `00 00` and `Some b` as `01 b`. A different tag or nonzero padding after tag zero is a decoding error.
+
+## The compile unit
+
+The resolver supplies seven fields at `.wireInputs`. They are the standard `U8`, `Unit`, `unit`, `Option`, `Result`, and inductive identity family `Eq`, plus a checked function `sameByte : U8 -> U8 -> Bool` that compares unsigned byte values exactly. The comparison’s body is available for conversion. The unit returns two functions and a theorem about them. [Sigmal source](../examples/option-codec.sigmal)
+
+```sigmal
+{{#include ../examples/option-codec.sigmal}}
+```
+
+In the `None` arm of the proof, the two comparisons of zero with zero reduce to `True`. In the `Some(b)` arm the tag comparison first gives `False` for one against zero and then `True` for one against one. The payload comes back as the same bound `b`, so reflexivity proves the result even before a caller supplies a byte. An opaque comparison with the same function type leaves the match stuck. Using that comparison would require explicit evidence and a proof that uses it. [Program equality and kernel conversion](typeclasses.md#equality-dictionaries)
+
+A consumer given this unit as `.codec` can apply `.codec.roundTrip (Option.Some U8 255)`. Checking the proof needs the same transparent definitions whether the producer comes from source or a [checked interface](compile-units.md#checking-a-separately-supplied-value). The round trip says what happens to bytes produced by `encode`. A decoder that also accepts `00 FF` can still satisfy it.
+
+A second property rules out those extra encodings. Whenever `decode w` succeeds with `x`, encoding `x` gives back exactly `w`. The [Agda fixture](../examples/OptionWire.agda) proves both properties for the two-byte value model. It represents a byte by one of 256 inhabitants and uses exact comparison. Splitting on the tag and, for tag zero, the padding byte leaves exactly 257 accepted pairs.
+
+## Checking the foreign caller’s observations
+
+The test adapter borrows exactly two initialized bytes for a successful read. Its C signature is `uint32_t decode_option(const uint8_t *input, size_t len)`. When `len` differs from two it returns 258 before accessing the pointer. At length two it requires both bytes to be readable for the call. On wasm32 the pointer is an offset in the instance’s supplied linear memory. The test uses these scalar results.
+
+| Input (hex) | Returned word |
+| --- | --- |
+| `00 00` | 256 for `None` |
+| `01 00` through `01 FF` | 0 through 255 for `Some` |
+| `00 FF`, `02 00`, or any other malformed pair | 257 |
+| Length zero, one, or greater than two | 258 |
+
+The matching test export, `uint32_t encode_option(uint32_t value, uint8_t *out)`, writes the two bytes and returns 2 for a value from 0 through 256. Its caller lends a writable two-byte range on that path. For any other value it returns zero without accessing `out`. These numbers belong to the fixture’s ABI. The Sigmal functions use ordinary constructors.
+
+The [C caller](../examples/check-option-wire.c) supplies all 65,536 possible pairs and compares each result with an independent expectation. It also encodes every successful result and checks both bytes. The same caller passed against a [freestanding Rust implementation](../examples/option-wire.rs) on native x86-64 and bare wasm32. Allowing any padding byte after tag zero made both runs fail, even though every encoder-produced pair still round-tripped. A separate Wasm caller decoded `01 FF` from the last two bytes of a one-page memory. A length-one call starting at the end of that memory returned 258 without trapping.
+
+To replay the native test, put the Rust and C files in one directory and run the following commands.
+
+```sh
+rustc --edition=2021 --crate-type=lib --emit=obj -C opt-level=2 -C panic=abort option-wire.rs -o codec.o
+cc -std=c11 -O2 check-option-wire.c codec.o -o check-wire
+./check-wire
+```
+
+For bare Wasm, compile the Rust file with `--target wasm32-unknown-unknown` and the C file with a freestanding wasm32 C compiler. Link both objects with `wasm-ld --no-entry --export=check_option_wire`. Calling that export must return zero. The C caller uses its own two-byte arrays in the instance’s linear memory.
+
+To check a Sigmal backend, run the same callers against exports built from the checked producer and an adapter with these grants. The Agda proof concerns the pure functions. The native and Wasm tests exercise concrete pointer, length, and result representations.
