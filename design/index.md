@@ -1,6 +1,6 @@
 # Sigmal specification
 
-Sigmal’s four layers let a programmer move from C-level machine operations through Rust-style ownership to Haskell-style functional programming and proofs in the tradition of Lean and Coq. All four use the same pure, total evaluation rules. Typed capabilities connect pure descriptions of operations to their execution on a target. A program depends only on the facilities it uses.
+Sigmal’s four layers let a programmer move from C-level machine operations through Rust-style ownership to Haskell-style functional programming and proofs in the tradition of Lean and Coq. The design goal is to carry purity and proof down to code that works directly with the machine, even below the ownership layer. Every well-typed expression at that layer follows the same pure, total evaluation rules as a term in a proof. Typed capabilities connect pure descriptions of operations to their execution on a target. A program depends only on the facilities it uses.
 
 | Layer | Responsibility |
 | --- | --- |
