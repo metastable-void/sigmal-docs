@@ -66,14 +66,32 @@ The midpoints in this table are exact mathematical values. Each row gives three 
 
 To generate an exact decimal spelling of *a* × 2<sup>−*k*</sup>, write the integer *a* × 5<sup>*k*</sup> followed by `e-` and the decimal digits of *k*. This works even for the binary64 cases. The last row catches a different mistake. For example, `340282356779733661637539395458142568447` exceeds the largest finite binary32 value but still rounds to it. Increasing that literal by one reaches the midpoint and must report overflow.
 
-The [boundary-case generator](../../examples/decimal-boundaries.rs) writes all 18 inputs in full, including the 1,075-place cases. It uses integer arithmetic to construct each decimal coefficient and checks the expected bits by parsing directly into the selected Rust float type. From a copy of the fixture, run
+The [boundary-case generator](../../examples/decimal-boundaries.rs) writes these 18 inputs in full, including the 1,075-place cases. It constructs each decimal coefficient with integer arithmetic. From a copy of the fixture, run
 
 ```sh
-rustc --edition=2024 decimal-boundaries.rs -o decimal-boundaries
+rustc --edition=2024 -O decimal-boundaries.rs -o decimal-boundaries
 ./decimal-boundaries > cases.tsv
 ```
 
 Each row gives the format, expected bits or `overflow`, and one Sigmal numeral, separated by tabs. Check each numeral with an explicit expected floating-point type. The subnormal cases use decimal exponents. The overflow cases use whole-number spellings, which would infer `Nat` if checked alone. Of the 18 rows, four must produce literal-overflow diagnostics. On a host with binary32 and binary64, parsing first into binary64 and narrowing gave three wrong binary32 answers. The input just above the first midpoint rounded to zero. The input just below the second rounded to the smallest normal. The input just below the third rounded to infinity.
+
+### Rounding by integer comparison
+
+A compiler can produce the target bits using integer arithmetic. For the nonnegative literal, take the finite positive encodings and positive zero in increasing bit order. Add one final candidate at the first power of two above the format’s range, 2¹²⁸ for binary32 or 2¹⁰²⁴ for binary64. Give that candidate the code immediately after the largest finite encoding. Selecting it reports literal overflow. [WebAssembly’s rounding candidates](https://www.w3.org/TR/wasm-core-1/#rounding)
+
+For a finite lower candidate with exact value `M × 2^s`, let `M` be its integer significand, including the leading bit on a normal value. At zero and for subnormals, use the spacing of the smallest normal numbers. The next candidate has value `(M + 1) × 2^s`, even when it starts the next exponent range. Their midpoint is therefore `(2M + 1) × 2^(s − 1)`. That value has an exact finite decimal expansion. Compare against it by bringing the two decimal coefficients to a common scale. A formatting or storage choice can leave the trailing zeros implicit.
+
+Binary-search the candidate codes. At each midpoint go to the upper half if the input is greater, or if it is equal and the lower significand is odd. Otherwise retain the lower candidate and everything below it. The low bit of the lower code gives the required parity. At zero the tie stays at zero. At the last midpoint the largest finite significand is odd, so the tie goes to the overflow candidate. This takes at most 31 midpoint comparisons for binary32 or 63 for binary64, regardless of the number of digits in the input. Reading and comparing those digits still takes work.
+
+At 1 the spacing changes. The predecessor is `1 − 2^(−p)` and the successor is `1 + 2^(1−p)`, where `p` is 24 or 53. Let `W` be the representation of 1, `3f800000` or `3ff0000000000000`. The table gives bit codes as offsets from `W`. For each exact midpoint, add or subtract one in the last decimal place used by the generator.
+
+| Midpoint | Just below | At the tie | Just above |
+| --- | --- | --- | --- |
+| `1 − 2^(−p−1)` | `W − 1` | `W` | `W` |
+| `1 + 2^(−p)` | `W` | `W` | `W + 1` |
+| `1 + 3 × 2^(−p)` | `W + 1` | `W + 2` | `W + 2` |
+
+Run `./decimal-boundaries --around-one` to write these 18 additional cases in the same tab-separated format. The fixture checks both groups with the integer search and Rust’s direct parser for the selected floating-point type. Its unit test also visits every finite encoding and every rounding boundary of a small format with three significand bits and three exponent bits. Run it with `rustc --edition=2024 --test decimal-boundaries.rs -o test-rounding` followed by `./test-rounding`. The small format belongs to the fixture. [Rounding fixture](../../examples/decimal-boundaries.rs)
 
 ## Checking a whole number
 
