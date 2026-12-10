@@ -220,3 +220,29 @@ module Partial where
   borrow-first : clientCheck (var 5)
     (Let (var 6) (App (var 4) (var 2)) (App (App (var 2) (var 3)) (var 0))) ≡ checked transferred
   borrow-first = refl
+
+-- Compare the sequences of handle transfers on the two vector paths.
+-- The ordinary coverage proof excludes the second sequence at length zero.
+module IndexedJoin where
+  open import DependentReductions as D using (Vec; cons)
+  open import NaturalCoverage as C using (Unit; unit; Empty; fromEmpty)
+
+  path : ∀ {n} → Vec Unit n → Result
+  path D.nil = check once
+  path (cons _ _ _) = check twice
+
+  -- The length equality comes from the checked motive of the vector match.
+  atZero : ∀ {n} (xs : Vec Unit n) → n D.≡ 0 → path xs ≡ checked transferred
+  atZero D.nil _ = onceOK
+  atZero (cons k _ _) e =
+    fromEmpty (C.replay {x = C.s (C.hole 0)} {y = C.z} C.succZero (λ _ → k) e)
+
+  empty-input : ∀ (xs : Vec Unit 0) → path xs ≡ checked transferred
+  empty-input xs = atZero xs D.refl
+
+  nonempty-input : ∀ k u (xs : Vec Unit k) → path (cons k u xs) ≡ checked unavailable
+  nonempty-input k u xs = twiceFails
+
+  no-uniform-transfer : (∀ n (xs : Vec Unit n) → path xs ≡ checked transferred) → Empty
+  no-uniform-transfer all with all 1 (cons 0 unit D.nil)
+  ... | ()

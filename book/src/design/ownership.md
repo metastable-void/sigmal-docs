@@ -31,7 +31,27 @@ In the third expression, ordinary let substitution discards the unused binding a
 
 Now add `tag : H -> Tag`, which borrows its argument until the call returns and yields a copyable tag. `{ seen = tag h; pass h }` checks because the borrow has ended before the move. After `moved = pass h;`, the checker permits `tag moved` and rejects `tag h`. A temporary borrow ends without returning a moved grant to its former holder.
 
-The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. The same fixture checks a [curried function that transfers a handle](#passing-an-owned-argument-before-the-last-call). It covers one grant, a borrow that ends on return, and a closure that returns its captured handle. General closures, escaping loans, cleanup, and branch joins need further rules.
+The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. The same fixture checks a [curried function that transfers a handle](#passing-an-owned-argument-before-the-last-call). It covers one grant, a borrow that ends on return, and a closure that returns its captured handle. General closures, escaping loans, cleanup, and the full rules for branch joins remain open.
+
+### Which constructor arms can reach a later move
+
+Suppose `h : H` owns one grant, `pass : H -> H` transfers it, and `xs : Vec Unit n` contains copyable values. A client tries to return both an optional saved handle and the original handle.
+
+```sigmal
+saved : Option H = ^ xs {
+    Nil => Option.None H;
+    Cons(_k, _item, _tail) => Option.Some H (pass h);
+};
+&{ saved = saved; original = pass h; }
+```
+
+Ordinary typing accepts the record. On an empty input, `saved` holds no grant and the move into `original` succeeds. On a one-element input, the `Cons` arm has already transferred the grant to `saved`. The second use of `h` fails. The generic body therefore fails the usage check even if every current caller passes an empty vector.
+
+Now check a separate client with `xs : Vec Unit 0`. It can write `saved : Option H = ^ xs { Nil => Option.None H; };` and return the same record. For a `Cons` of tail length `k` to reach this continuation, its result index `S k` would have to equal zero. The ordinary [coverage proof](core/indexed-elimination.md#finding-a-contradiction-in-natural-number-indices) takes such an equality to `Empty`. The usage checker can reuse that proof. The generated eliminator still has a branch for `Cons`, but that branch contributes no returning path at index zero. The sole reachable arm leaves `h` available.
+
+Use the checked branch evidence when accounting for returning paths. The impossible arm has no outgoing state. A reachable arm that has transferred every grant still has an outgoing state, and its caller must respect those transfers. Evaluating the scrutinee also retains its usual usage obligations. The contradiction here uses only the index equality and the natural-number constructors. If it depends on another unit’s theorem, [replay the proof and its dependencies](core/index.md#checking-an-imported-declaration-again). Neither an undecided comparison nor an unchecked host assertion can exclude a path.
+
+The [Agda fixture](../examples/HandleTransfer.agda) models each path with its sequence of calls to `pass`, proves that the final move succeeds for every vector at length zero, and exhibits a one-element counterexample to the generic claim. It uses the same natural-number contradiction as the coverage checker.
 
 ### Registering an owned handle as a default
 
