@@ -46,6 +46,18 @@ For `-0.0`, the binding of `-` determines how its argument checks. If it denotes
 
 The two literals near 1 round to the same binary64 value. Narrowing that intermediate value to binary32 would give `3f800000` for both. A checker must preserve the distinction in the last decimal place when the expected format is binary32.
 
+### Rounding at the limits of a format
+
+The midpoints in this table are exact mathematical values. Each row gives three conformance cases for each format. For the first two rows, write the midpoint with 150 decimal places for binary32 or 1075 for binary64. Decrease or increase its last digit by one to get the neighboring inputs. For the last row, the midpoint is an integer. Subtract or add one.
+
+| Boundary | Midpoint for binary32 | Midpoint for binary64 | Just below / at / just above |
+| --- | --- | --- | --- |
+| Zero and the smallest positive subnormal | 2⁻¹⁵⁰ | 2⁻¹⁰⁷⁵ | Positive zero / positive zero / smallest positive subnormal |
+| Largest subnormal and smallest positive normal | (2²⁴ − 1) × 2⁻¹⁵⁰ | (2⁵³ − 1) × 2⁻¹⁰⁷⁵ | Largest subnormal / smallest positive normal / smallest positive normal |
+| Largest finite value and overflow | 2¹²⁸ − 2¹⁰³ | 2¹⁰²⁴ − 2⁹⁷⁰ | Largest finite value / literal overflow / literal overflow |
+
+To generate an exact decimal spelling of *a* × 2<sup>−*k*</sup>, write the integer *a* × 5<sup>*k*</sup> followed by `e-` and the decimal digits of *k*. This works even for the binary64 cases. The last row catches a different mistake. For example, `340282356779733661637539395458142568447` exceeds the largest finite binary32 value but still rounds to it. Increasing that literal by one reaches the midpoint and must report overflow.
+
 ## Checking a whole number
 
 The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. At binary32 or binary64, `0` gives positive zero. A standalone whole-number literal defaults to `Nat`, even in a scope with a registered default type. In a call, [numeric fallback](syntax.md#resolving-argument-holes) runs after inference and lexical lookup for explicit `_` arguments.
