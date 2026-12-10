@@ -96,6 +96,54 @@ payloadRoundTrip n (step e) = fromEmpty (noNext n e)
 reachableStep : (m : N) → Reading (succ m) m
 reachableStep m = step refl
 
+-- A repeated constructor index links two equations that are each
+-- satisfiable in isolation.
+module RepeatedIndex where
+  data Reading₂ : N → N → Set where
+    same : (k : N) → Reading₂ k k
+    stored : (i j v : N) → Reading₂ i j
+
+  connect-at : ∀ {k a b : N} → k ≡ a → k ≡ b → a ≡ b
+  connect-at refl refl = refl
+
+  eliminate : (P : (i j : N) → Reading₂ i j → Set) →
+              (∀ k → P k k (same k)) →
+              (∀ i j v → P i j (stored i j v)) →
+              ∀ {i j} (w : Reading₂ i j) → P i j w
+  eliminate P diagonal at-stored (same k) = diagonal k
+  eliminate P diagonal at-stored (stored i j v) = at-stored i j v
+
+  read-apart : ∀ {left right} → Clash left right → (env : N → N) →
+               Reading₂ (value env left) (value env right) → N
+  read-apart {left} {right} clash env w = eliminate motive diagonal at-stored w refl refl
+    where
+      motive : (i j : N) → Reading₂ i j → Set
+      motive i j _ = i ≡ value env left → j ≡ value env right → N
+
+      diagonal : ∀ k → motive k k (same k)
+      diagonal k a b = fromEmpty (replay clash env (connect-at a b))
+
+      at-stored : ∀ i j v → motive i j (stored i j v)
+      at-stored i j v _ _ = v
+
+  read-concrete : ∀ n → read-apart {right = s (hole 0)} zeroSucc (λ _ → n) (stored 0 (succ n) 42) ≡ 42
+  read-concrete n = refl
+
+  read-deep : ∀ n → read-apart {right = threeMore} (underSuc (underSuc zeroSucc)) (λ _ → n)
+                     (stored 2 (succ (succ (succ n))) 17) ≡ 17
+  read-deep n = refl
+
+  -- If the endpoints can coincide, the same constructor is reachable.
+  reachable-same : ∀ n → Reading₂ n n
+  reachable-same = same
+
+  -- Two occurrences of k under different expressions need not agree.
+  data Adjacent : N → N → Set where
+    next : (k : N) → Adjacent k (succ k)
+
+  reachable-next : Adjacent 0 1
+  reachable-next = next 0
+
 module EqualityProofs where
   J : ∀ {A : Set} (x : A) (P : (y : A) → x ≡ y → Set) →
       P x refl → (y : A) (p : x ≡ y) → P y p

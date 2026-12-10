@@ -305,6 +305,29 @@ For example, an arm at index two facing a required index `S (S (S n))` can apply
 
 The [checked search and replay example](../../examples/NaturalCoverage.agda) represents each unreduced subexpression by a variable. A successful search records where the two constructor keys differ and how many successors surround them. Replay constructs a function from the assumed equality to `Empty` for **every** valuation of those variables. The kernel checks the resulting branch. If the search stops, an explicit arm can use a separate proof.
 
+### When a constructor repeats an index
+
+In this family, both arguments are indices. The `Same` constructor uses the same natural number in both positions.
+
+```sigmal
+Reading2 = \ (i : Nat) (j : Nat) -> $ { 0 } = #{
+    Same : \ (k : Nat) -> Reading2 k k;
+    Stored : \ (i : Nat) (j : Nat) (v : Nat) -> Reading2 i j;
+};
+```
+
+Consider a reader for `w : Reading2 0 (S m)`. Comparing the first index of `Same k` with zero in isolation allows `k = 0`. Comparing its second index with `S m` in isolation allows `k = S m`. A single constructor occurrence must satisfy both equations with the same `k`. The following kernel motive keeps the two pieces of evidence in scope together.
+
+```text
+P i j w = Eq Nat i 0 -> Eq Nat j (S m) -> Nat
+result  = (elim Reading2 0 [] P {Same ↦ same, Stored ↦ stored} [0, S m] w)
+              (Eq.Refl Nat 0) (Eq.Refl Nat (S m))
+```
+
+In `same k p q`, reverse `p : Eq Nat k 0` and compose it with `q : Eq Nat k (S m)`. The result has type `Eq Nat 0 (S m)`. Transport in the zero/successor discriminator gives `Empty`, which eliminates at `Nat`. In `stored i j v p q`, return `v`. At `Reading2.Stored 0 (S m) 42`, the reader reduces to 42. The motive `P` returns types at level zero. Defining the discriminator by natural-number elimination uses the motive `λ _. U 0` at level one. Both index types are the fixed type `Nat`. If one index determines the next index’s type, the [dependent-index motive](#carrying-equality-through-dependent-indices) accounts for transport first.
+
+The [checked fixture](../../examples/NaturalCoverage.agda) constructs this reader for any pair of indices for which the successor search supplies a clash. The branch map contains both constructors. This derivation justifies an omitted source arm when the elaborator builds the proof. For a reader at `Reading2 n n`, `Same n` is reachable. Changing the constructor to return indices `k, S k` also makes it reachable at `0, 1`. At `0, 1` the two equalities now start at different terms, `k` and `S k`, so the composition used for `Same` is unavailable.
+
 ### When a number would equal its own successor
 
 The constructor comparison stops on `n` and `S n` while `n` is unknown. A programmer can prove `noNext : (n : Nat) -> Eq Nat n (S n) -> Empty` by induction on `n`. The motive is `λ n. Eq Nat n (S n) -> Empty`.
