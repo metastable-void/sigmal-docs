@@ -24,3 +24,5 @@
 ---
 
 [Open design questions](design/open-questions.md)
+
+[Specification gaps for implementers](design/implementation-gaps.md)

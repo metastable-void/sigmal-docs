@@ -2,6 +2,8 @@
 
 These are proposals for review. The linked specification pages record the decisions already made. The examples below are cases a future checker or backend should be able to distinguish.
 
+The [specification gaps for implementers](implementation-gaps.md) include questions that arise when two settled rules interact.
+
 ## Where to start
 
 | Review order | Decision | What depends on it |
