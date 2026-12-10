@@ -28,6 +28,8 @@ The same contract applies when Rust implements the C ABI export. Rust’s defaul
 
 The target maps a requested version to a binding it can distinguish, for example a versioned native symbol or a Wasm import module and name. Binding fails before the call if the target cannot satisfy the request. For an unversioned symbol, the author of the import is responsible for matching the provider’s declaration and safety contract. An effectful call still executes through the [effect handler](effects.md#interpretation).
 
+For an output parameter, specify which returns initialize it and which grants the caller receives on each path. Read the output only where the foreign contract defines it. For example, a firmware load can return a policy error alongside an owned image handle. [UEFI load outcomes](operating-systems.md#when-a-failed-load-supplies-an-image-handle)
+
 ### When a foreign binding fails
 
 | Input | Required outcome |

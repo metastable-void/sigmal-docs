@@ -17,7 +17,7 @@ The error branch returns the error to the caller without invoking `next`. A call
 
 An effectful operation can return `M (Result A E)`. Its continuation receives the `Result` when the operation completes and can use the same match. When an offset lies outside a checked region, the [bounded-region read](machine-and-memory.md#bounded-region-reads) returns `Err OutOfBounds` before it issues a load. The caller can match on that result on every target. A trap during a raw load follows the [target contract](machine-and-memory.md#raw-memory-access) and supplies no `Err` value to that match.
 
-Returning an `Err` from a safe scope follows the same [scope-exit cleanup rule](ownership.md#scope-exit-cleanup) as returning an `Ok`. For example, if the scope still owns an OS handle and its close is infallible, the effect handler closes the handle before delivering either result to the caller. With fallible cleanup, the [resource API's reporting policy](ownership.md#cleanup-order-and-failure) receives both the body and cleanup outcomes.
+Returning an `Err` from a safe scope follows the same [scope-exit cleanup rule](ownership.md#scope-exit-cleanup) as returning an `Ok`. For example, if the scope still owns an OS handle and its close is infallible, the effect handler closes the handle before delivering either result to the caller. With fallible cleanup, the [resource API's reporting policy](ownership.md#cleanup-order-and-failure) receives both the body and cleanup outcomes. An error payload can itself own a resource. Returning that payload transfers its obligation to the caller. [A firmware load error carrying a handle](operating-systems.md#when-a-failed-load-supplies-an-image-handle)
 
 ### Where propagation stops
 

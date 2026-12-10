@@ -51,6 +51,28 @@ lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /
 
 A Rust parent ran this image under OVMF on an emulated x86-64 machine. The firmware booted the parent from a volume. The parent then loaded the embedded child with a null device path, observed its status, and detected the invalid buffer. This exercises firmware entry and loading for a prospective Sigmal target. The first compiler’s required artifact tests cover [bare Wasm and ELF](compiler-library.md#acceptance-test).
 
+### When a failed load supplies an image handle
+
+UEFI’s `LoadImage` has two policy-related failures with different ownership consequences. With `EFI_ACCESS_DENIED` the firmware declines to load the image and returns a null handle. With `EFI_SECURITY_VIOLATION` it creates a loaded-image handle, but the current policy forbids starting that image. The parent can unload the unstarted image through boot services. A raw binding must interpret each status together with the outputs that its contract defines. [UEFI 2.10 image services, §§7.4.1–7.4.3](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#image-services)
+
+For a safe adapter, suppose `Ready` carries the grant to request startup and `RestrictedImage` carries only the grant needed for cleanup. The adapter can return `Result Ready LoadIssue`, where this fragment illustrates the two policy errors. A complete adapter must also handle the other documented statuses.
+
+```sigmal
+LoadIssue = #{
+    Denied : LoadIssue;
+    NeedsUnload : RestrictedImage -> LoadIssue;
+};
+```
+
+Returning `Err` with a `NeedsUnload` payload moves the cleanup obligation to the caller. The same underlying handle value can appear in firmware’s image database. Looking it up there supplies no authority to turn the restricted grant into `Ready`. Even with a `Ready`, firmware checks the request to start the image and can refuse it. A different adapter can promise a status-only error and perform cleanup itself. To check that adapter, supply a handler recording its calls and exercise these two outcomes independently.
+
+| Firmware outcome | Expected handler trace and result |
+| --- | --- |
+| Access denied | Return the denial. There is no image to unload. |
+| Security violation with handle `h`, then successful cleanup | Call `UnloadImage(h)` once, then return the policy error. No call to `StartImage` occurs. |
+
+The trace assumes that unloading succeeds. If cleanup reports an error, the adapter must follow its published policy for the original status, the cleanup outcome, and any live grant. An error tag alone is insufficient evidence that ownership ended. [Scope-exit cleanup](ownership.md#scope-exit-cleanup) · [Reporting both outcomes](ownership.md#cleanup-order-and-failure)
+
 ## A reader shared between two environments
 
 A byte consumer can take a reader, a handle, and the sequencing operations for `M`. For this interface the reader offers `next : Handle -> M (Result (Option U8) ReadError)`. The handle is borrowed for each pending read. The caller retains ownership and keeps it valid until that read completes or cancellation is confirmed. Executing a request attempts to obtain one byte. Its completed result has the following meanings.
