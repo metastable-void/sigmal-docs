@@ -35,7 +35,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 23 (settled) | [Which 2-adic bit expansions belong to `Nat` and `Int`?](core/type-system.md#natural-and-signed-integers) | The high bits of a `Nat` are eventually zero. For `Int`, the high bits are eventually zero or eventually one. |
 | 24 (settled) | [How does a value cross integer types?](core/type-system.md#integer-conversions) | Exact widening returns the destination value directly. A conversion that can fail returns `Result`. Low-bit extraction explicitly selects an unsigned residue. |
 | 25 (settled) | [How does fixed-width arithmetic handle overflow?](core/type-system.md#fixed-width-arithmetic) | Callers select checked, wrapping, or saturating addition, subtraction, multiplication, and negation through ordinary bindings. |
-| 26 (settled) | [How does a caller request a default argument?](core/syntax.md#lexical-defaults) | A bare `_` requests an argument. Ordinary inference runs first. If the argument is still undetermined and its expected type is known, the checker uses the nearest default for that type. |
+| 26 (settled) | [How does a caller request a default argument?](core/syntax.md#lexical-defaults) | A bare `_` requests an argument. Ordinary inference runs first. If the argument is still undetermined and its expected type is known, the checker uses the unique match in the nearest scope containing a match (see decision 65). |
 | 27 (settled) | [What does an underscore mean in a binding?](core/syntax.md#underscores-in-bindings-and-arguments) | `_ = expr;` discards the value and binds no name. An underscore-prefixed name remains usable and suppresses the unused-binding warning. |
 | 28 (settled) | [How does a scope register a default value?](core/syntax.md#lexical-defaults) | For any type `T`, `_ (T) = value;` registers the checked value from that declaration to the end of the scope. An inner registration can shadow it. |
 | 29 (settled) | [How are dependent `_` arguments resolved?](core/syntax.md#resolving-argument-holes) | Infer across the whole call, fill the leftmost eligible hole from its lexical default, then infer again. Report any holes left when progress stops. |
@@ -74,6 +74,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 62 (settled) | [Who chooses the order of cleanups in a scope?](ownership.md#cleanup-order-and-failure) | The enclosing resource handler chooses and documents the observable order, respecting outstanding uses. |
 | 63 (settled) | [How are body and cleanup failures reported?](ownership.md#cleanup-order-and-failure) | The resource API declares the policy. It receives the body outcome and the cleanup outcomes. |
 | 64 (settled) | [When may a caller move one record field?](ownership.md#moving-one-field-of-a-record) | Independently owned fields can move separately. A whole-record obligation requires a checked splitting operation. |
+| 65 (settled) | [What if branch refinement makes two defaults match?](core/syntax.md#when-a-match-arm-makes-defaults-ambiguous) | Report ambiguity at a new hole if several registrations match in the nearest matching scope. An explicit argument or an inner registration selects the value. |
 
 ## Core and proof checking
 

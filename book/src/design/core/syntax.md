@@ -197,12 +197,12 @@ As an argument, bare `_` asks the checker to fill that position. `f x _` request
 
 ### Lexical defaults
 
-At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Two defaults for definitionally equal types in the same scope are an error, including registrations under different names for the same type. The word `default` remains an ordinary identifier.
+At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Reject a new registration if its type is definitionally equal, at that declaration, to one already registered in the same scope. This includes two names for the same type. The word `default` remains an ordinary identifier.
 
 #### Resolving argument holes
 
 1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a whole-number literal’s type open whenever those constraints do not yet determine it.
-2. Among unresolved `_` arguments (holes) whose expected type is known and has a visible default, select the leftmost in source order. Insert a reference to the nearest lexical default for that type, matching by [definitional equality](type-system.md#conversion-and-proofs). Return to step 1 after each insertion.
+2. Among unresolved `_` arguments whose expected type is known and has at least one matching registration, select the leftmost hole in source order. Match by [definitional equality](type-system.md#conversion-and-proofs) at the hole. Search scopes from inner to outer and stop at the first scope with a match. If exactly one registration matches there, insert a reference to it and return to step 1. If several match there, report an ambiguity at the hole and identify the matching declarations.
 3. When no hole is eligible for lexical lookup, assign `Nat` to any whole-number literal whose type is still unconstrained. If this fixes a type, return to step 1 so the new constraint can resolve a hole or make it eligible for lookup.
 
 Once these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
@@ -243,6 +243,18 @@ pickBoth Nat Nat 11 22
 The two registration types are distinct while checking the body. The first hole selects the binding for `a` and the second selects the binding for `b`. Specialization substitutes into these checked references. The call returns `&{ first = 11; second = 22; }`. Repeating the duplicate-registration check after substitution would reject this valid call. If a consumer instead writes `pickBoth Nat Nat _ 22` with `_ (Nat) = 99;` in scope, its own hole supplies 99 for `a`, so the first field is 99.
 
 Duplicate detection still uses conversion. For example, if `Marker = \ (T : $ { 0 }) -> $ { 0 } = Nat;`, then `Marker A` and `Marker B` both reduce to `Nat` in the generic body. Registering defaults for both in one scope is a duplicate at the second declaration. Merely having a proof of equality in scope does not add a conversion rule.
+
+#### When a match arm makes defaults ambiguous
+
+Suppose a function takes `n, m : Nat`, freely reusable vectors `xs : Vec Nat n` and `ys : Vec Nat m`, and a proof `p : Eq Nat n m`. It registers `_ (Vec Nat n) = xs;` and `_ (Vec Nat m) = ys;` in the same scope. Both registrations check there. In the `Refl` arm of a match on `p`, the length `m` refines to `n`. A new hole sees both registrations at the same type.
+
+| Expression in the `Refl` arm | Outcome |
+| --- | --- |
+| `identity 0 (Vec Nat n) _` | Report ambiguity at `_` and point to both registrations. |
+| `identity 0 (Vec Nat n) xs` | Return `xs`. The argument is explicit. |
+| `{ _ (Vec Nat n) = ys; identity 0 (Vec Nat n) _ }` | Return `ys`. The inner scope supplies the only match consulted. |
+
+At length one, `xs` might contain 11 and `ys` might contain 22. Source order would silently choose between different results. An arm that makes no such lookup remains valid, and entering it preserves references already resolved outside the arm.
 
 #### Nested calls and expected types
 
