@@ -117,7 +117,7 @@ Decision 79 adopts [surface shorthand for well-founded recursion](core/well-foun
 
 ### Assumptions and proof replay
 
-Decision 3 adopts [explicit premises](core/type-system.md#host-supplied-evidence). A theorem can travel through several compile units with its conditions intact. The [import example](compile-units.md#importing-a-theorem) shows both discharging a premise and passing it on to another caller.
+Decision 3 adopts [explicit premises](core/type-system.md#host-supplied-evidence). A theorem can travel through several compile units with its conditions intact. The [import example](checked-interfaces.md#importing-a-theorem) shows both discharging a premise and passing it on to another caller.
 
 [Proof replay](core/index.md#checking-an-imported-declaration-again) requires the claim, checkable evidence, its dependencies, and the selected kernel rules. With only an executable implementation of the evidence field, the consumer can check the theorem with its premise still explicit. At `n = 0`, `Eq.Refl Nat 0` discharges the premise. At `n = 1`, the executable alone cannot produce checked evidence of `Eq Nat 0 1`. The portable encoding for exchanging this material remains open.
 
@@ -161,7 +161,7 @@ The [pending-operation rules](machine-and-memory.md#when-a-pending-operation-rel
 
 `Free Op A` in the [effect draft](effects.md#the-free-construction) returns a type in `$ { 1 }` for `A : $ { 0 }`. The `Monad` example expects a constructor from `$ { 0 }` to `$ { 0 }`. The [two-universe sequencing interface](effects.md#sequencing-across-two-universes) supplies both operations for this encoding. A library can still choose smaller operation codes or direct capability records. A separate question is whether to track the complete set of effects in function types. One option keeps the capabilities as the complete interface. Another lets the type carry a row, a collection of allowed effects. This makes effect combinations visible to callers at the cost of rules for row equality and composition. Koka gives a worked example of row-typed effects. [Sigmal typeclasses](typeclasses.md) · [Koka effect types](https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types-2/)
 
-The [dictionary rules](typeclasses.md#laws-and-optimization) require optimizations to preserve the implementation chosen by the caller. The two `Monad Option` dictionaries in that chapter disagree on a closed call. Neither the carrier nor the dictionary type licenses a rewrite by a monad law. Which specialization information an implementation publishes remains open. Its [checked interface](compile-units.md#checking-a-separately-supplied-value) must preserve the same judgments across units.
+The [dictionary rules](typeclasses.md#laws-and-optimization) require optimizations to preserve the implementation chosen by the caller. The two `Monad Option` dictionaries in that chapter disagree on a closed call. Neither the carrier nor the dictionary type licenses a rewrite by a monad law. Which specialization information an implementation publishes remains open. Its [checked interface](checked-interfaces.md#checking-a-separately-supplied-value) must preserve the same judgments across units.
 
 ### Failure and scoped control flow
 

@@ -28,176 +28,15 @@ A unit can return the [universe-generic identity function](core/universes.md#fun
 
 If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can use `.api.id 0 Nat 3` to obtain `3` and `.api.id 1 ($ { 0 }) Nat` to obtain `Nat`. Both projections select the same function.
 
-## Returning a locally defined type
+## Values imported from another unit
 
-A unit can return a type defined inside a block, including one whose constructors mention an outer argument. The local binding leaves scope at the closing brace. The returned value still carries the checked family and the arguments captured by its definition.
+A resolver can supply a unit as source or as a checked interface. For the same unit revision and kernel profile, a consumer must get the same typing judgments through either route. For instance, a value constructed with a producer's nominal type can be passed to another consumer of that type through either route. The interface carries the identity needed to check the call. [Checking values across compile units](checked-interfaces.md)
 
-```sigmal
-makeBox = \ (A : $ { 0 }) -> $ { 0 } = {
-    Local = #@{} { Wrap : A -> Local; };
-    Local
-};
-makeBox
-```
-
-Suppose the resolver supplies this unit as `.boxes`. A consumer can use the returned family without the producer's local name.
-
-```sigmal
-Small = .boxes Nat;
-Flag = .boxes Bool;
-box : Small = Small.Wrap 7;
-^ box { Wrap(n) => n; }
-```
-
-The result is `7 : Nat`. Both calls to `.boxes` reach the same anonymous brand site. The constructor in `Small` takes a `Nat`; the one in `Flag` takes a `Bool`. Checking `b : Flag = box;` therefore fails. Calling `.boxes Nat` again yields the same type as `Small`.
-
-To close a result, substitute transparent local bindings into its type where needed and retain a checked declaration for each local family the result still references. Abstract the free enclosing variables required by that declaration or its interface, together with the variables needed by their types, in dependency order. Apply the captured arguments to the declaration and to its constructor and eliminator references. Here `Small.Wrap` already carries the brand and `A = Nat`, so its only source argument is the payload. The consumer needs the resulting declarations and dependencies for [separate checking](#checking-a-separately-supplied-value). It needs no access to the producer's lexical scope. Any runtime borrow captured by a returned value still has to satisfy its [ownership contract](ownership.md#ownership-at-a-compile-unit-boundary).
-
-### Passing a nominal type through a record
-
-A producer can return a record containing a type and the operations available on it. Suppose `.idOps` supplies this record type, with `Nat` in scope.
-
-```sigmal
-&{ T : $ { 0 }; make : Nat -> T; read : T -> Nat; }
-```
-
-A producer can choose a nominal record for `T` and use its public field in the implementation of `read`.
-
-```sigmal
-UserId = &@{} { value : Nat; };
-ops : .idOps = &{
-    T = UserId;
-    make = \ (n : Nat) -> UserId = &{ value = n; };
-    read = \ (u : UserId) -> Nat = u.value;
-};
-ops
-```
-
-Given that producer as `.userIds`, the following consumer returns `7`.
-
-```sigmal
-readBack = \ (ops : .idOps) (n : Nat) -> Nat = ops.read (ops.make n);
-readBack (.userIds) 7
-```
-
-Inside `readBack`, `ops.make n` has type `ops.T`. Projecting `(ops.make n).value` there fails because the parameter's interface specifies no fields for `T`. With a second parameter `other : .idOps`, `other.read (ops.make n)` also fails. Its argument has type `ops.T`, and the checker expects `other.T`. A caller with an equality proof can explicitly transport the argument.
-
-For the concrete producer above, reduction exposes `UserId` and its public field. A theorem of type `Eq Nat (readBack ops n) n` for every implementation would need a law relating `read` and `make`. Their function types alone admit an implementation of `read` that always returns zero. [Nominal destructuring](core/syntax.md#destructuring-nominal-values) · [Equality evidence](core/type-system.md#conversion-and-proofs)
-
-## Importing a theorem
-
-Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Eq.Refl Nat 0; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because the same proof cannot fill a field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.
-
-A consumer can pass the premise on explicitly. The following unit returns a theorem whose type exposes `p`, even though the imported function receives the evidence inside a record.
-
-```sigmal
-\ (n : Nat) (p : Eq Nat 0 n) -> Eq Nat 0 n
-= .fromFacts n (&{ zero = p; })
-```
-
-The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition.
-
-## Checking a separately supplied value
-
-A consumer checking the same logical unit revision under the same profile must obtain the same type, conversion judgments, and usable constructors whether the resolver supplies source or checked core. A checked interface identifies the unit's result and type, and carries or references the declarations needed by the consumer. What must travel depends on the use.
-
-| Consumer use | Information needed |
+| What the producer returns | What the consumer can check |
 | --- | --- |
-| Typecheck a call | The checked function type, including dependent parameter and result types, and the declarations needed for conversion. |
-| Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
-| Replay a compact literal | Its checked carrier, the profile’s validation and expansion, and the dependencies of the ordinary value. A [byte-key proof](core/kernel-literals.md#replaying-a-proof-from-another-unit) exercises both representations. |
-| Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
-| Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
-| Expand a wildcard binding | The complete immediate key set from the checked record type and the dependent types of the projections it introduces. |
-| Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage of the same typed interface](ownership.md#one-typing-judgment-with-usage-information), respectively. |
-
-For example, let `.ids` and `.again` resolve to the same revision of a unit returning `&@{} { value : Nat; }`. With `Nat` in scope, this consumer returns `7` through either resolver representation.
-
-```sigmal
-x : .ids = &{ value = 7; };
-y : .again = x;
-y.value
-```
-
-If `.again` instead names a *different logical unit* with identical source, checking the initializer of `y` fails. If both producers intentionally use the same imported key for the same payload, the initializer checks. A consumer can also qualify a constructor of a returned inductive family directly. When `.vectors` supplies the book's `Vec`, `.vectors.Nil Nat` has type `.vectors Nat 0`. The consumer gains a lexical name for that value only by binding it or importing a record field.
-
-Compare two builds of the *same* logical `.ids` unit. The first defines `User = &@{} { value : Nat; };` and a sibling `version = 1;`, then exports both in a record. In the second, spell the same declaration `User = &@ @{} { value : Nat };`, add a doc comment, and change `version` to `2`. An imported value of the first `User` still has the second `User` type. In either build, adding `Order = &@{} { value : Nat; };` creates a distinct type. Replacing that initializer with `Order = User;` makes it an alias. The two builds can have different dependency snapshots and different output bytes.
-
-A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
-
-### Replaying two nominal types with the same payload
-
-Let `.src` expose the following producer from source and `.iface` expose its checked result. Both identify the same pinned logical unit. The result exposes its type fields transparently. [Producer fixture](../examples/nominal-sites.sigmal)
-
-```sigmal
-{{#include ../examples/nominal-sites.sigmal}}
-```
-
-The call to `twice` passes one type. Substituting its argument for both occurrences of `T` preserves that one introduction. In `separate`, each field introduces a type of its own. All three types have the same payload.
-
-Check two clients separately. Check the first against the source and retain its result as `.made`.
-
-```sigmal
-s : .src.shared.first = &{ value = 5; };
-a : .src.separate.first = &{ value = 7; };
-b : .src.separate.second = &{ value = 11; };
-&{ shared = s; first = a; second = b; }
-```
-
-In a fresh checker, load the producer’s checked interface and expose this second client as `.read`.
-
-```sigmal
-&{
-    shared = \ (x : .iface.shared.second) -> Nat = x.value;
-    first = \ (x : .iface.separate.first) -> Nat = x.value;
-    second = \ (x : .iface.separate.second) -> Nat = x.value;
-}
-```
-
-A third unit combines the two checked clients.
-
-```sigmal
-&{
-    shared = .read.shared (.made.shared);
-    first = .read.first (.made.first);
-    second = .read.second (.made.second);
-}
-```
-
-The result has fields `shared = 5`, `first = 7`, and `second = 11`. Checking `.read.first (.made.second)` or `.read.first (.made.shared)` separately must fail. If a reader interchanges the two independent sites, comparisons inside its copy still distinguish them. The call `.read.first (.made.first)` exposes the swap because its argument and parameter come through different clients.
-
-An implementation can reorder its private site table if each reference still resolves to its producer’s introduction. The [Agda fixture](../examples/LocalSiteReplay.agda) checks a three-site table before and after renumbering. Swapping two resolved introductions changes the result. Erasing their origins during substitution loses the distinction between one introduction used twice and two independent introductions. Given the correspondence to binders, the fixture shows how to form each key from the owner’s normalized body and recover the same result on replay. [Forming keys from the normalized declaration](core/type-system.md#referring-to-a-site-in-its-own-normalized-declaration)
-
-### Replaying a function with a transparent type dependency
-
-Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a function of type `T -> $ { 0 }` and supplies the core body for `\ (x : T) -> $ { 0 } = x`. Whether that body checks depends on what the producer supplies.
-
-| Dependency available on replay | Result |
-| --- | --- |
-| `T : $ { 1 } = $ { 0 };` | Accept. The body has type `T`, which unfolds to the declared result type. |
-| `T : $ { 1 } = ($ { 0 } -> $ { 0 });` | Reject the consumer. The producer’s new definition still has its advertised universe, but a product cannot convert to `$ { 0 }`. |
-| Only an opaque assumption `T : $ { 1 }` | Reject the consumer. Its body would have to typecheck for an arbitrary such `T`. |
-| `T : $ { 0 } = $ { 0 };` | Reject the producer’s declaration. Its initializer lives in `$ { 1 }`. |
-
-The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
-
-### Replaying a proof about a target-sized word
-
-Suppose `.target.Word` supplies a checked unsigned word type and `.target.wrappingInc` supplies its transparent wrapping increment. These paths are example bindings for numeric carriers recognized by the profile. In one build the resolver supplies the 32-bit type and operation. In another it supplies their 64-bit counterparts. Both types live in `$ { 0 }`. With `Eq` in scope, check the same source in each build.
-
-```sigmal
-W = .target.Word;
-x : W = 0xffff_ffff;
-y = .target.wrappingInc x;
-p : Eq W y 0 = Eq.Refl W y;
-&{ value = y; proof = p; }
-```
-
-At 32 bits, `x` is the largest word and `y` reduces to zero. The proof checks. At 64 bits, the literal still fits, but `y` reduces to 4,294,967,296. The proof then fails. For comparison, changing the initializer of `x` to `0x1_0000_0000` makes the 32-bit build fail earlier, at the literal. These outcomes use the supplied wrapping operation. Natural-number arithmetic stays exact.
-
-A consumer on a 64-bit host can replay the original 32-bit proof. Its interface must identify the producer’s carrier and operation, including the width on which they depend. If the consumer can recover those inputs, it checks the proof at the original type. To use its value at the wider word type requires a conversion. Zero-extending the original `y` gives a 64-bit zero. Zero-extending `x` and then incrementing it gives 4,294,967,296. Executing a compiled call at either width also requires backend support for the chosen representation.
-
-The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bits as the payload. It proves that increasing the width by adding high zero bits preserves the represented natural number. It also checks that a successful increment adds exactly one and that carry past the last bit occurs precisely on the all-ones vector. In this fixture a packed payload supplies one bit per position. Its decoder rejects a 32-bit sequence supplied as a complete 64-bit payload. [Interface literal rules](core/kernel-literals.md#replaying-a-payload)
+| <span id="returning-a-locally-defined-type"></span>[A locally defined type](checked-interfaces.md#returning-a-locally-defined-type) | The constructor keeps its captured arguments. <span id="passing-a-nominal-type-through-a-record"></span>[A record can carry a type and its operations together.](checked-interfaces.md#passing-a-nominal-type-through-a-record) |
+| <span id="importing-a-theorem"></span>[A theorem](checked-interfaces.md#importing-a-theorem) | Each use supplies the premises of the theorem. |
+| <span id="checking-a-separately-supplied-value"></span>[A checked value](checked-interfaces.md#checking-a-separately-supplied-value) | Source and interface agree on <span id="replaying-two-nominal-types-with-the-same-payload"></span>[distinct nominal types](checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload), <span id="replaying-a-function-with-a-transparent-type-dependency"></span>[transparent type dependencies](checked-interfaces.md#replaying-a-function-with-a-transparent-type-dependency), and <span id="replaying-a-proof-about-a-target-sized-word"></span>[proofs at the producer's word width](checked-interfaces.md#replaying-a-proof-about-a-target-sized-word). |
 
 ## Resolver
 
@@ -268,7 +107,7 @@ In each row, `.again` selects `KeysA`. Each result column checks a separate clie
 | A unit forwarding `KeysB.second` as `first` and `KeysA.first` as `second` | 13 | 7 | 7 |
 | A unit supplying `TextSym "first"` in both fields | 17 | 17 | 7 |
 
-The forwarded field retains its original symbol even though its public name and position changed. A resolver can use private handles for the producer and its sites if both ends of the lookup agree on their meanings. Replaying a checked unit in a fresh request must recover the same logical keys under that request's mapping. [Separate checking](#checking-a-separately-supplied-value)
+The forwarded field retains its original symbol even though its public name and position changed. A resolver can use private handles for the producer and its sites if both ends of the lookup agree on their meanings. Replaying a checked unit in a fresh request must recover the same logical keys under that request's mapping. [Separate checking](checked-interfaces.md#checking-a-separately-supplied-value)
 
 Suppose `.pick` selects `KeysB` and the provider confirms that the root lacks the local key returned by `.pick.first`. The client reports a missing key, even with the text field `first` present. A provider unable to answer that lookup leaves it unresolved. Retrying with a complete answer can still yield 9. A reproducible request pins the selection at `.pick`, the producer inputs it uses, and the lookup under the resulting key. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup) · [Build snapshots](compilation.md#comparing-build-inputs)
 

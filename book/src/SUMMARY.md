@@ -6,6 +6,7 @@
 
 - [Language overview](design/index.md)
 - [Compile units and imports](design/compile-units.md)
+  - [Checking values across compile units](design/checked-interfaces.md)
 - [Surface syntax](design/core/syntax.md)
   - [Source tokens, comments, and formatting](design/core/source-tokens.md)
   - [Source literals](design/core/source-literals.md)

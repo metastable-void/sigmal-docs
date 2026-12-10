@@ -265,7 +265,7 @@ For example, a compile unit can return this function over a dictionary of facts,
 = facts.zero
 ```
 
-The kernel can check the whole function as a closed term. Its type says exactly what the caller must provide to obtain the equality. If another unit imports the function, it can supply a checked record or bind a premise of its own. [Using the imported proof](../compile-units.md#importing-a-theorem)
+The kernel can check the whole function as a closed term. Its type says exactly what the caller must provide to obtain the equality. If another unit imports the function, it can supply a checked record or bind a premise of its own. [Using the imported proof](../checked-interfaces.md#importing-a-theorem)
 
 ## Symbols and static keys
 
@@ -307,7 +307,7 @@ Calculate site identity **after desugaring and normalization**. Use the producin
 
 A named declaration can be anchored by its enclosing declaration and binding slot. Anonymous enclosing expressions also contribute their structural slots. For instance, two blocks passed as different arguments to one application can each declare a type named `T`. The argument positions distinguish their owners.
 
-Keep an owner’s introductions as distinct binders during normalization. Substituting one key into two fields leaves two references to the same binder. [Expanding a function with several binders](syntax.md#expanding-a-function-with-several-binders) can also use one annotation in both a product and a lambda. Both uses retain the sites of that annotation. Writing two introductions with identical payloads leaves two binders. Replaying the normalized declaration must preserve this correspondence, including when a checker sorts record keys or shares subterms. Exchanging two anonymous introductions in an edit can change which binder a reference denotes. [Replaying two nominal types with the same payload](../compile-units.md#replaying-two-nominal-types-with-the-same-payload)
+Keep an owner’s introductions as distinct binders during normalization. Substituting one key into two fields leaves two references to the same binder. [Expanding a function with several binders](syntax.md#expanding-a-function-with-several-binders) can also use one annotation in both a product and a lambda. Both uses retain the sites of that annotation. Writing two introductions with identical payloads leaves two binders. Replaying the normalized declaration must preserve this correspondence, including when a checker sorts record keys or shares subterms. Exchanging two anonymous introductions in an edit can change which binder a reference denotes. [Replaying two nominal types with the same payload](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
 
 Bound references also let a site occur in its own declaration without embedding its final identity. References to external opaque declarations retain their checked identities. Changing an unrelated sibling leaves the owner’s normalized definition and site intact. Diagnostic spans, formatter whitespace, comments, a counter across the unit, and raw source revision hashes contribute nothing to a brand. Build and proof replay still check the actual dependency snapshot. A brand alone supplies no ownership grant.
 
@@ -328,4 +328,4 @@ Normalize the body with a bound reference for each introduction. In this example
 
 This construction assumes the checker has tracked each reference to its introduction. A producer can store the template once and use private slot numbers for its references. A consumer that renumbers the slots must preserve which binder each slot denotes. Sharing identical subtrees preserves that correspondence only if their bound references agree. References to opaque declarations outside the owner retain their checked identities as usual.
 
-The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../compile-units.md#replaying-two-nominal-types-with-the-same-payload)
+The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
