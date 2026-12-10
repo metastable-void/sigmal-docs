@@ -71,204 +71,25 @@ If a safe scope closes an owned handle on normal exit, the generated code must p
 
 An entry contract must account for the storage its generated code uses. A backend may place a nonescaping closure in granted stack space, statically reserve finite storage, or use an explicitly supplied allocator. An escaping value must outlive its last use. If the selected implementation needs a storage service the entry cannot supply, that implementation cannot produce a conforming artifact for the entry. A lowering that fits the available resources remains possible. Resource exhaustion during execution follows the declared target contract. It cannot justify returning a truncated `Int` or providing a proof in the checker.
 
-### Computing an exact successor in caller-supplied storage
-
-A freestanding entry can compute the successor of a `Nat` or `Int` using a caller's buffer of initialized 32-bit words. In this example, word *i* contributes its unsigned value times (2³²)ⁱ. The least significant word comes first. A length of zero encodes a zero payload. Every nonempty payload ends in a nonzero word. The [signed integer constructors](core/kernel-literals.md#the-two-signed-integer-constructors) interpret that payload *n* as *n* or −(*n* + 1). A `Nat` adapter uses the nonnegative case. Only the first *length* words belong to the payload. This layout is local to the example. A checked integer can cross compile units in its ordinary representation.
-
-For a nonnegative input, skip the initial words equal to `FFFFFFFF` (hex). Set those words to zero and increment the next word. If all the words carry, the result needs one more word containing 1. For base *B* = 2³², the first *i* full words together held *Bⁱ* − 1. Adding 1 accounts for exactly one unit at position *i*. For a negative input with positive payload, decrement the payload, propagating a borrow past each low zero word. Drop a high word if it becomes zero. A negative input with an empty payload represents −1, whose successor is nonnegative zero.
-
-| Input | Available words | Observation |
-| --- | ---: | --- |
-| 2²⁵⁶ − 1 | 8 | Report insufficient storage and preserve the input for a retry. |
-| Same value | 9 | Write eight zero words followed by 1. Return 2²⁵⁶. |
-| −(2²⁵⁶ + 1) | 9 | Return −2²⁵⁶ with eight words in its negative payload. |
-| −1 | 0 | Return zero with an empty payload. |
-
-The entry has exclusive access to the buffer. On success it consumes the old representation and returns the tag and length to use with the updated words. A backend that needs the old value later must preserve it, accounting for any copy in the entry’s storage budget. The adapter checks the input length and canonical form before any write and reports malformed input separately from insufficient capacity.
-
-The retry guarantee applies to each call. Start at 2²⁵⁶ − 2 with eight words and call successor twice. The first call succeeds. The second reports insufficient storage and leaves 2²⁵⁶ − 1 in the buffer. With a ninth word, retrying just the second call produces the requested 2²⁵⁶. Repeating both calls on that intermediate value would overshoot by one. Code that exposes these results must preserve each call’s observable failure and buffer state. The pure successor has an exact mathematical result at either width. [Fixed-width arithmetic](core/numbers.md#fixed-width-arithmetic) · [Storage grants](machine-and-memory.md#allocation-and-representation)
-
-The [Rust fixture](../examples/exact-successor.rs) uses a mutable slice and needs no allocator. It compares nonnegative and negative cases against `i128` for payloads of up to two words, then checks the 256-bit carry, borrow, and retry directly against the expected words. The same fixture passes as a native musl executable and as a bare Wasm module. Run these commands in a directory containing the fixture.
-
-```sh
-rustc --edition=2021 --target=x86_64-unknown-linux-musl -Copt-level=2 exact-successor.rs -o check
-./check
-rustc --edition=2021 --target=wasm32-unknown-unknown --crate-type=cdylib \
-    -Cpanic=abort -Copt-level=2 exact-successor.rs -o check.wasm
-wasm-dis check.wasm -o check.wat
-cp check.wat check.wast
-printf '%s\n' '(assert_return (invoke "check_successor") (i32.const 0))' >> check.wast
-wasm-shell check.wast
-```
-
 ### Lowering selected arithmetic and memory operations
 
 At the `I8` boundary, adding 1 to 127 must yield `Err` for checked addition, −128 for wrapping addition, and 127 for saturating addition. LLVM offers an addition-with-overflow intrinsic for the first behavior and a signed saturating addition intrinsic for the third. Plain eight-bit addition supplies the wrapping bits. Attaching `nsw` to an operation that can overflow would produce LLVM poison on that input, so a backend needs a proof that overflow is impossible on the path where it sets that flag. Similar obligations apply to unsigned no-wrap flags. [LLVM addition](https://llvm.org/docs/LangRef.html#add-instruction) · [LLVM overflow intrinsics](https://llvm.org/docs/LangRef.html#arithmetic-with-overflow-intrinsics) · [LLVM saturation intrinsics](https://llvm.org/docs/LangRef.html#saturation-arithmetic-intrinsics)
 
 For a store via a subregion followed by a load of the same byte via its parent, preserve the identity of the underlying storage during lowering. Two syntactically distinct handles supply no proof of disjointness. For a register that consumes one byte per read, two sequenced reads must consume two bytes even if the first result is discarded. If the target implements the register with LLVM volatile accesses, it must still provide any separate synchronization required by its device or concurrency contract. [LLVM volatile accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses) · [Machine observations](machine-and-memory.md#machine-operations)
 
-#### Checking the optimized operations
+Each caller exercises an operation at a specified entry. A Sigmal backend can use the same inputs and expected observations to check its lowering.
 
-The LLVM fixture has three functions for signed eight-bit addition. Its caller supplies operands in `−128..127` as 32-bit integers. Checked addition uses `128` for the overflow result, outside the range of every successful sum. This encoding belongs to the test. The caller computes each sum in 32 bits and checks all three policies for all 65,536 operand pairs. [LLVM input](../examples/lowering.ll) · [Rust caller](../examples/check-lowering.rs)
-
-The same caller checks two machine operations against explicit state.
-
-| Operation | State and expected observation |
+| Operation | What the caller can observe |
 | --- | --- |
-| Read `parent[4]`, store 42 through a view, then read `parent[4]` again | With the byte initially 17, a store at offset 5 leaves the difference between reads at 0. A store at offset 4 gives a difference of 25. The caller also checks the final bytes. |
-| Execute two consuming reads through a supplied handler and return the second result | The handler yields 17 on its first call and 42 on its second. The caller must receive 42 and observe two advances of the handler's position. |
-
-On an x86-64 System V host with matching LLVM and Rust host targets, put both files in a scratch directory and run the following commands there. A failed assertion reports the mismatched observations. To compare unoptimized output, repeat with `default<O0>` and `-O=0`.
-
-```sh
-opt -passes='default<O2>' -verify-each lowering.ll -o lowering.bc
-llc -O=2 -relocation-model=pic -filetype=obj lowering.bc -o lowering.o
-rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
-./check-lowering
-```
-
-Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the functions with the fixture’s signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
-
-#### Checking all three integer policies on two targets
-
-The byte-arithmetic fixture applies the four [fixed-width operations](core/numbers.md#fixed-width-arithmetic) to the same input bits at `I8` and `U8`. For example, `FF × FF` is (−1) × (−1) for signed operands. All three policies give 1. For unsigned operands the exact product is 65,025. Checked multiplication returns `Err`, wrapping gives 1, and saturation gives 255.
-
-The first argument selects addition (0), subtraction (1), multiplication (2), or negation (3). Negation uses only the left operand. Each LLVM entry takes the low octet of each argument and extends it to `i32` according to signedness. All the exact byte results fit in this intermediate. This includes the negative mathematical results of unsigned subtraction and negation. The fixture checks the destination range before truncating, takes the low eight bits for wrapping, and clamps the exact result for saturation. An implementation can use other instructions that give the same observations. [LLVM input](../examples/byte-arithmetic.ll) · [LLVM integer extensions](https://releases.llvm.org/20.1.0/docs/LangRef.html#sext-to-instruction)
-
-The two test exports return one `i32`. Bits 0 through 8 hold the successful checked byte’s bit pattern or 256 for overflow. Bits 9 through 16 hold the wrapping byte, and bits 17 through 24 hold the saturating byte. The remaining bits are zero. This packing lets a single call report all three outcomes. The separately compiled Rust caller compares each field with the corresponding typed operation. It checks all 65,536 operand pairs for each binary operation at each type and all 256 inputs for each negation, for 393,728 cases in total. [Rust caller](../examples/check-byte-arithmetic.rs)
-
-From a scratch directory containing both files, run the native caller on x86-64 System V.
-
-```sh
-opt -passes='default<O2>' -verify-each byte-arithmetic.ll -o byte-arithmetic.bc
-llc -O=2 -relocation-model=pic -filetype=obj byte-arithmetic.bc -o byte-arithmetic.o
-rustc --edition=2021 -Copt-level=2 check-byte-arithmetic.rs \
-    -C link-arg=byte-arithmetic.o -o check-bytes
-./check-bytes
-```
-
-For bare Wasm, use the same bitcode and a Rust toolchain with the `wasm32-unknown-unknown` target. The exported check returns zero on success.
-
-```sh
-llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj byte-arithmetic.bc -o byte-wasm.o
-rustc --edition=2021 --target=wasm32-unknown-unknown --crate-type=cdylib \
-    -Cpanic=abort -Copt-level=2 check-byte-arithmetic.rs -C link-arg=byte-wasm.o -o bytes.wasm
-wasm-dis bytes.wasm -o bytes.wat
-cp bytes.wat bytes.wast
-printf '%s\n' '(assert_return (invoke "check_arithmetic") (i32.const 0))' >> bytes.wast
-wasm-shell bytes.wast
-```
-
-Both targets passed at LLVM optimization levels zero and two with LLVM 20.1.8. With a deliberate change that narrowed the product to a signed byte before checking it, both runs failed on unsigned 1 × 128. The exact product fits in `U8`, but the changed code interpreted its bits as −128. These runs exercise LLVM output. A Sigmal compiler can run the same callers once it emits the two test exports.
-
-#### Checking a shared counter
-
-For the [counter request](machine-and-memory.md#sharing-an-atomic-counter), the LLVM fixture issues `atomicrmw add` with `monotonic` ordering and four-byte alignment. When the caller discards the result, the second export performs the same update and returns nothing. The x86-64 backend can emit a locked increment in that case. On a Wasm target with threads and shared linear memory, both exports can use `i32.atomic.rmw.add`. The stronger ordering of that Wasm instruction meets the counter’s contract. [LLVM atomic read-modify-write](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomicrmw-instruction) · [WebAssembly atomic memory accesses](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md#atomic-memory-accesses)
-
-The native caller starts two threads with the same counter at zero. Each makes 4,096 calls. After both threads join, their combined return values must contain each integer from 0 through 8,191 once, and the counter must hold 8,192. A separate case exercises wraparound and discards one result. To run it on x86-64, build the [LLVM input](../examples/atomic-counter.ll) and [Rust caller](../examples/check-atomic-counter.rs) in a scratch directory.
-
-```sh
-opt -passes='default<O2>' -verify-each atomic-counter.ll -o counter.bc
-llc -O=2 -relocation-model=pic -filetype=obj counter.bc -o counter.o
-rustc --edition=2021 check-atomic-counter.rs -C link-arg=counter.o -o check-counter
-./check-counter
-```
-
-The native run passed with LLVM 20.1.8. Deleting the update whose result the caller discards failed the wraparound case. Inspection of the x86-64 object showed a locked `xadd` for the returned ticket and a locked `inc` for the discarded one. A load followed by a separate store could pass a particular run if the threads happened to take turns. In the Wasm test, two instances imported the same shared memory and used offset 64. Running them on two joined threads with WABT’s `wasm2c` runtime gave the same set of tickets. A second memory remained at zero. A target offering this interface needs a conforming atomic implementation. The library promises no particular instruction or lock-free progress.
-
-#### Checking publication across two memory locations
-
-The [one-use publisher](machine-and-memory.md#publishing-one-word-to-another-caller) stores the payload before the release store to its flag. The reader branches on an acquire load before loading the payload. Here both flag operations use the default system synchronization scope. A pair of monotonic flag operations would still order changes to the flag itself, but would provide no synchronization for the ordinary payload access between the two threads. [LLVM atomic instructions](https://releases.llvm.org/20.1.0/docs/Atomics.html#acquire)
-
-The [LLVM input](../examples/publish-word.ll) encodes `NotReady` as a zero 64-bit result and `Ready w` as 2³² + *w*. This distinguishes a published zero from an unpublished slot. The [C11 caller](../examples/check-publication.c) first checks an unpublished slot. It then starts a writer, tries one read before joining the writer, and reads twice after the join. The racing attempt must give one of the two permitted outcomes. The join also orders the writer before the final reads, so those reads alone cannot test the handoff. Values include zero and the largest unsigned word.
-
-```sh
-opt -passes='default<O2>' -verify-each publish-word.ll -o publish.bc
-llc -O2 -relocation-model=pic -filetype=obj publish.bc -o publish.o
-cc -std=c11 -O2 -pthread check-publication.c publish.o -o check-publication
-./check-publication
-```
-
-The native caller passed at optimization levels zero and two on x86-64. For baseline AArch64, LLVM 20.1.8 emitted an ordinary store followed by `stlr` on the publisher. On the reader it emitted `ldar`, a comparison and conditional branch, then an ordinary payload load on the ready path. Inspect that lowering with `llc -O2 -mtriple=aarch64-unknown-linux-musl -o - publish-word.ll`. This checks how that backend implements the ordering. A successful native run alone cannot establish that every allowed execution obeys the protocol.
-
-#### Passing floating-point bit patterns
-
-An interface can promise to return the bits of a binary32 or binary64 value, or to construct a value with supplied bits. The [closed literal rules](core/kernel-literals.md#floating-point-conversion) distinguish signed zeros and individual NaN payloads. Where a caller can observe those bits, lowering must preserve them across the call. A same-width LLVM `bitcast` implements both directions. Numeric conversion or arithmetic could change the result. [LLVM bitcast](https://llvm.org/docs/LangRef.html#bitcast-to-instruction)
-
-The four fixture exports are `binary32_bits`, `binary32_from_bits`, `binary64_bits`, and `binary64_from_bits`. On x86-64 System V, the Rust caller links against a separately compiled LLVM object and checks each direction against integer bit patterns. Its cases include positive and negative zero, a subnormal, infinities, signed and signaling NaNs, and two quiet NaNs differing only in their payload. The caller compares the integer bits of each float result.
-
-The bare Wasm fixture passes floating-point arguments between Wasm modules. It uses `reinterpret` in the observing module to inspect returned bits. For binary32, `80000000` must reach the caller as negative zero and `7FC00001` must survive as that exact NaN. With `lowering.bc` from the preceding build and the [Wasm assertions](../examples/check-float-bits.wast) in the same scratch directory, the following commands exercise the four exports.
-
-```sh
-llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj lowering.bc -o bits.o
-wasm-ld --no-entry --export=binary32_bits --export=binary32_from_bits \
-  --export=binary64_bits --export=binary64_from_bits bits.o -o bits.wasm
-wasm-dis bits.wasm -o bits.wat
-cat bits.wat check-float-bits.wast > bits-test.wast
-wasm-shell bits-test.wast
-```
-
-Both unoptimized and optimized builds passed on x86-64 System V and bare wasm32. The Wasm checks used Binaryen 120. In a negative control, the binary32 reader replaced every NaN with `7FC00000`. Both callers rejected that result for input `7FC00001`. These cases exercise transport across the specified interfaces. A floating-point arithmetic operation needs its own contract for exceptional results.
-
-#### Preserving a Wasm trap
-
-In the [one-page load example](machine-and-memory.md#a-discarded-wasm-load-that-can-trap), the caller discards the byte but observes whether the call completes. Lowering the address to a wrapping 32-bit addition followed by a plain LLVM load loses two guarantees. The addition can map an out-of-range effective address to zero. The optimizer can also remove the unused load, leaving no instruction to trap.
-
-For this fixed-size memory and one-byte displacement, `icmp ult i32 %base, 65535` recognizes exactly the successful calls. On that path, ordinary RAM supplies no other observable read effect, so the code may advance the completion count directly. On the other path it must trap before advancing the count. An entry contract that promises only a Wasm trap can use a target trap instruction there. If callers can distinguish a specific fault reason, the lowering must preserve that reason as well. For growable memory, use a bound valid when the operation executes. For a wider load, every byte of the access must fit. [LLVM trap intrinsic](https://llvm.org/docs/LangRef.html#llvm-trap-intrinsic) · [Checked ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
-
-With LLVM 20.1.8 at `O2` and LLD, the guarded Wasm export returned normally for 65534, trapped for 65535 and `0xffffffff`, and recorded one completion. Replacing the guard with an unused plain load made the first out-of-bounds call return normally.
-
-#### Observing Wasm memory growth
-
-The [memory-growth fixture](../examples/wasm-memory-growth.txt) exports three operations on one memory. `pages` reads its size. `grow` returns the raw Wasm result. `added_pages` reads the size before and after a growth request and returns the difference. Its caller observes the change even though the function discards the instruction’s own result. The instance runs without concurrent writers or other growers. [Raw growth contract](machine-and-memory.md#growing-a-wasm32-linear-memory)
-
-The caller imports the exported memory into a second module and reads and writes it with ordinary Wasm instructions. It checks the maximum-size failure, preservation of the last byte of the first page, access to newly added pages, and zero initialization. The success cases exercise an embedder that grants both in-range requests. To reproduce the check, split the fixture with `split-file wasm-memory-growth.txt inputs` and run these commands in `inputs` with LLVM, LLD, and WABT.
-
-```sh
-opt -passes='default<O2>' -verify-each growth.ll -o growth.bc
-llc -O=2 -filetype=obj growth.bc -o growth.o
-wasm-ld --no-entry --initial-memory=65536 --max-memory=196608 -z stack-size=0 \
-  --export-memory --export=pages --export=grow --export=added_pages growth.o -o growth.wasm
-wasm2wat growth.wasm -o growth.wat
-cat growth.wat calls.wast > growth.wast
-wast2json growth.wast -o growth.json
-spectest-interp growth.json
-```
-
-The caller passed against LLVM 20.1.8 and LLD at optimization levels zero and two. At the maximum, `grow 1` returns the failure sentinel while `added_pages 1` returns zero. Removing the discarded growth left the memory one page short. Returning the page count after growth from `grow` also failed the caller’s check.
-
-#### Checking Wasm integer operations through LLVM
-
-For the [Wasm integer operations](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm), the [fixture](../examples/wasm-i32-operations.txt) supplies a raw Wasm script, an LLVM model, and a C caller. The model returns a successful word's 32 bits zero-extended to 64 bits. The distinct value 2³² reports that execution would trap. This encoding belongs to the fixture.
-
-In LLVM 20, both `sdiv` and `srem` have undefined behavior for a zero divisor and for the signed minimum divided by −1. The model branches before division on either invalid input. For remainder it returns zero for every divisor of −1 and reports a trap for zero. The shift masks its count with 31 before the LLVM `shl`, whose result would be poison for a count of 32 or more. [LLVM signed division](https://releases.llvm.org/20.1.0/docs/LangRef.html#sdiv-instruction) · [Signed remainder](https://releases.llvm.org/20.1.0/docs/LangRef.html#srem-instruction) · [Shift left](https://releases.llvm.org/20.1.0/docs/LangRef.html#shl-instruction)
-
-The Wasm export `ignore_quot` executes a division and discards the quotient. Its contract lets the caller observe whether execution traps. It branches to `llvm.trap` on the model's trap outcome. At `O2`, LLVM removed the unused division and kept both checks. A call with −2³¹ and −1 still trapped. The raw instruction reports integer overflow there, while this lowering traps at `unreachable`. A binding that exposes the reason must preserve that distinction. [Wasm trap contract](#preserving-a-wasm-trap)
-
-Split the fixture with `split-file wasm-i32-operations.txt inputs`. From `inputs`, these commands run the raw instructions, then compare the LLVM model with a C caller that computes division and remainder in 64 bits.
-
-```sh
-wast2json raw.wast -o raw.json
-spectest-interp raw.json
-opt -passes='default<O2>' -verify-each model.ll -o model.bc
-llc -O=2 -filetype=obj -relocation-model=pic model.bc -o model.o
-cc -std=c11 -O2 check.c model.o -o check-words
-./check-words
-```
-
-To run the same caller on bare wasm32 and check the discarded division, continue with these commands.
-
-```sh
-llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj model.bc -o wasm-model.o
-clang --target=wasm32-unknown-unknown -std=c11 -O2 -ffreestanding -c check.c -o check.o
-wasm-ld --no-entry --export=check_words --export=ignore_quot wasm-model.o check.o -o words.wasm
-wasm2wat words.wasm -o words.wat
-cat words.wat lowered.wast > words.wast
-wast2json words.wast -o words.json
-spectest-interp words.json
-```
-
-The caller checks all pairs from −128 through 127 and a separate table containing signed endpoints and shift counts around the word width. It passed on x86-64 System V and bare wasm32 at optimization levels zero and two. The raw instruction script passed in WABT and Binaryen. Treating the exceptional remainder as a trap, masking shift counts with 15, or dropping the quotient's overflow check each failed its corresponding test.
+| <a id="computing-an-exact-successor-in-caller-supplied-storage"></a>[Exact integer successor](llvm-lowering.md#computing-an-exact-successor-in-caller-supplied-storage) | A 256-bit carry can need another word. An entry that reports insufficient capacity must preserve the input it promises to return. |
+| <a id="checking-the-optimized-operations"></a>[Overlapping views and consuming reads](llvm-lowering.md#checking-the-optimized-operations) | A store through a view can change a later load through its parent. Each consuming read advances its handler. |
+| <a id="checking-all-three-integer-policies-on-two-targets"></a>[Fixed-width arithmetic](llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) | The caller observes the selected checked, wrapping, or saturating result. |
+| <a id="checking-a-shared-counter"></a>[Atomic updates](llvm-lowering.md#checking-a-shared-counter) | Discarding a ticket still increments the shared counter. |
+| <a id="checking-publication-across-two-memory-locations"></a>[Publishing a word](llvm-lowering.md#checking-publication-across-two-memory-locations) | A reader that sees the published flag must also see the published value. |
+| <a id="passing-floating-point-bit-patterns"></a>[Floating-point bit patterns](llvm-lowering.md#passing-floating-point-bit-patterns) | A bit-preserving adapter returns signed zeros and NaN payloads exactly. |
+| <a id="preserving-a-wasm-trap"></a>[Discarded Wasm loads](llvm-lowering.md#preserving-a-wasm-trap) | A promised trap remains observable when the loaded value is unused. |
+| <a id="observing-wasm-memory-growth"></a>[Wasm memory growth](llvm-lowering.md#observing-wasm-memory-growth) | The request returns the previous size or the failure sentinel and can change a later size query. |
+| <a id="checking-wasm-integer-operations-through-llvm"></a>[Wasm division, remainder, and shifts](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) | Division and remainder have different outcomes at signed overflow. Shifts use the target’s masked count. |
 
 ## Reproducible builds
 

@@ -22,7 +22,7 @@ For example, start with one page and a maximum of three. Store 17 at offset 6553
 
 At the wasm32 limit of 65,536 pages the byte length is 2³². Every byte offset still fits in a 32-bit word, including the last one, `0xffffffff`. A bounds check that computes the length by multiplying the page count by 65,536 in 32-bit arithmetic would wrap to zero. [Checked range arithmetic](#checked-ranges-and-disjoint-subregions)
 
-A caller holding a [checked region](#bounded-region-reads) of length 65536 still has that original range. Reading its offset 65536 gives a bounds error even after growth. An allocator can issue a grant covering the added bytes under its own contract. A later `memory.size` alone establishes how many pages exist. It supplies no ownership of a particular range. [LLVM lowering and caller](compilation.md#observing-wasm-memory-growth)
+A caller holding a [checked region](#bounded-region-reads) of length 65536 still has that original range. Reading its offset 65536 gives a bounds error even after growth. An allocator can issue a grant covering the added bytes under its own contract. A later `memory.size` alone establishes how many pages exist. It supplies no ownership of a particular range. [LLVM lowering and caller](llvm-lowering.md#observing-wasm-memory-growth)
 
 ## Raw memory access
 
@@ -50,7 +50,7 @@ This script discards each loaded byte and counts how often execution reaches the
 (assert_return (invoke "completed") (i32.const 1))
 ```
 
-Running the script leaves the count at one. Constructing the corresponding Sigmal operation description performs none of these accesses. A checked subregion read tests the grant's range first and can return `Err OutOfBounds` even for an address inside this page. [Bounded-region reads](#bounded-region-reads) · [Preserving the trap through LLVM](compilation.md#preserving-a-wasm-trap)
+Running the script leaves the count at one. Constructing the corresponding Sigmal operation description performs none of these accesses. A checked subregion read tests the grant's range first and can return `Err OutOfBounds` even for an address inside this page. [Bounded-region reads](#bounded-region-reads) · [Preserving the trap through LLVM](llvm-lowering.md#preserving-a-wasm-trap)
 
 ## Unsafe access and ownership
 
@@ -152,7 +152,7 @@ This outcome is required of a pure memory model and of compiled programs. A pure
 
 In a single-threaded region of initialized ordinary RAM, suppose the grant stays live, all accesses succeed, and the handler permits no outside writes during the sequence. A load after a store to the same byte must see the stored value. The backend may forward that value directly. It can also reuse a previous load across a store when it establishes that the byte ranges are disjoint. Distinct parameters, different offsets in different views, or a change of binding name establish no such fact on their own.
 
-For example, reading byte 4 twice around a store through another parameter gives different results if that store changes byte 4. The [lowering fixture](compilation.md#checking-the-optimized-operations) exercises both an overlapping and an adjacent view of the same allocation. An intervening foreign call or handler request that can write the byte also invalidates the earlier observation. Reusing the load requires a contract that rules out such a write. If reads can fault, consume input, or observe an interrupt or another thread, the target's execution contract must account for those observations before combining reads.
+For example, reading byte 4 twice around a store through another parameter gives different results if that store changes byte 4. The [lowering fixture](llvm-lowering.md#checking-the-optimized-operations) exercises both an overlapping and an adjacent view of the same allocation. An intervening foreign call or handler request that can write the byte also invalidates the earlier observation. Reusing the load requires a contract that rules out such a write. If reads can fault, consume input, or observe an interrupt or another thread, the target's execution contract must account for those observations before combining reads.
 
 ### Reuse of released storage
 
@@ -190,7 +190,7 @@ A bare Wasm handler can expose `i32.div_s` and `i32.rem_s` as requests of type `
 
 For a nonzero divisor, compute the mathematical quotient by truncating toward zero. The division traps if that quotient exceeds the signed word's maximum. The remainder is the dividend minus the divisor times the mathematical quotient. It still fits in the last row. Discarding the result of a division preserves any trap the caller could observe. [Wasm signed division](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-idiv-s) · [Wasm signed remainder](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-irem-s)
 
-The same target's `i32.shl` accepts any pair of word bit patterns. Read the count as unsigned, reduce it modulo 32, and keep the low 32 bits of the shifted value. Shifting 1 by counts 31, 32, and 33 gives `0x80000000`, 1, and 2. Count `0xffffffff` also shifts by 31. This operation has a total pure model at `U32 -> U32 -> U32`. Each interface above refers to a named machine operation. An ordinary binding determines the meaning of a source identifier such as `/`. [Wasm shift left](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-ishl) · [LLVM lowering and tests](compilation.md#checking-wasm-integer-operations-through-llvm)
+The same target's `i32.shl` accepts any pair of word bit patterns. Read the count as unsigned, reduce it modulo 32, and keep the low 32 bits of the shifted value. Shifting 1 by counts 31, 32, and 33 gives `0x80000000`, 1, and 2. Count `0xffffffff` also shifts by 31. This operation has a total pure model at `U32 -> U32 -> U32`. Each interface above refers to a named machine operation. An ordinary binding determines the meaning of a source identifier such as `/`. [Wasm shift left](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-ishl) · [LLVM lowering and tests](llvm-lowering.md#checking-wasm-integer-operations-through-llvm)
 
 ### Sharing an atomic counter
 
@@ -198,7 +198,7 @@ A machine library can lend two callers access to one initialized, four-byte-alig
 
 A pure model can take a finite schedule and thread one word through the requests in that order. With the counter at 17 and one completed request from each of two callers, one caller receives 17, the other receives 18, and the final word is 19. A schedule in which both receive 17 is invalid. Starting at 4,294,967,295 returns that value and leaves zero. Independently constructed grants for *different* counters can of course return the same number.
 
-This interface permits concurrent atomic access to the designated word. It grants neither caller an ordinary mutable slice of the word. Each holder can learn from its result that the other holder has advanced the counter. The backing word stays live and all concurrent accesses in this example are atomic. The order of increments on this counter alone supplies no guarantee about when another caller can read an unrelated payload. [LLVM and WebAssembly counter fixture](compilation.md#checking-a-shared-counter)
+This interface permits concurrent atomic access to the designated word. It grants neither caller an ordinary mutable slice of the word. Each holder can learn from its result that the other holder has advanced the counter. The backing word stays live and all concurrent accesses in this example are atomic. The order of increments on this counter alone supplies no guarantee about when another caller can read an unrelated payload. [LLVM and WebAssembly counter fixture](llvm-lowering.md#checking-a-shared-counter)
 
 ### Publishing one word to another caller
 
@@ -206,7 +206,7 @@ A one-use publisher and a reader share two disjoint, four-byte-aligned words in 
 
 Each execution of the reader’s request makes one acquire load of the flag. On zero it returns `NotReady` without reading the payload. On one it reads the payload and returns a copy. The release store is the only write of one, so observing that write establishes the ordering from the payload store to this read. The library supplies the conditional read permission and keeps both words live. The flag alone cannot give an arbitrary pointer those permissions. The reader can repeat its request after success because nobody may modify the published payload or reset the flag.
 
-For a payload of 42, a racing attempt can return `NotReady` or `Ready 42`. It may never return `Ready` with the previous contents of the payload. The interface promises no retry or waiting period. A handler can sequence another attempt if its caller requests one. Reusing the same slot for a later publication would require a protocol accounting for readers that might still be using the first value. This fixture releases the storage only once both endpoints and their pending accesses are finished. [LLVM acquire and release semantics](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomic-memory-ordering-constraints) · [Native caller and AArch64 lowering](compilation.md#checking-publication-across-two-memory-locations)
+For a payload of 42, a racing attempt can return `NotReady` or `Ready 42`. It may never return `Ready` with the previous contents of the payload. The interface promises no retry or waiting period. A handler can sequence another attempt if its caller requests one. Reusing the same slot for a later publication would require a protocol accounting for readers that might still be using the first value. This fixture releases the storage only once both endpoints and their pending accesses are finished. [LLVM acquire and release semantics](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomic-memory-ordering-constraints) · [Native caller and AArch64 lowering](llvm-lowering.md#checking-publication-across-two-memory-locations)
 
 ### A processor operation with an explicit handler
 

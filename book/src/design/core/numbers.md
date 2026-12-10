@@ -13,7 +13,7 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 | −1 | `...1111111111` |
 | −2 | `...1111111110` |
 
-The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation. A [freestanding successor](../compilation.md#computing-an-exact-successor-in-caller-supplied-storage) exercises these two cases on a 256-bit input.
+The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation. A [freestanding successor](../llvm-lowering.md#computing-an-exact-successor-in-caller-supplied-storage) exercises these two cases on a 256-bit input.
 
 ### Reconstructing an integer from its bits
 
@@ -91,7 +91,7 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 
 These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
-The [byte-arithmetic fixture](../compilation.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
+The [byte-arithmetic fixture](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
 
 ## Widening, narrowing, and saturating in one call
 
