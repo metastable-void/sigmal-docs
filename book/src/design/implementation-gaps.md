@@ -118,7 +118,7 @@ Give each supported target a precise inventory of scalar types, memory identitie
 
 ### M2. Valid memory accesses
 
-[Checked ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions) define width and bounds without wraparound. [Typed loads](machine-and-memory.md#width-alignment-and-byte-order) cover an unaligned RAM view, opposite byte orders, and a device register requiring a single access. [Storage reuse](machine-and-memory.md#reuse-of-released-storage) distinguishes the current grant from an old numeric address. Each target still needs its raw operation inventory, valid representations, and behavior on unmet preconditions. [Raw access](machine-and-memory.md#raw-memory-access)
+[Checked ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions) define width and bounds without wraparound. [Typed loads](machine-and-memory.md#width-alignment-and-byte-order) cover an unaligned RAM view, opposite byte orders, and a device register requiring a single access. [Storage reuse](machine-and-memory.md#reuse-of-released-storage) distinguishes the current grant from an old numeric address. The [raw Wasm probe](machine-and-memory.md#a-discarded-wasm-load-that-can-trap) and [LLVM lowering](compilation.md#preserving-a-wasm-trap) cover a promised trap even when the loaded result is discarded. Other raw operations still need their supported representations and preconditions specified per target. [Raw access](machine-and-memory.md#raw-memory-access)
 
 ### M3. Observable operations
 

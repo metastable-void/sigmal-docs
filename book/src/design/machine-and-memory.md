@@ -20,6 +20,28 @@ Each unsafe operation specifies the conditions its caller must uphold when the o
 
 If execution violates a raw load or store’s preconditions, the target contract determines what guarantees, if any, apply. For example, a bare Wasm byte load traps when its effective address is outside the selected linear memory. A native raw load may specify an outcome only for a valid address. Sigmal promises no portable trap or error value for an invalid raw access. These rules apply when the operation executes. Evaluating its description remains pure and total. [WebAssembly memory instructions](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions)
 
+### A discarded Wasm load that can trap
+
+Consider a raw wasm32 handler with one fixed 65,536-byte page of ordinary RAM. It grants reads throughout the page and promises a trap for an out-of-bounds byte load. Give the load a static displacement of 1. Wasm adds that displacement to the unsigned base address before checking the range. At base 65534 the effective address is 65535. At base 65535 it is 65536. At base `0xffffffff` it is 4,294,967,296. Only the first load completes. [WebAssembly memory instructions](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions)
+
+This script discards each loaded byte and counts how often execution reaches the next instruction.
+
+```wast
+(module
+  (memory 1 1)
+  (global $completed (mut i32) (i32.const 0))
+  (func (export "probe") (param $base i32)
+    (drop (i32.load8_u offset=1 (local.get $base)))
+    (global.set $completed (i32.add (global.get $completed) (i32.const 1))))
+  (func (export "completed") (result i32) (global.get $completed)))
+(assert_return (invoke "probe" (i32.const 65534)))
+(assert_trap (invoke "probe" (i32.const 65535)) "out of bounds memory access")
+(assert_trap (invoke "probe" (i32.const -1)) "out of bounds memory access")
+(assert_return (invoke "completed") (i32.const 1))
+```
+
+Running the script leaves the count at one. Constructing the corresponding Sigmal operation description performs none of these accesses. A checked subregion read tests the grant's range first and can return `Err OutOfBounds` even for an address inside this page. [Bounded-region reads](#bounded-region-reads) · [Preserving the trap through LLVM](compilation.md#preserving-a-wasm-trap)
+
 ## Unsafe access and ownership
 
 The layer above raw memory implements ownership. It can establish lifetimes, control borrowing, and grant exclusive access where its interface promises it. For example, a safe region read can use the owner to keep the storage live and a bounds check to validate the offset before issuing the raw load.

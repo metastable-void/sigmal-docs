@@ -97,6 +97,14 @@ rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
 
 Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the five functions with these signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
 
+#### Preserving a Wasm trap
+
+In the [one-page load example](machine-and-memory.md#a-discarded-wasm-load-that-can-trap), the caller discards the byte but observes whether the call completes. Lowering the address to a wrapping 32-bit addition followed by a plain LLVM load loses two guarantees. The addition can map an out-of-range effective address to zero. The optimizer can also remove the unused load, leaving no instruction to trap.
+
+For this fixed-size memory and one-byte displacement, `icmp ult i32 %base, 65535` recognizes exactly the successful calls. On that path, ordinary RAM supplies no other observable read effect, so the code may advance the completion count directly. On the other path it must trap before advancing the count. An entry contract that promises only a Wasm trap can use a target trap instruction there. If callers can distinguish a specific fault reason, the lowering must preserve that reason as well. For growable memory, use a bound valid when the operation executes. For a wider load, every byte of the access must fit. [LLVM trap intrinsic](https://llvm.org/docs/LangRef.html#llvm-trap-intrinsic) · [Checked ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
+
+With LLVM 20.1.8 at `O2` and LLD, the guarded Wasm export returned normally for 65534, trapped for 65535 and `0xffffffff`, and recorded one completion. Replacing the guard with an unused plain load made the first out-of-bounds call return normally.
+
 ## Reproducible builds
 
 Reproducible mode is opt-in. For each supported target and artifact, two builds with identical inputs and the same pinned toolchain must produce identical bytes in the linker’s output. For bare WebAssembly, this covers the complete `.wasm`, including every emitted custom section.
