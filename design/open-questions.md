@@ -12,8 +12,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 4 (settled) | [Which borrowed actions can be copied?](machine-and-memory.md#moving-and-running-a-borrowed-action) | A handle that captures a mutable borrow moves between holders and supports successive exclusive runs. |
 | 5 (settled) | [How does a build export a function?](ffi.md#selecting-a-foreign-export) | A target-specific export description binds a function to an external name and an ABI for scalars and borrowed buffers. |
 | 6 (settled) | [How does a record cross a foreign interface directly?](ffi.md#foreign-record-layout) | The interface selects a target layout that fixes the field representations and offsets, size, and alignment. |
+| 7 (settled) | [What does a published ABI version fix?](ffi.md#published-abi-versions) | Callers can rely on field mappings, record size, and alignment for that target and version. |
 
-The first six decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
+The first seven decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
 
 ## Core and proof checking
 
@@ -101,9 +102,13 @@ Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-forei
 
 The [checksum example](ffi.md#exporting-a-checksum) was exercised with a Rust implementation compiled for a native C caller and a bare wasm32 caller. Both returned `314` for all three bytes, `297` for the last two, and `0` for empty input. The native caller passed a null pointer for the empty input. The Wasm caller passed the end offset of the exported memory. These runs checked the calling conventions independently of a Sigmal compiler.
 
-Decision 6 requires an [explicit target layout](ffi.md#foreign-record-layout) for a record exposed directly. The open questions are how an interface spells or references that layout and what compatibility it promises across compiler versions. For example, how should a consumer detect that a new library moved a field while keeping the same external symbol, record size, and alignment? The layout rule also leaves the representation of inductive values open, including how to encode constructor tags and payloads. [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html)
+Decision 6 requires an [explicit target layout](ffi.md#foreign-record-layout) for a record exposed directly. How an interface spells or references that layout remains open, as does the representation of inductive values, including constructor tags and payloads. [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html)
 
 A native C caller passed and received the example header by value through a Rust function using the x86-64 System V C ABI. Both sides checked the size, alignment, and offsets. Reversing the C fields still passed the size and alignment checks and failed both offset checks.
+
+Decision 7 fixes the [record layout within a published ABI version](ffi.md#published-abi-versions). A native test linked the same compiled C caller against the original Rust implementation and then against a version 1 adapter over version 2. Both returned the expected field values. With only the version 2 symbol present, the old caller failed to link. A version 2 caller worked with either build that exported its symbol.
+
+How should a foreign import express the required version? A target could encode it in the external name or use a versioned interface description when binding the import. The former works with ordinary name lookup. The latter could compare field mappings if both parties supply descriptions.
 
 ### Bare WebAssembly and reproducibility
 

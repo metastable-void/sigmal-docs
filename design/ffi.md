@@ -42,4 +42,14 @@ struct Header {
 
 The record occupies eight bytes with four-byte alignment. Byte 0 holds `tag`, bytes 1 through 3 are padding with no Sigmal field value, and bytes 4 through 7 hold `len` in little-endian order. Either Sigmal spelling maps `tag` to offset 0 and `len` to offset 4. Reversing the two fields in the C declaration preserves the size and alignment but changes both offsets, so that declaration is incompatible with this interface.
 
-The build rejects a direct record binding if the layout is missing or the field mapping cannot be represented on the target. Internal code can use a different representation and convert fields at the boundary. The concrete layout and export-description syntax, declarations for foreign imports, and compatibility guarantees across compiler versions remain open.
+The build rejects a direct record binding if the layout is missing or the field mapping cannot be represented on the target. A new compiler can change the internal representation and convert fields at the boundary to preserve a published layout.
+
+## Published ABI versions
+
+For a given target, a published ABI version fixes the mapping from each exposed field key to its foreign representation and byte offset, together with the record’s size and alignment. Every implementation offering that version must honor those mappings for both arguments and results. Reordering independent fields in Sigmal is compatible if the foreign layout stays the same. Moving a field in the published layout requires a distinct ABI version.
+
+For the header above, suppose version 1 puts `len` at offset 4 and version 2 puts it at offset 0. Both records still occupy eight bytes with four-byte alignment. A library can offer both versions. Its version 1 adapter reads the old argument layout, passes the named values to the new implementation, and writes the result in the old layout.
+
+A caller binds to the version it expects. If that version is unavailable, binding must fail before the call. For example, a target can use distinct external names such as `update_header_v1` and `update_header_v2`. An old caller can then link to the adapter under its original name. A successful name lookup alone cannot verify the field offsets of a foreign binary that claims to implement that version.
+
+The concrete layout and export-description syntax, foreign import declarations, and how each target identifies ABI versions remain open.
