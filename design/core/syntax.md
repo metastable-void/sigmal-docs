@@ -56,7 +56,11 @@ Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `
 
 ## Literals
 
-Decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals all denote a `Nat`. The base changes only how the digits are read. For example, `0b11110000` and `0xf0` both desugar to `240`, `0o777` to `511`, and `0x10` to `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors. Converting a `Nat` to a machine integer requires an explicit conversion.
+The parser reads decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals as exact whole numbers. The base determines how to read the digits. For example, `0b11110000`, `0xf0`, and `240` have the same numeric value, as do `0o777` and `511`, or `0x10` and `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors.
+
+The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `byte : U8 = 0;`, the same token denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`.
+
+A machine-integer literal must fit its expected type. For example, `byte : U8 = 0xff;` denotes `255`, and `byte : U8 = 0x100;` is a type error. Conversions that require an operation remain explicit. For example, passing a value already typed as `Nat` to a function expecting `U8` requires a conversion even when that value is zero.
 
 At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. In either literal, `\xHH` consumes exactly two hexadecimal digits and contributes one byte.
 
@@ -74,7 +78,7 @@ identity 0 Nat 3
 
 The name `identity` alone denotes a function value. Applying it to a level supplies a `u` that must normalize to a concrete natural number. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
-An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application uses whitespace. Literal conversions that require an operation must be explicit.
+An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application uses whitespace.
 
 ## Records, inductives, and matching
 

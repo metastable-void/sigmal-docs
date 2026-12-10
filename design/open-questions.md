@@ -24,7 +24,7 @@ These are proposals for review. The linked specification pages record the decisi
 | 16 (settled) | [How are comments delimited and formatted?](core/syntax.md#comments) | Colon runs introduce line comments or bracketed blocks with matching fences. Parsers accept compact spellings, and the default formatter separates comments and text with whitespace. |
 | 17 (settled) | [Which comments carry documentation?](core/syntax.md#documentation-comments) | `::: text` and `::[[ text ]]::` retain text and source location for documentation tools. |
 | 18 (settled) | [How can an identifier mix letters and symbols or use a reserved spelling?](core/syntax.md#quoted-identifiers) | A quoted name expands to a symbol injection, e.g. `` `->` `` expands to `@{ .std.core.TextSym "->" }`. |
-| 19 (settled) | [How are binary, octal, and hexadecimal numerals, byte strings, and C strings interpreted?](core/syntax.md#literals) | Numerals denote a `Nat`. Byte strings preserve the exact payload. C strings reject zero bytes in the payload and append one terminator. |
+| 19 (settled) | [How are binary, octal, and hexadecimal numerals, byte strings, and C strings interpreted?](core/syntax.md#literals) | A numeral takes its expected numeric type. A standalone whole-number literal defaults to `Nat`. Byte strings preserve the exact payload. C strings reject zero bytes in the payload and append one terminator. |
 
 The first nineteen decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
