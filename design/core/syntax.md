@@ -98,7 +98,13 @@ As an argument, bare `_` asks the checker to fill that position. `f x _` request
 
 At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Two defaults for definitionally equal types in the same scope are an error, including registrations under different names for the same type. The word `default` remains an ordinary identifier.
 
-For each explicit `_` argument, the checker first uses ordinary inference from the arguments and expected result. If the argument is still undetermined but its expected type is known, lookup selects the nearest visible default for that type and inserts a reference to the binding. Lookup uses [definitional equality](type-system.md#conversion-and-proofs). It never tries registrations to guess an unknown expected type. If inference and lookup leave an argument unresolved or ambiguous, the call is a compile-time error.
+#### Resolving argument holes
+
+1. Run ordinary inference on the whole call using all the arguments and the expected result type, if any. Resolve as many explicit `_` arguments (holes) as those constraints determine. Stop when no holes remain.
+2. Among the remaining holes whose expected type is known and has a visible default, select the leftmost in source order. Insert a reference to the nearest lexical default for that type, matching by [definitional equality](type-system.md#conversion-and-proofs).
+3. Rerun inference on the whole call after that single insertion. It can now resolve earlier holes or determine the expected types of later ones. Repeat until all holes are filled.
+
+If holes remain and none is eligible for a default after inference, the call is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
 
 For example, suppose `inc : Nat -> Nat` and `b : Bool` are in scope along with `identity` from the example above.
 
@@ -108,11 +114,14 @@ _ ($ { 0 }) = Nat;
 &{
     next = inc _;
     idNat = identity 0 _;
+    value = identity 0 _ _;
     flag = identity 0 _ b;
 }
 ```
 
-The first registration supplies a number, so `next` is `inc 3`. The second supplies a type, so `idNat` is `identity 0 Nat`. In `flag`, the argument `b` already determines the missing type as `Bool`, and the call gives `b`. All `Nat` parameters see the same `Nat` default in a given scope regardless of their names.
+The first registration supplies `3` wherever a `Nat` argument needs a default, regardless of the parameter’s name. Thus `next` is `inc 3`. The second supplies a type, so `idNat` is `identity 0 Nat`. In `value`, the first hole takes `Nat` from the default for `$ { 0 }`. Rerunning inference gives the second hole expected type `Nat`, whose default is `3`. The call elaborates to `identity 0 Nat 3`. In `flag`, the supplied argument `b` determines the missing type as `Bool` during ordinary inference.
+
+An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = False;` before the call makes it elaborate to `identity 0 Bool False` and yield `False`.
 
 The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../machine-and-memory.md#unsafe-access-and-ownership), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
 
