@@ -188,3 +188,54 @@ module Vectors where
 
   two-choices : choose 1 1 first-vector second-vector refl ≡ (first-vector , second-vector)
   two-choices = refl
+
+-- Reuse the selected reference in the ordinary handle-transfer checker.
+module Owned where
+  import HandleTransfer as H
+  open import FunctionChecking using (module Check)
+  open import FunctionNormalization using (accepted; outcome)
+
+  module C = Check (WithNormalForms.conversion (WithBudget.service 2))
+
+  evidence : ∀ {E P} (j : Judgment E P) → outcome j ≡ accepted → P
+  evidence (yes p) refl = p
+  evidence (no _) ()
+  evidence (incomplete _) ()
+
+  indexOf : ∀ {Γ i T} → Γ ⊢ var i ∶ T → Nat
+  indexOf {i = i} _ = i
+
+  -- h is the argument. The fresh default now holds the result of pass h.
+  registered = local H.context (var 3) H.once
+  valid₁ = evidence (C.validateContext registered) refl
+  type₁ : Formed registered (var 4)
+  type₁ = lookupFormed valid₁ hereD
+
+  first : registered ⊢ var 0 ∶ var 4
+  first = Search.selected valid₁ type₁
+    (completed-lookup 2 valid₁ type₁ ((entry 0 hereD ∷ []) ∷ []) refl)
+
+  -- moved = pass _;  'moved' is an ordinary binding, not a registration.
+  move = App (var 2) (var (indexOf first))
+  afterMove = local registered (var 4) move
+  valid₂ = evidence (C.validateContext afterMove) refl
+  type₂ : Formed afterMove (var 5)
+  type₂ = lookupFormed valid₂ (skipD hereD)
+
+  again : afterMove ⊢ var 1 ∶ var 5
+  again = Search.selected valid₂ type₂
+    (completed-lookup 2 valid₂ type₂ ((entry 1 (skipD hereD) ∷ []) ∷ []) refl)
+
+  -- Read one binding, then return the current owner.
+  readAndReturn : Nat → Term
+  readAndReturn i = Let (var 3) H.once
+    (Let (var 4) move (Let (var 6) (App (var 4) (var i)) (var 1)))
+
+  borrowDefault : H.check (H.readAfterMove (indexOf first)) ≡ H.checked H.transferred
+  borrowDefault = refl
+
+  reuseAfterMove : H.check (readAndReturn (indexOf again)) ≡ H.checked H.unavailable
+  reuseAfterMove = refl
+
+  useCurrentOwner : H.check (readAndReturn 0) ≡ H.checked H.transferred
+  useCurrentOwner = refl

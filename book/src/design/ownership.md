@@ -33,6 +33,25 @@ Now add `tag : H -> Tag`, which borrows its argument until the call returns and 
 
 The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. It covers a single grant and a borrow that ends on return. Escaping loans, closures, cleanup, and branch joins need further rules.
 
+### Registering an owned handle as a default
+
+Suppose `h : H` owns a handle and the contracts for `pass` and `tag` are as above. When the following body runs, its registration takes ownership just as `owner = pass h;` would. The fresh binding holds the grant even if no later call asks for a default.
+
+```sigmal
+{
+    _ (H) = pass h;
+    seen = tag _;
+    moved = pass _;
+    moved
+}
+```
+
+The first call through a hole borrows the registered handle until `tag` returns. The second transfers it to `moved`, which the block returns with its cleanup obligation. An additional `tag _` after the move would still select the registered binding and fail the usage check. Writing `tag moved` there would succeed. Writing `tag h` would already fail immediately after registration. Conversion can still inspect the registered value in a type after the move. A use that needs no runtime access requires no live grant.
+
+An outer default does not take over when an inner default has been moved. A hole can select the outer binding again after the inner scope ends. Whether the selected binding can supply the argument depends on the uses and loans on that path. Merely hiding a live binding leaves its owner and cleanup obligation in place. If a scope still owns a registered handle on normal exit, the same [handler cleanup](#scope-exit-cleanup) applies as for any other local owner. Pure type checking performs no close.
+
+The [default lookup fixture](../examples/LexicalDefaults.agda) feeds the selected binding positions into the same single-grant checker used above. It accepts a borrow before the move, rejects a borrow through the default after the move, and accepts the same call through the new owner.
+
 ### A callback with the right type and the wrong permissions
 
 Suppose `inspect` and `consume` both have type `Handle -> M Unit`. The first borrows its argument for a run and returns with the loan ended. The second moves the handle. A safe `twice` promises to retain its input handle and sequences two completed runs of its callback on that handle. Its callback contract requires a temporary borrow on each run and permission to invoke the callback again. Passing `inspect` satisfies those requirements. Passing `consume` fails at the call to `twice`. The first run would take the authority that the second run needs. A callback capturing a once-usable action can also fail the second-invocation requirement.
