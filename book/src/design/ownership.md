@@ -104,6 +104,21 @@ Collect captures across the whole body, including solved arguments and nested cl
 
 Across a compile-unit boundary the caller needs the closure’s transfer and invocation contract even when the producer hides its environment layout. A function that promises to call a callback twice cannot accept `later` from this example. The planned Rust reference implementation must reuse the same [typed binders and field identities](#one-typing-judgment-with-usage-information) as the kernel to establish these facts. Rust’s closure specification also gives examples of field-level capture. [Rust Reference](https://doc.rust-lang.org/reference/types/closure.html#capture-precision)
 
+### Returning a closure that borrows an owner
+
+Suppose `tag h` reads an immutable `Nat` stored in a handle and releases its shared borrow before returning. The lambda `\ (_unused : Unit) -> Nat = tag h` borrows `h`. Returning that lambda is valid if its owner outlives the returned loan. If the current scope owns `h` and will close it on exit, the return fails. Using the lambda as a return value cannot change its capture from a borrow to a move.
+
+To keep the handle alive, pass it to an ordinary ownership-library function. In this example the library supplies `bindOwned`. Its first application takes ownership of the handle. The intermediate closure now owns the handle and cannot be copied. Applying it to a reusable callback transfers the handle into a closure that holds both. Each call lends the handle to the callback for the duration of that call.
+
+```sigmal
+readTag = bindOwned p.left
+    (\ (owner : Handle) (_unused : Unit) -> Nat = tag owner);
+```
+
+The caller can return `readTag` and still use the independent `p.right`. Calling `readTag unit` twice reads the same tag twice. The closure keeps the one close obligation until it transfers ownership or leaves scope. Normal exit then sequences cleanup through the explicit handler, even if the caller never invoked the closure.
+
+The producer checks the transfer into the returned environment and the callback’s borrow with the existing usage judgment. The callback in this example can neither consume the handle nor retain the loan after return. An importer checks the callback’s usage contract as well as its core type. A callback that consumes its argument fails even if it also returns a `Nat`. Passing a borrowed handle where the function requires an owner fails. The example needs only ordinary lambdas and application. [Safe interfaces across units](#ownership-at-a-compile-unit-boundary)
+
 ## Ownership at a compile-unit boundary
 
 The upper layer enforces moves and borrows at compile time by checking the [usage of the typed term](#one-typing-judgment-with-usage-information). It checks the producer’s implementation against its published contract and each safe caller against the same contract. Ownership introduces no kernel reduction rule. Safe calls use ordinary application syntax.
