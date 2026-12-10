@@ -155,7 +155,7 @@ A block and a compile-unit body elaborate to the same local definitions around t
 
 Every definition must typecheck, including unused ones. Local inductives and recursive functions obey the usual [positivity and structural recursion rules](type-system.md#structural-recursion-and-induction). A [locally defined type](../checked-interfaces.md#returning-a-locally-defined-type) can escape with its captured arguments and checked constructor interface. Returning an effect description leaves execution to its handler. Returning a closure or deferred action preserves the [borrow requirements on its captures](../region-borrows.md#borrows-in-deferred-computations).
 
-**Parsing braces.** A record or wildcard pattern (`&`), inductive (`#`), universe (`$`), or symbol injection (`@`) consumes its own braces. A bare block can be an argument, so `f { x }` means `f ({ x })`. In a match scrutinee or motive, a bare `{` at the header’s delimiter depth opens the arms of the innermost pending match. Thus `^ f x { ... }` matches on `f x`, and `^ x : P { ... }` uses `P` as the motive. Parenthesize a block at that level, as in `^ f ({ x }) { ... }` or `^ x : ({ P }) { ... }`. An arm result can start directly with a block.
+A bare block can be an argument, so `f { x }` means `f ({ x })`. In a match header, a bare opening brace at the header's delimiter depth starts the arms. Use `^ f ({ x }) { … }` to pass a block to `f` there. An arm result can start directly with a block. [Where a match header ends](matches.md#where-a-match-header-ends)
 
 ### Parsing a block or compile unit
 
@@ -212,62 +212,11 @@ asNat
 
 Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
 
-### Referring to constructors
+The [match grammar](matches.md#where-a-match-header-ends) specifies how to read a match used as another match’s scrutinee or motive.
 
-In an expression, a bare constructor name follows ordinary lexical lookup. A family expression returns its type value. Its constructor list introduces no bindings in the surrounding block. To obtain a constructor value, qualify its key with the family, as in `Vec.Nil` or `Vec.Cons`. A library can return those values in a record, and a caller can bind them under any names.
-
-The parser reads `D.k` with the usual dot rule. When the receiver exposes a checked inductive family, the elaborator selects the constructor with that key from its interface. For an unapplied family this produces `(ctor D k)`. Supply the family's uniform parameters and then the constructor fields by ordinary application. For a receiver already specialized at a prefix of uniform parameters, carry those arguments into the constructor reference. Thus `(Vec Nat).Cons` and `Vec.Cons Nat` produce the same partial application. Once a receiver supplies an index, qualify the family before that index. For example, use `Vec.Nil Nat` to construct the empty vector at index zero. An alias of the same family provides the same constructors. A nominal family supplies its own brand during this expansion. A record receiver still projects a field. An unknown type with no known family interface cannot supply a constructor by name.
-
-In a match arm the constructor key comes from the pattern. Look it up in the family of the scrutinee, with the scrutinee's parameters fixed. A same-named local value has no effect on that lookup. The fields bound by the pattern have scope in that arm. Constructor keys can use the same quoted and computed key syntax as their declarations.
-
-For example, assume `Nat`, `S`, `List`, and `Vec` in scope. This unit returns a one-element vector containing `7`.
-
-```sigmal
-Nil = List.Nil Nat;
-xs : List Nat = Nil;
-empty : Vec Nat 0 = Vec.Nil Nat;
-prepend = Vec.Cons Nat;
-one = prepend 0 7 empty;
-^ empty { Nil => one; }
-```
-
-The expression `Nil` binds `xs` to the empty list. The pattern `Nil` matches the empty vector. The partial application `prepend` fixes the element type and still expects the tail length, element, and tail. Replacing `Vec.Nil Nat` in the definition of `empty` with bare `Nil` fails because the lexical value has type `List Nat`. Without the first binding or another lexical import, bare `Nil` in the definition of `xs` is unbound even at that expected type. [Core constructor references](kernel-inductives.md#core-forms)
-
-### Binding constructor fields
-
-Write the key alone for a nullary constructor. For a constructor with fields, give its binders in field order inside parentheses, separated by commas. The count must match the constructor's field telescope. The pattern does not take the family's uniform parameters or the induction hypotheses generated by its recursor.
-
-```sigmal
-first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = ^ xs {
-    Cons(k, x, tail) => x;
-};
-```
-
-Here `Cons` binds its stored length `k`, its head `x : Nat`, and its tail `tail : Vec Nat k`. Matching its result index `S k` with `S n` refines `k` to `n` in the arm. The `Nil` result index is zero, so that arm is impossible. Omitting the binder for `k` would give the wrong arity. In an equality match, `Refl` takes no pattern arguments because its type and fixed endpoint are family parameters.
-
-Each bound name scopes over that arm's result. The same name may be used in another arm. A name bound twice in one pattern is an error. For a dependent constructor field, substitute the preceding field arguments into its type as the constructor signature requires. The [kernel branch rule](kernel-inductives.md#generating-the-branch-hypotheses) also supplies recursive hypotheses for the fields that have children. An ordinary case analysis can ignore them.
-
-### Matching a field with a second match
-
-Resolve each arm’s constructor key in the family of the scrutinee, before introducing that arm’s field binders. Two arms in the same match that resolve to the same key are an error, even if their results agree. For example, `Some(x)` and `` `Some`(y) `` both select the constructor named `Some`. An injected key that normalizes to that symbol also duplicates it. Reordering the arms cannot resolve the duplicate.
-
-The names inside the parentheses bind the constructor’s fields. `Some(None)` binds the name `None` to whatever the field contains. To test which constructor that value has, match on it in the arm body. `Some(Some(x))` is outside the first profile’s pattern grammar.
-
-Suppose `Option A` has constructors `None : Option A` and `Some : A -> Option A` once `A` is supplied. This function returns the stored number if both levels contain a value. Each level supplies its own fallback.
-
-```sigmal
-read = \ (v : Option (Option Nat)) -> Nat = ^ v {
-    None => 0;
-    Some(inner) => ^ inner {
-        None => 1;
-        Some(n) => n;
-    };
-};
-```
-
-`read (Option.None (Option Nat))` returns `0`. Wrapping `Option.None Nat` in an outer `Some` returns `1`. Wrapping `7` twice in `Some` returns `7`. Each `^` elaborates to the ordinary `Option` recursor at its own element type. On an outer `Some` with an unknown field, the outer match reduces to the inner match on that field.
-
-Check coverage for each scrutinee in its own context, including any index refinements established by the enclosing arm. Deleting the inner `None` arm leaves `Some` of `None` uncovered, even though the outer match has a `None` arm. For a value of type `Option Empty`, where `Empty` has no constructors, write `None => 0;` and `Some(e) => ^ e {};`. The inner match checks at the expected type `Nat`. The outer family has no index that could discharge its `Some` arm. [Coverage for indexed matches](type-system.md#coverage-for-indexed-matches)
+- <span id="referring-to-constructors"></span>[Referring to constructors](matches.md#referring-to-constructors) covers qualified constructor values and pattern keys.
+- <span id="binding-constructor-fields"></span>[Binding constructor fields](matches.md#binding-constructor-fields) gives the binder order and scope.
+- <span id="matching-a-field-with-a-second-match"></span>[Matching a field with a second match](matches.md#matching-a-field-with-a-second-match) shows how to inspect a value inside a constructor.
 
 ### Nominal type expressions
 

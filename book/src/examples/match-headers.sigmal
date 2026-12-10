@@ -1,0 +1,23 @@
+projected = ^ ^ Bool.True {
+    True => &{ flag = Bool.False; };
+    False => &{ flag = Bool.True; };
+}.flag {
+    True => 17;
+    False => 42;
+};
+
+AsNat = \ (_ : Bool) -> $ { 0 } = Nat;
+AsBool = \ (_ : Bool) -> $ { 0 } = Bool;
+chosen = ^ Bool.False : ^ Bool.True {
+    True => AsNat;
+    False => AsBool;
+} {
+    True => 3;
+    False => 5;
+};
+
+identity = \ (n : Nat) -> Nat = n;
+seven = \ (_ : Nat) -> Nat = 7;
+applied = ^ Bool.True { True => identity; False => seven; } { n = 9; n };
+
+&{ projected = projected; chosen = chosen; applied = applied; }

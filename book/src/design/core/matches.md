@@ -1,0 +1,91 @@
+# Constructors and match expressions
+
+A match selects an arm by the constructor of its scrutinee. For example, `^ b { True => 1; False => 0; }` returns a natural number for either constructor of `Bool`. A match can itself supply a scrutinee, a result family (the *motive*), a function, or an argument.
+
+## Where a match header ends
+
+After `^`, read the scrutinee up to a single `:` or the opening brace of the arms. If there is a `:`, read the motive up to the opening brace. Both expressions are required in their respective positions. Only a bare brace at the current header's delimiter depth opens its arms.
+
+A nested `^` reads its own header and arms first. Once its arms close, the enclosing expression resumes. A following `.key` projects from the completed match. If the enclosing expression is itself a header, the next bare opening brace at that depth starts its arms. The two introducers in `^ ^ x` are separate tokens. The single token `^^` names an ordinary binding. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
+
+Ordinary application resumes on the left. In `^ s { C => g; } x`, the match returns the function to apply to `x`. In `f ^ s { C => g; } x`, the match supplies the first argument of `f`, and `x` supplies the second. To pass the entire application as one argument, write `f (^ s { C => g; } x)`. [Projection and application](syntax.md#projection-and-application)
+
+The parser consumes the braces of a record, universe, injected key, or nominal type before looking for the arms. In `^ r.@{ k } { … }`, the first pair contains the key expression. In `^ f &@{} { v : Nat; } { … }`, the first two pairs belong to the nominal argument. Whitespace between tokens leaves these roles intact. [Nominal type expressions](syntax.md#nominal-type-expressions)
+
+To use a bare block in a header, put it or its enclosing application in parentheses. Both `^ f ({ x }) { … }` and `^ (f { x }) { … }` match on the result of applying `f` to the block. In `^ f { x } { … }`, the parser starts reading arms at the first opening brace and encounters `}` where the arm needs `=>`. An arm result is an ordinary expression and may start with a bare block. [Block expressions](syntax.md#block-expressions)
+
+With `Nat` and the two-constructor `Bool` in scope, this unit returns three natural numbers. [Source fixture](../../examples/match-headers.sigmal)
+
+```sigmal
+{{#include ../../examples/match-headers.sigmal}}
+```
+
+| Field | Expected value | How the expression groups |
+| --- | --- | --- |
+| `projected` | `42` | The inner match returns a record containing `Bool.False`. Its `.flag` field supplies the outer scrutinee. |
+| `chosen` | `5` | The inner match selects `AsNat` as the outer motive. The outer scrutinee is `Bool.False`, whose arm returns `5`. |
+| `applied` | `9` | The match returns `identity`. The block after the arms supplies its argument. |
+
+Changing the selector in the motive from `Bool.True` to `Bool.False` selects `AsBool`. The syntax still parses, but the two numeric arm results then fail to check at `Bool`. [Checking a match result](type-system.md#checking-a-match-result)
+
+The following two controls distinguish constructor lookup from arm order and nested headers from a single flat header.
+
+- Given `[ = Bool.True;`, the expression `^ [ { False => 42; True => 17; }` returns `17`. Putting the `True` arm first gives the same result. The token `[` refers to the local binding. [Symbolic identifiers](source-tokens.md#symbolic-identifiers)
+- In `^ ^ a : ^ m { K => P; } { A => x; } : Q { B => y; }`, the match on `m` supplies the motive for the match on `a`. The outer match takes that second match as its scrutinee and `Q` as its motive. Removing the final arms leaves the outer match incomplete.
+
+## Referring to constructors
+
+In an expression, a bare constructor name follows ordinary lexical lookup. A family expression returns its type value. Its constructor list introduces no bindings in the surrounding block. To obtain a constructor value, qualify its key with the family, as in `Vec.Nil` or `Vec.Cons`. A library can return those values in a record, and a caller can bind them under any names.
+
+The parser reads `D.k` with the usual dot rule. When the receiver exposes a checked inductive family, the elaborator selects the constructor with that key from its interface. For an unapplied family this produces `(ctor D k)`. Supply the family's uniform parameters and then the constructor fields by ordinary application. For a receiver already specialized at a prefix of uniform parameters, carry those arguments into the constructor reference. Thus `(Vec Nat).Cons` and `Vec.Cons Nat` produce the same partial application. Once a receiver supplies an index, qualify the family before that index. For example, use `Vec.Nil Nat` to construct the empty vector at index zero. An alias of the same family provides the same constructors. A nominal family supplies its own brand during this expansion. A record receiver still projects a field. An unknown type with no known family interface cannot supply a constructor by name.
+
+In a match arm the constructor key comes from the pattern. Look it up in the family of the scrutinee, with the scrutinee's parameters fixed. A same-named local value has no effect on that lookup. The fields bound by the pattern have scope in that arm. Constructor keys can use the same quoted and computed key syntax as their declarations.
+
+For example, assume `Nat`, `S`, `List`, and `Vec` in scope. This unit returns a one-element vector containing `7`.
+
+```sigmal
+Nil = List.Nil Nat;
+xs : List Nat = Nil;
+empty : Vec Nat 0 = Vec.Nil Nat;
+prepend = Vec.Cons Nat;
+one = prepend 0 7 empty;
+^ empty { Nil => one; }
+```
+
+The expression `Nil` binds `xs` to the empty list. The pattern `Nil` matches the empty vector. The partial application `prepend` fixes the element type and still expects the tail length, element, and tail. Replacing `Vec.Nil Nat` in the definition of `empty` with bare `Nil` fails because the lexical value has type `List Nat`. Without the first binding or another lexical import, bare `Nil` in the definition of `xs` is unbound even at that expected type. [Core constructor references](kernel-inductives.md#core-forms)
+
+## Binding constructor fields
+
+Write the key alone for a nullary constructor. For a constructor with fields, give its binders in field order inside parentheses, separated by commas. The count must match the constructor's field telescope. The pattern does not take the family's uniform parameters or the induction hypotheses generated by its recursor.
+
+```sigmal
+first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = ^ xs {
+    Cons(k, x, tail) => x;
+};
+```
+
+Here `Cons` binds its stored length `k`, its head `x : Nat`, and its tail `tail : Vec Nat k`. Matching its result index `S k` with `S n` refines `k` to `n` in the arm. The `Nil` result index is zero, so that arm is impossible. Omitting the binder for `k` would give the wrong arity. In an equality match, `Refl` takes no pattern arguments because its type and fixed endpoint are family parameters.
+
+Each bound name scopes over that arm's result. The same name may be used in another arm. A name bound twice in one pattern is an error. For a dependent constructor field, substitute the preceding field arguments into its type as the constructor signature requires. The [kernel branch rule](kernel-inductives.md#generating-the-branch-hypotheses) also supplies recursive hypotheses for the fields that have children. An ordinary case analysis can ignore them.
+
+## Matching a field with a second match
+
+Resolve each arm’s constructor key in the family of the scrutinee, before introducing that arm’s field binders. Two arms in the same match that resolve to the same key are an error, even if their results agree. For example, `Some(x)` and `` `Some`(y) `` both select the constructor named `Some`. An injected key that normalizes to that symbol also duplicates it. Reordering the arms cannot resolve the duplicate.
+
+The names inside the parentheses bind the constructor’s fields. `Some(None)` binds the name `None` to whatever the field contains. To test which constructor that value has, match on it in the arm body. `Some(Some(x))` is outside the first profile’s pattern grammar.
+
+Suppose `Option A` has constructors `None : Option A` and `Some : A -> Option A` once `A` is supplied. This function returns the stored number if both levels contain a value. Each level supplies its own fallback.
+
+```sigmal
+read = \ (v : Option (Option Nat)) -> Nat = ^ v {
+    None => 0;
+    Some(inner) => ^ inner {
+        None => 1;
+        Some(n) => n;
+    };
+};
+```
+
+`read (Option.None (Option Nat))` returns `0`. Wrapping `Option.None Nat` in an outer `Some` returns `1`. Wrapping `7` twice in `Some` returns `7`. Each `^` elaborates to the ordinary `Option` recursor at its own element type. On an outer `Some` with an unknown field, the outer match reduces to the inner match on that field.
+
+Check coverage for each scrutinee in its own context, including any index refinements established by the enclosing arm. Deleting the inner `None` arm leaves `Some` of `None` uncovered, even though the outer match has a `None` arm. For a value of type `Option Empty`, where `Empty` has no constructors, write `None => 0;` and `Some(e) => ^ e {};`. The inner match checks at the expected type `Nat`. The outer family has no index that could discharge its `Some` arm. [Coverage for indexed matches](type-system.md#coverage-for-indexed-matches)

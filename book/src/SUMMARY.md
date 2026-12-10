@@ -11,6 +11,7 @@
   - [Source tokens, comments, and formatting](design/core/source-tokens.md)
   - [Source literals](design/core/source-literals.md)
   - [Lexical defaults](design/core/lexical-defaults.md)
+  - [Constructors and match expressions](design/core/matches.md)
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
   - [Symbols and static keys](design/core/symbols.md)
