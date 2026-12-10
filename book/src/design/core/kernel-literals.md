@@ -1,0 +1,51 @@
+# Checking closed literals
+
+A resolver can supply a checked term containing a number or a string without supplying its source spelling. The reference meaning of a literal is an ordinary checked value of its carrier type. A compact payload abbreviates that value only if the selected kernel profile specifies how to validate and expand it. The same expansion must work for a checker that has no native implementation of the carrier. [Kernel profiles](index.md#trusted-reduction-rules)
+
+## Replaying a payload
+
+1. Resolve the carrier and the expansion’s dependencies under the producer’s identified profile. A local binding called `Rat` cannot select the rational expansion. A transparent alias of the checked rational type can use it by conversion.
+2. When checking a term, validate each literal in it, including a literal bound to an unused local. An unknown abbreviation requires its profile or a separately supplied ordinary term that the consumer can check under the applicable rules. A resolver may still load unrelated units on demand.
+3. Check the expansion at the carrier type. If the interface claims another type, check conversion against it in the usual way. The checker may keep a literal compact if its typing, comparisons, and eliminations agree with the expansion, including comparisons between compact and ordinary terms.
+
+Write `compact(k, p)` for the abbreviation identified by carrier entry *k* and payload *p*. After validation, let *v* be the profile’s expansion and *T* the carrier. The checker must establish `⊢ v : T` against the profile and checked dependencies. Inside any well-formed local context the abbreviation then stands for that same closed *v*. An import cannot supply its own expansion rule or use an unrecognized tag as an opaque axiom.
+
+The table describes logical inputs. A profile that permits a compact form must identify the checked declarations that construct the value. File layouts, machine byte order, and the choice of bignum limbs are implementation details. Running out of time or memory can leave a check incomplete. Only a completed check can establish the claimed judgment.
+
+| Carrier | Validation and expansion |
+| --- | --- |
+| `Nat` | A finite nonnegative integer *n* stands for zero followed by *n* successors. At 4, matching the successor constructor exposes predecessor 3. [Natural-number elimination](kernel-inductives.md#natural-numbers) |
+| `Int` | The two cases are *n* and −(*n* + 1), with a natural payload in either case. The negative case with payload zero expands to −1. |
+| `Rat` | Supply a signed numerator *p* and a positive denominator *q* with `gcd(abs(p), q) = 1`. Thus zero has denominator 1. Construct the checked rational for that pair. |
+| Fixed-width integer | Check the exact integer against the signed or unsigned range of the selected carrier. A target-sized carrier needs the width selected for that input. |
+| `Text` | Construct the sequence of Unicode scalars in order. Reject surrogate code points and values above U+10FFFF. A leading U+FEFF in this payload is data. Only the [source decoder](syntax.md#source-text-and-bare-names) strips a unit’s initial mark. |
+| `ByteString` | Construct the finite sequence of octets in order, preserving each zero byte. |
+| `CString` | In the complete byte sequence, check that the last byte is zero and all earlier bytes are nonzero. `FF 00` is valid. An empty sequence and `41 00 42 00` fail. `00` represents the empty C string. |
+| binary32, binary64 | Supply one complete bit pattern of the selected width. Every pattern is a value, including infinities, signed zeros, and NaNs. |
+
+Source escapes, radix prefixes, decimal rounding, and lexical defaults have already been resolved. Replaying a `ByteString` containing the bytes `5C 6E` preserves both bytes. Replaying `CString` preserves the single terminator. A source decimal that rounds to infinity is still a [literal overflow](syntax.md#exact-decimals-and-floating-point-rounding). Validating a binary32 payload checks that it denotes a value of that type. Establishing that it is the correctly rounded translation of a particular source decimal also requires checking that translation.
+
+## Rational examples
+
+At expected type `Rat`, the source literals `0.5` and `0.50` both produce the payload (1, 2). A purported canonical payload (2, 4), (0, 7), or (1, 0) fails validation. An ordinary checked function can of course compute one half from two and four using the arithmetic declared by its library.
+
+For example, a profile can define a checked rational constructor with fields `p : Int`, `q : Nat`, and a witness of `Eq Bool (valid p q) Bool.True`. Here `valid` is a checked total test of the denominator and gcd conditions above. For a canonical closed pair, its test reduces to `Bool.True`. The expansion fills the witness with `Eq.Refl Bool Bool.True` and checks the application. Both spellings of one half then produce the same constructor, numbers, and witness. This argument requires no rule making arbitrary proofs definitionally equal. The validator can use Euclid’s algorithm. A definition checked by structural recursion can give it natural-number fuel. For nonnegative inputs (*a*, *b*), each step with *b* > 0 replaces *b* by *a* mod *b*, which is strictly smaller. The initial *b* bounds the number of such steps.
+
+## Floating-point conversion
+
+Compare closed floating-point values by format and bits. For binary32, `00000000` and `80000000` denote distinct zeros. The NaN with bits `7FC00001` converts to itself and differs from `7FC00002`. A checker can compare the bit vectors as integers without loading a signaling NaN into a floating-point register. A profile using an ordinary wrapper around bits must preserve all of those distinctions in its expansion.
+
+A reflexivity proof about the first NaN therefore checks at identical endpoints. A program’s floating-point comparison can follow IEEE equality and return false on that NaN. [Program equality dictionaries](../typeclasses.md#equality-dictionaries) A machine operation that can return different NaN payloads across targets still needs its own execution or reduction contract. Bit-preserving replay alone supplies no arithmetic reduction rule. [WebAssembly floating-point operations](https://www.w3.org/TR/wasm-core-1/#floating-point-operations)
+
+## Replaying a proof from another unit
+
+Suppose `.raw` resolves to a transparent unit whose value is `b"\xff"`. With the standard `Sym` and `Eq` in scope, this consumer proves an equality of byte-derived keys.
+
+```sigmal
+observed = .std.core.BytesSym (.raw);
+expected = .std.core.BytesSym b"\xff";
+p : Eq Sym observed expected = Eq.Refl Sym observed;
+p
+```
+
+Check the consumer once with the producer’s ordinary term and once with its compact payload. Both runs compare the key made from the one byte `FF`. Replacing the payload by `FE` still supplies a valid `ByteString`, but the unchanged proof fails because its endpoints differ. Changing the claim and evidence together can yield a different valid theorem. Identifying the intended producer revision belongs to the [build snapshot](../compilation.md#comparing-build-inputs). [Separate checking](../compile-units.md#checking-a-separately-supplied-value)

@@ -74,4 +74,4 @@ For example, assume a host supplies only executable code for `bad : Unit -> Eq N
 
 For a separate-compilation check, let a producer define a transparent `n : Nat = 0;` and return `Eq.Refl Nat 0` at `Eq Nat n 0`. Replay succeeds with the original definition. If the dependency instead defines `n : Nat = 1;`, the old term fails at the new type even though the dependency's name and machine type agree. A consumer may replay against the original pinned inputs or recheck using the changed inputs. A cache keyed only by the external name would give the wrong answer.
 
-These rules specify the information a consumer must recover. The interchange encoding and the initial inventory of primitives still need specification. The [kernel profile](#trusted-reduction-rules) owns the rules.
+A [closed literal in an interface](kernel-literals.md) must have the same checked meaning as its ordinary expansion. The profile must identify the declarations and any primitive rules that expansion requires. The interchange encoding and the complete inventory of primitives remain open.

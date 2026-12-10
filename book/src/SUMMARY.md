@@ -10,6 +10,7 @@
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
   - [Kernel terms for functions and local definitions](design/core/kernel.md)
+  - [Checking closed literals](design/core/kernel-literals.md)
   - [Kernel rules for records](design/core/kernel-records.md)
   - [Constructors and recursors](design/core/kernel-inductives.md)
 - [Typeclasses](design/typeclasses.md)
