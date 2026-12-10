@@ -61,6 +61,27 @@ In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch
 
 A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. A [dictionary with a soundness proof](../typeclasses.md#using-a-comparison-result-as-evidence) can turn its own successful comparison into the evidence that `readSize` accepts. At every projection that reaches the kernel in this example, the refined key normalizes to a concrete symbol. After resolution the kernel can normalize the supplied Sigmal definition. It cannot perform device accesses or call executable-only host code to compute a key.
 
+### Selecting a field whose type depends on the record
+
+Suppose a packet has a count and an item. The count always has type `Nat`. The packet carries its item type in another field, `A`. A caller can pass a selector indexed by both the key and the type it wants back. The following unit uses the standard `Sym`, `Nat`, and `Bool` bindings. [Field selection unit](../../examples/field-selection.sigmal)
+
+```sigmal
+{{#include ../../examples/field-selection.sigmal}}
+```
+
+The parameter `A` stays fixed in both constructors of `Select`. The key and result type are indices. At a packet `p`, the motive takes `k`, `T`, and a selector at those indices and returns `T`. Its values are small types, so the recursor uses motive level zero even though `Select A k T` was declared in `$ { 1 }`. [Checking a match result](type-system.md#checking-a-match-result)
+
+| Constructor at parameter `p.A` | Indices in this branch | Checked branch term |
+| --- | --- | --- |
+| `Count` | `countKey`, `Nat` | `p.count : Nat` |
+| `Item` | `itemKey`, `p.A` | `p.item : p.A` |
+
+At an unknown selector the match stays neutral and its result has type `T`. The elaborator checks each arm after substituting that constructor’s indices. The two occurrences of `p.@{ k }` therefore elaborate to different projections. Removing the match would leave the projection key unknown. At `flag`, passing `Select.Item Bool` while requesting `Nat` fails because the constructor gives `Bool` as its result index. Passing `Select.Item Nat` at `countKey` also fails, even for `numbers` where the two field types agree. The [Agda fixture](../../examples/FieldSelection.agda) checks both branch equations for an arbitrary packet. It also shows that neither constructor supplies a selector for `.std.core.NatSym 0`.
+
+A caller can also forward a request from another unit. Given `q : Request p.A`, projecting `q.which` supplies exactly `Select p.A q.k q.T`. The call in `run` therefore returns `q.T` even when `q` is a variable. Reading `q.k` uses the known field named `k`. Projecting `p.@{ q.k }` directly would leave the key neutral. Matching on `q.which` is what justifies each concrete projection.
+
+The unit returns `count = 3`, `item = 17`, and `enabled = Bool.True`. In the first two calls the packet and the return type agree, yet the fields hold different values. A backend can specialize the calls or retain enough information to select the field. The return type alone cannot determine which value to load. [Argument erasure](../argument-erasure.md)
+
 ## Host implementations and definitional equality
 
 A function supplied only by the host is opaque to the type checker by default. The checker can use the function’s declared type to check a call. Using the result as [evidence for a theorem](type-system.md#host-supplied-evidence) requires a separate justification. To reduce that call during normalization, it needs a Sigmal definition or a pure, total reduction rule supplied by the selected kernel profile. Providing executable host code does not add a reduction rule.

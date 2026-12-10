@@ -1,0 +1,27 @@
+countKey = .std.core.TextSym "count";
+itemKey = .std.core.TextSym "item";
+Packet = &{ A : $ { 0 }; count : Nat; item : A; };
+
+Select = \ (A : $ { 0 }) (k : Sym) (T : $ { 0 }) -> $ { 1 } = #{
+    Count : Select A countKey Nat;
+    Item : Select A itemKey A;
+};
+
+Result = \ (A : $ { 0 }) (k : Sym) (T : $ { 0 }) (_s : Select A k T) -> $ { 0 } = T;
+readField = \ (p : Packet) (k : Sym) (T : $ { 0 }) (s : Select p.A k T) -> T =
+    ^ s : (Result p.A) {
+        Count => p.@{ k };
+        Item => p.@{ k };
+    };
+
+Request = \ (A : $ { 0 }) -> $ { 1 } = &{ k : Sym; T : $ { 0 }; which : Select A k T; };
+run = \ (p : Packet) (q : Request p.A) -> q.T = readField p q.k q.T q.which;
+
+numbers : Packet = &{ A = Nat; count = 3; item = 17; };
+flag : Packet = &{ A = Bool; count = 3; item = Bool.True; };
+itemRequest : Request Bool = &{ k = itemKey; T = Bool; which = Select.Item Bool; };
+&{
+    count = readField numbers countKey Nat (Select.Count Nat);
+    item = readField numbers itemKey Nat (Select.Item Nat);
+    enabled = run flag itemRequest;
+}
