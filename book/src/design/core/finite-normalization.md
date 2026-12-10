@@ -57,3 +57,19 @@ What could that normal form be? The context variable `X` itself has type `U 0`. 
 The [Agda proof](../../examples/ProfileAssumptions.agda) therefore rules out every closed candidate for `choose` in this fragment. It also applies after adding any finite sequence of opaque parameters with [checked witnesses](index.md#justifying-an-opaque-declaration) in the original empty context. Given a particular raw candidate, sufficiently increasing the replay allowance eventually produces a rejection. The allowance can depend on the candidate. The proof uses the external strong-normalization theorem for the target. Extending this result to the full language requires the corresponding arguments for its other formation and computation rules.
 
 The ordinary identity function illustrates what a caller can supply. It takes both `A : $ { 0 }` and `x : A`, and its body returns `x`. The finite checker accepts the identity. It rejects an attempted `choose` whose body returns `A`, since that body has type `$ { 0 }`.
+
+## What can a closed polymorphic function return?
+
+Fix a finite level *u*. Suppose a compile unit supplies a closed function `f` of type `(A : $ { u }) -> A -> A`, with its definition and dependencies checked in the finite function fragment. Then `f A x` converts to `x` for every checked caller. At the type with **two** value arguments, `(A : $ { u }) -> A -> A -> A`, each closed implementation selects a fixed argument position. Different implementations can select different positions.
+
+```sigmal
+left = \ (A : $ { 0 }) (x : A) (_y : A) -> A = x;
+right = \ (A : $ { 0 }) (_x : A) (y : A) -> A = y;
+&{ left = left; right = right; }
+```
+
+To see why the position stays fixed, check the application with a fresh `X : $ { u }` and fresh variables `x : X` and `y : X`. Normalize it in that context. The preceding argument for terms of type `X` now has two additional normal forms, `x` and `y`. Neither variable can serve as the operator of a normal application because its type `X` is rigid. Whichever variable the function returns, substituting the caller’s type and values preserves the conversion. The choice therefore applies even to callers that pass two equal values, where the result alone cannot reveal the selected position. With one value variable only that variable can be returned. [Checked proof and replay cases](../../examples/FunctionSelectors.agda)
+
+The closed-definition requirement matters when checking a separate unit. Suppose its context contains `E : $ { 0 }`, `e : E`, and a function parameter `f : (A : $ { 1 }) -> A -> A`. The application `f ($ { 0 }) E` is a small type. With the ordinary identity supplied as a transparent definition, that type reduces to `E`, so `e` checks there. With only the parameter, the application has a variable at its head and the same check fails. A caller with a checked proof that the two types are equal can transport `e` along the proof. [Opaque declarations](index.md#justifying-an-opaque-declaration) · [Conversion and proofs](type-system.md#conversion-and-proofs)
+
+The equation concerns the applied function. At each fixed finite level, β-reduction, let reduction, and unfolding give the result with the arguments still bound. Substitution gives the result at the call. Comparing two unapplied functions still uses the [ordinary conversion rules](type-system.md#conversion-and-proofs). A profile extending the fragment with operations that inspect types or supply values at an abstract type needs a new argument for its normal forms.

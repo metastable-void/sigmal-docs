@@ -93,6 +93,15 @@ record Assigns (Γ Δ : Context) (σ : Sub) : Set where
     equations : Respects (env Γ) (env Δ) σ
 open Assigns
 
+assignParam : ∀ {Γ Δ σ A x} → Assigns Γ Δ σ → Δ ⊢ x ∶ sub σ A →
+              Assigns (param Γ A) Δ (consSub x σ)
+typed (assignParam {σ = σ} {A} {x} m p) hereP
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) A = p
+typed (assignParam {σ = σ} {x = x} m p) (skipP {B = B} q)
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) B = typed m q
+equations (assignParam {σ = σ} {x = x} m p) (pastVar {v = v} q)
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) v = equations m q
+
 underP : ∀ {Γ Δ σ} (A : Term) → Assigns Γ Δ σ →
          Assigns (param Γ A) (param Δ (sub σ A)) (liftS inner σ)
 typed (underP {σ = σ} A m) hereP rewrite expandShift σ (liftS inner σ) (λ i → refl) A =

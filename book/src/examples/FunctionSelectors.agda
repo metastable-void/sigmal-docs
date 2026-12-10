@@ -1,0 +1,219 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module FunctionSelectors where
+
+open import FunctionTerms
+open import FunctionConversion using (U; One; Empty; equal; inside; here; contractApp; contractLet)
+open import LocalDefinitions using (In; raw; reverse; trans; expand; substIn)
+open import FunctionTyping
+open import FunctionNormalization using (Finished; finished; sortShape; piShape; absurd;
+                                         Terminates; allSteps; advance; halt; next)
+open import TranslatedTyping using (TargetNormalization; sourceNormalization)
+open import WellFounded using (_<_; z≤; s≤)
+
+-- X : U level, followed by n values of type X. Binder zero is the most recent.
+arguments : Nat → Nat → Context
+arguments level zero = param nil (U level)
+arguments level (suc n) = param (arguments level n) (var n)
+
+carrier : ∀ level n → Lookup (arguments level n) n (U level)
+carrier level zero = hereP
+carrier level (suc n) = skipP (carrier level n)
+
+valid : ∀ level n → Valid (arguments level n)
+valid level zero = param✓ nil✓ (universe′ level)
+valid level (suc n) = param✓ (valid level n) (variable′ (carrier level n))
+
+data Entry (level n : Nat) : Nat → Term → Set where
+  typeName : Entry level n n (U level)
+  valueName : ∀ {i} → i < n → Entry level n i (var n)
+
+entry : ∀ level n {i A} → Lookup (arguments level n) i A → Entry level n i A
+entry level zero hereP = typeName
+entry level zero (skipP ())
+entry level (suc n) hereP = valueName (s≤ z≤)
+entry level (suc n) (skipP p) with entry level n p
+... | typeName = typeName
+... | valueName bound = valueName (s≤ bound)
+
+carrierStays : ∀ level n → sub (expand (env (arguments level n))) (var n) ≡ var n
+carrierStays level zero = refl
+carrierStays level (suc n) = cong (ren suc) (carrierStays level n)
+
+module At (level n : Nat) where
+  Γ = arguments level n
+
+  X-normal : Finished (env Γ) (var n)
+  X-normal = finished (λ ()) (carrierStays level n)
+
+  data Shape : Term → Term → Set where
+    typeTerm : ∀ {t T} j → In (env Γ) T (U j) → Shape t T
+    functionTerm : ∀ {A B b T} → In (env Γ) T (Pi A B) → Shape (Lam A B b) T
+    argumentTerm : ∀ {i T} → i < n → In (env Γ) T (var n) → Shape (var i) T
+
+  retag : ∀ {t T V} → In (env Γ) T V → Shape t T → Shape t V
+  retag e (typeTerm j t) = typeTerm j (trans (reverse e) t)
+  retag e (functionTerm f) = functionTerm (trans (reverse e) f)
+  retag e (argumentTerm i v) = argumentTerm i (trans (reverse e) v)
+
+  sortIsNotPi : ∀ {j A B} → In (env Γ) (Pi A B) (U j) → Empty
+  sortIsNotPi {j} eq with piShape {t = U j} (finished (λ { (inside ()) }) refl) (reverse eq)
+  ... | ()
+
+  X-is-not-Pi : ∀ {A B} → In (env Γ) (var n) (Pi A B) → Empty
+  X-is-not-Pi eq with piShape X-normal eq
+  ... | ()
+
+  -- A normal application here would need a function in the context or a beta-redex.
+  Normal : Term → Set
+  Normal t = ∀ {u} → One t u → Empty
+
+  classify : ∀ {t T} → Normal t → Γ ⊢ t ∶ T → Shape t T
+  classify nf (variable′ p) with entry level n p
+  ... | typeName = typeTerm level (raw equal)
+  ... | valueName i = argumentTerm i (raw equal)
+  classify nf (universe′ j) = typeTerm (suc j) (raw equal)
+  classify nf (product {i = i} {j} _ _) = typeTerm (maxN i j) (raw equal)
+  classify nf (lambda _ _ _) = functionTerm (raw equal)
+  classify nf (apply′ f _) with classify (λ step → nf (inside (here step))) f
+  ... | typeTerm j eq = absurd (sortIsNotPi eq)
+  ... | argumentTerm i eq = absurd (X-is-not-Pi (reverse eq))
+  ... | functionTerm _ = absurd (nf contractApp)
+  classify nf (let′ _ _ _) = absurd (nf contractLet)
+  classify nf (convert p _ eq) = retag eq (classify nf p)
+
+  record Selection (t : Term) : Set where
+    constructor selects
+    pattern
+    field
+      position : Nat
+      inRange : position < n
+      atPosition : In (env Γ) t (var position)
+
+  normalSelection : ∀ {t} → Normal t → Γ ⊢ t ∶ var n → Selection t
+  normalSelection nf p with classify nf p
+  ... | argumentTerm {i} bound _ = selects i bound (raw equal)
+  ... | functionTerm eq = absurd (X-is-not-Pi eq)
+  ... | typeTerm j eq with sortShape X-normal eq
+  ...   | ()
+
+  selection : ∀ {t} → Γ ⊢ t ∶ var n → Terminates (env Γ) t → Selection t
+  selection {t} p (allSteps smaller) with next (env Γ) t
+  ... | halt done = normalSelection (Finished.normal done) p
+  ... | advance step with selection (preserve (valid level n) p step) (smaller step)
+  ...   | selects i bound eq = selects i bound (trans (asEquation step) eq)
+
+-- A closed function can be used under any fresh binders.
+intoContext : ∀ {Δ ρ} → Renames nil Δ ρ
+intoContext = renames (λ ()) (λ ())
+
+unaryType : Nat → Term
+unaryType level = Pi (U level) (Pi (var 0) (var 1))
+
+binaryType : Nat → Term
+binaryType level = Pi (U level) (Pi (var 0) (Pi (var 1) (var 2)))
+
+callOne callTwo : Term → Term
+callOne f = App (App (ren (λ i → suc (suc i)) f) (var 1)) (var 0)
+callTwo f = App (App (App (ren (λ i → suc (suc (suc i))) f) (var 2)) (var 1)) (var 0)
+
+unary : ∀ level {f} → TargetNormalization → nil ⊢ f ∶ unaryType level →
+        In (env (arguments level 1)) (callOne f) (var 0)
+unary level {f} target proof with At.selection level 1 call (sourceNormalization target (valid level 1) call)
+  where
+    call : arguments level 1 ⊢ callOne f ∶ var 1
+    call = apply′ (apply′ (renameTyped intoContext proof) (variable′ (skipP hereP))) (variable′ hereP)
+... | At.selects zero _ eq = eq
+... | At.selects (suc i) (s≤ ()) eq
+
+binary : ∀ level {f} → TargetNormalization → nil ⊢ f ∶ binaryType level →
+         At.Selection level 2 (callTwo f)
+binary level {f} target proof = At.selection level 2 call (sourceNormalization target (valid level 2) call)
+  where
+    call : arguments level 2 ⊢ callTwo f ∶ var 2
+    call = apply′ (apply′ (apply′ (renameTyped intoContext proof) (variable′ (skipP (skipP hereP))))
+                   (variable′ (skipP hereP))) (variable′ hereP)
+
+emptyAssignment : ∀ {Δ} → Assigns nil Δ var
+emptyAssignment = assigns (λ ()) (λ ())
+
+-- Substitution of the caller’s arguments cancels the weakening of the closed function.
+restoreHead : ∀ σ ρ → (∀ i → σ (ρ i) ≡ var i) → ∀ f → sub σ (ren ρ f) ≡ f
+restoreHead σ ρ same f = subRen σ ρ var same f ∙ subId var (λ _ → refl) f
+
+unaryAt : ∀ {level f Δ A x} → TargetNormalization → nil ⊢ f ∶ unaryType level →
+          Δ ⊢ A ∶ U level → Δ ⊢ x ∶ A → In (env Δ) (App (App f A) x) x
+unaryAt {level} {f} {Δ} {A} {x} target proof a v = instantiate
+  (substIn σ (Assigns.equations args) (unary level target proof))
+  where
+    σ = consSub x (consSub A var)
+
+    args : Assigns (arguments level 1) Δ σ
+    args = assignParam (assignParam emptyAssignment a) v
+
+    instantiate : In (env Δ) (sub σ (callOne f)) x → In (env Δ) (App (App f A) x) x
+    instantiate p rewrite restoreHead σ (λ i → suc (suc i)) (λ _ → refl) f = p
+
+data Side : Set where first second : Side
+
+picked : Side → Term → Term → Term
+picked first x y = x
+picked second x y = y
+
+record Uniform (level : Nat) (f : Term) : Set where
+  constructor chooses
+  field
+    side : Side
+    atCall : ∀ {Δ A x y} → Δ ⊢ A ∶ U level → Δ ⊢ x ∶ A → Δ ⊢ y ∶ A →
+             In (env Δ) (App (App (App f A) x) y) (picked side x y)
+
+uniform : ∀ level {f} → TargetNormalization → nil ⊢ f ∶ binaryType level → Uniform level f
+uniform level {f} target proof = pick (binary level target proof)
+  where
+    applyAt : ∀ {i Δ A x y} → In (env (arguments level 2)) (callTwo f) (var i) →
+              Δ ⊢ A ∶ U level → Δ ⊢ x ∶ A → Δ ⊢ y ∶ A →
+              In (env Δ) (App (App (App f A) x) y) (consSub y (consSub x (consSub A var)) i)
+    applyAt {i} {Δ} {A} {x} {y} eq a u v = instantiate (substIn σ (Assigns.equations args) eq)
+      where
+        σ = consSub y (consSub x (consSub A var))
+
+        args : Assigns (arguments level 2) Δ σ
+        args = assignParam (assignParam (assignParam emptyAssignment a) u) v
+
+        instantiate : In (env Δ) (sub σ (callTwo f)) (σ i) →
+                      In (env Δ) (App (App (App f A) x) y) (σ i)
+        instantiate p rewrite restoreHead σ (λ j → suc (suc (suc j))) (λ _ → refl) f = p
+
+    pick : At.Selection level 2 (callTwo f) → Uniform level f
+    pick (At.selects zero _ eq) = chooses second (applyAt {zero} eq)
+    pick (At.selects (suc zero) _ eq) = chooses first (applyAt {1} eq)
+    pick (At.selects (suc (suc i)) (s≤ (s≤ ())) eq)
+
+-- E : U 0, x : E. Applying f at the carrier U 0 produces a type for x.
+module Example where
+  open import FunctionNormalization using (outcome; accepted; rejected; module WithBudget)
+  open WithBudget 4 using (replay)
+
+  base = arguments 0 1
+  id1 = Lam (U 1) (Pi (var 0) (var 1)) (Lam (var 0) (var 1) (var 0))
+  expected = App (App (var 0) (U 0)) (var 2)
+
+  checked-body : outcome (replay (local base (unaryType 1) id1) expected (var 1)) ≡ accepted
+  checked-body = refl
+
+  opaque-input : outcome (replay (param base (unaryType 1)) expected (var 1)) ≡ rejected
+  opaque-input = refl
+
+  -- E : U 0, F : U 0, e : E. The result of the selector at U 0 is a type.
+  twoTypes = param (param (param nil (U 0)) (U 0)) (var 1)
+  selector : Term → Term
+  selector value = Lam (U 1) (Pi (var 0) (Pi (var 1) (var 2)))
+               (Lam (var 0) (Pi (var 1) (var 2)) (Lam (var 1) (var 2) value))
+  atTwoTypes : Term → Term
+  atTwoTypes f = App (App (App f (U 0)) (var 2)) (var 1)
+
+  first-type : outcome (replay twoTypes (atTwoTypes (selector (var 1))) (var 0)) ≡ accepted
+  first-type = refl
+
+  second-type : outcome (replay twoTypes (atTwoTypes (selector (var 0))) (var 0)) ≡ rejected
+  second-type = refl

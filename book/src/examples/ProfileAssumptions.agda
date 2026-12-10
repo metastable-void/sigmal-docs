@@ -4,17 +4,14 @@ module ProfileAssumptions where
 
 open import FunctionTerms
 open import FunctionConversion using (U)
-open import LocalDefinitions using (pastVar; unfold)
+open import LocalDefinitions using (unfold)
+open import FunctionTerms public using () renaming (consSub to extend)
 open import FunctionTyping
 import FunctionNormalization as Normalization
 open Normalization using (outcome; accepted; rejected)
 open Normalization.WithBudget 3 using (replay)
 
 -- Add an opaque assumption and give its checked meaning in the base context.
-extend : Term → Sub → Sub
-extend t σ zero = t
-extend t σ (suc i) = σ i
-
 data Witnesses (Δ : Context) : Context → Ren → Sub → Set where
   base : Valid Δ → Witnesses Δ Δ (λ i → i) var
   add : ∀ {Γ ρ σ A i t} → Witnesses Δ Γ ρ σ →
@@ -26,12 +23,7 @@ Assigns.typed (assignment (base _)) {A = A} p
   rewrite subId var (λ _ → refl) A = variable′ p
 Assigns.equations (assignment (base _)) {v = v} p
   rewrite subId var (λ _ → refl) v = unfold p
-Assigns.typed (assignment (add {σ = σ} {A} {t = t} w _ x)) hereP
-  rewrite subRen (extend t σ) suc σ (λ _ → refl) A = x
-Assigns.typed (assignment (add {σ = σ} {t = t} w _ _)) (skipP {B = B} p)
-  rewrite subRen (extend t σ) suc σ (λ _ → refl) B = Assigns.typed (assignment w) p
-Assigns.equations (assignment (add {σ = σ} {t = t} w _ _)) (pastVar {v = v} p)
-  rewrite subRen (extend t σ) suc σ (λ _ → refl) v = Assigns.equations (assignment w) p
+assignment (add w _ x) = assignParam (assignment w) x
 
 -- Every variable of the original context retains its meaning.
 originalVariable : ∀ {Δ Γ ρ σ} → Witnesses Δ Γ ρ σ → ∀ i → σ (ρ i) ≡ var i
@@ -102,53 +94,14 @@ module JointSignature where
 
 -- The only variable in this context is a type X : U 0.
 module NoUniversalInhabitant where
-  open import FunctionConversion using (One; Empty; equal; inside; here; contractApp; contractLet)
-  open import LocalDefinitions using (In; raw; reverse; trans)
-  open import FunctionNormalization using (Finished; finished; sortShape; piShape; absurd;
-                                           Terminates; allSteps; advance; halt; next)
+  open import FunctionConversion using (Empty)
+  open Normalization using (absurd; Terminates)
   open import TranslatedTyping using (TargetNormalization; sourceNormalization)
-
-  Normal : Term → Set
-  Normal t = ∀ {u} → One t u → Empty
-
-  data Shape : Term → Term → Set where
-    typeTerm : ∀ {t T} i → In (env oneType) T (U i) → Shape t T
-    functionTerm : ∀ {A B b T} → In (env oneType) T (Pi A B) → Shape (Lam A B b) T
-
-  retag : ∀ {t T V} → In (env oneType) T V → Shape t T → Shape t V
-  retag e (typeTerm i t) = typeTerm i (trans (reverse e) t)
-  retag e (functionTerm f) = functionTerm (trans (reverse e) f)
-
-  sortIsNotPi : ∀ {i A B} → In (env oneType) (Pi A B) (U i) → Empty
-  sortIsNotPi {i} eq with piShape {t = U i} (finished (λ { (inside ()) }) refl) (reverse eq)
-  ... | ()
-
-  classify : ∀ {t T} → Normal t → oneType ⊢ t ∶ T → Shape t T
-  classify n (variable′ hereP) = typeTerm 0 (raw equal)
-  classify n (variable′ (skipP ()))
-  classify n (universe′ i) = typeTerm (suc i) (raw equal)
-  classify n (product {i = i} {j} _ _) = typeTerm (maxN i j) (raw equal)
-  classify n (lambda _ _ _) = functionTerm (raw equal)
-  classify n (apply′ f _) with classify (λ step → n (inside (here step))) f
-  ... | typeTerm i eq = absurd (sortIsNotPi eq)
-  ... | functionTerm _ = absurd (n contractApp)
-  classify n (let′ _ _ _) = absurd (n contractLet)
-  classify n (convert p _ eq) = retag eq (classify n p)
-
-  X-normal : Finished (env oneType) (var 0)
-  X-normal = finished (λ ()) refl
-
-  noNormalX : ∀ {t} → Normal t → oneType ⊢ t ∶ var 0 → Empty
-  noNormalX n p with classify n p
-  ... | typeTerm i e with sortShape X-normal e
-  ...   | ()
-  noNormalX n p | functionTerm e with piShape X-normal e
-  ...   | ()
+  import FunctionSelectors as Selectors
 
   noX : ∀ {t} → oneType ⊢ t ∶ var 0 → Terminates (env oneType) t → Empty
-  noX {t} p (allSteps smaller) with next (env oneType) t
-  ... | halt done = noNormalX (Finished.normal done) p
-  ... | advance step = noX (preserve oneType✓ p step) (smaller step)
+  noX p sn with Selectors.At.selection 0 0 p sn
+  ... | Selectors.At.selects _ () _
 
   opened : ∀ {t} → nil ⊢ t ∶ choiceType → oneType ⊢ App (ren suc t) (var 0) ∶ var 0
   opened p = apply′ (renameTyped weakenP p) (variable′ hereP)

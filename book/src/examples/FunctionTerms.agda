@@ -98,9 +98,12 @@ sub = walk terms
 subFields : ∀ {ds} → Sub → Fields ds → Fields ds
 subFields = walkFields terms
 
+consSub : Term → Sub → Sub
+consSub x σ zero = x
+consSub x σ (suc i) = σ i
+
 single : Term → Sub
-single a zero = a
-single a (suc i) = var i
+single a = consSub a var
 
 _[_] : Term → Term → Term
 t [ a ] = sub (single a) t

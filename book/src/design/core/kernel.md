@@ -169,7 +169,7 @@ In the context `A : (U 0), x : A`, the innermost body `x` has type `A`. The whol
   (let x T zero x))
 ```
 
-Inside the outer body, unfolding `T` allows `zero` to check at type `T`. The inner let has type `T`. Substituting `Nat` for `T` gives the whole block type `Nat` in the empty local context. The term reduces to `zero`. Applying the identity above first to `Nat` and then to this block also yields `zero : Nat`. With the initializer `(U 0)` in place of `zero`, the inner binding fails to check.
+Inside the outer body, unfolding `T` allows `zero` to check at type `T`. The inner let has type `T`. Substituting `Nat` for `T` gives the whole block type `Nat` in the empty local context. The term reduces to `zero`. Applying the identity above first to `Nat` and then to this block also yields `zero : Nat`. With the initializer `(U 0)` in place of `zero`, the inner binding fails to check. The [normal-form proof for polymorphic functions](finite-normalization.md#what-can-a-closed-polymorphic-function-return) also covers other closed implementations with the identity’s type.
 
 **Capture avoidance.** In the context `A : (U 0), y : A`, evaluate the following application. Its final argument refers to the outer `y`.
 
