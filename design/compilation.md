@@ -26,10 +26,14 @@ For identical source, resolved inputs, foreign import and export descriptions, i
 
 ## Reproducible builds
 
-Reproducible mode is an opt-in guarantee for bare WebAssembly. Two builds with identical inputs and the same pinned toolchain must produce identical bytes in the final linked `.wasm`, including every emitted custom section.
+Reproducible mode is opt-in. For each supported target and artifact, two builds with identical inputs and the same pinned toolchain must produce identical bytes in the linker’s output. For bare WebAssembly, this covers the complete `.wasm`, including every emitted custom section.
 
 The inputs include the logical identities and values of the entry unit and its resolved dependencies, target and feature set, ABI and foreign binding descriptions, trusted reduction rules, build options, and any linked objects or libraries. Pin the compiler, its LLVM backend, and the linker. Changing a toolchain component changes the inputs to the comparison.
 
 The resolver may obtain the same units from files, object storage, or database rows. Changing the storage backend or working directory must preserve the output bytes when those logical inputs agree. If the build embeds a timestamp or source location, it must take that value as an explicit input. Debug information can use a declared logical source location. Reading the wall clock or capturing the build directory would make the artifact depend on undeclared input.
 
-The initial byte-for-byte guarantee covers the bare Wasm module. Guarantees for native linking and packaging remain open.
+### Native linker output
+
+The first native artifact covered by reproducible mode is an x86-64 ELF shared library. Compare the entire `.so` as the linker writes it, including ELF headers, section contents and ordering, padding, and any emitted build ID, debug information, or timestamps. For the [checksum export](ffi.md#exporting-a-checksum), the acceptance test compares the two files byte for byte and calls each library from the same C program.
+
+Packaging and signing are separate steps with their own inputs. Reproducibility guarantees for their outputs, for native executables, and for other targets such as PE and EFI remain open.

@@ -18,8 +18,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 10 (settled) | [What happens when a raw access violates its preconditions?](machine-and-memory.md#raw-memory-access) | The target contract governs execution. Checked regions provide portable bounds errors. |
 | 11 (settled) | [How does the first compiler emit bare Wasm?](compilation.md#bare-webassembly) | LLVM emits relocatable Wasm objects, and LLD links the callable module. |
 | 12 (settled) | [When must two builds produce identical bytes?](compilation.md#reproducible-builds) | Reproducible mode covers the complete linked bare Wasm module for identical logical inputs and a pinned toolchain. |
+| 13 (settled) | [Where does the native reproducibility guarantee end?](compilation.md#native-linker-output) | It covers every byte the linker writes, starting with x86-64 ELF shared libraries. |
 
-The first twelve decisions are settled. The remaining reproducibility question concerns native linking and packaging.
+The first thirteen decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
@@ -121,7 +122,9 @@ Decision 11 selects [LLVM and LLD for bare WebAssembly](compilation.md#bare-weba
 
 Decision 12 adopts [reproducible mode for bare Wasm](compilation.md#reproducible-builds). A toolchain check retrieved the same two Rust source units first from files and then from PostgreSQL rows. Each build ran in its own working directory with the same compiler, LLVM backend, LLD linker, and options. The complete modules compared byte for byte, including the `name`, `producers`, and `target_features` custom sections. The `checksum` export returned `314` for the three test bytes.
 
-Should the native guarantee cover the linked executable or shared object? Should it also cover a packaged or signed artifact? These outputs can have different producers and inputs. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
+Decision 13 covers the [native linker’s output](compilation.md#native-linker-output), starting with x86-64 ELF shared libraries. A Rust checksum was compiled through LLVM and linked with LLD in two different directories using the same logical source path. The complete `.so` files compared byte for byte with debug information and a build ID present. The same C caller loaded each library and got `314` for all three bytes, `297` for the last two, and `0` for empty input.
+
+Which native artifact should gain the guarantee next? A package or a signed image would need its own specification of inputs and a comparison of the final bytes produced by that step. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
 
 ### What should be verified first?
 
