@@ -144,6 +144,18 @@ The first profile rejects cycles in the dependency graph needed to check an entr
 
 For example, with A importing B and B importing an alias for A, checking the entry A fails with the chain A, B, A. With A importing B and C, both importing the same D, checking A can reuse D and succeeds if the declarations check. Concurrent requests for D are insufficient evidence of a cycle. The error requires a path of dependencies back to a unit on that path. A resolver can use files, rows, or objects for both cases. The [snapshot rules](compilation.md#comparing-build-inputs) additionally pin the inputs in reproducible mode.
 
+### Using two resolver roots in one compiler
+
+Suppose a compiler service checks the following source for two callers. Each supplies the standard `Nat` at `.nat` and its own value at `.seed`.
+
+```sigmal
+use = \ (x : .nat) -> .nat = x;
+_ (.nat) = .seed;
+use _
+```
+
+With `.seed = 7` the unit returns 7. With `.seed = 9` it returns 9. Interleaving those checks or running them in reverse order preserves both results. If a third root omits `.seed`, its check fails at that projection even after the first two succeed. The lexical registration belongs to this unit’s scope, and the root belongs to this check. A shared cache may reuse evidence for inputs that agree, including the type at `.nat`. Returning a previous value under the same path spelling alone would change the program’s result.
+
 ### Bootstrapping key notation
 
 The front end can identify the three fields in `.std.core.TextSym` from their specified text-derived symbol values for `std`, `core`, and `TextSym`. These values are part of the contract between the resolver and the front end. Obtaining them does not recursively elaborate the source spelling of that path. The resolver can compare their [scalar sequences](core/type-system.md#text-derived-symbol-identity) directly.
