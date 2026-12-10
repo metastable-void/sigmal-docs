@@ -72,7 +72,7 @@ For the two reduction equations above, the result follows from confluence. Take 
 
 The [checked confluence proof](../../examples/FunctionConversion.agda) allows a *parallel step* to contract several redexes already present in a term. For instance, one step may substitute into the body of a lambda while another first reduces its argument. Capture-avoiding substitution takes related bodies and arguments to related results. This joins the two reductions. The proof checks all overlaps, including those under binders and in `let`, and shows that each parallel step can be taken as a sequence of single contractions. The [term and substitution definitions](../../examples/FunctionTerms.agda) retain both annotations of every lambda.
 
-The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. Typing a reduct requires a preservation argument, and a [separate termination argument](finite-normalization.md) accounts for reductions in annotations and unused initializers. A profile that adds computation rules must establish confluence for the enlarged relation.
+The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. [Typed preservation](#preservation-under-every-reduction) covers those reductions, and a [separate termination argument](finite-normalization.md) accounts for reductions in annotations and unused initializers. A profile that adds computation rules must establish confluence for the enlarged relation.
 
 ### Comparing terms under local definitions
 
@@ -82,7 +82,15 @@ For a finite sequence of assumptions and nonrecursive definitions, expand each i
 
 Suppose the products `(Pi x A B)` and `(Pi y C D)` convert in this context. The domains convert there, and the codomains convert under the corresponding fresh assumption. A lambda’s result annotation and body can likewise be compared under its bound variable. For a let body, the corresponding substitution uses its actual initializer. Comparing `t` and `u` under `x : A = v` gives the same answer as comparing `t[v/x]` and `u[v/x]` in the preceding context. The checked fixture proves both directions.
 
-When substituting for an outer assumption, rewrite later definitions too. For example, substituting `Nat` for the outer `A` above changes the initializer of `T` to `Nat -> Nat`. The general substitution lemma for conversion requires the substitution to respect each definition it crosses. Extending it through a definition updates the initializer. Discharging a definition with its own body meets the requirement. Context well-formedness, typing the substitutions, and replay of separately supplied declarations still belong to the checker.
+When substituting for an outer assumption, rewrite later definitions too. For example, substituting `Nat` for the outer `A` above changes the initializer of `T` to `Nat -> Nat`. The general substitution lemma for conversion requires the substitution to respect each definition it crosses. Extending it through a definition updates the initializer. Discharging a definition with its own body meets the requirement. The typing proof below checks the context and the types of the substituted arguments. A consumer of separately supplied declarations must also replay their interfaces.
+
+### Preservation under every reduction
+
+In a well-formed context, every single reduction of a well-typed term in this finite function fragment preserves its original type. This includes reducing a domain, a lambda’s result annotation, an application argument, or a local initializer. The [checked typing proof](../../examples/FunctionTyping.agda) uses the same terms and conversion relation as the confluence proof above. It represents rigid declarations by outer assumptions and transparent declarations by acyclic definitions.
+
+For example, assume `A : (U 0)`. Let `T : (U 0)` have initializer `(let S (U 0) A S)`. Its body can return `(lam z T A z)` because the checker can unfold `T` to `A`. Reduce the initializer to `A` before reducing anything in the body. A checker that treats the new local binding as an arbitrary type would lose the justification for giving `z` the result type `A`. The proof transfers the body’s derivation to the context with the new initializer. Each use of the old defining equation follows by unfolding the new definition and converting between the two initializers. Discharging the outer let now gives the identity on `A`, still at the original type.
+
+The same proof establishes **uniqueness of typing up to conversion**. If a checked term has types `T` and `T′` in one context, those types convert. For an application, product injectivity gives conversion of the two codomains, and substituting the actual argument preserves it. For a product, the domain and codomain each have a unique universe level, so both derivations take the same maximum. These statements cover the annotated grammar at the start of this chapter. Each extra term form or profile reduction needs its own cases.
 
 ## Conversion in this fragment
 

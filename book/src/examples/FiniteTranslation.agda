@@ -24,9 +24,6 @@ encode (Lam A B t) = Bare (encode A) (guard (encode B) (encode t))
 encode (App f a) = App (encode f) (encode a)
 encode (Let A v t) = unused (encode A) (encode v) (encode t [ encode v ])
 
-renWeaken : ∀ ρ t → ren (liftR inner ρ) (ren suc t) ≡ ren suc (ren ρ t)
-renWeaken ρ t = renRen (liftR inner ρ) suc (λ i → suc (ρ i)) (λ i → refl) t ∙
-                sym (renRen suc ρ (λ i → suc (ρ i)) (λ i → refl) t)
 
 renEncode : ∀ ρ t → encode (ren ρ t) ≡ ren ρ (encode t)
 renEncode ρ (var i) = refl

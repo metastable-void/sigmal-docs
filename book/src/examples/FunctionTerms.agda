@@ -189,6 +189,10 @@ mutual
   subIdFields σ law (_▹_ {d} t ts) = cong₂ _▹_
     (subId (liftS d σ) (liftId d σ law) t) (subIdFields σ law ts)
 
+renWeaken : ∀ ρ t → ren (liftR inner ρ) (ren suc t) ≡ ren suc (ren ρ t)
+renWeaken ρ t = renRen (liftR inner ρ) suc (λ i → suc (ρ i)) (λ i → refl) t ∙
+                sym (renRen suc ρ (λ i → suc (ρ i)) (λ i → refl) t)
+
 renSingle : (ρ : Ren) (t a : Term) →
             ren ρ (t [ a ]) ≡ (ren (liftR inner ρ) t [ ren ρ a ])
 renSingle ρ t a =
