@@ -234,6 +234,21 @@ Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons 
 
 The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
+### Finding a contradiction in natural-number indices
+
+The search starts with a checked homogeneous equality `e : Eq Nat left right` in the branch’s motive. For a record of indices with an independent `Nat` field, congruence of its projection supplies that equality. A dependent field can instead give an equality with a transport still present in one endpoint. In that case the frontend must first justify a comparison at `Nat`, as the `count` function does in the [two-index example](#eliminating-at-two-dependent-indices). An implementation can then look for a constructor mismatch under a finite sequence of successors.
+
+| Exposed indices | Evidence the frontend can construct |
+| --- | --- |
+| `S x` and `S y` | Congruence of `pred` maps the current equality to `Eq Nat x y`. Continue on `x` and `y`. |
+| `0` and `S y` | Transport `unit` along the current equality in the zero/successor discriminator above. The result has type `Empty`. |
+| `S x` and `0` | Reverse the equality by equality elimination, then use the same discriminator. |
+| Two zeros, or either index still neutral | This search supplies no contradiction. |
+
+For example, an arm at index two facing a required index `S (S (S n))` can apply congruence twice. It obtains `Eq Nat 0 (S n)` and then `Empty`, even when `n` is unknown. In contrast, comparing `S n` with `S 0` leaves `Eq Nat n 0`. The substitution `n = 0` makes that equality reflexive. Treating a stuck comparison as a mismatch would drop a reachable arm.
+
+The [checked search and replay example](../../examples/NaturalCoverage.agda) represents each unreduced subexpression by a variable. A successful search records where the two constructor keys differ and how many successors surround them. Replay constructs a function from the assumed equality to `Empty` for **every** valuation of those variables. This certificate describes how to build an ordinary proof. The kernel still checks the resulting branch. A failed search leaves any other indices and any separately supplied proof available for coverage. For instance, it stops on `n` and `S n` even though a separate induction could rule out their equality.
+
 ### An accumulator with a dependent type
 
 Consider reversing a vector onto an existing vector. Fix `A : U 0` and write `revInto n xs m acc` for reversing `xs : Vec A n` onto `acc : Vec A m`. Define its output length `advance n m` by Nat elimination on `n` with result type `Nat -> Nat`. The zero branch returns `λ m. m` and the successor branch returns `λ k ih m. ih (S m)`. Thus `advance (S k) m` reduces to `advance k (S m)` even when both lengths are variables.
