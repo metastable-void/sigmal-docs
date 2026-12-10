@@ -405,3 +405,25 @@ module DefaultLookup where
 
   unequalLevels : lookupInner 0 (atLevel 2 (universe′ 1)) ≡ outerScope
   unequalLevels = refl
+
+-- The constructor result uses Box (I A), with I the ordinary identity on
+-- small types. A completed comparison with the header argument A succeeds.
+module ParameterPrefix where
+  Γ = param nil (U 0)
+
+  header : Formed Γ (var 0)
+  header = atLevel 0 (variable′ hereP)
+
+  argumentType : Formed Γ (App (Lam (U 0) (U 0) (var 0)) (var 0))
+  argumentType = atLevel 0 (apply′ (lambda (universe′ 0) (universe′ 0) (variable′ hereP))
+                                   (variable′ hereP))
+
+  compareArgument : Nat → Outcome
+  compareArgument k = outcome (Conversion.compare (WithNormalForms.conversion (WithBudget.service k))
+                              (param✓ nil✓ (universe′ 0)) argumentType header)
+
+  needsReduction : compareArgument 0 ≡ unfinished
+  needsReduction = refl
+
+  uniformArgument : compareArgument 1 ≡ accepted
+  uniformArgument = refl

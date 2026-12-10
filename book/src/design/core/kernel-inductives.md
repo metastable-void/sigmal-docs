@@ -22,7 +22,7 @@ The following equations use ordinary mathematical application and lambda notatio
 In a source family `D a₁ … aₙ`, the leading binders that every constructor passes through unchanged are its uniform parameters. The rest are its indices. The source elaborator computes the split once for the whole family.
 
 1. Resolve binders and expand constructor shorthand. An omitted constructor result stands for the family applied to its header arguments. Inspect the application of `D` in each constructor result and every recursive occurrence in its fields, including children selected by a function or record. Use the same transparent reductions as the declaration checker to expose these applications.
-2. Starting at the first argument, compare the actual argument at that position in **every** application with the corresponding fresh header variable by kernel conversion. Stop at the first position where any comparison fails. A constructor-local binder that shadows a header binder has a different identity. A stuck comparison cannot establish that a parameter stays fixed. When there are no constructors, the entire header is the uniform prefix.
+2. Starting at the first argument, compare the actual argument at that position in **every** application with the corresponding fresh header variable by kernel conversion. Stop at the first position with an argument that does not convert to the header variable. A constructor-local binder that shadows a header binder has a different identity. If a necessary comparison runs out of resources, the inferred split is incomplete. A smaller checking budget cannot turn a parameter into an index. When there are no constructors, the entire header is the uniform prefix.
 3. Record the two telescopes explicitly in the checked declaration, preserving binder order and dependencies. Recheck each constructor in the context of the parameters and its own fields. The constructor's result gives an expression for each index, using the parameters and fields in scope. To use a length `k` specific to a constructor, bind `k : Nat` among its fields as `Vec.Cons` does. The index telescope does not put an extra argument in scope for the constructor.
 
 The kernel takes the recorded split as input and checks the uniform arguments at every result and recursive occurrence. A consumer replaying the declaration needs no source text. A nominal family's desugaring adds its identity to the uniform parameters. It preserves the inferred split of the source arguments.
@@ -35,6 +35,18 @@ The kernel takes the recorded split as input and checks the uniform arguments at
 | `Free Op A` | `Op, A` | none | Each constructor result and the continuation's recursive child pass both variables unchanged. |
 
 For example, the checked header for `Vec` records parameters `[A : U 0]` and indices `[n : Nat]`. The checked header for `Eq` records parameters `[A : U 0, x : A]` and indices `[y : A]`. A caller still writes `Eq Nat 0 1`. The split determines what a constructor fixes and what the motive can vary during elimination.
+
+For example, an ordinary function can appear in a constructor result.
+
+```sigmal
+I = \ (T : $ { 0 }) -> $ { 0 } = T;
+Box = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Wrap : A -> Box (I A);
+};
+Box.Wrap Nat 7
+```
+
+After unfolding `I`, one beta step changes `I A` to `A`. The whole header is uniform, so `Box.Wrap` takes the type parameter and then its payload. The [finite checker fixture](../../examples/FunctionNormalization.agda) checks this argument comparison under a bound type variable. With the identity body already available it reports an unfinished check at zero steps and establishes conversion at one step. In contrast, the closed `0` in the result of `Vec.Nil` cannot convert to the header’s rigid length variable, so that position begins the index telescope.
 
 ## Checking a directly recursive declaration
 
