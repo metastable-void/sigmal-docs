@@ -44,6 +44,26 @@ Checking against an expected type uses conversion. If `Γ ⊢ t : A`, `B` is a w
 
 Conversion includes these equations under binders and in subterms, alpha-equivalence, and unfolding a local definition or a transparent checked definition. An opaque declaration stays stuck unless the selected [versioned kernel profile](index.md#trusted-reduction-rules) supplies a rule for that declaration. Each reduction must preserve the type up to conversion. For example, reducing the application above gives a term of type `B[a/x]`. The kernel applies [no function or record eta rule](type-system.md#conversion-and-proofs). A comparison dictionary is an ordinary argument and cannot add a conversion rule.
 
+### Substitution in a dependent context
+
+Suppose `Γ ⊢ a : A` and `Γ, x : A, Δ ⊢ t : T`. Here Δ is the ordered list of declarations after *x*. Substitution gives the following judgment.
+
+```text
+Γ, Δ[a/x] ⊢ t[a/x] : T[a/x]
+```
+
+Substitute in the type of each declaration in Δ and in the bodies of any local definitions there. For example, if Δ contains `y : P x`, the resulting context contains `y : P a`. Leaving its type as `P x` would leave a reference to a binder that has gone out of scope.
+
+For the concrete finite-level rules, follow the typing derivation together with the derivation that its context is well formed. Weakening allows a judgment to be used under additional well-formed declarations with fresh binders. At a use of *x*, use the derivation of `a : A`, weakened by the substituted later declarations. At a use of a later variable, its context entry gives precisely the substituted type. In a product or lambda, choose a fresh inner binder and apply substitution under it, including in the result annotation. At application, if *z* is the fresh product binder and *b* the argument, `B[b/z][a/x]` agrees up to renaming with `B[a/x][b[a/x]/z]`. The conversion case uses stability of the conversion equations under substitution. For the displayed β and let equations this follows from capture avoidance and composition of substitutions. Any additional profile rule used in the derivation must also support substitution in its context.
+
+A local definition needs a slightly different premise. Given `Γ ⊢ v : A` and `Γ, x : A = v, Δ ⊢ t : T`, discharge *x* by substituting its checked body *v* throughout the judgment. Any conversion in the derivation that unfolded *x* to *v* then compares the substituted body with itself. Substituting an arbitrary value of type *A* for this definition could invalidate such a conversion.
+
+### Why the application and let equations preserve types
+
+For the application of a lambda at its declared product, the lambda rule already checks `Γ, x : A ⊢ t : B`. The application checks `Γ ⊢ a : A` and has type `B[a/x]`. Substitution with an empty Δ gives the reduct `t[a/x]` that same type. The let rule checks its body under the actual local definition and assigns the whole expression type `B[v/x]`. Discharging that definition gives the same type for `t[v/x]`.
+
+These derivations use the product or definition supplied by the typing rule itself. If a lambda’s type was converted before application, the full preservation proof must also show that convertible product types agree on their domains and corresponding codomains. Other obligations include reduction in contexts and each profile’s primitive rules. The next chapters give the principal cases for [record projection](kernel-records.md#why-literal-projection-preserves-types) and [inductive elimination](kernel-inductives.md#why-a-constructor-step-preserves-its-motive).
+
 ## Conversion in this fragment
 
 Conversion compares well-typed terms in the same context under the same kernel profile. A reference implementation for the finite-level terms in this chapter can normalize both sides and compare the results as follows.

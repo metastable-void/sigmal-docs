@@ -61,6 +61,14 @@ Pass the constructor's original field arguments to its branch in telescope order
 
 In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The `Step` branch below receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
 
+### Why a constructor step preserves its motive
+
+Fix checked parameters, motive, and branches. Suppose constructor *C* at fields *v* returns `D params j`. The principal elimination on `C v` has type `P j (C v)`, with parameters implicit here. The field telescope supplies the first arguments to the branch. For a direct child `w : D params i`, the same elimination at *i* already has type `P i w` by its typing rule. No reduction of the child is needed to check this argument. For a function field the lambda rule types the child result under its argument binder. For a record field, projection types each child at its own dependent indices. When several hypotheses are packaged, record introduction checks each under its corresponding key.
+
+Applying the branch to these fields and hypotheses [substitutes them into its declared result](kernel.md#substitution-in-a-dependent-context). That result is exactly `P j (C v)`, up to conversion. Strict positivity and the permitted child shapes govern which eliminations the computation equation can generate. Checking that both sides have the same type is one part of the argument for a recursor. Termination also requires the structural recursion argument.
+
+For `Vec.Cons A n x xs`, the child call has type `P n xs`. The branch applied to `n`, `x`, `xs`, and that call has type `P (S n) (Vec.Cons A n x xs)`. A branch returning the child result directly would fail for a general motive. The [vector fixture](../../examples/DependentReductions.agda) checks this equation with the motive and both branches left as parameters.
+
 ## Comparing separately declared families
 
 For two already checked, singly recursive structural family declarations, compare their definitions under a correspondence for the two recursive binders. This compares the finite declarations without repeatedly unfolding a reference to the family currently being compared.

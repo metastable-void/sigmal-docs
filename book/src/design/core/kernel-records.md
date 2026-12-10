@@ -49,3 +49,27 @@ The first field type belongs to `(U 1)` and the second to `(U 0)`, so `R : (U 1)
 ```
 
 Take `d` to be `(rec R [(default, zero), (A, Nat)])`. Substituting into the second field's type gives `Nat`, so the initializer `zero` checks. The projection reduces to `zero`, and its type reduces to `Nat`. Replacing `zero` with `(U 0)` fails the initializer check. Replacing the key `default` with a second `A` fails the key check before projection.
+
+## Why literal projection preserves types
+
+Let `r` be a literal checked at a record type with field types `Aᵢ`, binders `xᵢ`, and keys `kᵢ`. For field *i*, introduction checks the initializer `vᵢ` at `Aᵢ[vⱼ/xⱼ]` for all earlier fields *j*. Projection assigns `get r kᵢ` the type `Aᵢ[(get r kⱼ)/xⱼ]` over those same fields. Each earlier projection reduces to its initializer. By conversion under the field type, the two types agree. The reduct `vᵢ` therefore checks at the projection’s type. The argument proceeds in the declared dependency order, even if the literal lists its entries by key in a different order.
+
+Here the last field depends on both an earlier function and its argument.
+
+```sigmal
+Package : $ { 1 } = &{
+    Carrier : $ { 0 };
+    item : Carrier;
+    Family : Carrier -> $ { 0 };
+    payload : Family item;
+};
+readBack = \ (A : $ { 0 }) (x : A) (P : A -> $ { 0 }) (y : P x) -> P x = {
+    d : Package = &{ payload = y; Family = P; item = x; Carrier = A; };
+    d.payload
+};
+readBack
+```
+
+With `d` in scope, `d.payload` has type `d.Family d.item`. Unfolding `d` and selecting those fields gives `P x`, the type of `y`. Replacing the stored item with another variable `other : A` would require `P other` for the payload. Having `y : P x` alone would no longer suffice.
+
+A [standalone Agda fixture](../../examples/DependentReductions.agda) checks this reduction and the [capture-avoidance example](kernel.md#worked-judgments) by reflexivity with open arguments. It disables cumulativity and record eta. In a scratch directory containing the fixture, run `agda --no-libraries DependentReductions.agda`. This checks the examples shared by the two calculi. The general Sigmal preservation obligation still applies to every reduction its kernel profile admits.
