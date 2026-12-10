@@ -2,7 +2,9 @@
 
 At the lowest Sigmal layer, every machine operation and every resource it uses must be explicit. The entry contract identifies the memory the execution environment supplies and any CPU or device facilities the program can use. This rule applies even on a freestanding target with a single address space.
 
-For example, an interface could express a one-byte RAM read as `machine.load8 memory offset`. The caller supplies the machine interface, the memory to read, and the offset within it. For a valid offset, the expression describes a computation that returns the byte when executed.
+Expressions at this layer follow the same pure evaluation rules as the rest of Sigmal. For example, `machine.load8 memory offset` can denote a computation of type `M U8`. Evaluating the expression constructs the computation. Executing it at a valid offset reads the byte currently in memory. A store works similarly. Constructing it leaves memory untouched, and executing it can update memory in place.
+
+When the target implementation is known, the compiler may lower a sequence of these operations directly to load and store instructions, preserving their observable behavior. The source-level effect interface requires neither a runtime allocation for each operation nor a copy of the memory.
 
 The next layer gives that memory structure. For example, it can reserve regions for different uses or build an allocator over a region. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. How each target represents and supplies memory at entry remains open.
 
