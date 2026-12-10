@@ -33,6 +33,21 @@ For example, a profile can define a checked rational constructor with fields `p 
 
 The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof implementation of Euclid’s algorithm](well-founded-recursion.md). It constructs the ordinary checked record for `1/2`, `−1/2`, and `0/1`. For `2/4`, `0/7`, or any numerator over zero it returns no value. The equality checked for `1/2` compares the entire decoded record with the ordinary constructor applied to 1, 2, and reflexivity.
 
+## The terminator in a C string
+
+At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.
+
+| Source | Payload after escape processing | Complete interface bytes | Result |
+| --- | --- | --- | --- |
+| `c""` | empty | `00` | Empty C string |
+| `c"\xff"` | `FF` | `FF 00` | One payload byte, which need not be UTF-8 |
+| `c"\u{e9}"` | `C3 A9` | `C3 A9 00` | Two payload bytes |
+| `c"A\0B"` | `41 00 42` | `41 00 42 00` | Embedded zero, rejected at either boundary |
+
+Replaying `FF` as a complete C string fails because the required final zero is missing. Replaying `FF 00 00` fails because the first zero has a byte after it. Appending a missing terminator or dropping bytes after the first zero would accept malformed interfaces. Each sequence is a valid `ByteString`, whose carrier preserves every supplied byte.
+
+One ordinary checked construction uses an end constructor and a constructor that prepends one nonzero octet. Encoding end writes the one terminator. The [Agda fixture](../../examples/CStringLiteral.agda) proves that replaying the encoding recovers every value and that re-encoding any successful replay recovers every input byte. It also proves, for every sequence of source payload bytes, that appending a zero and replaying gives exactly the source decoder’s result, including rejection. This construction describes an immutable value. A foreign call that needs its address must still arrange readable target storage. [C pointer contract](../ffi.md#abi-contract)
+
 ## Floating-point conversion
 
 Compare closed floating-point values by format and bits. For binary32, `00000000` and `80000000` denote distinct zeros. The NaN with bits `7FC00001` converts to itself and differs from `7FC00002`. A checker can compare the bit vectors as integers without loading a signaling NaN into a floating-point register. A profile using an ordinary wrapper around bits must preserve all of those distinctions in its expansion.

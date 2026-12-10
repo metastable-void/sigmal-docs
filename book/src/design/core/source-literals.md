@@ -96,7 +96,7 @@ At expected type `Nat`, the resulting core numeral obeys the [zero and successor
 
 ## Literal contents
 
-A text literal has type `Text`, a finite sequence of Unicode scalars. A byte literal has type `ByteString`, a finite immutable sequence of bytes. A C-string literal has type `CString`, whose byte sequence ends in a single NUL and has no earlier NUL. Length is part of the value. For example, `b"A"` and `b"AB"` both check at `ByteString`, and `c""` and `c"AB"` both check at `CString`. These are pure values on every target. Obtaining a length-indexed vector or a pointer into target memory requires an explicit operation. [Collection types](../collections.md)
+A text literal has type `Text`, a finite sequence of Unicode scalars. A byte literal has type `ByteString`, a finite immutable sequence of bytes. A C-string literal has type `CString`, whose byte sequence ends in a single NUL and has no earlier NUL. Length is part of the value. For example, `b"A"` and `b"AB"` both check at `ByteString`, and `c""` and `c"AB"` both check at `CString`. These are pure values on every target. Obtaining a length-indexed vector or a pointer into target memory requires an explicit operation. [Collection types](../collections.md) [Replaying the terminator](kernel-literals.md#the-terminator-in-a-c-string)
 
 At the start of a token, `b"` and `c"` each introduce a single literal. Whitespace keeps the prefix separate, so `b "foo"` and `c "foo"` apply the ordinary bindings `b` and `c` to a text argument. A comment also separates the tokens. In `b::[note]::"A"`, the name `b` is followed by the text argument `"A"`.
 
