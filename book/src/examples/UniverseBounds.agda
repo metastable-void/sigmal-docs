@@ -2,7 +2,7 @@
 
 module UniverseBounds where
 
-open import Agda.Primitive using (Level; Setω)
+open import Agda.Primitive using (Level; lzero; lsuc; Setω)
 open import Agda.Builtin.Nat using (Nat; zero; suc)
 open import Agda.Builtin.Bool using (Bool; true; false)
 
@@ -40,3 +40,33 @@ oneIsLeast k bound = bound zero
 
 falseHasNoFiniteBound : (k : Nat) → Bound false k → Empty
 falseHasNoFiniteBound k bound = aboveSelf k (bound k)
+
+asLevel : Nat → Level
+asLevel zero = lzero
+asLevel (suc n) = lsuc (asLevel n)
+
+record Packet : Setω where
+  field
+    n       : Nat
+    Carrier : Set (asLevel n)
+    item    : Carrier
+
+open Packet
+
+small : Packet
+small = record { n = 0; Carrier = Nat; item = 7 }
+
+large : Packet
+large = record { n = 1; Carrier = Set; item = Nat }
+
+unpack : (p : Packet) → Carrier p
+unpack p = item p
+
+data _≡_ {A : Set} (x : A) : A → Set where
+  refl : x ≡ x
+
+readSmall : unpack small ≡ 7
+readSmall = refl
+
+readLarge : unpack large
+readLarge = 7

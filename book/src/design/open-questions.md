@@ -91,6 +91,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 79 (settled) | [How does a recursive call supply a decrease proof?](core/well-founded-recursion.md) | The function-value shorthand binds a callback that accepts the smaller input and its proof. It expands to the ordinary checked accessibility recursor. |
 | 80 (settled) | [Does the ownership layer need a second type system?](ownership.md#one-typing-judgment-with-usage-information) | Use the ordinary typed term and its conversion rules. Safe checking also accounts for moves, loans, captures, and cleanup at each relevant occurrence. |
 | 81 (settled) | [What if a product over `Nat` has an unknown level?](core/type-system.md#checking-a-symbolic-product-level) | Carry its level symbolically through checking and replay. Specialization simplifies it. A use at a particular level still requires conversion. |
+| 82 (settled) | [May a record store a level along with a type at that level?](core/kernel-records.md#a-universe-level-stored-in-a-record) | Yes. Close the finite field level over the stored `Nat` with the same symbolic supremum used for products. Projecting the item retains its dependent type. |
 
 ## Core and proof checking
 

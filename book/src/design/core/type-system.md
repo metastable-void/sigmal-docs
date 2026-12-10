@@ -122,6 +122,8 @@ A closed symbolic level can also remain unresolved. For example, define `slowZer
 
 For fixed product or record levels, use the ordinary maximum, including `max(k, S k) = S k` for finite `k`. Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
 
+A product with domain level ω and a pointwise finite codomain level has level ω, even when that finite level depends on the argument. The domain already supplies the maximum. For example, this rule types the [projection function on a record carrying its own level](kernel-records.md#a-universe-level-stored-in-a-record).
+
 Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
 
 #### A level that changes after specialization
@@ -145,7 +147,7 @@ The [Agda fixture](../../examples/UniverseBounds.agda) proves that 1 is the leas
 
 ## Records and dependent fields
 
-The [kernel rules for records](kernel-records.md) define formation, field checking, structural comparison, and projection for concrete keys. A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies.
+The [kernel rules for records](kernel-records.md) define formation, field checking, structural comparison, and projection for concrete keys. A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies. A record can also [store its own finite universe level](kernel-records.md#a-universe-level-stored-in-a-record) and expose a value at the corresponding type.
 
 ```sigmal
 HasDefault = &{

@@ -58,7 +58,7 @@ The [closed literal rules](core/kernel-literals.md) specify how a checker valida
 
 ### K3. Universe formation
 
-The [finite and symbolic level rules](core/type-system.md#checking-a-symbolic-product-level) handle exact finite levels, fixed maxima, successors, and a natural-number binder with a pointwise finite body level. The [specialization test](core/type-system.md#a-level-that-changes-after-specialization) reduces the same checked level to 1 or ω. Independent checkers must preserve the binder and its dependencies on replay. [Explicit lifts](core/type-system.md#crossing-finite-universe-levels) remain necessary across distinct finite levels. General dependent record and inductive formation, other binder domains with varying levels, and a metatheory for the whole level language remain open.
+The [finite and symbolic level rules](core/type-system.md#checking-a-symbolic-product-level) handle exact finite levels, fixed maxima, successors, and a natural-number binder with a pointwise finite body level. The [specialization test](core/type-system.md#a-level-that-changes-after-specialization) reduces the same checked level to 1 or ω. Independent checkers must preserve the binder and its dependencies on replay. [Explicit lifts](core/type-system.md#crossing-finite-universe-levels) remain necessary across distinct finite levels. [Record formation](core/kernel-records.md#a-universe-level-stored-in-a-record) now closes a finite field level over a single preceding natural field. Joint dependence on several stored fields, general inductive formation, other binder domains with varying levels, and a metatheory for the whole level language remain open.
 
 ### K4. Static arguments under binders
 

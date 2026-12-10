@@ -22,6 +22,36 @@ In `RecT`, field binder `xᵢ` scopes over the types of subsequent fields. The p
 
 All substitutions preserve binding. A checker can keep a substitution environment instead of repeatedly copying terms.
 
+### A universe level stored in a record
+
+A record can carry both a natural number and a type at the level it denotes. This unit packages `7` with its type `Nat`. The stored level is zero. The type `Packet` itself lives at ω.
+
+```sigmal
+Packet = &{
+    n : Nat;
+    Carrier : $ { n };
+    item : Carrier;
+};
+small : Packet = &{ n = 0; Carrier = Nat; item = 7; };
+small
+```
+
+Compute the universe of the record **type** when checking its declaration. First infer each field type’s level in its field context. Express its contribution to the record’s level in the enclosing context as follows.
+
+- If the normalized level is well formed in the enclosing context alone, use it directly. The field type itself may still mention earlier fields.
+- If the level is pointwise finite and well formed with just one additional earlier field `n : Nat`, close that binder with [`supNat(n. L)`](type-system.md#checking-a-symbolic-product-level). Keep outer parameters free. Use the checked identity of the binder even if another field or parameter has the same spelling.
+- Take the maximum of the contributions, with zero for an empty record. The maximum is associative, commutative, and idempotent, with zero as its identity. Reordering independent fields preserves the level as well as the [record type](#structural-comparison).
+
+Here the three levels before closing field binders are `0`, `S n`, and `n`. The last two each give ω, so their maximum with zero is ω. Constructing `small` specializes the field checks to `Nat : $ { 0 }` and `7 : Nat`. Another value of the very same record type can store `n = 1`, `Carrier = $ { 0 }`, and `item = Nat`. At that level, substituting `Carrier = Nat` would fail the exact-universe check. Supplying only small values never lowers the universe of the declared record type.
+
+For an outer parameter `f : Nat -> Nat`, the type `&{ n : Nat; Carrier : $ { f n }; }` has level `supNat(n. S (f n))`. It can travel through a checked interface before `f` is known. Substituting a function that always returns zero gives level 1. Substituting the identity gives ω.
+
+Closing each field’s level separately matters on replay. Add a second field `B : $ { g n }` and specialize `g` to a function that always returns 7. Its contribution reduces to 8, leaving `max(supNat(n. S (f n)), 8)`. Rechecking the specialized source yields the same level, including when the independent fields `B` and `Carrier` are exchanged. Different fields can depend on different natural fields by the same rule. Joint dependence within one level expression still needs a further formation rule.
+
+If a producer exports `p : Packet`, its consumer has `p.Carrier : $ { p.n }` and `p.item : p.Carrier`. It can return the item at that dependent type even while both projections are neutral. Returning it as a `Nat` would require the carrier to convert to `Nat`, or an explicit transport along suitable evidence. An unknown carrier at level zero can still be `Bool`.
+
+The function `\ (p : Packet) -> p.Carrier = p.item` also has a well-formed function type. Its domain type lives at ω, and its result type lives at the finite level `p.n` for every `p`. The domain level already bounds every result level, so their maximum is ω. This product calculation supplies no lift on the projected value. The [Agda fixture](../../examples/UniverseBounds.agda) checks both package literals and the dependent projection, using a conversion from natural numbers to Agda levels.
+
 ### Collisions between computed keys
 
 Check key distinctness after normalizing the key expressions. For example, with `n = .std.core.NatSym 16;`, the type `&{ @{ n } : Nat; @{ .std.core.NatSym 0x10 } : Bool; }` repeats one natural-number key and fails formation. Replacing the second key with `.std.core.TextSym "16"` gives distinct keys because the constructors differ. A second alias for `n` from another compile unit would give the same collision.
