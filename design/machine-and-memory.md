@@ -14,6 +14,14 @@ A layer above raw memory can expose a region with a known byte length. Its check
 
 A bounds check establishes that the offset is inside the region. A machine fault during an in-bounds load follows the target's contract. See [Errors and abort](errors.md) for how callers handle or propagate a returned error.
 
+## Storage identity and overlapping regions
+
+A memory value identifies storage. Passing it to a function preserves that identity. Deriving a subregion changes the range of offsets in view and preserves the identity of each byte in that range.
+
+Consider a 16-byte region `r` of ordinary RAM with byte 4 initially zero. Let `s` be a four-byte subregion starting at offset 4 of `r`. In a single thread, sequence a store of `42` at offset 0 of `s` followed by a checked read at offset 4 of `r`. Constructing the store leaves the byte at zero. If both accesses succeed and there is no intervening write, the read must return `Ok 42`. Both offsets designate the same byte.
+
+This outcome is required of a pure memory model and of compiled programs. A pure model can represent regions as views into one explicit memory state and pass the state produced by the store to the read.
+
 ## Machine operations
 
 The target determines which operations it supports. On a bare WebAssembly target, a memory operation can address linear memory. On a machine with a memory-mapped device, target-specific code can access device registers. An operation on a device is observable and belongs to the execution interface. Compile-time normalization cannot perform it.
@@ -37,4 +45,4 @@ The pure core gives values immutable semantics. A backend needs representations 
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-Ownership, borrowing, aliasing rules, and deterministic destruction are [open design questions](open-questions.md).
+Ownership, borrowing, guarantees of exclusive access, and deterministic destruction are [open design questions](open-questions.md).
