@@ -42,6 +42,8 @@ In a different scope, the caller can give `-` a generic binding and pass the dic
 
 The call reduces to `i32Neg.neg 1`. With this generic binding, `-1` is a type error because the first argument must be a type. Supplying `I32` fixes the operand type but still leaves the caller free to choose any `Neg I32` dictionary. The checker never infers that choice from the numeral.
 
+Wrapping and saturating negation each have type `I8 -> I8`, so either can supply `Neg I8`. Their addition counterparts can supply `Add 0 I8`. A caller can also bind `-` directly to checked negation, whose type is `I8 -> Result I8 E`, and match on the result. The binding selects the [overflow policy](core/type-system.md#fixed-width-arithmetic).
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.
@@ -82,5 +84,7 @@ A conversion between interfaces is an ordinary function. For instance, given `m 
 ## Laws and optimization
 
 The operations in these examples carry no proofs of laws. Code that needs a law, such as associativity of an operation, must receive evidence for it. A dependent dictionary can include the proof in a field after the operation it mentions.
+
+Signed saturating addition gives a concrete counterexample to associativity. In `I8`, adding 127 and 1 saturates to 127, then adding −1 gives 126. Adding 1 and −1 first gives zero, so the other grouping gives 127. An `Add 0 I8` dictionary alone cannot justify regrouping those additions.
 
 The compiler may inline a projection or specialize a known dictionary. Any optimization must preserve the caller's choice of implementation. Any future notation for monadic sequencing must desugar to operations on an explicit dictionary.

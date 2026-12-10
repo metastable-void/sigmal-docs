@@ -34,6 +34,24 @@ For example, `I8` ranges from −128 through 127 inclusive. Converting either en
 
 **Low-bit extraction** is a separate explicit operation. For a positive bit count *k*, it takes the low *k* bits of the input’s 2-adic expansion and returns their unsigned value, the least nonnegative residue modulo 2ᵏ. Extracting eight bits from −1 gives `255 : U8`. Extracting eight bits from 256 gives `0 : U8`.
 
+### Fixed-width arithmetic
+
+For signed and unsigned fixed-width integers, the library provides checked, wrapping, and saturating addition, subtraction, multiplication, and negation. Each operation takes operands of one integer type `T`. Its contract is defined by the exact mathematical result *r*, the width *w* of `T` in bits, and the range of `T`.
+
+- **Checked** arithmetic returns `Result T E`. An in-range result yields `Ok` carrying *r*. A result below the minimum or above the maximum yields `Err` carrying an overflow error.
+- **Wrapping** arithmetic returns the unique value of `T` congruent to *r* modulo 2ʷ. For a signed type this interprets the low *w* bits in two’s complement.
+- **Saturating** arithmetic returns *r* when it fits, the minimum of `T` when *r* falls below it, and the maximum when *r* exceeds it.
+
+| Operation on already-typed operands | Checked | Wrapping | Saturating |
+| --- | --- | --- | --- |
+| Negate −128 in `I8` | `Err` | −128 | 127 |
+| Add 1 to 255 in `U8` | `Err` | 0 | 255 |
+| Subtract 1 from 0 in `U8` | `Err` | 255 | 0 |
+| Multiply −65 by 2 in `I8` | `Err` | 126 | −128 |
+| Add 1 to 126 in `I8` | `Ok 127` | 127 | 127 |
+
+These policies apply after the operands have been checked. The [literal rules](syntax.md#literals) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
+
 ## Functions
 
 The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` under that binding, with finite levels `u` and `v` in scope outside the binder, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.
