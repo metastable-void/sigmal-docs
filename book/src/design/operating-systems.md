@@ -51,6 +51,33 @@ lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /
 
 A Rust parent ran this image under OVMF on an emulated x86-64 machine. The firmware booted the parent from a volume. The parent then loaded the embedded child with a null device path, observed its status, and detected the invalid buffer. This exercises firmware entry and loading for a prospective Sigmal target. The first compiler’s required artifact tests cover [bare Wasm and ELF](compiler-library.md#acceptance-test).
 
+### Replaying the parent and child in QEMU
+
+The [Rust parent](../examples/firmware-parent.rs) embeds `child.efi` at build time and calls the image services through the [r-efi 5.3.0 bindings](https://github.com/r-efi/r-efi/tree/v5.3.0). In a fresh directory, place the parent, the linked child, and the unpacked `r-efi-5.3.0` crate. With the Rust target `x86_64-unknown-uefi` installed, build the parent as the boot application.
+
+```sh
+mkdir -p boot/EFI/BOOT
+rustc --edition=2018 --target x86_64-unknown-uefi --crate-name r_efi \
+  --crate-type rlib r-efi-5.3.0/src/lib.rs -o libr_efi.rlib
+rustc --edition=2024 --target x86_64-unknown-uefi -C opt-level=s -C panic=abort \
+  --extern r_efi=libr_efi.rlib firmware-parent.rs -o boot/EFI/BOOT/BOOTX64.EFI
+```
+
+Set `OVMF_CODE` and `OVMF_VARS` to a matching x86-64 firmware image and variable-store template whose policy permits the fixture. Give the guest a private copy of the variable store and the scratch boot directory. The parent reports through QEMU’s `isa-debug-exit` device at port `0xf4`.
+
+```sh
+cp "$OVMF_VARS" vars.fd
+status=0
+qemu-system-x86_64 -machine q35,accel=tcg -m 128M \
+  -display none -serial none -monitor none -nic none -no-reboot \
+  -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+  -drive if=pflash,format=raw,file=vars.fd -drive format=raw,file=fat:rw:boot \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+test "$status" -eq 85
+```
+
+The success report is 42, which the device exposes as process status 85. The parent checks the return from `StartImage` and requires a format or unsupported-image error for the 512 zero bytes. As a control, change the child’s observed return from `EFI_ABORTED` to `EFI_SUCCESS`, relink it, and rebuild the parent so it embeds the changed bytes. The parent then reports 12, giving process status 25. Both images loaded, but only the original passed the call test.
+
 ### When a failed load supplies an image handle
 
 UEFI’s `LoadImage` has two policy-related failures with different ownership consequences. With `EFI_ACCESS_DENIED` the firmware declines to load the image and returns a null handle. With `EFI_SECURITY_VIOLATION` it creates a loaded-image handle, but the current policy forbids starting that image. The parent can unload the unstarted image through boot services. A raw binding must interpret each status together with the outputs that its contract defines. [UEFI 2.10 image services, §§7.4.1–7.4.3](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#image-services)

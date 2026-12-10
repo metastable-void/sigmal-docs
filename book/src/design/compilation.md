@@ -224,6 +224,18 @@ The first native artifact covered by reproducible mode is an x86-64 ELF shared l
 
 Packaging and signing are separate steps with their own inputs. Reproducibility guarantees for their outputs, for native executables, and for other targets such as PE and EFI remain open.
 
+#### An explicit timestamp in a firmware image
+
+The [x86-64 EFI child](operating-systems.md#an-x86-64-uefi-application-loaded-from-memory) also gives a small test of a PE linker input. In two independent directories, compile the child with LLVM 20.1.8 and link each object with LLD 23.1.5 using the commands below. The timestamp applies to the child image’s COFF header. [PE/COFF file header](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#coff-file-header-object-and-image)
+
+```sh
+llc -filetype=obj firmware-entry.ll -o child.obj
+lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib \
+  /machine:x64 /timestamp:0 /out:child.efi child.obj
+```
+
+The complete 1,024-byte unsigned images matched at timestamp zero. Both builds also matched each other with `/timestamp:1`. Comparing the two timestamps changed one byte, in the header field. The [firmware parent](operating-systems.md#replaying-the-parent-and-child-in-qemu) loaded a child with each timestamp and observed the expected return from both. This measures the unsigned fixture under the specified tools. Packaging, signing, and a reproducibility guarantee for EFI artifacts remain open.
+
 #### Calling the native checksum
 
 For the native fixture, emit position-independent x86-64 code through LLVM and link an ELF64 shared object for the System V LP64 C ABI. The ordinary loader of a compatible host process maps the object and resolves the unversioned function symbol `checksum`. The caller supplies a valid call stack and the borrowed input range on each call. The shared object exports one application function and needs no external functions, shared-library dependencies, allocator, initialization routine, or process entry point for this computation. The test executable may itself use its usual C runtime. [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI) · [ELF dynamic linking](https://gabi.xinuos.com/elf/08-dynamic.html)

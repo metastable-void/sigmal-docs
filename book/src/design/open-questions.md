@@ -209,7 +209,7 @@ Decision 13 covers the [native linker’s output](compilation.md#native-linker-o
 
 The book’s C caller and WebAssembly test script also ran against the same Rust implementation built in two independent directories. Both callers got `314` for the bytes `17, 42, 255` and `297` for the last two. The empty calls returned `0` with `(NULL, 0)` in C and `(65536, 0)` in Wasm. ELF inspection found only `checksum` as a public function, with no unresolved symbols or `DT_NEEDED` entries. Comparing the two builds of each target gave byte-identical shared libraries and byte-identical Wasm modules. [C caller](compilation.md#calling-the-native-checksum) · [Wasm caller](compilation.md#a-memory-contract-for-the-checksum-fixture)
 
-Which native artifact should gain the guarantee next? A package or a signed image would need its own specification of inputs and a comparison of the final bytes produced by that step. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
+The [unsigned EFI child](compilation.md#an-explicit-timestamp-in-a-firmware-image) reproduced with a pinned timestamp. Changing that input changed the header while preserving the observed behavior in firmware. Which native artifact should gain a reproducibility guarantee next? A package or signed image would need its own inputs and a comparison of the final bytes. [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/)
 
 ### What should be verified first?
 
