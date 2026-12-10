@@ -30,6 +30,28 @@ The target maps a requested version to a binding it can distinguish, for example
 
 For an output parameter, specify which returns initialize it and which grants the caller receives on each path. Read the output only where the foreign contract defines it. For example, a firmware load can return a policy error alongside an owned image handle. [UEFI load outcomes](operating-systems.md#when-a-failed-load-supplies-an-image-handle)
 
+### Calling a C function with a variable argument list
+
+A fixed Sigmal operation can call a C function declared with `...`. Its binding gives the fixed C prototype and the types and order of the trailing arguments for that call. For example, take this x86-64 System V LP64 import.
+
+```c
+int inspect(float fixed, int count, ...);
+```
+
+The provider's contract requires two trailing C `int` values followed by `count` values of type `double`. Two Sigmal operations can use the same external symbol. The short operation supplies the two integer samples and fixes `count` at zero. The long one fixes it at eight and supplies eight floating-point samples as well. Each has an ordinary fixed Sigmal type and constructs a request for the foreign handler. The declaration alone does not tell the linker what `inspect` will read. A safe binding must obtain that contract from the provider and establish it at each call.
+
+Map the Sigmal arguments to their declared C types, then apply C’s default argument promotions to the trailing arguments. Here the signed and unsigned byte samples −7 and 250 both promote to 32-bit C `int` with their values preserved. A trailing C `float` promotes to `double`. Passing binary32 `0.1f` therefore delivers the exact widening of the already rounded binary32 value. The named `float fixed` still uses the declared `float` representation. The C callee reads the two integers with `va_arg(args, int)` and each trailing sample with `va_arg(args, double)`. [C11 committee draft, §§6.5.2.2 and 7.16.1.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)
+
+The LLVM call carries the variadic function type `i32 (float, i32, ...)` and the promoted operands. On this ABI, `al` supplies an upper bound, at most eight, on the number of vector registers used for the whole call. With the named float in `xmm0`, the short fixture uses one. The long call also uses `xmm1` through `xmm7` and passes the eighth trailing double on the stack. Disassembling the LLVM 20.1.8 object showed `al` set to one and eight respectively. A callee that saves all its vector argument registers whenever `al` is nonzero can return the expected values even if a caller supplies too small a nonzero bound. [LLVM call instruction](https://releases.llvm.org/20.1.0/docs/LangRef.html#call-instruction) · [x86-64 psABI, variable argument lists](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+To run the [LLVM adapters](../examples/variadic-import.ll) and [C provider and caller](../examples/check-variadic.c), copy them into one directory on the target and run the following commands. The provider returns 17 for the short input and 42 for the long input. Changing a sample while keeping the same ABI types returns −1.
+
+```sh
+llc -O2 -relocation-model=pic -filetype=obj variadic-import.ll -o adapter.o
+cc -std=c11 -O2 check-variadic.c adapter.o -o check-variadic
+./check-variadic
+```
+
 ### When a foreign binding fails
 
 | Input | Required outcome |
