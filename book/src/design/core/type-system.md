@@ -319,3 +319,13 @@ Bound references also let a site occur in its own declaration without embedding 
 | Re-export a key through two intermediate units | Both paths refer to the original site. Neither intermediate unit creates a new key. |
 
 A value carrying a local symbol may escape its defining scope. Direct projection can use that value as its key. A wildcard cannot invent an identifier spelling for it. On replay, resolve references against the identified producer inputs and preserve the normalized site correspondence. Matching display names alone cannot establish it.
+
+#### Referring to a site in its own normalized declaration
+
+Suppose a declaration introduces a local symbol, binds it to `x`, and returns a pair containing `x` twice. How can the key include the normalized declaration when that declaration itself mentions the key?
+
+Normalize the body with a bound reference for each introduction. In this example, call the binder `s`. Substituting for `x` gives the template `pair(ref(s), ref(s))`. A completed key can now refer to the logical unit, the owning declaration, this finite template, and the binder `s`. Both elements of the pair carry the same key. If the declaration instead introduces a separate symbol for each element, its template has two distinct binders. The distinction survives even when both symbols have the same display name.
+
+This construction assumes the checker has tracked each reference to its introduction. A producer can store the template once and use private slot numbers for its references. A consumer that renumbers the slots must preserve which binder each slot denotes. Sharing identical subtrees preserves that correspondence only if their bound references agree. References to opaque declarations outside the owner retain their checked identities as usual.
+
+The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../compile-units.md#replaying-two-nominal-types-with-the-same-payload)
