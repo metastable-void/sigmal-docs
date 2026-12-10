@@ -69,3 +69,16 @@ The guest ran the libraries’ Linux-targeted runtimes against its own service i
 | Extent of the application stack touched, measured against a fill pattern after the run | 19,880 bytes |
 
 The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The acceptance test still needs the Sigmal frontend, its public Rust and C interfaces, and measurements on representative compile units.
+
+### Including only the Wasm target
+
+An x86-64 kernel that emits only Wasm needs LLVM’s WebAssembly target. Its own CPU architecture need not appear in the compiler’s output target list. LLD 20.1.8’s Wasm driver initializes every backend configured into that driver, even for a link containing only relocatable objects. Selecting the Wasm linker entry point alone can therefore pull other code generators into a static image. LLVM’s `LLVM_TARGETS_TO_BUILD` setting controls the configured list. [LLD Wasm driver initialization](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Driver.cpp#L80-L89) · [LLVM target configuration](https://releases.llvm.org/20.1.0/docs/CMake.html#llvm-related-variables)
+
+Two builds of the same Wasm-only exercise used the pinned driver source and static LLVM libraries. The first driver registered the distribution’s configured targets. The second was compiled with WebAssembly as its sole target and linked with the other target archives omitted. After linking a module, a request for an x86-64 code generator succeeded in the first guest and reported an unavailable target in the second.
+
+| Wasm-producing x86-64 guest | Stripped boot image |
+| --- | ---: |
+| Driver with the full target list | 109,547,400 bytes (104.5 MiB) |
+| Driver with only WebAssembly | 37,494,920 bytes (35.8 MiB) |
+
+The smaller image completed the C and Rust calls, both ordinary link failures, and the successful retries in a 56 MiB guest. Its three returned Wasm modules matched the larger guest’s bytes and the previously exercised modules returning 42, 43, and 42. It recorded no path or descriptor calls during compilation. Runs with 48 and 52 MiB did not complete in this harness. The smallest usable RAM budget for a production port remains unmeasured.
