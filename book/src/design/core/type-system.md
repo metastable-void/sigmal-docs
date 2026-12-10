@@ -53,7 +53,7 @@ For example, `I8` ranges from −128 through 127 inclusive. Converting either en
 
 ### Extracting a chosen number of bits
 
-For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. A value of `Fin M` represents a natural number strictly below *M*. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings.
+For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
 
 ```sigmal
 \ (k : Nat) -> Positive k -> Int -> Fin (pow2 k)

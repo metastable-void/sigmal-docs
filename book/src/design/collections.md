@@ -16,6 +16,38 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
+## Indexing a vector with a bounded natural
+
+`Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its constructors. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
+
+```sigmal
+Fin = \ (n : Nat) -> $ { 0 } = #{
+    First : \ (k : Nat) -> Fin (S k);
+    Next : \ (k : Nat) -> Fin k -> Fin (S k);
+};
+```
+
+A total lookup on a pure vector returns a function that accepts an index at that vector’s length. `At` names the motive of the outer match.
+
+```sigmal
+At = \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) -> $ { 0 } = Fin n -> A;
+lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) {
+    Nil => \ (i : Fin 0) -> A = ^ i {};
+    Cons(k, x, tail) => \ (i : Fin (S k)) -> A = ^ i {
+        First(j) => x;
+        Next(j, prev) => lookup A k tail prev;
+    };
+};
+```
+
+In `Next`, the constructor’s bound `S j` matches `S k`, so `prev` fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/kernel-inductives.md#looking-up-an-element-at-a-finite-index)
+
+Consider a two-element table containing `17` and `42` in that order. Checking the natural number 2 against the bound fails. Deliberately taking the low bit of `2 : Int` instead supplies position zero and selects `17`. Taking the low bit of −1 supplies position one and selects `42`. The same `Fin 2` can select a position in any other two-element table. [Low-bit extraction](core/type-system.md#extracting-a-chosen-number-of-bits)
+
+The example gives the core type of `lookup`. In the ownership layer, repeated calls can return the same copyable element by value. Returning an owned, noncopyable element requires a checked transfer. A shared lookup can instead return a loan tied to the owner. [Ownership at a compile-unit boundary](ownership.md#ownership-at-a-compile-unit-boundary)
+
+For a slice of bytes, `Fin n` establishes a position when the slice has `n` initialized elements. Reading that byte also needs a live shared or exclusive grant, and the memory handler executes the read. Keeping the index after the slice’s loan ends preserves its numeric value. A later read needs a live grant for the storage it accesses. [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)
+
 ## Buffers and slices
 
 A buffer can lend its initialized elements as a slice. Borrowing a slice or taking an in-bounds subslice copies no elements. A slice can also borrow suitably aligned, initialized storage supplied at entry, so freestanding code can use slices without an allocator. Shared borrows may overlap. A mutable borrow requires exclusive access to its range. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)

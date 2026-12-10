@@ -229,6 +229,23 @@ scrutinee = xs : Vec A (S n)
 
 The `Nil` branch checks at `Unit`, and the `Cons` branch checks at `A`. The resulting type reduces to `A` at the supplied index `S n`. This derives the single-arm source example without a primitive cast or an unchecked assertion that the missing arm is impossible. A scrutinee of type `Vec A (double n)` with unknown `n` does not give the same reduction. [Surface coverage](type-system.md#coverage-for-indexed-matches)
 
+### Looking up an element at a finite index
+
+In the [bounded vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural), take the vector motive `P n xs = Fin n -> A`. The `Nil` branch must supply `Fin 0 -> A`. Eliminate the index with a motive giving `A` at bound zero and `Unit` at every successor bound. Both `Fin` constructors give a successor bound, so both kernel branches return `unit`. At bound zero the result type reduces to `A`.
+
+In the `Cons` branch, let `k` be the tail length, `x : A` the head, and `rest : Fin k -> A` the recursive result on the tail. To select between them at `i : Fin (S k)`, define the following family on bounds.
+
+```text
+Choice 0     = Unit
+Choice (S j) = A -> (Fin j -> A) -> A
+```
+
+Eliminate `i` with motive `λ n i. Choice n`. The `First` branch at `j` returns `λ head tailLookup. head`. The `Next` branch at `j` with `prev : Fin j` returns `λ head tailLookup. tailLookup prev`. It can ignore the recursive hypothesis for `prev`. Both branches check at `Choice (S j)`. At the caller’s bound `S k`, apply the result to `x` and `rest`. The two type-valued case analyses on bounds use Nat elimination at level 1 for `A : U 0`.
+
+A constant motive returning `A` loses the connection between the two bounds. In its `Next` branch the field `prev : Fin j` cannot be passed to the outer `rest : Fin k -> A`. The `Choice` motive supplies that branch with a function whose domain is `Fin j`.
+
+The [checked equations](../../examples/VectorLookup.agda) give `x` at `First k` and `rest prev` at `Next k prev`, with arbitrary `x`, `tail`, and `prev`. They also check lookup on a two-element vector using the result of signed low-bit extraction.
+
 ### Returning a tail at a refined index
 
 The following source function uses both disjointness of constructors and injectivity of successor. Its result mentions the caller's `n`.

@@ -28,9 +28,7 @@ keepOuter : (A : Set) (outer other : A) →
             ((λ (x : A) → λ (outer : A) → x) outer other) ≡ outer
 keepOuter A outer other = refl
 
-data N : Set where
-  zero : N
-  succ : N → N
+open import Agda.Builtin.Nat public using (zero) renaming (Nat to N; suc to succ)
 
 data Branded (key : N) : Set₁ where
   wrap : Package → Branded key
