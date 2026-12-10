@@ -4,22 +4,7 @@ Sigmal's pure core is a dependently typed calculus with structural type identity
 
 ## Universes
 
-Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative. Under a static parameter, the checker may retain the pure level computation until substitution. A concrete finite level requires a natural-number normal form.
-
-### Crossing finite universe levels
-
-Finite universes are exact. A term whose type is `$ { i }` checks at an expected universe `$ { j }` by conversion when the two levels normalize to the same natural number. A strict inequality `i < j` does not supply a conversion. This rule applies to arguments, result annotations, fields, and lexical default lookup.
-
-To use a small type at a higher finite level, explicitly construct its **lift**. For finite levels `i < j` and `A : $ { i }`, the lifted type lives in `$ { j }`. It has an introduction map from `A` and an elimination map back to `A`. Unwrapping a just-wrapped value computes to the original value. A one-constructor family declared in the destination universe can provide these operations in a library. The following names stand for a lift from level zero to level one and its operations.
-
-| Expression | Judgment |
-| --- | --- |
-| `identity 1 Nat 3` | Rejected. The type argument must live in `$ { 1 }`. |
-| `identity 1 ($ { 0 }) Nat` | Accepted. The type argument `$ { 0 }` itself lives in `$ { 1 }`. |
-| `identity 1 (Lift01 Nat) (up01 Nat 3)` | Accepted with result type `Lift01 Nat`. |
-| `down01 Nat (up01 Nat 3)` | Reduces to `3 : Nat`. |
-
-Here `identity` is the [universe-generic function](syntax.md#bindings-and-functions). The lift makes a higher-level carrier available explicitly. Its name and the names of its maps are ordinary library bindings.
+A term of type `Nat` can index a finite universe. For example, `$ { 0 } : $ { 1 }`. The [universes chapter](universes.md) gives the formation and conversion rules. <span id="crossing-finite-universe-levels"></span>[Crossing finite universe levels](universes.md#crossing-finite-universe-levels) requires an explicit lift.
 
 ## Natural and signed integers
 
@@ -133,83 +118,9 @@ Now suppose `pairs` takes `(n : Nat)` followed by `(xs : Vec Nat (double n))`, a
 
 ### Functions over finite universe levels
 
-Suppose the universe level of a result type depends on a parameter `u : Nat`. If that level is finite for every `u`, then ω, the least infinite ordinal, bounds it for every `u`. For a product ranging over all finite levels as in `identity` below, the checker assigns level ω and checks the result type once with `u` bound. A concrete application supplies a const-normalizable `Nat` for that parameter. An ordinary function type such as `Nat -> Nat` still lies in `$ { 0 }`.
+For a fixed level `u`, the type of identity on types in `$ { u }` lives at its successor. Quantifying over all finite levels gives the whole function type level ω. [Functions over finite universe levels](universes.md#functions-over-finite-universe-levels) · <span id="storing-a-universe-generic-function"></span>[Storing a universe-generic function](universes.md#storing-a-universe-generic-function)
 
-For example, consider the type of [`identity`](syntax.md#bindings-and-functions). At a fixed level `u`, the type `\ (A : $ { u }) -> A -> A` lives one level above `u` because it quantifies over types in `$ { u }`. Binding `u` gives the full type `\ (u : Nat) (A : $ { u }) -> A -> A`. Its level is ω. A compile unit may return the function itself, store it in a record, or pass it as an argument before choosing any finite level.
-
-The first profile has no source spelling for ω or its successors. The checker infers these levels for types that require them. Source expressions of the form `$ { e }` still require a finite natural number, so ω cannot serve as the `u` argument to `identity`. Predicativity also applies at ω. Classifying the universe at ω itself requires the higher level ω + 1.
-
-### Storing a universe-generic function
-
-Let `G` stand for the full type of the universe-generic identity above. The checker assigns `G` level ω. In a product whose domain and codomain levels are already determined independently of its binder, take their maximum. The same maximum rule applies to a record with a fixed finite list of independently determined field levels. For comparison, every finite level is below ω, and ω is below its successor.
-
-| Type being classified | Level | Reason |
-| --- | --- | --- |
-| `&{ id : G; count : Nat; }` | ω | Its field types live at ω and zero. |
-| `R -> Nat`, where `R` is that record type | ω | The domain type lives at ω and the result type at zero. |
-| The universe classifying `G` | ω + 1 | The universe at ω itself has the successor level. |
-| `Nat -> $ { 0 }` | 1 | The result type is a fixed universe, independent of the argument. |
-
-Given `api : R`, the field `api.id` still has type `G`. Applying it at finite levels zero and one does not change the type of the stored field between calls. No entry in the table requires a source spelling for the universe at ω.
-
-#### Checking a symbolic product level
-
-The level of a product over `Nat` can depend on a function supplied by the caller. For example, if `f : Nat -> Nat`, the product `(n : Nat) -> $ { f n }` has codomain level `S (f n)` at each `n`. Here `S` is the successor of the level, since the codomain is a universe itself. Knowing that each result is finite gives the bound ω. It does not establish that the product lives at ω.
-
-Write `supNat(n. L)` in checker notation for the least upper bound of the finite levels `L` over `n : Nat`. Form it only after checking the body level as finite with `n` bound. The domain type `Nat` lives at zero, so its level adds nothing to this supremum. The product in the example has level `supNat(n. S (f n))`. The binder scopes over the body level. An interface may carry the checked expression and its free parameters, including `f`.
-
-| Body level after ordinary normalization under the binder | Result for `supNat(n. L)` |
-| --- | --- |
-| A finite level `k` independent of `n` | `k`. The domain `Nat` is inhabited. The result can still mention outer parameters. |
-| `n`, or a fixed finite number of successors of `n` | ω. These levels exceed every fixed finite bound for some `n`. |
-| A finite level such as `S (f n)` with `f` still a variable | Keep the symbolic supremum. A finite sample of inputs cannot decide whether its range is bounded. |
-
-Substitute into a symbolic level as into a dependent type, avoiding capture. Reduce again after substitution. To compare two remaining `supNat` forms, use corresponding fresh binders and compare the finite body levels by conversion. Pointwise agreement asserted by a program dictionary adds no equation. An unresolved level may travel through an import or an ordinary type judgment. At a use requiring a particular level, its expression must reduce to or convert to the required one. An unproved match cannot authorize the use.
-
-A closed symbolic level can also remain unresolved. For example, define `slowZero 0 = 0` and `slowZero (S k) = slowZero k` by natural-number recursion. Every numeral gives zero, but the recursor stays neutral at a bound `n`. The profile rules above leave `supNat(n. S (slowZero n))` symbolic. A use requiring level 1 fails this conversion even though a pointwise induction proves the mathematical bound. Every such finite-valued supremum is at most ω. That inequality alone authorizes no exact-level conversion.
-
-The [checked bound example](../../examples/UniverseBounds.agda) proves `slowZero n = 0` by induction. It uses this equality to establish that 1 bounds every `S (slowZero n)`, and instantiates the bound at zero to show that 1 is least. Replacing the induction with reflexivity at an arbitrary `n` fails. The induction establishes a mathematical fact a program can use explicitly. It adds no step to the checker’s conversion procedure.
-
-For fixed product or record levels, use the ordinary maximum, including `max(k, S k) = S k` for finite `k`. Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
-
-A product with domain level ω and a pointwise finite codomain level has level ω, even when that finite level depends on the argument. The domain already supplies the maximum. For example, this rule types the [projection function on a record carrying its own level](kernel-records.md#a-universe-level-stored-in-a-record).
-
-Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
-
-#### A symbolic bound over a finite enumeration
-
-Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.
-
-If `L` reduces to a level independent of `x`, the bound reduces to that level because `D` is inhabited. Otherwise keep the binder. Compare two such bounds by conversion of their domains and of their bodies under corresponding fresh binders. Substitution for an outer parameter can enable further reduction. The checker does not supply constructor values to a neutral variable to calculate every branch. A source program can still perform an explicit exhaustive match.
-
-For example, take `choose Bool.True = 0` and `choose Bool.False = 3`. Let `T` stand for `(b : Bool) -> $ { choose b }`. These judgments answer different questions about a value `g : T`.
-
-| Expression | Judgment |
-| --- | --- |
-| `T` | Its level is `sup(Bool; b. S (choose b))`. Checking `T` against `$ { 4 }` by conversion fails while the bound is neutral. |
-| `g Bool.True` | Its type reduces to `$ { 0 }`. |
-| `g Bool.False` | Its type reduces to `$ { 3 }`. Using it where a type in `$ { 0 }` is required fails. |
-
-Application substitutes the supplied constructor into the **codomain**. The type of the original function still covers both inputs. The [fixture](../../examples/UniverseBounds.agda) proves by cases that 4 is the least numerical upper bound and checks the two application types. That proof contributes no extra kernel conversion rule. This example assumes `g` at its checked type. Constructing a value by an indexed match still requires a motive at an admitted universe.
-
-#### A level that changes after specialization
-
-A Boolean can determine whether a product has a finite level or level ω. The result type below needs no arithmetic dictionary.
-
-```sigmal
-level = \ (b : Bool) (u : Nat) -> Nat = ^ b {
-    True => 0;
-    False => u;
-};
-```
-
-Write `T(b)` here for the type `\ (u : Nat) -> $ { level b u }`. Its true specialization is `Nat -> $ { 0 }`. The false specialization ranges over all finite universes.
-
-With `b` bound, record the level of `T(b)` as `supNat(u. S (level b u))`. Substituting `Bool.True` gives the constant body level 1 and therefore level 1. Substituting `Bool.False` gives the body level `S u` and therefore ω. Replaying the open judgment and checking either specialization from source give the same result. A consumer that requires level 1 can accept the true specialization. The open form and the false specialization do not satisfy that requirement by conversion.
-
-For a capture check, return to `supNat(n. S (f n))`. With `k : Nat` in the caller’s context, substitute `f = λ ignored. k`. The result is `S k`, even if the bound variable of the supremum was also printed as `k`. Taking the outer `k` to be 7 gives level 8. Substituting the identity function for `f` gives ω. An executable-only host implementation of `f` supplies no kernel reduction. Determining a universe cannot invoke a device handler.
-
-The [Agda fixture](../../examples/UniverseBounds.agda) proves that 1 is the least finite bound in the true branch and that every proposed finite bound fails in the false branch. It also checks the fixed product at level 1, a polymorphic identity type at `Setω`, and the universe above `Setω` in Agda’s own level system. Sigmal’s `supNat` conversion rule is specified by the table above.
+When a product’s level depends on a parameter, a checked interface can carry the bound until specialization. <span id="checking-a-symbolic-product-level"></span>[Checking a symbolic product level](universes.md#checking-a-symbolic-product-level) · <span id="a-symbolic-bound-over-a-finite-enumeration"></span>[Finite enumerations](universes.md#a-symbolic-bound-over-a-finite-enumeration) · <span id="a-level-that-changes-after-specialization"></span>[Specialization example](universes.md#a-level-that-changes-after-specialization)
 
 ## Records and dependent fields
 

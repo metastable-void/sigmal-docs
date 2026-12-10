@@ -20,7 +20,7 @@ zero = 0;
 
 A consumer can project `start` and `next` from this value. The binding `zero` is local to the unit. Returning a record is one way of choosing which names to expose. Passing a value between units is separate from exporting a native or WebAssembly symbol across an [ABI](ffi.md).
 
-A unit can return the [universe-generic identity function](core/type-system.md#functions-over-finite-universe-levels) as its final expression.
+A unit can return the [universe-generic identity function](core/universes.md#functions-over-finite-universe-levels) as its final expression.
 
 ```sigmal
 \ (u : Nat) (A : $ { u }) (x : A) -> A = x
