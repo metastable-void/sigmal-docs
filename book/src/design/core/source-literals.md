@@ -46,6 +46,14 @@ For `-0.0`, the binding of `-` determines how its argument checks. If it denotes
 
 The two literals near 1 round to the same binary64 value. Narrowing that intermediate value to binary32 would give `3f800000` for both. A checker must preserve the distinction in the last decimal place when the expected format is binary32.
 
+### Why equivalent decimals give the same rational
+
+At expected type `Rat`, the spellings `0.2`, `0.20`, and `2e-1` all yield numerator 1 and denominator 5. Once the digits and exponent have been read, each spelling gives a nonnegative numerator `a` and a positive denominator `b`. For significand `m`, fractional digit count `f`, and signed exponent `e`, one such pair is `a = m × 10^max(e, 0)` and `b = 10^(f + max(−e, 0))`. An implementation can cancel powers of ten earlier. Compute the greatest common divisor `g` of the pair. Since `b` is positive and `g` divides it, `g` is positive. Divide both numbers by `g` to obtain `u, v`. Then `a = g × u`, `b = g × v`, and `v` is positive. If `d` divides both quotients, `g × d` divides both original numbers and hence divides `g`. Cancelling the positive factor `g` shows that `d` divides 1. The pair therefore passes the interface’s [coprimality check](kernel-literals.md#rational-examples).
+
+For two reduced pairs `u/v` and `x/y` with equal cross products, `v` divides both `y × u` and `y × v`. Their greatest common divisor is `y` because `u, v` are coprime. Hence `v` divides `y`. Exchanging the pairs gives the reverse divisibility. The positive denominators are equal, and cancelling them gives equal numerators. This argument also applies to a zero numerator.
+
+The [Agda fixture](../../examples/RationalReduction.agda) constructs both quotients and proves that any two pairs with equal cross products and positive denominators reduce to the same pair. Applying the ordinary decoder to those equal inputs gives the same checked rational, including its canonicality witness. Appending a zero to a decimal’s fractional part multiplies both raw numbers by ten and preserves this result. In source a leading `-` still applies the lexical binding to the resulting literal.
+
 ### Rounding at the limits of a format
 
 The midpoints in this table are exact mathematical values. Each row gives three conformance cases for each format. For the first two rows, write the midpoint with 150 decimal places for binary32 or 1075 for binary64. Decrease or increase its last digit by one to get the neighboring inputs. For the last row, the midpoint is an integer. Subtract or add one.

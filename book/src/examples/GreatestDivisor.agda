@@ -47,6 +47,15 @@ mult-add d m zero = refl
 mult-add d m (suc n) =
   cong (_+ d) (mult-add d m n) ∙ assoc (multiple d m) (multiple d n) d
 
+mult-assoc : ∀ g d t → multiple (multiple g d) t ≡ multiple g (multiple d t)
+mult-assoc g d zero = refl
+mult-assoc g d (suc t) =
+  cong (_+ multiple g d) (mult-assoc g d t) ∙ sym (mult-add g (multiple d t) d)
+
+one-times : ∀ n → multiple 1 n ≡ n
+one-times zero = refl
+one-times (suc n) = cong suc (one-times n)
+
 infix 4 _∣_
 _∣_ : N → N → Set
 d ∣ n = Σ N (λ q → multiple d q ≡ n)
@@ -88,13 +97,27 @@ previous : ∀ {a b r g} q → multiple b q + r ≡ a → Greatest b r g → Gre
 previous q refl next = greatest (add-divisible (scale q (left next)) (right next)) (left next)
   (λ d da db → common next d db (remove _ (scale q db) da refl))
 
+-- The same Euclidean step works on the scaled dividend, divisor, and remainder.
+scaled-equation : ∀ s b q r a → multiple b q + r ≡ a →
+                  multiple (multiple s b) q + multiple s r ≡ multiple s a
+scaled-equation s b q r a eq =
+  cong (_+ multiple s r) (mult-assoc s b q) ∙ sym (mult-add s (multiple b q) r) ∙ cong (multiple s) eq
+
+scaled-at : ∀ s a b (cert : Acc _<_ b) →
+            Greatest (multiple s a) (multiple s b) (multiple s (wfRec N _<_ (λ _ → N → N) gcdStep b cert a))
+scaled-at s a zero (intro .zero children) =
+  greatest (divides-self (multiple s a)) (divides-zero (multiple s a)) (λ _ da _ → da)
+scaled-at s a (suc k) (intro .(suc k) children) with quotient a k
+... | q , equation = previous q (scaled-equation s (suc k) q (value r) a equation)
+  (scaled-at s (suc k) (value r) (children (value r) (smaller r)))
+  where r = remainder a k
+
+unscale-one : ∀ a b g → Greatest (multiple 1 a) (multiple 1 b) (multiple 1 g) → Greatest a b g
+unscale-one a b g rewrite one-times a | one-times b | one-times g = λ spec → spec
+
 correct-at : (a b : N) (cert : Acc _<_ b) →
              Greatest a b (wfRec N _<_ (λ _ → N → N) gcdStep b cert a)
-correct-at a zero (intro .zero children) =
-  greatest (divides-self a) (divides-zero a) (λ _ da _ → da)
-correct-at a (suc k) (intro .(suc k) children) with quotient a k
-... | q , equation = previous q equation (correct-at (suc k) (value r) (children (value r) (smaller r)))
-  where r = remainder a k
+correct-at a b cert = unscale-one a b _ (scaled-at 1 a b cert)
 
 gcd-correct : ∀ a b → Greatest a b (gcd a b)
 gcd-correct a b = correct-at a b (accessible b)
