@@ -6,7 +6,7 @@ open import FunctionTerms
 open import FunctionConversion using (U)
 open import FunctionTyping
 open import FunctionChecking using (yes; no; incomplete; module Check)
-open import FunctionNormalization using (module WithBudget; natEq)
+open import FunctionNormalization using (module WithBudget; natEq; outcome; accepted)
 -- Oldest first: Tag : U 0, H : U 0, tag : H → Tag, pass : H → H, h : H.
 context : Context
 context = param withPass (var 2)
@@ -16,7 +16,7 @@ context = param withPass (var 2)
     withPass = param withTag (Pi (var 1) (var 2))
 
 data Role : Set where
-  handle copyable transferFn borrowFn other : Role
+  handle copyable transferFn borrowFn saveFn savedClosure other : Role
 
 roleAt : List Role → Nat → Role
 roleAt [] i = other
@@ -24,7 +24,7 @@ roleAt (r ∷ rs) zero = r
 roleAt (r ∷ rs) (suc i) = roleAt rs i
 
 data Usage : Set where
-  transferred retained unavailable unsupported : Usage
+  transferred captured retained unavailable unsupported : Usage
 
 useHandle : Usage → Nat → Nat → Usage
 useHandle success owner i with natEq i owner
@@ -44,36 +44,59 @@ leaveOwner : Usage → Usage
 leaveOwner retained = unsupported
 leaveOwner result = result
 
+-- A saved handle is still the same grant, now held by a closure. In this
+-- fragment the closure accepts an independently available copyable token.
+enclose : Usage → Usage
+enclose transferred = captured
+enclose unavailable = unavailable
+enclose _ = unsupported
+
+invoke : List Role → Usage → Term → Usage
+invoke roles captured (var i) with roleAt roles i
+... | copyable = transferred
+... | _ = unsupported
+invoke roles unavailable _ = unavailable
+invoke _ _ _ = unsupported
+
 usage : ∀ {Γ t T} → List Role → Nat → Γ ⊢ t ∶ T → Usage
 usage roles owner (variable′ {i = i} _) with roleAt roles i
 ... | handle = useHandle transferred owner i
+... | savedClosure = useHandle captured owner i
 ... | copyable = retained
 ... | _ = unsupported
 usage roles owner (apply′ {f = var i} {a = a} f x) with roleAt roles i
 ... | transferFn = usage roles owner x
+... | saveFn = enclose (usage roles owner x)
+... | savedClosure = invoke roles (useHandle captured owner i) a
 ... | borrowFn = borrow roles owner a
 ... | _ = unsupported
-usage roles owner (apply′ {f = node _ _} f x) = unsupported
+usage roles owner (apply′ {f = node _ _} {a = a} f x) = invoke roles (usage roles owner f) a
 usage roles owner (let′ a x t) with usage roles owner x
 ... | transferred = leaveOwner (usage (handle ∷ roles) 0 t)
+... | captured = leaveOwner (usage (savedClosure ∷ roles) 0 t)
 ... | retained = usage (copyable ∷ roles) (suc owner) t
 ... | unavailable = unavailable
 ... | unsupported = unsupported
 usage roles owner (convert t _ _) = usage roles owner t
 usage roles owner (universe′ _) = unsupported
 usage roles owner (product _ _) = unsupported
+usage roles owner (lambda {t = var (suc i)} _ _ _) with roleAt roles i
+... | handle = useHandle captured owner i
+... | _ = unsupported
 usage roles owner (lambda _ _ _) = unsupported
 
 data Result : Set where
   checked : Usage → Result
   illTyped outOfSteps : Result
 
-check : Term → Result
-check t with WithBudget.replay 2 context (var 3) t
-... | yes interface = checked (usage (handle ∷ transferFn ∷ borrowFn ∷ other ∷ other ∷ []) 0
-                                    (Check.Interface.resultTerm interface))
+checkAt : Context → List Role → Nat → Term → Term → Result
+checkAt Γ roles owner T t with WithBudget.replay 2 Γ T t
+... | yes interface = checked (usage roles owner (Check.Interface.resultTerm interface))
 ... | no _ = illTyped
 ... | incomplete _ = outOfSteps
+
+check : Term → Result
+check = checkAt context (handle ∷ transferFn ∷ borrowFn ∷ other ∷ other ∷ []) 0 (var 3)
 
 once twice forwarded : Term
 once = App (var 1) (var 0)
@@ -111,3 +134,89 @@ borrowOld = refl
 
 borrowOwner : check (readAfterMove 0) ≡ checked transferred
 borrowOwner = refl
+
+module Partial where
+  -- An imported producer with type H -> Tag -> H. Its first parameter
+  -- receives the single grant; the client supplies a copyable tag later.
+  types = param (param nil (U 0)) (U 0)
+  signature : Term → Term → Term
+  signature h tag = Pi h (Pi (ren suc tag) (ren suc (ren suc h)))
+
+  -- The caller transfers its handle to the producer's first parameter.
+  -- The grant promised in the result must come from this binding.
+  inspectBody : ∀ {Γ t T} → List Role → Γ ⊢ t ∶ T → Usage
+  inspectBody {t = Lam _ _ _} roles p = usage (handle ∷ roles) 0 (LambdaParts.term (lambdaParts p))
+  inspectBody _ _ = unsupported
+
+  checkProducer : Context → List Role → Term → Term → Term → Result
+  checkProducer Γ roles h tag t with WithBudget.replay 2 Γ (signature h tag) t
+  ... | no _ = illTyped
+  ... | incomplete _ = outOfSteps
+  ... | yes ok = checked (inspectBody roles (Check.Interface.resultTerm ok))
+
+  permit : Result → Role
+  permit (checked captured) = saveFn
+  permit _ = other
+
+  resultType = Pi (var 2) (var 2)
+  producer = Lam (var 0) resultType (Lam (var 2) (var 2) (var 1))
+  contract = permit (checkProducer types [] (var 0) (var 1) producer)
+
+  checked-producer : contract ≡ saveFn
+  checked-producer = refl
+
+  -- With an ambient handle, returning it instead has the same core type.
+  -- The advertised transfer would have to return the caller's handle.
+  withAmbient = param types (var 0)
+  ambientResult = Pi (var 3) (var 3)
+  useAmbient = Lam (var 3) (var 3) (var 2)
+  same-core-type : outcome (WithBudget.replay 2 withAmbient (Pi (var 1) ambientResult)
+                                  (Lam (var 1) ambientResult useAmbient)) ≡ accepted
+  same-core-type = refl
+
+  wrong-grant : checkProducer withAmbient (handle ∷ []) (var 1) (var 2)
+    (Lam (var 1) ambientResult useAmbient) ≡ checked unavailable
+  wrong-grant = refl
+
+  -- The client knows the checked contract and type. The producer's body
+  -- is absent from its context. Nearest entries: token, saved, h, pass, tag.
+  withSaved = param context (signature (var 3) (var 4))
+  client = param withSaved (var 5)
+  roles = copyable ∷ contract ∷ handle ∷ transferFn ∷ borrowFn ∷ []
+  clientCheck = checkAt client roles 2
+  laterType = Pi (var 6) (var 6)
+  partial = App (var 1) (var 2)
+  withLater = Let laterType partial
+  call = App (var 0) (var 1)
+
+  still-owned : clientCheck laterType partial ≡ checked captured
+  still-owned = refl
+
+  direct : clientCheck (var 5) (App partial (var 0)) ≡ checked transferred
+  direct = refl
+
+  named : clientCheck (var 5) (withLater call) ≡ checked transferred
+  named = refl
+
+  forwarded-closure : clientCheck (var 5)
+    (withLater (Let (ren suc laterType) (var 0) (App (var 0) (var 2)))) ≡ checked transferred
+  forwarded-closure = refl
+
+  -- wait = saved h; t = tag h; wait t. The first application has returned.
+  borrow-old : clientCheck (var 5)
+    (withLater (Let (var 7) (App (var 5) (var 3)) (App (var 1) (var 0)))) ≡ checked unavailable
+  borrow-old = refl
+
+  -- wait = saved h; h′ = wait token; wait token.
+  call-twice : clientCheck (var 5)
+    (withLater (Let (var 6) call (App (var 1) (var 2)))) ≡ checked unavailable
+  call-twice = refl
+
+  old-closure : clientCheck (var 5)
+    (withLater (Let (ren suc laterType) (var 0) (App (var 1) (var 2)))) ≡ checked unavailable
+  old-closure = refl
+
+  -- An independent copy of the tag may be obtained before the transfer.
+  borrow-first : clientCheck (var 5)
+    (Let (var 6) (App (var 4) (var 2)) (App (App (var 2) (var 3)) (var 0))) ≡ checked transferred
+  borrow-first = refl

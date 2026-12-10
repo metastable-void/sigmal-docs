@@ -31,7 +31,7 @@ In the third expression, ordinary let substitution discards the unused binding a
 
 Now add `tag : H -> Tag`, which borrows its argument until the call returns and yields a copyable tag. `{ seen = tag h; pass h }` checks because the borrow has ended before the move. After `moved = pass h;`, the checker permits `tag moved` and rejects `tag h`. A temporary borrow ends without returning a moved grant to its former holder.
 
-The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. It covers a single grant and a borrow that ends on return. Escaping loans, closures, cleanup, and branch joins need further rules.
+The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. The same fixture checks a [curried function that transfers a handle](#passing-an-owned-argument-before-the-last-call). It covers one grant, a borrow that ends on return, and a closure that returns its captured handle. General closures, escaping loans, cleanup, and branch joins need further rules.
 
 ### Registering an owned handle as a default
 
@@ -138,6 +138,22 @@ The closure has ordinary type `Unit -> Handle`. Its usage contract records what 
 Collect captures across the whole body, including solved arguments and nested closures. If a use requires an intact `p`, capture the whole binding with sufficient authority if available and check the projected uses through it. Reject that capture if `p` was already partially moved. Capturing the parent and its field as two independently owned grants would double-count the field. If the pair’s contract requires cleaning it up intact, returning `p.left` still requires a checked split. An escaping closure must carry every loan it can use, with an owner that lives long enough.
 
 Across a compile-unit boundary the caller needs the closure’s transfer and invocation contract even when the producer hides its environment layout. A function that promises to call a callback twice cannot accept `later` from this example. The planned Rust reference implementation must reuse the same [typed binders and field identities](#one-typing-judgment-with-usage-information) as the kernel to establish these facts. Rust’s closure specification also gives examples of field-level capture. [Rust Reference](https://doc.rust-lang.org/reference/types/closure.html#capture-precision)
+
+### Passing an owned argument before the last call
+
+Suppose `h : H` owns a handle and `token : Tag` is copyable. The first application of `saved` below takes ownership of `h`. It returns a closure whose body will give that handle to whoever supplies the tag.
+
+```sigmal
+saved = \ (owner : H) (_ : Tag) -> H = owner;
+wait = saved h;
+wait token
+```
+
+At `wait = saved h;` the binding `h` loses its grant and `wait` acquires the close obligation. Applying `wait` transfers both to the result. Writing `next = wait;` first moves the closure, so `next token` succeeds and `wait token` then fails. If the caller leaves scope with the uncalled closure, the enclosing handler closes the captured handle once on normal exit. Neither application describes a close.
+
+Suppose `tag h` borrows the handle briefly to produce a copyable tag. Inserting `seen = tag h;` before the definition of `wait` lets the caller finish with `wait seen`. Inserting it after that definition fails because the first application has already transferred the handle. A client importing `saved` needs the first call’s transfer contract even if it never supplies the second argument. A client receiving `wait` needs to know what the closure owns and what invoking it transfers. [Function binder expansion](core/syntax.md#expanding-a-function-with-several-binders)
+
+The [single-grant fixture](../examples/HandleTransfer.agda) checks the producer’s typed body with its first parameter as the owner. Replacing `owner` in the body with a different handle from the enclosing scope preserves the ordinary function type but fails the promised transfer. The client then checks direct application, moving the intermediate closure, and an attempted second use with an opaque producer and its checked contract. This case uses an independently available tag and performs no I/O.
 
 ### Returning a closure that borrows an owner
 
