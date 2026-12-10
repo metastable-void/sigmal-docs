@@ -48,6 +48,11 @@ scalarValue n p with permit (validScalar n)
 ... | just h with justValue p
 ...   | refl = refl
 
+module Lists where
+  _++_ : ∀ {X : Set} → List X → List X → List X
+  [] ++ ys = ys
+  (x ∷ xs) ++ ys = x ∷ (xs ++ ys)
+
 module Sequence (A : Set) (read : Nat → Maybe A) (code : A → Nat)
                 (recognizes : ∀ x → read (code x) ≡ just x)
                 (preserves : ∀ n {x} → read n ≡ just x → code x ≡ n) where
@@ -76,9 +81,7 @@ module Sequence (A : Set) (read : Nat → Maybe A) (code : A → Nat)
   ... | just x | just xs with justValue p
   ...   | refl rewrite preserves n head | exact ns tail = refl
 
-  _++_ : ∀ {X : Set} → List X → List X → List X
-  [] ++ ys = ys
-  (x ∷ xs) ++ ys = x ∷ (xs ++ ys)
+  open Lists public using (_++_)
 
   rejectsAt : ∀ prefix n suffix → read n ≡ nothing →
               replay (prefix ++ (n ∷ suffix)) ≡ nothing
