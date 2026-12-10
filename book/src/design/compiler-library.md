@@ -40,6 +40,18 @@ The companion list applies to the whole link. A second test used an empty archiv
 
 The [diskless guest](#running-the-backends-in-a-guest-without-a-filesystem) also compiled the two LLVM inputs, constructed an ordinary archive in memory, and linked four requests in succession. Omitting the list failed, supplying it succeeded, and repeating both requests gave the same outcomes. The guest recorded zero filesystem or descriptor calls during that interval. Its 312-byte Wasm module matched the hosted result byte for byte.
 
+To replay the linker behavior on a hosted system, copy the [fixture inputs](../examples/wasm-archive-inputs.txt) into an empty directory. These commands use LLVM and LLD 20.1.8.
+
+```sh
+split-file wasm-archive-inputs.txt src
+llc -mtriple=wasm32-unknown-unknown -filetype=obj src/entry.ll -o entry.o
+llc -mtriple=wasm32-unknown-unknown -filetype=obj src/member.ll -o member.o
+llvm-ar rcsD inputs.a member.o
+wasm-ld --no-entry --export=answer entry.o inputs.a -o answer.wasm
+```
+
+The last command reports an undefined `hostValue`. Copy `src/allowed.txt` to `inputs.imports` and rerun just that command. It now links successfully. A memory-backed port can use the same objects, archive, and list to check its own lookup behavior.
+
 ### Returning a complete artifact
 
 A caller may have enough working memory to link an artifact and still lack space to keep the result. A port that accepts an output-size limit can check it when LLD asks for a buffer of a known size. That limit applies to the artifact bytes. The linker also needs working memory.

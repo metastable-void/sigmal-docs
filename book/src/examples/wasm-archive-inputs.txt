@@ -1,0 +1,16 @@
+;--- entry.ll
+declare i32 @other()
+
+define i32 @answer() {
+  %value = call i32 @other()
+  ret i32 %value
+}
+;--- member.ll
+declare i32 @hostValue()
+
+define i32 @other() {
+  %value = call i32 @hostValue()
+  ret i32 %value
+}
+;--- allowed.txt
+hostValue
