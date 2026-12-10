@@ -276,6 +276,8 @@ The first match returns a small type on each branch. The second match supplies `
 
 For a non-dependent match, check the arms against a common result type in the enclosing scope. A known type expected of the match supplies that type, so in a function returning `U8` the arms `True => 0;` and `False => 255;` both check as bytes. When synthesizing a result, constraints from the arms must determine a common type without letting any arm-local variable escape. The [ordinary inference and numeral rules](lexical-defaults.md#numeric-literal-fallback) apply. Supplying an explicit motive expresses a result that varies with the scrutinee.
 
+For a family `Empty` with no constructors, `\ (A : $ { 0 }) (e : Empty) -> A = ^ e {}` checks. The function’s return annotation supplies `A`. With an explicit motive `P : Empty -> $ { 0 }`, `^ e : P {}` has type `P e`. In an initializer with neither an expected type nor a motive, an empty match has no arm from which to infer a result type. Replacing `Empty` by `Unit` in the function fails coverage because `Unit` has a reachable constructor. [Empty elimination](kernel-inductives.md#equality-and-empty-elimination)
+
 An omitted impossible arm still needs justification in checked core. For example, the [vector head derivation](kernel-inductives.md#vectors) uses an internal motive that returns `Unit` at zero and the element type at a successor. Its result agrees with the required source type at the actual scrutinee index. Merely omitting the constructor from the kernel branch map would fail checking.
 
 ### Coverage for indexed matches

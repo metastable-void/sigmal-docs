@@ -98,6 +98,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 86 (settled) | [What does a closure capture when it only moves `p.left`?](ownership.md#capturing-one-owned-field-in-a-closure) | Capture the independently owned field. Its sibling stays available. A whole-record obligation still requires a checked split. |
 | 87 (settled) | [May an escaping closure silently acquire an owner it borrows?](ownership.md#returning-a-closure-that-borrows-an-owner) | The loan keeps its lifetime. Pass the owner to a checked ownership-library function to transfer it into the closure. Ordinary lambda syntax suffices. |
 | 88 (settled) | [Can a freestanding kernel host the reference compiler?](compiler-library.md) | The Rust library and its C ABI must accept caller-supplied storage and return linked bytes through embedded LLVM and LLD, with no filesystem or subprocess. |
+| 89 (settled) | [How does a match inspect a constructor field?](core/syntax.md#matching-a-field-with-a-second-match) | Each arm names one constructor and binds its fields. Use a second explicit `^` match to inspect a field. A match has at most one arm per normalized constructor key. |
 
 ## Core and proof checking
 
