@@ -10,6 +10,23 @@ An OS library may use the [foreign function interface](ffi.md) to call existing 
 
 An OS library can return a handle owned by a safe scope. When that scope exits normally with the handle still in its care, the program's explicit effect handler executes its close. An interface that borrows a caller-owned handle leaves responsibility for closing it with the caller. A handler closing several owned handles documents their order, and the resource API specifies how it reports a close failure alongside the body result. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
 
+## An x86-64 UEFI application loaded from memory
+
+On this target the linker produces a PE32+ image with the EFI application subsystem. The firmware calls its entry point using the x64 `EFIAPI` convention. The first argument is the application’s image handle, the second is a pointer to its EFI system table, and the result is an `EFI_STATUS`. A Sigmal entry adapter can accept this ABI and lend the program just the fields and services it uses. [UEFI image entry points](https://uefi.org/specs/UEFI/2.10/04_EFI_System_Table.html) · [Rust’s UEFI target](https://doc.rust-lang.org/rustc/platform-support/unknown-uefi.html)
+
+For a small test, the child requires a valid image handle and read access to the 64-bit signature at the start of the firmware-supplied system table. When the signature equals `0x5453595320494249`, return `EFI_ABORTED` deliberately. The unusual result lets the parent distinguish execution of this entry point from a loader that merely accepted the image. The signature comparison is pure. The entry adapter performs the memory read under its grant. The child opens no files, acquires no handles, and returns normally with the chosen status.
+
+Give a parent application the child’s complete linked bytes. While boot services are available, it calls `LoadImage` with its own image handle, the buffer, and its byte length. On a platform that permits this image, a successful load gives the parent a child image handle. The parent calls `StartImage` and expects `EFI_ABORTED` back. Loading 512 zero bytes instead must fail before the child can run. An executor must respect the firmware’s image policy even when all bytes come from memory. [UEFI image services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
+
+The [child fixture](../examples/firmware-entry.ll) spells out the two arguments, the one header read, and the returned status in LLVM IR. To produce the image with the LLVM tools, run these commands in the fixture directory.
+
+```sh
+llc -filetype=obj firmware-entry.ll -o child.obj
+lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:child.efi child.obj
+```
+
+A Rust parent ran this image under OVMF on an emulated x86-64 machine. The firmware booted the parent from a volume. The parent then loaded the embedded child with a null device path, observed its status, and detected the invalid buffer. This exercises firmware entry and loading for a prospective Sigmal target. The first compiler’s required artifact tests cover [bare Wasm and ELF](compiler-library.md#acceptance-test).
+
 ## A reader shared between two environments
 
 A byte consumer can take a reader, a handle, and the sequencing operations for `M`. For this interface the reader offers `next : Handle -> M (Result (Option U8) ReadError)`. The handle is borrowed for each pending read. The caller retains ownership and keeps it valid until that read completes or cancellation is confirmed. Executing a request attempts to obtain one byte. Its completed result has the following meanings.

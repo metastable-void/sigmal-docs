@@ -144,7 +144,7 @@ Give the allocator, buffer, and slice interfaces, including construction from gr
 
 ### O5. Hosted and freestanding interfaces
 
-For each OS or firmware profile claimed, specify the entry adapter and the actual capability signatures it supplies, including handle validity, failure, and ownership on return. The [reader contract](operating-systems.md#a-reader-shared-between-two-environments) specifies the handle borrow, success, EOF, pending and error outcomes, absent-service failure, and a cross-environment trace. Named OS and firmware startup profiles and executable fixtures remain open. Neither the target CPU nor the means of resolving its source units can imply a filesystem or an OS service. [Operating systems](operating-systems.md) · [Machine objects](compilation.md#machine-objects)
+For each OS or firmware profile claimed, specify the entry adapter and the actual capability signatures it supplies, including handle validity, failure, and ownership on return. The [reader contract](operating-systems.md#a-reader-shared-between-two-environments) specifies the handle borrow, success, EOF, pending and error outcomes, absent-service failure, and a cross-environment trace. The [x86-64 UEFI application](operating-systems.md#an-x86-64-uefi-application-loaded-from-memory) has an entry and memory-loading fixture. Other startup profiles and the Sigmal firmware binding remain open. Neither the target CPU nor the means of resolving its source units can imply a filesystem or an OS service. [Operating systems](operating-systems.md) · [Machine objects](compilation.md#machine-objects)
 
 ## Foreign interfaces, lowering, and artifacts
 
@@ -170,7 +170,7 @@ The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) 
 
 ### B3. Target profiles and startup
 
-The [bare wasm32 checksum fixture](compilation.md#a-memory-contract-for-the-checksum-fixture) fixes the exports, memory limits, ownership split, lack of imports and startup code, and host call sequence. The [shared checksum unit](ffi.md#exporting-a-checksum) gives the source and resolver inputs for both ABIs. The Wasm test script initializes the exchange buffer and checks three calls. Produce an export/import listing and execute the script against the linked Sigmal artifact when a compiler is available. The [native fixture](compilation.md#calling-the-native-checksum) supplies the ELF loader and dependency contract and the ordinary C caller. OS and firmware executables need their own entry contracts.
+The [bare wasm32 checksum fixture](compilation.md#a-memory-contract-for-the-checksum-fixture) fixes the exports, memory limits, ownership split, lack of imports and startup code, and host call sequence. The [shared checksum unit](ffi.md#exporting-a-checksum) gives the source and resolver inputs for both ABIs. The Wasm test script initializes the exchange buffer and checks three calls. Produce an export/import listing and execute the script against the linked Sigmal artifact when a compiler is available. The [native fixture](compilation.md#calling-the-native-checksum) supplies the ELF loader and dependency contract and the ordinary C caller. The [UEFI fixture](operating-systems.md#an-x86-64-uefi-application-loaded-from-memory) exercises a separate firmware entry contract.
 
 ### B4. Reproducible input and output
 
