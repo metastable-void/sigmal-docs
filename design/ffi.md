@@ -10,6 +10,22 @@ Both sides of a call must agree on the target application binary interface (ABI)
 
 A source import obtains the value of a [compile unit](compile-units.md) through a resolver. A foreign import refers to an external entity supplied by a linker or host. A compile unit can return a type or proof regardless of what representations a particular ABI can export.
 
+## Binding a foreign import
+
+On targets with a C ABI, Sigmal can import and export ordinary C ABI functions whose signatures it can represent. The Sigmal caller describes the external name, target calling convention, argument and result representations, and any borrow or ownership conditions. If the caller requires a published ABI version, the import description states it. Omitting the version uses the target’s ordinary lookup for that name. A library with a matching ABI links unchanged, without a wrapper or Sigmal metadata.
+
+For example, suppose a C library already exports the [checksum function](#exporting-a-checksum) as `uint32_t checksum(const uint8_t *data, size_t len)`. Its Sigmal import names `checksum`, selects the target C ABI, and describes `data` as readable for `len` bytes for the duration of the call. The native linker can resolve that name directly from the library. In the other direction, if Sigmal exports the same name and contract, a C caller can use the same prototype. The corresponding Rust declaration uses the target C ABI.
+
+```rust
+unsafe extern "C" {
+    fn checksum(data: *const u8, len: usize) -> u32;
+}
+```
+
+The same contract applies when Rust implements the C ABI export. Rust’s default native ABI has no cross-version stability guarantee. [Rust Reference on calling conventions](https://doc.rust-lang.org/reference/items/external-blocks.html#abi)
+
+The target maps a requested version to a binding it can distinguish, for example a versioned native symbol or a Wasm import module and name. Binding fails before the call if the target cannot satisfy the request. For an unversioned symbol, the author of the import is responsible for matching the provider’s declaration and safety contract. An effectful call still executes through the [effect handler](effects.md#interpretation).
+
 ## Selecting a foreign export
 
 The build takes an explicit export description. Each entry selects a checked Sigmal function or adapter, gives its external name, and specifies the target calling convention and the representation of its arguments and result. A compile unit can return a function directly or expose it in a record. The build chooses which function to export in either case. The description is a build input and can come from any storage the build uses.
@@ -50,6 +66,6 @@ For a given target, a published ABI version fixes the mapping from each exposed 
 
 For the header above, suppose version 1 puts `len` at offset 4 and version 2 puts it at offset 0. Both records still occupy eight bytes with four-byte alignment. A library can offer both versions. Its version 1 adapter reads the old argument layout, passes the named values to the new implementation, and writes the result in the old layout.
 
-A caller binds to the version it expects. If that version is unavailable, binding must fail before the call. For example, a target can use distinct external names such as `update_header_v1` and `update_header_v2`. An old caller can then link to the adapter under its original name. A successful name lookup alone cannot verify the field offsets of a foreign binary that claims to implement that version.
+When a caller requires a version, its [foreign import description](#binding-a-foreign-import) selects it. For example, a target can use distinct external names such as `update_header_v1` and `update_header_v2`. An old caller can then link to the adapter under its original name. A successful name lookup alone cannot verify the field offsets of a foreign binary that claims to implement that version.
 
-The concrete layout and export-description syntax, foreign import declarations, and how each target identifies ABI versions remain open.
+The concrete syntax for import, export, and layout descriptions and the version-binding mechanisms supported on each target remain open.

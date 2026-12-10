@@ -13,8 +13,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 5 (settled) | [How does a build export a function?](ffi.md#selecting-a-foreign-export) | A target-specific export description binds a function to an external name and an ABI for scalars and borrowed buffers. |
 | 6 (settled) | [How does a record cross a foreign interface directly?](ffi.md#foreign-record-layout) | The interface selects a target layout that fixes the field representations and offsets, size, and alignment. |
 | 7 (settled) | [What does a published ABI version fix?](ffi.md#published-abi-versions) | Callers can rely on field mappings, record size, and alignment for that target and version. |
+| 8 (settled) | [How does a foreign import select a version?](ffi.md#binding-a-foreign-import) | An import can require a version or use the ordinary target lookup for a C ABI symbol. |
 
-The first seven decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
+The first eight decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
 
 ## Core and proof checking
 
@@ -98,7 +99,7 @@ An ordinary RAM read, a consuming device read, and a synchronization operation h
 
 ### Foreign calls and layout
 
-Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-foreign-export) for explicitly represented scalars and borrowed buffers. Its concrete syntax and the form of foreign import declarations remain open.
+Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-foreign-export) for explicitly represented scalars and borrowed buffers. The concrete syntax for export descriptions remains open.
 
 The [checksum example](ffi.md#exporting-a-checksum) was exercised with a Rust implementation compiled for a native C caller and a bare wasm32 caller. Both returned `314` for all three bytes, `297` for the last two, and `0` for empty input. The native caller passed a null pointer for the empty input. The Wasm caller passed the end offset of the exported memory. These runs checked the calling conventions independently of a Sigmal compiler.
 
@@ -108,7 +109,7 @@ A native C caller passed and received the example header by value through a Rust
 
 Decision 7 fixes the [record layout within a published ABI version](ffi.md#published-abi-versions). A native test linked the same compiled C caller against the original Rust implementation and then against a version 1 adapter over version 2. Both returned the expected field values. With only the version 2 symbol present, the old caller failed to link. A version 2 caller worked with either build that exported its symbol.
 
-How should a foreign import express the required version? A target could encode it in the external name or use a versioned interface description when binding the import. The former works with ordinary name lookup. The latter could compare field mappings if both parties supply descriptions.
+Decision 8 puts an optional version requirement in the [foreign import description](ffi.md#binding-a-foreign-import). An existing C ABI symbol needs only the usual declaration on the caller’s side. A native check called the unversioned `checksum` from C into Rust and from Rust into C. Both callers got `314` for bytes `17, 42, 255` and `0` for an empty input. In the distinct-symbol versioning example, a caller requesting `checksum_v1` failed to link against a library exporting only `checksum`. Per-target version bindings and the spelling of the import description remain open.
 
 ### Bare WebAssembly and reproducibility
 
