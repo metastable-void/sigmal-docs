@@ -175,6 +175,14 @@ A pure model can take a finite schedule and thread one word through the requests
 
 This interface permits concurrent atomic access to the designated word. It grants neither caller an ordinary mutable slice of the word. Each holder can learn from its result that the other holder has advanced the counter. The backing word stays live and all concurrent accesses in this example are atomic. The order of increments on this counter alone supplies no guarantee about when another caller can read an unrelated payload. [LLVM and WebAssembly counter fixture](compilation.md#checking-a-shared-counter)
 
+### Publishing one word to another caller
+
+A one-use publisher and a reader share two disjoint, four-byte-aligned words in coherent RAM. The library initializes the atomic flag to zero before sharing its endpoints. Only the publisher may write either word. Its safe contract transfers this permission into the once-usable publish request. Executing the request stores one `U32` payload and gives up permission to edit it again. A release store of one to the flag then publishes the frozen payload and uses the publisher’s final permission to write the flag. Constructing the request changes no RAM. [Ownership of a deferred action](#moving-and-running-a-borrowed-action)
+
+Each execution of the reader’s request makes one acquire load of the flag. On zero it returns `NotReady` without reading the payload. On one it reads the payload and returns a copy. The release store is the only write of one, so observing that write establishes the ordering from the payload store to this read. The library supplies the conditional read permission and keeps both words live. The flag alone cannot give an arbitrary pointer those permissions. The reader can repeat its request after success because nobody may modify the published payload or reset the flag.
+
+For a payload of 42, a racing attempt can return `NotReady` or `Ready 42`. It may never return `Ready` with the previous contents of the payload. The interface promises no retry or waiting period. A handler can sequence another attempt if its caller requests one. Reusing the same slot for a later publication would require a protocol accounting for readers that might still be using the first value. This fixture releases the storage only once both endpoints and their pending accesses are finished. [LLVM acquire and release semantics](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomic-memory-ordering-constraints) · [Native caller and AArch64 lowering](compilation.md#checking-publication-across-two-memory-locations)
+
 ### A processor operation with an explicit handler
 
 For an x86 environment that grants access to `CPUID`, a CPU capability can supply the following request. The caller passes the leaf and subleaf as unsigned 32-bit words and receives the four result words when the request executes.

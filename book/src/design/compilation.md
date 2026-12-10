@@ -146,6 +146,21 @@ rustc --edition=2021 check-atomic-counter.rs -C link-arg=counter.o -o check-coun
 
 The native run passed with LLVM 20.1.8. Deleting the update whose result the caller discards failed the wraparound case. Inspection of the x86-64 object showed a locked `xadd` for the returned ticket and a locked `inc` for the discarded one. A load followed by a separate store could pass a particular run if the threads happened to take turns. In the Wasm test, two instances imported the same shared memory and used offset 64. Running them on two joined threads with WABT’s `wasm2c` runtime gave the same set of tickets. A second memory remained at zero. A target offering this interface needs a conforming atomic implementation. The library promises no particular instruction or lock-free progress.
 
+#### Checking publication across two memory locations
+
+The [one-use publisher](machine-and-memory.md#publishing-one-word-to-another-caller) stores the payload before the release store to its flag. The reader branches on an acquire load before loading the payload. Here both flag operations use the default system synchronization scope. A pair of monotonic flag operations would still order changes to the flag itself, but would provide no synchronization for the ordinary payload access between the two threads. [LLVM atomic instructions](https://releases.llvm.org/20.1.0/docs/Atomics.html#acquire)
+
+The [LLVM input](../examples/publish-word.ll) encodes `NotReady` as a zero 64-bit result and `Ready w` as 2³² + *w*. This distinguishes a published zero from an unpublished slot. The [C11 caller](../examples/check-publication.c) first checks an unpublished slot. It then starts a writer, tries one read before joining the writer, and reads twice after the join. The racing attempt must give one of the two permitted outcomes. The join also orders the writer before the final reads, so those reads alone cannot test the handoff. Values include zero and the largest unsigned word.
+
+```sh
+opt -passes='default<O2>' -verify-each publish-word.ll -o publish.bc
+llc -O2 -relocation-model=pic -filetype=obj publish.bc -o publish.o
+cc -std=c11 -O2 -pthread check-publication.c publish.o -o check-publication
+./check-publication
+```
+
+The native caller passed at optimization levels zero and two on x86-64. For baseline AArch64, LLVM 20.1.8 emitted an ordinary store followed by `stlr` on the publisher. On the reader it emitted `ldar`, a comparison and conditional branch, then an ordinary payload load on the ready path. Inspect that lowering with `llc -O2 -mtriple=aarch64-unknown-linux-musl -o - publish-word.ll`. This checks how that backend implements the ordering. A successful native run alone cannot establish that every allowed execution obeys the protocol.
+
 #### Passing floating-point bit patterns
 
 An interface can promise to return the bits of a binary32 or binary64 value, or to construct a value with supplied bits. The [closed literal rules](core/kernel-literals.md#floating-point-conversion) distinguish signed zeros and individual NaN payloads. Where a caller can observe those bits, lowering must preserve them across the call. A same-width LLVM `bitcast` implements both directions. Numeric conversion or arithmetic could change the result. [LLVM bitcast](https://llvm.org/docs/LangRef.html#bitcast-to-instruction)

@@ -130,7 +130,7 @@ Give each supported target a precise inventory of scalar types, memory identitie
 
 ### M3. Observable operations
 
-The [RAM observation rules](machine-and-memory.md#what-a-ram-optimization-must-preserve) cover overlapping and disjoint views and calls that may modify a grant. The [consuming read](machine-and-memory.md#machine-operations) has an observable access count. A [shared counter](machine-and-memory.md#sharing-an-atomic-counter) gives a per-location atomic contract. Ordering across locations, external writers, interrupts, and fences still need target-specific contracts. A target that admits those actors must specify which observations a compiled program can make.
+The [RAM observation rules](machine-and-memory.md#what-a-ram-optimization-must-preserve) cover overlapping and disjoint views and calls that may modify a grant. The [consuming read](machine-and-memory.md#machine-operations) has an observable access count. A [shared counter](machine-and-memory.md#sharing-an-atomic-counter) gives a per-location atomic contract. A [one-use publisher](machine-and-memory.md#publishing-one-word-to-another-caller) orders a payload in coherent RAM through a second atomic word. General sharing, external writers, interrupts, and fences still need target-specific contracts. A target that admits those actors must specify which observations a compiled program can make.
 
 ### O1. Enforcing safe authority
 
