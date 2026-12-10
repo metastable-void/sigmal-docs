@@ -2,6 +2,14 @@
 
 A compile unit is an expression with local bindings. Names are case-sensitive. A name that starts with a letter may also contain letters, digits, and underscores. Symbolic names such as `+` are identifiers too. Tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
 
+## Symbolic identifiers
+
+A maximal run of ordinary symbol characters forms a single identifier token. The ordinary symbol alphabet includes `+`, `!`, `~`, `<`, `>`, `[`, and `]`. For example, `!`, `!!`, and `!~` are three distinct names. Likewise, `<<`, `>>`, and `<>` are each single identifiers. Tokenization is independent of which names are in scope.
+
+Both `<` and `>` can be bound to any value. For example, `> = greater;` binds `>` to `greater`, and `> x y` applies that binding. In `A->B` the lexer reads `->` as one function arrow. Likewise, `True=>1` contains the single match-arm arrow `=>`.
+
+Each square bracket can be bound on its own. `[]` is a third identifier with its own binding. In `[x]`, the lexer emits three identifiers (`[`, `x`, `]`), which the parser reads as ordinary application.
+
 `+` can be bound to any value. This compile unit evaluates to `3`.
 
 ```sigmal
@@ -9,11 +17,13 @@ A compile unit is an expression with local bindings. Names are case-sensitive. A
 +
 ```
 
-When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence.
+When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence. With `! = Not;`, write `! (! x)` to apply `Not` twice. The expression `!! x` looks up `!!` and applies it once. If `!!` has no binding, the name lookup fails. A binding such as `~ = !!;` makes `~` refer to the same value as `!!`.
 
 ## One form for each construct
 
-When several surface forms express the same construct, they must desugar to one form. Type checking and evaluation use that common form. A proposed shorthand must specify its expansion, including which names it binds.
+Sigmal has no macro system. Libraries express abstractions as ordinary values, including functions, types, and proofs. Importing a compile unit supplies its value. Only the language specification defines syntax and binding forms.
+
+When several surface forms express the same construct, they must desugar to one form. Type checking and evaluation use that common form. Each shorthand has a specified expansion, including which names it binds.
 
 | Surface notation | Expansion or interpretation |
 | --- | --- |
@@ -53,7 +63,7 @@ An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type
 | `$ { e }` | Universe at natural-number level `e` |
 | `@{ e }` | Symbol injection in a key position |
 
-Whitespace between `&` and `{` has no effect on the parse. For example, `& { ... } = r;` and `&{ ... } = r;` are the same wildcard binding. Its expansion to ordinary projections is defined in [Compile units and imports](../compile-units.md).
+Whitespace between `&` and `{` has no effect on the parse. For example, `& { ... } = r;` and `&{ ... } = r;` are the same wildcard binding. A library can return the record `r`. The wildcard binding in the caller introduces the field names through ordinary projections. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
 The final `;` inside a record is optional. Both spellings produce the same field list. The rules for dependent fields and constructor types are in the [type system](type-system.md).
 
@@ -73,4 +83,38 @@ Inside an inductive definition, the shorthand declaration `True;` gives the same
 
 ## Comments
 
-`//` starts a line comment. `/*` and `*/` delimit a block comment. Block-comment nesting is implementation-defined. Documentation comments beginning with `///` or `/**` are comments for the purposes of core evaluation.
+Outside strings and comments, the lexer reads a run of consecutive colons as a whole. A single `:` retains its grammatical role. A run of two or more starts a comment, even when it touches the preceding token. Each comment counts as whitespace between tokens.
+
+- **Line comment.** Unless the run is immediately followed by `[`, the comment extends to the end of the line or the end of input. Exactly three colons introduce a documentation line. Other runs of two or more introduce ordinary line comments. Both `:::note` and `::: note` are doc comments. In `:: [note]`, the bracket belongs to the ordinary line comment’s text.
+- **Block comment.** An immediate `[` opens a block. After exactly two colons, the lexer recognizes `::[[` before `::[`. The double bracket opens a documentation block. Every other block uses a single opening bracket, including `:::[` with its three-colon fence.
+- **Closing fence.** An ordinary block ends at the first `]` immediately followed by a full run of exactly the opening number of colons. A documentation block ends at the first `]]` immediately followed by a full run of exactly two colons. Other text is literal, including apparent openers. Blocks can span lines, and reaching the end of input before the closing fence is a syntax error.
+
+This three-colon block contains a two-colon closing fence.
+
+```sigmal
+:::[
+    A two-colon block ends with ]::.
+]:::
+```
+
+### Documentation comments
+
+Documentation tools retain the text and source location of each doc comment. The parser treats it as whitespace, and it has no effect on type checking or evaluation. A doc block can quote the ordinary closing fence `]::` in its text.
+
+```sigmal
+::[[
+    The read returns the byte at the given offset.
+]]::
+```
+
+### Default formatter
+
+Parsers accept compact comment spellings. The default formatter must put a space between code and an adjacent comment on the same line. It must put a space after the opening colons of a nonempty line comment. In a nonempty block comment, it must separate the text from both fences with a space or a line break. The formatter preserves the comment kind and keeps each block delimiter intact. In an ordinary block whose text begins with `[`, the space in `::[ [example] ]::` keeps that bracket in the text. Empty comments need no padding.
+
+| Accepted input | Default formatter output |
+| --- | --- |
+| `port : Nat = 8080;::fallback port` | `port : Nat = 8080; :: fallback port` |
+| `f::[note]::x` | `f ::[ note ]:: x` |
+| `:: [already a line comment]` | `:: [already a line comment]` |
+| `:::note` | `::: note` |
+| `::[[note]]::` | `::[[ note ]]::` |

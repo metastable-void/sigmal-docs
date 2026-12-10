@@ -19,8 +19,12 @@ These are proposals for review. The linked specification pages record the decisi
 | 11 (settled) | [How does the first compiler emit bare Wasm?](compilation.md#bare-webassembly) | LLVM emits relocatable Wasm objects, and LLD links the callable module. |
 | 12 (settled) | [When must two builds produce identical bytes?](compilation.md#reproducible-builds) | Reproducible mode covers the complete linked bare Wasm module for identical logical inputs and a pinned toolchain. |
 | 13 (settled) | [Where does the native reproducibility guarantee end?](compilation.md#native-linker-output) | It covers every byte the linker writes, starting with x86-64 ELF shared libraries. |
+| 14 (settled) | [Can libraries define macros?](core/syntax.md#one-form-for-each-construct) | Sigmal has no macros. Libraries provide values, and the language specifies how each shorthand expands. |
+| 15 (settled) | [How are adjacent ordinary symbol characters read?](core/syntax.md#symbolic-identifiers) | A maximal run forms one identifier. For example, `[`, `]`, and `[]` can each have their own binding. |
+| 16 (settled) | [How are comments delimited and formatted?](core/syntax.md#comments) | Colon runs introduce line comments or bracketed blocks with matching fences. Parsers accept compact spellings, and the default formatter separates comments and text with whitespace. |
+| 17 (settled) | [Which comments carry documentation?](core/syntax.md#documentation-comments) | `::: text` and `::[[ text ]]::` retain text and source location for documentation tools. |
 
-The first thirteen decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first seventeen decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
@@ -54,9 +58,11 @@ Decide separately what survives compilation. An ordinary dependent pair can carr
 
 ### Symbols, binders, and imports
 
+Decision 17 settles the [doc-comment delimiters](core/syntax.md#documentation-comments). How should a tool determine which binding, field, constructor, or final expression a doc comment describes?
+
 [Field keys](core/type-system.md#symbols-and-static-keys) are structural `Sym` values. Identifiers in key positions expand to `TextSym`. Decide what equality means across independently compiled units, especially when a computed key and a literal key coincide. I would start with one specified text constructor, compare its canonical content across units, and keep interned integers private to an implementation. Choose byte-exact spelling or a named Unicode normalization form. Rust uses NFC for identifiers. If Sigmal chooses NFC, specify how `TextSym` on explicit text agrees with key sugar. A second occurrence of the same normalized record key should produce a duplicate-key diagnostic. [Rust identifier normalization](https://doc.rust-lang.org/reference/identifiers.html)
 
-The lexical boundary of symbolic names also needs a rule. `+` is already bindable, while `->`, `=>` and wildcard `...` have grammatical roles. Publish a tokenization example for adjacent symbolic characters before admitting more shorthand. Also specify how expanding a bare key obtains the standard `TextSym` when resolving `.std.core` itself, or when a local binder is named `TextSym`. I would bind the expansion to the standard constructor. The alternative, lexical lookup, makes a local rebinding change field identity and needs a bootstrap rule. [Surface syntax](core/syntax.md) · [Wildcard bindings](compile-units.md#bringing-record-fields-into-scope)
+Decision 15 settles tokenization for runs of [ordinary symbol characters](core/syntax.md#symbolic-identifiers). The arrows `->` and `=>` each form a single token. Which other characters belong to the ordinary symbol alphabet? How should mixed runs such as `>=` or `->>` tokenize? Also specify how expanding a bare key obtains the standard `TextSym` when resolving `.std.core` itself, or when a local binder is named `TextSym`. I would bind the expansion to the standard constructor. The alternative, lexical lookup, makes a local rebinding change field identity and needs a bootstrap rule. [Surface syntax](core/syntax.md) · [Wildcard bindings](compile-units.md#bringing-record-fields-into-scope)
 
 The [resolver](compile-units.md#resolver) must already be deterministic and storage-independent. Decide what happens when A imports B and B imports A. Rejecting cycles allows a simple dependency order. Supporting recursive groups across units requires rules for checking the whole group and its termination. I suggest resolving against one input snapshot and reporting cycles with their chain of names. Pins could identify source bytes or normalized content. Source pins are simpler to compute, while semantic pins can survive a change in formatting. Dhall specifies import-cycle errors and semantic integrity checks. Test the same dependency graph from files and database rows, including an update to one row partway through resolution. [Dhall import standard](https://github.com/dhall-lang/dhall-lang/blob/master/standard/imports.md)
 
