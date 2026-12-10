@@ -31,7 +31,7 @@ At an expected integer type, check integrality before range. `n : Nat = 2.0;` bi
 
 At an expected IEEE binary32 or binary64 type, round the exact value directly to that format, to nearest with ties to an even significand. Include subnormals. Exact zero and positive values rounded to zero give positive zero. If rounding would give infinity, report literal overflow at that type. The expected format fixes the result regardless of host precision or runtime rounding mode. These rules also apply to a whole-number literal checked at a floating-point type. [IEEE rounding in the WebAssembly specification](https://www.w3.org/TR/wasm-core-1/#rounding)
 
-For `-0.0`, the binding of `-` determines how its argument checks. If it denotes IEEE binary32 negation, the literal checks at binary32 as positive zero and the call produces negative zero. If it denotes rational negation, the result is the single rational zero.
+For `-0.0`, the binding of `-` determines how its argument checks. If it denotes IEEE binary32 negation, the literal checks at binary32 as positive zero and the call produces negative zero. If it denotes [ordinary rational negation](kernel-literals.md#negating-a-checked-rational), the result is the single rational zero.
 
 | Source | Expected format | Result (hexadecimal bits) |
 | --- | --- | --- |

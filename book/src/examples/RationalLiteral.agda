@@ -1,4 +1,4 @@
-{-# OPTIONS --safe --without-K --no-cumulativity #-}
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 
 module RationalLiteral where
 
@@ -18,9 +18,12 @@ isOne : N → Bool
 isOne (suc zero) = true
 isOne _ = false
 
+valid-magnitude : N → N → Bool
+valid-magnitude n zero = false
+valid-magnitude n q@(suc _) = isOne (gcd n q)
+
 valid : Signed → N → Bool
-valid p zero = false
-valid p q@(suc _) = isOne (gcd (magnitude p) q)
+valid p q = valid-magnitude (magnitude p) q
 
 record Rational : Set where
   constructor rational
@@ -93,3 +96,34 @@ decode-complete p q canonical = decode-at-complete p q (valid p q) refl (valid-c
 zero-numerator-needs-one : ∀ q {r} → decode (nonnegative 0) q ≡ just r → q ≡ 1
 zero-numerator-needs-one q evidence with decode-sound (nonnegative 0) q evidence
 ... | reduced coprime = coprime _ (divides-zero _) (divides-self _)
+
+-- Reuse the original canonicality witness when applying ordinary rational negation.
+module Negation where
+  open Rational
+
+  negate-fields : (p : Signed) (q : N) → valid p q ≡ true → Rational
+  negate-fields (nonnegative zero) q proof = rational (nonnegative zero) q proof
+  negate-fields (nonnegative (suc n)) q proof = rational (negative n) q proof
+  negate-fields (negative n) q proof = rational (nonnegative (suc n)) q proof
+
+  negate : Rational → Rational
+  negate r = negate-fields (numerator r) (denominator r) (canonical r)
+
+  twice : ∀ p q proof → negate (negate (rational p q proof)) ≡ rational p q proof
+  twice (nonnegative zero) q proof = refl
+  twice (nonnegative (suc n)) q proof = refl
+  twice (negative n) q proof = refl
+
+  twice-decoded : ∀ p q {r} → decode p q ≡ just r → negate (negate r) ≡ r
+  twice-decoded p q = on-flag (valid p q) refl
+    where
+      on-flag : ∀ flag (checked : valid p q ≡ flag) {r} →
+                decode-at p q flag checked ≡ just r → negate (negate r) ≡ r
+      on-flag true checked refl = twice p q checked
+      on-flag false checked ()
+
+  zero-stays-zero : negate (rational (nonnegative 0) 1 refl) ≡ rational (nonnegative 0) 1 refl
+  zero-stays-zero = refl
+
+  half-changes-sign : negate (rational (nonnegative 1) 2 refl) ≡ rational (negative 0) 2 refl
+  half-changes-sign = refl

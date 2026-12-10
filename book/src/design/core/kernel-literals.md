@@ -53,6 +53,23 @@ The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof
 
 For every signed numerator `p` and natural denominator `q`, the decoder succeeds exactly when `q` is positive and every common divisor of `abs(p)` and `q` is 1. The [gcd proof](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor) gives both directions. If the gcd is 1, any common divisor divides 1 and so equals 1. Conversely, the gcd itself is a common divisor. In particular, `q` divides both zero and `q`, so an accepted payload with numerator zero has denominator 1. These judgments concern the supplied pair. The [source reduction](source-literals.md#why-equivalent-decimals-give-the-same-rational) constructs a canonical pair and proves uniqueness for equivalent nonnegative fractions.
 
+### When two signed pairs represent the same rational
+
+For positive denominators *b* and *d*, two fractions *p* / *b* and *q* / *d* have the same mathematical value exactly when their signed cross products *p* × *d* and *q* × *b* agree. A positive factor preserves the numerator's sign. Multiplying a negative numerator with payload *n* by *k* + 1 gives a negative result with payload (*k* + 1)*n* + *k*. For example, multiplying −1 by three gives −3, whose payload is two.
+
+When both pairs pass validation, equal cross products give equal numerators and denominators. Their signs agree, and their absolute cross products agree. The [uniqueness proof for coprime natural pairs](source-literals.md#why-equivalent-decimals-give-the-same-rational) then fixes both magnitudes and denominators. This includes zero, whose only accepted denominator is one. Applying the same decoder to the equal signed pairs gives equal decoded records, including their witnesses. A valid pair for −1/2 and the pair for −2/4 have equal cross products, but the second input fails validation. [Checked signed-pair proof](../../examples/RationalReduction.agda)
+
+### Negating a checked rational
+
+An ordinary negation function can keep the denominator and its canonicality witness. It fixes a zero numerator. A positive numerator *n* + 1 becomes negative with payload *n*, and a negative numerator with payload *n* becomes positive *n* + 1. The validity test depends only on the numerator's magnitude and the denominator, so the same witness checks after each change. The [checked implementation](../../examples/RationalLiteral.agda) proves that applying negation twice to any decoded rational gives back the entire value.
+
+With `ratNeg : Neg Rat` supplying this function, the following compile unit returns −1/2 in `half` and 0/1 in `zero`. The binding supplies the expected type `Rat` to both decimals. Rebinding `-` to the identity on `Rat` makes `half` positive. [Lexical negation](../typeclasses.md#negation)
+
+```sigmal
+- = ratNeg.neg;
+&{ half = -0.50; zero = -0.0; }
+```
+
 ## The terminator in a C string
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.

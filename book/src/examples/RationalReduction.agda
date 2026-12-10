@@ -130,3 +130,52 @@ zero-tenths = refl
 
 an-integer : pair (normalize 20 9) ≡ (2 , 1)
 an-integer = refl
+
+-- The factor represented by k is suc k, so scaling always preserves the sign.
+module SignedPairs where
+  open import RationalLiteral using (Signed; negative; magnitude; Canonical; decode-sound)
+  open import IntegerConversions using (justValue)
+  open import Agda.Builtin.Maybe using (nothing)
+
+  signed-scale : N → Signed → Signed
+  signed-scale k (nonnegative n) = nonnegative (multiple (suc k) n)
+  signed-scale k (negative n) = negative (multiple (suc k) n + k)
+
+  signed-scale-magnitude : ∀ k z → magnitude (signed-scale k z) ≡ multiple (suc k) (magnitude z)
+  signed-scale-magnitude k (nonnegative n) = refl
+  signed-scale-magnitude k (negative n) = refl
+
+  magnitude-pair : ∀ p b q d → Canonical p (suc b) → Canonical q (suc d) →
+                   signed-scale d p ≡ signed-scale b q →
+                   (magnitude p , suc b) ≡ (magnitude q , suc d)
+  magnitude-pair p b q d (reduced lp) (reduced rp) eq =
+    reduced-unique (magnitude p) b (magnitude q) d lp rp
+      (sym (signed-scale-magnitude d p) ∙ cong magnitude eq ∙ signed-scale-magnitude b q)
+
+  unique-pair : ∀ p b q d → Canonical p (suc b) → Canonical q (suc d) →
+                signed-scale d p ≡ signed-scale b q → (p , suc b) ≡ (q , suc d)
+  unique-pair (nonnegative n) b (negative m) d lp rp ()
+  unique-pair (negative n) b (nonnegative m) d lp rp ()
+  unique-pair (nonnegative n) b (nonnegative m) d lp rp eq
+    with magnitude-pair (nonnegative n) b (nonnegative m) d lp rp eq
+  ... | refl = refl
+  unique-pair (negative n) b (negative m) d lp rp eq
+    with magnitude-pair (negative n) b (negative m) d lp rp eq
+  ... | refl = refl
+
+  decode-signed : Σ Signed (λ _ → N) → Maybe Rational
+  decode-signed (p , q) = decode p q
+
+  same-accepted-value : ∀ p b q d {x y} →
+    decode p (suc b) ≡ just x → decode q (suc d) ≡ just y →
+    signed-scale d p ≡ signed-scale b q → x ≡ y
+  same-accepted-value p b q d left right eq = justValue
+    (sym left ∙ cong decode-signed
+      (unique-pair p b q d (decode-sound p (suc b) left) (decode-sound q (suc d) right) eq) ∙ right)
+
+  -- −1/2 and −2/4 agree under cross multiplication; only one input is canonical.
+  common-negative-ratio : signed-scale 3 (negative 0) ≡ signed-scale 1 (negative 1)
+  common-negative-ratio = refl
+
+  unreduced-negative : decode (negative 1) 4 ≡ nothing
+  unreduced-negative = refl
