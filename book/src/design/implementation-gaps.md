@@ -100,7 +100,7 @@ The [versioned kernel profile](core/index.md#trusted-reduction-rules) owns all t
 
 ### U1. Resolver contract
 
-The [resolver contract](compile-units.md#requests-dependencies-and-cycles) specifies typed input, missing keys, dependencies of projections, aliases, and rejection of cycles with their logical chain. [Snapshot consistency](compilation.md#comparing-build-inputs) applies in reproducible mode. [Two resolver roots in one compiler](compile-units.md#using-two-resolver-roots-in-one-compiler) exercise independent defaults, missing keys, and cache reuse. A filesystem, storage protocol, and cache layout remain implementation choices.
+The [resolver contract](compile-units.md#requests-dependencies-and-cycles) specifies typed input, missing keys, dependencies of projections, aliases, and rejection of cycles with their logical chain. [Snapshot consistency](compilation.md#comparing-build-inputs) applies in reproducible mode. [Two resolver roots in one compiler](compile-units.md#using-two-resolver-roots-in-one-compiler) exercise independent defaults, missing keys, and cache reuse. The [redirect fixture](compile-units.md#when-a-resolver-redirects-a-dependency) checks transitive alias changes, shared dependencies, and a cycle across two outstanding requests. A filesystem, storage protocol, and cache layout remain implementation choices.
 
 ### U2. Separate checking
 

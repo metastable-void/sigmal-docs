@@ -188,7 +188,7 @@ A resolver supplies the root for dot-starting projections. Given that root, `.st
 
 The resolver determines how to obtain the units and values represented by the root. One implementation might read files, another might fetch objects from object storage, and another might read rows from a relational database. The language assumes no filesystem, including on the development host. Record keys in an import do not prescribe paths, filenames, or a storage protocol. The reference compiler also accepts linker inputs and delivers artifacts without a filesystem. [Embedding the reference compiler](compiler-library.md)
 
-Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name. Switching between resolvers that supply the same logical unit identities and values preserves the artifact bytes in [reproducible mode](compilation.md#reproducible-builds) when the other build inputs agree.
+Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name. Switching between resolvers that supply the same logical identity and checked input for each consulted lookup preserves the artifact bytes in [reproducible mode](compilation.md#reproducible-builds) when the other build inputs agree.
 
 ### Requests, dependencies, and cycles
 
@@ -201,6 +201,32 @@ A resolver can implement an override table that falls back to a base table when 
 The first profile rejects cycles in the dependency graph needed to check an entry unit. An edge from A to B means that A needs B's checked type, value, or definition to check A. A mention inside a function body can introduce such an edge even if the function never executes. Account for import paths used during normalization as well as direct source references. Report the cycle with the logical keys or identities that form its chain.
 
 For example, with A importing B and B importing an alias for A, checking the entry A fails with the chain A, B, A. With A importing B and C, both importing the same D, checking A can reuse D and succeeds if the declarations check. Concurrent requests for D are insufficient evidence of a cycle. The error requires a path of dependencies back to a unit on that path. A resolver can use files, rows, or objects for both cases. The [snapshot rules](compilation.md#comparing-build-inputs) additionally pin the inputs in reproducible mode.
+
+### When a resolver redirects a dependency
+
+Check the complete result of `Entry` under each of the roots below. Every root supplies the same five logical units with the same source bytes. The keys `.left` and `.right` always select `Left` and `Right`.
+
+| Logical unit | Source |
+| --- | --- |
+| `Entry` | `&{ first = .left; second = .right; }` |
+| `Left` | `.pickL` |
+| `Right` | `.pickR` |
+| `Seven` | `7` |
+| `Nine` | `9` |
+
+| Target of `.pickL` | Target of `.pickR` | Required outcome |
+| --- | --- | --- |
+| `Seven` | `Nine` | `first = 7`, `second = 9` |
+| `Nine` | `Seven` | `first = 9`, `second = 7` |
+| `Seven` | `Seven` | Both fields are 7. Either reference can reuse the checked `Seven`. |
+| `Right` | `Seven` | Both fields are 7. The chain through `Right` ends at `Seven`. |
+| `Right` | `Left` | Reject. The dependency chain `Left → Right → Left` closes a cycle. |
+
+The first two roots even reach the same set of units. A cache that revalidates just those five source bodies could return yesterday’s fields in the wrong order. When reusing `Entry`, account for which unit each consulted lookup selected, including the lookups made while checking `Left` and `Right`. A pinned resolver root that determines those selections can establish the same fact. The provider can keep its internal redirects private. [Build inputs](compilation.md#comparing-build-inputs)
+
+If two workers start on `Left` and `Right`, the first answer `.pickL → Right` can make one worker depend on the other. It does not yet establish a cycle. If the second answer is `.pickR → Left`, waiting for either worker to finish would leave both waiting forever. Report the dependency chain. With `.pickR → Seven`, both checks can finish. A single-threaded checker can distinguish the same cases by following each dependency to a completed unit or a repeated logical identity on its current path.
+
+The [Rust fixture](../examples/resolver-aliases.rs) supplies both lookup answers in memory. It checks all sixteen assignments of the two keys to the two forwarding units or the two numbers, in both response orders. A partial answer stays pending unless the known links already settle it. Every reported cycle visits actual dependency edges and ends where it started. Run it with `rustc --edition=2024 resolver-aliases.rs -o check-aliases` and `./check-aliases`.
 
 ### Dots and embedded zeros in resolver keys
 
