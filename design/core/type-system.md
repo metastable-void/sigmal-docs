@@ -21,6 +21,19 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 
 The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
 
+### Integer conversions
+
+Conversions between integer types are explicit. A value-preserving conversion uses the ranges of the source and destination types to determine its result type.
+
+| Operation | Result |
+| --- | --- |
+| Exact widening | If every source value fits the destination, the operation returns the same mathematical integer directly in the destination type. Examples include `Nat` to `Int` and `I8` to `Int`. |
+| Checked conversion | If any source value lies outside the destination range, the operation returns `Result D E`, where `D` is the destination type and `E` describes the range error. An input that fits yields `Ok` with the exact value in `D`. Any other input yields `Err`. |
+
+For example, `I8` ranges from −128 through 127 inclusive. Converting either endpoint from `Int` to `I8` yields `Ok`. Converting −129 or 128 yields `Err`. Converting −1 from `Int` to `Nat` or `U8` also yields `Err`. The caller handles these results by [ordinary matching](../errors.md#recoverable-errors).
+
+**Low-bit extraction** is a separate explicit operation. For a positive bit count *k*, it takes the low *k* bits of the input’s 2-adic expansion and returns their unsigned value, the least nonnegative residue modulo 2ᵏ. Extracting eight bits from −1 gives `255 : U8`. Extracting eight bits from 256 gives `0 : U8`.
+
 ## Functions
 
 The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` under that binding, with finite levels `u` and `v` in scope outside the binder, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.

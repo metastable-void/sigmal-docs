@@ -29,8 +29,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 21 (settled) | [Can an expression introduce a nested scope?](core/syntax.md#block-expressions) | `{ ... }` uses compile-unit binding rules and yields its final expression or the unit value. Local names can shadow outer bindings. |
 | 22 (settled) | [How can one algorithm traverse an inductive sequence or a borrowed slice?](collections.md#ordered-folds) | `List` and `Vec` support induction. `Buffer` owns contiguous storage and lends slices. An explicit ordered fold lets callers share the same step. |
 | 23 (settled) | [Which 2-adic bit expansions belong to `Nat` and `Int`?](core/type-system.md#natural-and-signed-integers) | The high bits of a `Nat` are eventually zero. For `Int`, the high bits are eventually zero or eventually one. |
+| 24 (settled) | [How does a value cross integer types?](core/type-system.md#integer-conversions) | Exact widening returns the destination value directly. A conversion that can fail returns `Result`. Low-bit extraction explicitly selects an unsigned residue. |
 
-The first twenty-three decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first twenty-four decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
