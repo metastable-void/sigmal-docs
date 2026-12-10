@@ -1,6 +1,6 @@
 # Sigmal specification
 
-Sigmal combines a pure formal language with ahead-of-time compilation for hosted and freestanding environments. Choose a topic according to the question you need to answer.
+Sigmal combines a pure, total formal language with ahead-of-time compilation for hosted and freestanding environments. Choose a topic according to the question you need to answer.
 
 ## Language
 

@@ -67,4 +67,10 @@ m.bind f.X A (h.handle f.X f.op)
 
 Here `f.k` receives the answer `x` when the request completes. A handler that can compute answers directly in the pure core is the special case `M X = X`. A stateful model can instead make `M X` a pure function of explicit model state.
 
-For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. Execution may observe different answers on successive requests or wait for input. The [machine and memory example](machine-and-memory.md) shows how this distinction applies to two reads of the same address.
+For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. Handlers and continuations written in Sigmal obey the same [termination requirement](core/index.md) as other functions. A target may wait indefinitely for one device request to complete. The [machine and memory example](machine-and-memory.md) shows how a program sequences two reads of the same address.
+
+## Unbounded repetition
+
+A Sigmal program can run an infinite loop only through an explicit effect system that supports unbounded repetition. For example, an HTTP server can supply a listener and a connection-handling function to a server effect. Constructing this description terminates. At execution time, the target accepts a connection, runs the computation described by the function for that connection, and returns to the accept operation. It can do this indefinitely, even when each individual request completes.
+
+The repetition belongs to the execution semantics of the server effect. The connection-handling function still has to terminate when it constructs its computation.
