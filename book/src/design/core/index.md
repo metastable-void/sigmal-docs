@@ -12,6 +12,23 @@ The type checker uses definitional equality to compare terms by reduction and st
 
 The [kernel rules for functions and local definitions](kernel.md) show how the checker types an elaborated term and substitutes an argument into a dependent result type. For ordinary functions and natural-number recursion, the [closed evaluation proof](kernel-inductives.md#evaluating-closed-natural-number-programs) derives a unique numeral for each closed natural-number program.
 
+### Why pure code has no general fixed-point operator
+
+A general fixed-point operator would take any type `A` and any function `step : A -> A` and return a value `x : A` equal to `step x` in the identity family `Eq A x (step x)`. Consider just the proposed type at level zero. This unit checks and returns a function.
+
+```sigmal
+Fix = \ (A : $ { 0 }) -> (A -> A) -> A;
+choose = \ (fix : Fix) (A : $ { 0 }) -> A =
+    fix A (\ (x : A) -> A = x);
+choose
+```
+
+`Fix` itself lives in `$ { 1 }`. The caller owes `choose` an implementation of `Fix`. Supplying one would let `choose` return a value of *any* small type, including the empty type. At each fixed finite level, the finite function kernel rules out every closed term of the proposed type, even before requiring the fixed-point equation. Apply the proposed operator to a fresh type `X` and the identity on `X`. The result would have type `X` in a context containing only the type variable. There is no such normal form. This argument needs only the operator’s type. The machine-checked proof uses the finite fragment’s target normalization premise. [Normal forms at a fresh type](finite-normalization.md#why-no-closed-function-can-return-an-inhabitant-of-every-small-type) · [Checked fixed-point argument](../../examples/ProfileAssumptions.agda)
+
+At one inhabited type the equation itself matters. A function of type `(Bool -> Bool) -> Bool` can always return `Bool.False`. But if `step` swaps `Bool.True` and `Bool.False`, case analysis on the returned Boolean would require an identity between distinct constructors in both branches. Using a dictionary result as that identity requires a proof that a successful comparison implies identity. [Constructor disjointness](indexed-elimination.md#equality-and-empty-elimination) · [Comparison evidence](../typeclasses.md#using-a-comparison-result-as-evidence)
+
+A recursive pure computation can call itself on a smaller input by passing a decrease proof. An HTTP server can accept indefinitely because its effect handler starts the next accept after each completed connection. [Well-founded recursion](well-founded-recursion.md) · [Repeating handlers](../effects.md#unbounded-repetition)
+
 ## Compile-time normalization
 
 A projection key can be any const-normalizable expression of type `Sym`. The level expression in `$ { e }` can be any const-normalizable `Nat`. The checker can also [infer level ω](universes.md#functions-over-finite-universe-levels) for a function type that ranges over all finite levels. A generic definition may use parameters in either expression. A concrete projection requires the key of an actual field. A generic call can forward a checked static level expression wherever its types match by conversion. A use requiring a specific finite level must establish that level. For example, a definition may use `$ { n }` with a parameter `n : Nat`. An argument that normalizes to `2` gives `$ { 2 }`. A value available only at runtime cannot supply that level. [Forwarding a stored level](kernel-records.md#forwarding-a-stored-level)

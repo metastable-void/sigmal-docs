@@ -99,15 +99,16 @@ module NoUniversalInhabitant where
   open import TranslatedTyping using (TargetNormalization; sourceNormalization)
   import FunctionSelectors as Selectors
 
-  noX : ∀ {t} → oneType ⊢ t ∶ var 0 → Terminates (env oneType) t → Empty
-  noX p sn with Selectors.At.selection 0 0 p sn
+  noValue : ∀ u {t} → Selectors.arguments u 0 ⊢ t ∶ var 0 →
+            Terminates (env (Selectors.arguments u 0)) t → Empty
+  noValue u p sn with Selectors.At.selection u 0 p sn
   ... | Selectors.At.selects _ () _
 
   opened : ∀ {t} → nil ⊢ t ∶ choiceType → oneType ⊢ App (ren suc t) (var 0) ∶ var 0
   opened p = apply′ (renameTyped weakenP p) (variable′ hereP)
 
   noClosedChoice : TargetNormalization → ∀ {t} → nil ⊢ t ∶ choiceType → Empty
-  noClosedChoice target p = noX use (sourceNormalization target oneType✓ use)
+  noClosedChoice target p = noValue 0 use (sourceNormalization target oneType✓ use)
     where use = opened p
 
   noChoiceWithWitnesses : ∀ {Γ ρ σ t} → TargetNormalization → Witnesses nil Γ ρ σ →
@@ -137,3 +138,59 @@ module NoUniversalInhabitant where
 
   ordinary-identity : outcome (replay nil idType poly) ≡ accepted
   ordinary-identity = refl
+
+  -- Give a purported fixed-point operator the identity on a fresh type.
+  fixType : Nat → Term
+  fixType u = Pi (U u) (Pi smallIdentityType (var 1))
+
+  noClosedFix : ∀ u {t} → TargetNormalization → nil ⊢ t ∶ fixType u → Empty
+  noClosedFix u {t} target p = noValue u call (sourceNormalization target (Selectors.valid u 0) call)
+    where
+      idX = Lam (var 0) (var 1) (var 0)
+      call : Selectors.arguments u 0 ⊢ App (App (ren suc t) (var 0)) idX ∶ var 0
+      call = apply′ (apply′ (renameTyped weakenP p) (variable′ hereP))
+                    (lambda (variable′ hereP) (variable′ (skipP hereP)) (variable′ hereP))
+
+  noFixWithWitnesses : ∀ u {Γ ρ σ t} → TargetNormalization → Witnesses nil Γ ρ σ →
+                       Γ ⊢ t ∶ fixType u → Empty
+  noFixWithWitnesses u target w p = noClosedFix u target (originalClaim w (fixType u) p)
+
+  fixUniverse : outcome (replay nil (U 1) (fixType 0)) ≡ accepted
+  fixUniverse = refl
+
+  tooSmall : outcome (replay nil (U 0) (fixType 0)) ≡ rejected
+  tooSmall = refl
+
+  assumeFix : outcome (replay (param nil (fixType 0)) (fixType 0) (var 0)) ≡ accepted
+  assumeFix = refl
+
+  chooseFromFix = Lam (fixType 0) choiceType
+    (Lam (U 0) (var 0) (App (App (var 1) (var 0)) (Lam (var 0) (var 1) (var 0))))
+
+  conditionalChoice : outcome (replay nil (Pi (fixType 0) choiceType) chooseFromFix) ≡ accepted
+  conditionalChoice = refl
+
+  returnsFunction = Lam (U 0) (Pi smallIdentityType (var 1))
+    (Lam smallIdentityType (var 1) (var 0))
+
+  wrongBody : outcome (replay nil (fixType 0) returnsFunction) ≡ rejected
+  wrongBody = refl
+
+-- At a single inhabited carrier, the equation matters even when the type is inhabited.
+module BooleanFixedPoint where
+  open import Agda.Builtin.Bool using (Bool; true; false)
+
+  flip : Bool → Bool
+  flip true = false
+  flip false = true
+
+  noFixedBit : (b : Bool) → b ≡ flip b → Void
+  noFixedBit false ()
+  noFixedBit true ()
+
+  pickFalse : (Bool → Bool) → Bool
+  pickFalse _ = false
+
+  noSolver : (pick : (Bool → Bool) → Bool) →
+             ((g : Bool → Bool) → pick g ≡ g (pick g)) → Void
+  noSolver pick law = noFixedBit (pick flip) (law flip)
