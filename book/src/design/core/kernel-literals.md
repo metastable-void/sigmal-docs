@@ -35,7 +35,7 @@ For example, a profile can define a checked rational constructor with fields `p 
 
 Compare closed floating-point values by format and bits. For binary32, `00000000` and `80000000` denote distinct zeros. The NaN with bits `7FC00001` converts to itself and differs from `7FC00002`. A checker can compare the bit vectors as integers without loading a signaling NaN into a floating-point register. A profile using an ordinary wrapper around bits must preserve all of those distinctions in its expansion.
 
-A reflexivity proof about the first NaN therefore checks at identical endpoints. A program’s floating-point comparison can follow IEEE equality and return false on that NaN. [Program equality dictionaries](../typeclasses.md#equality-dictionaries) A machine operation that can return different NaN payloads across targets still needs its own execution or reduction contract. Bit-preserving replay alone supplies no arithmetic reduction rule. [WebAssembly floating-point operations](https://www.w3.org/TR/wasm-core-1/#floating-point-operations)
+A reflexivity proof about the first NaN therefore checks at identical endpoints. A program’s floating-point comparison can follow IEEE equality and return false on that NaN. [Program equality dictionaries](../typeclasses.md#equality-dictionaries) A machine operation that can return different NaN payloads across targets still needs its own execution or reduction contract. The [LLVM and Wasm fixture](../compilation.md#passing-floating-point-bit-patterns) checks the bit-preserving case. [WebAssembly floating-point operations](https://www.w3.org/TR/wasm-core-1/#floating-point-operations)
 
 ## Replaying a proof from another unit
 

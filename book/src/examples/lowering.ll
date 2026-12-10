@@ -39,6 +39,26 @@ define i32 @store_delta(ptr %parent, ptr %view) {
   ret i32 %delta
 }
 
+define i32 @binary32_bits(float %value) {
+  %bits = bitcast float %value to i32
+  ret i32 %bits
+}
+
+define float @binary32_from_bits(i32 %bits) {
+  %value = bitcast i32 %bits to float
+  ret float %value
+}
+
+define i64 @binary64_bits(double %value) {
+  %bits = bitcast double %value to i64
+  ret i64 %bits
+}
+
+define double @binary64_from_bits(i64 %bits) {
+  %value = bitcast i64 %bits to double
+  ret double %value
+}
+
 define i32 @read_second(ptr %read, ptr %state) {
   call i32 %read(ptr %state)
   %second = call i32 %read(ptr %state)

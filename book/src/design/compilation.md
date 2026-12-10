@@ -95,7 +95,26 @@ rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
 ./check-lowering
 ```
 
-Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the five functions with these signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
+Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the functions with the fixture’s signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
+
+#### Passing floating-point bit patterns
+
+An interface can promise to return the bits of a binary32 or binary64 value, or to construct a value with supplied bits. The [closed literal rules](core/kernel-literals.md#floating-point-conversion) distinguish signed zeros and individual NaN payloads. Where a caller can observe those bits, lowering must preserve them across the call. A same-width LLVM `bitcast` implements both directions. Numeric conversion or arithmetic could change the result. [LLVM bitcast](https://llvm.org/docs/LangRef.html#bitcast-to-instruction)
+
+The four fixture exports are `binary32_bits`, `binary32_from_bits`, `binary64_bits`, and `binary64_from_bits`. On x86-64 System V, the Rust caller links against a separately compiled LLVM object and checks each direction against integer bit patterns. Its cases include positive and negative zero, a subnormal, infinities, signed and signaling NaNs, and two quiet NaNs differing only in their payload. The caller compares the integer bits of each float result.
+
+The bare Wasm fixture passes floating-point arguments between Wasm modules. It uses `reinterpret` in the observing module to inspect returned bits. For binary32, `80000000` must reach the caller as negative zero and `7FC00001` must survive as that exact NaN. With `lowering.bc` from the preceding build and the [Wasm assertions](../examples/check-float-bits.wast) in the same scratch directory, the following commands exercise the four exports.
+
+```sh
+llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj lowering.bc -o bits.o
+wasm-ld --no-entry --export=binary32_bits --export=binary32_from_bits \
+  --export=binary64_bits --export=binary64_from_bits bits.o -o bits.wasm
+wasm-dis bits.wasm -o bits.wat
+cat bits.wat check-float-bits.wast > bits-test.wast
+wasm-shell bits-test.wast
+```
+
+Both unoptimized and optimized builds passed on x86-64 System V and bare wasm32. The Wasm checks used Binaryen 120. In a negative control, the binary32 reader replaced every NaN with `7FC00000`. Both callers rejected that result for input `7FC00001`. These cases exercise transport across the specified interfaces. A floating-point arithmetic operation needs its own contract for exceptional results.
 
 #### Preserving a Wasm trap
 

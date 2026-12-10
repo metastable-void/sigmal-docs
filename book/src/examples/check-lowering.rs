@@ -1,4 +1,8 @@
 unsafe extern "C" {
+    fn binary32_bits(value: f32) -> u32;
+    fn binary32_from_bits(bits: u32) -> f32;
+    fn binary64_bits(value: f64) -> u64;
+    fn binary64_from_bits(bits: u64) -> f64;
     fn checked_add8(a: i32, b: i32) -> i32;
     fn wrapping_add8(a: i32, b: i32) -> i32;
     fn saturating_add8(a: i32, b: i32) -> i32;
@@ -35,6 +39,42 @@ fn main() {
                     "saturating {a} + {b}"
                 );
             }
+        }
+    }
+
+    for bits in [
+        0,
+        0x8000_0000,
+        1,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc0_0001,
+        0x7fc0_0002,
+        0xffc0_0001,
+        0xbfa0_0000,
+        0x7f80_0001,
+    ] {
+        unsafe {
+            assert_eq!(binary32_bits(f32::from_bits(bits)), bits);
+            assert_eq!(binary32_from_bits(bits).to_bits(), bits);
+        }
+    }
+
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        1,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff8_0000_0000_0001,
+        0x7ff8_0000_0000_0002,
+        0xfff8_0000_0000_0001,
+        0xbff4_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+    ] {
+        unsafe {
+            assert_eq!(binary64_bits(f64::from_bits(bits)), bits);
+            assert_eq!(binary64_from_bits(bits).to_bits(), bits);
         }
     }
 

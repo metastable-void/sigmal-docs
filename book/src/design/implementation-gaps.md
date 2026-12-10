@@ -166,7 +166,7 @@ The [logical binding description](ffi.md#logical-binding-description) gives endp
 
 ### B2. Resources and LLVM behavior
 
-The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) exercise all signed-byte additions under all three policies, overlapping and disjoint RAM views, and a discarded consuming read. They run against LLVM input today. A Sigmal backend must reproduce these observations from checked source. Concrete target storage limits, failure contracts, and the full pointer model remain open. [Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) · [Allocation](machine-and-memory.md#allocation-and-representation)
+The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) exercise all signed-byte additions under all three policies, overlapping and disjoint RAM views, a discarded consuming read, and [bit-preserving floating-point calls](compilation.md#passing-floating-point-bit-patterns) on native and bare Wasm targets. They run against LLVM input today. A Sigmal backend must reproduce these observations from checked source. Concrete target storage limits, failure contracts, and the full pointer model remain open. [Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) · [Allocation](machine-and-memory.md#allocation-and-representation)
 
 ### B3. Target profiles and startup
 
