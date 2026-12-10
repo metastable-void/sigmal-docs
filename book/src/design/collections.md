@@ -28,6 +28,16 @@ A safe fallible reserve operation takes an explicit allocator, a buffer with ini
 
 Compute the requested element count and storage extent without machine wraparound before making a request. If the allocator cannot represent the layout, return an error. For a four-byte element, an allocation of 1,073,741,824 elements needs 4,294,967,296 bytes. An allocator with a 32-bit byte count cannot supply that request. Passing it a wrapped count of zero would violate the reserve contract. These outcomes allow a caller to retry, choose another allocator, or release the original buffer. A capacity growth factor remains an implementation choice.
 
+### Elements with zero storage stride
+
+Suppose a target stores the sole `Unit` value in zero bytes and assigns an array of those values a stride of zero bytes. A slice of three initialized elements then occupies zero payload bytes. A fold that adds one to its seed for each element returns three from seed zero. Index two is in bounds and index three is out of bounds, even when their calculated byte offsets are identical.
+
+Check split points in elements. Splitting this slice at one gives lengths one and two. The endpoints zero and three are also valid. Splitting at four fails and leaves the original slice usable. A safe interface that grants exclusive access to particular elements must track which indices it lent. A live shared slice of all three elements prevents the owner from removing any of them for the duration of the loan. Testing byte-range overlap would miss this conflict because every byte range is empty. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
+
+Suppose a library issues noncopyable permits that occupy zero bytes. Each permit owes one return to the same issuer. The buffer owns three permits. Once its loans end, move one permit out and release the buffer through the resource handler. The issuer receives two returns. Releasing the moved permit supplies the third. Borrowing a permit for inspection leaves its return obligation with the owner. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
+
+A profile may bound the element count independently of the byte count. For example, an interface with an eight-bit count cannot reserve one additional slot at length 255, even at zero stride. The range error preserves the buffer. A particular target or foreign interface still specifies its alignment, pointer representation, and allocator requirements.
+
 ## Ordered folds
 
 A caller can traverse any of these sequences by supplying a dictionary with a `foldLeft` operation. Starting with the caller’s seed, it applies the supplied step once per element, from first to last, passing each result to the next step. An empty sequence returns the seed. For example, with collection type `C`, accumulator type `B`, and result constructor `M` in scope, a dictionary for bytes has this record type.
