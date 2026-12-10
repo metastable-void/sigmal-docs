@@ -32,6 +32,19 @@ data N : Set where
   zero : N
   succ : N → N
 
+data Branded (key : N) : Set₁ where
+  wrap : Package → Branded key
+
+unpack : ∀ {key} → Branded key → Package
+unpack (wrap p) = p
+
+readBranded : ∀ {key} (u : Branded key) → Family (unpack u) (item (unpack u))
+readBranded u = payload (unpack u)
+
+brandedReduction : (key : N) (A : Set) (x : A) (P : A → Set) (y : P x) →
+                   readBranded (wrap {key} (make A x P y)) ≡ y
+brandedReduction key A x P y = refl
+
 data Vec (A : Set) : N → Set where
   nil  : Vec A zero
   cons : (n : N) → A → Vec A n → Vec A (succ n)

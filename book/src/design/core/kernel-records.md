@@ -97,7 +97,20 @@ The same check applies to a literal before matching its initializers to an expec
 
 First check that each record type is well formed in its own declaration order. Require equal key sets. Compare the types at matching keys by conversion, identifying the field binders by key and preserving the identities of outer variables. One way to perform the comparison is to normalize each field type in its own context, representing earlier field variables by neutral references to their keys in *this* record. Compare those terms with corresponding field references identified. A nested record introduces its own binders, even if it reuses a key from the enclosing record. Two literals at the same record type compare at corresponding keys by conversion of their initializers.
 
-For example, `A : $ { 0 }`, `item : A`, and `count : Nat` permit `count` to move before `A`. Moving `item` before the field it refers to fails formation. Replacing the type of `item` with `Nat` changes the record type. In the original, `item` refers to a bound type that can vary with the record.
+For example, `A : $ { 0 }`, `item : A`, and `count : Nat` permit `count` to move before `A`. With no enclosing binding for `A`, moving `item` before `A` leaves the reference unbound and fails formation. Replacing the type of `item` with `Nat` changes the record type. In the original, `item` refers to a bound type that can vary with the record.
+
+Consider two nested records that use the same field names. Both declarations below are well formed.
+
+```sigmal
+FromOuter = &{ A : $ { 0 }; cell : &{ item : A; A : $ { 0 }; }; };
+FromInner = &{ A : $ { 0 }; cell : &{ A : $ { 0 }; item : A; }; };
+p : FromOuter = &{ A = Nat; cell = &{ A = Bool; item = 7; }; };
+p.cell.item
+```
+
+In `FromOuter`, the inner `A` has yet to come into scope when the checker reaches `item : A`. The item has the outer field’s type, so the projection returns `7 : Nat`. In `FromInner`, the same occurrence refers to the inner field. Checking the literal at that type would require `7 : Bool` and fails. Sorting the field names before resolving their binders would lose this distinction.
+
+The [finite checker fixture](../../examples/FunctionNormalization.agda) tests the comparison after name resolution. With two type variables and an item declared at the outer type, it accepts the item at that type and rejects it at the inner type. Both checks need zero reduction steps.
 
 ## A projection with a dependent result
 

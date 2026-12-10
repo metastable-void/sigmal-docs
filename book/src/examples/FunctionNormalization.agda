@@ -367,3 +367,13 @@ opaqueDependency = refl
 
 invalidDependency : replayAgainst (local nil (U 0) (U 0)) ≡ rejected
 invalidDependency = refl
+
+-- Two type fields and an item of the outer type, after name resolution.
+twoCarriers : Context
+twoCarriers = param (param (param nil (U 0)) (U 0)) (var 1)
+
+outerItem : outcome (WithBudget.replay 0 twoCarriers (var 2) (var 0)) ≡ accepted
+outerItem = refl
+
+innerMismatch : outcome (WithBudget.replay 0 twoCarriers (var 1) (var 0)) ≡ rejected
+innerMismatch = refl
