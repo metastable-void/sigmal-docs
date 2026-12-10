@@ -120,6 +120,8 @@ y.value
 
 If `.again` instead names a *different logical unit* with identical source, checking the initializer of `y` fails. If both producers intentionally use the same imported key for the same payload, the initializer checks. A consumer can also qualify a constructor of a returned inductive family directly. When `.vectors` supplies the book's `Vec`, `.vectors.Nil Nat` has type `.vectors Nat 0`. The consumer gains a lexical name for that value only by binding it or importing a record field.
 
+Compare two builds of the *same* logical `.ids` unit. The first defines `User = &@{} { value : Nat; };` and a sibling `version = 1;`, then exports both in a record. In the second, spell the same declaration `User = &@ @{} { value : Nat };`, add a doc comment, and change `version` to `2`. An imported value of the first `User` still has the second `User` type. In either build, adding `Order = &@{} { value : Nat; };` creates a distinct type. Replacing that initializer with `Order = User;` makes it an alias. The two builds can have different dependency snapshots and different output bytes.
+
 A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
 ## Resolver

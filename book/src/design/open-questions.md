@@ -87,6 +87,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 75 (settled) | [What does a compact literal in a checked interface mean?](core/kernel-literals.md#replaying-a-payload) | The versioned profile must specify validation and expansion to an ordinary checked value. Both forms have the same typing, conversion, and elimination judgments. |
 | 76 (settled) | [Can replay normalize a noncanonical rational payload?](core/kernel-literals.md#rational-examples) | Reject it. A canonical literal carries a reduced pair with positive denominator. Zero has denominator one. |
 | 77 (settled) | [How does the kernel compare closed floating-point values?](core/kernel-literals.md#floating-point-conversion) | Preserve every binary32 and binary64 bit pattern. Conversion compares the format and bits, including zero signs and NaN payloads. Program equality uses an ordinary dictionary. |
+| 78 (settled) | [When does a local nominal identity survive an edit?](core/type-system.md#identity-of-a-local-symbol) | Calculate the site after desugaring and normalization. Reformatting, equivalent shorthand, and an edit to an unrelated declaration preserve an unchanged site in the same logical unit. |
 
 ## Core and proof checking
 
