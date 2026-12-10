@@ -80,6 +80,8 @@ A safe fallible reserve operation takes an explicit allocator, a buffer with ini
 
 Compute the requested element count and storage extent without machine wraparound before making a request. If the allocator cannot represent the layout, return an error. For a four-byte element, an allocation of 1,073,741,824 elements needs 4,294,967,296 bytes. An allocator with a 32-bit byte count cannot supply that request. Passing it a wrapped count of zero would violate the reserve contract. These outcomes allow a caller to retry, choose another allocator, or release the original buffer. A capacity growth factor remains an implementation choice.
 
+A queued [foreign callback](ffi.md#unregistering-a-queued-callback) can retain the address of an element between calls. Even on a single thread, growing the buffer by moving that element would invalidate the saved address. The foreign interface must first release the loan, or the library must keep the context in storage whose address the growth preserves.
+
 ### Initializing a buffer of owned handles
 
 Consider a builder that starts empty and requests space for at least four handles from an explicit allocator. Its initializer acquires one noncopyable handle per index, in increasing order. A successful acquisition transfers one handle to the builder. A failed acquisition leaves no handle outstanding for that call and returns an error independent of the buffer. The initializer has no access to the buffer itself. This fixture runs synchronously. Its resource handler closes handles in reverse acquisition order, then releases the original storage grant. Close and release both succeed. [Cleanup order and failure](ownership.md#cleanup-order-and-failure)

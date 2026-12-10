@@ -76,6 +76,27 @@ Suppose its published contract requires a non-null `map`, calls it once with the
 
 A capturing Sigmal closure needs a way to recover its captures. An interface accepting only a plain function pointer can receive a compatible adapter with no runtime captures. Any other mechanism for obtaining the environment must be part of the binding. For a retained callback, the code, context storage, and captured grants must remain live throughout every possible invocation. When unregistering it, the caller must account for calls already in progress. The safe interface must also state whether callbacks can overlap or reenter a call holding an exclusive borrow. The normal-return and abort paths follow the declared [foreign boundary contract](errors.md#executing-an-abort-at-a-boundary). [Callbacks in Rust's C FFI](https://doc.rust-lang.org/nomicon/ffi.html#callbacks-from-c-code-to-rust-functions)
 
+#### Unregistering a queued callback
+
+Consider a single-threaded foreign library with space for one queued call. Registering supplies a function pointer and a context address. Enqueuing a byte saves both pointers, then returns to the caller. Unregistering stops new calls from being queued. A call already queued may still run once. This library returns `pending` until that call returns, then acknowledges release when the caller retries. Callbacks in this example cannot reenter the library.
+
+| Call sequence | What the client can observe |
+| --- | --- |
+| Register a context with bias 100 and queue byte 42 | Queuing succeeds. A second enqueue fails while the slot is occupied. |
+| Unregister before dispatch | Get `pending`. A new enqueue and a replacement registration both fail. The context must remain at its address. |
+| Dispatch, then retry unregister | The callback reads its bias, increments its count, and returns 142. A second dispatch finds no work. The retry confirms release, and the client observes one invocation. |
+| Reinitialize the same storage with bias 200 and register again | A new call with byte 42 returns 242. Unregistering with an empty queue confirms release immediately. |
+
+An interval with no callback on the stack can still leave the address on loan. Freeing the context on the `pending` branch fails the safe usage check. Dropping the pending value can transfer the outstanding duty to a handler only if the handler keeps the context live until release. If the context lies inside a buffer, a safe client must account for this loan before an operation that could relocate its elements. A library can place the context in separate stable storage and allow an owner handle to move when the transfer preserves that address, the loan, and the duty to keep the storage live. The foreign binding establishes when the library has given up its last use. [Buffer growth](collections.md#reserving-space-without-losing-the-buffer) · [Pending borrows](machine-and-memory.md#when-a-pending-operation-releases-a-borrow)
+
+The [C caller and queue](../examples/check-queued-callback.c) and [Rust callback](../examples/queued-callback.rs) exercise this protocol through the native C ABI. The caller owns the queue and the context. Run these commands in a directory containing both files.
+
+```sh
+rustc --edition=2024 -C panic=abort -C opt-level=2 --emit=obj queued-callback.rs -o callback.o
+cc -std=c11 -O2 check-queued-callback.c callback.o -o check-callback
+./check-callback
+```
+
 ## Selecting a foreign export
 
 The build takes an explicit export description. Each entry selects a checked Sigmal function or adapter, gives its external name, and specifies the target calling convention and the representation of its arguments and result. A compile unit can return a function directly or expose it in a record. The build chooses which function to export in either case. The description is a build input and can come from any storage the build uses.
