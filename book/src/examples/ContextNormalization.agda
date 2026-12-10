@@ -3,16 +3,19 @@
 module ContextNormalization where
 
 open import FunctionTerms
-open import FunctionConversion using (U; One; Seq; stop; _then_; contractApp; contractLet)
-open import LocalDefinitions using (Env; assume; define; expand; unfolds; expandDischarged)
+open import FunctionConversion using (U; One; Seq; Path; stop; _then_; append; Join; meet; ordinaryJoin;
+                                      Empty; both; inside; here; later; contractApp; contractLet)
+open import LocalDefinitions using (Env; empty; assume; define; expand; unfolds; expandDischarged; In; expanded)
 open import FunctionTyping using
-  (Valid; _⊢_∶_; env; Reduce; fromBody; betaR; letR; piDomain; piResult; lamDomain; lamResult; lamBody;
+  (Valid; _⊢_∶_; env; nil✓; Reduce; fromBody; betaR; letR; piDomain; piResult; lamDomain; lamResult; lamBody;
    function; operand; letType; letValue; insideLet)
-open import FunctionNormalization using (Terminates; allSteps; FiniteTermination)
+open import FunctionNormalization using (Terminates; allSteps; FiniteTermination; Finished; finished; sameNormal;
+                                         outcome; accepted; rejected; module WithBudget)
 open import FunctionTarget using (Beta; Backwards; encoded; rawAccessible)
+import FunctionTarget as PTS
 open import FiniteTranslation using
   (Bare; unused; encode; encodeSingle; renEncode; subOne; simulate;
-   Plus; first; plug; inFrame; inInitializer)
+   Plus; first; asSeq; plug; inFrame; inInitializer)
 import FiniteTranslation as Target
 open import LocalUnfolding using (Cause; lookup; contraction; cause; UnfoldsTo; unfoldingTerminates)
 open import Agda.Builtin.Sigma using (_,_)
@@ -109,3 +112,47 @@ fromTarget Γ t acc = wfRec Term TargetSteps (AtTarget Γ) (targetStep Γ) (tran
 typedTermination : (∀ {Γ t i} → Valid Γ → Γ ⊢ t ∶ U i →
                     Acc (Backwards Beta) (translate (env Γ) t)) → FiniteTermination
 typedTermination targetNormalizes {Γ} {t} g p = fromTarget (env Γ) t (targetNormalizes g p)
+
+-- A source conversion has a common reduct after expanding its context.
+translatedSeq : ∀ {a b} → Seq a b → Seq (encode a) (encode b)
+translatedSeq stop = stop
+translatedSeq (p then ps) = append (asSeq (simulate p)) (translatedSeq ps)
+
+betaPath : ∀ {t u} → PTS.Target t → Seq t u → Path Beta t u
+betaPath grammar stop = stop
+betaPath grammar (p then ps) with PTS.targetStep grammar p
+... | both step result = step then betaPath result ps
+
+conversionPreserved : ∀ {Γ a b} → In Γ a b → Join (Path Beta) (translate Γ a) (translate Γ b)
+conversionPreserved {Γ} {a} {b} eq with ordinaryJoin (expanded eq)
+... | meet m left right = meet (encode m)
+  (betaPath (encoded (sub (expand Γ) a)) (translatedSeq left))
+  (betaPath (encoded (sub (expand Γ) b)) (translatedSeq right))
+
+-- The converse fails on raw input. Identity at its declared domain checks.
+-- Changing the result annotation gives a type error with the same target reduct.
+module ResultAnnotation where
+  identity : Nat → Term
+  identity i = Lam (U 0) (U i) (var 0)
+
+  correct : outcome (WithBudget.infer 0 nil✓ (identity 0)) ≡ accepted
+  correct = refl
+
+  wrong : outcome (WithBudget.infer 0 nil✓ (identity 1)) ≡ rejected
+  wrong = refl
+
+  normal : ∀ i → Finished empty (identity i)
+  normal i = finished stuck refl
+    where
+      stuck : ∀ {u} → One (identity i) u → Empty
+      stuck (inside (here (inside ())))
+      stuck (inside (later (here (inside ()))))
+      stuck (inside (later (later (here ()))))
+
+  sourceDistinct : In empty (identity 0) (identity 1) → Empty
+  sourceDistinct conv with sameNormal (normal 0) (normal 1) conv
+  ... | ()
+
+  commonTarget : Join (Path Beta) (translate empty (identity 0)) (translate empty (identity 1))
+  commonTarget = meet (Bare (U 1) (var 0))
+    (PTS.lamBody PTS.beta then stop) (PTS.lamBody PTS.beta then stop)
