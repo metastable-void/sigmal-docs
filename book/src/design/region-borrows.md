@@ -4,7 +4,7 @@ A region grant identifies the storage, the bytes it covers, and the accesses it 
 
 ## Shared and mutable byte ranges
 
-In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. Two independently usable borrows may coexist if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.
+In the safe ownership layer, a borrow of ordinary RAM covers a range of bytes in the underlying storage. Shared borrows permit reads and may overlap. A mutable borrow permits writes and requires exclusive access to its range for its lifetime. For two independently usable loans on live storage, their byte-access permissions are compatible if both are shared or if the safe layer can establish that their ranges are disjoint. The same rule applies when different views name the same storage.
 
 Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-byte region. The following cases assume that borrow is still live.
 
@@ -16,11 +16,27 @@ Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-by
 
 If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
 
+### Deciding whether two ranges share a byte
+
+Start with two live views of the same allocation. Translate their starts and ends to byte offsets from the same origin. For example, offset 4 in a view based at 3 and offset 2 in a view based at 5 both designate byte 7. An equal numeric address from a later allocation has a different lifetime. [Storage identity](machine-and-memory.md#storage-identity-and-overlapping-regions) · [Reuse of released storage](machine-and-memory.md#reuse-of-released-storage)
+
+For half-open ranges `[a,b)` and `[c,d)`, take `k = max(a,c)`. If `k < b` and `k < d`, byte `k` belongs to both ranges. Otherwise they share no byte. The offset of any common byte must be at least `k` and less than both ends. The test uses mathematical offsets. A target implementation must [check its address arithmetic](machine-and-memory.md#checked-ranges-and-disjoint-subregions).
+
+| First loan | Second loan | Byte in common |
+| --- | --- | --- |
+| `[1,4)` | `[4,6)` | None. Byte 4 is outside the first loan. |
+| `[1,5)` | `[4,6)` | Byte 4. Independent access conflicts if either loan is mutable. |
+| `[0,8)` | `[4,4)` | None. The second loan contains no byte, even though 4 lies inside the first. |
+
+The [Agda fixture](../examples/ByteRanges.agda) returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it.
+
 ## Reborrowing a range
 
 A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
 
 For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
+
+Containment checks both endpoints even for an empty child. For a parent covering `[0,8)`, the empty child `[8,8)` fits and `[9,9)` fails. A test that merely checked whether every child byte belongs to the parent would accept both. Byte disjointness also leaves any lifetime or cleanup obligation on the loan in force. A collection whose elements have zero storage stride still tracks which logical elements it lends. [Zero-stride elements](collections.md#elements-with-zero-storage-stride)
 
 ## Borrows in deferred computations
 
