@@ -194,12 +194,20 @@ These five fixtures exercise rules from several chapters at once.
 
 Record each fixture's bindings, inputs, expected result or rejection phase, and any target grants it assumes. The C caller and Wasm script passed against a freestanding Rust implementation built through LLVM. The remaining checksum test is to elaborate the Sigmal unit, link it for each target, and run those same callers against both builds of each artifact. [Checksum verification results](open-questions.md#bare-webassembly-and-reproducibility)
 
-To replay the book’s Agda proofs, copy the `.agda` files from `book/src/examples/` into one scratch directory. Some proofs import a neighboring file. The following command checked the set with Agda 2.8.0 and its built-in modules. Run it in that directory.
+A first profile can explicitly defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. Documentation tools still need an attachment rule for a doc comment between two declarations. Formatter tests should show which declaration it documents and whether reformatting preserves the attachment and token stream. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
+
+## Replaying the proof fixtures
+
+`mdbook build book` renders the chapters and copies the examples into `book/html/examples/`. To check the proofs, copy all the `.agda` files from that directory or from `book/src/examples/` into one empty directory. Some fixtures import their neighbors. From the copy, run this loop with Agda 2.8.0 and its built-in modules. It stops at the first error or warning and keeps generated `.agdai` files out of the book sources.
 
 ```sh
-for proof in ./*.agda; do
-    agda --no-libraries "$proof" || exit 1
-done
+(
+    for proof in ./*.agda; do
+        agda --no-libraries -Werror "$proof" || exit 1
+    done
+)
 ```
 
-A first profile can explicitly defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. Documentation tools still need an attachment rule for a doc comment between two declarations. Formatter tests should show which declaration it documents and whether reformatting preserves the attachment and token stream. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
+For a quick check of what the proof establishes, open `VectorLookup.agda` in the scratch directory. Its two-element table contains `17` followed by `42`. Change `lastElement : readTable 1 ≡′ ok 42` to claim `ok 17`, leaving its proof by reflexivity in place. Running `agda --no-libraries -Werror VectorLookup.agda` now fails because position one computes to `42`. Restoring the expected value makes the proof check again. [Bounded lookup fixture](../examples/VectorLookup.agda)
+
+Each fixture checks the definitions it imports. The [finite kernel checker](core/kernel.md#checking-raw-input) works on elaborated terms. To check the Sigmal frontend against it, an implementation must also parse the source, elaborate it, and reproduce the specified judgments. The native and Wasm examples have their own build and execution commands. [Two-byte adapter tests](option-wire.md#checking-the-foreign-callers-observations)

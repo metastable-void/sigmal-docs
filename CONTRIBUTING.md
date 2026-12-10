@@ -4,15 +4,7 @@ The language specification lives in `book/src/`. When a rule changes, update its
 
 ## Checking the proofs
 
-The book includes Agda models for parts of the specification. To check them all with Agda 2.8.0, copy the `.agda` files from `book/src/examples/` into an empty directory, change to that directory, and run the loop below. Some fixtures import each other. Keeping them together lets Agda resolve the imports and keeps generated interface files outside the book.
-
-```sh
-(
-    for proof in *.agda; do
-        agda --no-libraries -Werror "$proof" || exit 1
-    done
-)
-```
+Run the Agda fixtures when you change a proof or a rule they model. The book gives the tested Agda version, the command that checks every fixture, and an example of a change the checker rejects. [Replaying the proof fixtures](book/src/design/implementation-gaps.md#replaying-the-proof-fixtures)
 
 ## Committing and syncing
 
