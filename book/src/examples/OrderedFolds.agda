@@ -91,3 +91,75 @@ stops-at-index-six = failure supplied refl 5 0
 
 empty-at-unreadable-index : run 0 9 0 23 ≡ returned 0 23
 empty-at-unreadable-index = refl
+
+-- Materialize the observations of one traversal, preserving the read trace
+-- and the state left by the last successful or failed read.
+module Snapshot {A State Error : Set}
+                (read : Nat → State → Σ State (λ _ → Result A Error)) where
+  record Observed (n : Nat) : Set where
+    pattern
+    constructor observed
+    field
+      indices : List Nat
+      final : State
+      value : Result (Vec A n) Error
+
+  collect : (n i : Nat) → State → Observed n
+  collect zero i s = observed [] s (ok nil)
+  collect (suc n) i s with read i s
+  ... | t , err e = observed (i ∷ []) t (err e)
+  ... | t , ok a with collect n (suc i) t
+  ...   | observed visits u (err e) = observed (i ∷ visits) u (err e)
+  ...   | observed visits u (ok tail) = observed (i ∷ visits) u (ok (cons n a tail))
+
+  module Compare {B : Set} (step : B → A → B) where
+    module Pure = Fold step
+    module Live = Pure.Slice read
+
+    record-requests : List Nat → Live.Run → Live.Run
+    record-requests [] rest = rest
+    record-requests (i ∷ indices) rest = Live.request i (record-requests indices rest)
+
+    fold-observed : ∀ {n} → Observed n → B → Live.Run
+    fold-observed (observed visits s (err e)) _ = record-requests visits (Live.failed s e)
+    fold-observed (observed visits s (ok xs)) seed =
+      record-requests visits (Live.returned s (Pure.vecFold _ xs seed))
+
+    agrees : ∀ n i s seed → fold-observed (collect n i s) seed ≡ Live.run n i s seed
+    agrees zero i s seed = refl
+    agrees (suc n) i s seed with read i s
+    ... | t , err e = refl
+    ... | t , ok a with collect n (suc i) t | agrees n (suc i) t (step seed a)
+    ...   | observed visits u (err e) | rest = cong (Live.request i) rest
+    ...   | observed visits u (ok tail) | rest = cong (Live.request i) rest
+
+module Snapshots where
+  module Bytes = Snapshot sample
+
+  captures-both : Bytes.collect 2 4 0 ≡ Bytes.observed (4 ∷ 5 ∷ []) 2 (ok contents)
+  captures-both = refl
+
+  preserves-error : Bytes.collect 8 4 0 ≡ Bytes.observed (4 ∷ 5 ∷ 6 ∷ []) 3 (err 6)
+  preserves-error = refl
+
+  -- This device returns its next value and advances on every read.
+  counter : Nat → Nat → Σ Nat (λ _ → Result Nat Nat)
+  counter _ s = suc s , ok s
+
+  module Counter = Snapshot counter
+  module Compare = Counter.Compare (λ acc byte → acc * 256 + byte)
+
+  first = cons 1 0 (cons 0 1 nil)
+  second = cons 1 2 (cons 0 3 nil)
+
+  first-read : Counter.collect 2 4 0 ≡ Counter.observed (4 ∷ 5 ∷ []) 2 (ok first)
+  first-read = refl
+
+  next-read : Counter.collect 2 4 2 ≡ Counter.observed (4 ∷ 5 ∷ []) 4 (ok second)
+  next-read = refl
+
+  pure-first : Compare.Pure.vecFold 2 first 0 ≡ 1
+  pure-first = refl
+
+  pure-next : Compare.Pure.vecFold 2 second 0 ≡ 515
+  pure-next = refl
