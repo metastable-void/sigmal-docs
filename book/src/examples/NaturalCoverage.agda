@@ -207,3 +207,51 @@ module EqualityProofs where
   unique-nat-equality m n p q = connect (decode-encode m n p)
     (map-eq (decode m n) (unique-code m n (encode m n p) (encode m n q)))
     (decode-encode m n q)
+
+module FunctionIndex where
+  data Mark (f : N → N) : N → Set where
+    atZero : Mark f (f 0)
+    atOne  : Mark f (f 1)
+
+  eliminate : (f : N → N) (P : (k : N) → Mark f k → Set) →
+              P (f 0) atZero → P (f 1) atOne → ∀ {k} (m : Mark f k) → P k m
+  eliminate f P onZero onOne atZero = onZero
+  eliminate f P onZero onOne atOne = onOne
+
+  read : (f : N → N) → Mark f (f 0) → N
+  read f = eliminate f (λ _ _ → N) 0 1
+
+  constant : N → N
+  constant _ = 0
+
+  same-index-zero : read constant atZero ≡ 0
+  same-index-zero = refl
+
+  same-index-one : read constant atOne ≡ 1
+  same-index-one = refl
+
+  -- The omitted source arm still has a branch in the eliminator.
+  read-apart : (f : N → N) → (f 1 ≡ f 0 → Empty) → Mark f (f 0) → N
+  read-apart f apart m = eliminate f (λ k _ → k ≡ f 0 → N)
+    (λ _ → 0) (λ e → fromEmpty (apart e)) m refl
+
+  one-is-not-zero : 1 ≡ 0 → Empty
+  one-is-not-zero e = noNext 0 (sym e)
+
+  successor-case : read-apart succ (λ e → one-is-not-zero (peel e)) atZero ≡ 0
+  successor-case = refl
+
+  positive-flag : N → N
+  positive-flag zero = 0
+  positive-flag (succ _) = 1
+
+  flag-case : read-apart positive-flag one-is-not-zero atZero ≡ 0
+  flag-case = refl
+
+  flag-collision : positive-flag 1 ≡ positive-flag 2
+  flag-collision = refl
+
+  -- Any proposed rule cancelling an arbitrary f would also cancel this constant.
+  no-general-cancellation :
+    ((f : N → N) → f 1 ≡ f 0 → 1 ≡ 0) → Empty
+  no-general-cancellation cancel = one-is-not-zero (cancel constant refl)

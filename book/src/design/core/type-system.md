@@ -132,6 +132,27 @@ For `xs : Vec A 0`, the match `^ xs { Nil => 0; }` is exhaustive. The same match
 A function returning the head of `xs : Vec Nat (S n)` can use a single `Cons` arm. Its head field has type `Nat`. The [kernel derivation](kernel-inductives.md#vectors) gives a motive and both branches for this source match. Returning the tail at the caller's length also needs the injectivity of successor. The [vector tail derivation](kernel-inductives.md#returning-a-tail-at-a-refined-index) constructs that equality and transports the branch result. A [checked search under successors](kernel-inductives.md#finding-a-contradiction-in-natural-number-indices) constructs the contradiction when two natural-number indices first differ several constructors deep.
 An explicit arm can eliminate `Eq Nat n (S n)` using [checked induction](kernel-inductives.md#when-a-number-would-equal-its-own-successor). Independent `n` and `m` can satisfy `n = S m`. A [repeated constructor index](kernel-inductives.md#when-a-constructor-repeats-an-index) can link two otherwise compatible comparisons and give a contradiction.
 
+#### When a function computes the index
+
+A generic match must cover the constructors its callers can supply. Here the same function `f` computes the result index of both constructors.
+
+```sigmal
+Mark = \ (f : Nat -> Nat) (k : Nat) -> $ { 0 } = #{
+    AtZero : Mark f (f 0);
+    AtOne : Mark f (f 1);
+};
+read = \ (f : Nat -> Nat) (m : Mark f (f 0)) -> Nat = ^ m {
+    AtZero => 0;
+    AtOne => 1;
+};
+constant = \ (_n : Nat) -> Nat = 0;
+read constant (Mark.AtOne constant)
+```
+
+In the body of `read`, conversion leaves `f 1` and `f 0` as distinct neutral terms. A generic function promising `Mark f (f 0)` therefore cannot return `Mark.AtOne f` directly. The match itself checks with the constant motive that returns `Nat` at every index. Its eliminator has both branches and applies to `m` at index `f 0`. When `f` is `constant`, both indices reduce to zero. The final call returns 1. Passing `Mark.AtZero constant` returns 0 at the same scrutinee type. Omitting either arm from the generic match fails coverage.
+
+When `S` is the successor constructor, `AtOne` would require `2` to equal `1` in a match on `m : Mark S 1`. The source may omit that arm. Its kernel branch eliminates the contradiction. For another `f`, an explicit proof that `f 1` differs from `f 0` suffices for the same elimination. For example, take `f` to send zero to zero and every successor to one. It separates these two indices even though `f 1` equals `f 2`. [Checked coverage examples](../../examples/NaturalCoverage.agda)
+
 #### When one index determines the type of the next
 
 The [`Pick` family](#checking-a-match-result) gives `Nat` at `Bool.True` and `Bool` at `Bool.False`. In `Entry b i`, the type of the second index is `Pick b`. Assume `S` names the successor on `Nat`.
