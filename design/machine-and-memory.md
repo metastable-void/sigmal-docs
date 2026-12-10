@@ -14,9 +14,13 @@ The [checksum export](ffi.md#exporting-a-checksum) shows both forms. Its native 
 
 Suppose instances A and B have distinct memories. Byte zero holds `17` in A and `42` in B. Executing the same one-byte read at offset zero returns `17` in A and `42` in B. If both instances bind the same memory instead, offset zero designates the same byte. The binding determines storage identity.
 
-## Unsafe access and ownership
+## Raw memory access
 
 Each unsafe operation specifies the conditions its caller must uphold when the operation executes. For a raw RAM load, the addressed bytes must still be live and readable. A store requires writable storage, and some operations also require a particular alignment. Constructing a well-typed description of an access does not prove those conditions hold.
+
+If execution violates a raw load or store’s preconditions, the target contract determines what guarantees, if any, apply. For example, a bare Wasm byte load traps when its effective address is outside the selected linear memory. A native raw load may specify an outcome only for a valid address. Sigmal promises no portable trap or error value for an invalid raw access. These rules apply when the operation executes. Evaluating its description remains pure and total. [WebAssembly memory instructions](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions)
+
+## Unsafe access and ownership
 
 The layer above raw memory implements ownership. It can establish lifetimes, control borrowing, and grant exclusive access where its interface promises it. For example, a safe region read can use the owner to keep the storage live and a bounds check to validate the offset before issuing the raw load.
 
@@ -67,7 +71,7 @@ If the read borrows the whole region and only accesses byte 4, its borrow also c
 
 A layer above raw memory can expose a region with a known byte length. Its checked read can have type `Region -> Offset -> M (Result U8 BoundsError)`. For a 16-byte region, offsets 0 through 15 are in bounds. Reading offset 16 returns `Err OutOfBounds` without issuing a machine load. At offset 15, the operation issues a load and returns `Ok byte` if the load succeeds.
 
-A bounds check establishes that the offset is inside the region. A machine fault during an in-bounds load follows the target's contract. See [Errors and abort](errors.md) for how callers handle or propagate a returned error.
+The check uses the length of the granted region, even if the backing memory extends beyond it. If an in-bounds load faults, the [raw operation’s target contract](#raw-memory-access) governs that fault. The bounds error reports only a failed range check. [Handling a recoverable error](errors.md#recoverable-errors)
 
 ## Storage identity and overlapping regions
 

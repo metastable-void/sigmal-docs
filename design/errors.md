@@ -15,7 +15,7 @@ Propagation uses exhaustive matching. Suppose `result` has type `Result A E` and
 
 The error branch returns the error to the caller without invoking `next`. A caller can instead recover by computing a value in that branch. If its interface uses a different error type, it must convert the error explicitly. Any future shorthand for propagation must desugar to this match.
 
-An effectful operation can return `M (Result A E)`. Its continuation receives the `Result` when the operation completes and can use the same match. The [bounded-region read](machine-and-memory.md#bounded-region-reads) distinguishes a recoverable bounds error from a target fault.
+An effectful operation can return `M (Result A E)`. Its continuation receives the `Result` when the operation completes and can use the same match. When an offset lies outside a checked region, the [bounded-region read](machine-and-memory.md#bounded-region-reads) returns `Err OutOfBounds` before it issues a load. The caller can match on that result on every target. A trap during a raw load follows the [target contract](machine-and-memory.md#raw-memory-access) and supplies no `Err` value to that match.
 
 ## Abort
 

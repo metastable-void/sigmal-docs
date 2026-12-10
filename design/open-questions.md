@@ -15,8 +15,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 7 (settled) | [What does a published ABI version fix?](ffi.md#published-abi-versions) | Callers can rely on field mappings, record size, and alignment for that target and version. |
 | 8 (settled) | [How does a foreign import select a version?](ffi.md#binding-a-foreign-import) | An import can require a version or use the ordinary target lookup for a C ABI symbol. |
 | 9 (settled) | [How does a program receive memory at entry?](machine-and-memory.md#memory-at-entry) | Each entry declares its memory source and access grant. A binding can be established per instance or supplied per call. |
+| 10 (settled) | [What happens when a raw access violates its preconditions?](machine-and-memory.md#raw-memory-access) | The target contract governs execution. Checked regions provide portable bounds errors. |
 
-The first nine decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about raw memory faults and bare WebAssembly emission.
+The first ten decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining question about bare WebAssembly emission.
 
 ## Core and proof checking
 
@@ -94,7 +95,7 @@ An execution interface also needs an answer for unbounded repetition. The [HTTP 
 
 Decision 9 requires an [explicit memory contract for each entry point](machine-and-memory.md#memory-at-entry). A native check called one reader with two different buffers. A bare Wasm check ran the same reader in two instances with distinct linear memories. Reading the first byte in the order A, B, A returned `17`, `42`, `17` in both checks. Two instances bound to the same imported memory both observed an update to `91`, while the instance bound to the other memory still read `42`. The syntax for declaring an entry contract and the bindings for particular startup interfaces remain open. For example, UEFI supplies an image handle and a system table at entry. [WebAssembly module instances](https://webassembly.github.io/spec/core/exec/runtime.html#module-instances) · [UEFI image entry point](https://uefi.org/sites/default/files/resources/UEFI_Spec_Final_2.11.pdf#page=171)
 
-Should a raw load outside its valid range have target-specific behavior, or should every target guarantee a trap? A portable trap can require an extra check on a native target. I would keep the raw validity conditions target-specific and use a checked region for portable recovery. A read at offset 16 of a 16-byte checked region already returns `Err OutOfBounds` before issuing a load.
+Decision 10 leaves invalid [raw memory accesses](machine-and-memory.md#raw-memory-access) to the target contract. Native C and bare Wasm checks modeled a 16-byte region with `42` in its last byte. Each returned `42` at offset 15 and took the bounds-error branch at offset 16. A counter confirmed that the second call issued no load. In the Wasm check, region offset 16 was the first address past linear memory. A direct raw byte load at that address trapped.
 
 An ordinary RAM read, a consuming device read, and a synchronization operation have different obligations. LLVM preserves the count and relative order of volatile operations but volatile alone does not synchronize threads. I would describe observations per operation and defer a concurrency memory model until there is a concrete shared-memory use. The existing examples give two checks. Overlapping RAM views observe the successful store of 42. A consuming device read requested twice consumes two bytes even if the first result is unused. Only lower an exclusivity guarantee to LLVM alias information when it is justified for that use. [Sigmal overlapping views](machine-and-memory.md#storage-identity-and-overlapping-regions) · [LLVM volatile memory accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses)
 
