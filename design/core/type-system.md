@@ -64,6 +64,12 @@ Eq =
 
 Dependent elimination on equality gives transport. The core does not search for a proof, rewrite by user-supplied laws automatically, or identify functions by extensional reasoning.
 
+### Host-supplied evidence
+
+A host may supply a proof term. The core checker checks it against the claimed type by the same rules it uses for a proof from a Sigmal compile unit. For example, `Refl` checks at `Eq Nat 0 0`. The checker rejects it at `Eq Nat 0 1` because `0` and `1` are distinct normal forms.
+
+A host declaration such as `p : Eq Nat 0 1` supplies no proof of that equality. If a derivation relies on a host declaration as evidence, the declaration remains a premise, even when the derivation uses it through another function. A proof may take evidence as an explicit parameter. Its conclusion remains conditional on that parameter until the caller supplies checked evidence.
+
 ## Symbols and static keys
 
 `Sym : $ { 0 }` is the type of structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. Construction and equality must be deterministic for fixed inputs and implementation. Symbols require no global registry.

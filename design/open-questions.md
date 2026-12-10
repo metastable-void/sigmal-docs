@@ -11,4 +11,4 @@
 | [Foreign interfaces](ffi.md) | How should code declare external symbols? Which layouts are stable, how is compatibility checked at link time, and how long do ABI guarantees last? |
 | [Compilation](compilation.md) | Which path emits bare WebAssembly? What inputs must a build record to reproduce artifacts across environments? Can elaboration, normalization, or lowering be mechanically verified? |
 
-Using Sigmal as a proof assistant is a possible direction. The scope of proof tooling and any proof-carrying artifact format are open.
+Using Sigmal as a proof assistant is a possible direction. Whether to allow user-declared axioms is open. The scope of proof tooling and any proof-carrying artifact format are also open.
