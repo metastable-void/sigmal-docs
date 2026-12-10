@@ -84,7 +84,16 @@ Dependent elimination on equality gives transport. The core does not search for 
 
 A host may supply a proof term. The core checker checks it against the claimed type by the same rules it uses for a proof from a Sigmal compile unit. For example, `Refl` checks at `Eq Nat 0 0`. The checker rejects it at `Eq Nat 0 1` because `0` and `1` are distinct normal forms.
 
-A host declaration such as `p : Eq Nat 0 1` supplies no proof of that equality. If a derivation relies on a host declaration as evidence, the declaration remains a premise, even when the derivation uses it through another function. A proof may take evidence as an explicit parameter. Its conclusion remains conditional on that parameter until the caller supplies checked evidence.
+A theorem that relies on an unproved claim must take the claim as an explicit parameter, either directly or as a field of a record parameter. This requirement follows the evidence through projections, function calls, and imports. The proof interface admits no user-declared axioms. A host declaration such as `p : Eq Nat 0 1` can state a premise. To discharge it, the caller must supply evidence the kernel can check, including any proof dependencies.
+
+For example, a compile unit can return this function over a dictionary of facts, using the `Eq` family above.
+
+```sigmal
+\ (n : Nat) (facts : &{ zero : Eq Nat 0 n; }) -> Eq Nat 0 n
+= facts.zero
+```
+
+The kernel can check the whole function as a closed term. Its type says exactly what the caller must provide to obtain the equality. If another unit imports the function, it can supply a checked record or bind a premise of its own. [Using the imported proof](../compile-units.md#importing-a-theorem)
 
 ## Symbols and static keys
 

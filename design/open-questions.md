@@ -8,11 +8,11 @@ These are proposals for review. The linked specification pages record the decisi
 | --- | --- | --- |
 | 1 (settled) | [Can a compile unit return a universe-generic function?](core/type-system.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
 | 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
-| 3 | [Which host assumptions can appear in a closed theorem?](#assumptions-and-proof-replay) | Proof reuse across hosts and verification of imported evidence |
+| 3 (settled) | [How does a theorem expose a host assumption?](core/type-system.md#host-supplied-evidence) | Each undischarged premise appears as a parameter, directly or in a record. Imports preserve it. |
 | 4 | [Which computations can be copied?](#borrows-in-functions-and-effect-descriptions) | The interface between the pure evaluator, explicit effects, and safe memory access |
 | 5 | [What crosses the first foreign ABI?](#foreign-calls-and-layout) | A native object and a bare Wasm artifact that another program can actually call |
 
-Decision 3 asks how an imported theorem records the [host assumptions](#assumptions-and-proof-replay) used in its proof.
+Decision 4 asks how the safe layer enforces exclusive access when a [deferred computation captures a mutable borrow](#borrows-in-functions-and-effect-descriptions).
 
 ## Core and proof checking
 
@@ -30,11 +30,9 @@ Direct syntax for recursion by a proved measure remains open. In Euclid’s algo
 
 ### Assumptions and proof replay
 
-[Host opacity and checked evidence](core/type-system.md#host-supplied-evidence) are settled. The open question is how to preserve premises transitively across imports and compiled interfaces. Repackaging a host assertion in a record or calling a host function returning evidence must not turn it into an unconditional theorem.
+Decision 3 adopts [explicit premises](core/type-system.md#host-supplied-evidence). A theorem can travel through several compile units with its conditions intact. The [import example](compile-units.md#importing-a-theorem) shows both discharging a premise and passing it on to another caller.
 
-**Suggested first decision.** Export explicit premise parameters and checked core definitions. Keep user-declared axioms out of the initial proof interface. If axioms are wanted, the alternative is a named assumption set, carried in every theorem’s transitive dependencies and visible to a consumer. Give the set of trusted reduction rules its own version. Changing conversion can invalidate an unchanged proof. Lean can report the axioms on which a declaration depends. [Lean on axioms and computation](https://lean-lang.org/theorem_proving_in_lean4/Axioms-and-Computation/)
-
-**Case.** An imported theorem uses `p : Eq Nat 0 1` indirectly through a dictionary. A closed export must either discharge that premise with checked evidence or report it as outstanding. Replaying on a host with only the executable dictionary cannot discharge it. A possible first proof artifact is the core term, its type, dependencies, and kernel rules needed for replay. A compact certificate format and a verified implementation can be decided later.
+How should a compiled interface carry enough information to check a proof again on another host? One option is to store the core proof term, its type, its dependencies, and the kernel rules needed to check it. Another is a checkable certificate. In either case, try replaying the dictionary example on a host that has only the executable implementation of the field. The conditional theorem should check on either host. Applying it at `1` with that dictionary must fail.
 
 Who may introduce a trusted reduction rule? A fixed, versioned kernel list makes the trust boundary auditable. An extensible mechanism would also need a way to check type preservation, termination, and agreement where rules overlap. I would start with the fixed list. A host can already accelerate an existing Sigmal definition. Ask what a checker should report if two proposed rules reduce the same closed key to distinct symbols. Agda’s rewriting documentation treats confluence separately from termination. [Agda rewriting](https://agda.readthedocs.io/en/latest/language/rewriting.html)
 
