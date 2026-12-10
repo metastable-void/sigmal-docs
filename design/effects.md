@@ -67,7 +67,7 @@ m.bind f.X A (h.handle f.X f.op)
 
 Here `f.k` receives the answer `x` when the request completes. A handler that can compute answers directly in the pure core is the special case `M X = X`. A stateful model can instead make `M X` a pure function of explicit model state.
 
-For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. Handlers and continuations written in Sigmal obey the same [termination requirement](core/index.md) as other functions. A target may wait indefinitely for one device request to complete. The [machine and memory example](machine-and-memory.md) shows how a program sequences two reads of the same address.
+For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. If the request or its continuation captures a borrowed region, the description carries that [borrow](machine-and-memory.md#borrows-in-deferred-computations) through each use. Handlers and continuations written in Sigmal obey the same [termination requirement](core/index.md) as other functions. A target may wait indefinitely for one device request to complete. The [machine and memory example](machine-and-memory.md) shows how a program sequences two reads of the same address.
 
 ## Unbounded repetition
 

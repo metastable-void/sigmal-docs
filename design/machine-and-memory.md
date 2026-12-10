@@ -14,6 +14,19 @@ The layer above raw memory implements ownership. It can establish lifetimes, con
 
 This layer can also reserve regions or build an allocator. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. How each target represents and supplies memory at entry remains open.
 
+### Borrows in deferred computations
+
+A deferred computation that borrows a region carries that borrow for as long as it can still access the region. This includes access by a continuation or by another usable copy of the description. A function may return the computation if the caller can keep the borrow valid through its use.
+
+Suppose a function borrows a nonempty buffer and returns a computation that reads its first byte.
+
+| Sequence | Safe-layer outcome |
+| --- | --- |
+| Keep the borrow valid, execute the read, discard the description, then release the buffer. | Accepted. The buffer is live when the read executes. |
+| Construct the read, release the buffer, then execute the read. | Rejected. Offset zero was in bounds at construction, but the borrow would outlive its storage. |
+
+If the description is reusable, executing it once leaves the borrow in force while another execution is possible. Discarding an unexecuted description can end its borrow once no copy or pending operation can use it.
+
 ## Bounded-region reads
 
 A layer above raw memory can expose a region with a known byte length. Its checked read can have type `Region -> Offset -> M (Result U8 BoundsError)`. For a 16-byte region, offsets 0 through 15 are in bounds. Reading offset 16 returns `Err OutOfBounds` without issuing a machine load. At offset 15, the operation issues a load and returns `Ok byte` if the load succeeds.
@@ -51,4 +64,4 @@ The pure core gives values immutable semantics. A backend needs representations 
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-The upper layer’s rules for borrowing, exclusive access, and destruction remain [open design questions](open-questions.md).
+Lifetime syntax, the borrow-checking algorithm, and the rules for exclusive access and destruction remain [open design questions](open-questions.md).
