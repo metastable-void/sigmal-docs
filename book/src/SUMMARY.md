@@ -25,6 +25,7 @@
   - [Recursion with a decrease proof](design/core/well-founded-recursion.md)
 - [Typeclasses](design/typeclasses.md)
 - [Collections](design/collections.md)
+  - [Buffers and slices](design/buffers.md)
 
 # Systems programming
 

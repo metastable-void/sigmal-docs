@@ -1,0 +1,82 @@
+# Buffers and slices
+
+A buffer can lend its initialized elements as a slice. Borrowing a slice or taking an in-bounds subslice copies no elements. A slice can also borrow suitably aligned, initialized storage supplied at entry, so freestanding code can use slices without an allocator. Shared borrows may overlap. A mutable borrow requires exclusive access to its range. [Memory at entry](machine-and-memory.md#memory-at-entry) · [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
+
+Growing beyond capacity requires an explicit allocator and can fail. Safe code must keep the borrowed storage valid. In particular, it cannot reallocate a buffer while a slice of it is live. A deferred traversal holds its borrow while it or any pending read can still access the elements. Converting a list to a buffer is an explicit traversal that may allocate. [Deferred borrows](region-borrows.md#borrows-in-deferred-computations) · [Recoverable errors](errors.md#recoverable-errors)
+
+## Reserving space without losing the buffer
+
+A safe fallible reserve operation takes an explicit allocator, a buffer with initialized length `n`, and a requested additional capacity `k` in elements. On success its capacity is at least `n + k`, its length is still `n`, and its initialized elements have the same values in the same order. While reallocation is possible, no overlapping slice or pending access may use the old allocation. On a range, layout, or allocation error, the caller retains the original allocation, length, capacity, and initialized elements.
+
+Compute the requested element count and storage extent without machine wraparound before making a request. If the allocator cannot represent the layout, return an error. For a four-byte element, an allocation of 1,073,741,824 elements needs 4,294,967,296 bytes. An allocator with a 32-bit byte count cannot supply that request. Passing it a wrapped count of zero would violate the reserve contract. These outcomes allow a caller to retry, choose another allocator, or release the original buffer. A capacity growth factor remains an implementation choice.
+
+A queued [foreign callback](ffi.md#unregistering-a-queued-callback) can retain the address of an element between calls. Even on a single thread, growing the buffer by moving that element would invalidate the saved address. The foreign interface must first release the loan, or the library must keep the context in storage whose address the growth preserves.
+
+## Allocating aligned slots from entry memory
+
+A freestanding program can build a small allocator over an exclusive grant of ordinary RAM. Consider an arena that hands out consecutive slots from its remaining bytes. The target layout in this example stores three payload bytes at a four-byte-aligned address. The allocator reserves four bytes per slot, including padding after the last element. A fresh buffer built on a two-slot grant has capacity two and initialized length zero. Initializing the first value leaves the second slot vacant.
+
+Suppose the backing block starts at a 16-byte-aligned address, and the entry grant covers offsets `[1, 12)` in that block. The first aligned slot starts at offset 4. Requests below each start with the original grant unless described as a retry.
+
+| Request | Result |
+| --- | --- |
+| Two slots | Skip offsets 1 through 3. Grant `[4, 12)`, containing slots `[4, 8)` and `[8, 12)`. No bytes remain in the arena. |
+| Three slots | Fail. Only eight aligned bytes are available. Retrying with two slots succeeds at offset 4. |
+| Two slots with the grant shortened to `[1, 11)` | Fail. The second payload would fit at offsets 8 through 10, but its full slot would extend to 12. |
+| One slot twice | The grants begin at offsets 4 and 8. The caller can still use the first grant after receiving the second. |
+
+For a positive count and stride, compute the padding to the first aligned address from the actual start of the remaining region. Check that the padding fits, then compare the requested count with `floor((remaining bytes − padding) / stride)`. This avoids overflowing a machine-sized byte extent. A checked multiplication followed by the same byte-range test gives the same result when the remaining length fits that size. On failure the allocator must still own the original suffix. On success it advances past the granted slots, including their padding. The granted slots include their trailing bytes, which carry no element value. The backing owner keeps the skipped prefix out of use for the arena’s lifetime. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions) · [Zero-stride elements](#elements-with-zero-storage-stride)
+
+The [Rust fixture](../examples/aligned-slots.rs) carves exclusive slices of uninitialized byte storage from a caller-supplied block. It checks every subrange of a 16-byte block for five payload sizes, five alignments, and counts from one through five. It also rejects a count whose four-byte extent would wrap to zero. The same `no_std` allocator compiled to objects for bare wasm32 and freestanding x86-64. A bare Wasm caller retried after both failures, wrote 17 and 42 to the two grants, and read both values back. Run the hosted tests with `rustc --edition=2024 --test aligned-slots.rs -o check-slots` and `./check-slots`. [Rust allocation layouts](https://doc.rust-lang.org/core/alloc/struct.Layout.html#method.pad_to_align) · [Pointer alignment offsets](https://doc.rust-lang.org/core/primitive.pointer.html#method.align_offset)
+
+### Why successive allocations cover different bytes
+
+Computing a placement is pure. For the entry grant above, compute the placement of one slot twice at cursor 1. Both results describe `[4, 8)`. Each contains byte 4. Copying that description gives the caller no additional authority over the bytes.
+
+The arena handler owns the remaining suffix. Model one execution by threading its cursor and keeping the grant’s upper limit fixed. An unsuccessful request leaves the cursor where it was. A successful request returns a range `[start, end)` with `cursor ≤ start < end ≤ limit` and advances the cursor to `end`. Executing two one-slot requests under this contract produces `[4, 8)` and `[8, 12)`, even though both requests specify the same count and layout. A handler that accepts a saved placement must establish that it still applies to the current grant. Testing only its upper endpoint at the second call would let it return the first slot again. [Ownership of an exclusive action](region-borrows.md#moving-and-running-a-borrowed-action)
+
+The [Agda model](../examples/ArenaGrants.agda) computes the first aligned start by Euclidean division on exact naturals. It proves that a later aligned start cannot make the same extent fit when the first one fails. The stride is a positive multiple of the alignment. Every slot consequently starts aligned, and each in-bounds element index designates a whole slot inside the allocation.
+
+For any finite sequence of requests against one live grant, the proof shows that every successful range lies within the grant and that no two successes share a byte. Once a range has been issued, every later successful start is at least its end. The Rust fixture above separately checks the finite-width arithmetic and the exclusive slices used to implement that transition. Empty requests, zero-stride elements, and reuse after release have their own contracts. [Zero-stride elements](#elements-with-zero-storage-stride) · [Storage reuse](machine-and-memory.md#reuse-of-released-storage)
+
+## Initializing a buffer of owned handles
+
+Consider a builder that starts empty and requests space for at least four handles from an explicit allocator. Its initializer acquires one noncopyable handle per index, in increasing order. A successful acquisition transfers one handle to the builder. A failed acquisition leaves no handle outstanding for that call and returns an error independent of the buffer. The initializer has no access to the buffer itself. This fixture runs synchronously. Its resource handler closes handles in reverse acquisition order, then releases the original storage grant. Close and release both succeed. [Cleanup order and failure](ownership.md#cleanup-order-and-failure)
+
+After `i` successful insertions the buffer has initialized length `i` and owns precisely those `i` handles. For each of the four insertions, `i < 4 ≤ capacity`, so the builder can move the new handle into slot `i` and advance the length without another allocation. A slice may expose only the initialized prefix. Running element cleanup on a vacant slot is invalid, even if its bytes look like a live handle.
+
+| Outcome | Observations when the handler runs |
+| --- | --- |
+| Allocation fails | Return the allocation error. The initializer has never run and the builder holds no storage grant. |
+| Acquisition at index zero fails | Release the empty allocation and return the acquisition error. There is no close. |
+| Indices zero and one yield handles 17 and 42, then index two fails | Close 42, close 17, release storage, and return the error from index two. Index three is never requested. |
+| All four acquisitions succeed | Return the buffer at length four with all four close obligations. When the caller releases it through this handler, close its elements in reverse order, then release storage. |
+
+On rollback, moving the last element out reduces the initialized length and transfers its close obligation to the handler. The handler consumes that obligation once. Releasing the bare storage while a live element remains, closing a moved handle twice, or exposing a third element after only two successful insertions violates the safe interface. A buffer received from a caller can already own elements. The error rule here concerns the fresh allocation made by this builder.
+
+The [Rust fixture](../examples/initialized-prefix.rs) starts the builder with four caller-supplied slots and records the requests made by its handler. It checks allocation failure, failure at each acquisition, and success. On success it checks the trace before the caller releases the buffer and again afterward. An empty slot in the model carries a tag. Raw storage can contain uninitialized bytes until the builder writes the element. Run the fixture from a copy with `rustc --edition=2024 initialized-prefix.rs -o check-prefix` and `./check-prefix`.
+
+## Growing a buffer that owns handles
+
+A buffer owns handles 17 and 42 in that order. It has two initialized elements and capacity four. Each handle can move to another slot and carries exactly one obligation to close it. Neither another element nor a foreign service retains a pointer into this buffer. The handler has exclusive access throughout the request, including allocation and release. Moving a handle and releasing empty storage both succeed. The handler closes remaining elements in reverse order when the buffer itself is released.
+
+| Additional elements requested at length two | What the handler observes |
+| --- | --- |
+| Two | The two spare slots suffice. Return the original buffer without requesting storage. |
+| A count whose sum with two exceeds the count representation | Return a range error before requesting storage. The caller still owns both handles in their original slots. |
+| Three, allocator declines | Request space for at least five elements. Return the allocation error and the original buffer. Neither handle closes. |
+| Three, retry supplies eight vacant slots | Move 17 and 42 to slots zero and one of the new grant. Release the empty four-slot grant. Return length two and capacity eight. |
+
+The replacement grant is disjoint from the original one. After moving the first `i` handles, the new slots `[0, i)` own those handles and the old slots `[i, n)` still own the rest. Each transfer leaves its old slot vacant. The old spare slots beyond `n` also remain vacant. Only the transfer operation can see this intermediate state. Tracking ownership by slot counts each obligation separately, even for a handle representation that can occur more than once. Once `i = n`, the handler can release the old storage. This releases a storage grant without running element cleanup on its former contents. [Storage lifetime](machine-and-memory.md#reuse-of-released-storage)
+
+Returning the new buffer leaves both close obligations outstanding. Releasing it through this handler closes 42, closes 17, and releases the eight-slot grant. The [buffer fixture](../examples/initialized-prefix.rs) checks the failed request, the successful retry, both storage releases, and the close order. It repeats the request with two separately issued tokens bearing the same number and observes two closes. An address retained by a [foreign callback](ffi.md#unregistering-a-queued-callback) would prevent this relocation while its loan is live.
+
+## Elements with zero storage stride
+
+Suppose a target stores the sole `Unit` value in zero bytes and assigns an array of those values a stride of zero bytes. A slice of three initialized elements then occupies zero payload bytes. A fold that adds one to its seed for each element returns three from seed zero. Index two is in bounds and index three is out of bounds, even when their calculated byte offsets are identical.
+
+Check split points in elements. Splitting this slice at one gives lengths one and two. The endpoints zero and three are also valid. Splitting at four fails and leaves the original slice usable. A safe interface that grants exclusive access to particular elements must track which indices it lent. A live shared slice of all three elements prevents the owner from removing any of them for the duration of the loan. Testing byte-range overlap would miss this conflict because every byte range is empty. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
+
+Suppose a library issues noncopyable permits that occupy zero bytes. Each permit owes one return to the same issuer. The buffer owns three permits. Once its loans end, move one permit out and release the buffer through the resource handler. The issuer receives two returns. Releasing the moved permit supplies the third. Borrowing a permit for inspection leaves its return obligation with the owner. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
+
+A profile may bound the element count independently of the byte count. For example, an interface with an eight-bit count cannot reserve one additional slot at length 255, even at zero stride. The range error preserves the buffer. A particular target or foreign interface still specifies its alignment, pointer representation, and allocator requirements.

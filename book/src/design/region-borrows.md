@@ -36,7 +36,7 @@ A reborrow derives access from an existing borrow. Its range must fit within the
 
 For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
 
-Containment checks both endpoints even for an empty child. For a parent covering `[0,8)`, the empty child `[8,8)` fits and `[9,9)` fails. A test that merely checked whether every child byte belongs to the parent would accept both. Byte disjointness also leaves any lifetime or cleanup obligation on the loan in force. A collection whose elements have zero storage stride still tracks which logical elements it lends. [Zero-stride elements](collections.md#elements-with-zero-storage-stride)
+Containment checks both endpoints even for an empty child. For a parent covering `[0,8)`, the empty child `[8,8)` fits and `[9,9)` fails. A test that merely checked whether every child byte belongs to the parent would accept both. Byte disjointness also leaves any lifetime or cleanup obligation on the loan in force. A collection whose elements have zero storage stride still tracks which logical elements it lends. [Zero-stride elements](buffers.md#elements-with-zero-storage-stride)
 
 ## Borrows in deferred computations
 
