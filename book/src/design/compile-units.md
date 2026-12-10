@@ -53,6 +53,37 @@ The result is `7 : Nat`. Both calls to `.boxes` reach the same anonymous brand s
 
 To close a result, substitute transparent local bindings into its type where needed and retain a checked declaration for each local family the result still references. Abstract the free enclosing variables required by that declaration or its interface, together with the variables needed by their types, in dependency order. Apply the captured arguments to the declaration and to its constructor and eliminator references. Here `Small.Wrap` already carries the brand and `A = Nat`, so its only source argument is the payload. The consumer needs the resulting declarations and dependencies for [separate checking](#checking-a-separately-supplied-value). It needs no access to the producer's lexical scope. Any runtime borrow captured by a returned value still has to satisfy its [ownership contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+### Passing a nominal type through a record
+
+A producer can return a record containing a type and the operations available on it. Suppose `.idOps` supplies this record type, with `Nat` in scope.
+
+```sigmal
+&{ T : $ { 0 }; make : Nat -> T; read : T -> Nat; }
+```
+
+A producer can choose a nominal record for `T` and use its public field in the implementation of `read`.
+
+```sigmal
+UserId = &@{} { value : Nat; };
+ops : .idOps = &{
+    T = UserId;
+    make = \ (n : Nat) -> UserId = &{ value = n; };
+    read = \ (u : UserId) -> Nat = u.value;
+};
+ops
+```
+
+Given that producer as `.userIds`, the following consumer returns `7`.
+
+```sigmal
+readBack = \ (ops : .idOps) (n : Nat) -> Nat = ops.read (ops.make n);
+readBack (.userIds) 7
+```
+
+Inside `readBack`, `ops.make n` has type `ops.T`. Projecting `(ops.make n).value` there fails because the parameter's interface specifies no fields for `T`. With a second parameter `other : .idOps`, `other.read (ops.make n)` also fails. Its argument has type `ops.T`, and the checker expects `other.T`. A caller with an equality proof can explicitly transport the argument.
+
+For the concrete producer above, reduction exposes `UserId` and its public field. A theorem of type `Eq Nat (readBack ops n) n` for every implementation would need a law relating `read` and `make`. Their function types alone admit an implementation of `read` that always returns zero. [Nominal destructuring](core/syntax.md#destructuring-nominal-values) · [Equality evidence](core/type-system.md#conversion-and-proofs)
+
 ## Importing a theorem
 
 Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Eq.Refl Nat 0; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because the same proof cannot fill a field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.

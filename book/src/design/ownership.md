@@ -36,6 +36,23 @@ The same rules apply when a [nominal record is destructured](core/syntax.md#dest
 
 A record can have a cleanup operation that expects both handles, or an invariant that a caller could break by moving one alone. Its published safe contract must identify that whole-record obligation. A consuming projection or wildcard expansion cannot bypass it. To offer a split, provide a checked operation that takes the intact owner, discharges or transfers its obligations, and returns the resulting owners with their own contracts. The consumer needs no knowledge of the record's storage layout. [Borrowed ranges](machine-and-memory.md#shared-and-mutable-byte-ranges)
 
+### Cleanup after destructuring
+
+Suppose a scope owns a nominal record `p` with independently owned fields `left` and `right`. Its handler can close either handle. The body `{ &{ ... } = p; left }` transfers the left handle to the result. The wildcard also binds `right`. On normal exit the handler closes the right handle once, even though the body never mentions that name. The expanded field projections owe the same cleanup. If the record's contract requires closing the intact pair, this body fails the ownership check. A caller can use the pair's checked split if its interface supplies one.
+
+The same accounting applies inside a constructor arm. For example, let an owned nominal family have constructors `One` and `Two` carrying one and two independent handles. In a computation with the same close handler, the match can return the first handle on either path.
+
+```sigmal
+^ batch {
+    One(h) => h;
+    Two(h, _spare) => h;
+}
+```
+
+On `One(a)` the result owns `a` and the handler has nothing to close. On `Two(a, b)` the result owns `a` and the handler closes `b` once on exit. The leading underscore suppresses the unused-name warning. The binding still owns its handle. The kernel can type the match in isolation. The safe checker rejects the `Two` arm if the enclosing computation cannot discharge the close obligation for `b`.
+
+A returned borrow must also survive cleanup. If `h` instead borrows storage kept alive by `_spare`, returning `h` while closing `_spare` fails the ownership check. An interface can return both together when its contract keeps the owner live for the borrow. [Scope-exit cleanup](#scope-exit-cleanup) · [Nominal patterns](core/syntax.md#destructuring-nominal-values)
+
 ## Ownership at a compile-unit boundary
 
 The upper-layer ownership checker enforces moves and borrows at compile time. It checks the producer against its published contract and checks each safe caller against the same contract. The kernel checks the ordinary term and its type. Ownership judgments add no reduction rule to the kernel. Safe calls use ordinary application syntax.
