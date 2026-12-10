@@ -229,6 +229,57 @@ If two workers start on `Left` and `Right`, the first answer `.pickL → Right` 
 
 The [Rust fixture](../examples/resolver-aliases.rs) supplies both lookup answers in memory. It checks all sixteen assignments of the two keys to the two forwarding units or the two numbers, in both response orders. A partial answer stays pending unless the known links already settle it. Every reported cycle visits actual dependency edges and ends where it started. Run it with `rustc --edition=2024 resolver-aliases.rs -o check-aliases` and `./check-aliases`.
 
+### Looking up a root field with an imported local symbol
+
+Let `KeysA` and `KeysB` be distinct logical units with identical source.
+
+```sigmal
+first = @{};
+second = @{};
+&{ first = first; second = second; }
+```
+
+A resolver can use the four returned local symbols as root keys. Give `KeysA`'s two keys values 7 and 11, and `KeysB`'s two keys values 9 and 13. Give the text key `first` the value 17. The client `.@{ .pick.first }` obtains a record at `.pick`, projects its `first` field, and uses the resulting symbol for a second root projection. The producer's checked interface must preserve the introduction that symbol denotes. The two source copies can share parsed text, but their four sites still belong to their respective logical units. [Local symbol identity](core/type-system.md#identity-of-a-local-symbol)
+
+In each row, `.again` selects `KeysA`. Each result column checks a separate client.
+
+| Record supplied at `.pick` | `.@{ .pick.first }` | `.@{ .pick.second }` | `.@{ .again.first }` |
+| --- | ---: | ---: | ---: |
+| The record from `KeysA` | 7 | 11 | 7 |
+| The record from `KeysB` | 9 | 13 | 7 |
+| A unit forwarding `KeysB.second` as `first` and `KeysA.first` as `second` | 13 | 7 | 7 |
+| A unit supplying `TextSym "first"` in both fields | 17 | 17 | 7 |
+
+The forwarded field retains its original symbol even though its public name and position changed. A resolver can use private handles for the producer and its sites if both ends of the lookup agree on their meanings. Replaying a checked unit in a fresh request must recover the same logical keys under that request's mapping. [Separate checking](#checking-a-separately-supplied-value)
+
+Suppose `.pick` selects `KeysB` and the provider confirms that the root lacks the local key returned by `.pick.first`. The client reports a missing key, even with the text field `first` present. A provider unable to answer that lookup leaves it unresolved. Retrying with a complete answer can still yield 9. A reproducible request pins the selection at `.pick`, the producer inputs it uses, and the lookup under the resulting key. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup) · [Build snapshots](compilation.md#comparing-build-inputs)
+
+If the selected local key routes back to the entry being checked, the entry depends on the key producer and on itself. The cycle is `Entry → Entry`. The key producer can finish independently. If `.pick` itself routes back to the same unfinished entry, the self-dependency arises while obtaining the record. These are dependencies of the check. Independent inputs can be fetched in any order.
+
+The [Rust and C fixture](../examples/local-key-lookup.txt) begins with checked record fields and checks the result at `Nat`. Its C caller changes the resolver rows and repeats the checks with the two producer handles exchanged. The Rust library takes a callback with a request-specific context. On a successful call this adapter invokes the callback twice, passing each key and reply by value. One reply can refer to the single unfinished entry in the fixture. The public compiler ABI and the representation of site identities can use other encodings.
+
+```sh
+split-file local-key-lookup.txt inputs
+cd inputs
+rustc --edition=2024 --test lookup.rs -o rust-check
+./rust-check
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 lookup.rs -o lookup.o
+cc -std=c11 -O2 caller.c lookup.o -o check-keys
+./check-keys
+```
+
+To exercise the same callback across the Wasm C ABI, build a module with both the caller and the Rust function.
+
+```sh
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 -Ctarget-feature=+bulk-memory lookup.rs -o lookup-wasm.o
+clang --target=wasm32-unknown-unknown -std=c11 -O2 -ffreestanding -mbulk-memory -c caller.c -o caller.o
+wasm-ld --no-entry --export=check_roots lookup-wasm.o caller.o -o keys.wasm
+wasm-interp keys.wasm --run-all-exports
+```
+
+The C caller passed on x86-64 System V and bare wasm32 at optimization levels zero and two. The Wasm build used bulk memory and exported `check_roots`, which returned zero without host imports. Reconstructing a local key from a record's first producer handle and the selected field number failed the forwarding case.
+
 ### Dots and embedded zeros in resolver keys
 
 Suppose the resolver root supplies the standard core and the five lookups below. Each expression is a separate compile unit. Run each through both the Rust and C interfaces.

@@ -18,7 +18,7 @@ The freestanding build must support a synchronous call on one thread. The host s
 
 Rust and C callers use the same logical request, artifact formats, and failure rules. A C caller can pass a storage callback with its own context pointer and exchange byte buffers with explicit lengths. Specify how long each input buffer must remain valid and how the caller releases a returned artifact or diagnostic using the allocator that owns it. Callbacks return normally across the ABI. A missing unit, invalid source, unsupported target, or ordinary link failure must return control to either caller with a diagnostic and no successful artifact. A later request must be able to succeed after these errors. A port must specify what the host can do after a backend crash or an exhausted heap. Honor the driver’s indication that it can no longer accept requests.
 
-A storage callback may take an opaque logical identity. When it takes a Sigmal key, it must preserve the whole symbol, including its constructor and any embedded zero. [Resolver key examples for both interfaces](compile-units.md#dots-and-embedded-zeros-in-resolver-keys)
+A storage callback may take an opaque logical identity. When it takes a Sigmal key, it must preserve the whole symbol, including its constructor and any embedded zero. A local symbol passed through a record retains its producer and introduction, including when the record forwards a field from another unit. [Imported local keys](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol) · [Resolver key examples for both interfaces](compile-units.md#dots-and-embedded-zeros-in-resolver-keys)
 
 ### Reading exactly the supplied bytes
 

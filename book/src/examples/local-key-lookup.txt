@@ -1,0 +1,231 @@
+//--- lookup.rs
+#![no_std]
+
+use core::ffi::c_void;
+
+// Private table shared by the two halves of this fixture.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub tag: u32,
+    pub producer: u32,
+    pub slot: u32,
+}
+
+pub const fn text(slot: u32) -> Key {
+    Key {
+        tag: 0,
+        producer: 0,
+        slot,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Reply {
+    pub tag: u32,
+    pub number: u32,
+    pub fields: [Key; 2],
+}
+
+pub const RECORD: u32 = 0;
+pub const NAT: u32 = 1;
+pub const ENTRY: u32 = 2;
+pub const MISSING: u32 = 3;
+pub const UNAVAILABLE: u32 = 4;
+pub const CYCLE: u32 = 5;
+pub const WRONG_TYPE: u32 = 6;
+pub const INVALID: u32 = 7;
+
+pub const fn outcome(tag: u32, number: u32) -> Reply {
+    Reply {
+        tag,
+        number,
+        fields: [text(0); 2],
+    }
+}
+
+fn expect(reply: Reply, expected: u32) -> Result<Reply, Reply> {
+    match reply.tag {
+        tag if tag == expected => Ok(reply),
+        RECORD | NAT => Err(outcome(WRONG_TYPE, 0)),
+        ENTRY => Err(outcome(CYCLE, 0)),
+        MISSING | UNAVAILABLE => Err(outcome(reply.tag, 0)),
+        _ => Err(outcome(INVALID, 0)),
+    }
+}
+
+// Both fields of a record are already checked symbol values. The selected
+// resolver entry must ultimately supply a Nat for this client.
+pub fn project(mut lookup: impl FnMut(Key) -> Reply, selector: u32, field: u32) -> Reply {
+    if selector > 1 || field > 1 {
+        return outcome(INVALID, 0);
+    }
+    let record = match expect(lookup(text(selector)), RECORD) {
+        Ok(record) => record,
+        Err(error) => return error,
+    };
+    let [first, second] = record.fields;
+    let key = if field == 0 { first } else { second };
+    match expect(lookup(key), NAT) {
+        Ok(n) => outcome(NAT, n.number),
+        Err(error) => error,
+    }
+}
+
+type Lookup = unsafe extern "C" fn(*mut c_void, Key) -> Reply;
+
+/// # Safety
+/// The callback must accept its context and keys for this call and return
+/// normally. It passes the key and the reply by value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn project_key(
+    context: *mut c_void,
+    lookup: Lookup,
+    selector: u32,
+    field: u32,
+) -> Reply {
+    project(|key| unsafe { lookup(context, key) }, selector, field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projecting_a_reexport_uses_its_value() {
+        let key = Key {
+            tag: 1,
+            producer: 42,
+            slot: 0,
+        };
+        let record = Reply {
+            tag: RECORD,
+            number: 0,
+            fields: [key, key],
+        };
+        for field in [0, 1] {
+            let result = project(
+                |request| {
+                    if request == text(0) {
+                        return record;
+                    }
+                    if request == key {
+                        return outcome(NAT, 7);
+                    }
+                    outcome(MISSING, 0)
+                },
+                0,
+                field,
+            );
+            assert_eq!((result.tag, result.number), (NAT, 7));
+        }
+    }
+}
+//--- caller.c
+#include <stdint.h>
+#include <stddef.h>
+
+struct key { uint32_t tag, producer, slot; };
+struct reply { uint32_t tag, number; struct key fields[2]; };
+typedef struct reply (*lookup_fn)(void *, struct key);
+extern struct reply project_key(void *, lookup_fn, uint32_t, uint32_t);
+
+enum { RECORD, NAT, ENTRY, MISSING, UNAVAILABLE, CYCLE, WRONG_TYPE, INVALID };
+enum { TEXT, LOCAL };
+enum { PICK, AGAIN, FIRST_NAME };
+
+struct row { struct key key; struct reply reply; };
+struct root {
+    struct row rows[7];
+    struct key requested[2];
+    unsigned count;
+};
+
+static struct reply outcome(unsigned tag, unsigned number) {
+    return (struct reply){.tag = tag, .number = number};
+}
+
+static struct reply record(struct key first, struct key second) {
+    return (struct reply){.tag = RECORD, .fields = {first, second}};
+}
+
+static int same_key(struct key a, struct key b) {
+    return a.tag == b.tag && a.producer == b.producer && a.slot == b.slot;
+}
+
+static struct reply lookup(void *context, struct key key) {
+    struct root *root = context;
+    if (root->count < 2) root->requested[root->count] = key;
+    ++root->count;
+    for (size_t i = 0; i < sizeof root->rows / sizeof root->rows[0]; ++i) {
+        if (same_key(root->rows[i].key, key)) return root->rows[i].reply;
+    }
+    return outcome(MISSING, 0);
+}
+
+static int check(struct root *root, unsigned selector, unsigned field, struct reply expected,
+                 unsigned count, struct key selected) {
+    root->count = 0;
+    struct reply actual = project_key(root, lookup, selector, field);
+    return actual.tag == expected.tag && actual.number == expected.number &&
+           root->count == count &&
+           same_key(root->requested[0], (struct key){TEXT, 0, selector}) &&
+           (count == 1 || same_key(root->requested[1], selected));
+}
+
+static int check_root(unsigned producer_a, unsigned producer_b) {
+    struct key a0 = {LOCAL, producer_a, 0}, a1 = {LOCAL, producer_a, 1};
+    struct key b0 = {LOCAL, producer_b, 0}, b1 = {LOCAL, producer_b, 1};
+    struct key first_name = {TEXT, 0, FIRST_NAME};
+    struct root root = {.rows = {
+        {{TEXT, 0, PICK}, record(a0, a1)}, {{TEXT, 0, AGAIN}, record(a0, a1)},
+        {a0, outcome(NAT, 7)}, {a1, outcome(NAT, 11)},
+        {b0, outcome(NAT, 9)}, {b1, outcome(NAT, 13)}, {first_name, outcome(NAT, 17)}
+    }};
+    if (!check(&root, PICK, 0, outcome(NAT, 7), 2, a0) ||
+        !check(&root, AGAIN, 0, outcome(NAT, 7), 2, a0) ||
+        !check(&root, PICK, 1, outcome(NAT, 11), 2, a1)) return 1;
+
+    root.rows[PICK].reply = record(b0, b1);
+    if (!check(&root, PICK, 0, outcome(NAT, 9), 2, b0) ||
+        !check(&root, PICK, 1, outcome(NAT, 13), 2, b1) ||
+        !check(&root, AGAIN, 0, outcome(NAT, 7), 2, a0)) return 2;
+
+    root.rows[PICK].reply = record(b1, a0);
+    if (!check(&root, PICK, 0, outcome(NAT, 13), 2, b1) ||
+        !check(&root, PICK, 1, outcome(NAT, 7), 2, a0) ||
+        !check(&root, AGAIN, 0, outcome(NAT, 7), 2, a0)) return 3;
+    root.rows[PICK].reply = record(first_name, first_name);
+    if (!check(&root, PICK, 0, outcome(NAT, 17), 2, first_name) ||
+        !check(&root, PICK, 1, outcome(NAT, 17), 2, first_name) ||
+        !check(&root, AGAIN, 0, outcome(NAT, 7), 2, a0)) return 4;
+
+    root.rows[PICK].reply = record(b0, b1);
+    root.rows[4].key = (struct key){TEXT, 0, 3};
+    if (!check(&root, PICK, 0, outcome(MISSING, 0), 2, b0)) return 5;
+    root.rows[4].key = b0;
+    root.rows[4].reply = outcome(UNAVAILABLE, 0);
+    if (!check(&root, PICK, 0, outcome(UNAVAILABLE, 0), 2, b0)) return 6;
+    root.rows[4].reply = outcome(NAT, 9);
+    if (!check(&root, PICK, 0, outcome(NAT, 9), 2, b0)) return 7;
+
+    root.rows[4].reply = outcome(ENTRY, 0);
+    if (!check(&root, PICK, 0, outcome(CYCLE, 0), 2, b0)) return 8;
+    root.rows[PICK].reply = outcome(ENTRY, 0);
+    if (!check(&root, PICK, 0, outcome(CYCLE, 0), 1, a0)) return 9;
+    root.rows[PICK].reply = outcome(NAT, 9);
+    if (!check(&root, PICK, 0, outcome(WRONG_TYPE, 0), 1, a0)) return 10;
+    return 0;
+}
+
+int check_roots(void) {
+    int first = check_root(0, 42);
+    return first ? first : check_root(42, 0);
+}
+
+#if __STDC_HOSTED__
+int main(void) {
+    return check_roots();
+}
+#endif
