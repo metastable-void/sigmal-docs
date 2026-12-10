@@ -481,7 +481,31 @@ Documentation tools retain the text and source location of each doc comment. The
 ]]::
 ```
 
-### Default formatter
+## Default formatter
+
+Changing the spacing of accepted source must preserve its token boundaries and parse. An ordinary name keeps its symbol, a string keeps its carrier and decoded contents, and a numeral keeps the information needed for type inference. These properties can matter even when both the original and the changed text typecheck.
+
+For example, assume `Nat`, `Text`, and `ByteString` are in scope. The final record has no expected type.
+
+```sigmal
+! = 17;
++ = \ (n : Nat) -> Nat = n;
++! = 42;
+b = \ (_ : Text) -> ByteString = b"Z";
+&{separate= + !;joined= +!;call=b "A";bytes=b"A";whole=1;decimal=1e0;}
+```
+
+| Fields | Result after formatting |
+| --- | --- |
+| `separate`, `joined` | `17 : Nat`, `42 : Nat`. The first initializer applies `+` to `!`. The second refers to the name `+!`. |
+| `call`, `bytes` | Byte `5A`, byte `41` (hex), each in a one-byte `ByteString`. The space makes `b` the function receiving the text `"A"`. The adjacent `b"` starts a byte literal. |
+| `whole`, `decimal` | `1 : Nat`, `1/1 : Rat`. The exponent in `1e0` selects decimal fallback even though its value is integral. |
+
+The formatter can lay out these fields on separate lines. Choose separators by how the surrounding text lexes. The binding `=` needs a separator before an initializer starting with `+`, since `=+` would be one symbolic name. The name `b` and the text literal `"A"` also need a separator when they form a call, although they belong to different token classes.
+
+To check the formatted unit, infer its record type afresh and compare the field values as well as their types. Supplying the original record type as an annotation would hide a change from `1e0` to `1` because an integer spelling is valid at expected type `Rat`. [Symbolic runs](#classifying-a-symbolic-run) · [Literal prefixes](source-literals.md#literal-contents) · [Numeric fallback](lexical-defaults.md#numeric-literal-fallback)
+
+### Formatting comments
 
 Parsers accept compact comment spellings. The default formatter must put a space between code and an adjacent comment on the same line. It must put a space after the opening colons of a nonempty line comment. In a nonempty block comment, it must separate the text from both fences with a space or a line break. The formatter preserves the comment kind and keeps each block delimiter intact. In an ordinary block whose text begins with `[`, the space in `::[ [example] ]::` keeps that bracket in the text. Empty comments need no padding.
 

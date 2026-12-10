@@ -18,7 +18,7 @@ The pure checker can be specified independently of LLVM. The raw target can be e
 
 ### S1. Source units and tokens
 
-The [source profile](core/syntax.md#source-text-and-bare-names) fixes UTF-8 decoding, Unicode whitespace, line endings, and bare names. Check that U+2028 separates names in code and stays in the text of a line comment. Run the initial U+FEFF cases on both bytes and decoded scalars. [Source partitions](core/syntax.md#checking-a-source-delivered-in-pieces) exercise byte boundaries and distinguish provider failure from ordinary end of source. The [symbolic run rules](core/syntax.md#classifying-a-symbolic-run) cover characters with overlapping Unicode properties. The [formatter examples](core/syntax.md#default-formatter) show where adjacent colons change a comment fence.
+The [source profile](core/syntax.md#source-text-and-bare-names) fixes UTF-8 decoding, Unicode whitespace, line endings, and bare names. Check that U+2028 separates names in code and stays in the text of a line comment. Run the initial U+FEFF cases on both bytes and decoded scalars. [Source partitions](core/syntax.md#checking-a-source-delivered-in-pieces) exercise byte boundaries and distinguish provider failure from ordinary end of source. The [symbolic run rules](core/syntax.md#classifying-a-symbolic-run) cover characters with overlapping Unicode properties. The [comment formatter examples](core/syntax.md#formatting-comments) show where adjacent colons change a comment fence. The [general formatter example](core/syntax.md#default-formatter) preserves token boundaries and numeral inference.
 
 ### S2. Text, quoted names, and literals
 
