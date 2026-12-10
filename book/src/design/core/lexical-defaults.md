@@ -8,7 +8,7 @@ At a definition boundary in a block or compile unit, `_ (T) = value;` registers 
 2. Among unresolved `_` arguments whose expected type is known and has at least one matching registration, select the leftmost hole in source order. Match by [definitional equality](type-system.md#conversion-and-proofs) at the hole. Search scopes from inner to outer and stop at the first scope with a match. If exactly one registration matches there, insert a reference to it and return to step 1. If several match there, report an ambiguity at the hole and identify the matching declarations.
 3. When no hole is eligible for lexical lookup, group literals whose carrier is the same unresolved type variable after ordinary inference. Choose `Rat` for a group containing any decimal-point or exponent spelling, and `Nat` for a group containing only whole-number spellings. Apply this rule to each unconstrained group independently. Return to step 1 after filling the carrier types so that the new constraints reach any remaining holes.
 
-Once these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
+Once the necessary comparisons have finished and these steps make no further progress, any remaining hole is a compile-time error. The diagnostic identifies the unresolved argument and reports its expected type if known, or which type is still undetermined. Lookup never tries registrations to guess an unknown expected type.
 
 For example, suppose `inc : Nat -> Nat` and `b : Bool` are in scope along with the following universe-generic function.
 
@@ -32,6 +32,12 @@ The first registration supplies `3` wherever a `Nat` argument needs a default, r
 An expected result type can also settle a hole. With only the two defaults above, `flag : Bool = identity 0 _ _;` determines `A = Bool` before lookup. The remaining argument needs a `Bool` and has no default, so the checker reports the missing `Bool` argument. Adding `_ (Bool) = Bool.False;` before the call makes it elaborate to `identity 0 Bool Bool.False` and return the `False` constructor.
 
 The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../ownership.md#what-a-safe-interface-must-preserve), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
+
+### An incomplete comparison during lookup
+
+Suppose the outer scope registers `11` for `Nat`, and an inner scope registers `22` for a transparent alias of `Nat`. A hole expecting `Nat` selects 22. If a checker exhausts its reduction budget while comparing the alias, selecting 11 would change the program’s value. It can resume the comparison or report that checking is incomplete. Moving on to an outer scope requires establishing that the nearer scope has no match. Likewise, inserting one candidate requires ruling out any competing match in the same scope. Numeric fallback cannot bypass an unfinished comparison that could change the selected argument.
+
+The [finite checker fixture](../../examples/FunctionNormalization.agda) tests lookup with two scopes and a hole expecting `U 0`. Comparing a local alias for `U 0` leaves the lookup incomplete at zero steps and selects the inner registration at one step. An inner registration for `U 1` is already distinguishable at zero steps, so the outer registration wins. [Kernel conversion](kernel.md#conversion-in-this-fragment)
 
 ## Defaults under type parameters
 

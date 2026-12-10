@@ -377,3 +377,31 @@ outerItem = refl
 
 innerMismatch : outcome (WithBudget.replay 0 twoCarriers (var 1) (var 0)) ≡ rejected
 innerMismatch = refl
+
+-- One registration per scope. The outer registration is already known to
+-- match U 0; first compare the registration in the inner scope.
+module DefaultLookup where
+  Γ = local nil (U 1) (U 0)
+  contextOK : Valid Γ
+  contextOK = local✓ nil✓ (universe′ 1) (universe′ 0)
+
+  data Choice : Set where nearest outerScope pending : Choice
+
+  lookupInner : ∀ {T} → Nat → Formed Γ T → Choice
+  lookupInner k entry with Conversion.compare
+    (WithNormalForms.conversion (WithBudget.service k)) contextOK entry (atLevel 1 (universe′ 0))
+  ... | yes _ = nearest
+  ... | no _ = outerScope
+  ... | incomplete _ = pending
+
+  alias : Formed Γ (var 0)
+  alias = atLevel 1 (variable′ hereD)
+
+  exhaustedComparison : lookupInner 0 alias ≡ pending
+  exhaustedComparison = refl
+
+  matchedAlias : lookupInner 1 alias ≡ nearest
+  matchedAlias = refl
+
+  unequalLevels : lookupInner 0 (atLevel 2 (universe′ 1)) ≡ outerScope
+  unequalLevels = refl
