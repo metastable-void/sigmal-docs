@@ -7,12 +7,12 @@ These are proposals for review. The linked specification pages record the decisi
 | Review order | Decision | What depends on it |
 | --- | --- | --- |
 | 1 (settled) | [Can a compile unit return a universe-generic function?](core/type-system.md#functions-over-finite-universe-levels) | A unit can return bare `identity`. Its type lives at level ω. |
-| 2 | [Which recursive definitions can the kernel check?](#recursion-and-induction) | Total programs over `Vec` and `Free`, type-level computation, and proofs by induction |
+| 2 (settled) | [Which recursive definitions can the kernel check?](core/type-system.md#structural-recursion-and-induction) | Structural recursion and induction use a generated recursor, including for children selected by a continuation. |
 | 3 | [Which host assumptions can appear in a closed theorem?](#assumptions-and-proof-replay) | Proof reuse across hosts and verification of imported evidence |
 | 4 | [Which computations can be copied?](#borrows-in-functions-and-effect-descriptions) | The interface between the pure evaluator, explicit effects, and safe memory access |
 | 5 | [What crosses the first foreign ABI?](#foreign-calls-and-layout) | A native object and a bare Wasm artifact that another program can actually call |
 
-The next decision is which recursive calls the kernel accepts. The [effect interpreter](effects.md#interpretation) gives a concrete case for decision 2.
+Decision 3 asks how an imported theorem records the [host assumptions](#assumptions-and-proof-replay) used in its proof.
 
 ## Core and proof checking
 
@@ -24,11 +24,9 @@ Two questions remain. Should source code be able to name ω and its successors? 
 
 ### Recursion and induction
 
-The core already requires totality, strict positivity, and exhaustive matching. What evidence of termination will it accept? The [Free interpreter](effects.md#interpretation) recurses on `f.k x`, a child selected by a continuation in a record. A rule that only accepts direct calls on named constructor fields can reject the interpreter used in the spec. Conversely, allowing arbitrary calls through functions would lose the decrease argument.
+Decision 2 adopts [generated recursors](core/type-system.md#structural-recursion-and-induction). The [effect interpreter](effects.md#interpretation) shows how a branch uses the recursive result for a child selected by a continuation.
 
-**Suggested first decision.** Use generated induction principles for supported inductive families. For `Free`, require a branch to receive an induction hypothesis for each child `f.k x`. Start with structural recursion that elaborates to those principles. The broader option admits an explicit well-founded relation and a proof of decrease. That handles algorithms such as Euclid’s algorithm more directly, at the price of additional reduction and proof rules. Lean documents both the recursor generated for inductives and the difference between structural and well-founded computation. [Lean inductive types](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/) · [Lean recursive definitions](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/)
-
-**Cases.** Derive the interpreter for `Free` with its dependent frame. Reject a constructor with a recursive occurrence to the left of an argument arrow, such as a field of type `Bad -> Nat` in `Bad`. Check an indexed match on `Vec A 0` where the `Cons` branch is impossible. Decide whether impossible branches need explicit evidence or the elaborator synthesizes it for the kernel to check.
+Direct syntax for recursion by a proved measure remains open. In Euclid’s algorithm the recursive call from `gcd a b` to `gcd b (a mod b)` for positive `b` relies on the proof that `a mod b < b`. A separate question concerns impossible branches in indexed matches. When matching a `Vec A 0`, should the programmer supply the evidence that `Cons` is impossible, or should the elaborator construct it for the kernel to check? [Lean inductive types](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/) · [Lean recursive definitions](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/)
 
 ### Assumptions and proof replay
 

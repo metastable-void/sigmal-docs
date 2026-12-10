@@ -58,14 +58,13 @@ A handler translates a request for an answer of type `X` into a computation of t
 }
 ```
 
-Fix a handler `h` and a [dictionary](typeclasses.md) `m : Monad M`. The interpreter `interpret` maps `Free Op A` to `M A`. For `Pure x` it returns `m.pure A x`. For `Step f` it sequences the request and the continuation as follows.
+Fix a handler `h` and a [dictionary](typeclasses.md) `m : Monad M`. The interpreter `interpret` maps `Free Op A` to `M A`. For `Pure x` it returns `m.pure A x`. In the `Step f` branch, the [recursor](core/type-system.md#structural-recursion-and-induction) supplies `resume : f.X -> M A`. For each answer `x`, `resume x` gives the result of `interpret (f.k x)`. The branch passes that function to the sequencing operation.
 
 ```sigmal
-m.bind f.X A (h.handle f.X f.op)
-  (\ (x : f.X) -> M A = interpret (f.k x))
+m.bind f.X A (h.handle f.X f.op) resume
 ```
 
-Here `f.k` receives the answer `x` when the request completes. A handler that can compute answers directly in the pure core is the special case `M X = X`. A stateful model can instead make `M X` a pure function of explicit model state.
+For `GetByte`, an answer of `65` selects the child `f.k 65`. The checker can validate the recursive step before the device supplies a byte. A handler that can compute answers directly in the pure core is the special case `M X = X`. A stateful model can instead make `M X` a pure function of explicit model state.
 
 For a machine operation, the target implementation defines how to execute the resulting computation. Constructing it, sharing it, or normalizing its description in the core performs no device access. If the request or its continuation captures a borrowed region, the description carries that [borrow](machine-and-memory.md#borrows-in-deferred-computations) through each use. Handlers and continuations written in Sigmal obey the same [termination requirement](core/index.md) as other functions. A target may wait indefinitely for one device request to complete. The [machine and memory example](machine-and-memory.md) shows how a program sequences two reads of the same address.
 
