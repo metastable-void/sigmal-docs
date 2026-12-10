@@ -23,7 +23,7 @@ The table describes logical inputs. A profile that permits a compact form must i
 | `CString` | In the complete byte sequence, check that the last byte is zero and all earlier bytes are nonzero. `FF 00` is valid. An empty sequence and `41 00 42 00` fail. `00` represents the empty C string. |
 | binary32, binary64 | Supply one complete bit pattern of the selected width. Every pattern is a value, including infinities, signed zeros, and NaNs. |
 
-Source escapes, radix prefixes, decimal rounding, and lexical defaults have already been resolved. Replaying a `ByteString` containing the bytes `5C 6E` preserves both bytes. Replaying `CString` preserves the single terminator. A source decimal that rounds to infinity is still a [literal overflow](syntax.md#exact-decimals-and-floating-point-rounding). Validating a binary32 payload checks that it denotes a value of that type. Establishing that it is the correctly rounded translation of a particular source decimal also requires checking that translation.
+Source escapes, radix prefixes, decimal rounding, and lexical defaults have already been resolved. Replaying a `ByteString` containing the bytes `5C 6E` preserves both bytes. Replaying `CString` preserves the single terminator. A source decimal that rounds to infinity is still a [literal overflow](source-literals.md#exact-decimals-and-floating-point-rounding). Validating a binary32 payload checks that it denotes a value of that type. Establishing that it is the correctly rounded translation of a particular source decimal also requires checking that translation.
 
 ## Rational examples
 

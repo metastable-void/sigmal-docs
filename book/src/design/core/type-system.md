@@ -38,7 +38,7 @@ The ellipsis is mathematical notation for sign extension. An expansion such as `
 
 ### Exact rational values
 
-The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](syntax.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
+The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](source-literals.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
 
 ### Integer conversions
 
@@ -69,7 +69,7 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 | Multiply −65 by 2 in `I8` | `Err` | 126 | −128 |
 | Add 1 to 126 in `I8` | `Ok 127` | 127 | 127 |
 
-These policies apply after the operands have been checked. The [literal rules](syntax.md#literals) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
+These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
 ## Functions
 

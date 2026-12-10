@@ -7,6 +7,7 @@
 - [Language overview](design/index.md)
 - [Compile units and imports](design/compile-units.md)
 - [Surface syntax](design/core/syntax.md)
+  - [Source literals](design/core/source-literals.md)
 - [Pure core](design/core/index.md)
   - [Type system](design/core/type-system.md)
   - [Kernel terms for functions and local definitions](design/core/kernel.md)
