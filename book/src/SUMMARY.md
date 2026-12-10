@@ -26,6 +26,7 @@
 - [Operating systems](design/operating-systems.md)
 - [Foreign function interface](design/ffi.md)
 - [Compilation and artifacts](design/compilation.md)
+- [Embedding the reference compiler](design/compiler-library.md)
 
 ---
 

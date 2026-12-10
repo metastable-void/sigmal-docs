@@ -1,6 +1,8 @@
 # Compilation and artifacts
 
-The first reference implementation of Sigmal will be written in Rust and will use LLVM for ahead-of-time code generation. Elaboration translates surface notation to the pure core. Type checking uses normalization where the language requires it. Lowering and target code generation must preserve the meaning of the checked program, including the caller's choice of dictionaries and capabilities. To make a Sigmal function callable from foreign code, the build supplies an [export description](ffi.md#selecting-a-foreign-export) for that target. The same function can have different native and WebAssembly descriptions.
+The first reference implementation of Sigmal will be written in Rust and will use LLVM for ahead-of-time code generation. Rust and C hosts can request object bytes or invoke the embedded LLD linker for a final artifact. [Embedding the reference compiler](compiler-library.md)
+
+Elaboration translates surface notation to the pure core. Type checking uses normalization where the language requires it. Lowering and target code generation must preserve the meaning of the checked program, including the caller's choice of dictionaries and capabilities. To make a Sigmal function callable from foreign code, the build supplies an [export description](ffi.md#selecting-a-foreign-export) for that target. The same function can have different native and WebAssembly descriptions.
 
 ## Machine objects
 
@@ -10,7 +12,7 @@ A caller can enter a shared object through an exported function. An OS loader ca
 
 ## Bare WebAssembly
 
-For `wasm32-unknown-unknown`, the first compiler lowers checked Sigmal code to LLVM IR. LLVM’s WebAssembly backend emits relocatable Wasm objects. LLD’s WebAssembly linker (`wasm-ld`) links them into a bare module with the exports selected by the build. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
+For `wasm32-unknown-unknown`, the first compiler lowers checked Sigmal code to LLVM IR. LLVM’s WebAssembly backend emits relocatable Wasm objects. LLD’s embedded WebAssembly driver links them into a bare module with the exports selected by the build. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
 
 For the [checksum export](ffi.md#exporting-a-checksum), the module defines and exports its linear memory. A host can instantiate it with no imports and call `checksum(offset, len)` immediately. This example has no start function. Linking with `--no-entry` lets the build omit the conventional `_start` symbol. [LLD WebAssembly port](https://lld.llvm.org/WebAssembly.html)
 

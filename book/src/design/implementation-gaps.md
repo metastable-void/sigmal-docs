@@ -10,7 +10,7 @@ This chapter tracks where two implementations could still disagree about a token
 | Source elaboration | [Source grammar and elaboration](#source-text-and-elaboration), then [resolution](#u1-resolver-contract) | Two frontends produce equivalent checkable terms for the same source, including across compile units. |
 | The unsafe execution layer | [Target primitives and memory](#m1-machine-primitives-and-authority), plus [execution](#e1-running-a-description) | A model and a target handler agree on the result of a read through an overlapping view and the trace of two consuming reads. |
 | The safe libraries | [Ownership contracts](#o1-enforcing-safe-authority) and the lifetime of pending requests | A separately checked client cannot duplicate an exclusive action or free bytes while a device can still use them. |
-| A distributable compiler | [Foreign bindings, lowering, and build inputs](#foreign-interfaces-lowering-and-artifacts) | An ordinary caller can call Sigmal's checksum. Repeating a reproducible build yields the same linked bytes. |
+| A distributable compiler | [Foreign bindings, lowering, and build inputs](#foreign-interfaces-lowering-and-artifacts) | A Rust or C kernel host obtains linked bytes in memory. A target caller invokes the checksum export. |
 
 The pure checker can be specified independently of LLVM. The raw target can be exercised before the safe libraries exist. Optional features and later targets are listed at the end.
 
@@ -175,6 +175,10 @@ The [bare wasm32 checksum fixture](compilation.md#a-memory-contract-for-the-chec
 ### B4. Reproducible input and output
 
 The [build snapshot contract](compilation.md#comparing-build-inputs) defines input agreement, order-sensitive inputs, and the outcome if pinned contents become unavailable. The three-snapshot `id32` fixture covers identical inputs from different stores and a changed dependency. The byte comparison covers the complete linked Wasm module or ELF shared library. Running this fixture on Sigmal awaits a compiler for the two [target configurations](#b3-target-profiles-and-startup).
+
+### B5. Embedding in a freestanding host
+
+The [compiler-library fixture](compiler-library.md#acceptance-test) covers startup, resolution, LLVM object emission, LLD linking, and error returns on a single-threaded host without a filesystem. The hosted LLVM and LLD controls cover individual steps. The freestanding port, C buffer-lifetime contract, backend failure policy, and measured memory requirements remain implementation work.
 
 ## Conformance and scope
 

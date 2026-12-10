@@ -130,7 +130,7 @@ In reproducible mode resolution supplies one [identified input snapshot](compila
 
 A resolver supplies the root for dot-starting projections. Given that root, `.std.core` means projecting `std` and then `core`. A binding such as `core = .std.core;` binds the resulting value by the ordinary binding rule. A dot-starting expression can appear anywhere a value is expected. A bare dot has no value of its own.
 
-The resolver determines how to obtain the units and values represented by the root. One implementation might read files, another might fetch objects from object storage, and another might read rows from a relational database. The language assumes no filesystem, including on the development host. Record keys in an import do not prescribe paths, filenames, or a storage protocol.
+The resolver determines how to obtain the units and values represented by the root. One implementation might read files, another might fetch objects from object storage, and another might read rows from a relational database. The language assumes no filesystem, including on the development host. Record keys in an import do not prescribe paths, filenames, or a storage protocol. The reference compiler also accepts linker inputs and delivers artifacts without a filesystem. [Embedding the reference compiler](compiler-library.md)
 
 Resolution must be deterministic for the same input units, resolver configuration, and target. Resolution supplies values for type checking and compilation. Resolving a name introduces no runtime lookup by that name. Switching between resolvers that supply the same logical unit identities and values preserves the artifact bytes in [reproducible mode](compilation.md#reproducible-builds) when the other build inputs agree.
 
