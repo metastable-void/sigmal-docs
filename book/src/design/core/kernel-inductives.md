@@ -387,6 +387,25 @@ For transport along `p`, take `B : A -> (U ℓ)` and `b : B x`. The core elimina
 
 For a checked family `Empty : (U 0)` with no parameters, indices, or constructors, `(elim Empty ℓ [] P {} [] e)` has type `P e` under `e : Empty`. The empty branch map is complete. This term still requires an argument `e` to produce a result.
 
+### Matching an equality with both endpoints fixed
+
+A caller can have evidence `p : Eq A x x`. To eliminate it, the kernel still checks a motive at every endpoint `y : A` and every `q : Eq A x y`. For example, this function uses a constant motive and can apply the eliminator at `x, p`.
+
+```sigmal
+observe = \ (A : $ { 0 }) (x : A) (p : Eq A x x) -> Nat =
+    ^ p : (\ (y : A) (q : Eq A x y) -> $ { 0 } = Nat) {
+        Refl => 7;
+    };
+```
+
+At reflexivity the match reduces to 7. At a variable `p` the recursor can stay neutral. Knowing that the endpoints coincide supplies neither a constructor for an unknown witness nor a reduction step on it.
+
+Now suppose the claimed result is `Eq (Eq A x x) p (Eq.Refl A x)`, with `A`, `x`, and `p` all abstract. Trying the motive `λ y q. Eq (Eq A x y) q (Eq.Refl A x)` fails. Its last argument has type `Eq A x x`, but the motive requires `Eq A x y` for an arbitrary `y`. Checking only the reflexivity branch would miss this error and admit an instance of axiom K for every carrier. An elaborator must supply a well-typed motive and branches for the ordinary equality eliminator. A branch that happens to check after setting `p = Refl` is insufficient.
+
+There is a related claim that the same eliminator proves directly. Fix `x : A` and form the record type `&{ y : A; path : Eq A x y; }`. The record containing `y, q` equals the record containing `x, Refl` by equality elimination on `q`. Both records have the same type for every `y`. This proof compares the endpoint together with its path. Projecting the path field from that equality requires accounting for the change of endpoint.
+
+For `Nat`, a library can prove that any two witnesses of `Eq Nat m n` are propositionally equal. Define `Code m n` by recursion on the numbers, eliminating into `$ { 0 }` with the recursor’s result level at one. Two zeros give `Unit`, a zero and a successor give `Empty`, and two successors use the code for their predecessors. Induction on `m` gives a code at `m, m`, starting with `unit` at zero. Transporting it along an equality gives a code at `m, n`, and recursion on the numbers decodes each such code to an equality. Equality elimination and induction on `m` show that decoding an encoded witness gives back that witness propositionally. Since any two elements of `Code m n` are equal, so are the two original witnesses. This theorem can supply an explicit transport. Kernel conversion still treats an open witness as a variable. [Checked proof](../../examples/NaturalCoverage.agda) · [The Univalent Foundations Program, §2.13](https://homotopytypetheory.org/wp-content/uploads/2013/03/hott-online-611-ga1a258c.pdf#page=106)
+
 ## A continuation as a family of children
 
 Fix the parameters `Op` and `A` from the [Free definition](../effects.md#the-free-construction). For `p : Free Op A`, let `P p : (U ℓ)`. The `Pure` branch takes `a : A` to `P (Pure a)`. The `Step` branch takes the frame `f` and a function `ih : (x : f.X) -> P (f.k x)` to `P (Step f)`. Write `F p` for the eliminator with those branches.

@@ -2,7 +2,7 @@
 
 module NaturalCoverage where
 
-open import DependentReductions using (N; zero; succ; _≡_; refl)
+open import DependentReductions using (N; zero; succ; succEq; _≡_; refl)
 
 -- A hole stands for a well-typed residual natural-number expression.
 data Index : Set where
@@ -95,3 +95,67 @@ payloadRoundTrip n (step e) = fromEmpty (noNext n e)
 
 reachableStep : (m : N) → Reading (succ m) m
 reachableStep m = step refl
+
+module EqualityProofs where
+  J : ∀ {A : Set} (x : A) (P : (y : A) → x ≡ y → Set) →
+      P x refl → (y : A) (p : x ≡ y) → P y p
+  J x P branch .x refl = branch
+
+  fixed : ∀ {A : Set} (x : A) → x ≡ x → N
+  fixed x = J x (λ y p → N) 7 x
+
+  fixed-at-refl : ∀ {A : Set} (x : A) → fixed x refl ≡ 7
+  fixed-at-refl x = refl
+
+  record Endpoint {A : Set} (x : A) : Set where
+    constructor pack
+    field
+      y : A
+      path : x ≡ y
+
+  packed-equality : ∀ {A : Set} (x y : A) (q : x ≡ y) →
+                    pack {x = x} y q ≡ pack x refl
+  packed-equality x y q = J x (λ y q → pack y q ≡ pack x refl) refl y q
+
+  Code : N → N → Set
+  Code zero zero = Unit
+  Code zero (succ n) = Empty
+  Code (succ m) zero = Empty
+  Code (succ m) (succ n) = Code m n
+
+  base : ∀ m → Code m m
+  base zero = unit
+  base (succ m) = base m
+
+  encode : ∀ m n → m ≡ n → Code m n
+  encode m n p = transport (Code m) p (base m)
+
+  decode : ∀ m n → Code m n → m ≡ n
+  decode zero zero unit = refl
+  decode zero (succ n) ()
+  decode (succ m) zero ()
+  decode (succ m) (succ n) c = succEq (decode m n c)
+
+  map-eq : ∀ {A B : Set} (f : A → B) {a b} → a ≡ b → f a ≡ f b
+  map-eq f refl = refl
+
+  decode-base : ∀ m → decode m m (base m) ≡ refl
+  decode-base zero = refl
+  decode-base (succ m) = map-eq succEq (decode-base m)
+
+  decode-encode : ∀ m n (p : m ≡ n) → decode m n (encode m n p) ≡ p
+  decode-encode m .m refl = decode-base m
+
+  unique-code : ∀ m n (a b : Code m n) → a ≡ b
+  unique-code zero zero unit unit = refl
+  unique-code zero (succ n) ()
+  unique-code (succ m) zero ()
+  unique-code (succ m) (succ n) = unique-code m n
+
+  connect : ∀ {A : Set} {a b c d : A} → b ≡ a → b ≡ c → c ≡ d → a ≡ d
+  connect refl refl refl = refl
+
+  unique-nat-equality : ∀ m n (p q : m ≡ n) → p ≡ q
+  unique-nat-equality m n p q = connect (decode-encode m n p)
+    (map-eq (decode m n) (unique-code m n (encode m n p) (encode m n q)))
+    (decode-encode m n q)
