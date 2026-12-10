@@ -1,0 +1,16 @@
+# Contributing to Sigmal
+
+The language specification lives in `book/src/`. When a rule changes, update its examples and the chapters that rely on it. Add new chapters to [the table of contents](book/src/SUMMARY.md). From the repository root, run `mdbook build book` to check the book or `mdbook serve book` to preview it.
+
+## Committing and syncing
+
+Use `./commit.sh` to create a signed, signed-off commit. List the paths that belong to your change. To commit what you have already staged, omit the paths. Use `./sync.sh` to fetch from the remote, rebase the current branch onto its upstream, and push.
+
+```sh
+./commit.sh -m "Clarify record field scope" book/src/design/core/syntax.md
+./sync.sh
+```
+
+## Coding agents
+
+Delegate simple bulk tasks, such as updating a repeated link across chapters, to subagents running a smaller model. In Codex, use `gpt-6.2-terra` when available, or a comparable lightweight model. Give each subagent a bounded set of files and a concrete result to check. Review the combined diff and verify the changes before committing.
