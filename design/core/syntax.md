@@ -1,6 +1,15 @@
 # Surface syntax
 
-A compile unit is an expression with local bindings. Identifiers start with a letter, may contain letters, digits, and underscores, and are case-sensitive. The reserved tokens are symbolic. There are no reserved alphanumeric keywords or user-defined infix precedence rules.
+A compile unit is an expression with local bindings. Names are case-sensitive. A name that starts with a letter may also contain letters, digits, and underscores. Symbolic names such as `+` are identifiers too. Tokens such as `=` and `->` have reserved grammatical roles. There are no reserved alphanumeric keywords.
+
+`+` can be bound to any value. This compile unit evaluates to `3`.
+
+```sigmal
++ = 3;
++
+```
+
+When `+` is bound to a function, `+ x y` applies it by ordinary prefix application. Symbolic names have no infix precedence.
 
 ## One form for each construct
 
@@ -24,9 +33,11 @@ Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `
 `=` binds a name and `:` introduces a type annotation. A definition ends with `;`. Two bindings in the same scope must have distinct names, including bindings introduced by desugaring. The final expression gives the value of the unit.
 
 ```sigmal
-identity = \ (A : $ { 0 }) (x : A) -> A = x;
-identity Nat 3
+identity = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
+identity 0 Nat 3
 ```
+
+Each use supplies a level `u` that normalizes to a concrete natural number. At level `0`, the call above returns `3`. At level `1`, `identity 1 ($ { 0 }) Nat` returns `Nat`, since `$ { 0 } : $ { 1 }` and `Nat : $ { 0 }`.
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application uses whitespace. Literal conversions that require an operation must be explicit.
 

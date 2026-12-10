@@ -2,7 +2,7 @@
 
 A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. A trailing definition with no final expression yields the unit value. Its definitions are lexically scoped. Sigmal has no source-language module construct or global namespace.
 
-For example, a unit can return a function directly.
+For example, with `+` bound to natural-number addition, a unit can return an increment function directly.
 
 ```sigmal
 \ (x : Nat) -> Nat = + x 1

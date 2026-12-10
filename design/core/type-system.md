@@ -4,7 +4,7 @@ Sigmal's pure core is a dependently typed calculus with structural type identity
 
 ## Universes
 
-Write a universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe, so `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative.
+Write a universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative.
 
 ## Functions
 

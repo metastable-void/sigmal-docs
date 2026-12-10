@@ -2,6 +2,27 @@
 
 A typeclass is a struct (record type). Its implementation is a value of that type, often called a dictionary. Code that uses an operation obtains it by projecting a field from a particular dictionary. The caller can pass different dictionaries for the same type. The compiler performs no global instance registration, search, or coherence check.
 
+## Addition
+
+A library can bind the ordinary name `+` to a function that takes an `Add` dictionary. Here the operands and the result share a type `A`.
+
+```sigmal
+Add = \ (u : Nat) (A : $ { u }) -> $ { u }
+      = &{ add : A -> A -> A; };
+
++ = \ (u : Nat) (A : $ { u }) (ops : Add u A) -> (A -> A -> A)
+    = ops.add;
+```
+
+Given a natural-number addition dictionary `natAdd : Add 0 Nat`, the call `+ 0 Nat natAdd 2 3` reduces to `natAdd.add 2 3`. Partial application lets a caller choose once and reuse the operation.
+
+```sigmal
+addNat = + 0 Nat natAdd;
+addNat 2 3
+```
+
+A caller can supply another `Add 0 Nat` to select a different implementation for the same operand type. In a scope where the two-argument operation should be called `+`, the caller can bind `+ = natAdd.add;` directly.
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.
