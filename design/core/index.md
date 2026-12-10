@@ -23,3 +23,11 @@ $ { settings.@{ key } }
 The projection uses the symbol bound to `key`, so it selects `settings.level`. That field contains `1`, making the final expression definitionally equal to `$ { 1 }`. Compile-time normalization can evaluate pure descriptions of operations without invoking their device or OS handlers.
 
 The [type system](type-system.md) defines conversion and the types of levels and keys. [Surface syntax](syntax.md) gives their spelling.
+
+## Host implementations and definitional equality
+
+A function supplied only by the host is opaque to the type checker by default. The checker can use the function’s declared type to check a call. To reduce that call during normalization, it needs a Sigmal definition or a pure, total reduction rule specified by the interface and explicitly trusted by the checker. Providing executable host code does not add a reduction rule.
+
+For example, suppose a Sigmal library defines `inc : Nat -> Nat` as the successor function. The checker uses that definition to reduce `$ { inc 1 }` to `$ { 2 }`. Compiled code may use a host implementation that agrees with the definition. If `inc` has only a host implementation and no trusted reduction rule, `inc 1` still has type `Nat`, but `$ { inc 1 }` fails to typecheck because its level cannot normalize to a concrete number.
+
+Allocation and device access remain explicit effects. The checker can normalize a description of a read without executing the read or using its runtime result in a proof.
