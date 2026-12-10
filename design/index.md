@@ -1,26 +1,26 @@
 # Sigmal specification
 
-Sigmal combines a pure, total formal language with ahead-of-time compilation for hosted and freestanding environments. Choose a topic according to the question you need to answer.
+Sigmal’s four layers let a programmer move from C-level machine operations through Rust-style ownership to Haskell-style functional programming and proofs in the tradition of Lean and Coq. All four use the same pure, total evaluation rules. Typed capabilities connect pure descriptions of operations to their execution on a target. A program depends only on the facilities it uses.
 
-## Language
-
-| Topic | What it defines |
+| Layer | Responsibility |
 | --- | --- |
-| [Pure core](core/index.md) | Evaluation, totality, and explicit evidence |
-| [Type system](core/type-system.md) | Universes, dependent functions, structural records, and inductive families |
-| [Surface syntax](core/syntax.md) | Bindings, abstraction, application, matching, projection, and comments |
-| [Compile units and imports](compile-units.md) | The value of a unit and how a resolver makes other values available |
-| [Typeclasses](typeclasses.md) | Explicit implementations of Functor, Applicative, and Monad |
-| [Errors and abort](errors.md) | Recoverable errors, explicit propagation, and target abort capabilities |
-| [Effects and handlers](effects.md) | Operation descriptions, continuations, and the capabilities used to interpret them |
+| 1. [Unsafe machine access](machine-and-memory.md) | Describe operations on explicitly supplied memory, CPU facilities, and devices. The caller upholds each operation’s safety conditions. |
+| 2. [Ownership and allocation](machine-and-memory.md#unsafe-access-and-ownership) | Manage storage and expose safe interfaces such as a bounded view that keeps its backing storage live. |
+| 3. [Typed capabilities and effects](effects.md) | Supply the operations a caller can request, specify their result types, and sequence them. A handler interprets requests in a model or on a target. |
+| 4. [Pure computation and reasoning](core/index.md) | Compute with values and types, and express proofs. A function can operate directly on supplied data without acquiring it from a device. |
 
-## Systems programming
+Consider an [HTTP server](effects.md#unbounded-repetition) on a freestanding target. Its driver describes reads from a network device. The ownership layer keeps the receive buffer live while it is borrowed, and a network handler sequences the reads. The parser takes the resulting bytes and returns a request or a parse error. A proof about how the parser handles malformed input refers to the very function the server calls. Checking that proof requires no device or network handler.
 
-| Topic | What it defines |
-| --- | --- |
-| [Machine and memory](machine-and-memory.md) | Unsafe machine operations, explicit memory inputs, and upper-layer ownership |
-| [Operating systems](operating-systems.md) | Services available through OS-specific libraries |
-| [Foreign function interface](ffi.md) | Calls and data exchanged across an ABI boundary |
-| [Compilation and artifacts](compilation.md) | Machine object emission through LLVM, bare WebAssembly, and linking |
+## Language reference
 
-[Open design questions](open-questions.md) records decisions still to be made.
+- [Type system](core/type-system.md) covers universes, dependent functions, structural records, and inductive families.
+- [Surface syntax](core/syntax.md) defines notation and its expansion.
+- [Compile units and imports](compile-units.md) describes unit values and resolver-supplied imports.
+- [Typeclasses](typeclasses.md) defines explicit dictionaries for library abstractions.
+- [Errors and abort](errors.md) covers recoverable error values and explicit abort capabilities.
+
+## Targets and external interfaces
+
+[OS-specific libraries](operating-systems.md) can implement capabilities on a hosted target. A freestanding target can supply its own implementations. Either can use the [foreign function interface](ffi.md) to call code outside Sigmal. [Compilation and artifacts](compilation.md) covers machine object emission through LLVM, bare WebAssembly, and linking.
+
+See [open design questions](open-questions.md) for decisions still to be made.

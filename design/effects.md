@@ -73,4 +73,6 @@ For a machine operation, the target implementation defines how to execute the re
 
 A Sigmal program can run an infinite loop only through an explicit effect system that supports unbounded repetition. For example, an HTTP server can supply a listener and a connection-handling function to a server effect. Constructing this description terminates. At execution time, the target accepts a connection, runs the computation described by the function for that connection, and returns to the accept operation. It can do this indefinitely, even when each individual request completes.
 
+For one connection, the server can use a network capability to obtain request bytes and pass them to a pure parser of type `Bytes -> Result Request ParseError`. The parser needs only the bytes. The server inspects its result and chooses the next effect, such as writing a response or closing the connection.
+
 The repetition belongs to the execution semantics of the server effect. The connection-handling function still has to terminate when it constructs its computation.
