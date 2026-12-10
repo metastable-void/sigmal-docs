@@ -1,0 +1,229 @@
+;--- adapter.cpp
+#include <lld/Common/Driver.h>
+#include <llvm-c/Core.h>
+#include <llvm-c/IRReader.h>
+#include <llvm-c/Target.h>
+#include <llvm-c/TargetMachine.h>
+#include <llvm/ADT/Twine.h>
+#include <llvm/Support/FileOutputBuffer.h>
+#include <llvm/Support/MemoryBuffer.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+LLD_HAS_DRIVER(wasm)
+LLD_HAS_DRIVER(elf)
+
+using Bytes = std::vector<uint8_t>;
+using Objects = std::map<std::string, Bytes>;
+
+[[noreturn]] static void fail(const char *message) {
+  std::fprintf(stderr, "%s\n", message);
+  std::exit(EXIT_FAILURE);
+}
+
+static void require(bool condition, const char *message) {
+  if (!condition)
+    fail(message);
+}
+
+struct Request {
+  const Objects &objects;
+  Bytes artifact;
+  unsigned commits = 0;
+};
+
+// The fixture makes serial, single-threaded calls. Each call supplies its store.
+static Request *active = nullptr;
+
+llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
+readObject(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment)
+    asm("__wrap__ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE");
+
+llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
+readObject(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment) {
+  require(active != nullptr, "object lookup outside a link request");
+  auto entry = active->objects.find(name.str());
+  if (entry == active->objects.end())
+    return std::make_error_code(std::errc::no_such_file_or_directory);
+  const auto &bytes = entry->second;
+  auto buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(bytes.size(), name, alignment);
+  if (!buffer)
+    return std::make_error_code(std::errc::not_enough_memory);
+  if (!bytes.empty())
+    std::memcpy(buffer->getBufferStart(), bytes.data(), bytes.size());
+  return std::unique_ptr<llvm::MemoryBuffer>(std::move(buffer));
+}
+
+class Output : public llvm::FileOutputBuffer {
+  Request &request;
+  mutable Bytes bytes;
+
+public:
+  Output(Request &request, size_t size)
+      : FileOutputBuffer("result"), request(request), bytes(size) {}
+  uint8_t *getBufferStart() const override { return bytes.data(); }
+  uint8_t *getBufferEnd() const override { return bytes.data() + bytes.size(); }
+  size_t getBufferSize() const override { return bytes.size(); }
+  llvm::Error commit() override {
+    request.artifact = std::move(bytes);
+    ++request.commits;
+    return llvm::Error::success();
+  }
+};
+
+llvm::Expected<std::unique_ptr<llvm::FileOutputBuffer>>
+openOutput(llvm::StringRef name, size_t size, unsigned)
+    asm("__wrap__ZN4llvm16FileOutputBuffer6createENS_9StringRefEmj");
+
+llvm::Expected<std::unique_ptr<llvm::FileOutputBuffer>>
+openOutput(llvm::StringRef name, size_t size, unsigned) {
+  require(active && name == "result" && size > 0, "unexpected output request");
+  return std::unique_ptr<llvm::FileOutputBuffer>(new Output(*active, size));
+}
+
+std::error_code probeOutput(llvm::StringRef name)
+    asm("__wrap__ZN3lld13tryCreateFileEN4llvm9StringRefE");
+std::error_code probeOutput(llvm::StringRef name) {
+  require(active != nullptr, "output probe outside a link request");
+  if (name.empty() || name == "result")
+    return {};
+  return std::make_error_code(std::errc::invalid_argument);
+}
+
+void removeOutput(llvm::StringRef name)
+    asm("__wrap__ZN3lld11unlinkAsyncEN4llvm9StringRefE");
+void removeOutput(llvm::StringRef name) {
+  require(active && name == "result", "unexpected output removal");
+  active->artifact.clear();
+}
+
+static Bytes emit(const char *triple, llvm::StringRef source, const char *label) {
+  auto context = LLVMContextCreate();
+  auto input = LLVMCreateMemoryBufferWithMemoryRangeCopy(source.data(), source.size(), label);
+  LLVMModuleRef module;
+  LLVMTargetRef target;
+  char *message = nullptr;
+  // LLVMParseIRInContext consumes input, including on a parse error.
+  if (LLVMParseIRInContext(context, input, &module, &message))
+    fail(message);
+  if (LLVMGetTargetFromTriple(triple, &target, &message))
+    fail(message);
+  LLVMSetTarget(module, triple);
+  auto machine = LLVMCreateTargetMachine(target, triple, "generic", "", LLVMCodeGenLevelDefault,
+                                         LLVMRelocPIC, LLVMCodeModelDefault);
+  require(machine != nullptr, "target machine unavailable");
+  auto layout = LLVMCreateTargetDataLayout(machine);
+  LLVMSetModuleDataLayout(module, layout);
+  LLVMMemoryBufferRef output;
+  if (LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, &message, &output))
+    fail(message);
+  const char *start = LLVMGetBufferStart(output);
+  Bytes object(start, start + LLVMGetBufferSize(output));
+  LLVMDisposeMemoryBuffer(output);
+  LLVMDisposeTargetData(layout);
+  LLVMDisposeTargetMachine(machine);
+  LLVMDisposeModule(module);
+  LLVMContextDispose(context);
+  return object;
+}
+
+static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedError = {}) {
+  const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
+                        wasm ? "--no-entry" : "-shared",
+                        wasm ? "--export=answer" : "--no-undefined",
+                        "-o", "result", "entry.o", "member.o"};
+  lld::DriverDef driver = wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
+                               : lld::DriverDef{lld::Gnu, lld::elf::link};
+  std::string output, diagnostics;
+  llvm::raw_string_ostream out(output), err(diagnostics);
+  require(active == nullptr, "overlapping link requests");
+  Request request{objects, {}};
+  active = &request;
+  auto result = lld::lldMain(args, out, err, {driver});
+  active = nullptr;
+  require(result.canRunAgain, "driver cannot accept another request");
+  if (!expectedError.empty()) {
+    if (result.retCode == 0 || !llvm::StringRef(diagnostics).contains(expectedError)) {
+      std::fprintf(stderr, "expected link failure containing '%s'\n%s",
+                   expectedError.str().c_str(), diagnostics.c_str());
+      std::exit(EXIT_FAILURE);
+    }
+    require(request.commits == 0, "failed link committed output");
+    return {};
+  }
+  require(result.retCode == 0, diagnostics.c_str());
+  require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
+  return std::move(request.artifact);
+}
+
+static Bytes exercise(bool wasm) {
+  const char *triple = wasm ? "wasm32-unknown-unknown" : "x86_64-unknown-linux-musl";
+  Objects objects;
+  objects["entry.o"] = emit(triple, "declare i32 @other()\n"
+                            "define i32 @answer() { %x = call i32 @other() ret i32 %x }", "entry");
+  // The exclamation mark is outside the source range.
+  llvm::StringRef source = "define i32 @other() { ret i32 42 }!";
+  Bytes member = emit(triple, source.drop_back(), "member");
+  objects["member.o"] = member;
+  Bytes first = link(wasm, objects);
+  objects.erase("member.o");
+  link(wasm, objects, "cannot open member.o:");
+  objects["member.o"] = emit(triple, "define i32 @unrelated() { ret i32 43 }", "member");
+  link(wasm, objects, "undefined symbol: other");
+  objects["member.o"] = std::move(member);
+  require(link(wasm, objects) == first, "retry changed the artifact");
+  return first;
+}
+
+static void save(const char *name, const Bytes &bytes) {
+  auto file = std::fopen(name, "wb");
+  require(file != nullptr, "cannot open returned artifact");
+  require(std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size(), "short output write");
+  require(std::fclose(file) == 0, "cannot close returned artifact");
+}
+
+int main() {
+  std::fputs("BEGIN COMPILATION\n", stderr);
+  LLVMInitializeWebAssemblyTargetInfo();
+  LLVMInitializeWebAssemblyTarget();
+  LLVMInitializeWebAssemblyTargetMC();
+  LLVMInitializeWebAssemblyAsmPrinter();
+  LLVMInitializeX86TargetInfo();
+  LLVMInitializeX86Target();
+  LLVMInitializeX86TargetMC();
+  LLVMInitializeX86AsmPrinter();
+  auto wasm = exercise(true);
+  auto elf = exercise(false);
+  std::fputs("END COMPILATION\n", stderr);
+  save("returned.wasm", wasm);
+  save("returned.so", elf);
+}
+;--- wrap.rsp
+-Wl,--wrap=_ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE
+-Wl,--wrap=_ZN4llvm16FileOutputBuffer6createENS_9StringRefEmj
+-Wl,--wrap=_ZN3lld13tryCreateFileEN4llvm9StringRefE
+-Wl,--wrap=_ZN3lld11unlinkAsyncEN4llvm9StringRefE
+;--- caller.c
+extern int answer(void);
+
+int main(void) {
+    return answer() == 42 ? 0 : 1;
+}
+;--- answer.wast
+(assert_return (invoke "answer") (i32.const 42))
+;--- interval.awk
+/write\(2, "BEGIN COMPILATION\\n"/ { begins++; inside = 1; next }
+/write\(2, "END COMPILATION\\n"/   { ends++; if (!inside) bad = 1; inside = 0; next }
+inside && $2 ~ /^mmap\(/ && /, [A-Z0-9_|]*MAP_ANONYMOUS[A-Z0-9_|]*, -1, 0\) = / { next }
+inside { print; bad = 1 }
+END { exit (begins != 1 || ends != 1 || inside || bad) }

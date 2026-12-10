@@ -82,9 +82,34 @@ Repeat with the logical object present but defining an unrelated symbol. Expect 
 
 ### What the backend tests cover
 
-A hosted test using LLVM and LLD 20.1.8 starts with two LLVM IR buffers for each target. The first defines `answer` and calls `other`. The second defines `other` and returns 42. LLVM emits the objects into memory. The test connects the linkers’ object reads, output probes, output removal, and final output buffer to a request-local store. Each LLD driver runs on one thread and returns its artifact as bytes. A missing object and an object defining the wrong symbol both fail. Restoring the original object produces the same bytes as the first successful link.
+The [hosted backend fixture](../examples/hosted-memory-link.txt) starts with two LLVM IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. LLVM 20.1.8 emits both objects into memory for each target. During the link, four test adapters handle object reads, output probes, output removal, and the final write. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Restoring it reproduces the first successful artifact byte for byte.
 
-A system-call trace from LLVM target initialization through the last link observed no filesystem access or child process. The caller then saved the returned buffers for independent execution. A Wasm interpreter and a native C caller both obtained 42 from `answer()`. The hosted runtime still used heap allocation, synchronization, and CPU-affinity queries. The test covers ordinary object inputs on these two targets.
+To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The four linker flags name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
+
+```sh
+split-file hosted-memory-link.txt src
+lld_prefix=${LLD_PREFIX:-$(llvm-config --prefix)}
+c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
+    src/adapter.cpp @src/wrap.rsp -o adapter -Wl,--start-group \
+    "$lld_prefix/lib/liblldWasm.a" "$lld_prefix/lib/liblldELF.a" \
+    "$lld_prefix/lib/liblldCommon.a" -Wl,--end-group \
+    $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
+```
+
+Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and all eight link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the bare Wasm module.
+
+```sh
+strace -f -o calls.log -e trace=%file,%desc,%process ./adapter
+awk -f src/interval.awk calls.log
+cc src/caller.c ./returned.so -o check-native
+./check-native
+wasm2wat returned.wasm -o returned.wat
+cat returned.wat src/answer.wast > check.wast
+wast2json check.wast -o check.json
+spectest-interp check.json
+```
+
+Both callers obtained 42. A file named `member.o` in the working directory left the missing-object diagnostic and both successful artifacts unchanged. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. This fixture exercises ordinary object inputs and the options shown in its adapter. Archives, startup in a kernel, and failure to deliver a complete output have separate tests in this chapter.
 
 ### Running the backends in a guest without a filesystem
 
