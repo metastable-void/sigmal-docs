@@ -19,6 +19,26 @@ An effectful operation can return `M (Result A E)`. Its continuation receives th
 
 Returning an `Err` from a safe scope follows the same [scope-exit cleanup rule](ownership.md#scope-exit-cleanup) as returning an `Ok`. For example, if the scope still owns an OS handle and its close is infallible, the effect handler closes the handle before delivering either result to the caller. With fallible cleanup, the [resource API's reporting policy](ownership.md#cleanup-order-and-failure) receives both the body and cleanup outcomes.
 
+### Where propagation stops
+
+Suppose a read returns a byte or a `ReadError`. A successful read sends the byte to storage. Either outcome must reach an audit operation, which accepts the application’s result type. The caller supplies a conversion `fromRead : ReadError -> AppError` and a sequential dictionary `m` that runs each completed operation’s continuation once. Here `read` has type `M Input`, `store` has type `U8 -> M Output`, and `audit` has type `Output -> M Unit`.
+
+```sigmal
+Input = Result U8 ReadError;
+Output = Result Unit AppError;
+continue = \ (input : Input) -> M Output = ^ input {
+    Ok(b) => store b;
+    Err(e) => m.pure Output (Result.Err Unit AppError (fromRead e));
+};
+finish = \ (out : Output) -> M Output =
+    m.bind Unit Output (audit out) (\ (_ignored : Unit) -> M Output = m.pure Output out);
+m.bind Output Output (m.bind Input Output read continue) finish
+```
+
+If the read fails, `continue` returns the converted error without requesting a store. The outer `bind` still passes that result to `finish`, so the audit sees the error. If the read succeeds, the audit sees whatever the store returned, including a storage error. An abort that prevents the read from returning reaches neither continuation. Omitting `fromRead` fails type checking when the two error types differ.
+
+The [Agda trace fixture](../examples/ErrorContinuation.agda) checks both returning paths for every read error, byte, and store result. Its sequencing operation appends the second run’s events to the first run’s events. A dictionary with a different implementation needs its own argument for the same observations. [Laws and optimization](typeclasses.md#laws-and-optimization)
+
 ## Abort
 
 A target may supply an explicit abort capability for unrecoverable failures. A panic operation using that capability constructs a computation of type `M A`. Executing the abort stops that computation before its continuation receives an `A`. Constructing the description obeys the ordinary [totality rule](core/index.md#evaluation), so panic cannot supply a missing value or proof in the pure core.
