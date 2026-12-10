@@ -6,6 +6,21 @@ Sigmal's pure core is a dependently typed calculus with structural type identity
 
 Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative.
 
+## Natural and signed integers
+
+`Nat` is the type of nonnegative integers. `Int` is its signed counterpart and contains every mathematical integer. Both types live in `$ { 0 }` and have unbounded range. In particular, addition and multiplication on `Int` give exact integer results at every target word size.
+
+Their binary expansions describe which 2-adic integers belong to each type. Read the least significant bit on the right. A `Nat` has all zeros sufficiently far to the left. An `Int` has either all zeros there (zero or positive) or all ones (negative). For every positive bit count *k*, the rightmost *k* bits of an integer *x* encode the least nonnegative residue of *x* modulo 2ᵏ. For −1 that residue is 2ᵏ − 1, so every bit is one. [Keith Conrad, *The p-adic Expansion of Rational Numbers*](https://kconrad.math.uconn.edu/blurbs/gradnumthy/rationalsinQp.pdf#page=1)
+
+| Integer | Binary expansion |
+| --- | --- |
+| 1 | `...0000000001` |
+| 0 | `...0000000000` |
+| −1 | `...1111111111` |
+| −2 | `...1111111110` |
+
+The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation.
+
 ## Functions
 
 The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` under that binding, with finite levels `u` and `v` in scope outside the binder, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.

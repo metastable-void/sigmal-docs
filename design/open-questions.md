@@ -28,8 +28,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 20 (settled) | [What does `-1` call?](typeclasses.md#negation) | `-1` applies the lexical binding of `-` to `1`. A caller can bind `-` to a specific operation or pass a dictionary to a generic `-`. |
 | 21 (settled) | [Can an expression introduce a nested scope?](core/syntax.md#block-expressions) | `{ ... }` uses compile-unit binding rules and yields its final expression or the unit value. Local names can shadow outer bindings. |
 | 22 (settled) | [How can one algorithm traverse an inductive sequence or a borrowed slice?](collections.md#ordered-folds) | `List` and `Vec` support induction. `Buffer` owns contiguous storage and lends slices. An explicit ordered fold lets callers share the same step. |
+| 23 (settled) | [Which 2-adic bit expansions belong to `Nat` and `Int`?](core/type-system.md#natural-and-signed-integers) | The high bits of a `Nat` are eventually zero. For `Int`, the high bits are eventually zero or eventually one. |
 
-The first twenty-two decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first twenty-three decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 

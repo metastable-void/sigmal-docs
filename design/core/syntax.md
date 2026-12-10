@@ -60,7 +60,9 @@ Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `
 
 The parser reads decimal, binary (`0b`), octal (`0o`), and hexadecimal (`0x`) numerals as exact whole numbers. The base determines how to read the digits. For example, `0b11110000`, `0xf0`, and `240` have the same numeric value, as do `0o777` and `511`, or `0x10` and `16`. A prefix requires at least one digit, and every digit must belong to the base. Both `0b` and `0b102` are errors.
 
-The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `byte : U8 = 0;`, the same token denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`.
+The checker uses the expected numeric type to interpret the numeral. In `$ { 0 }`, the level expression has expected type `Nat`. In `one : Int = 0b1;`, the expected type makes the numeral an unbounded signed integer. In `byte : U8 = 0;`, the numeral denotes an eight-bit unsigned zero. A target-sized integer can likewise supply the expected type. Where the grammar admits `0` for a floating-point type, it denotes floating-point zero (positive zero for a type with signed zeros). A standalone whole-number literal defaults to `Nat`.
+
+Given an integer negation dictionary `intNeg : Neg Int`, the binding `- = intNeg.neg;` makes `-1` apply integer negation to `1 : Int`. The result has the [all-ones binary expansion](type-system.md#natural-and-signed-integers). The usual [lexical binding rule for `-`](../typeclasses.md#negation) applies.
 
 A machine-integer literal must fit its expected type. For example, `byte : U8 = 0xff;` denotes `255`, and `byte : U8 = 0x100;` is a type error. Conversions that require an operation remain explicit. For example, passing a value already typed as `Nat` to a function expecting `U8` requires a conversion even when that value is zero.
 
