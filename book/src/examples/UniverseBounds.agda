@@ -128,3 +128,85 @@ Upper₂ f k = (i j : Nat) → suc (f i j) ≤ k
 swapBound : (f : Nat → Nat → Nat) (k : Nat) →
             Upper₂ f k → Upper₂ (λ i j → f j i) k
 swapBound f k bound i j = bound j i
+
+-- A comparison of independent selectors may permute their positions.
+-- Each position keeps its own checked domain and value.
+module JointBounds where
+  open import Agda.Builtin.List using (List; []; _∷_)
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+  open import Agda.Builtin.Unit using (⊤; tt)
+
+  Values : List Set → Set
+  Values [] = ⊤
+  Values (A ∷ rest) = Σ A (λ _ → Values rest)
+
+  data Reorder : List Set → List Set → Set₁ where
+    same : ∀ {xs} → Reorder xs xs
+    keep : ∀ {A xs ys} → Reorder xs ys → Reorder (A ∷ xs) (A ∷ ys)
+    swap : ∀ {A B xs} → Reorder (A ∷ B ∷ xs) (B ∷ A ∷ xs)
+    compose : ∀ {xs ys zs} → Reorder xs ys → Reorder ys zs → Reorder xs zs
+
+  permute : ∀ {xs ys} → Reorder xs ys → Values xs → Values ys
+  permute same args = args
+  permute (keep p) (a , args) = a , permute p args
+  permute swap (a , b , args) = b , a , args
+  permute (compose p q) args = permute q (permute p args)
+
+  inverse : ∀ {xs ys} → Reorder xs ys → Reorder ys xs
+  inverse same = same
+  inverse (keep p) = keep (inverse p)
+  inverse swap = swap
+  inverse (compose p q) = compose (inverse q) (inverse p)
+
+  roundTrip : ∀ {xs ys} (p : Reorder xs ys) args → permute (inverse p) (permute p args) ≡ args
+  roundTrip same args = refl
+  roundTrip (keep p) (a , args) rewrite roundTrip p args = refl
+  roundTrip swap (a , b , args) = refl
+  roundTrip (compose p q) args rewrite roundTrip q (permute p args) = roundTrip p args
+
+  Upper : ∀ {xs} → (Values xs → Nat) → Nat → Set
+  Upper {xs} level k = (args : Values xs) → level args ≤ k
+
+  replay : ∀ {xs ys} (p : Reorder xs ys) (level : Values xs → Nat) k →
+           Upper {xs} level k → Upper {ys} (λ ys → level (permute (inverse p) ys)) k
+  replay p level k bounded args = bounded (permute (inverse p) args)
+
+  recover : ∀ {xs ys} (p : Reorder xs ys) (level : Values xs → Nat) k →
+            Upper {ys} (λ ys → level (permute (inverse p) ys)) k → Upper {xs} level k
+  recover p level k bounded args with bounded (permute p args)
+  ... | result rewrite roundTrip p args = result
+
+  -- To recover the bound after dropping a selector, supply one inhabitant.
+  addUnused : ∀ {xs} (A : Set) (level : Values xs → Nat) k → Upper {xs} level k →
+              Upper {A ∷ xs} (λ { (_ , args) → level args }) k
+  addUnused A level k bounded (_ , args) = bounded args
+
+  dropUnused : ∀ {xs A} (witness : A) (level : Values xs → Nat) k →
+               Upper {A ∷ xs} (λ { (_ , args) → level args }) k → Upper {xs} level k
+  dropUnused witness level k bounded args = bounded (witness , args)
+
+  emptyUpper : Upper {Empty ∷ []} (λ _ → 1) 0
+  emptyUpper (() , _)
+
+  afterDroppingEmpty : Upper {[]} (λ _ → 1) 0 → Empty
+  afterDroppingEmpty bound with bound tt
+  ... | ()
+
+  -- With row and column independent, gap 0 column attains every natural.
+  gap : Nat → Nat → Nat
+  gap zero column = column
+  gap (suc row) zero = zero
+  gap (suc row) (suc column) = gap row column
+
+  diagonalZero : ∀ n → gap n n ≡ 0
+  diagonalZero zero = refl
+  diagonalZero (suc n) = diagonalZero n
+
+  diagonalUpper : (n : Nat) → suc (gap n n) ≤ 1
+  diagonalUpper n rewrite diagonalZero n = suc≤ zero≤
+
+  diagonalLeast : ∀ k → ((n : Nat) → suc (gap n n) ≤ k) → 1 ≤ k
+  diagonalLeast k bound = bound zero
+
+  independentUnbounded : ∀ k → Upper₂ gap k → Empty
+  independentUnbounded k bound = aboveSelf k (bound 0 k)
