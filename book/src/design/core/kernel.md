@@ -106,6 +106,24 @@ For example, in a context with a bound `f : Nat -> Nat` and checked `zero : Nat`
 
 A checker may share subterms, delay substitutions, or compare heads before reducing arguments. For a completed judgment it must produce the same answer. Exhausting a time or memory budget before comparison finishes yields an incomplete check. It supplies neither a proof of equality nor evidence of distinct normal forms that could justify omitting a match arm.
 
+## Checking raw input
+
+Start with a well-formed context. To infer a type for an annotated core term, inspect its outer constructor and check its immediate subterms. Normalizing arbitrary input first can make the checker itself loop. In this algorithm every call to the normalizer receives a **type already known to be well formed**.
+
+| Input | Checking procedure |
+| --- | --- |
+| Variable or declaration reference | Look up its checked type. Reject an unknown reference. |
+| `U i` | Return `U (i+1)`. |
+| Product or lambda | Infer the type of the domain and require its normal form to be a universe. Extend the context with the parameter and do the same for the codomain. For a product, return the universe at the maximum of those levels. For a lambda, also check its body against the codomain and return the product. |
+| Application | Infer the function's type and expose a product by conversion. Check the argument against its domain and substitute the argument into its codomain. A well-formed type whose normal form has any other head fails this test. |
+| Local definition | Check the annotation as a type and the initializer against it. Infer the body’s type in the context containing the actual definition. Substitute the initializer into that result before returning it. |
+
+To check a term against a well-formed expected type, infer its type and compare the two types by conversion. For example, `let T : U 1 = U 0 in (λ x : T. x)` can declare `U 0` as its lambda’s result annotation. The inferred type of the body is `T`. Unfolding that binding makes the comparison succeed. In contrast, take the raw term `d = (lam x (U 0) (U 0) (app x x))`. Contracting `(app d d)` reproduces that same application. The checker rejects `d` when it reaches the inner `(app x x)`, because the type of `x` is a universe. It never needs to contract the outer application.
+
+The [inference fixture](../../examples/FunctionChecking.agda) constructs a typing derivation on success. A type error carries a proof that the required derivation cannot exist. For example, if an argument fails at an exposed domain, another typing derivation for the same function would have to give it a convertible product. Product injectivity then gives the same domain up to conversion.
+
+The [normalization fixture](../../examples/FunctionNormalization.agda) supplies the required comparisons. On a checked type it contracts one redex at a time, unfolds local definitions, and compares the resulting terms structurally, including annotations and binder references. Preservation gives an exposed product its original universe. Confluence ensures that a normal form with another head cannot convert to a product. The unrestricted procedure takes the [finite fragment’s termination property](finite-normalization.md) as an explicit premise. The Agda proof checks the decision procedure given that premise. A second, executable procedure takes a finite step allowance per normalization. With allowance zero it reports an incomplete check for the local alias above and rejects the self-application. With allowance one it accepts the alias.
+
 ## Worked judgments
 
 **A curried dependent function.** The identity function at finite level zero elaborates to this closed term. The `Pi` in the outer lambda is its result annotation.
