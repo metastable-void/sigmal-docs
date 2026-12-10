@@ -1,12 +1,18 @@
 # Machine and memory
 
-At the lowest Sigmal layer, every machine operation and every resource it uses must be explicit. The entry contract identifies the memory the execution environment supplies and any CPU or device facilities the program can use. This rule applies even on a freestanding target with a single address space.
+On each supported target, Sigmal’s lowest layer must be able to express the same observable machine behavior as C or Rust code with access to the same resources. Every machine operation and every resource it uses must be explicit. The entry contract identifies the memory the execution environment supplies and any CPU or device facilities the program can use. This rule applies even on a freestanding target with a single address space.
 
-Expressions at this layer follow the same pure evaluation rules as the rest of Sigmal. For example, `machine.load8 memory offset` can denote a computation of type `M U8`. Evaluating the expression constructs the computation. Executing it at a valid offset reads the byte currently in memory. A store works similarly. Constructing it leaves memory untouched, and executing it can update memory in place.
+Evaluating a Sigmal expression is pure at every layer, including this one. For example, `machine.load8 memory offset` can denote a computation of type `M U8`. Evaluating the expression constructs the computation. Executing it at a valid offset reads the byte currently in memory. A store works similarly. Constructing it leaves memory untouched, and executing it can update memory in place.
 
 When the target implementation is known, the compiler may lower a sequence of these operations directly to load and store instructions, preserving their observable behavior. The source-level effect interface requires neither a runtime allocation for each operation nor a copy of the memory.
 
 The next layer gives that memory structure. For example, it can reserve regions for different uses or build an allocator over a region. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. How each target represents and supplies memory at entry remains open.
+
+## Bounded-region reads
+
+A layer above raw memory can expose a region with a known byte length. Its checked read can have type `Region -> Offset -> M (Result U8 BoundsError)`. For a 16-byte region, offsets 0 through 15 are in bounds. Reading offset 16 returns `Err OutOfBounds` without issuing a machine load. At offset 15, the operation issues a load and returns `Ok byte` if the load succeeds.
+
+A bounds check establishes that the offset is inside the region. A machine fault during an in-bounds load follows the target's contract. See [Errors and abort](errors.md) for how callers handle or propagate a returned error.
 
 ## Machine operations
 

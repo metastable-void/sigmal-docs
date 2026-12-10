@@ -11,6 +11,7 @@ Sigmal combines a pure, total formal language with ahead-of-time compilation for
 | [Surface syntax](core/syntax.md) | Bindings, abstraction, application, matching, projection, and comments |
 | [Compile units and imports](compile-units.md) | The value of a unit and how a resolver makes other values available |
 | [Typeclasses](typeclasses.md) | Explicit implementations of Functor, Applicative, and Monad |
+| [Errors and abort](errors.md) | Recoverable errors, explicit propagation, and target abort capabilities |
 | [Effects and handlers](effects.md) | Operation descriptions, continuations, and the capabilities used to interpret them |
 
 ## Systems programming
