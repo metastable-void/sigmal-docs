@@ -122,7 +122,7 @@ Give each supported target a precise inventory of scalar types, memory identitie
 
 ### M3. Observable operations
 
-Define what a compiler must preserve for ordinary RAM, device registers, and any supported atomics, fences, or shared memory. Specify aliasing across parameters, external writes, and the target assumptions under which optimization can combine or reorder accesses. An overlapping RAM view sees a completed store. Two consuming reads in sequence consume two bytes. If threads or interrupts can touch the same storage, state the synchronization contract or exclude that use from the profile. [Storage identity](machine-and-memory.md#storage-identity-and-overlapping-regions) · [Machine operations](machine-and-memory.md#machine-operations)
+The [RAM observation rules](machine-and-memory.md#what-a-ram-optimization-must-preserve) cover overlapping and disjoint views and calls that may modify a grant. The [consuming read](machine-and-memory.md#machine-operations) has an observable access count. Shared memory, external writers, interrupts, atomics, and fences still need target-specific synchronization and ordering contracts. A target that admits those actors must specify which observations a compiled program can make.
 
 ### O1. Enforcing safe authority
 
@@ -164,7 +164,7 @@ The [logical binding description](ffi.md#logical-binding-description) gives endp
 
 ### B2. Resources and LLVM behavior
 
-[Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) now requires grants for retained values. [LLVM lowering](compilation.md#lowering-selected-arithmetic-and-memory-operations) specifies the signed boundary, no-wrap assumptions, aliased RAM, and consuming device reads. Concrete target storage limits, failure contracts, and the full pointer model remain open. Compile arithmetic at a signed boundary under all three policies, a store followed by an aliased load, and a consuming read whose result is discarded. Compare the defined source observations with optimized output. [Allocation](machine-and-memory.md#allocation-and-representation) · [Fixed-width arithmetic](core/type-system.md#fixed-width-arithmetic) · [Code generation](compilation.md#code-generation)
+The [LLVM fixture and caller](compilation.md#checking-the-optimized-operations) exercise all signed-byte additions under all three policies, overlapping and disjoint RAM views, and a discarded consuming read. They run against LLVM input today. A Sigmal backend must reproduce these observations from checked source. Concrete target storage limits, failure contracts, and the full pointer model remain open. [Entry storage](compilation.md#erasure-and-storage-at-an-entry-point) · [Allocation](machine-and-memory.md#allocation-and-representation)
 
 ### B3. Target profiles and startup
 

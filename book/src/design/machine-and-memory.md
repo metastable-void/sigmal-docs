@@ -116,6 +116,12 @@ Consider a 16-byte region `r` of ordinary RAM with byte 4 initially zero. Let `s
 
 This outcome is required of a pure memory model and of compiled programs. A pure model can represent regions as views into one explicit memory state and pass the state produced by the store to the read.
 
+### What a RAM optimization must preserve
+
+In a single-threaded region of initialized ordinary RAM, suppose the grant stays live, all accesses succeed, and the handler permits no outside writes during the sequence. A load after a store to the same byte must see the stored value. The backend may forward that value directly. It can also reuse a previous load across a store when it establishes that the byte ranges are disjoint. Distinct parameters, different offsets in different views, or a change of binding name establish no such fact on their own.
+
+For example, reading byte 4 twice around a store through another parameter gives different results if that store changes byte 4. The [lowering fixture](compilation.md#checking-the-optimized-operations) exercises both an overlapping and an adjacent view of the same allocation. An intervening foreign call or handler request that can write the byte also invalidates the earlier observation. Reusing the load requires a contract that rules out such a write. If reads can fault, consume input, or observe an interrupt or another thread, the target's execution contract must account for those observations before combining reads.
+
 ### Reuse of released storage
 
 A live grant covers a storage range for a specified lifetime. Finishing an allocation's lifetime ends the safe authority derived from that allocation, including its views. Returning the same numeric base address from a later allocation grants access under the new allocation's contract. An old address, saved offset, or ownership wrapper alone cannot authorize use of the new storage.

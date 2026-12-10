@@ -75,6 +75,28 @@ At the `I8` boundary, adding 1 to 127 must yield `Err` for checked addition, −
 
 For a store via a subregion followed by a load of the same byte via its parent, preserve the identity of the underlying storage during lowering. Two syntactically distinct handles supply no proof of disjointness. For a register that consumes one byte per read, two sequenced reads must consume two bytes even if the first result is discarded. If the target implements the register with LLVM volatile accesses, it must still provide any separate synchronization required by its device or concurrency contract. [LLVM volatile accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses) · [Machine observations](machine-and-memory.md#machine-operations)
 
+#### Checking the optimized operations
+
+The LLVM fixture has three functions for signed eight-bit addition. Its caller supplies operands in `−128..127` as 32-bit integers. Checked addition uses `128` for the overflow result, outside the range of every successful sum. This encoding belongs to the test. The caller computes each sum in 32 bits and checks all three policies for all 65,536 operand pairs. [LLVM input](../examples/lowering.ll) · [Rust caller](../examples/check-lowering.rs)
+
+The same caller checks two machine operations against explicit state.
+
+| Operation | State and expected observation |
+| --- | --- |
+| Read `parent[4]`, store 42 through a view, then read `parent[4]` again | With the byte initially 17, a store at offset 5 leaves the difference between reads at 0. A store at offset 4 gives a difference of 25. The caller also checks the final bytes. |
+| Execute two consuming reads through a supplied handler and return the second result | The handler yields 17 on its first call and 42 on its second. The caller must receive 42 and observe two advances of the handler's position. |
+
+On an x86-64 System V host with matching LLVM and Rust host targets, put both files in a scratch directory and run the following commands there. A failed assertion reports the mismatched observations. To compare unoptimized output, repeat with `default<O0>` and `-O=0`.
+
+```sh
+opt -passes='default<O2>' -verify-each lowering.ll -o lowering.bc
+llc -O=2 -relocation-model=pic -filetype=obj lowering.bc -o lowering.o
+rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
+./check-lowering
+```
+
+Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the five functions with these signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
+
 ## Reproducible builds
 
 Reproducible mode is opt-in. For each supported target and artifact, two builds with identical inputs and the same pinned toolchain must produce identical bytes in the linker’s output. For bare WebAssembly, this covers the complete `.wasm`, including every emitted custom section.
