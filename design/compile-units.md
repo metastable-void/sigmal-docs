@@ -1,6 +1,6 @@
 # Compile units and imports
 
-A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. A trailing definition with no final expression yields the unit value. Its definitions are lexically scoped. Sigmal has no source-language module construct or global namespace.
+A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an expression. That expression determines the unit's value. A trailing definition with no final expression yields the unit value. Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
 
 For example, with `+` bound to natural-number addition, a unit can return an increment function directly.
 

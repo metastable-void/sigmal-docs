@@ -26,8 +26,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 18 (settled) | [How can an identifier mix letters and symbols or use a reserved spelling?](core/syntax.md#quoted-identifiers) | A quoted name expands to a symbol injection, e.g. `` `->` `` expands to `@{ .std.core.TextSym "->" }`. |
 | 19 (settled) | [How are binary, octal, and hexadecimal numerals, byte strings, and C strings interpreted?](core/syntax.md#literals) | A numeral takes its expected numeric type. A standalone whole-number literal defaults to `Nat`. Byte strings preserve the exact payload. C strings reject zero bytes in the payload and append one terminator. |
 | 20 (settled) | [What does `-1` call?](typeclasses.md#negation) | `-1` applies the lexical binding of `-` to `1`. A caller can bind `-` to a specific operation or pass a dictionary to a generic `-`. |
+| 21 (settled) | [Can an expression introduce a nested scope?](core/syntax.md#block-expressions) | `{ ... }` uses compile-unit binding rules and yields its final expression or the unit value. Local names can shadow outer bindings. |
 
-The first twenty decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first twenty-one decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
