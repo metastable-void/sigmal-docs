@@ -90,6 +90,18 @@ With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must
 
 The elaborator compares the expected type with supported numeric types using kernel conversion. The local spelling of a type name cannot change a literal's meaning. For example, with the standard byte type in scope, `Octet = U8; n : Octet = 0xff;` binds `n` to 255. Setting `n : Octet = 0x100;` fails the range check. If a local binding called `U8` instead denotes `Bool`, a numeral checked against that binding needs a Boolean value and fails. No equality or arithmetic dictionary can give a numeric literal an unrelated type.
 
+This comparison constrains the profile’s own definitions. Suppose it represents both `I8` and `U8` with one machine byte. The expected type must still distinguish them. The literal `255` checks at `U8` and fails at `I8`. Defining both as the same structural record and choosing the range by the last type name seen would make `Octet = U8;` unreliable across an import. A profile can use distinct checked identities or distinct structural definitions. The target can keep the same storage layout for both. [Nominal type expressions](kernel-inductives.md#nominal-type-expressions) · [Integer conversions](numbers.md#integer-conversions)
+
+Likewise, an application can introduce its own wrapper and construct it explicitly.
+
+```sigmal
+Port = &@{} { value : U8; };
+p : Port = &{ value = 255; };
+p.value
+```
+
+The literal checks at the field’s expected type `U8`, and the unit returns `255 : U8`. Replacing the initializer with `p : Port = 255;` fails. A public byte field does not make `Port` a numeric literal carrier.
+
 A literal checked at a rigid type parameter still needs a supported carrier. For example, `\ (A : $ { 0 }) -> A = 0.5` cannot return a value for every `A`. The caller can instead supply a conversion function whose result has type `A`.
 
 At expected type `Nat`, the resulting core numeral obeys the [zero and successor equations](kernel-inductives.md#natural-numbers). At expected type `Int`, an unsigned source magnitude denotes the same nonnegative mathematical integer. A negative `Int` arises from an ordinary operation, such as the selected negation function. For canonical integer comparison, classify a nonnegative value by its magnitude and a negative value by the natural number one less than its absolute value. The latter payload is zero for −1. This finite comparison respects the [2-adic description](numbers.md#natural-and-signed-integers) and works without a machine word size.

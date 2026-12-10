@@ -54,6 +54,8 @@ Compare closed floating-point values by format and bits. For binary32, `00000000
 
 A reflexivity proof about the first NaN therefore checks at identical endpoints. A program’s floating-point comparison can follow IEEE equality and return false on that NaN. [Program equality dictionaries](../typeclasses.md#equality-dictionaries) A machine operation that can return different NaN payloads across targets still needs its own execution or reduction contract. The [LLVM and Wasm fixture](../compilation.md#passing-floating-point-bit-patterns) checks the bit-preserving case. [WebAssembly floating-point operations](https://www.w3.org/TR/wasm-core-1/#floating-point-operations)
 
+A payload with binary32 bits `3F800000` expands to the floating-point value 1. If its interface claims `U32`, the carrier check fails. Replacing its carrier entry by the unsigned one and supplying the integer `1065353216` yields a valid, different term. Likewise, an integer literal `1 : U32` has unsigned value 1. On a target where both carriers occupy four bytes, reinterpreting their bits still requires an explicit operation. [Expected numeric carriers](source-literals.md#recognizing-the-expected-carrier)
+
 ## Replaying a proof from another unit
 
 Suppose `.raw` resolves to a transparent unit whose value is `b"\xff"`. With the standard `Sym` and `Eq` in scope, this consumer proves an equality of byte-derived keys.
