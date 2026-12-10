@@ -6,7 +6,7 @@ Sigmal supports ahead-of-time compilation. Elaboration translates surface notati
 
 Sigmal emits machine object files through LLVM. A target linker can combine these objects with other objects and libraries. Depending on the target and link configuration, the result can be a shared object, a PE or ELF executable, or an EFI application. These are examples of possible artifacts. A compile unit does not imply an executable, a process, or a predefined entry function.
 
-A caller can enter a shared object through an exported function. An OS loader can start an executable, and firmware can invoke an EFI application. Each environment defines its own entry and memory contract. Choosing LLVM for machine object emission does not impose a common startup ABI.
+A caller can enter a shared object through an exported function. An OS loader can start an executable, and firmware can invoke an EFI application. Each entry point follows its target’s calling convention and declares its [memory contract](machine-and-memory.md#memory-at-entry). A loader or firmware can supply resources through its own startup interface. A callable export can receive a buffer as an ordinary argument.
 
 ## Bare WebAssembly
 

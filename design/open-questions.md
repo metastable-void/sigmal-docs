@@ -14,8 +14,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 6 (settled) | [How does a record cross a foreign interface directly?](ffi.md#foreign-record-layout) | The interface selects a target layout that fixes the field representations and offsets, size, and alignment. |
 | 7 (settled) | [What does a published ABI version fix?](ffi.md#published-abi-versions) | Callers can rely on field mappings, record size, and alignment for that target and version. |
 | 8 (settled) | [How does a foreign import select a version?](ffi.md#binding-a-foreign-import) | An import can require a version or use the ordinary target lookup for a C ABI symbol. |
+| 9 (settled) | [How does a program receive memory at entry?](machine-and-memory.md#memory-at-entry) | Each entry declares its memory source and access grant. A binding can be established per instance or supplied per call. |
 
-The first eight decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about memory at entry and bare WebAssembly emission.
+The first nine decisions are settled. The [checksum export](ffi.md#exporting-a-checksum) provides a concrete case for the remaining questions about raw memory faults and bare WebAssembly emission.
 
 ## Core and proof checking
 
@@ -91,7 +92,7 @@ An execution interface also needs an answer for unbounded repetition. The [HTTP 
 
 ### Memory at entry and observable machine operations
 
-The program’s memory input is explicit. Its target representation is open. A statically selected Wasm memory can be encoded by a memory index. A callable native entry may accept a pointer and byte count. UEFI firmware supplies an image handle and a system table at entry. I would specify one abstract read contract, with an adapter for each kind of entry. Compare a fixed memory selected by the artifact with a memory handle supplied at each call. Require the contract to identify which memory, its address width, and which accesses are valid. Avoid committing every artifact to the same argument list. [Machine and memory](machine-and-memory.md) · [WebAssembly memory instructions](https://webassembly.github.io/spec/core/syntax/instructions.html#memory-instructions) · [UEFI 2.11, image entry point](https://uefi.org/sites/default/files/resources/UEFI_Spec_Final_2.11.pdf#page=171)
+Decision 9 requires an [explicit memory contract for each entry point](machine-and-memory.md#memory-at-entry). A native check called one reader with two different buffers. A bare Wasm check ran the same reader in two instances with distinct linear memories. Reading the first byte in the order A, B, A returned `17`, `42`, `17` in both checks. Two instances bound to the same imported memory both observed an update to `91`, while the instance bound to the other memory still read `42`. The syntax for declaring an entry contract and the bindings for particular startup interfaces remain open. For example, UEFI supplies an image handle and a system table at entry. [WebAssembly module instances](https://webassembly.github.io/spec/core/exec/runtime.html#module-instances) · [UEFI image entry point](https://uefi.org/sites/default/files/resources/UEFI_Spec_Final_2.11.pdf#page=171)
 
 Should a raw load outside its valid range have target-specific behavior, or should every target guarantee a trap? A portable trap can require an extra check on a native target. I would keep the raw validity conditions target-specific and use a checked region for portable recovery. A read at offset 16 of a 16-byte checked region already returns `Err OutOfBounds` before issuing a load.
 

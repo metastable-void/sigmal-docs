@@ -6,13 +6,21 @@ Evaluating a Sigmal expression is pure at every layer, including this one. For e
 
 When the target implementation is known, the compiler may lower a sequence of these operations directly to load and store instructions, preserving their observable behavior. The source-level effect interface requires neither a runtime allocation for each operation nor a copy of the memory.
 
+## Memory at entry
+
+For each memory an entry point uses, its contract declares where the memory comes from and which accesses the environment grants. The target can bind memory when it creates an instance, or the caller can supply memory on each invocation. A contract can use both. The contract states how addresses or offsets identify bytes and what range may be read or written. The unsafe caller must uphold any stated preconditions, including how long the bytes stay valid.
+
+The [checksum export](ffi.md#exporting-a-checksum) shows both forms. Its native caller supplies a pointer and byte count on each call. The Wasm entry binds a particular linear memory in the instance. Each invocation then supplies an offset and byte count within that memory. In both cases the caller grants read access to the specified range until the call returns.
+
+Suppose instances A and B have distinct memories. Byte zero holds `17` in A and `42` in B. Executing the same one-byte read at offset zero returns `17` in A and `42` in B. If both instances bind the same memory instead, offset zero designates the same byte. The binding determines storage identity.
+
 ## Unsafe access and ownership
 
 Each unsafe operation specifies the conditions its caller must uphold when the operation executes. For a raw RAM load, the addressed bytes must still be live and readable. A store requires writable storage, and some operations also require a particular alignment. Constructing a well-typed description of an access does not prove those conditions hold.
 
 The layer above raw memory implements ownership. It can establish lifetimes, control borrowing, and grant exclusive access where its interface promises it. For example, a safe region read can use the owner to keep the storage live and a bounds check to validate the offset before issuing the raw load.
 
-This layer can also reserve regions or build an allocator. Code that needs allocation can receive that allocator as an explicit value. The lowest layer assumes neither a heap nor a global allocator. How each target represents and supplies memory at entry remains open.
+On a freestanding target, the ownership layer can turn memory granted at entry into a checked region. If it receives exclusive writable storage, it can build an allocator over that storage and pass the allocator to code that needs it. A raw entry point requires no heap or global allocator.
 
 ### Borrows in deferred computations
 
