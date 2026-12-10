@@ -1,0 +1,134 @@
+//--- raw.wast
+(module
+  (func (export "quot") (param $a i32) (param $b i32) (result i32)
+    (i32.div_s (local.get $a) (local.get $b)))
+  (func (export "rem") (param $a i32) (param $b i32) (result i32)
+    (i32.rem_s (local.get $a) (local.get $b)))
+  (func (export "shl") (param $a i32) (param $b i32) (result i32)
+    (i32.shl (local.get $a) (local.get $b)))
+  (func (export "ignore_quot") (param $a i32) (param $b i32)
+    (drop (i32.div_s (local.get $a) (local.get $b)))))
+(assert_return (invoke "quot" (i32.const -7) (i32.const 3)) (i32.const -2))
+(assert_return (invoke "rem" (i32.const -7) (i32.const 3)) (i32.const -1))
+(assert_return (invoke "quot" (i32.const 7) (i32.const -3)) (i32.const -2))
+(assert_return (invoke "rem" (i32.const 7) (i32.const -3)) (i32.const 1))
+(assert_trap (invoke "quot" (i32.const 7) (i32.const 0)) "integer divide by zero")
+(assert_trap (invoke "rem" (i32.const 7) (i32.const 0)) "integer divide by zero")
+(assert_trap (invoke "quot" (i32.const 0x80000000) (i32.const -1)) "integer overflow")
+(assert_return (invoke "rem" (i32.const 0x80000000) (i32.const -1)) (i32.const 0))
+(assert_return (invoke "ignore_quot" (i32.const 7) (i32.const -3)))
+(assert_trap (invoke "ignore_quot" (i32.const 7) (i32.const 0)) "integer divide by zero")
+(assert_trap (invoke "ignore_quot" (i32.const 0x80000000) (i32.const -1)) "integer overflow")
+(assert_return (invoke "shl" (i32.const 1) (i32.const 0)) (i32.const 1))
+(assert_return (invoke "shl" (i32.const 1) (i32.const 31)) (i32.const 0x80000000))
+(assert_return (invoke "shl" (i32.const 1) (i32.const 32)) (i32.const 1))
+(assert_return (invoke "shl" (i32.const 1) (i32.const 33)) (i32.const 2))
+(assert_return (invoke "shl" (i32.const 1) (i32.const -1)) (i32.const 0x80000000))
+//--- model.ll
+define i64 @model_quot(i32 %a, i32 %b) {
+  %zero = icmp eq i32 %b, 0
+  %min = icmp eq i32 %a, -2147483648
+  %minus_one = icmp eq i32 %b, -1
+  %overflow = and i1 %min, %minus_one
+  %invalid = or i1 %zero, %overflow
+  br i1 %invalid, label %trap_outcome, label %divide
+trap_outcome:
+  ret i64 4294967296
+divide:
+  %q = sdiv i32 %a, %b
+  %bits = zext i32 %q to i64
+  ret i64 %bits
+}
+
+define i64 @model_rem(i32 %a, i32 %b) {
+  switch i32 %b, label %divide [
+    i32 0, label %trap_outcome
+    i32 -1, label %divisible
+  ]
+trap_outcome:
+  ret i64 4294967296
+divisible:
+  ret i64 0
+divide:
+  %r = srem i32 %a, %b
+  %bits = zext i32 %r to i64
+  ret i64 %bits
+}
+
+define i64 @model_shl(i32 %a, i32 %b) {
+  %count = and i32 %b, 31
+  %shifted = shl i32 %a, %count
+  %bits = zext i32 %shifted to i64
+  ret i64 %bits
+}
+
+declare void @llvm.trap()
+
+define void @ignore_quot(i32 %a, i32 %b) {
+  %outcome = call i64 @model_quot(i32 %a, i32 %b)
+  %traps = icmp eq i64 %outcome, 4294967296
+  br i1 %traps, label %stop, label %done
+stop:
+  call void @llvm.trap()
+  unreachable
+done:
+  ret void
+}
+//--- check.c
+#include <stdint.h>
+
+extern uint64_t model_quot(int32_t a, int32_t b);
+extern uint64_t model_rem(int32_t a, int32_t b);
+extern uint64_t model_shl(int32_t a, int32_t b);
+
+static int check_pair(int32_t a, int32_t b) {
+    const uint64_t trap = UINT64_C(1) << 32;
+    uint64_t quotient = trap;
+    uint64_t remainder = trap;
+    if (b != 0) {
+        int64_t q = (int64_t)a / (int64_t)b;
+        if (q <= INT32_MAX) {
+            quotient = (uint32_t)q;
+        }
+        remainder = (uint32_t)((int64_t)a % (int64_t)b);
+    }
+    unsigned count = (uint32_t)b % 32;
+    uint64_t shifted = (uint32_t)((uint64_t)(uint32_t)a << count);
+
+    if (model_quot(a, b) != quotient) return 1;
+    if (model_rem(a, b) != remainder) return 2;
+    if (model_shl(a, b) != shifted) return 3;
+    return 0;
+}
+
+int check_words(void) {
+    static const int32_t edges[] = {
+        INT32_MIN, INT32_MIN + 1, -33, -32, -31, -1, 0, 1,
+        30, 31, 32, 33, 63, 64, INT32_MAX - 1, INT32_MAX
+    };
+    for (unsigned i = 0; i < sizeof edges / sizeof edges[0]; ++i) {
+        for (unsigned j = 0; j < sizeof edges / sizeof edges[0]; ++j) {
+            int error = check_pair(edges[i], edges[j]);
+            if (error) return error;
+        }
+    }
+    for (int a = -128; a <= 127; ++a) {
+        for (int b = -128; b <= 127; ++b) {
+            int error = check_pair(a, b);
+            if (error) return error;
+        }
+    }
+    return 0;
+}
+
+#if __STDC_HOSTED__
+int main(void) {
+    return check_words();
+}
+#endif
+//--- lowered.wast
+(assert_return (invoke "check_words") (i32.const 0))
+(assert_return (invoke "ignore_quot" (i32.const 0x80000000) (i32.const 1)))
+(assert_return (invoke "ignore_quot" (i32.const -2147483647) (i32.const -1)))
+(assert_trap (invoke "ignore_quot" (i32.const 7) (i32.const 0)) "unreachable")
+(assert_trap (invoke "ignore_quot" (i32.const 0x80000000) (i32.const -1)) "unreachable")

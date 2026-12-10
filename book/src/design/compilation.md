@@ -188,6 +188,39 @@ For this fixed-size memory and one-byte displacement, `icmp ult i32 %base, 65535
 
 With LLVM 20.1.8 at `O2` and LLD, the guarded Wasm export returned normally for 65534, trapped for 65535 and `0xffffffff`, and recorded one completion. Replacing the guard with an unused plain load made the first out-of-bounds call return normally.
 
+#### Checking Wasm integer operations through LLVM
+
+For the [Wasm integer operations](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm), the [fixture](../examples/wasm-i32-operations.txt) supplies a raw Wasm script, an LLVM model, and a C caller. The model returns a successful word's 32 bits zero-extended to 64 bits. The distinct value 2³² reports that execution would trap. This encoding belongs to the fixture.
+
+In LLVM 20, both `sdiv` and `srem` have undefined behavior for a zero divisor and for the signed minimum divided by −1. The model branches before division on either invalid input. For remainder it returns zero for every divisor of −1 and reports a trap for zero. The shift masks its count with 31 before the LLVM `shl`, whose result would be poison for a count of 32 or more. [LLVM signed division](https://releases.llvm.org/20.1.0/docs/LangRef.html#sdiv-instruction) · [Signed remainder](https://releases.llvm.org/20.1.0/docs/LangRef.html#srem-instruction) · [Shift left](https://releases.llvm.org/20.1.0/docs/LangRef.html#shl-instruction)
+
+The Wasm export `ignore_quot` executes a division and discards the quotient. Its contract lets the caller observe whether execution traps. It branches to `llvm.trap` on the model's trap outcome. At `O2`, LLVM removed the unused division and kept both checks. A call with −2³¹ and −1 still trapped. The raw instruction reports integer overflow there, while this lowering traps at `unreachable`. A binding that exposes the reason must preserve that distinction. [Wasm trap contract](#preserving-a-wasm-trap)
+
+Split the fixture with `split-file wasm-i32-operations.txt inputs`. From `inputs`, these commands run the raw instructions, then compare the LLVM model with a C caller that computes division and remainder in 64 bits.
+
+```sh
+wast2json raw.wast -o raw.json
+spectest-interp raw.json
+opt -passes='default<O2>' -verify-each model.ll -o model.bc
+llc -O=2 -filetype=obj -relocation-model=pic model.bc -o model.o
+cc -std=c11 -O2 check.c model.o -o check-words
+./check-words
+```
+
+To run the same caller on bare wasm32 and check the discarded division, continue with these commands.
+
+```sh
+llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj model.bc -o wasm-model.o
+clang --target=wasm32-unknown-unknown -std=c11 -O2 -ffreestanding -c check.c -o check.o
+wasm-ld --no-entry --export=check_words --export=ignore_quot wasm-model.o check.o -o words.wasm
+wasm2wat words.wasm -o words.wat
+cat words.wat lowered.wast > words.wast
+wast2json words.wast -o words.json
+spectest-interp words.json
+```
+
+The caller checks all pairs from −128 through 127 and a separate table containing signed endpoints and shift counts around the word width. It passed on x86-64 System V and bare wasm32 at optimization levels zero and two. The raw instruction script passed in WABT and Binaryen. Treating the exceptional remainder as a trap, masking shift counts with 15, or dropping the quotient's overflow check each failed its corresponding test.
+
 ## Reproducible builds
 
 Reproducible mode is opt-in. For each supported target and artifact, two builds with identical inputs and the same pinned toolchain must produce identical bytes in the linker’s output. For bare WebAssembly, this covers the complete `.wasm`, including every emitted custom section.

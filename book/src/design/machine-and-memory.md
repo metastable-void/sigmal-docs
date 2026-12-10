@@ -167,6 +167,21 @@ A pure model can represent the device as a queue. Each read removes its head and
 
 An [operating system](operating-systems.md) may supply mappings or enforce access permissions on a hosted target. A machine address alone does not grant a program access to an OS service.
 
+### Signed division, remainder, and shifts in Wasm
+
+A bare Wasm handler can expose `i32.div_s` and `i32.rem_s` as requests of type `I32 -> I32 -> M I32`. Constructing a request is total, including when its second operand is zero. Executing it either produces a signed word or traps. A pure model can describe both outcomes with an ordinary `Result I32 Unit`. The caller can inspect the model's result without executing the machine request.
+
+| Dividend | Divisor | Signed quotient | Signed remainder |
+| ---: | ---: | ---: | ---: |
+| −7 | 3 | −2 | −1 |
+| 7 | −3 | −2 | 1 |
+| 7 | 0 | Trap | Trap |
+| −2³¹ | −1 | Trap | 0 |
+
+For a nonzero divisor, compute the mathematical quotient by truncating toward zero. The division traps if that quotient exceeds the signed word's maximum. The remainder is the dividend minus the divisor times the mathematical quotient. It still fits in the last row. Discarding the result of a division preserves any trap the caller could observe. [Wasm signed division](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-idiv-s) · [Wasm signed remainder](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-irem-s)
+
+The same target's `i32.shl` accepts any pair of word bit patterns. Read the count as unsigned, reduce it modulo 32, and keep the low 32 bits of the shifted value. Shifting 1 by counts 31, 32, and 33 gives `0x80000000`, 1, and 2. Count `0xffffffff` also shifts by 31. This operation has a total pure model at `U32 -> U32 -> U32`. Each interface above refers to a named machine operation. An ordinary binding determines the meaning of a source identifier such as `/`. [Wasm shift left](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-ishl) · [LLVM lowering and tests](compilation.md#checking-wasm-integer-operations-through-llvm)
+
 ### Sharing an atomic counter
 
 A machine library can lend two callers access to one initialized, four-byte-aligned `U32` counter in shared RAM. Each grant permits an atomic increment and keeps the storage live. The library can expose a request of type `M U32`. Constructing that request leaves the counter untouched. Each time a handler executes it, one indivisible operation reads the old word, adds one modulo 2³², and returns the old word. Discarding the result still advances the counter.
