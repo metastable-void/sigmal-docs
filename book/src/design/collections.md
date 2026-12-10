@@ -114,7 +114,22 @@ After `i` successful insertions the buffer has initialized length `i` and owns p
 
 On rollback, moving the last element out reduces the initialized length and transfers its close obligation to the handler. The handler consumes that obligation once. Releasing the bare storage while a live element remains, closing a moved handle twice, or exposing a third element after only two successful insertions violates the safe interface. A buffer received from a caller can already own elements. The error rule here concerns the fresh allocation made by this builder.
 
-The [Rust fixture](../examples/initialized-prefix.rs) models one grant with four caller-supplied slots and records the requests made by its handler. It checks allocation failure, failure at each acquisition, and success. On success it checks the trace before the caller releases the buffer and again afterward. An empty slot in the model carries a tag. Raw storage can contain uninitialized bytes until the builder writes the element. Run the fixture from a copy with `rustc --edition=2024 initialized-prefix.rs -o check-prefix` and `./check-prefix`.
+The [Rust fixture](../examples/initialized-prefix.rs) starts the builder with four caller-supplied slots and records the requests made by its handler. It checks allocation failure, failure at each acquisition, and success. On success it checks the trace before the caller releases the buffer and again afterward. An empty slot in the model carries a tag. Raw storage can contain uninitialized bytes until the builder writes the element. Run the fixture from a copy with `rustc --edition=2024 initialized-prefix.rs -o check-prefix` and `./check-prefix`.
+
+### Growing a buffer that owns handles
+
+A buffer owns handles 17 and 42 in that order. It has two initialized elements and capacity four. Each handle can move to another slot and carries exactly one obligation to close it. Neither another element nor a foreign service retains a pointer into this buffer. The handler has exclusive access throughout the request, including allocation and release. Moving a handle and releasing empty storage both succeed. The handler closes remaining elements in reverse order when the buffer itself is released.
+
+| Additional elements requested at length two | What the handler observes |
+| --- | --- |
+| Two | The two spare slots suffice. Return the original buffer without requesting storage. |
+| A count whose sum with two exceeds the count representation | Return a range error before requesting storage. The caller still owns both handles in their original slots. |
+| Three, allocator declines | Request space for at least five elements. Return the allocation error and the original buffer. Neither handle closes. |
+| Three, retry supplies eight vacant slots | Move 17 and 42 to slots zero and one of the new grant. Release the empty four-slot grant. Return length two and capacity eight. |
+
+The replacement grant is disjoint from the original one. After moving the first `i` handles, the new slots `[0, i)` own those handles and the old slots `[i, n)` still own the rest. Each transfer leaves its old slot vacant. The old spare slots beyond `n` also remain vacant. Only the transfer operation can see this intermediate state. Tracking ownership by slot counts each obligation separately, even for a handle representation that can occur more than once. Once `i = n`, the handler can release the old storage. This releases a storage grant without running element cleanup on its former contents. [Storage lifetime](machine-and-memory.md#reuse-of-released-storage)
+
+Returning the new buffer leaves both close obligations outstanding. Releasing it through this handler closes 42, closes 17, and releases the eight-slot grant. The [buffer fixture](../examples/initialized-prefix.rs) checks the failed request, the successful retry, both storage releases, and the close order. It repeats the request with two separately issued tokens bearing the same number and observes two closes. An address retained by a [foreign callback](ffi.md#unregistering-a-queued-callback) would prevent this relocation while its loan is live.
 
 ### Elements with zero storage stride
 
