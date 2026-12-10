@@ -6,7 +6,9 @@ Sigmal is a total formal language for systems programming. Evaluating a well-typ
 
 Sigmal’s ambition is to be more Haskell than Haskell about purity, more Coq than Coq about proof, and lower-level than Rust.
 
-The [language overview](design/index.md) introduces the four layers and explains the [design rationale](design/index.md#design-rationale). For a first example of Sigmal code, see [compile units and imports](design/compile-units.md).
+For a first example, read the two-byte decoder. Its Sigmal compile unit returns an encoder, a decoder, and a proof that decoding recovers the value that was encoded. A C caller tests every byte pair, including malformed input. [A two-byte format and its proof](design/option-wire.md)
+
+The language overview explains how the layers fit together. The planned Rust reference compiler builds on two ideas you can try separately. An executable Agda checker accepts or rejects dependent functions at finite universe levels, and a freestanding kernel runs LLVM and LLD on inputs it holds in memory. [Language overview](design/index.md) · [Checking raw kernel terms](design/core/kernel.md#checking-raw-input) · [Running the backends without a filesystem](design/compiler-library.md#running-the-backends-in-a-guest-without-a-filesystem)
 
 ## Licensing
 
