@@ -1,0 +1,71 @@
+# Type system
+
+Sigmal's pure core is a dependently typed calculus with structural type identity. Types are terms. A well-typed term can appear in a later type, as in a function whose result type depends on its argument.
+
+## Universes
+
+Write a universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe, so `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative.
+
+## Functions
+
+The dependent function type `\ (x : A) -> B` binds `x` in `B`. If `A : $ { u }` and `B : $ { v }` in that context, the function type lies in `$ { max u v }`. A function value `\ (x : A) -> B = body` checks when `body` has type `B` under that binding. Applying the function to `a : A` gives the result type obtained by substituting `a` for `x` in `B`.
+
+## Records and dependent fields
+
+A record type associates symbol keys with field types. A field type can refer to parameters in scope and to fields declared earlier in the same record type. Declare each field before any field whose type uses it. This rules out cyclic field dependencies.
+
+```sigmal
+HasDefault = &{
+  A : $ { 0 };
+  default : A;
+};
+
+natDefault : HasDefault = &{
+  A = Nat;
+  default = 0;
+};
+natDefault.default
+```
+
+For any `d : HasDefault`, the projection `d.default` has type `d.A`. When checking `natDefault`, substituting `Nat` for `A` makes the expected type of `default` concrete. The record type `HasDefault` itself lives in `$ { 1 }` because one of its fields ranges over `$ { 0 }`.
+
+Record type equality compares keys and the types at matching keys, with references to corresponding fields identified. Reordering independent declarations preserves the type when the bindings stay the same. For instance, `empty : A` and `append : A -> A -> A` can appear in either order after a field `A`. Records with entirely independent fields follow the same rule. Two record values of the same type compare structurally by their corresponding fields. These rules specify type checking and equality. The target ABI specifies memory layout.
+
+A dependent pair (Σ-type) packages a value `a : A` with a value of type `B a`. With `A` and `B` in scope, `&{ first : A; second : B first; }` expresses that pair with named projections. The same relationship can also be expressed with a single inductive constructor taking `a` and then an argument of type `B a`. The two representations support the same pairing operation. Choosing an inductive representation does not make its type definitionally equal to a record type.
+
+## Inductive families and elimination
+
+An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family, and recursive occurrences must be strictly positive. Here `S` is the successor on natural numbers.
+
+```sigmal
+Vec =
+  \ (A : $ { 0 }) (n : Nat) -> $ { 0 }
+  = #{
+      Nil  : Vec A 0;
+      Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
+    };
+```
+
+Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types.
+
+## Conversion and proofs
+
+Definitional equality uses reduction and structural comparison. Applying a lambda substitutes its argument into the body. Projecting a field of a record literal selects its value. Matching a known constructor selects its branch. At const-required positions the checker compares normalized values.
+
+For claims that conversion alone cannot establish, supply a proof. Propositional equality is itself an inductive family. For example, equality at the lowest universe can be written as follows.
+
+```sigmal
+Eq =
+  \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 }
+  = #{
+      Refl : Eq A x x;
+    };
+```
+
+Dependent elimination on equality gives transport. The core does not search for a proof, rewrite by user-supplied laws automatically, or identify functions by extensional reasoning.
+
+## Symbols and static keys
+
+`Sym : $ { 0 }` is the type of structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. Construction and equality must be deterministic for fixed inputs and implementation. Symbols require no global registry.
+
+In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `TextSym "level"` as its key expression. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).

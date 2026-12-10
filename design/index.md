@@ -1,13 +1,25 @@
-# Sigmal: Design docs
+# Sigmal specification
 
-[Top](../../) &gt; **Design docs**
+Sigmal combines a pure formal language with ahead-of-time compilation for hosted and freestanding environments. Choose a topic according to the question you need to answer.
 
-----
+## Language
 
-## Documents
+| Topic | What it defines |
+| --- | --- |
+| [Pure core](core/index.md) | Evaluation, totality, and explicit evidence |
+| [Type system](core/type-system.md) | Universes, dependent functions, structural records, and inductive families |
+| [Surface syntax](core/syntax.md) | Bindings, abstraction, application, matching, projection, and comments |
+| [Compile units and imports](compile-units.md) | The value of a unit and how a resolver makes other values available |
+| [Typeclasses](typeclasses.md) | Explicit implementations of Functor, Applicative, and Monad |
+| [Effects and handlers](effects.md) | Operation descriptions, continuations, and the capabilities used to interpret them |
 
-- [Sigmal core](core/)
+## Systems programming
 
----
+| Topic | What it defines |
+| --- | --- |
+| [Machine and memory](machine-and-memory.md) | CPU operations, memory supplied to running code, and allocation |
+| [Operating systems](operating-systems.md) | Services available through OS-specific libraries |
+| [Foreign function interface](ffi.md) | Calls and data exchanged across an ABI boundary |
+| [Compilation and artifacts](compilation.md) | Machine object emission through LLVM, bare WebAssembly, and linking |
 
-**Sigmal.org** - *the calculus we can build on*
+[Open design questions](open-questions.md) records decisions still to be made.
