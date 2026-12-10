@@ -124,6 +124,19 @@ Compare two builds of the *same* logical `.ids` unit. The first defines `User = 
 
 A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/type-system.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
+### Replaying a function with a transparent type dependency
+
+Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a function of type `T -> $ { 0 }` and supplies the core body for `\ (x : T) -> $ { 0 } = x`. Whether that body checks depends on what the producer supplies.
+
+| Dependency available on replay | Result |
+| --- | --- |
+| `T : $ { 1 } = $ { 0 };` | Accept. The body has type `T`, which unfolds to the declared result type. |
+| `T : $ { 1 } = ($ { 0 } -> $ { 0 });` | Reject the consumer. The producer’s new definition still has its advertised universe, but a product cannot convert to `$ { 0 }`. |
+| Only an opaque assumption `T : $ { 1 }` | Reject the consumer. Its body would have to typecheck for an arbitrary such `T`. |
+| `T : $ { 0 } = $ { 0 };` | Reject the producer’s declaration. Its initializer lives in `$ { 1 }`. |
+
+The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
+
 ## Resolver
 
 In reproducible mode resolution supplies one [identified input snapshot](compilation.md#comparing-build-inputs) even when the storage provider allows concurrent updates.

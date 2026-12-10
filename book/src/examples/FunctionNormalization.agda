@@ -284,12 +284,12 @@ module WithNormalForms {E : Set}
       conflict ()
   ...   | neither _ noPi = no (λ { (head _ _ _ e) → noPi (piShape n (trans (reverse eq) e)) })
 
-  open Check conversion public using (infer)
+  open Check conversion public using (infer; replay)
 
 module DecideTypes (termination : FiniteTermination) where
   unlimited : ∀ {Γ t} → Valid Γ → (p : Formed Γ t) → Work Empty (Answer Γ t (Formed.level p))
   unlimited g (atLevel i p) = complete (normalize g p (termination g p))
-  open WithNormalForms unlimited public using (infer)
+  open WithNormalForms unlimited public using (infer; replay)
 
 -- This executable variant allows k steps per requested normal form.
 -- Each yes or no still carries its evidence. A stopped query gives neither judgment.
@@ -308,7 +308,7 @@ bounded {Γ} {t} k g p with next (env Γ) t
 module WithBudget (k : Nat) where
   service : ∀ {Γ t} → Valid Γ → (p : Formed Γ t) → Work Budget (Answer Γ t (Formed.level p))
   service g (atLevel i p) = bounded k g p
-  open WithNormalForms service public using (infer)
+  open WithNormalForms service public using (infer; replay)
 
 data Outcome : Set where accepted rejected unfinished : Outcome
 
@@ -347,3 +347,23 @@ throughAlias = refl
 -- Inferring a declared U 0 cannot make its initializer U 0 : U 1 fit.
 wrongLevel : outcome (WithBudget.infer 3 nil✓ (Let (U 0) (U 0) (var 0))) ≡ rejected
 wrongLevel = refl
+
+-- Replay a result against each supplied dependency, even when its declared type stays U 1.
+consumerType consumer : Term
+consumerType = Pi (var 0) (U 0)
+consumer = Lam (var 0) (U 0) (var 0)
+
+replayAgainst : Context → Outcome
+replayAgainst Γ = outcome (WithBudget.replay 4 Γ consumerType consumer)
+
+sameDependency : replayAgainst (local nil (U 1) (U 0)) ≡ accepted
+sameDependency = refl
+
+changedDependency : replayAgainst (local nil (U 1) (Pi (U 0) (U 0))) ≡ rejected
+changedDependency = refl
+
+opaqueDependency : replayAgainst (param nil (U 1)) ≡ rejected
+opaqueDependency = refl
+
+invalidDependency : replayAgainst (local nil (U 0) (U 0)) ≡ rejected
+invalidDependency = refl

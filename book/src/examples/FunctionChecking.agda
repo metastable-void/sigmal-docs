@@ -171,3 +171,43 @@ module Check {E : Set} (conversion : Conversion E) where
   ...     | incomplete e = incomplete e
   ...     | no missing = no (λ { (_ , p) → missing (LetParts.bodyType (letParts p)) })
   ...     | yes (_ , body) = yes (_ , let′ (formation dom) x body)
+
+  validateContext : (Γ : Context) → Judgment E (Valid Γ)
+  validateContext nil = yes nil✓
+  validateContext (param Γ A) with validateContext Γ
+  ... | incomplete e = incomplete e
+  ... | no invalid = no (λ { (param✓ g _) → invalid g })
+  ... | yes g with formationOf g (infer g A)
+  ...   | incomplete e = incomplete e
+  ...   | no invalid = no (λ { (param✓ _ a) → invalid (atLevel _ a) })
+  ...   | yes (atLevel _ a) = yes (param✓ g a)
+  validateContext (local Γ A v) with validateContext Γ
+  ... | incomplete e = incomplete e
+  ... | no invalid = no (λ { (local✓ g _ _) → invalid g })
+  ... | yes g with formationOf g (infer g A)
+  ...   | incomplete e = incomplete e
+  ...   | no invalid = no (λ { (local✓ _ a _) → invalid (atLevel _ a) })
+  ...   | yes dom with checking g dom (infer g v)
+  ...     | incomplete e = incomplete e
+  ...     | no wrong = no (λ { (local✓ _ _ x) → wrong x })
+  ...     | yes x = yes (local✓ g (formation dom) x)
+
+  record Interface (Γ : Context) (T t : Term) : Set where
+    pattern
+    constructor checked
+    field
+      contextOK : Valid Γ
+      resultType : Formed Γ T
+      resultTerm : Γ ⊢ t ∶ T
+
+  replay : (Γ : Context) (T t : Term) → Judgment E (Interface Γ T t)
+  replay Γ T t with validateContext Γ
+  ... | incomplete e = incomplete e
+  ... | no invalid = no (λ { (checked g _ _) → invalid g })
+  ... | yes g with formationOf g (infer g T)
+  ...   | incomplete e = incomplete e
+  ...   | no invalid = no (λ { (checked _ a _) → invalid a })
+  ...   | yes a with checking g a (infer g t)
+  ...     | incomplete e = incomplete e
+  ...     | no wrong = no (λ { (checked _ _ p) → wrong p })
+  ...     | yes p = yes (checked g a p)
