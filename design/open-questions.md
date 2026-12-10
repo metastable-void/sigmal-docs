@@ -33,8 +33,9 @@ These are proposals for review. The linked specification pages record the decisi
 | 25 (settled) | [How does fixed-width arithmetic handle overflow?](core/type-system.md#fixed-width-arithmetic) | Callers select checked, wrapping, or saturating addition, subtraction, multiplication, and negation through ordinary bindings. |
 | 26 (settled) | [How does a caller request a default dictionary?](typeclasses.md#lexical-defaults) | A bare `_` requests an argument. Ordinary inference runs first, then the nearest lexical default can fill a known dictionary type. |
 | 27 (settled) | [What does an underscore mean in a binding?](core/syntax.md#underscores-in-bindings-and-arguments) | `_ = expr;` discards the value and binds no name. An underscore-prefixed name remains usable and suppresses the unused-binding warning. |
+| 28 (settled) | [How does a scope register a default dictionary?](typeclasses.md#lexical-defaults) | `_ (T) = value;` registers the checked value for `T` from that declaration to the end of the scope. An inner registration can shadow it. |
 
-The first twenty-seven decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
+The first twenty-eight decisions are settled. Reproducibility for other native artifacts, packaging, and signing remains open.
 
 ## Core and proof checking
 
@@ -67,8 +68,6 @@ For recursive inductives, decide how the checker compares two structural descrip
 Decide separately what survives compilation. An ordinary dependent pair can carry data used by a running program. Calling a field a “proof” is insufficient grounds for discarding it. One option is to retain computationally used fields and erase only values established irrelevant by analysis. Another is to expose a checked erased-argument discipline. Idris 2 uses multiplicities to distinguish erased, linear, and unrestricted arguments. I would prototype explicit erasure for proof-only inputs. Accept a bounds proof used only during checking, and reject a computation that branches at runtime on an erased input. Verify that the `default` payload of `HasDefault` survives when projected. [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
 ### Symbols, binders, and imports
-
-The use-site spelling for a [lexical default](typeclasses.md#lexical-defaults) is `_`. The declaration syntax for registering a dictionary as a default is still open.
 
 Decision 17 settles the [doc-comment delimiters](core/syntax.md#documentation-comments). How should a tool determine which binding, field, constructor, or final expression a doc comment describes?
 

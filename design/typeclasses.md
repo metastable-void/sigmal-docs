@@ -46,9 +46,22 @@ Wrapping and saturating negation each have type `I8 -> I8`, so either can supply
 
 ## Lexical defaults
 
-A scope may explicitly register a dictionary value as the default for its full type, such as `Neg I8`. An argument written as `_` can request that default. After ordinary inference determines the requested type, lookup selects the nearest enclosing registration of that type visible at the call site. Types match by [definitional equality](core/type-system.md#conversion-and-proofs), so two names for the same structural record type share a key. Two registrations for the same key in one scope are an error. Lookup never chooses an operand type by trying registered dictionaries.
+The declaration `_ (T) = value;` checks `value` against dictionary type `T` using the defaults already in scope. It binds the value once to a fresh internal name. That binding becomes the default for `T` after the declaration and remains visible through the rest of the scope unless shadowed. An inner declaration can therefore use an outer default in its initializer.
 
-For the generic `-` above, suppose `x : I8` and the default for `Neg I8` is `wrappingNeg`. Then `- _ _ x` elaborates to `- I8 wrappingNeg x`. The type of `x` determines the first argument, and the registration supplies the second. In a block that registers `saturatingNeg` for `Neg I8`, the same call elaborates to `- I8 saturatingNeg x`. After the block the outer default applies again. An explicit `- I8 wrappingNeg x` selects wrapping negation in either scope.
+An argument written as `_` can request that default. After ordinary inference determines the requested type, lookup selects the nearest enclosing registration of that type visible at the call site. Types match by [definitional equality](core/type-system.md#conversion-and-proofs), so two names for the same structural record type share a key. Two registrations for the same key in one scope are an error. Lookup never chooses an operand type by trying registered dictionaries.
+
+For the generic `-` above, suppose `x : I8` holds −128 and both negation dictionaries are in scope.
+
+```sigmal
+_ (Neg I8) = wrappingNeg;
+inner = {
+    _ (Neg I8) = saturatingNeg;
+    - _ _ x
+};
+&{ inner = inner; outer = - _ _ x; }
+```
+
+In both calls, `x` determines the first argument, `I8`. The call inside the block uses `saturatingNeg` and yields 127. The call in the final record uses `wrappingNeg` and yields −128. Writing `- I8 wrappingNeg x` selects wrapping negation in either scope.
 
 Elaboration inserts the dictionary as an ordinary argument. A nested registration therefore cannot change a choice already captured in a function or a partial application. An imported unit can supply dictionary values. Using one as a default in the importing scope requires an explicit registration there.
 

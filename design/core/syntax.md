@@ -92,6 +92,8 @@ An identifier such as `_unused_param` binds an ordinary name. It can be referenc
 
 In a parameter list, `(_ : A)` accepts an argument of type `A` and introduces no name for it. In a block or compile unit, `_ = (expr);` checks the expression and discards its value. The parentheses are optional. This form introduces no binding or default, so several discards can appear in the same scope. As with any other trailing definition, `{ _ = 1; }` yields the unit value. Discarding a value follows the ordinary ownership rules. Discarding an effect description leaves the described effect unexecuted.
 
+At the start of a definition in a block or compile unit, `_ (T) = value;` registers `value` as the lexical default for dictionary type `T`. The parentheses around `T` are required. For example, `_ (Neg I8) = wrappingNeg;` registers the dictionary, whereas `_ = (wrappingNeg);` discards it. The name `default` remains an ordinary identifier.
+
 As an argument, bare `_` asks the checker to fill that position. The checker first uses ordinary type constraints from the call, including the other arguments and the expected result. If the argument remains undetermined and its dictionary type is known, the checker looks up the [lexical default](../typeclasses.md#lexical-defaults) for that type. An unresolved or ambiguous argument is a compile-time error. `f x _` asks the checker to supply a second argument. `f x` applies `f` only to `x`.
 
 ## Block expressions
