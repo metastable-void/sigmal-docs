@@ -1,0 +1,6 @@
+->> = 1.5e+1;
+`é` = b"\x00";
+&{
+    amount = ->>;
+    payload = é ::[ an apparent closer ]::: still inside ]::;
+}

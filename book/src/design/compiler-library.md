@@ -26,6 +26,8 @@ A successful byte lookup grants read access to exactly the supplied length. The 
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. If the build requests a relocatable object, a present zero-length buffer fails object-format validation. It cannot satisfy that request as an empty linker script.
 
+A host can also assemble a complete source buffer from several parts before passing it to the compiler. The [source partition fixture](core/syntax.md#checking-a-source-delivered-in-pieces) gives expected results for splits inside tokens and for a failed read inside a UTF-8 sequence.
+
 ### When the provider cannot finish a lookup
 
 At the provider boundary, both Rust and C distinguish three outcomes. A lookup can supply the complete input, establish that the logical key is absent, or fail before the provider can answer. This applies to optional inputs too. Suppose a provider delivers `42` and then reports that the source read failed. Those bytes happen to form a valid compile unit. The compiler can retry the read or use a copy verified against the pinned input. If it cannot establish that it has the complete source, it returns an input diagnostic and no checked value. When the provider completes a later read of exactly those two bytes, the value is `42 : Nat`.

@@ -18,6 +18,28 @@ The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-s
 
 The first source profile uses the Unicode 17.0.0 identifier properties. A bare alphanumeric name starts with an `XID_Start` scalar or U+005F (underscore). Subsequent scalars must have the `XID_Continue` property. Consume the longest such run and preserve its scalars exactly. The single unquoted `_` still has its contextual uses. The lexer can recognize both a precomposed `é` and `e` followed by U+0301 as names. They denote distinct keys. U+0301 alone cannot begin a bare alphanumeric identifier. [Unicode identifier properties](https://www.unicode.org/reports/tr31/tr31-43.html) · [Versioned property data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Symbol identity](type-system.md#text-derived-symbol-identity)
 
+### Checking a source delivered in pieces
+
+Compile the following unit with the standard literal carriers and symbol constructor available. Its result has two fields. `amount` is the exact rational 15/1, and `payload` is a `ByteString` containing one zero byte. [Source fixture](../../examples/chunked-input.sigmal)
+
+```sigmal
+{{#include ../../examples/chunked-input.sigmal}}
+```
+
+Check the complete UTF-8 input in one buffer, then split it in two at each interior byte boundary. Also try one byte per piece. Each delivery describes the same logical unit and must give the same result.
+
+| Split after | What the following bytes settle |
+| --- | --- |
+| The `->` prefix of `->>` | The last `>` makes the entire run an ordinary name. |
+| The `e+` in `1.5e+1` | The exponent digit completes the decimal literal. |
+| The first UTF-8 byte of `é` | The second byte completes the scalar in the binding or reference. |
+| The `b` before the opening quote | The adjacent quote makes `b` a byte-string prefix. |
+| The first two colons after `an apparent closer ]` | The third colon makes this run too long to close the comment. The later `]::` closes it. |
+
+Prepending the UTF-8 BOM `EF BB BF` gives the same result, including with a cut inside the mark. Inserting that byte sequence immediately before the final reference to `é` instead gives a lexical error, even when the provider starts a new piece at the mark. A resolver supplying decoded text can repeat the test at scalar boundaries. The compiler may assemble the whole source before lexing it.
+
+End of input and a failed delivery have different consequences. The bytes `34 32 3A 3A 20 C2` begin the unit `42` followed by a line comment. If these are the complete bytes, the trailing `C2` is malformed UTF-8. If `B5` follows, the comment contains `µ` and the unit returns `42 : Nat`. If the provider fails after `C2`, that prefix could still have been completed. Report the input failure if the complete source cannot be recovered. [Provider failure rules](../compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+
 ## Symbolic identifiers
 
 A maximal run of ordinary symbol characters forms a single identifier token. The ordinary symbol alphabet includes `+`, `-`, `!`, `~`, `<`, `>`, `[`, and `]`. For example, `!`, `!!`, and `!~` are three distinct names. Likewise, `<<`, `>>`, and `<>` are each single identifiers. Tokenization is independent of which names are in scope.
