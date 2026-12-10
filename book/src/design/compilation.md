@@ -99,6 +99,38 @@ rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
 
 Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the functions with the fixture’s signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
 
+#### Checking all three integer policies on two targets
+
+The byte-arithmetic fixture applies the four [fixed-width operations](core/numbers.md#fixed-width-arithmetic) to the same input bits at `I8` and `U8`. For example, `FF × FF` is (−1) × (−1) for signed operands. All three policies give 1. For unsigned operands the exact product is 65,025. Checked multiplication returns `Err`, wrapping gives 1, and saturation gives 255.
+
+The first argument selects addition (0), subtraction (1), multiplication (2), or negation (3). Negation uses only the left operand. Each LLVM entry takes the low octet of each argument and extends it to `i32` according to signedness. All the exact byte results fit in this intermediate. This includes the negative mathematical results of unsigned subtraction and negation. The fixture checks the destination range before truncating, takes the low eight bits for wrapping, and clamps the exact result for saturation. An implementation can use other instructions that give the same observations. [LLVM input](../examples/byte-arithmetic.ll) · [LLVM integer extensions](https://releases.llvm.org/20.1.0/docs/LangRef.html#sext-to-instruction)
+
+The two test exports return one `i32`. Bits 0 through 8 hold the successful checked byte’s bit pattern or 256 for overflow. Bits 9 through 16 hold the wrapping byte, and bits 17 through 24 hold the saturating byte. The remaining bits are zero. This packing lets a single call report all three outcomes. The separately compiled Rust caller compares each field with the corresponding typed operation. It checks all 65,536 operand pairs for each binary operation at each type and all 256 inputs for each negation, for 393,728 cases in total. [Rust caller](../examples/check-byte-arithmetic.rs)
+
+From a scratch directory containing both files, run the native caller on x86-64 System V.
+
+```sh
+opt -passes='default<O2>' -verify-each byte-arithmetic.ll -o byte-arithmetic.bc
+llc -O=2 -relocation-model=pic -filetype=obj byte-arithmetic.bc -o byte-arithmetic.o
+rustc --edition=2021 -Copt-level=2 check-byte-arithmetic.rs \
+    -C link-arg=byte-arithmetic.o -o check-bytes
+./check-bytes
+```
+
+For bare Wasm, use the same bitcode and a Rust toolchain with the `wasm32-unknown-unknown` target. The exported check returns zero on success.
+
+```sh
+llc -mtriple=wasm32-unknown-unknown -O=2 -filetype=obj byte-arithmetic.bc -o byte-wasm.o
+rustc --edition=2021 --target=wasm32-unknown-unknown --crate-type=cdylib \
+    -Cpanic=abort -Copt-level=2 check-byte-arithmetic.rs -C link-arg=byte-wasm.o -o bytes.wasm
+wasm-dis bytes.wasm -o bytes.wat
+cp bytes.wat bytes.wast
+printf '%s\n' '(assert_return (invoke "check_arithmetic") (i32.const 0))' >> bytes.wast
+wasm-shell bytes.wast
+```
+
+Both targets passed at LLVM optimization levels zero and two with LLVM 20.1.8. With a deliberate change that narrowed the product to a signed byte before checking it, both runs failed on unsigned 1 × 128. The exact product fits in `U8`, but the changed code interpreted its bits as −128. These runs exercise LLVM output. A Sigmal compiler can run the same callers once it emits the two test exports.
+
 #### Checking a shared counter
 
 For the [counter request](machine-and-memory.md#sharing-an-atomic-counter), the LLVM fixture issues `atomicrmw add` with `monotonic` ordering and four-byte alignment. When the caller discards the result, the second export performs the same update and returns nothing. The x86-64 backend can emit a locked increment in that case. On a Wasm target with threads and shared linear memory, both exports can use `i32.atomic.rmw.add`. The stronger ordering of that Wasm instruction meets the counter’s contract. [LLVM atomic read-modify-write](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomicrmw-instruction) · [WebAssembly atomic memory accesses](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md#atomic-memory-accesses)

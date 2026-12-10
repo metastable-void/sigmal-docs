@@ -68,6 +68,8 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 
 These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
+The [byte-arithmetic fixture](../compilation.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
+
 ## Widening, narrowing, and saturating in one call
 
 This compile unit returns a function that widens its first operand exactly and checks whether the second fits in a signed byte. The result record retains the widened operand even when the conversion fails.
