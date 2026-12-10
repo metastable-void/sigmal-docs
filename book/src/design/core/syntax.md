@@ -226,6 +226,24 @@ An expected result type can also settle a hole. With only the two defaults above
 
 The same rule covers functions, [typeclass dictionaries](../typeclasses.md#lexical-defaults), and proofs. A proof default must supply [checked evidence](type-system.md#host-supplied-evidence). Each inserted reference follows the ordinary [ownership rules](../ownership.md#what-a-safe-interface-must-preserve), including the restrictions on repeated use of a noncopyable value. To use an imported value as a default, register it in the importing scope. Later shadowing preserves the bindings captured by an earlier call or partial application.
 
+#### Defaults under type parameters
+
+Check registrations and holes in a generic function with its parameters in scope. A bound type parameter is a known, rigid type. A registration for `A` can fill a hole of type `A` there. A registration for `Nat` alone cannot fill it, even if a later caller supplies `Nat` for `A`. Use a registration only when conversion establishes a match without assigning an inference variable. A variable discarded by reduction does not prevent a match.
+
+```sigmal
+pickBoth = \ (A : $ { 0 }) (B : $ { 0 }) (a : A) (b : B)
+             -> &{ first : A; second : B; } = {
+    _ (A) = a;
+    _ (B) = b;
+    &{ first = identity 0 A _; second = identity 0 B _; }
+};
+pickBoth Nat Nat 11 22
+```
+
+The two registration types are distinct while checking the body. The first hole selects the binding for `a` and the second selects the binding for `b`. Specialization substitutes into these checked references. The call returns `&{ first = 11; second = 22; }`. Repeating the duplicate-registration check after substitution would reject this valid call. If a consumer instead writes `pickBoth Nat Nat _ 22` with `_ (Nat) = 99;` in scope, its own hole supplies 99 for `a`, so the first field is 99.
+
+Duplicate detection still uses conversion. For example, if `Marker = \ (T : $ { 0 }) -> $ { 0 } = Nat;`, then `Marker A` and `Marker B` both reduce to `Nat` in the generic body. Registering defaults for both in one scope is a duplicate at the second declaration. Merely having a proof of equality in scope does not add a conversion rule.
+
 #### Nested calls and expected types
 
 Parentheses in an argument group its expression. They do not commit its holes or numerals before a known parameter type from the surrounding call has been applied. Propagate ordinary constraints in both directions through the application tree before looking up an eligible default. Apply each lookup at the lexical position of its hole. The leftmost rule uses the source positions of the holes, and checking restarts after an insertion. A partial application has only the arguments actually supplied.

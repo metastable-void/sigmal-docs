@@ -61,6 +61,8 @@ inner = {
 
 In both calls, `x` determines the first argument, `I8`. The call inside the block uses `saturatingNeg` and yields 127. The call in the final record uses `wrappingNeg` and yields −128. Writing `- I8 wrappingNeg x` selects wrapping negation in either scope.
 
+For a call with a numeral, suppose the generic `-` has only `_ (Neg I8) = wrappingNeg;` in scope and the result has no expected type. In `- _ _ 1`, the operand type is still an inference variable. Searching the dictionary registrations to choose `I8` would make the operand type depend on which dictionaries happen to be visible. The numeral falls back to `Nat`, leaving the dictionary hole at `Neg Nat` unresolved. Writing `- I8 _ 1` selects the registered dictionary and gives −1 at `I8`. [Argument holes](core/syntax.md#resolving-argument-holes)
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.
