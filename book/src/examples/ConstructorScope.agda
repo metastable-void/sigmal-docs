@@ -1,0 +1,151 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module ConstructorScope where
+
+open import Agda.Builtin.Sigma using (Σ; _,_)
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+open import FunctionTerms
+open import FunctionConversion using (U)
+open import FunctionChecking using (Decide; yes; no)
+open import FunctionTyping using (nil; param)
+open import FunctionNormalization using (absurd; outcome; accepted; rejected; module WithBudget)
+
+-- Inserting a binding at depth k leaves k nearer binders untouched.
+skip : Nat → Ren
+skip zero = suc
+skip (suc k) = liftR inner (skip k)
+
+Index : Nat → Nat → Set
+Index k i = Σ Nat (λ j → skip k j ≡ i)
+
+suc-injective : ∀ {i j} → suc i ≡ suc j → i ≡ j
+suc-injective refl = refl
+
+removeIndex : ∀ k i → Decide (Index k i)
+removeIndex zero zero = no (λ { (_ , ()) })
+removeIndex zero (suc i) = yes (i , refl)
+removeIndex (suc k) zero = yes (0 , refl)
+removeIndex (suc k) (suc i) with removeIndex k i
+... | yes (j , eq) = yes (suc j , cong suc eq)
+... | no missing = no λ { (zero , ()); (suc j , eq) → missing (j , suc-injective eq) }
+
+Preimage : Nat → Term → Set
+Preimage k t = Σ Term (λ u → ren (skip k) u ≡ t)
+
+Arguments : ∀ {ds} → Nat → Fields ds → Set
+Arguments {ds} k fs = Σ (Fields ds) (λ us → renFields (skip k) us ≡ fs)
+
+under : Scope → Nat → Nat
+under outer k = k
+under inner k = suc k
+
+under-skip : ∀ d k t → ren (liftR d (skip k)) t ≡ ren (skip (under d k)) t
+under-skip outer k t = refl
+under-skip inner k t = refl
+
+varIndex : ∀ {k i} → Preimage k (var i) → Index k i
+varIndex (var j , refl) = j , refl
+
+nodeFields : ∀ {k f fs} → Preimage k (node f fs) → Arguments k fs
+nodeFields (node _ us , refl) = us , refl
+
+firstField : ∀ {d ds k t ts} → Arguments {d ∷ ds} k (t ▹ ts) → Preimage (under d k) t
+firstField {d} {k = k} ((u ▹ us) , refl) = u , sym (under-skip d k u)
+
+laterFields : ∀ {d ds k t ts} → Arguments {d ∷ ds} k (t ▹ ts) → Arguments k ts
+laterFields ((_ ▹ us) , refl) = us , refl
+
+-- A successful result supplies the term in the smaller scope and
+-- proves it reconstructs the input. A failure refutes every preimage.
+mutual
+  remove : ∀ k t → Decide (Preimage k t)
+  remove k (var i) with removeIndex k i
+  ... | yes (j , eq) = yes (var j , cong var eq)
+  ... | no missing = no (λ possible → missing (varIndex {k = k} possible))
+  remove k (node f ts) with removeFields k ts
+  ... | yes (us , eq) = yes (node f us , cong (node f) eq)
+  ... | no missing = no (λ possible → missing (nodeFields {k = k} possible))
+
+  removeFields : ∀ {ds} k (ts : Fields ds) → Decide (Arguments k ts)
+  removeFields k end = yes (end , refl)
+  removeFields k (_▹_ {d} t ts) with remove (under d k) t
+  ... | no missing = no (λ possible → missing (firstField {k = k} possible))
+  ... | yes (u , eq) with removeFields k ts
+  ...   | no missing = no (λ possible → missing (laterFields {k = k} possible))
+  ...   | yes (us , rest) = yes (u ▹ us , cong₂ _▹_ (under-skip d k u ∙ eq) rest)
+
+smaller : ∀ k t → Maybe Term
+smaller k t with remove k t
+... | yes (u , _) = just u
+... | no _ = nothing
+
+-- A left inverse witnesses uniqueness on the image of skip. Its value
+-- at the removed slot is irrelevant; remove itself rejects that slot.
+undo : Nat → Sub
+undo zero zero = var 0
+undo zero (suc j) = var j
+undo (suc k) = liftS inner (undo k)
+
+undo-index : ∀ k j → undo k (skip k j) ≡ var j
+undo-index zero j = refl
+undo-index (suc k) zero = refl
+undo-index (suc k) (suc j) = cong (ren suc) (undo-index k j)
+
+undo-term : ∀ k t → sub (undo k) (ren (skip k) t) ≡ t
+undo-term k t = subRen (undo k) (skip k) var (undo-index k) t ∙ subId var (λ _ → refl) t
+
+round-trip : ∀ k t → smaller k (ren (skip k) t) ≡ just t
+round-trip k t with remove k (ren (skip k) t)
+... | no missing = absurd (missing (t , refl))
+... | yes (u , eq) = cong just (sym (undo-term k u) ∙ (cong (sub (undo k)) eq ∙ undo-term k t))
+
+module Cases where
+  -- N : U 0, zero : N, an outer n : N, D : N -> U 0.
+  values = param (param (param nil (U 0)) (var 0)) (var 1)
+  Γ = param values (Pi (var 2) (U 0))
+  -- Bind the header n. Nearest entries: n, D, outer n, zero, N.
+  header = param Γ (var 3)
+  atN = App (var 1) (var 0)
+  atZero = App (var 1) (var 3)
+
+  both-in-scope : outcome (WithBudget.replay 0 header (U 0) (Pi atZero (ren suc atN))) ≡ accepted
+  both-in-scope = refl
+
+  -- A value at the child index zero cannot pass at the header index n.
+  child = param header atZero
+  different-indices : outcome (WithBudget.replay 0 child (ren suc atN) (var 0)) ≡ rejected
+  different-indices = refl
+
+  -- Removing the header does not retarget n to the outer n.
+  lost-result : smaller 0 atN ≡ nothing
+  lost-result = refl
+
+  zero-survives : smaller 0 atZero ≡ just (App (var 0) (var 2))
+  zero-survives = refl
+
+  -- Under local k and the recursive child, k is at 1 and header n at 2.
+  stepAt : Nat → Term
+  stepAt i = Pi (var 4) (Pi (App (var 2) (var 4)) (App (var 3) (var i)))
+  repaired = Pi (var 3) (Pi (App (var 1) (var 3)) (App (var 2) (var 1)))
+
+  field-survives : smaller 0 (stepAt 1) ≡ just repaired
+  field-survives = refl
+
+  header-still-unavailable : smaller 0 (stepAt 2) ≡ nothing
+  header-still-unavailable = refl
+
+  repaired-forms : outcome (WithBudget.replay 0 Γ (U 0) repaired) ≡ accepted
+  repaired-forms = refl
+
+module Indexed where
+  data D : Nat → Set where
+    base : D 0
+    step : (k : Nat) → D 0 → D k
+
+  example : D 3
+  example = step 3 base
+
+  eliminate : (P : (n : Nat) → D n → Set) → P 0 base →
+              (∀ k (z : D 0) → P 0 z → P k (step k z)) → ∀ n (v : D n) → P n v
+  eliminate P b s .0 base = b
+  eliminate P b s .k (step k z) = s k z (eliminate P b s 0 z)

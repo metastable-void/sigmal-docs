@@ -48,6 +48,33 @@ Box.Wrap Nat 7
 
 After unfolding `I`, one beta step changes `I A` to `A`. The whole header is uniform, so `Box.Wrap` takes the type parameter and then its payload. The [finite checker fixture](../../examples/FunctionNormalization.agda) checks this argument comparison under a bound type variable. With the identity body already available it reports an unfinished check at zero steps and establishes conversion at one step. In contrast, the closed `0` in the result of `Vec.Nil` cannot convert to the header’s rigid length variable, so that position begins the index telescope.
 
+### When a recursive field changes the parameter split
+
+The following declaration fails even though both constructors return `D n`.
+
+```sigmal
+D = \ (n : Nat) -> $ { 0 } = #{
+    Zero : D n;
+    Step : D 0 -> D n;
+};
+```
+
+In the field of `Step`, the recursive child has index zero. Zero does not convert to the fresh header variable `n`, so the family has no uniform parameters. On rechecking the constructor signatures, each result refers to the header index `n` without a constructor field supplying it. Reordering the constructors leaves that error in place. Even if an outer scope contains another `n : Nat`, both occurrences resolved to the header binder. Resolving them a second time by spelling would change their meaning.
+
+A family whose `Zero` inhabits index zero and whose `Step` can produce any index can declare the index as a field of `Step`.
+
+```sigmal
+D = \ (n : Nat) -> $ { 0 } = #{
+    Zero : D 0;
+    Step : \ (k : Nat) -> D 0 -> D k;
+};
+D.Step 3 D.Zero
+```
+
+The unit returns a value of type `D 3`. In a match, `Step(k, z)` binds the stored index and its child `z : D 0`. For a motive `P`, the recursive hypothesis has type `P 0 z` and the branch must return a value of type `P k (D.Step k z)`. The call `D.Step 3 (D.Step 1 D.Zero)` fails because the proposed child has type `D 1`. Another design keeps `n` uniform by changing the original field to `Step : D n -> D n;`. Its constructors then take `n` as a parameter, as in `D.Step 3 (D.Zero 3)`.
+
+The [scope fixture](../../examples/ConstructorScope.agda) checks the removal of a resolved binder in the finite function grammar. Inserting a binder and then removing it recovers the original term, even under later constructor fields. In the other direction, a successful removal gives a term that reconstructs the input when the binder is reinserted. If removal fails, no term in the smaller scope reconstructs that syntax. The fixture checks both the scope of the repaired declaration and the indexed family’s branch type.
+
 ## Checking a directly recursive declaration
 
 The first kernel checks one family at a time. Its core declaration supplies a parameter telescope, an index telescope, a result universe, and constructors keyed by distinct symbols. Check the telescopes and result sort before putting the family's own head in scope for its constructor signatures. Each constructor supplies an ordered telescope of fields and a result headed by this family. Check the fields successively, then check that the result applies the family to its unchanged uniform parameters and to well-typed indices. The arguments of this result application must be free of the family head. For example, for a family `D : (U 0) -> (U 0)`, a constructor result `D (D Nat)` fails this check. A constructor result `D Nat` passes it. The constructor's full outer telescope is peeled off before checking the shapes of its fields.
