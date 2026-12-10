@@ -62,3 +62,11 @@ gcd 21 15
 Here `down r.value r.smaller` returns a function that takes the next dividend. Calling it with `b` takes the next step. The divisors are 15, 6, 3, and 0, giving result 3. Replacing `r.value` with `b` in the call would require evidence that `b < b`. The stored proof has the wrong type. An abstract user comparison returning a Boolean supplies no such proof either.
 
 The [standalone Agda fixture](../../examples/WellFounded.agda) checks the library expansion, constructs the accessibility and remainder witnesses, and reduces `gcd 21 15` and `gcd 21 0` by reflexivity. Run `agda --no-libraries WellFounded.agda` in a scratch directory containing the fixture.
+
+### Two witnesses for the same input
+
+The numerical result of this Euclidean algorithm is independent of which accessibility witness the caller supplies. To prove that, fix the divisor `b` and compare the two result functions on the same dividend `a`. Both branches inspect `divide a b`. At zero divisor they both return `a`. On a nonzero divisor they call their respective continuations with the same remainder, the same decrease evidence, and the same next dividend `b`.
+
+The general argument has one premise about `step`. Choose a relation expressing agreement of results at each input `x`. Suppose `step x f` and `step x g` agree whenever `f y edge` and `g y edge` agree for every smaller `y` and every `edge : R y x`. To compare two calls, open their accessibility witnesses. For each edge, induction on the first witness gives agreement between the two child calls. The premise then gives agreement at `x`.
+
+For Euclid the relation is equality of numbers at each dividend. The [fixture](../../examples/WellFounded.agda) checks that premise and proves the resulting equality for arbitrary inputs and witnesses. It needs neither function extensionality nor equality between accessibility witnesses. Both continuations receive the same decrease evidence. A step that inspects that evidence requires a separate argument before a compiler can erase it. At an opaque witness, kernel reduction can still stop. A backend that omits the witness would also have to justify its replacement computation under the [lowering rules](../compilation.md#erasure-and-storage-at-an-entry-point).

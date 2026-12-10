@@ -88,3 +88,33 @@ example = refl
 
 zeroDivisor : gcd 21 0 ≡ 21
 zeroDivisor = refl
+
+-- Agreement is chosen by the caller. In particular, function results can
+-- agree on every argument without requiring equality of the functions.
+module WitnessAgreement {A : Set} (R : A → A → Set) (P : A → Set)
+  (step : (x : A) → ((y : A) → R y x → P y) → P x)
+  (Agree : (x : A) → P x → P x → Set)
+  (stepAgrees : (x : A) (f g : (y : A) → R y x → P y) →
+                ((y : A) (e : R y x) → Agree y (f y e) (g y e)) →
+                Agree x (step x f) (step x g)) where
+
+  sameResult : (x : A) (c d : Acc R x) →
+               Agree x (wfRec A R P step x c) (wfRec A R P step x d)
+  sameResult x (intro .x first) (intro .x second) =
+    stepAgrees x _ _ (λ y e → sameResult y (first y e) (second y e))
+
+Pointwise : N → (N → N) → (N → N) → Set
+Pointwise _ f g = (a : N) → f a ≡ g a
+
+gcdStepAgrees : (b : N) (f g : (y : N) → y < b → N → N) →
+                ((y : N) (e : y < b) → Pointwise y (f y e) (g y e)) →
+                Pointwise b (gcdStep b f) (gcdStep b g)
+gcdStepAgrees b f g agree a with divide a b
+... | none = refl
+... | some r = agree (value r) (smaller r) b
+
+gcdWitnesses : (a b : N) (c d : Acc _<_ b) →
+               wfRec N _<_ (λ _ → N → N) gcdStep b c a ≡
+               wfRec N _<_ (λ _ → N → N) gcdStep b d a
+gcdWitnesses a b c d =
+  WitnessAgreement.sameResult _<_ (λ _ → N → N) gcdStep Pointwise gcdStepAgrees b c d a
