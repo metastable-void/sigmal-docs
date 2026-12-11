@@ -237,6 +237,38 @@ The record occupies eight bytes with four-byte alignment. Byte 0 holds `tag`, by
 
 The build rejects a direct record binding if the layout is missing or the field mapping cannot be represented on the target. A new compiler can change the internal representation and convert fields at the boundary to preserve a published layout.
 
+### Checking the layout of a borrowed C struct
+
+Consider a binding that borrows a whole, read-only C struct. The description identifies the target ABI and lists the C members in declaration order, with a C type and a resolved Sigmal field key for each. A cross-compiler can take those facts from its target profile. For example, the C member `count` below maps to the Sigmal key `length`. Its type is the target’s unsigned carrier for `size_t`, supplied here as `.target.Word`. The other fields map to `tag : U8` and `flags : U16`. The caller keeps a live, aligned object readable throughout the borrow. [Target-sized word types](checked-interfaces.md#replaying-a-proof-about-a-target-sized-word)
+
+```c
+struct Row { uint8_t tag; size_t count; uint16_t flags; };
+```
+
+This rule covers nonempty structs of unsigned 8-, 16-, 32-, or 64-bit integer members with ordinary alignment. Visit the members in **C declaration order**, using each member’s size and alignment from the target ABI. Start at offset zero. For each member, round the current offset up to a multiple of its alignment, record that offset under its mapped key, and advance by its size. The struct takes the greatest member alignment. Round the final offset up to that alignment to get its size and the stride between successive array elements. Compute exact byte counts and check that the resulting layout fits the target’s object-size limits. These examples use little-endian representations on both targets. [x86-64 System V data layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [WebAssembly C ABI data layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation)
+
+| Target for `Row` | `size_t` bytes | `tag` offset | `length` offset | `flags` offset | Struct alignment | Array stride |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64 System V LP64 | 8 | 0 | 8 | 16 | 8 | 24 |
+| Bare wasm32, Basic C ABI | 4 | 0 | 4 | 8 | 4 | 12 |
+
+In the tested wasm32 Clang build, `size_t` is `unsigned long` and `uint32_t` is `unsigned int`. Both store a 32-bit unsigned value. The foreign declaration keeps its C types, and the binding selects `U32` for the Sigmal value of `length`. [WebAssembly C scalar types](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation)
+
+For this whole-record binding, check that every member and field participates exactly once. Compare the checked carrier and its selected representation for each key. If the description supplies offsets, size, or alignment, compare them with the derived facts. A claimed `tag` offset of 1 fits inside either struct and has the right byte alignment, but the C declaration places it at 0. Reordering the Sigmal fields preserves the mapping. Changing the C order to `count, flags, tag` puts `length` at 0 and changes the stride to 16 or 8 respectively. Only the mapped field bytes determine the Sigmal value.
+
+The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. Special layout attributes, bit-fields, unions, and nested aggregates need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
+
+Run the native check on x86-64 Linux and the Wasm check with Clang, LLD, and WABT. The Wasm export returns zero. Selecting the other target’s word width makes each check return 1.
+
+```sh
+cc -std=c11 -O2 -DPROFILE_WORD=u64 -DNATIVE_CALLER check-record-layout.c -o check-layout
+./check-layout
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -DPROFILE_WORD=u32 \
+    -c check-record-layout.c -o layout.o
+wasm-ld --no-entry --export=check_layout layout.o -o layout.wasm
+wasm-interp layout.wasm --run-all-exports
+```
+
 ### Passing records by value on x86-64 System V
 
 For an ordinary, unpacked C struct on the x86-64 System V LP64 target, the call depends on the representations of its fields and the registers available at that point in the signature. Consider two fixed-argument functions.
