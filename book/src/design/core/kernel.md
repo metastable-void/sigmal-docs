@@ -169,6 +169,8 @@ The [Agda proof](../../examples/ReplayBudget.agda) follows the conversion questi
 
 The evidence comparison is between two executions of the same checker. Another implementation can use a different normalization strategy and produce its own checked evidence. Step counts in the example apply to the fixture’s reduction strategy.
 
+For any allowance fixed independently of the input, a closed expected type can exhaust it even when its normal form is `U 1`. Start with `T₀ = U 1` and write `Tₙ₊₁ = let X : U 2 = Tₙ in X`, with each `Tₙ` standing for the whole preceding term. Every `Tₙ` has type `U 2`. Contracting the outer let of `Tₙ₊₁` exposes `Tₙ` in one step, so the fixture’s normalizer takes exactly *n* steps to reach `U 1` from `Tₙ`. At three steps per request, replaying either `U 0` or `U 1` against `T₄` is incomplete. At four, replay accepts `U 0` and rejects `U 1`. [Proof for arbitrary alias depth and both replay cases](../../examples/FunctionNormalization.agda)
+
 ## Worked judgments
 
 **A curried dependent function.** The identity function at finite level zero elaborates to this closed term. The `Pi` in the outer lambda is its result annotation.

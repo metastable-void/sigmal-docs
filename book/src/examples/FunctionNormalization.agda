@@ -536,3 +536,40 @@ module ParameterPrefix where
 
   uniformArgument : compareArgument 1 ≡ accepted
   uniformArgument = refl
+
+-- A closed expected type made from n successive local aliases of U 1.
+module AliasAllowance where
+  aliasChain : Nat → Term
+  aliasChain zero = U 1
+  aliasChain (suc n) = Let (U 2) (aliasChain n) (var 0)
+
+  formed : ∀ n → nil ⊢ aliasChain n ∶ U 2
+  formed zero = universe′ 1
+  formed (suc n) = let′ (universe′ 2) (formed n) (variable′ hereD)
+
+  -- Each let contraction spends one step of this request's allowance.
+  short : ∀ k extra (p : nil ⊢ aliasChain (k + suc extra) ∶ U 2) →
+          bounded k nil✓ p ≡ exhausted limit
+  short zero extra p = refl
+  short (suc k) extra p = cong (prependWork letR) (short k extra (preserve nil✓ p letR))
+
+  enough : ∀ n (p : nil ⊢ aliasChain n ∶ U 2) →
+           Σ (Answer nil (aliasChain n) 2)
+             (λ a → Both (bounded n nil✓ p ≡ complete a) (value a ≡ U 1))
+  enough zero p = _ , both refl refl
+  enough (suc n) p with enough n (preserve nil✓ p letR)
+  ... | a@(answer _ _ _ _) , both at-n same =
+    prependStep letR a , both (cong (prependWork letR) at-n) same
+
+  -- The final comparison of the same expected type can accept or reject.
+  accept-at-four : outcome (WithBudget.replay 4 nil (aliasChain 4) (U 0)) ≡ accepted
+  accept-at-four = refl
+
+  reject-at-four : outcome (WithBudget.replay 4 nil (aliasChain 4) (U 1)) ≡ rejected
+  reject-at-four = refl
+
+  pending-accept : outcome (WithBudget.replay 3 nil (aliasChain 4) (U 0)) ≡ unfinished
+  pending-accept = refl
+
+  pending-reject : outcome (WithBudget.replay 3 nil (aliasChain 4) (U 1)) ≡ unfinished
+  pending-reject = refl
