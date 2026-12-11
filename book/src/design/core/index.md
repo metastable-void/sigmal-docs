@@ -1,6 +1,6 @@
 # Pure core
 
-Sigmal's core is a minimal Calculus of Inductive Constructions (CIC). Terms include types, functions, proofs, and data. The same calculus defines their types and how they evaluate. The core can serve as a foundation for a future proof assistant. Tactics and proof automation are outside the current specification.
+Sigmal bases its core on the Calculus of Inductive Constructions (CIC) and aims to keep its typing and evaluation rules minimal. Terms include types, functions, proofs, and data. The same calculus defines their types and how they evaluate. The core can serve as a foundation for a future proof assistant. Tactics and proof automation are outside the current specification.
 
 ## Evaluation
 

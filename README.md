@@ -1,6 +1,8 @@
 # Sigmal
 
-Sigmal is a total formal language for systems programming. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system. The planned Rust reference compiler will expose Rust and C interfaces. A freestanding host can supply source and object bytes from memory and receive native or WebAssembly artifacts through embedded LLVM and LLD.
+Sigmal is a total formal language for systems programming. It aims for a minimal language core that uses the same rules to check programs and proofs. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system.
+
+The planned Rust reference compiler will expose Rust and C interfaces. A freestanding host can supply source and object bytes from memory and receive native or WebAssembly artifacts through embedded LLVM and LLD.
 
 In a Sigmal driver, the function that decodes a byte is pure. A program can prove a property of that decoder for every possible input. Reading the byte from a device requires an explicit capability, and the read happens when the target executes the operation. The same decoder can serve in the driver and in its proof.
 
