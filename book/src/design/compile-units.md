@@ -298,6 +298,8 @@ A client can project `.std.core.prelude.Int` directly or open the whole record w
 
 For any parameter `p : Prelude`, the ordinary projection rule gives `p.NatSym : p.Nat -> p.Sym`. At the standard prelude, the checked interface must also expose what those fields denote. An opaque record of type `Prelude` leaves `p.Nat` unknown. A provider writing a record literal can check it against `Prelude` to retain the declared field dependencies. [Record synthesis and checking](core/syntax.md#inferring-a-record-values-type)
 
+For example, a function over an arbitrary `p : Prelude` can return `p.unit` at type `p.Unit`. Returning `{}` there would require `p.Unit` to convert to the profile’s unit type. Likewise, the field declaration `Bool : $ { 0 }` alone gives the function no constructor to select with `p.Bool.True`.
+
 The following client continues the same compile unit. It must check with the standard prelude supplied as source or as a checked interface.
 
 ```sigmal
@@ -305,6 +307,8 @@ The following client continues the same compile unit. It must check with the sta
 ```
 
 The first three result fields return 11, 17, and 19. They select three distinct keys whose payloads describe the letter A, the number 65, and the byte `41` (hex). The two matches return 23 and 31. Resolving `Bool.True` requires the public family interface, and reducing the matches requires the constructors of the supplied values. [Qualifying a constructor](core/matches.md#referring-to-constructors)
+
+Suppose an ordinary resolver field `.candidate` supplies the same record except that `Bool` is a separately branded enum with constructors `False` and `True`. Changing the client’s first line to `p : Prelude = .candidate;` still gives 23 for `choice`. Both `flag` and the match use the candidate’s family. To see the difference, take a consumer whose parameter type was checked against the profile’s defining declaration for `Bool` independently of the candidate. Passing `flag` to that consumer fails at the argument. A transparent re-export of the standard `Bool` passes. A provider claiming to supply the standard prelude must pass this type comparison even though both records check at `Prelude`. [Standard Bool](core/kernel-inductives.md#standard-bool) · [Checked prelude fixture](../examples/PreludeReplay.agda)
 
 Exchange just the values stored in `Int` and `Rat`. Both inhabit `$ { 0 }`, so the altered record still checks at `Prelude`. The standalone `decimal` already has the profile’s exact rational type. The annotation `half : Rat = decimal;` now asks for an integer and the client fails. A transparent alias of the designated rational type passes the same check. [Two-carrier checker fixture](../examples/RecordLiteralChecking.agda)
 
