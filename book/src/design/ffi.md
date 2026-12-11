@@ -12,6 +12,25 @@ A source import obtains the value of a [compile unit](compile-units.md) through 
 
 A [C-string literal](core/source-literals.md#literal-contents) supplies a pure `CString` value. To pass `c"foo"` to a C parameter of type `const char *`, the caller explicitly obtains a pointer to its terminated bytes in target memory. All four bytes, including the terminator, must remain readable for as long as the foreign code may use the pointer. If the C API also requires UTF-8 text, the binding must satisfy that requirement separately. For example, `c"\xff"` has a valid terminator but its payload is invalid UTF-8.
 
+### Reading a C string from a bounded buffer
+
+Suppose a foreign routine fills a caller-owned buffer and reports how many octets it initialized, including any terminator it wrote. On success the binding checks that the count fits the granted capacity. The foreign contract must also guarantee that those bytes are readable and stable through the scan. On a foreign error or an out-of-range count the adapter returns an error before reading the buffer. A zero count requires no load.
+
+To read the first C string, scan the reported range up to its first zero. To receive exactly one encoded `CString`, also require that the terminator ends the range. The latter is the rule for a compact literal in a checked interface. For a borrowed result the storage must stay live and stable through the last use. An adapter that needs an independent value can copy the prefix through the terminator into caller-supplied storage while the grant is live. [Checked literal replay](core/kernel-literals.md#the-terminator-in-a-c-string) · [Shared byte ranges](region-borrows.md#shared-and-mutable-byte-ranges)
+
+| Readable bytes (hex) | First string and remaining bytes | Exactly one encoded string |
+| --- | --- | --- |
+| Empty range, or `41` alone | Missing terminator | Reject |
+| `00` | `c""`, empty remainder | Accept |
+| `FF 00` | `c"\xff"`, empty remainder | Accept |
+| `41 00 42 00` | `c"A"`, followed by `42 00` | Reject |
+
+In the [Agda value model](../examples/CStringLiteral.agda), scanning an encoded string followed by any suffix recovers both. Conversely, encoding a successful result and appending its suffix reconstructs the input. The scan fails exactly when the input contains no zero. Requiring an empty suffix gives the same result as checked literal replay for every input.
+
+A binding must interpret the count according to the actual foreign function. For example, C’s `snprintf` returns the payload length it would have written with sufficient capacity. The count excludes the final terminator. A negative return reports failure. To receive the complete output, require a nonnegative return smaller than the capacity, then take that many bytes plus the terminator. Formatting the three octets `41 00 42` into two bytes leaves `41 00` and returns 3. A scan alone would accept `c"A"` and lose the truncation. With capacity four the same call writes all four bytes in the last table row. [C11 draft, §7.21.6.5](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=343)
+
+The [Rust caller](../examples/c-string-buffer.rs) exercises both buffer sizes, a zero-capacity call, and a complete payload containing `FF`. On x86-64 Linux it passed against both glibc and musl. Run `rustc --edition=2024 c-string-buffer.rs -o check-buffer` and `./check-buffer` in a scratch directory containing the fixture. [Rust’s bounded C-string readers](https://doc.rust-lang.org/core/ffi/struct.CStr.html#method.from_bytes_until_nul)
+
 ### Passing a Boolean or decoding a numeric flag
 
 Consider three exports. The native C function `uint32_t from_bool(_Bool flag)` returns 0 for false and 1 for true. The native `uint32_t decode_byte(uint8_t code)` and the bare Wasm `decode_word : (i32) -> i32` each accept a numeric code. Their Sigmal decoders return `Result Bool Unit`. Input 0 gives `Ok` carrying `Bool.False`, input 1 gives `Ok` carrying `Bool.True`, and every other value of the input type gives `Err` carrying `unit`. The two export adapters report these outcomes as the words 0, 1, and 2 respectively.

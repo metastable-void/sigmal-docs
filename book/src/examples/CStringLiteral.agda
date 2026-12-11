@@ -62,3 +62,62 @@ twoZeros = refl
 
 missingTerminator : ∀ n → replay (next n ∷ []) ≡ nothing
 missingTerminator n = refl
+
+-- A foreign buffer can contain more initialized bytes after its first string.
+data Scan : Set where
+  missing : Scan
+  found : CString → List Byte → Scan
+
+scan : List Byte → Scan
+scan [] = missing
+scan (first ∷ rest) = found end rest
+scan (next n ∷ rest) with scan rest
+... | missing = missing
+... | found s suffix = found (more n s) suffix
+
+_++_ : List Byte → List Byte → List Byte
+[] ++ ys = ys
+(b ∷ bs) ++ ys = b ∷ (bs ++ ys)
+
+scanEncoded : ∀ s suffix → scan (bytes s ++ suffix) ≡ found s suffix
+scanEncoded end suffix = refl
+scanEncoded (more n s) suffix rewrite scanEncoded s suffix = refl
+
+splitExact : ∀ bs s suffix → scan bs ≡ found s suffix → bytes s ++ suffix ≡ bs
+splitExact [] s suffix ()
+splitExact (first ∷ bs) .end .bs refl = refl
+splitExact (next n ∷ bs) s suffix eq with scan bs in scanned
+... | missing with eq
+...   | ()
+splitExact (next n ∷ bs) s suffix eq | found tail rest with eq
+... | refl rewrite splitExact bs tail rest scanned = refl
+
+whole : Scan → Maybe CString
+whole missing = nothing
+whole (found s []) = just s
+whole (found s (_ ∷ _)) = nothing
+
+wholeAgreement : ∀ bs → whole (scan bs) ≡ replay bs
+wholeAgreement [] = refl
+wholeAgreement (first ∷ []) = refl
+wholeAgreement (first ∷ _ ∷ _) = refl
+wholeAgreement (next n ∷ bs) with scan bs | replay bs | wholeAgreement bs
+... | missing | .nothing | refl = refl
+... | found s [] | .(just s) | refl = refl
+... | found s (_ ∷ _) | .nothing | refl = refl
+
+data NoZero : List Byte → Set where
+  empty : NoZero []
+  prepend : ∀ n {rest} → NoZero rest → NoZero (next n ∷ rest)
+
+noZeroMisses : ∀ {bs} → NoZero bs → scan bs ≡ missing
+noZeroMisses empty = refl
+noZeroMisses (prepend n p) rewrite noZeroMisses p = refl
+
+missHasNoZero : ∀ bs → scan bs ≡ missing → NoZero bs
+missHasNoZero [] eq = empty
+missHasNoZero (first ∷ bs) ()
+missHasNoZero (next n ∷ bs) eq with scan bs in scanned
+... | missing = prepend n (missHasNoZero bs scanned)
+... | found s suffix with eq
+...   | ()
