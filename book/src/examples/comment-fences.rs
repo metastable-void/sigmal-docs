@@ -16,6 +16,9 @@ enum Error {
     Utf8,
     Unterminated,
     PositionTooLarge,
+    Escape,
+    NonAsciiByte,
+    InteriorNul,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,24 @@ enum Kind {
     DocLine,
     Block,
     DocBlock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Quote {
+    Text,
+    Name,
+    Bytes,
+    C,
+}
+
+impl Quote {
+    fn delimiter(self) -> char {
+        if self == Self::Name {
+            '`'
+        } else {
+            '"'
+        }
+    }
 }
 
 // Decode across chunks. The provider ends the stream with None and reports failure with Err.
@@ -84,6 +105,86 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
         let start = self.offset;
         while self.eat(c)? {}
         Ok((self.offset - start) / c.len_utf8())
+    }
+
+    // The caller has consumed the first scalar at a token boundary. A bare b
+    // or c starts a name unless an opening quote follows immediately.
+    fn quote_after(&mut self, first: char) -> Result<Option<Quote>, Error> {
+        Ok(match first {
+            '"' => Some(Quote::Text),
+            '`' => Some(Quote::Name),
+            'b' if self.eat('"')? => Some(Quote::Bytes),
+            'c' if self.eat('"')? => Some(Quote::C),
+            _ => None,
+        })
+    }
+
+    fn hex_digit(&mut self) -> Result<u32, Error> {
+        self.take()?
+            .and_then(|c| c.to_digit(16))
+            .ok_or(Error::Escape)
+    }
+
+    fn scalar_escape(&mut self) -> Result<char, Error> {
+        if !self.eat('{')? {
+            return Err(Error::Escape);
+        }
+        let mut value = self.hex_digit()?;
+        for _ in 1..6 {
+            if self.peek()? == Some('}') {
+                break;
+            }
+            value = (value << 4) | self.hex_digit()?;
+        }
+        if !self.eat('}')? {
+            return Err(Error::Escape);
+        }
+        char::from_u32(value).ok_or(Error::Escape)
+    }
+
+    // Text and names are compared in their exact UTF-8 encoding. The sink
+    // holds provisional bytes until the entire token has passed validation.
+    fn quoted(&mut self, form: Quote, mut emit: impl FnMut(u8)) -> Result<(), Error> {
+        let mut has_nul = false;
+        loop {
+            let raw = self.take()?.ok_or(Error::Unterminated)?;
+            if raw == form.delimiter() {
+                if form == Quote::C {
+                    if has_nul {
+                        return Err(Error::InteriorNul);
+                    }
+                    emit(0);
+                }
+                return Ok(());
+            }
+            let scalar = if raw == '\\' {
+                match self.take()?.ok_or(Error::Escape)? {
+                    '\\' => '\\',
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    '0' => '\0',
+                    c if c == form.delimiter() => c,
+                    'u' if form != Quote::Bytes => self.scalar_escape()?,
+                    'x' if matches!(form, Quote::C | Quote::Bytes) => {
+                        let byte = ((self.hex_digit()? << 4) | self.hex_digit()?) as u8;
+                        has_nul |= byte == 0;
+                        emit(byte);
+                        continue;
+                    }
+                    _ => return Err(Error::Escape),
+                }
+            } else {
+                raw
+            };
+            if form == Quote::Bytes && !scalar.is_ascii() {
+                return Err(Error::NonAsciiByte);
+            }
+            has_nul |= scalar == '\0';
+            for byte in scalar.encode_utf8(&mut [0; 4]).bytes() {
+                emit(byte);
+            }
+        }
     }
 
     // Called at a colon outside a quoted form. Leave the next token or line ending buffered.
@@ -177,6 +278,95 @@ fn failure(data: &[u8], failed: bool, expected: Error) {
     }
 }
 
+fn check_quote<I: Iterator<Item = Result<char, Error>>>(
+    mut src: Source<I>,
+    form: Quote,
+    expected: Result<&[u8], Error>,
+    rest: &str,
+) {
+    let first = src.take().unwrap().unwrap();
+    assert_eq!(src.quote_after(first), Ok(Some(form)));
+    let mut bytes = expected.unwrap_or_default().iter().copied();
+    let outcome = src.quoted(form, |byte| {
+        if expected.is_ok() {
+            assert_eq!(bytes.next(), Some(byte));
+        }
+    });
+    assert_eq!(outcome, expected.map(|_| ()));
+    if outcome.is_ok() {
+        assert_eq!(bytes.next(), None);
+        for c in rest.chars() {
+            assert_eq!(src.take(), Ok(Some(c)));
+        }
+        assert_eq!(src.take(), Ok(None));
+    }
+}
+
+fn quoted_sample(data: &[u8], form: Quote, expected: Result<&[u8], Error>, rest: &str) {
+    for cut in 0..=data.len() {
+        let chunks = [&data[..cut], &[], &data[cut..]];
+        check_quote(source(chunks.into_iter(), false), form, expected, rest);
+    }
+    check_quote(source(data.chunks(1), false), form, expected, rest);
+    if let Ok(text) = str::from_utf8(data) {
+        let decoded = Source {
+            chars: text.chars().map(Ok).peekable(),
+            offset: 0,
+        };
+        check_quote(decoded, form, expected, rest);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn check_quotes() {
+    use Error::{Escape, InteriorNul, NonAsciiByte, Utf8};
+    use Quote::{Bytes, Name, Text, C};
+
+    let key = b"a`::\r\n";
+    quoted_sample(b"`a\\u{60}::\r\n`;", Name, Ok(key), ";");
+    quoted_sample(br#"`a\u{60}::\r\n`"#, Name, Ok(key), "");
+    quoted_sample(br#""a`::\r\n""#, Text, Ok(key), "");
+    quoted_sample(b"`a\\`::\n`", Name, Ok(b"a`::\n"), "");
+    quoted_sample(br#""\u{22}\u{5c}n"::x"#, Text, Ok(b"\"\\n"), "::x");
+    quoted_sample(b"``", Name, Ok(b""), "");
+    quoted_sample(br#"b"\x4142\x00\xFF""#, Bytes, Ok(b"A42\0\xff"), "");
+    quoted_sample(br#"c"\xe9""#, C, Ok(b"\xe9\0"), "");
+    quoted_sample(br#"c"\x41""#, C, Ok(b"A\0"), "");
+    quoted_sample(br#"c"\u{0000e9}""#, C, Ok(b"\xc3\xa9\0"), "");
+    quoted_sample("c\"é\"".as_bytes(), C, Ok(b"\xc3\xa9\0"), "");
+    quoted_sample("c\"\u{feff}\"".as_bytes(), C, Ok(b"\xef\xbb\xbf\0"), "");
+    quoted_sample(b"b\"\r\n\"", Bytes, Ok(b"\r\n"), "");
+    quoted_sample(b"\"\r\n\"", Text, Ok(b"\r\n"), "");
+    quoted_sample(b"c\"\r\n\"", C, Ok(b"\r\n\0"), "");
+    quoted_sample(br#""\u{10ffff}""#, Text, Ok(b"\xf4\x8f\xbf\xbf"), "");
+
+    quoted_sample(br#"c"\0""#, C, Err(InteriorNul), "");
+    quoted_sample(br#"c"\x00""#, C, Err(InteriorNul), "");
+    quoted_sample(br#"c"\u{0}""#, C, Err(InteriorNul), "");
+    quoted_sample(br#"b"\u{41}""#, Bytes, Err(Escape), "");
+    quoted_sample("b\"é\"".as_bytes(), Bytes, Err(NonAsciiByte), "");
+    quoted_sample(br#"`\x41`"#, Name, Err(Escape), "");
+    quoted_sample(br#""\u{0000041}""#, Text, Err(Escape), "");
+    quoted_sample(br#""\u{d800}""#, Text, Err(Escape), "");
+    quoted_sample(br#""\u{110000}""#, Text, Err(Escape), "");
+    quoted_sample(br#"c"\x4"#, C, Err(Escape), "");
+    quoted_sample(br#"c"\u{e"#, C, Err(Escape), "");
+    quoted_sample(b"b\"\xff\"", Bytes, Err(Utf8), "");
+    quoted_sample(b"c\"\xc3", C, Err(Utf8), "");
+    quoted_sample(b"\"\\\r\n\"", Text, Err(Escape), "");
+
+    // A failed read leaves open both a scalar escape and a UTF-8 sequence.
+    for prefix in [&b"c\"\\u{e"[..], &b"c\"\\x4"[..], &b"c\"\xc3"[..]] {
+        check_quote(source(prefix.chunks(1), true), C, Err(Error::Delivery), "");
+    }
+
+    let mut src = source(br#"b::[note]::"::[""#.chunks(1), false);
+    let first = src.take().unwrap().unwrap();
+    assert_eq!(src.quote_after(first), Ok(None));
+    assert_eq!(src.at_colon(), Ok((Kind::Block, 4..8)));
+    check_quote(src, Text, Ok(b"::["), "");
+}
+
 fn long_fence() {
     let width = 258;
     let fence = core::iter::repeat_n(b':', width);
@@ -241,4 +431,5 @@ pub extern "C" fn check_comments() {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     check_comments();
+    check_quotes();
 }

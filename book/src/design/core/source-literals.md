@@ -140,3 +140,15 @@ Raw CR and LF are payload in all four forms. A raw CR LF pair occupies one sourc
 | `c"\x00"` | Rejected because the decoded payload contains zero. |
 
 Byte-array symbol construction preserves the complete payload, including a zero byte and the empty sequence. A C-string terminator belongs to the C-string value. Converting between those two values needs an explicit operation specifying whether it includes the terminator. [Symbol constructors](symbols.md#other-symbol-constructors)
+
+### Looking up a field whose name contains a delimiter
+
+The first name below contains a backtick, two colons, CR and LF after the letter `a`. The backtick comes from a scalar escape. The second name uses an escaped backtick and contains only LF after its colons. [Source fixture](../../examples/quoted-keys.sigmal)
+
+```sigmal
+{{#include ../../examples/quoted-keys.sigmal}}
+```
+
+The projections return 17 and 42. Replacing the first name’s `\r\n` with a physical CR LF pair preserves the first key. Replacing it with LF alone makes the record repeat a key, so the unit fails before either projection runs. The `::` inside each name belongs to the key. Scanning for comments before recognizing quoted names would lose the rest of the definition. The C strings contain `E9 00` and `C3 A9 00` respectively.
+
+The [Rust fixture](../../examples/comment-fences.rs) checks the exact decoded contents and the source left after a closing delimiter. It tries a split at every byte, one-byte chunks, and decoded scalars for valid UTF-8. At the prefix `c"\x4`, a confirmed end of input makes the escape incomplete. Receiving `1"` completes the literal with bytes `41 00`. A provider failure leaves the remaining source unknown. [Chunked input](source-tokens.md#checking-a-source-delivered-in-pieces)

@@ -12,7 +12,7 @@ Between tokens, whitespace is exactly the Unicode 17.0.0 `White_Space` property.
 
 The grammar uses the resulting token stream for grouping and statement boundaries. Whitespace can separate two tokens, and a line ending can terminate a line comment. Indentation and newlines do not open scopes or insert semicolons. For example, the two tokens in `f x` still form one application when `x` starts on the next line.
 
-A second initial U+FEFF, or one encountered between tokens, is a lexical error. A U+FEFF inside a text literal, quoted identifier, or comment is part of its contents.
+A second initial U+FEFF, or one encountered between tokens, is a lexical error. A U+FEFF inside a text literal, quoted identifier, or comment is part of its contents. In a C string the raw scalar contributes the UTF-8 bytes `EF BB BF`. A byte string rejects that raw scalar under its ASCII rule. [Literal contents](source-literals.md#literal-contents)
 
 The [standard library uses ASCII names](../compile-units.md#ascii-names-in-the-standard-library). The source language also admits Unicode identifiers.
 
@@ -144,7 +144,7 @@ If the next bytes are `42`, the two colons close the comment and the unit evalua
 
 Bracket runs can also cross chunks. In `::[[a]::b]]]::z`, the single `]` after `a` belongs to the doc text. Of the three brackets after `b`, the last two close the comment together with the colons. The text is `a]::b]` and the next name is `z`.
 
-The Rust fixture starts at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. It also checks malformed UTF-8 and provider failures. Run it with `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and takes no host imports. [Comment fence fixture](../../examples/comment-fences.rs)
+The [Rust fixture](../../examples/comment-fences.rs) starts its comment checks at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. Its [quoted token cases](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover all four quoted forms, malformed UTF-8, and provider failures. Run it with `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and `check_quotes` and takes no host imports.
 
 ### Documentation comments
 
