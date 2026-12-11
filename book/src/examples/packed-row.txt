@@ -1,0 +1,95 @@
+//--- provider.rs
+#![no_std]
+
+#[repr(C, packed)]
+pub struct Row {
+    tag: u8,
+    count: u32,
+    flags: u16,
+}
+
+#[repr(C, packed)]
+pub struct CountFirst {
+    count: u32,
+    flags: u16,
+    tag: u8,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn read_count(
+    rows: *const Row, extent: usize, index: usize, out: *mut u32,
+) -> i32 {
+    if index >= extent / core::mem::size_of::<Row>() {
+        return 0;
+    }
+    // The caller lends initialized rows and a separate, aligned output word.
+    let field = unsafe { &raw const (*rows.add(index)).count };
+    unsafe { out.write(field.read_unaligned()) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn advance(row: Row, step: u32) -> Row {
+    Row {
+        tag: row.tag.wrapping_add(1),
+        count: row.count.wrapping_add(step),
+        flags: row.flags ^ 0x8000,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn echo_count_first(value: CountFirst) -> CountFirst {
+    value
+}
+//--- caller.c
+#include <stddef.h>
+#include <stdint.h>
+
+struct __attribute__((packed)) Row { uint8_t tag; uint32_t count; uint16_t flags; };
+struct __attribute__((packed)) CountFirst { uint32_t count; uint16_t flags; uint8_t tag; };
+
+_Static_assert(offsetof(struct Row, tag) == 0 && offsetof(struct Row, count) == 1 &&
+               offsetof(struct Row, flags) == 5, "packed field offsets");
+_Static_assert(sizeof(struct Row) == 7 && _Alignof(struct Row) == 1, "packed row layout");
+_Static_assert(offsetof(struct CountFirst, count) == 0 && offsetof(struct CountFirst, flags) == 4 &&
+               offsetof(struct CountFirst, tag) == 6, "count-first field offsets");
+_Static_assert(sizeof(struct CountFirst) == 7 && _Alignof(struct CountFirst) == 1, "count-first layout");
+
+extern int32_t read_count(const struct Row *, size_t extent, size_t index, uint32_t *out);
+extern struct Row advance(struct Row, uint32_t step);
+extern struct CountFirst echo_count_first(struct CountFirst);
+
+int check_packed(void)
+{
+    _Alignas(8) struct Row rows[] = {
+        {254, UINT32_C(0xfedcba98), UINT16_C(0x4321)},
+        {19, UINT32_MAX, UINT16_C(0x8765)}
+    };
+    uint32_t out = 0;
+    if (!read_count(rows, sizeof rows, 0, &out) || out != UINT32_C(0xfedcba98))
+        return 1;
+    if (!read_count(rows, sizeof rows, 1, &out) || out != UINT32_MAX)
+        return 2;
+
+    out = 42;
+    if (read_count(rows, sizeof rows - 1, 1, &out) || out != 42)
+        return 3;
+    if (read_count(rows, sizeof rows, SIZE_MAX, &out) || out != 42)
+        return 4;
+
+    struct Row result = advance(rows[1], 3);
+    if (result.tag != 20 || result.count != 2 || result.flags != UINT16_C(0x0765))
+        return 5;
+    if (rows[1].tag != 19 || rows[1].count != UINT32_MAX || rows[1].flags != UINT16_C(0x8765))
+        return 6;
+
+    const struct CountFirst input = {UINT32_C(0x12345678), UINT16_C(0xabcd), 0xef};
+    struct CountFirst returned = echo_count_first(input);
+    if (returned.count != input.count || returned.flags != input.flags || returned.tag != input.tag)
+        return 7;
+    return 0;
+}
+
+#ifdef NATIVE_CALLER
+int main(void) { return check_packed(); }
+#endif

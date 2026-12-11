@@ -21,7 +21,7 @@ In the tested wasm32 Clang build, `size_t` is `unsigned long` and `uint32_t` is 
 
 For this whole-record binding, check that every member and field participates exactly once. Compare the checked carrier and its selected representation for each key. If the description supplies offsets, size, or alignment, compare them with the derived facts. A claimed `tag` offset of 1 fits inside either struct and has the right byte alignment, but the C declaration places it at 0. Reordering the Sigmal fields preserves the mapping. Changing the C order to `count, flags, tag` puts `length` at 0 and changes the stride to 16 or 8 respectively. Only the mapped field bytes determine the Sigmal value.
 
-The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. Special layout attributes, bit-fields, and unions need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
+The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. A [packed scalar struct](#reading-and-passing-a-packed-scalar-struct) selects byte placement explicitly. Bit-fields and unions need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
 
 Run the native check on x86-64 Linux and the Wasm check with Clang, LLD, and WABT. The Wasm export returns zero. Selecting the other target’s word width makes each check return 1.
 
@@ -32,6 +32,37 @@ clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -DPROFILE_WORD
     -c check-record-layout.c -o layout.o
 wasm-ld --no-entry --export=check_layout layout.o -o layout.wasm
 wasm-interp layout.wasm --run-all-exports
+```
+
+## Reading and passing a packed scalar struct
+
+A binding can select the GNU C whole-struct `packed` layout on x86-64 System V LP64 and wasm32 Basic C ABI. For nonempty structs of unsigned integer members of 1, 2, 4, or 8 bytes, with ordinary nonvolatile, nonatomic access and no other layout attributes, use the [member mapping](#checking-the-layout-of-a-borrowed-c-struct) above with a placement alignment of one byte. Place the members consecutively in C declaration order. The struct has alignment one and its stride is the sum of the member sizes. Keep each member’s scalar type, natural alignment, and target byte order in the binding. [GCC’s packed attribute](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Common-Type-Attributes.html) · [Rust type layout](https://doc.rust-lang.org/reference/type-layout.html#the-alignment-modifiers)
+
+| C type | Members in declaration order, with byte offsets | Size and alignment |
+| --- | --- | --- |
+| `Row` | `uint8_t tag` at 0, `uint32_t count` at 1, `uint16_t flags` at 5 | 7 bytes, alignment 1 |
+| `CountFirst` | `uint32_t count` at 0, `uint16_t flags` at 4, `uint8_t tag` at 6 | 7 bytes, alignment 1 |
+
+The [C caller and Rust provider](../examples/packed-row.txt) include a read-only handler for an array of initialized `Row` objects. The caller keeps those objects live and stable and lends a separate, naturally aligned output word. The handler checks `index < extent / 7` before computing an address. It then copies `count` by value using a raw field address and an unaligned read. A borrow of the parent guarantees only byte alignment. Forming a naturally aligned reference to the word requires evidence about its address. [Rust’s unaligned read](https://doc.rust-lang.org/core/ptr/fn.read_unaligned.html#on-packed-structs)
+
+With an eight-byte-aligned base, the first two counts start at offsets 1 and 8. Both reads succeed. With a 13-byte grant, requesting the second row fails and leaves the output unchanged because this handler requires the whole seven-byte row. An index of `SIZE_MAX` also fails before multiplication. The generated LLVM load of `count` uses `align 1` on both targets. Changing the Rust raw address to an ordinary reference produces diagnostic E0793. [Rust diagnostic E0793](https://doc.rust-lang.org/error_codes/E0793.html)
+
+For a by-value call, classify the declared aggregate on the selected ABI. On x86-64 System V, `Row` contains members at offsets that violate their natural alignment, so it has class MEMORY. In `advance(Row, uint32_t)`, the input row goes on the stack. The caller reserves seven writable bytes at alignment one, separate from the input copy, and passes that result address in `rdi` and the step in `esi`. The callee fills the seven result bytes and returns the address in `rax`. For `echo_count_first(CountFirst)`, all three members lie at naturally aligned offsets within the aggregate. Its seven bytes travel in one INTEGER register in each direction. This classification uses the declared offsets even when a particular object happens to start at an aligned address. [System V AMD64 argument and return classification](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+On wasm32 Basic C ABI, both results go to caller-provided storage and both by-value inputs arrive through a pointer to an argument copy. The linked Wasm function `advance` takes three `i32` parameters for result address, argument address, and step. `echo_count_first` takes the first two. Both have an empty Wasm result list. The C caller checks every returned field, including a count that wraps from `UINT32_MAX` to 2. [WebAssembly C calls](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#function-arguments-and-return-values)
+
+To replay the checks, run `split-file packed-row.txt parts` in a scratch directory, then run the following in `parts`. The x86-64 Linux process and the Wasm export both returned zero with rustc 1.100.0. The native caller was tested with GCC 15.2 and Clang 20.1.8, and the Wasm caller with Clang and LLD 20.1.8.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 provider.rs -o provider.o
+cc -std=c11 -O2 -DNATIVE_CALLER caller.c provider.o -o check-packed
+./check-packed
+
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 provider.rs -o provider-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
+wasm-ld --no-entry --export=check_packed caller-wasm.o provider-wasm.o -o packed.wasm
+wasm-interp packed.wasm --run-all-exports
 ```
 
 ## An inline record inside another C struct
