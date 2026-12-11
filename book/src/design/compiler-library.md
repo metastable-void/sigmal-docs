@@ -119,6 +119,20 @@ Change the entry so it calls `hostValue`. An absent import list and a present em
 
 Now have the provider fail just after it delivers that first LF. Try this with the one-line list and with a list that has a second line. In both cases the adapter has received ten bytes. For the one-line list, even the expected length matches. The request has no content digest or verified copy of the list. The caller gets an input diagnostic and its artifact receiver gets no call. A failed lookup supplies no evidence for caching absence. Retrying with the complete pinned list reproduces the original module.
 
+### Resuming a source read at a byte offset
+
+A request selects a revision whose entire source is `"µA"`. The provider offers the first two UTF-8 bytes, `22 C2`, then reports a read failure. Meanwhile the live resolver switches to a revision containing `"éB"`. Both sources are five bytes long.
+
+| First two bytes | Remaining bytes | Source the lexer sees |
+| --- | --- | --- |
+| `22 C2` from the selected revision | `B5 41 22` from that revision | `"µA"` |
+| `22 C2` from the selected revision | `A9 42 22` from the live revision | `"©B"` |
+| `22 C3` from the live revision | `B5 41 22` from the selected revision | `"õA"` |
+
+All three candidates have type `Text`. Only the first supplies the requested source. A provider can resume at byte offset two when it can establish that the saved prefix and the complete remaining range both belong to the selected input. A versioned store can guarantee this for each successful range read. If an interrupted lookup leaves the prefix unverified, the compiler can still use the assembled bytes after checking the whole candidate against an independently pinned copy or content identifier. A matching length or a successful final callback alone cannot establish its identity.
+
+A compiler can also restart the read from byte zero. When resuming at offset two, its decoder needs the pending `C2`; when restarting, it reads the opening quote and that byte again with fresh decoder state. Either route must check the same source. If the read failure prevents recovery, both APIs return `SIGMAL_PROVIDER_FAILED`. The partial scalar supplies no encoding error to cache against the selected revision. [Source delivery rules](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Database example](compile-units.md#selecting-a-unit-before-fetching-its-source)
+
 ## Adapting LLVM and LLD
 
 LLVM provides `LLVMTargetMachineEmitToMemoryBuffer` for relocatable objects. LLD exposes an in-process driver, but its output and diagnostic streams alone do not supply storage for a linked artifact. In LLVM 20.1.8, the Wasm and ELF writers open the selected output name through `FileOutputBuffer`. The reference implementation must adapt the pinned drivers wherever they read, probe, or write storage. A private in-memory filesystem is one possible implementation if it handles every such access and never falls back to the host. Only options whose storage and runtime requirements the embedding supports may reach those drivers. [LLVM object emission](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/include/llvm-c/TargetMachine.h#L215-L216) · [LLD library entry](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42) · [Wasm output](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Writer.cpp#L1725-L1737) · [ELF output](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/Writer.cpp#L2628-L2655)

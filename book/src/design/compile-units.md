@@ -94,6 +94,12 @@ After a successful query, no result row means the root key is absent. A row with
 
 In a separate SQLite run, two connections shared an in-memory database with a table per layer. While one connection inserted the new override in a write transaction, the other could read `Base` but received a lock error on the override table. A fresh lookup after commit found `Patch`. Treating the lock error as a miss would have selected the base without establishing the override’s answer.
 
+The fixture also interrupts a read of `.api` after two bytes. The pending request retains the selected unit, revision, and prefix. A fresh lookup sees the new revision immediately. The pending request can finish when a mirror restores its own revision to the cache. The query below uses a BLOB, so SQLite counts the prefix in bytes and the next byte has SQL position `length(prefix) + 1`. [Resuming the read](compiler-library.md#resuming-a-source-read-at-a-byte-offset) · [SQLite substring positions](https://www.sqlite.org/lang_corefunc.html#substr)
+
+```sql
+{{#include ../examples/resolver-overlay.sql:resume}}
+```
+
 ### When a resolver redirects a dependency
 
 Check the complete result of `Entry` under each of the roots below. Every root supplies the same five logical units with the same source bytes. The keys `.left` and `.right` always select `Left` and `Right`.

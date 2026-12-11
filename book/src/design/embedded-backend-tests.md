@@ -208,6 +208,8 @@ The [Rust fixture](../examples/borrowed-delivery.rs) calls the same C row provid
 
 Give the provider `[17, 0, 42]` and a three-byte scratch slot. While the slot is lent to Rust, the C receiver copies all three bytes into a separate destination. The provider then fills the slot with `A5` (hex). The destination still contains `[17, 0, 42]`. On the next offer the receiver has capacity two and declines. Its previous three bytes survive. A separate test delivers a present empty row as a null pointer and length zero. An offer too large for the provider’s slot never calls the Rust receiver.
 
+A source-read test uses the same C provider with a one-byte slot. The provider reports failure after two bytes, including the first byte of a multibyte scalar. Rust keeps each offered byte before the slot is overwritten. Resuming with the pinned suffix reproduces the selected source. Switching revisions for either half produces a different valid UTF-8 string of the same length. The test compares the assembled bytes with an independent copy of the selected revision. [Source revisions and byte ranges](compiler-library.md#resuming-a-source-read-at-a-byte-offset)
+
 Run these commands in a scratch directory containing the [multi-file backend fixture](../examples/hosted-memory-link.txt) and the Rust fixture. This test links just the C callbacks.
 
 ```sh

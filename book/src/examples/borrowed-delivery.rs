@@ -64,6 +64,15 @@ mod tests {
 
     unsafe extern "C" {
         fn receive_fixture_output(dest: *mut Destination, bytes: *const u8, len: usize) -> c_int;
+        fn visit_fixture_input(
+            slot: *mut u8,
+            capacity: usize,
+            row: *const u8,
+            offered: usize,
+            final_status: c_int,
+            context: *mut c_void,
+            visit: Visitor,
+        ) -> c_int;
     }
 
     #[test]
@@ -110,5 +119,56 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(last_len, Some(0));
         assert_eq!(slot, [7]);
+    }
+
+    fn visit_attempt<F>(slot: &mut [u8], bytes: &[u8], status: c_int, consume: &mut F) -> c_int
+    where
+        F: for<'row> FnMut(&'row [u8]) -> c_int,
+    {
+        // The C provider offers only the supplied bytes and returns status
+        // after the last callback. It retains neither the slot nor the visitor.
+        unsafe {
+            visit_fixture_input(
+                slot.as_mut_ptr(),
+                slot.len(),
+                bytes.as_ptr(),
+                bytes.len(),
+                status,
+                (consume as *mut F).cast(),
+                visit::<F>,
+            )
+        }
+    }
+
+    #[test]
+    fn retry_a_source_read_inside_a_scalar() {
+        let pinned = "\"µA\"".as_bytes();
+        let live = "\"éB\"".as_bytes();
+
+        for (first, retry, expected, matches_pin) in [
+            (pinned, pinned, "\"µA\"", true),
+            (pinned, live, "\"©B\"", false),
+            (live, pinned, "\"õA\"", false),
+        ] {
+            let mut candidate = [0; 5];
+            let mut used = 0;
+            let mut slot = [0; 1];
+            let mut save = |chunk: &[u8]| {
+                if chunk.len() > candidate.len() - used {
+                    return 1;
+                }
+                let end = used + chunk.len();
+                candidate[used..end].copy_from_slice(chunk);
+                used = end;
+                0
+            };
+
+            assert_ne!(visit_attempt(&mut slot, &first[..2], 1, &mut save), 0);
+            assert_eq!(visit_attempt(&mut slot, &retry[2..], 0, &mut save), 0);
+            let source = &candidate[..used];
+            assert_eq!(core::str::from_utf8(source), Ok(expected));
+            assert_eq!(source == pinned, matches_pin);
+            assert_eq!(slot, [0xa5]);
+        }
     }
 }

@@ -60,4 +60,35 @@ SELECT 'present empty source', count(*) = 1 AND count(*) FILTER (
     WHERE unit = 'Patch' AND revision = 3 AND source = X''
 ) = 1 FROM api_input;
 
+-- A lookup stops after two bytes of the UTF-8 source '"µA"'. The next
+-- revision contains '"éB"'. Store the literal sources as raw bytes.
+UPDATE binding SET revision = 4 WHERE field = 'api' AND priority = 0;
+INSERT INTO resident VALUES ('Patch', 4, X'22C2B54122');
+CREATE TEMP TABLE mirror AS SELECT * FROM resident WHERE unit = 'Patch' AND revision = 4;
+CREATE TEMP TABLE pending AS
+SELECT unit, revision, substr(source, 1, 2) AS prefix FROM api_input;
+
+UPDATE binding SET revision = 5 WHERE field = 'api' AND priority = 0;
+INSERT INTO resident VALUES ('Patch', 5, X'22C3A94222');
+DELETE FROM resident WHERE unit = 'Patch' AND revision = 4;
+
+-- ANCHOR: resume
+CREATE TEMP VIEW resume_parts AS
+SELECT pending.prefix, substr(resident.source, length(pending.prefix) + 1) AS suffix
+FROM pending JOIN resident USING (unit, revision);
+-- ANCHOR_END: resume
+
+INSERT INTO checks VALUES ('pinned suffix unavailable', NOT EXISTS (SELECT 1 FROM resume_parts));
+INSERT INTO checks VALUES ('later request sees revision 5',
+    (SELECT source FROM api_input) = X'22C3A94222');
+
+-- Following the live selection for the suffix invents a third valid source.
+INSERT INTO checks VALUES ('mixed revisions spell a third literal',
+    (SELECT hex(pending.prefix) || hex(substr(api_input.source, length(pending.prefix) + 1))
+     FROM pending CROSS JOIN api_input) = '22C2A94222');
+
+INSERT INTO resident SELECT * FROM mirror;
+INSERT INTO checks VALUES ('resume the pinned source',
+    (SELECT hex(prefix) || hex(suffix) FROM resume_parts) = '22C2B54122');
+
 SELECT label FROM checks ORDER BY rowid;
