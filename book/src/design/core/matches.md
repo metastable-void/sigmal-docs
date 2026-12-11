@@ -110,6 +110,17 @@ Each bound name scopes over that arm's result. The same name may be used in anot
 
 In a field-binder list, each bare `_` occupies one slot and introduces no source name. It can appear several times. A quoted underscore binds an ordinary name, so `` Cons(_, `_`, _) => `_` `` returns the head. With three unnamed fields, that quoted reference would need an outer binding. A bare `_` in the arm result is a separate hole. Field binders install no lexical defaults. The usage checker treats an unnamed field as it would a field bound to a fresh, unused name under the same contract. [Standalone constructor bindings](syntax.md#destructuring-bindings) · [Cleanup in a consuming match](../owned-fields.md#cleanup-after-destructuring)
 
+A constructor can itself have the quoted name `` `_` ``. In the following unit, the quoted underscore in the arm selects that constructor. The bare underscore inside the parentheses leaves its field unnamed.
+
+```sigmal
+Nat = .std.core.prelude.Nat;
+Choice = #{ `_`(n : Nat); Other; };
+read = \ (v : Choice) -> Nat = ^ v { `_`(_) => 7; Other => 9; };
+read (Choice.`_` 4)
+```
+
+The result is `7`. Calling `read Choice.Other` gives `9`. Removing the `Other` arm fails coverage because both constructors are possible for `v`. [Quoted identifiers](source-tokens.md#quoted-identifiers)
+
 A later field can depend on an unnamed one. In this example, the first field of `Pack` supplies the type of `x` and the argument type of `f`.
 
 ```sigmal
@@ -124,7 +135,7 @@ While checking the branch, keep its stored type as a fresh variable in the typin
 
 ## Matching a field with a second match
 
-Resolve each arm’s constructor key in the family of the scrutinee, before introducing that arm’s field binders. Two arms in the same match that resolve to the same key are an error, even if their results agree. For example, `Some(x)` and `` `Some`(y) `` both select the constructor named `Some`. An injected key that normalizes to that symbol also duplicates it. Reordering the arms cannot resolve the duplicate.
+Each arm covers exactly one constructor key. Resolve that key in the family of the scrutinee before introducing the arm’s field binders. Two arms in the same match that resolve to the same key are an error, even if their results agree. For example, `Some(x)` and `` `Some`(y) `` both select the constructor named `Some`. An injected key that normalizes to that symbol also duplicates it. Reordering the arms cannot resolve the duplicate.
 
 The names inside the parentheses bind the constructor’s fields. `Some(None)` binds the name `None` to whatever the field contains. To test which constructor that value has, match on it in the arm body. `Some(Some(x))` is outside the first profile’s pattern grammar.
 
