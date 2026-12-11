@@ -9,9 +9,10 @@ open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Nat using (Nat; zero; suc; _+_)
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import FunctionTerms using (_≡_; refl; cong; sym; _∙_)
-open import WellFounded using (_<_; z≤; s≤; predecessors)
+open import WellFounded using (_≤_; _<_; z≤; s≤; predecessors)
 open import DependentReductions using (nil; cons)
-open import TargetWord using (Word; value; fill; double; add-suc; double-suc; prepend; bits; replay; round-trip; exact-bits)
+open import TargetWord using (Word; value; fill; double; add-suc; double-suc; prepend; bits;
+                              replay; round-trip; exact-bits; extend; same-number)
 open import IntegerConversions using (Empty; absurd; impossible; justValue)
 
 digit : Bool → Nat → Nat
@@ -224,6 +225,86 @@ readS-value {w} (wrap x) with separate w x | join-separate w x
 ... | parts false lo | eq rewrite packed-value lo = cong (λ y → just (wrap y)) eq
 ... | parts true lo | eq rewrite packed-value (invert lo) | twice lo =
   cong (λ y → just (wrap y)) eq
+
+module Conversions where
+  -- Unsigned words use all bits for a nonnegative payload. Each sign tag of
+  -- a signed word uses one fewer bit for its natural payload.
+  Includes : Nat → Nat → Set
+  Includes s d = ∀ n → n < limit s → n < limit d
+
+  zero-fits : ∀ d → 0 < limit d
+  zero-fits zero = s≤ z≤
+  zero-fits (suc d) = grow-bound false 0 (limit d) (zero-fits d)
+
+  from-widths : ∀ {s d} → s ≤ d → Includes s d
+  from-widths {d = d} z≤ zero _ = zero-fits d
+  from-widths z≤ (suc n) (s≤ ())
+  from-widths {suc s} {suc d} (s≤ le) n bound with split n | restore n
+  ... | half b q | refl = grow-bound b q (limit d) (from-widths le q (shrink-bound b q (limit s) bound))
+
+  to-widths : ∀ s d → Includes s d → s ≤ d
+  to-widths zero d fits = z≤
+  to-widths (suc s) zero fits with fits 1 (grow-bound true 0 (limit s) (zero-fits s))
+  ... | s≤ ()
+  to-widths (suc s) (suc d) fits = s≤ (to-widths s d λ n bound →
+    shrink-bound false n (limit d) (fits (double n) (grow-bound false n (limit s) bound)))
+
+  record Codec (A : Set) : Set where
+    constructor codec
+    field
+      integer : A → Int
+      fromInt : Int → Maybe A
+      preserves : ∀ n {x} → fromInt n ≡ just x → integer x ≡ n
+      recovers : ∀ x → fromInt (integer x) ≡ just x
+  open Codec
+
+  unsignedAt : ∀ w → Codec (Scalar (unsigned {w}))
+  unsignedAt w = codec (λ x → pos (asUnsigned x)) (readU w) (readU-exact w) readU-value
+
+  signedAt : ∀ w → Codec (Scalar (signed {w}))
+  signedAt w = codec asInt (readS w) (readS-exact w) readS-value
+
+  check : ∀ {A B} → Codec A → Codec B → A → Maybe B
+  check src dst x = fromInt dst (integer src x)
+
+  negative-fails : ∀ s d (lo : Word s) →
+                   check (signedAt s) (unsignedAt d) (wrap (join true (invert lo))) ≡ nothing
+  negative-fails s d lo rewrite negative-exact lo = refl
+
+  sound : ∀ {A B} (src : Codec A) (dst : Codec B) x {y} →
+          check src dst x ≡ just y → integer dst y ≡ integer src x
+  sound src dst x = preserves dst (integer src x)
+
+  complete : ∀ {A B} (src : Codec A) (dst : Codec B) x y →
+             integer dst y ≡ integer src x → check src dst x ≡ just y
+  complete src dst x y eq = cong (fromInt dst) (sym eq) ∙ recovers dst y
+
+  unique : ∀ {A} (dst : Codec A) x y → integer dst x ≡ integer dst y → x ≡ y
+  unique dst x y eq = justValue (sym (recovers dst x) ∙ (cong (fromInt dst) eq ∙ recovers dst y))
+
+  through : ∀ {A B C} (src : Codec A) (mid : Codec B) (dst : Codec C) x {y} →
+            check src mid x ≡ just y → check mid dst y ≡ check src dst x
+  through src mid dst x ok = cong (fromInt dst) (sound src mid x ok)
+
+  -- Keep every unsigned bit and supply a clear sign bit in the wider destination.
+  widen : ∀ {w} extra → Scalar (unsigned {w}) → Scalar (signed {suc w + extra})
+  widen extra (wrap lo) = wrap (join false (extend extra lo))
+
+  widened-value : ∀ {w} extra (x : Scalar (unsigned {w})) →
+                  asInt (widen extra x) ≡ pos (asUnsigned x)
+  widened-value extra (wrap lo) = positive-exact (extend extra lo) ∙ cong pos (same-number extra lo)
+
+  ff = fill 8 true
+
+  negative-to-unsigned : check (signedAt 7) (unsignedAt 15) (wrap ff) ≡ nothing
+  negative-to-unsigned = refl
+
+  unsigned-through-signed-byte : check (unsignedAt 7) (signedAt 7) (wrap ff) ≡ nothing
+  unsigned-through-signed-byte = refl
+
+  unsigned-to-signed-sixteen : check (unsignedAt 7) (signedAt 15) (wrap ff) ≡ just (widen 7 (wrap ff))
+  unsigned-to-signed-sixteen =
+    complete (unsignedAt 7) (signedAt 15) (wrap ff) (widen 7 (wrap ff)) (widened-value 7 (wrap ff))
 
 -- Floating-point interface inputs are already bit patterns in the stated format.
 readBits : ∀ {w} (f : Format w) → List Bool → Maybe (Scalar f)

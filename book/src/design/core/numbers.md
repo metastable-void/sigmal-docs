@@ -120,6 +120,25 @@ For positive source and destination widths *s* and *d*, the following tests deci
 
 An unsigned source can reach 2<sup>*s*</sup> − 1, and a signed destination stops at 2<sup>*d*−1</sup> − 1. Thus an unsigned byte widens exactly to a signed 16-bit integer. At a signed destination of eight bits, 127 succeeds and 128 fails. In the reverse direction, increasing the unsigned destination to 16 bits still leaves −1 outside its range. These checks depend only on the source and destination carriers, even when both use the same register representation.
 
+The two endpoints of each source range prove inclusion in every direct case. In every other case there is a source value the destination cannot hold. Between two unsigned types with *s* > *d*, take 2<sup>*d*</sup>. For a signed destination, take 2<sup>*d*−1</sup> when the signed source is wider or the unsigned source is at least as wide. From signed to unsigned, take −1, including at signed width one, whose values are −1 and 0.
+
+### Checking a conversion across signedness
+
+Interpret the source word as its mathematical `Int` using the source signedness. A destination word is the correct result exactly when its own integer interpretation gives that same `Int`. A checker can reuse the range checks and constructors for closed word literals. An executable implementation can compare bounds and extend or truncate directly. The conversion still constructs a value at the destination type when the carriers have different brands and identical ranges. [Checked word decoding](kernel-literals.md#checking-the-integer-payload-against-its-width)
+
+| Source | Destination | Result |
+| --- | --- | --- |
+| `I8` with bits `FF` (−1) | `U16` | `Err`. Sign-extending to `FFFF` and truncating back would recover the source bits, but `FFFF` at `U16` represents 65,535. |
+| `U8` with bits `FF` (255) | `I16` | 255 directly, with bits `00FF`. Every unsigned byte fits. |
+| The same `U8` | `I8` | `Err`. At this destination the bits `FF` represent −1. |
+| `U8` with bits `07` | `I8` | `Ok 7`. The conversion has the same result type as in the preceding row. |
+
+If conversion from `S` to `M` succeeds, converting its result to `D` tests the same integer as converting directly from `S` to `D`. Both final range checks agree, and on success they produce the same destination word. An API can include the source type in its error details. If the first step fails, its error remains observable. For example, converting unsigned 255 through `I8` fails even though direct widening to `I16` returns 255.
+
+A generic caller can take `convert : S -> Result D E` explicitly. For a pair with exact `widen : S -> D`, pass `\ (x : S) -> Result D E = Result.Ok D E (widen x)`. The generic body can handle either operation with one match. A proof about an arbitrary supplied function also needs evidence of its numeric contract. [Laws on supplied operations](../typeclasses.md#laws-and-optimization)
+
+The [Agda fixture](../../examples/WordCarriers.agda) proves the success criterion, uniqueness of the destination word, and the intermediate-step rule for signed and unsigned words at arbitrary positive widths. It also proves that every natural payload fitting one bit width fits another exactly when the first width is at most the second. A signed word uses one fewer bit for the payload of each sign tag. Even at signed width one, its negative tag rules out direct conversion to any unsigned type. For unsigned-to-signed widening, the fixture keeps every source bit, zero-extends as needed, and adds a clear sign bit. This preserves the integer even when the source’s high bit is set.
+
 ## Extracting a chosen number of bits
 
 For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
