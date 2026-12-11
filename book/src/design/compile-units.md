@@ -42,7 +42,7 @@ The first two clients must get the same outcomes whether the resolver supplies s
 
 ## Values imported from another unit
 
-A resolver can supply a unit as source or as a checked interface. For the same unit revision and kernel profile, a consumer must get the same typing judgments through either route. For instance, a value constructed with a producer's nominal type can be passed to another consumer of that type through either route. The interface carries the identity needed to check the call. [Checking values across compile units](checked-interfaces.md)
+A resolver can supply a unit as source or as a checked interface. For the same unit revision, resolved inputs, and kernel profile, a consumer must get the same typing judgments through either route. For instance, a value constructed with a producer's nominal type can be passed to another consumer of that type through either route. Checking the source can also depend on an import used only in a discarded expression. [Checking values across compile units](checked-interfaces.md) · [Reusing a source check](checked-interfaces.md#when-a-discarded-expression-depends-on-an-import)
 
 | What the producer returns | What the consumer can check |
 | --- | --- |

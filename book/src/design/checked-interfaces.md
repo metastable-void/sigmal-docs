@@ -95,7 +95,7 @@ The [proof replay rules](core/index.md#checking-an-imported-declaration-again) s
 
 ## Checking a separately supplied value
 
-A consumer checking the same logical unit revision under the same profile must obtain the same type, conversion judgments, and usable constructors whether the resolver supplies source or checked core. A checked interface identifies the unit's result and type, and carries or references the declarations needed by the consumer. What must travel depends on the use.
+A consumer checking the same logical unit revision, resolved inputs, and profile must obtain the same type, conversion judgments, and usable constructors whether the resolver supplies source or checked core. A checked interface identifies the unit's result and type, and carries or references the declarations needed by the consumer. What must travel depends on the use.
 
 | Consumer use | Information needed |
 | --- | --- |
@@ -224,6 +224,23 @@ Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a 
 | `T : $ { 0 } = $ { 0 };` | Reject the producer’s declaration. Its initializer lives in `$ { 1 }`. |
 
 The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
+
+### When a discarded expression depends on an import
+
+Suppose `.T` supplies a transparent type in `$ { 1 }`. This producer discards a function and returns a universe.
+
+```sigmal
+_ = \ (x : .T) -> $ { 0 } = x;
+$ { 0 }
+```
+
+When `.T` supplies `$ { 0 }`, the function checks and the producer returns `$ { 0 } : $ { 1 }`. If the same lookup later supplies `$ { 0 } -> $ { 0 }`, the function body fails. Its variable `x` now has a function type where the annotation requires a small type. Reducing the outer `let` first would give the same closed term `U 0` in both cases. Only the first source check succeeds. [Checking discarded bindings](core/syntax.md#underscores-in-bindings-and-arguments)
+
+A cached **source check** must account for the inputs its verdict relied on. Here those include the selection at `.T` and the transparent definition used to check the function body. The final term mentions neither. Replaying the original input snapshot suffices to reuse an established check under the same profile. To reuse it under a different root, establish that the relevant observations still hold there, or recheck the affected judgments. For instance, if `.T` now supplies `{ X = $ { 0 }; X }`, the initializer checks again by conversion. An implementation can keep these dependencies with the source check even when it stores the closed result separately. [Resolver dependencies](compile-units.md#requests-dependencies-and-cycles) · [Build snapshots](compilation.md#comparing-build-inputs)
+
+A resolver can independently supply the closed core input `U 0 : U 1`. Checking it needs no lookup of `.T`. To use it as a cached result of the source above, the cache must also associate that value with the successful source check. The alternative result `$ { 0 } -> $ { 0 }` passes the very same exported type check. A client can tell the two values apart. Given the producer as `.result`, the function `\ (x : .result) -> $ { 0 } = x` checks for the original result and fails for the alternative.
+
+The [finite-kernel fixture](../examples/FunctionNormalization.agda) checks all three provider bodies, both closed candidates, and the client. The raw `let` step that drops the unused function is the same in every context.
 
 ### Replaying a proof about a target-sized word
 

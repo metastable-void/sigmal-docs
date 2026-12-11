@@ -444,6 +444,39 @@ opaqueDependency = refl
 invalidDependency : replayAgainst (local nil (U 0) (U 0)) ≡ rejected
 invalidDependency = refl
 
+module DiscardedDependency where
+  -- The discard checks the function above and returns U 0.
+  producer = Let consumerType consumer (U 0)
+
+  raw-step : ∀ Γ → Reduce Γ producer (U 0)
+  raw-step Γ = letR
+
+  underProvider : Term → Outcome
+  underProvider body = outcome (WithBudget.replay 4 (local nil (U 1) body) (U 1) producer)
+
+  typeFunction = Pi (U 0) (U 0)
+  alias = Let (U 1) (U 0) (var 0)
+
+  original-provider : underProvider (U 0) ≡ accepted
+  original-provider = refl
+
+  equivalent-provider : underProvider alias ≡ accepted
+  equivalent-provider = refl
+
+  changed-provider : underProvider typeFunction ≡ rejected
+  changed-provider = refl
+
+  -- Both candidates check in the empty context. The two replayAgainst
+  -- checks above distinguish them when a client uses the result as a type.
+  closedCandidate : Term → Outcome
+  closedCandidate candidate = outcome (WithBudget.replay 4 nil (U 1) candidate)
+
+  old-result : closedCandidate (U 0) ≡ accepted
+  old-result = refl
+
+  other-result : closedCandidate typeFunction ≡ accepted
+  other-result = refl
+
 -- Two type fields and an item of the outer type, after name resolution.
 twoCarriers : Context
 twoCarriers = param (param (param nil (U 0)) (U 0)) (var 1)
