@@ -21,6 +21,21 @@ The same rules apply when a [nominal record is destructured](core/syntax.md#dest
 
 A record can have a cleanup operation that expects both handles, or an invariant that a caller could break by moving one alone. Its published safe contract must identify that whole-record obligation. A consuming projection or wildcard expansion cannot bypass it. To offer a split, provide a checked operation that takes the intact owner, discharges or transfers its obligations, and returns the resulting owners with their own contracts. The consumer needs no knowledge of the record's storage layout. [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
 
+### Borrowing in a record initializer
+
+Suppose `h` owns a handle, `tag` borrows it for one call and returns a copyable tag, and `pass` takes and returns ownership. This block returns the handle.
+
+```sigmal
+{
+    r = &{ mark = tag h; owner = pass h; };
+    r.owner
+}
+```
+
+Check each initializer at its written position. The borrow for `mark` ends before `owner` takes the handle. Exchanging the fields gives `&{ owner = pass h; mark = tag h; }`. Both literals have the same core type, and substituting their local definitions gives the same term at each key. The second literal fails the usage check at `tag h`, even when the caller projects only `owner`. To inspect the handle after moving it, write `&{ owner = pass h; mark = tag owner; }`. The later initializer can borrow from the field that now owns it.
+
+The fixture checks the two field projections by key and runs the ownership check on the typed local definitions in written order. Sorting fields for type comparison or eliminating an unused projection during optimization must preserve that usage judgment. [Record initializer fixture](../examples/RecordInitializers.agda) · [Field initializer scope](core/syntax.md#scope-of-record-initializers)
+
 ### When a stored field is indexed by a moved handle
 
 A device can return an owner together with a stamp that describes the handle it issued. Suppose `Packet` has fields `handle : H` and `stamp : Stamp handle`. The handle owns one grant and can move independently. The stamp is a stored, copyable value of fixed layout. Reading it requires neither a loan of the handle nor a call to the device. With these contracts, a client that owns `q : Packet` can return the following packet.

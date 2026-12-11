@@ -15,6 +15,7 @@ open import RecordFieldComparison using (Field; labelled; Attempt; andThen; done
                                          pending; module Using)
 open import RecordLiteralChecking using (Projection; projectIn)
 import LexicalDefaults as Defaults
+import HandleTransfer as H
 
 -- Name resolution and constraint solving supply a key, type and initializer.
 -- Both terms are in scope immediately before that field's local definition.
@@ -196,3 +197,40 @@ module Cases where
 
   constant-nat : observe Δ schema (done (usingSelector (Lam B (U 0) (var 6)))) ≡ invalid
   constant-nat = refl
+
+module OwnedFields where
+  -- Nearest inputs are h, pass, tag, H, Tag. Use key 0 for mark and 1 for owner.
+  tagType = var 4
+  handleType = var 3
+  readTag = App (var 2) (var 0)
+  move = App (var 1) (var 0)
+  declaration = labelled 0 tagType ∷ labelled 1 (ren suc handleType) ∷ []
+
+  readFirst = add (add start 0 tagType readTag) 1 (ren suc handleType) (ren suc move)
+  movedFirst = add start 1 handleType move
+  readOld = add movedFirst 0 (ren suc tagType) (ren suc readTag)
+  readNew = add movedFirst 0 (ren suc tagType) (App (var 3) (var 0))
+
+  project = projectWritten 6 H.context declaration
+  runUsage : Written → Attempt H.Usage
+  runUsage fields = andThen (project fields 1) λ r →
+    done (H.usage (H.handle ∷ H.transferFn ∷ H.borrowFn ∷ []) (H.atBinding 0) (Result.typed r))
+
+  -- Closing the local definitions gives the same two field terms in either order.
+  fieldValue : Written → Nat → Attempt Term
+  fieldValue fields k = andThen (project fields k) (λ p → done (Result.value p))
+  old-mark : fieldValue readOld 0 ≡ done readTag
+  old-mark = refl
+  first-mark : fieldValue readFirst 0 ≡ done readTag
+  first-mark = refl
+  old-owner : fieldValue readOld 1 ≡ done move
+  old-owner = refl
+  first-owner : fieldValue readFirst 1 ≡ done move
+  first-owner = refl
+
+  read-before-move : runUsage readFirst ≡ done H.transferred
+  read-before-move = refl
+  spent-owner : runUsage readOld ≡ done H.unavailable
+  spent-owner = refl
+  current-owner : runUsage readNew ≡ done H.transferred
+  current-owner = refl
