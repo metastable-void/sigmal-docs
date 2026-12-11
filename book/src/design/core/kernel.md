@@ -225,6 +225,29 @@ term         = (ctor Same Refl) Unary z
 claimed type = Same Unary (identity Unary z) z
 ```
 
+The family type `(A : U 0) -> A -> A -> U 0` itself lives in `U 1`. Once applied, `Same Unary z z` lives in `U 0`. In the constructor signature `Refl : Same A x x`, the result uses the parameter `x` twice. Removing the index binder `y` leaves both occurrences bound to `x`. Hence `Same.Refl` takes exactly `A` and `x`.
+
 The constructor application has type `Same Unary z z`. Unfolding `identity` and applying its two lambdas reduces the first endpoint of the claim to `z`, so the term checks. Now change only the last endpoint to `(ctor Unary Next) z`. At the last index, the inferred type has `Zero` and the claim has `Next z`. Those constructor heads differ, so the claim fails conversion.
 
+The unit body binds `identity`, then `proof`, and returns `proof`. Contracting both lets in the raw syntax leaves the same witness whether the annotation used `z` or `Next z`. Replay checks the initializer against its annotation before accepting the returned value.
+
 There is a second test for clients of a checked interface. Give the client an opaque declaration for `identity` at the same function type. The application at `Unary` and `z` stays neutral. Reflexivity alone cannot discharge this version of the claim. If a producer instead declares the identity transparent and its required body is unavailable, replay needs that dependency to finish. The [Agda fixture](../../examples/DependentReductions.agda) checks the closed proof and eliminates a hypothetical equality of zero with its successor.
+
+### Replaying reflexivity with distinct variables
+
+In the same source unit, replace the final expression `proof` with these two definitions and their result.
+
+```sigmal
+first = \ (A : $ { 0 }) (a : A) (b : A) -> A = a;
+keep = \ (n : Unary) (m : Unary) -> Same Unary (first Unary n m) n =
+    Same.Refl Unary n;
+keep
+```
+
+Check the body of `keep` with fresh `n` and `m`. The expected type reduces to `Same Unary n n`. Changing only its last endpoint to `m` fails. Changing only the proof to `Same.Refl Unary m` also fails, as does exchanging the arguments in `first Unary m n` while keeping the rest of the original definition. A test that supplies zero for both variables would accept all three changes.
+
+More generally, take a witness already checked at `Same A x x` and a well-formed claim `Same A l r` with the same resolved family and carrier. To reuse that witness, conversion must identify `x` with each of `l` and `r`. The head of the applied family stays rigid, so conversion compares the corresponding arguments. Conversely, those two conversions suffice to check the witness at the claimed type. A caller can still supply a parameter `p : Same A l r` and return `p` directly when `l` and `r` are distinct variables. Its declared type already matches the claim. [Conversion of neutral applications](#comparing-applications-of-an-assumed-function)
+
+This example catches an error in a checked interface. Suppose its copy of the constructor signature gives `Refl` the type `(A : U 0) -> (x : A) -> Same Unary Zero Zero`, where `Zero` denotes `Unary.Zero`. This is a well-formed function type with the right number of arguments. Using it as an assumption accepts the original closed example but rejects the body of `keep`. A consumer resolves the constructor key in the checked family and derives its signature there. If it uses a separately supplied signature, that signature must convert to the derived one under the binders. [Constructor references](kernel-inductives.md#core-forms)
+
+The [Agda replay fixture](../../examples/ClosedIdentityReplay.agda) runs the finite function checker on the two local definitions and their returned proof, then checks `keep` with both binders. A signature that unfolds to the derived one passes. The fixture also proves the endpoint criterion for any rigid family head in that fragment. Its inputs are elaborated terms and signatures for already checked families. Parameter inference and [comparison of structural families](kernel-inductives.md#comparing-separately-declared-families) precede this replay.
