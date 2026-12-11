@@ -8,7 +8,7 @@ The numbered decisions link to the chapters that define the rules. The sections 
 
 | Topic | What the first profile settles | What remains open |
 | --- | --- | --- |
-| Universe levels | A record can store independent selectors `row : Nat` and `col : Nat` and a type at `$ { f row col }`. | Can a level depend on both `n : Nat` and `i : Fin n`, where the second selector’s type depends on the first? [Universe formation](implementation-gaps.md#k3-universe-formation) |
+| Universe levels | A record can store independent selectors. Two counts [represent a length and a bounded position](core/kernel-records.md#computing-a-level-from-a-bounded-position) and can jointly select a carrier’s level. | Can a level depend on both `n : Nat` and `i : Fin n`, where the second selector’s type depends on the first? [Universe formation](implementation-gaps.md#k3-universe-formation) |
 | Proof exchange | A consumer checks the term at its claimed type with its transitive dependencies and the selected kernel profile. | How should producers encode that material so an independent checker can read it? [Proof replay](implementation-gaps.md#k10-trusted-code-and-proof-replay) |
 | Ownership | A checked interface can say that a function returns a shared view into either of two inputs. Both owners must stay live while the view can be used. | How should authors write usage contracts, and how should a producer encode them for a separately checked caller? [Safe interfaces](implementation-gaps.md#o1-enforcing-safe-authority) |
 | Foreign layouts | An explicit mapping describes ordinary C struct members, their offsets, and the target alignment. | How should a binding describe a packed struct or a bit-field? [Foreign bindings](implementation-gaps.md#f1-describing-a-binding) |

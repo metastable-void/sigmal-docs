@@ -90,6 +90,29 @@ Reusing a right-hand position could change the level. Define `gap row column` as
 
 Compare the [record types](#structural-comparison) themselves by their keys. Exchanging the declarations of `row` and `column` preserves the record. Changing the carrier to `$ { f column row }` can preserve its universe bound while changing the field type. With `f = λ i j. i`, `row = 0`, and `column = 1`, the original declaration accepts `Cell = Nat` and `cell = 7`. The changed one requires `Cell : $ { 1 }` and rejects that initializer. The [Agda fixture](../../examples/UniverseBounds.agda) checks the original package.
 
+### Computing a level from a bounded position
+
+Suppose the level of a stored type depends on the length of a sequence and a particular position in it. A library supplies `f : \ (n : Nat) -> Fin n -> Nat`. The existing rule for two independent natural fields can represent every valid input to `f`. Store the number of elements before and after the selected element.
+
+```sigmal
+&{
+    before : Nat;
+    after : Nat;
+    Cell : $ { f (width before after) (place before after) };
+    cell : Cell;
+}
+```
+
+Define `width b a = S (plus b a)` with the ordinary natural-number equations `plus 0 a = a` and `plus (S b) a = S (plus b a)`. Reducing on the first argument gives the required length at each step of `place`. The ordinary function `place b a` returns position `b` at type `Fin (width b a)`. With zero elements before the selection it returns the first position. Each successor adds one element to the length and advances the position once. At `before = 1`, `after = 2`, the result is position 1 in a sequence of length 4. Length zero has no selected position. [Bounded naturals](../collections.md#indexing-a-vector-with-a-bounded-natural)
+
+The contribution of `Cell` is the joint bound over `b` and `a` of `S (f (width b a) (place b a))`. For example, let `f` count the elements after the position. In the length-four example `f` gives 2, so the `Cell` initializer may be `$ { 1 }` with `cell = $ { 0 }`. Using `Cell = $ { 0 }` fails the exact-level check.
+
+Every `i : Fin n` determines the two counts. Decoding them recovers the pair of the original length and its index. Encoding a decoded pair of counts also recovers both counts. Thus a finite number bounds the field levels on all count pairs exactly when it bounds them on all valid positions. The [Agda fixture](../../examples/BoundedPositionLevels.agda) proves both round trips by induction and uses the first to transport an upper bound back to the original position. Reflexivity alone does not recover a variable position.
+
+Dropping an index that disappears from a level expression can change the numerical bound. Suppose `f n i` ignores `i`, returning 5 at length zero and 0 at every positive length. Every valid position gives field level 1. Ranging over all natural lengths would also admit zero and give a maximum of 6. The fixture checks both conclusions. The independent-selector rule can drop an unused selector because each of its domains is inhabited. For `Fin n`, that premise fails at zero.
+
+This representation has public fields `before` and `after`. An interface that promises fields `n : Nat` and `i : Fin n` has a different record type. Allowing `Cell : $ { f n i }` directly in that interface still requires a formation rule for selectors with dependent domains. [Open universe question](../open-questions.md#where-to-start)
+
 ### Forwarding a stored level
 
 With the [universe-generic identity](syntax.md#bindings-and-functions) in scope, this function typechecks without inspecting the contents of its argument.
