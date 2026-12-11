@@ -64,7 +64,10 @@ module WrapClient (brand : N) where
   receive : generic N → concrete
   receive w = w
 
-  agreement : (x : N) → read (receive (wrap (cell x))) ≡ x
+  makeFromRow : Cell N → concrete
+  makeFromRow = wrap
+
+  agreement : (x : N) → read (receive (makeFromRow (cell x))) ≡ x
   agreement x = refl
 
 data Vec (A : Set) : N → Set where

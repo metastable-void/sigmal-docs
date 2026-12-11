@@ -8,7 +8,8 @@ Manual = RecordBox (.std.core.TextSym "Item") Row;
 
 created : Cell Nat = &{ Wrap = 7; };
 received : Manual = created;
-explicit : Id = Manual.Wrap (&{ Wrap = 11; });
+make : Row -> Id = Manual.Wrap;
+explicit : Id = make (&{ Wrap = 11; });
 unwrap = \ (x : Id) -> Row = ^ x { Wrap(r) => r; };
 same : Id = Id.Wrap (unwrap received);
 &{ first = same.Wrap; second = (unwrap explicit).Wrap; }
