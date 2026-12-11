@@ -9,7 +9,7 @@ static int yylex(void);
 static void yyerror(const char *message);
 static const char *key_name(int index);
 %}
-%token NAME ATOM ARROW ARM_ARROW
+%token NAME ATOM ARROW ARM_ARROW WILDCARD
 /* At operand start a following brace belongs to the unquoted sigil. */
 %nonassoc BARE_SIGIL
 %nonassoc '{'
@@ -24,6 +24,7 @@ definition
     : key '=' expression ';' { printf("define %s\n", key_name($1)); }
     | key ':' annotation '=' { puts("binding annotation"); }
       expression ';' { printf("define %s\n", key_name($1)); }
+    | '&' '{' WILDCARD '}' '=' expression ';' { puts("open fields"); }
     ;
 expression
     : spine
@@ -177,6 +178,8 @@ static int yylex(void) {
         return ARROW;
     if (strcmp(s, "=>") == 0)
         return ARM_ARROW;
+    if (strcmp(s, "...") == 0)
+        return WILDCARD;
     if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@", s[0]) != NULL)
         return (unsigned char)s[0];
     fprintf(stderr, "unknown fixture token: %s\n", s);
