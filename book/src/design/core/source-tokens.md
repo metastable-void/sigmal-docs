@@ -36,6 +36,8 @@ Check the complete UTF-8 input in one buffer, then split it in two at each inter
 | The `b` before the opening quote | The adjacent quote makes `b` a byte-string prefix. |
 | The first two colons after `an apparent closer ]` | The third colon makes this run too long to close the comment. The later `]::` closes it. |
 
+Source locations use byte offsets in the delivered unit’s UTF-8 image. For example, start a unit with U+FEFF, then `:::µ🦀` and CR LF. The doc comment’s text occupies `[6,12)`, and the next token can start at 14. The [scanner fixture](../../examples/comment-fences.rs) checks both offsets for each two-piece byte split and for a stream of decoded scalars. [Locations reported to an embedding host](../compiler-library.md#locating-a-diagnostic-in-source)
+
 Prepending the UTF-8 BOM `EF BB BF` gives the same result, including with a cut inside the mark. Inserting that byte sequence immediately before the final reference to `é` instead gives a lexical error, even when the provider starts a new piece at the mark. A resolver supplying decoded text can repeat the test at scalar boundaries. The compiler may assemble the whole source before lexing it.
 
 End of input and a failed delivery have different consequences. The bytes `34 32 3A 3A 20 C2` begin the unit `42` followed by a line comment. If these are the complete bytes, the trailing `C2` is malformed UTF-8. If `B5` follows, the comment contains `µ` and the unit returns `42 : Nat`. If the provider fails after `C2`, that prefix could still have been completed. Report the input failure if the complete source cannot be recovered. [Provider failure rules](../compiler-library.md#when-the-provider-cannot-finish-a-lookup)

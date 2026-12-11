@@ -1,0 +1,79 @@
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef void (*Value)(void *, const uint8_t *, size_t);
+typedef void (*Diagnostic)(void *, size_t, size_t, const uint8_t *, size_t);
+extern int32_t fixture_read_identity(const uint8_t *, size_t, void *, Value, Diagnostic);
+
+struct Source { unsigned unit, revision; const uint8_t *bytes; size_t len; };
+struct Location { unsigned unit, revision; size_t start, end; };
+struct Host {
+    struct Source source;
+    struct Location saved;
+    const uint8_t *expected_term;
+    size_t term_len;
+    unsigned values, diagnostics;
+    int mismatch;
+};
+
+static void value(void *context, const uint8_t *bytes, size_t len)
+{
+    struct Host *host = context;
+    ++host->values;
+    if (len != host->term_len || memcmp(bytes, host->expected_term, len) != 0)
+        host->mismatch = 1;
+}
+
+static void diagnostic(void *context, size_t start, size_t end, const uint8_t *message, size_t len)
+{
+    struct Host *host = context;
+    ++host->diagnostics;
+    host->saved = (struct Location){host->source.unit, host->source.revision, start, end};
+    if (message == NULL || len == 0 || start > end || end > host->source.len)
+        host->mismatch = 1;
+}
+
+static int excerpt(struct Location loc, struct Source source, const char *expected)
+{
+    if (source.unit != loc.unit || source.revision != loc.revision ||
+        loc.start > loc.end || loc.end > source.len || loc.end - loc.start != strlen(expected))
+        return 0;
+    return memcmp(source.bytes + loc.start, expected, loc.end - loc.start) == 0;
+}
+
+static int run(struct Host *host, struct Source source)
+{
+    host->source = source;
+    return fixture_read_identity(source.bytes, source.len, host, value, diagnostic);
+}
+
+int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *term, size_t term_len)
+{
+    struct Host host = {.expected_term = term, .term_len = term_len};
+    if (run(&host, (struct Source){1, 0, input, len}) != 0 || host.values != 1 || host.diagnostics)
+        return 1;
+
+    static const uint8_t old[] = "\xef\xbb\xbf" "U = #{ Z; };\r\n" "\xe2\x80\x83" "U.Bad";
+    static const uint8_t revised[] = "\xef\xbb\xbf" "U = #{ Z; };\r\n" "\xe2\x80\x83" "U.Z  ";
+    struct Source pinned = {2, 17, old, sizeof old - 1};
+    if (run(&host, pinned) != 1 || host.saved.start != 22 || host.saved.end != 25)
+        return 2;
+    struct Location saved = host.saved;
+
+    static const uint8_t truncated[] = {'(', 0xf0, 0x9f};
+    struct Source more = {2, 18, truncated, sizeof truncated};
+    if (run(&host, more) != 1 || host.saved.start != 1 || host.saved.end != 3)
+        return 3;
+    more.len = 1;
+    more.revision = 19;
+    if (run(&host, more) != 1 || host.saved.start != 1 || host.saved.end != 1)
+        return 4;
+
+    struct Source latest = {2, 20, revised, sizeof revised - 1};
+    struct Source different_unit = {3, 17, old, sizeof old - 1};
+    if (!excerpt(saved, pinned, "Bad") || excerpt(saved, latest, "Z  ") ||
+        excerpt(saved, different_unit, "Bad"))
+        return 5;
+    return host.mismatch || host.values != 1 || host.diagnostics != 3;
+}

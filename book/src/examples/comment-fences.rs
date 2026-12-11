@@ -384,8 +384,25 @@ fn long_fence() {
     assert_eq!(src.take(), Ok(Some('z')));
 }
 
+fn doc_location<I: Iterator<Item = Result<char, Error>>>(mut src: Source<I>) {
+    assert!(src.eat('\u{feff}').unwrap());
+    assert_eq!(src.at_colon(), Ok((Kind::DocLine, 6..12)));
+    assert!(src.eat('\r').unwrap() && src.eat('\n').unwrap());
+    assert_eq!(src.offset, 14);
+}
+
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn check_comments() {
+    let doc = "\u{feff}:::µ🦀\r\n";
+    for cut in 0..=doc.len() {
+        let (left, right) = doc.as_bytes().split_at(cut);
+        doc_location(source([left, &[], right].into_iter(), false));
+    }
+    doc_location(Source {
+        chars: doc.chars().map(Ok).peekable(),
+        offset: 0,
+    });
+
     use Kind::*;
     sample(":T", Colon, ":", "T");
     sample("::", Line, "", "");

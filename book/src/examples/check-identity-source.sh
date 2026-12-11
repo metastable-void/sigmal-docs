@@ -8,6 +8,10 @@ trap 'exit 1' HUP INT TERM
 cp "$examples"/*.agda "$work/"
 cd "$work"
 rustc --edition=2021 -Dwarnings "$examples/read-identity.rs" -o read-identity
+cc -std=c11 -O2 -Wall -Wextra -Werror -c "$examples/check-reader-location.c" -o reader-host.o
+rustc --edition=2021 -Dwarnings --test --cfg c_reader_test -C link-arg=reader-host.o \
+    "$examples/read-identity.rs" -o check-reader
+./check-reader
 source_unit=$examples/closed-identity.sigmal
 
 # Keep the consumer's claim fixed while changing the producer.

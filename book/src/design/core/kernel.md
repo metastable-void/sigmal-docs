@@ -235,7 +235,7 @@ There is a second test for clients of a checked interface. Give the client an op
 
 ### Reading the proof from Sigmal source
 
-Run the following command from the repository root with Rust and Agda 2.8.0 available. It reads the checked-in source on each run. The Rust fixture takes its input on standard input and emits the two family declarations and the complete term, including the annotations on the local definitions. Agda checks the result against a claim supplied by the consumer. [Source reader](../../examples/read-identity.rs) · [Replay script](../../examples/check-identity-source.sh)
+Run the following command from the repository root with Rust, a C11 compiler, and Agda 2.8.0 available. It reads the checked-in source on each run. The Rust fixture reads a byte slice. Its command-line driver supplies standard input, and its C entry point accepts a pointer and length. Both emit the two family declarations and the complete term, including the annotations on the local definitions. Agda checks the result against a claim supplied by the consumer. [Source reader](../../examples/read-identity.rs) · [Replay script](../../examples/check-identity-source.sh)
 
 ```sh
 sh book/src/examples/check-identity-source.sh
@@ -250,6 +250,8 @@ The consumer first requires the two declarations it expects, including the const
 | Change only the final endpoint in the annotation of `proof` | Replay rejects the initializer, even though dropping the annotation would leave the same returned witness. |
 | Replace every use of `Unary.Zero` with `Unary.Next Unary.Zero` | The new proof checks at the successor on both sides. The consumer’s original claim fails. |
 | Rename `Refl` and its use together, or change its declared result to `Same A x y` | The producer’s declaration differs from the one the consumer requires. |
+
+The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. Success here means the reader produced terms for replay. Agda supplies the typing verdict. [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
 
 The reader covers the ASCII names, level-zero universe, family headers, lambdas, annotated bindings, applications, and qualified constructor references used here. It takes the meaning of `$ { 0 }` and text-derived names from the fixture setup. The consumer compares declarations in this fixture’s order. General frontend conformance also requires profile lookup, the full source grammar, and [structural comparison of separately declared families](kernel-inductives.md#comparing-separately-declared-families). The data passed here uses Agda notation. A portable checked-interface format remains open.
 
