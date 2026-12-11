@@ -16,7 +16,7 @@ After a dot the parser expects a key. In `^ r.&{ C => 7; }`, the unquoted `&` na
 
 To use a bare block in a header, put it or its enclosing application in parentheses. Both `^ f ({ x }) { … }` and `^ (f { x }) { … }` match on the result of applying `f` to the block. In `^ f { x } { … }`, the parser starts reading arms at the first opening brace and encounters `}` where the arm needs `=>`. An arm result is an ordinary expression and may start with a bare block. [Block expressions](syntax.md#block-expressions)
 
-With `Nat` and the two-constructor `Bool` in scope, this unit returns five natural numbers. [Source fixture](../../examples/match-headers.sigmal)
+With `Nat` and the two-constructor `Bool` in scope, this unit returns six natural numbers. [Source fixture](../../examples/match-headers.sigmal)
 
 ```sigmal
 {{#include ../../examples/match-headers.sigmal}}
@@ -28,9 +28,12 @@ With `Nat` and the two-constructor `Bool` in scope, this unit returns five natur
 | `chosen` | `5` | The inner match selects `AsNat` as the outer motive. The outer scrutinee is `Bool.False`, whose arm returns `5`. |
 | `applied` | `9` | The match returns `identity`. The block after the arms supplies its argument. |
 | `sigils` | `7` | The match projects the field named `&` from a record literal. The field holds `Bool.True`. |
+| `caret` | `19` | In `^ r.^ { ^(n) => n; }`, the first caret opens the match, the second selects a field, and the third names the constructor in the scrutinee’s family. |
 | `picked` | `17` | The match in the definition annotation selects `Nat`. The `=` after its arms starts the initializer. |
 
 Changing the selector in the motive from `Bool.True` to `Bool.False` selects `AsBool`. The syntax still parses, but the two numeric arm results then fail to check at `Bool`. [Checking a match result](type-system.md#checking-a-match-result)
+
+The example binds `^` to a function on natural numbers. In `` Choice.^ (`^` 19) ``, the qualified constructor wraps the result of that function. Writing `^(n) = r.^; n` as a block body also recovers 19. The `=` after the binder list makes this a constructor binding, and `Choice` has just that constructor. In `^ (r.^) { ^(n) => n; }` the brace after the parenthesized scrutinee opens the match arms. [Constructor bindings](syntax.md#destructuring-bindings)
 
 The following two controls distinguish constructor lookup from arm order and nested headers from a single flat header.
 

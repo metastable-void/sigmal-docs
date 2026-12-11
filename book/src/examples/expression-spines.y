@@ -146,6 +146,7 @@ key
     ;
 named_key
     : ordinary_key
+    | '^'
     | NOMINAL_RECORD
     | NOMINAL_INDUCTIVE
     ;
@@ -288,7 +289,7 @@ static int starts_pattern(int i) {
             next = after_group(next, "{", "}");
         else if (strncmp(s, "n:", 2) != 0 && strcmp(s, "&@") != 0 &&
                  strcmp(s, "#@") != 0 &&
-                 !(s[0] && !s[1] && strchr("#&$@", s[0])))
+                 !(s[0] && !s[1] && strchr("#&$@^", s[0])))
             return 0;
         if (next < 0 || !tokens[next] || strcmp(tokens[next], "(") != 0)
             return 0;

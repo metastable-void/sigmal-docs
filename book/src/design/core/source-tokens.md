@@ -71,7 +71,9 @@ Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, an
 
 For example, U+2118 (`℘`) is both a mathematical symbol and an `XID_Start` character. Thus `a℘b` is one alphanumeric name, while `+℘b` gives the symbolic name `+` followed by the alphanumeric name `℘b`. U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name. [Unicode 17 identifier data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Unicode 17 general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 
-Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole run has exactly that spelling. The ordinary symbol alphabet includes `=` as a constituent of longer names. The exact unquoted `^` starts a match in an expression. Use the quoted identifier to refer to a function named `^`. The name `^^` needs no quotation. A token following an alphanumeric identifier starts its own run.
+Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole run has exactly that spelling. The ordinary symbol alphabet includes `=` as a constituent of longer names. A token following an alphanumeric identifier starts its own run.
+
+At the start of an operand, the exact unquoted `^` starts a match. In a binding name or key position, it denotes the text key `^`. Thus `^ = f;` binds the name, `r.^` selects a field, and the quoted identifier `` `^` `` refers to the lexical binding as an operand. After a function’s binders, a caret can introduce its [decrease clause](well-founded-recursion.md#surface-shorthand). The name `^^` needs no quotation.
 
 | Input | Tokens |
 | --- | --- |
@@ -85,12 +87,14 @@ Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole
 | `x= -1` | name `x`, binding `=`, name `-`, numeral `1` |
 | `-1` | name `-`, numeral `1` |
 | `^^ x` | name `^^`, name `x` |
+| `^=>` | one name `^=>` |
+| `^: T = v;` | caret, annotation colon, name `T`, binding `=`, name `v`, semicolon |
 
 The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The default formatter can add spaces while preserving the tokens.
 
 At the start of an operand the parser reserves the exact runs `&@` and `#@` for nominal types. After a dot, either run names a projected field. In `&@ @{} {}`, whitespace separates the record marker from the explicit fresh identity. Joining those runs as `&@@` gives one ordinary identifier. The compact spelling `&@{} {}` ends the marker with a brace, so the lexer can recognize it directly. [Nominal markers in operand and key positions](syntax.md#nominal-markers-in-operand-and-key-positions)
 
-After a dot, the parser expects a key. In `r.&{`, the tokens after `r` are `.`, `&`, and `{`. The projection takes `&` as its field name. An enclosing match can then take the brace for its arms. [Match headers](matches.md#where-a-match-header-ends)
+After a dot, the parser expects a key. If the field named `^` holds a function, `r.^ x` applies that function to `x`. In `r.&{`, the tokens after `r` are `.`, `&`, and `{`. The projection takes `&` as its field name. An enclosing match can then take the brace for its arms. [Match headers](matches.md#where-a-match-header-ends)
 
 ## Quoted identifiers
 

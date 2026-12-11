@@ -22,10 +22,15 @@ applied = ^ Bool.True { True => identity; False => seven; } { n = 9; n };
 
 sigils = ^ &{ & = Bool.True; }.& { True => 7; False => 11; };
 
+^ = identity;
+Choice = #{ ^(x : Nat); };
+r = &{ ^ = Choice.^ (`^` 19); };
+caret = ^ r.^ { ^(n) => n; };
+
 test = \ (f : Nat -> Bool) -> Bool = f 7;
 picked : ^ test \ (_ : Nat) -> Bool = Bool.True {
     True => Nat;
     False => Bool;
 } = 17;
 
-&{ projected = projected; chosen = chosen; applied = applied; sigils = sigils; picked = picked; }
+&{ projected = projected; chosen = chosen; applied = applied; sigils = sigils; caret = caret; picked = picked; }

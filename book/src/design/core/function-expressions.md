@@ -59,6 +59,13 @@ To check a projected symbol at the end of a match header, pass each brace as its
 ./expression-spines '^' n:r '.' '&' '{' n:C '=>' a:7 ';' '}'
 ```
 
+The same key position accepts a raw caret. The first command selects `field ^`, reads `pattern ^`, and completes one match. The second binds the constructor at the start of a block or compile-unit item. As a standalone expression, `^ (n)` needs match arms.
+
+```sh
+./expression-spines '^' n:r '.' '^' '{' '^' '(' n:n ')' '=>' n:n ';' '}'
+./expression-spines '^' '(' n:n ')' '=' n:r '.' '^' ';' n:n
+```
+
 The next input puts a lambda inside the match header of an annotated definition. The trace completes the lambda and applies `test` before reading the arm. Its last four lines are `match 1`, `binding annotation`, `atom 7`, and `define v`.
 
 ```sh
