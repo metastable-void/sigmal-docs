@@ -10,9 +10,9 @@ static void yyerror(const char *message);
 static const char *key_name(int index);
 %}
 %token NAME ATOM ARROW ARM_ARROW WILDCARD NOMINAL_RECORD NOMINAL_INDUCTIVE
-/* At operand start a following brace belongs to the unquoted sigil. */
-%nonassoc BARE_SIGIL
-%nonassoc '{'
+/* Shift the opener when it can complete one of these prefixes. */
+%nonassoc BARE_PREFIX
+%nonassoc '{' '('
 %start body
 %%
 body
@@ -21,9 +21,11 @@ body
     | definition body
     ;
 definition
-    : key '=' expression ';' { printf("define %s\n", key_name($1)); }
-    | key ':' annotation '=' { puts("binding annotation"); }
+    : named_key '=' expression ';' { printf("define %s\n", key_name($1)); }
+    | named_key ':' annotation '=' { puts("binding annotation"); }
       expression ';' { printf("define %s\n", key_name($1)); }
+    | '_' '=' expression ';' { puts("discard value"); }
+    | underscore_group '=' expression ';' { puts("register default"); }
     | '&' '{' WILDCARD '}' '=' expression ';' { puts("open fields"); }
     ;
 expression
@@ -44,7 +46,7 @@ abstraction
     | decrease_head annotation '=' expression { puts("attach body"); }
     ;
 decrease_head
-    : '\\' binders '^' '(' key '=' expression ')' ARROW {
+    : '\\' binders '^' '(' named_key '=' expression ')' ARROW {
           printf("decrease binder %s after %d parameters\n", key_name($5), $2);
       }
     ;
@@ -56,7 +58,8 @@ binders
     | binders binder { $$ = $1 + 1; }
     ;
 binder
-    : '(' key ':' expression ')' { printf("parameter %s\n", key_name($2)); }
+    : '(' named_key ':' expression ')' { printf("parameter %s\n", key_name($2)); }
+    | '(' '_' ':' expression ')' { puts("unnamed parameter"); }
     ;
 spine
     : first
@@ -65,14 +68,17 @@ spine
 first
     : argument
     | rooted
+    | hole_application
     ;
 rooted
-    : '.' key { printf("root field %s\n", key_name($2)); }
-    | rooted '.' key { printf("field %s\n", key_name($3)); }
+    : '.' key { printf("root field %s\n", key_name($2)); } projections
     ;
 argument
-    : atom
-    | argument '.' key { printf("field %s\n", key_name($3)); }
+    : atom projections
+    ;
+projections
+    : /* empty */
+    | projections '.' key { printf("field %s\n", key_name($3)); }
     ;
 atom
     : closed_atom
@@ -80,6 +86,7 @@ atom
     ;
 closed_atom
     : ordinary_key { printf("name %s\n", key_name($1)); }
+    | '_' %prec BARE_PREFIX { puts("hole"); }
     | site
     | ATOM { printf("atom %s\n", tokens[$1] + 2); }
     | '(' expression ')'
@@ -90,17 +97,29 @@ closed_atom
     | NOMINAL_INDUCTIVE identity constructor_body { printf("nominal inductive %d\n", $3); }
     | match
     ;
+/* Only '=' at a body boundary makes the group a default registration.
+   In an application, projections belong to the parenthesized argument. */
+hole_application
+    : underscore_group projections { puts("apply with hole as callee"); }
+    ;
+underscore_group
+    : '_' '(' expression ')'
+    ;
 key
+    : named_key
+    | '_'
+    ;
+named_key
     : ordinary_key
     | NOMINAL_RECORD
     | NOMINAL_INDUCTIVE
     ;
 ordinary_key
     : NAME
-    | '#' %prec BARE_SIGIL
-    | '&' %prec BARE_SIGIL
-    | '$' %prec BARE_SIGIL
-    | '@' %prec BARE_SIGIL
+    | '#' %prec BARE_PREFIX
+    | '&' %prec BARE_PREFIX
+    | '$' %prec BARE_PREFIX
+    | '@' %prec BARE_PREFIX
     | '@' '{' expression '}' { puts("computed key"); $$ = -1; }
     ;
 site
@@ -194,12 +213,12 @@ header_product
     ;
 header_spine
     : rooted
+    | hole_application
     | header_argument
     | header_spine header_argument { puts("apply"); }
     ;
 header_argument
-    : closed_atom
-    | header_argument '.' key { printf("field %s\n", key_name($3)); }
+    : closed_atom projections
     ;
 %%
 static const char *key_name(int index) {
@@ -229,7 +248,7 @@ static int yylex(void) {
         return NOMINAL_INDUCTIVE;
     if (strcmp(s, "...") == 0)
         return WILDCARD;
-    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@#", s[0]) != NULL)
+    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@#_", s[0]) != NULL)
         return (unsigned char)s[0];
     fprintf(stderr, "unknown fixture token: %s\n", s);
     exit(2);

@@ -2,6 +2,18 @@
 
 At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Reject a new registration if its type is definitionally equal, at that declaration, to one already registered in the same scope. This includes two names for the same type. The word `default` remains an ordinary identifier.
 
+## Initializing a default from an outer scope
+
+With `Nat` and its successor `S` in scope, this unit uses the outer default to compute the inner one. The quoted name `` `_` `` holds a separate value. [Source fixture](../../examples/default-initializer.sigmal)
+
+```sigmal
+{{#include ../../examples/default-initializer.sigmal}}
+```
+
+The block `{ T = Nat; T }` gives the registration its type, `Nat`. Both `before` and the argument in `S _` use the outer default of 3. Once the initializer checks, `id _` gives 4. Thus `inner.before` is 3, `inner.after` is 4, and `outside` is 3. The anonymous parameter of `readName` leaves the quoted name in scope, so `named` is 9. Discarding a call to `readName` installs no default. In a fresh scope with no enclosing registration, `_ (Nat) = S _;` fails at the argument to `S`.
+
+In the checked term, the new local binding holds `S` applied to the previously selected reference. Adding the binding shifts the positions of earlier references. On leaving the scope, substitution for the new binding recovers its initializer and preserves any earlier selection. The [finite-kernel proof](../../examples/LexicalDefaults.agda) checks these two substitutions for any registered type in the fragment and any checked function from that type to itself.
+
 ## Resolving argument holes
 
 1. Run [ordinary inference](type-system.md#inferring-dependent-arguments) on the whole call using all arguments and the expected result type, if any. Leave a numeric literal’s type open whenever those constraints do not yet determine it.

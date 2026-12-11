@@ -34,7 +34,7 @@ The field `scoped` is 13. In the result annotation of `readOuter`, `AsNat` recei
 
 The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. An application consumes successive projected operands from the left. Only the first operand can start with a root dot. A backslash after those operands begins the final argument. Its body and the right side of an arrow extend to the enclosing delimiter. In a match header, that can be the colon before the motive or the brace before the arms. A nested match first consumes its own header and arms. In a result or definition annotation, the next available `=` at that depth belongs to the enclosing function or definition. Parentheses start a fresh expression.
 
-Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard bindings, ordinary binders, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. A [decrease-proof clause](well-founded-recursion.md#surface-shorthand) begins with `^` after the last binder. Its certificate uses the ordinary expression grammar inside the parentheses. The function then requires both a result annotation and a body.
+Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard bindings, default registrations, discards, function parameters, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. A [decrease-proof clause](well-founded-recursion.md#surface-shorthand) begins with `^` after the last binder. Its certificate uses the ordinary expression grammar inside the parentheses. The function then requires both a result annotation and a body.
 
 ```sh
 yacc -v expression-spines.y
@@ -43,6 +43,13 @@ cc -std=c99 y.tab.c -o expression-spines
 ```
 
 In the example the last three reductions are `apply`, `attach body`, and `apply`. They construct `g x`, complete the lambda, and apply `map` to it. Yacc reports no unresolved conflicts. At the start of an operand the grammar gives the brace form priority over treating its sigil as an ordinary name.
+
+Pass `_` for the raw underscore and `n:_` for the quoted name. The first command below registers a default and passes a hole to `f`. The second calls `f` with two arguments. The projection belongs to the second argument.
+
+```sh
+./expression-spines _ '(' n:Nat ')' '=' a:3 ';' n:f _
+./expression-spines n:f _ '(' n:r ')' '.' n:k
+```
 
 To check a projected symbol at the end of a match header, pass each brace as its own token. The trace selects `field &`, reads the arm, then completes the match. Passing `n:&` in place of the raw `&` would test an already classified name and bypass the choice this example exercises. [Where a match header ends](matches.md#where-a-match-header-ends)
 

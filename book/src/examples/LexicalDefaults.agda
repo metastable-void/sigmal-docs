@@ -168,6 +168,43 @@ module Cases where
   duplicate-declaration : run 1 Refined.okΓ Refined.atB ((Refined.x ∷ []) ∷ []) ≡ finished (1 ∷ [])
   duplicate-declaration = refl
 
+-- The nearest outer default supplies the argument to the new initializer.
+module InnerRegistration {Γ A i} (g : Valid Γ) (a : Formed Γ A)
+  {scopes} (outer : Search.Nearest g a scopes (i ∷ []))
+  (next : Term) (next-typed : Γ ⊢ next ∶ Pi A (ren suc A)) where
+  open import LocalDefinitions using (raw; equality; dropRaised)
+  open import FunctionConversion using (equal)
+
+  old : Γ ⊢ var i ∶ A
+  old = Search.selected g a outer
+
+  value = App next (var i)
+  checked : Γ ⊢ value ∶ A
+  checked = convert (apply′ next-typed old) (Formed.formation a)
+                    (raw (equality (dropRaised (var i) A)))
+
+  inside = local Γ A value
+  valid-inside = local✓ g (Formed.formation a) checked
+  target : Formed inside (ren suc A)
+  target = lookupFormed valid-inside hereD
+
+  -- The initializer is checked before this singleton scope becomes visible.
+  nearest : ∀ rest → Search.Nearest valid-inside target
+    ((entry 0 hereD ∷ []) ∷ rest) (0 ∷ [])
+  nearest rest = Search.found (Search.hit (raw equal) Search.end)
+
+  later : inside ⊢ var 0 ∶ ren suc A
+  later = Search.selected valid-inside target (nearest [])
+
+  earlier : inside ⊢ var (suc i) ∶ ren suc A
+  earlier = renameTyped weakenD old
+
+  leave-later : Reduce (env Γ) (Let A value (var 0)) value
+  leave-later = letR
+
+  leave-earlier : Reduce (env Γ) (Let A value (var (suc i))) (var i)
+  leave-earlier = letR
+
 -- The source example elaborates its selected variables into this eliminator.
 module Vectors where
   open import DependentReductions using (Vec; nil; cons)

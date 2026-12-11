@@ -1,0 +1,11 @@
+`_` = 9;
+readName = \ (_ : Nat) -> Nat = `_`;
+id = \ (n : Nat) -> Nat = n;
+_ (Nat) = 3;
+inner = {
+    before = id _;
+    _ ({ T = Nat; T }) = S _;
+    _ = readName 0;
+    &{ before = before; after = id _; }
+};
+&{ named = readName 0; inner = inner; outside = id _; }
