@@ -9,6 +9,7 @@ open import LocalDefinitions using (In; raw; expand; expanded; fromExpanded)
 open import NeutralConversion using (decompose; argument)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import ConstructorExport using (constructorType)
+import FamilyConstructors as Families
 open import FunctionBinders using (bind; result; signature; abstraction; module AnonymousArrow)
 open import FunctionNormalization using (Outcome; outcome; accepted; rejected; unfinished; module WithBudget)
 
@@ -35,7 +36,12 @@ module Endpoints {Γ : Context} {family carrier x witness : Term}
 
 module UnitReplay where
   -- Each signature is in the scope of the preceding declarations.
-  unary = param nil (U 0)
+  unaryHeader = result (U 0)
+  unary = param nil (signature unaryHeader)
+  unaryConstructors = Families.derive 0 nil unaryHeader
+    (result (var 0) ∷ bind (var 0) (result (var 1)) ∷ [])
+  unary-signatures : unaryConstructors ≡ Families.ready (Families.family 0 (var 0 ∷ Pi (var 0) (var 1) ∷ []))
+  unary-signatures = refl
   withZero = param unary (var 0)
   withNext = param withZero (AnonymousArrow.arrow (var 1) (var 1))
 
@@ -49,9 +55,9 @@ module UnitReplay where
   -- Source signature under A, x, y. Only A and x are parameters.
   sourceResult = atEndpoints (var 3) (var 2) (var 1) (var 1)
   constructorResult = atEndpoints (var 2) (var 1) (var 0) (var 0)
-  derived = constructorType 2 sameHeader (result sourceResult)
+  derived = Families.derive 0 withNext sameHeader (result sourceResult ∷ [])
   reflHeader = bind (U 0) (bind (var 0) (result constructorResult))
-  derived-signature : derived ≡ just (signature reflHeader)
+  derived-signature : derived ≡ Families.ready (Families.family 2 (signature reflHeader ∷ []))
   derived-signature = refl
   families = param withSame (signature reflHeader)
 
@@ -83,12 +89,21 @@ module UnitReplay where
   insufficient : check 0 (claim idZ z) ≡ unfinished
   insufficient = refl
 
-  replayWith : Maybe Term → Maybe Outcome
-  replayWith nothing = nothing
-  replayWith (just ctorType) = just (outcome (WithBudget.replay 3 (param withSame ctorType)
-                                        exported (unit (claim idZ z))))
+  replaySame : Context → Families.Result Families.Callables → Maybe Outcome
+  replaySame deps (Families.ready (Families.family _ (ctorType ∷ []))) =
+    just (outcome (WithBudget.replay 3 (param (param deps (signature sameHeader)) ctorType)
+                                   exported (unit (claim idZ z))))
+  replaySame _ _ = nothing
 
-  source-result : replayWith derived ≡ just accepted
+  -- Both Unary constructor types were derived in the context of Unary.
+  -- Weaken the second type under the first constructor's binding.
+  replayUnit : Families.Result Families.Callables → Maybe Outcome
+  replayUnit (Families.ready (Families.family _ (zeroType ∷ nextType ∷ []))) =
+    replaySame deps (Families.derive 0 deps sameHeader (result sourceResult ∷ []))
+    where deps = param (param unary zeroType) (ren suc nextType)
+  replayUnit _ = nothing
+
+  source-result : replayUnit unaryConstructors ≡ just accepted
   source-result = refl
 
   changed-right : check 3 (claim idZ nextZ) ≡ rejected
@@ -117,9 +132,16 @@ module UnitReplay where
                          (App (App (var 2) (var 6)) (var 1))) ≡ rejected
   reflexivity-at-left = refl
 
-  -- Reading the third argument from y would keep a binder that the split removed.
+  -- With the original split fixed, y is unavailable. Reinferring from this
+  -- different source declaration instead retains all three header binders.
   refers-to-y : constructorType 2 sameHeader (result (atEndpoints (var 3) (var 2) (var 1) (var 0))) ≡ nothing
   refers-to-y = refl
+
+  allThree = result (atEndpoints (var 3) (var 2) (var 1) (var 0))
+  forwarded = signature (bind (U 0) (bind (var 0) (bind (var 1) allThree)))
+  changed-declaration : Families.derive 0 withNext sameHeader (allThree ∷ []) ≡
+                        Families.ready (Families.family 3 (forwarded ∷ []))
+  changed-declaration = refl
 
   -- The candidate has the right arity and always produces Same Unary Zero Zero.
   -- In the result the nearest names are x, A, Same, Next, Zero, Unary.

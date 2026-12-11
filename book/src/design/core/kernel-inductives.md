@@ -114,6 +114,25 @@ To derive the type, keep each retained parameter’s annotation in its original 
 
 The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether source elaboration may first reduce away such a mention remains open.
 
+### Adding a constructor can change a parameter into an index
+
+Suppose a library exports `Signal = \ (code : Nat) -> $ { 0 } = #{ Ack; };`. Its only constructor returns `Signal code`. A caller can write `Signal.Ack 7` or `(Signal 7).Ack`. A match arm uses the bare pattern `Ack` because the constructor stores no fields.
+
+Now add `Reset : Signal 0;`. Zero differs from the header variable `code`, so the family has no uniform parameters. The old `Ack` still refers to that variable in its result and the declaration fails. Writing its result explicitly as `Ack : Signal code;` has the same problem. To store the code in each acknowledgement, declare it as a field.
+
+```sigmal
+Signal = \ (code : Nat) -> $ { 0 } = #{
+    Ack : \ (k : Nat) -> Signal k;
+    Reset : Signal 0;
+};
+p : Signal 7 = Signal.Ack 7;
+^ p { Ack(k) => k; }
+```
+
+The ordinary call still checks and the unit returns 7. The receiver in `(Signal 7).Ack` now supplies an index, so that qualification fails. A match binds the stored field with `Ack(k)`. Here the scrutinee has index seven, which rules out `Reset`. A match at an unknown index must also handle `Reset`. Reordering the two constructors preserves their roles. [Constructor qualification](matches.md#where-constructor-qualification-stops) · [Contradictions in natural-number indices](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices)
+
+The [Agda fixture](../../examples/FamilyConstructors.agda) takes resolved headers and constructor field telescopes at a fixed finite result universe. It checks and normalizes each constructor signature in the full header scope, finds the matching prefix at each result and recursive child, and takes the shortest of those prefixes across the family. It then derives each callable type from its original telescope. The fixture covers function-valued fields, including a child at a fixed index inside a function result. Its input grammar covers functions and local definitions. [Recursive record fields](#recursive-children-inside-nested-fields) have their own fixture.
+
 ### When a recursive field changes the parameter split
 
 The following declaration fails even though both constructors return `D n`.
