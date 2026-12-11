@@ -60,6 +60,26 @@ The [Agda fixture](../examples/IndexedTransfer.agda) replays the client with a t
 
 Suppose a scope owns a nominal record `p` with independently owned fields `left` and `right`. Its handler can close either handle. The body `{ &{ ... } = p; left }` transfers the left handle to the result. The wildcard also binds `right`. On normal exit the handler closes the right handle once, even though the body never mentions that name. The expanded field projections owe the same cleanup. If the record's contract requires closing the intact pair, this body fails the ownership check. A caller can use the pair's checked split if its interface supplies one.
 
+A selective binding can leave a sibling in an enclosing scope. Suppose the outer scope owns `p` and the inner block returns the selected handle.
+
+```sigmal
+first = { &{ left = h; } = p; h };
+&{ left = first; right = p.right; }
+```
+
+The inner block takes only `p.left`. No close is due when it returns. The outer result takes both handles.
+
+Now suppose `passPair` takes ownership of the whole pair and returns it unchanged.
+
+```sigmal
+first = { &{ left = h; } = passPair p; h };
+first
+```
+
+The call’s result belongs to the inner block. With a synchronous, infallible close and no outstanding loans, its handler keeps the right handle live until the block produces `h`, closes the right handle once, then delivers `first`. Using `p.right` afterward would fail because the call consumed `p`. The core may unfold `passPair` to the identity when comparing types. The usage check retains the transfer at the call and the original field location in the direct selection. [Selective binding expansion](core/syntax.md#destructuring-bindings)
+
+The [Rust fixture](../examples/selected-owner.rs) gives both noncopyable handles the same close recorder and checks its trace inside the block, just after exit, and after the caller releases the result. In the call case, projecting straight from an unnamed Rust temporary closes the sibling at the end of the statement. The fixture keeps the call result in a block local so cleanup occurs at the specified exit. Run `rustc --edition=2024 --test selected-owner.rs -o check-selected` and `./check-selected` from a copy of the fixture.
+
 The same accounting applies inside a constructor arm. For example, let an owned nominal family have constructors `One` and `Two` carrying one and two independent handles. In a computation with the same close handler, the match can return the first handle on either path.
 
 ```sigmal
