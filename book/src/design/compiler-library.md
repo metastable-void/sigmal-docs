@@ -164,6 +164,20 @@ The handle keeps its bytes readable at the same address after the request ends a
 
 For example, keep the first successful result, run a second request that fails, then take a third successful result. Release the third and read the first. Its bytes must still match the original artifact. Each successful request gives the caller one release obligation. A failure after LLD’s private commit gives it none. [C caller fixture](embedded-backend-tests.md#keeping-an-artifact-after-the-request)
 
+### Reading and releasing an owned result
+
+The first C interface uses an opaque handle for both relocatable objects and linked artifacts. These declarations come from `sigmal-artifact.h` in the [backend fixture](../examples/hosted-memory-link.txt).
+
+```c
+{{#include ../examples/hosted-memory-link.txt:artifact_operations}}
+```
+
+Call `sigmal_artifact_view` with a live handle and a writable `size_t` for the length. The function writes the byte count and lends the complete range. For a nonempty artifact, each view has the same address and length until release. For an empty range, use the length alone and allow a null pointer. When all readers have finished, pass the handle once to `sigmal_artifact_release`. Both operations return normally. A host loading more than one copy of the compiler calls the two operations from the copy that issued the handle.
+
+On the Rust side, `Artifact<'host>::as_bytes(&self) -> &[u8]` borrows the owner. The owner can survive the compiler instance, and the slice can live only as long as the borrow. The host lifetime covers the allocator context and any library code needed by the handle. `Drop` releases the handle on the calling thread. Safe Rust can forget a value. A forgotten handle may cost memory or a pool slot, so host teardown must remain memory-safe even if release never runs. [Forgetting a Rust value](https://doc.rust-lang.org/core/mem/fn.forget.html#safety)
+
+To lend a Rust slice directly, a port must keep the initialized bytes in one immutable allocation, with a length that fits `isize` and an end address that does not wrap. If the port needs a size limit to meet these conditions, it enforces it before handing the artifact to either caller. It maps a zero length to `&[]`. On a multithreaded host a caller can lend that slice to a scoped worker even if the handle stays on the original thread. A port offering this interface must make those reads valid until the borrow ends. [Rust slice requirements](https://doc.rust-lang.org/core/slice/fn.from_raw_parts.html#safety) · [C and Rust callers](embedded-backend-tests.md#keeping-an-artifact-after-the-request)
+
 ## Acceptance test
 
 Boot a freestanding test host with the compiler linked in, one thread, and only memory-backed inputs. Neither the compiler nor its dependencies can rely on an OS loader or filesystem at startup. Invoke the Rust API and the C ABI, check the unit, request its relocatable object, and then request the linked artifact. Exercise the Wasm module above and the corresponding x86-64 ELF shared library. For both, require `other` to resolve at link time. An independent target caller checks that the exported `answer()` returns 42. It may run outside the kernel that compiled the artifact.

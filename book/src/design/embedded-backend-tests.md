@@ -18,8 +18,8 @@ for driver in Wasm ELF Common; do
 done
 cc -std=c99 -c src/row.c -o row.o
 cc -std=c99 -c src/owned.c -o owned.o
-c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
-    src/adapter.cpp row.o owned.o @src/wrap.rsp -o adapter -Wl,--start-group \
+c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" -c src/adapter.cpp -o adapter.o
+c++ adapter.o row.o owned.o @src/wrap.rsp -o adapter -Wl,--start-group \
     lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
@@ -146,7 +146,37 @@ The callers obtained 42 and 41. Repeating with `--nested --stable-rows` produced
 
 The C caller in the [hosted fixture](../examples/hosted-memory-link.txt) reserves one handle slot and takes ownership of a Wasm module. While it holds that module, another request finds the pool full and returns an error before linking. The caller adds a slot and tries a request whose archive companion lookup fails. This time LLD finishes the module. The adapter discards it, returns the slot to the pool, and gives the caller a null handle. Both errors leave the first module readable.
 
-The caller retries with a working provider, compares the new module with the bytes received by the borrowing callback, and releases it. It checks the first view again and releases the first handle. Both slots are now available. The pool limits only outstanding handles in this fixture. General heap exhaustion has its own [backend failure contract](compiler-library.md#when-the-linker-can-run-again). The C names and layout are local to the fixture.
+The caller retries with a working provider, compares the new module with the bytes received by the borrowing callback, and releases it. It checks the first view again and releases the first handle. Both slots are now available. The pool limits only outstanding handles in this fixture. General heap exhaustion has its own [backend failure contract](compiler-library.md#when-the-linker-can-run-again). Both callers use the [C artifact operations](compiler-library.md#reading-and-releasing-an-owned-result). The test request and slot pool are private to the fixture.
+
+The [Rust caller](../examples/owned-artifact.rs) links against the same adapter object. Each request constructs its own input table and destroys it before returning the handle. The adapter records the address where LLD committed its bytes and checks that the handle owns that allocation. The Rust caller holds one result from each of two pools, drops the first, and checks which pool regained its slot. It uses that slot for another link while retaining a slice of the second result. The slice still has its original bytes and address. The hosted C++ allocator supplies the byte storage. Replacing the handoff with a byte-for-byte copy fails the address check before either caller receives a handle.
+
+To replay the Rust caller, place `owned-artifact.rs` alongside the fixture bundle. After building and running the C caller above, reuse its adapter, row provider, and LLD archives.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -C opt-level=2 -C panic=abort \
+    owned-artifact.rs -o rust-owner.o
+c++ adapter.o row.o rust-owner.o @src/wrap.rsp -o rust-adapter -Wl,--start-group \
+    lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
+    $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
+mkdir rust
+(
+    set -eu
+    cd rust
+    strace -f -o calls.log -e trace=%file,%desc,%process ../rust-adapter
+    awk -f ../src/interval.awk calls.log
+    for artifact in returned.wasm returned.so imported.wasm; do
+        cmp "$artifact" "../$artifact"
+    done
+)
+```
+
+The Rust compiler rejects the following attempt to keep the slice after the owner drops. Borrowing `&'a Artifact<'_>` instead allows the caller to return `&'a [u8]`.
+
+```rust
+fn escape<'host>(artifact: Artifact<'host>) -> &'host [u8] {
+    artifact.as_bytes()
+}
+```
 
 ### A C provider with one reusable input buffer
 

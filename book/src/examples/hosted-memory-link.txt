@@ -85,6 +85,7 @@ struct Request {
   bool suppliedExtra = false;
   ImportList *list = nullptr;
   std::optional<size_t> outputLimit;
+  uintptr_t *committedAddress = nullptr;
 };
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
@@ -220,6 +221,8 @@ public:
   uint8_t *getBufferEnd() const override { return bytes.data() + bytes.size(); }
   size_t getBufferSize() const override { return bytes.size(); }
   llvm::Error commit() override {
+    if (request.committedAddress)
+      *request.committedAddress = reinterpret_cast<uintptr_t>(bytes.data());
     request.artifact = std::move(bytes);
     ++request.commits;
     return llvm::Error::success();
@@ -429,12 +432,13 @@ static Bytes exercise(bool wasm) {
 }
 
 static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault::none,
-                              Receiver destination = {}) {
+                              Receiver destination = {}, uintptr_t *committedAddress = nullptr) {
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
   Request request{RowStore{inputs}, true, {}};
   request.list = &list;
+  request.committedAddress = committedAddress;
   std::string diagnostic;
   auto status = runDriver(request, args, diagnostic);
   if (!status.has_value())
@@ -445,42 +449,52 @@ static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault:
   return finishLink(request, status, std::move(diagnostic), destination);
 }
 
-struct fixture_artifact {
+struct sigmal_artifact {
   fixture_owner_pool &pool;
   Bytes bytes;
 
-  explicit fixture_artifact(fixture_owner_pool &pool) : pool(pool) { --pool.available; }
-  ~fixture_artifact() { ++pool.available; }
+  explicit sigmal_artifact(fixture_owner_pool &pool) : pool(pool) { --pool.available; }
+  ~sigmal_artifact() { ++pool.available; }
 };
 
-extern "C" int fixture_take_archive(const void *inputs, fixture_owner_pool *pool, int failProbe,
-                                    fixture_artifact **out) {
+static int takeArchive(const Inputs &inputs, fixture_owner_pool *pool, int failProbe,
+                       sigmal_artifact **out) {
   *out = nullptr;
   if (!pool->available)
     return 1;
-  std::unique_ptr<fixture_artifact> owner(new (std::nothrow) fixture_artifact(*pool));
+  std::unique_ptr<sigmal_artifact> owner(new (std::nothrow) sigmal_artifact(*pool));
   if (!owner)
     return 1;
-  auto result = linkArchive(*static_cast<const Inputs *>(inputs),
-                            failProbe ? ListFault::probe : ListFault::none);
+  uintptr_t address = 0;
+  auto result = linkArchive(inputs, failProbe ? ListFault::probe : ListFault::none, {}, &address);
   if (result.driverStatus != 0 || !result.diagnostic.empty())
     return 1;
   owner->bytes = std::move(result.artifact);
+  require(reinterpret_cast<uintptr_t>(owner->bytes.data()) == address,
+          "owned handoff replaced the committed output buffer");
   *out = owner.release();
   return 0;
 }
 
-extern "C" const unsigned char *fixture_artifact_view(const fixture_artifact *artifact, size_t *size) {
+extern "C" const unsigned char *sigmal_artifact_view(const sigmal_artifact *artifact, size_t *size) {
   *size = artifact->bytes.size();
   return artifact->bytes.data();
 }
 
-extern "C" void fixture_release(fixture_artifact *artifact) { delete artifact; }
+extern "C" void sigmal_artifact_release(sigmal_artifact *artifact) { delete artifact; }
+
+static Inputs answerArchive() {
+  return {{"inputs.a", emptyArchive},
+          {"entry.o", emit("wasm32-unknown-unknown", "define i32 @answer() { ret i32 42 }", "entry")}};
+}
+
+extern "C" int fixture_take_answer(fixture_owner_pool *pool, int failProbe, sigmal_artifact **out) {
+  return takeArchive(answerArchive(), pool, failProbe, out);
+}
 
 static Bytes exerciseArchive() {
   const char *triple = "wasm32-unknown-unknown";
-  Inputs store{{"inputs.a", emptyArchive}};
-  store["entry.o"] = emit(triple, "define i32 @answer() { ret i32 42 }", "entry");
+  Inputs store = answerArchive();
   auto standalone = linkArchive(store);
   require(!standalone.artifact.empty(), "confirmed absence should allow this link");
   Bytes borrowed(standalone.artifact.size());
@@ -489,8 +503,8 @@ static Bytes exerciseArchive() {
   require(delivered.driverStatus == 0 && delivered.diagnostic.empty() && baseline.calls == 1 &&
               baseline.offered == borrowed.size() && borrowed == standalone.artifact,
           "borrowed callback did not receive the baseline module");
-  require(check_owned_artifacts(&store, borrowed.data(), borrowed.size()) == 0,
-          "C caller could not retain and release independently owned artifacts");
+  require(check_owned_artifacts(borrowed.data(), borrowed.size()) == 0,
+          "caller could not retain and release independently owned artifacts");
   fixture_destination destination{};
   auto unknown = linkArchive(store, ListFault::probe, CopyTo{destination});
   require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
@@ -657,8 +671,8 @@ static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
     require(!nested.driverStatus && nested.diagnostic == "linker busy" &&
                 nested.privateCommits == 0 && nested.artifact.empty() &&
                 innerReads == 0 && slot.calls == 0, "nested provider link did work");
-    fixture_artifact *handle = nullptr;
-    require(fixture_take_archive(&archive, &pool, 0, &handle) != 0 && !handle && pool.available == 1,
+    sigmal_artifact *handle = nullptr;
+    require(takeArchive(archive, &pool, 0, &handle) != 0 && !handle && pool.available == 1,
             "busy link left an owned artifact or a reserved slot");
     return supplyMember;
   };
@@ -688,10 +702,10 @@ static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
   auto accepted = linkObjects(true, outer, {}, receive, false, provider);
   require(accepted.driverStatus == 0 && accepted.diagnostic.empty() && attempts > refusedAttempts &&
               deliveries == 1, "handled busy result did not preserve the outer link");
-  fixture_artifact *handle = nullptr;
-  require(fixture_take_archive(&archive, &pool, 0, &handle) == 0 && handle && pool.available == 0,
+  sigmal_artifact *handle = nullptr;
+  require(takeArchive(archive, &pool, 0, &handle) == 0 && handle && pool.available == 0,
           "owned request did not recover after the outer link");
-  fixture_release(handle);
+  sigmal_artifact_release(handle);
   require(pool.available == 1, "owned retry did not return its slot");
 }
 
@@ -745,24 +759,39 @@ int main(int argc, char **argv) {
   for (const auto &artifact : artifacts)
     save(artifact.first.c_str(), artifact.second);
 }
-;--- row.h
-#ifndef SIGMAL_FIXTURE_ROW_H
-#define SIGMAL_FIXTURE_ROW_H
+;--- sigmal-artifact.h
+#ifndef SIGMAL_ARTIFACT_H
+#define SIGMAL_ARTIFACT_H
 
 #include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-struct fixture_artifact;
+// ANCHOR: artifact_operations
+struct sigmal_artifact;
+const unsigned char *sigmal_artifact_view(const struct sigmal_artifact *artifact, size_t *length);
+void sigmal_artifact_release(struct sigmal_artifact *artifact);
+// ANCHOR_END: artifact_operations
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+;--- row.h
+#ifndef SIGMAL_FIXTURE_ROW_H
+#define SIGMAL_FIXTURE_ROW_H
+
+#include "sigmal-artifact.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct fixture_owner_pool {
     size_t available;
 };
-int fixture_take_archive(const void *inputs, struct fixture_owner_pool *pool, int fail_probe,
-                         struct fixture_artifact **out);
-const unsigned char *fixture_artifact_view(const struct fixture_artifact *, size_t *size);
-void fixture_release(struct fixture_artifact *);
-int check_owned_artifacts(const void *inputs, const unsigned char *expected, size_t size);
+int fixture_take_answer(struct fixture_owner_pool *pool, int fail_probe, struct sigmal_artifact **out);
+int check_owned_artifacts(const unsigned char *expected, size_t size);
 
 struct fixture_destination {
     unsigned char *bytes;
@@ -830,35 +859,35 @@ int visit_fixture_input(unsigned char *slot, size_t capacity, const unsigned cha
 #include "row.h"
 #include <string.h>
 
-int check_owned_artifacts(const void *inputs, const unsigned char *expected, size_t size) {
-    struct fixture_artifact *first = NULL, *second = NULL, *failed = NULL;
+int check_owned_artifacts(const unsigned char *expected, size_t size) {
+    struct sigmal_artifact *first = NULL, *second = NULL, *failed = NULL;
     struct fixture_owner_pool pool = {1};
     size_t len = 0;
     int status = 1;
-    if (fixture_take_archive(inputs, &pool, 0, &first) != 0 || !first || pool.available != 0)
+    if (fixture_take_answer(&pool, 0, &first) != 0 || !first || pool.available != 0)
         goto done;
-    const unsigned char *view = fixture_artifact_view(first, &len);
+    const unsigned char *view = sigmal_artifact_view(first, &len);
     if (len != size || memcmp(view, expected, size) != 0)
         goto done;
 
-    if (fixture_take_archive(inputs, &pool, 0, &failed) == 0 || failed || pool.available != 0)
+    if (fixture_take_answer(&pool, 0, &failed) == 0 || failed || pool.available != 0)
         goto done;
     ++pool.available;
-    if (fixture_take_archive(inputs, &pool, 1, &failed) == 0 || failed || pool.available != 1)
+    if (fixture_take_answer(&pool, 1, &failed) == 0 || failed || pool.available != 1)
         goto done;
-    if (fixture_take_archive(inputs, &pool, 0, &second) != 0 || !second || pool.available != 0)
+    if (fixture_take_answer(&pool, 0, &second) != 0 || !second || pool.available != 0)
         goto done;
-    const unsigned char *other = fixture_artifact_view(second, &len);
+    const unsigned char *other = sigmal_artifact_view(second, &len);
     if (len != size || memcmp(other, expected, size) != 0)
         goto done;
-    fixture_release(second);
+    sigmal_artifact_release(second);
     second = NULL;
     status = pool.available != 1 || memcmp(view, expected, size) != 0;
 
 done:
-    if (failed) fixture_release(failed);
-    if (second) fixture_release(second);
-    if (first) fixture_release(first);
+    if (failed) sigmal_artifact_release(failed);
+    if (second) sigmal_artifact_release(second);
+    if (first) sigmal_artifact_release(first);
     return status || pool.available != 2;
 }
 ;--- wrap.rsp
