@@ -11,6 +11,27 @@ define i32 @read_pid() {
 LIBRARY KERNEL32.dll
 EXPORTS
     GetCurrentProcessId
+    ExitProcess
+;--- windows-entry.c
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId(void);
+__declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned int status);
+__declspec(dllimport) unsigned long read_pid(void);
+
+__declspec(noreturn) void __stdcall sigmal_entry(void) {
+    unsigned long through_dll = read_pid();
+    unsigned long here = GetCurrentProcessId();
+    ExitProcess(through_dll == here ? 42u : 37u);
+}
+;--- wrong-pid.ll
+target triple = "x86_64-pc-windows-msvc"
+
+declare dllimport i32 @GetCurrentProcessId()
+
+define i32 @read_pid() {
+    %pid = call i32 @GetCurrentProcessId()
+    %changed = xor i32 %pid, -2147483648
+    ret i32 %changed
+}
 ;--- macos.ll
 target triple = "arm64-apple-macosx13.0.0"
 

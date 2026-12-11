@@ -25,7 +25,7 @@ split-file hosted-target-inputs.txt inputs
 cd inputs
 llc -filetype=obj windows.ll -o windows.obj
 llvm-dlltool -m i386:x86-64 -d kernel32.def -l kernel32.lib
-lld-link /dll /noentry /nodefaultlib /machine:x64 /export:read_pid /out:probe.dll windows.obj kernel32.lib
+lld-link /dll /noentry /nodefaultlib /machine:x64 /export:read_pid /implib:probe.lib /out:probe.dll windows.obj kernel32.lib
 llvm-readobj --coff-imports --coff-exports probe.dll
 
 llc -filetype=obj macos.ll -o macos.o
@@ -35,7 +35,7 @@ llvm-objdump --macho --dylibs-used libprobe.dylib
 llvm-nm -m libprobe.dylib
 ```
 
-On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. Inspecting the images checks their linkage. A target runtime test must load the library, call the export, and compare its result with the process ID on that OS. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
+On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. The [Windows console executable](operating-systems.md#an-x86-64-windows-console-executable) calls the DLL export and compares its result with the direct platform call. It has been exercised under Wine. The native Windows and macOS checks still require running the corresponding library on that OS. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
 
 ### Runtime helpers introduced by LLVM
 

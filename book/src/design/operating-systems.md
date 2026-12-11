@@ -109,6 +109,34 @@ ld.lld -static -e _start -o probe entry.o status.o
 
 On x86-64 Linux, invoking `./probe` from a shell gave status 42. Invoking `./probe x` gave 43. The linked ELF image had no interpreter or shared-library dependency. Tracing the second invocation showed only the launch and the exit system call. Omitting `status.o` failed to link at the unresolved function. A Sigmal backend can supply that object once it implements the function’s scalar ABI. The entry adapter makes no use of the filesystem, environment strings, or a C runtime.
 
+## An x86-64 Windows console executable
+
+A Windows build can select a console subsystem and supply its own process entry point. In this example the loader resolves imports from two DLLs before the entry adapter runs. The adapter calls `probe.dll!read_pid` and `KERNEL32.dll!GetCurrentProcessId`. Both calls return a 32-bit process ID. A pure comparison selects 42 if they agree in all 32 bits and 37 otherwise. The adapter passes that status to `ExitProcess`. In Sigmal the Windows handler performs the calls and exits. Comparing the two words requires no OS capability. [Windows load-time linking](https://learn.microsoft.com/en-us/windows/win32/dlls/load-time-dynamic-linking) · [GetCurrentProcessId](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentprocessid) · [ExitProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-exitprocess)
+
+The [fixture](../examples/hosted-target-inputs.txt) implements the adapter and comparison in C. It takes no process-entry arguments and always exits explicitly. Clang supplies the x64 call sequence, including the caller’s stack space for register arguments. This entry uses no CRT startup, command-line parser or console handle. Foreign objects that depend on runtime initialization need an entry adapter and link inputs that provide it. [Windows entry-point selection](https://learn.microsoft.com/en-us/cpp/build/reference/entry-entry-point-symbol?view=msvc-170) · [Windows x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention?view=msvc-170)
+
+Start in the fixture directory after the [Windows DLL link](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk). The executable link was also tested in a directory containing only `entry.obj` and the two import libraries. Those three inputs suffice for the link. The loader needs the DLL implementation when the executable runs.
+
+```sh
+clang --target=x86_64-pc-windows-msvc -std=c11 -O2 -ffreestanding -funwind-tables \
+  -c windows-entry.c -o entry.obj
+lld-link /machine:x64 /subsystem:console /entry:sigmal_entry /nodefaultlib \
+  /out:check-pid.exe entry.obj probe.lib kernel32.lib
+llvm-readobj --file-headers --sections --coff-imports --unwind check-pid.exe
+```
+
+The resulting PE32+ image has the x64 machine type, the Windows console subsystem, and an entry address in its code section. Its import table names `probe.dll!read_pid` and the two `KERNEL32.dll` functions `GetCurrentProcessId` and `ExitProcess`. Omitting `probe.lib` leaves `read_pid` unresolved at link time. A build provider can supply each import library as bytes under a logical key. [Compiler build inputs](compiler-library.md#a-compile-request-in-a-kernel)
+
+To run the three cases, put a copy of the same executable in each of three clean directories. Place the corresponding DLL beside it where specified. On Windows, run `./check-pid.exe` in PowerShell and inspect `$LASTEXITCODE` for the two cases that reach the entry point. The missing-DLL case assumes the loader has no other provider for that name. [Windows DLL search order](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order)
+
+| DLL available at launch | Result |
+| --- | --- |
+| Original `probe.dll` | The exported and direct calls agree. The process exits with 42. |
+| `probe.dll` rebuilt with `wrong-pid.ll` in place of `windows.ll` | The export flips bit 31. The low 31 bits still agree, and the process exits with 37. |
+| No `probe.dll` | Loading fails at the required DLL before the adapter can report a status. |
+
+All three cases ran under Wine 10 on Linux. The first two returned 42 and 37. Wine identified the missing DLL and reported loader status `C0000135` in the third case. Running the same artifacts on native Windows remains an open target check.
+
 ## An x86-64 UEFI application loaded from memory
 
 On this target the linker produces a PE32+ image with the EFI application subsystem. The firmware calls its entry point using the x64 `EFIAPI` convention. The first argument is the application’s image handle, the second is a pointer to its EFI system table, and the result is an `EFI_STATUS`. A Sigmal entry adapter can accept this ABI and lend the program just the fields and services it uses. [UEFI image entry points](https://uefi.org/specs/UEFI/2.10/04_EFI_System_Table.html) · [Rust’s UEFI target](https://doc.rust-lang.org/rustc/platform-support/unknown-uefi.html)
