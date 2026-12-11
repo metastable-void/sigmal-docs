@@ -242,6 +242,7 @@ The [C struct and array layouts](ffi-layout.md) chapter derives offsets and arra
 - <span id="checking-the-layout-of-a-borrowed-c-struct"></span>[Borrowing a C struct](ffi-layout.md#checking-the-layout-of-a-borrowed-c-struct)
 - <span id="an-inline-record-inside-another-c-struct"></span>[Nesting one struct inside another](ffi-layout.md#an-inline-record-inside-another-c-struct)
 - [Borrowing an inline array](ffi-layout.md#a-fixed-length-array-inside-a-c-struct)
+- [Reading a flexible array member](ffi-layout.md#reading-a-c-flexible-array-member)
 - <span id="passing-records-by-value-on-x86-64-system-v"></span>[Passing records by value on x86-64 System V](ffi-layout.md#passing-records-by-value-on-x86-64-system-v)
 
 ### Encoding constructor values at a foreign boundary

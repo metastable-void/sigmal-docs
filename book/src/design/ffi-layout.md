@@ -90,6 +90,33 @@ wasm-ld --no-entry --export=check_rows caller-wasm.o reader-wasm.o -o rows.wasm
 wasm-interp rows.wasm --run-all-exports
 ```
 
+## Reading a C flexible array member
+
+```c
+struct Frame { size_t used; uint8_t tag; uint8_t data[]; };
+```
+
+The target layout determines where `data` begins. The caller determines how much of it the handler may read. Record both `sizeof(struct Frame)` and `offsetof(struct Frame, data)` in the binding. On x86-64 System V LP64 these are 16 and 9 bytes. On bare wasm32 they are 8 and 5. Reading the first byte at `base + sizeof(struct Frame)` would skip seven or three elements. C11 permits this trailing padding. It also excludes a struct with a flexible array member from use as an array element or an inline struct member. [C11 draft, §6.7.2.1 ¶¶3, 18](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=130) · [WG14 clarification on trailing padding](https://www.open-std.org/jtc1/sc22/wg14/issues/c99/issue0282.html)
+
+This read-only binding takes a borrow of a live, aligned C `Frame` with initialized fixed fields. The grant supplies a byte extent from the struct’s address and an initialized, readable prefix of actual C array elements. The caller keeps the object and those values stable through the borrow. It may lend part of a larger allocation. Padding and spare capacity convey no permission to read an element.
+
+1. Require the byte extent to cover the complete `sizeof(struct Frame)`. Each element here occupies one byte, so the granted element count must fit in `extent - offsetof(struct Frame, data)`. For a wider element, use its checked target layout and divide the remaining byte count by its stride before comparing counts.
+2. Read `used` once. If it exceeds the granted prefix, reject the frame, even for a request to read element zero. Otherwise the handler can lend a view of `used` bytes for the rest of the borrow.
+3. Use the ordinary [bounded element read](collections.md#checking-an-element-index-or-a-split-point). For an input index, check `index < used` before deriving the address of `data[index]`. An empty view needs no element address. To keep an owned copy, copy the validated elements during the borrow. A C struct assignment can leave flexible elements uncopied or overwrite elements that overlap the header’s trailing padding. [C11 draft, §6.7.2.1 example 2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=135)
+
+The [C caller and reader](../examples/flexible-array.c) allocate space for 16 elements and write distinct values. With `used = 2`, a grant covering just `sizeof(struct Frame)` can expose the first two initialized bytes on both targets. A grant for only one element makes that same frame fail validation. Every rejected read leaves the caller’s separate output byte untouched. The native caller uses `malloc`. The bare Wasm caller obtains aligned storage on its stack. [Clang stack allocation](https://clang.llvm.org/docs/LanguageExtensions.html#builtin-alloca-with-align)
+
+Run these commands from a directory containing the fixture. Both checks return zero.
+
+```sh
+cc -std=c11 -O2 -fno-inline flexible-array.c -o check-frame
+./check-frame
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -fno-inline \
+    -c flexible-array.c -o frame.o
+wasm-ld --no-entry --export=check_frame frame.o -o frame.wasm
+wasm-interp frame.wasm --run-all-exports
+```
+
 ## Passing records by value on x86-64 System V
 
 For an ordinary, unpacked C struct on the x86-64 System V LP64 target, the call depends on the representations of its fields and the registers available at that point in the signature. Consider two fixed-argument functions.
