@@ -1,0 +1,18 @@
+sizeKey = TextSym "size";
+fixed = \ (_ : Sym) -> Sym = sizeKey;
+Row = \ (f : Sym -> Sym) (k : Sym) -> $ { 0 } = &{ tag : Bool; @{ fixed (f k) } : Nat; };
+read = \ (f : Sym -> Sym) (k : Sym) (r : Row f k) -> Nat = r.@{ fixed (f k) };
+
+byCase = \ (b : Bool) -> Sym = ^ b { False => sizeKey; True => sizeKey; };
+Same = \ (b : Bool) -> $ { 0 } = Eq Sym sizeKey (byCase b);
+same = \ (b : Bool) -> Same b = ^ b : Same {
+    False => Eq.Refl Sym sizeKey;
+    True => Eq.Refl Sym sizeKey;
+};
+Packet = &{ tag : Bool; size : Nat; };
+readAt = \ (r : Packet) (k : Sym) (p : Eq Sym sizeKey k) -> Nat =
+    ^ p { Refl => r.@{ k }; };
+readCase = \ (b : Bool) (r : Packet) -> Nat = readAt r (byCase b) (same b);
+
+r = &{ tag = Bool.True; size = 11; };
+&{ direct = read fixed (NatSym 0) r; proved = readCase Bool.False r; }

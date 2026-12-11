@@ -120,6 +120,20 @@ Check key distinctness after normalizing the key expressions. For example, with 
 
 The same check applies to a literal before matching its initializers to an expected record. A caller cannot supply two initializers for one key by choosing different spellings. For a proposed function of two unrestricted keys `k, j : Sym`, distinct binder names do not establish that a record containing both labels is well formed. The caller could pass the same symbol twice. Generic [projection justified by equality evidence](index.md#generic-projection-keys) illustrates how a branch can refine a key before checking a concrete record operation.
 
+### When a computed label reduces under a binder
+
+To use a computed expression as a concrete field key, first check it at `Sym`, then reduce it in its declaration context. Its normal form must identify the whole key, including the payload. For example, `NatSym n` identifies the constructor but still needs the value of `n` to select a particular numeric field. A generic expression can also reduce to a concrete key while its argument remains unknown. [Closed symbol values](symbols.md#other-symbol-constructors)
+
+The following unit assumes the standard symbol constructors, `Nat`, `Bool`, and the ordinary equality family `Eq`. Both result fields contain 11. [Source unit](../../examples/computed-record-key.sigmal)
+
+```sigmal
+{{#include ../../examples/computed-record-key.sigmal}}
+```
+
+In `Row` and `read`, the application `f k` has type `Sym`. Reducing `fixed (f k)` gives `sizeKey` without inspecting `f` or `k`. Thus `Row f k` has the same field keys and types as `Packet` at every call. Changing the ignored argument to `f ($ { 0 })` is a type error even though raw beta reduction would erase it. Changing the body of `fixed` to return the text key `tag` instead makes the two fields collide.
+
+`byCase` returns the same key for both Booleans, but a match on an unknown `b` stays neutral. A direct projection `r.@{ byCase b }` from `r : Packet` would need that expression to identify one of the known fields. More reduction steps cannot select an arm. The function `same` proves the key equation by cases. Then `readAt` matches on the proof, bringing the requested key into the form needed for the projection. At `Bool.False` both matches reduce. The [Agda fixture](../../examples/RecordKeyReplay.agda) checks both reads and rejects an ill-typed argument discarded by a constant function. Replacing the two clauses of its proof with `same b = refl` fails at the unknown Boolean. [Boolean elimination](kernel-inductives.md#standard-bool) · [Equality-based projection](index.md#generic-projection-keys)
+
 ### Forming a record type after refining its key
 
 A function can return different structural record types for different symbols. In this unit, both types have a Boolean field named `tag`. A witness `s : Slot k` identifies the other field. Its key is the text symbol `size` in the `Named` arm and the natural symbol 0 in the `Numbered` arm. The selected field has type `Nat` in both cases. [Source unit](../../examples/selected-record.sigmal)

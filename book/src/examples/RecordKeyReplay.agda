@@ -243,3 +243,51 @@ module SelectedRows where
   round-trip : ∀ {k} n (s : Slot k) → read s (pack n s) ≡ n
   round-trip n named = refl
   round-trip n numbered = refl
+
+module ComputedLabels where
+  open SelectedRows using (sizeKey; readPacked)
+
+  fixed : Key Nat → Key Nat
+  fixed _ = sizeKey
+
+  byCase : Bool → Key Nat
+  byCase true = sizeKey
+  byCase false = sizeKey
+
+  same : ∀ b → sizeKey ≡ byCase b
+  same true = refl
+  same false = refl
+
+  readAt : ∀ k → sizeKey ≡ k → Attempt Term
+  readAt .sizeKey refl = readPacked sizeKey
+
+  direct : ∀ (f : Key Nat → Key Nat) k → readPacked (fixed (f k)) ≡ done (var 0)
+  direct f k = refl
+
+  proved : ∀ b → readAt (byCase b) (same b) ≡ done (var 0)
+  proved true = refl
+  proved false = refl
+
+  -- In the finite function checker, keep Sym and size as outer assumptions.
+  -- The derivation of the function body works for any supplied size key.
+  module InputTyping where
+    open import FunctionTerms using (Lam)
+    open import FunctionTyping using (param; env; Reduce; betaR)
+    open import FunctionNormalization using (module WithBudget; outcome; accepted; rejected)
+
+    -- Context in declaration order: Sym : U 0, size : Sym, f : Sym → Sym, k : Sym.
+    keys = param (param nil (U 0)) (var 0)
+    Γ = param (param keys (Pi (var 1) (var 2))) (var 2)
+
+    ignore = Lam (var 3) (var 4) (var 3)
+    candidate = App ignore (App (var 1) (var 0))
+    malformed = App ignore (App (var 1) (U 0))
+
+    erases : ∀ arg → Reduce (env Γ) (App ignore arg) (var 2)
+    erases arg = betaR
+
+    checks : outcome (WithBudget.replay 0 Γ (var 3) candidate) ≡ accepted
+    checks = refl
+
+    rejects : outcome (WithBudget.replay 0 Γ (var 3) malformed) ≡ rejected
+    rejects = refl
