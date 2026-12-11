@@ -99,16 +99,38 @@ The [Agda fixture](../../examples/SequenceLiterals.agda) models the list payload
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.
 
-| Source | Payload after escape processing | Complete interface bytes | Result |
+| Source | Payload after escape processing | Candidate interface bytes | Result |
 | --- | --- | --- | --- |
 | `c""` | empty | `00` | Empty C string |
+| `c"\0"` | `00` | `00 00` | Rejected. The source payload already contains a zero. |
 | `c"\xff"` | `FF` | `FF 00` | One payload byte, which need not be UTF-8 |
 | `c"\u{e9}"` | `C3 A9` | `C3 A9 00` | Two payload bytes |
 | `c"A\0B"` | `41 00 42` | `41 00 42 00` | Embedded zero, rejected at either boundary |
 
 Replaying `FF` as a complete C string fails because the required final zero is missing. Replaying `FF 00 00` fails because the first zero has a byte after it. Appending a missing terminator or dropping bytes after the first zero would accept malformed interfaces. Each sequence is a valid `ByteString`, whose carrier preserves every supplied byte.
 
-One ordinary checked construction uses an end constructor and a constructor that prepends one nonzero octet. Encoding end writes the one terminator. The [Agda fixture](../../examples/CStringLiteral.agda) proves that replaying the encoding recovers every value and that re-encoding any successful replay recovers every input byte. It also proves, for every sequence of source payload bytes, that appending a zero and replaying gives exactly the source decoder’s result, including rejection. At a foreign boundary the caller can instead ask for the first terminated string in a larger readable buffer. For the same bytes, requiring the scan to consume the entire buffer recovers the replay rule above. [Bounded foreign buffer](../ffi.md#reading-a-c-string-from-a-bounded-buffer)
+A profile can select the type returned by this compile unit as its `CString` carrier. The unit uses the library’s [bounded natural numbers](../collections.md#indexing-a-vector-with-a-bounded-natural).
+
+```sigmal
+CString = #@{} { End; More : Fin 255 -> CString -> CString; };
+CString
+```
+
+`End` encodes the single byte `00`. `More i tail` stores the first payload byte minus one. It prepends the octet `Fin.Next 255 i` to the encoding of `tail`. The 255 possible indices encode bytes `01` through `FF`. Only `End` supplies a zero, even when a caller constructs the value directly.
+
+With this profile and the ordinary `Fin` and `Eq` bindings in scope, a client can check the order of two different bytes by reflexivity.
+
+```sigmal
+C = .std.core.prelude.CString;
+one = C.More (Fin.First 254) C.End;
+pair = C.More (Fin.Next 254 (Fin.First 253)) one;
+proof : Eq C c"\x02\x01" pair = Eq.Refl C pair;
+proof
+```
+
+`Fin.First 254` represents zero at bound 255, so `one` encodes as `01 00`. The outer `More` stores index one, giving `02 01 00` for `pair`. The proof uses the profile’s designated carrier through the prelude. Copying its declaration into another logical unit gives the copy a different nominal identity. [Identity of standard types](../compile-units.md#identity-of-standard-structs-and-enums)
+
+An implementation can append one zero to the source payload and run the interface decoder. This gives exactly the source decoder’s result, including rejection. Replaying the encoding of any constructed string recovers that string, and re-encoding any successful replay recovers the supplied bytes in order. At a foreign boundary the caller can ask for the first terminated string in a larger readable buffer. Requiring that scan to consume the entire buffer recovers the interface replay rule. [Checked equations and round trips](../../examples/CStringLiteral.agda) · [Bounded foreign buffer](../ffi.md#reading-a-c-string-from-a-bounded-buffer)
 
 ## Distinguishing carriers of the same width
 

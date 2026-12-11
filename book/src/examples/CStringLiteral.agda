@@ -57,6 +57,21 @@ sourceAgreement (first ∷ []) = refl
 sourceAgreement (first ∷ _ ∷ _) = refl
 sourceAgreement (next n ∷ rest) rewrite sourceAgreement rest = refl
 
+twoThenOne : CString
+twoThenOne = more (next {254} (first {253})) (more (first {254}) end)
+
+sourceOrder : source (next (next first) ∷ next first ∷ []) ≡ just twoThenOne
+sourceOrder = refl
+
+wireOrder : bytes twoThenOne ≡ next (next first) ∷ next first ∷ first ∷ []
+wireOrder = refl
+
+emptyPayload : source [] ≡ just end
+emptyPayload = refl
+
+zeroPayload : source (first ∷ []) ≡ nothing
+zeroPayload = refl
+
 twoZeros : replay (first ∷ first ∷ []) ≡ nothing
 twoZeros = refl
 
