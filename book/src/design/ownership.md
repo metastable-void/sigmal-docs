@@ -218,6 +218,34 @@ A wrapper can carry the chooser’s source guarantee across the call. To justify
 
 The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
 
+Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. Whether the first profile will publish a more precise borrow contract for each constructor remains open.
+
+#### Returning a position and borrowing it later
+
+A chooser can return just a side and a byte offset. Its interface takes two shared RAM views for the duration of the call and retains neither. The result contains an ordinary `Nat` in either constructor. A client can move both owners after the call and use the position with their new bindings.
+
+This unit chooses the longer view, preferring its first argument on a tie, and returns half its length as the offset. The resolver supplies the shared view type `Bytes`, its byte length, natural-number comparison, and `half`, which rounds down. For two empty views the result is `Position.Left 0`. Trying to read that position gives a bounds error. [Source fixture](../examples/choose-position.sigmal)
+
+```sigmal
+{{#include ../examples/choose-position.sigmal}}
+```
+
+Suppose the resolver supplies the unit as `.positions`. A wrapper that passes its arguments in reverse order can return positions relative to its own arguments. It exchanges the constructor keys and preserves the local offset because it passes each view in full.
+
+```sigmal
+&{ Position; choose; } = .positions;
+\ (a : .positionInputs.Bytes) (b : .positionInputs.Bytes) -> Position = ^ choose b a {
+    Left(i) => Position.Right i;
+    Right(i) => Position.Left i;
+}
+```
+
+Suppose `a` holds the bytes 3, 4, 5, 6 and `b` holds 7, 8, 9, 10. The chooser sees `b` first. It returns `Position.Left 2`, so the wrapper returns `Position.Right 2`. The client moves both owners, takes a fresh view of the moved `b`, and reads 9 at offset 2. To read from the old binding of `b` after the move would fail the usage check.
+
+The client needs a live grant and an in-bounds position at the time of the read. Presenting only the first two bytes of `b` makes offset 2 fail the bound. Presenting a different three-byte allocation reads its third byte if the caller has permission. The position carries neither a loan nor a guarantee that the bytes stayed the same. An API that promises continued access to the originally selected storage can return a [borrowed view](#a-shared-view-with-either-of-two-sources).
+
+For two views into one allocation, the chosen side still determines which base to add. If the views cover `[3,6)` and `[5,8)`, `Position.Right 1` selects allocation offset 6. The [Agda fixture](../examples/ByteRanges.agda) checks a one-byte subrange against the supplied parent and preserves its borrow origin. It proves that exchanging the side and exchanging the actual inputs select the same result, even when both inputs are the same view. The [separate-crate Rust fixture](../examples/returned-view.txt) exercises the move and the subsequent bounds check.
+
 ## Scope-exit cleanup
 
 When a safe scope acquires ownership of an OS handle, its normal exit arranges to close the handle through the function's explicit effect handler. The function's effect interface must support that cleanup. Evaluating the Sigmal expression constructs a computation. The handler observes a close only when it executes the computation and control leaves the owning scope.

@@ -322,3 +322,57 @@ module ReturnedView where
   wrong-origin : ResultFrom (A 1) (B 5) (view 2 0 (span 1 1)) → Empty
   wrong-origin (left ())
   wrong-origin (right ())
+
+-- A selector returned by value has no grant. Resolving it borrows in the
+-- caller's current environment; the usage judgment supplies a live view.
+module SelectedPosition where
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+  open ReturnedView using (View; view; From; subview)
+  open View
+
+  data Position : Set where leftAt rightAt : Nat → Position
+
+  flip : Position → Position
+  flip (leftAt i) = rightAt i
+  flip (rightAt i) = leftAt i
+
+  borrowAt : (p : View) → Nat → Maybe (Σ View (λ r → From r p))
+  borrowAt (view o g p) i with within? (fromView (start p) (span i 1)) p
+  ... | yes fits = just (view o g (fromView (start p) (span i 1)) , subview fits)
+  ... | no _ = nothing
+
+  forgetProof : ∀ {p} → Maybe (Σ View (λ r → From r p)) → Maybe View
+  forgetProof nothing = nothing
+  forgetProof (just (r , _)) = just r
+
+  locate : Position → View → View → Maybe View
+  locate (leftAt i) a b = forgetProof (borrowAt a i)
+  locate (rightAt i) a b = forgetProof (borrowAt b i)
+
+  -- A wrapper renames the formal input, preserving its local offset. No
+  -- assumption about distinct owners or disjoint extents is needed.
+  swapped : ∀ choice a b → locate (flip choice) a b ≡ locate choice b a
+  swapped (leftAt i) a b = refl
+  swapped (rightAt i) a b = refl
+
+  a b : View
+  a = view 0 7 (span 3 3)
+  b = view 1 7 (span 5 3)
+
+  left-byte : locate (leftAt 2) a b ≡ just (view 0 7 (span 5 1))
+  left-byte = refl
+
+  right-byte : locate (rightAt 0) a b ≡ just (view 1 7 (span 5 1))
+  right-byte = refl
+
+  same-actual : locate (rightAt 2) a a ≡ locate (leftAt 2) a a
+  same-actual = refl
+
+  one-past-end : locate (leftAt 2) (view 0 7 (span 3 2)) b ≡ nothing
+  one-past-end = refl
+
+  empty : locate (leftAt 0) (view 0 7 (span 3 0)) b ≡ nothing
+  empty = refl
+
+  new-owner : locate (leftAt 2) (view 2 8 (span 3 3)) b ≡ just (view 2 8 (span 5 1))
+  new-owner = refl

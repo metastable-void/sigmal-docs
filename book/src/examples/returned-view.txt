@@ -17,6 +17,16 @@ pub fn larger<'view>(views: Views<'view, 'view>) -> &'view u8 {
         views.right
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    Left(usize),
+    Right(usize),
+}
+
+pub fn choose_position(a: &[u8], b: &[u8]) -> Position {
+    if a.len() < b.len() { Position::Right(b.len() / 2) } else { Position::Left(a.len() / 2) }
+}
 //--- forward.rs
 #![no_std]
 
@@ -30,7 +40,14 @@ pub fn same_left<'left, 'right>(views: Views<'left, 'right>) -> &'left u8 {
     pick::larger(Views { left: views.left, right: views.left })
 }
 
-pub use pick::larger;
+pub use pick::{Position, choose_position, larger};
+
+pub fn flipped(a: &[u8], b: &[u8]) -> Position {
+    match choose_position(b, a) {
+        Position::Left(i) => Position::Right(i),
+        Position::Right(i) => Position::Left(i),
+    }
+}
 //--- client.rs
 use forward::{Views, larger, same_left, swapped};
 
@@ -73,6 +90,41 @@ fn main() {
         assert_eq!((a.0, b.0, mark), (left, right, left.max(right)));
     }
 }
+//--- positions.rs
+use forward::{Position, choose_position, flipped};
+
+fn read(p: Position, a: &[u8], b: &[u8]) -> Option<u8> {
+    match p {
+        Position::Left(i) => a.get(i).copied(),
+        Position::Right(i) => b.get(i).copied(),
+    }
+}
+
+fn main() {
+    let a = vec![3, 4, 5, 6];
+    let b = vec![7, 8, 9, 10];
+    let position = flipped(&a, &b);
+    let moved = (a, b);
+    assert_eq!(position, Position::Right(2));
+    assert_eq!(read(position, &moved.0, &moved.1), Some(9));
+    assert_eq!(read(position, &moved.0, &moved.1[..2]), None);
+    assert_eq!(read(position, &moved.0, &[11, 12, 13]), Some(13));
+
+    // Two views of the same allocation start at different bytes.
+    let bytes: Vec<u8> = (0..10).collect();
+    let p = flipped(&bytes[3..6], &bytes[5..8]);
+    let owner = bytes;
+    assert_eq!(p, Position::Right(1));
+    assert_eq!(read(p, &owner[3..6], &owner[5..8]), Some(6));
+    assert_eq!(flipped(&owner[2..6], &owner[..1]), Position::Left(2));
+
+    let twice = &owner[2..6];
+    let same = flipped(twice, twice);
+    assert_eq!(same, Position::Right(2));
+    assert_eq!(read(same, twice, twice), Some(4));
+
+    assert_eq!(read(choose_position(&[], &[]), &[], &[]), None);
+}
 //--- check.sh
 set -eu
 
@@ -108,3 +160,12 @@ for src in wrong_origin.rs narrowed.rs distinct_inputs.rs; do
     fi
     grep -F 'lifetime may not live long enough' "$src.log"
 done
+
+client positions.rs
+./client
+sed 's/read(position, \&moved.0, \&moved.1)/read(position, \&moved.0, \&b)/' positions.rs > old_owner.rs
+if client old_owner.rs > old_owner.log 2>&1; then
+    echo 'unexpectedly read from a moved owner' >&2
+    exit 1
+fi
+grep -F 'E0382' old_owner.log

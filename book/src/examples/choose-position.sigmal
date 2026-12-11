@@ -1,0 +1,13 @@
+&{ Nat; } = .std.core.prelude;
+&{ Bytes; length; less; half; } = .positionInputs;
+Position = #{ Left(i : Nat); Right(i : Nat); };
+
+choose = \ (a : Bytes) (b : Bytes) -> Position = {
+    n = length a;
+    m = length b;
+    ^ less n m {
+        True => Position.Right (half m);
+        False => Position.Left (half n);
+    }
+};
+&{ Position = Position; choose = choose; }
