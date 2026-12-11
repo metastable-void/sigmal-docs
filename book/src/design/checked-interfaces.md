@@ -167,6 +167,51 @@ An implementation can reorder its private site table if each reference still res
 
 The same pinned producer underlies both clients here. Across two builds of one logical unit, a reader can also compare the verified types after the producer [exchanges independent fields](core/symbols.md#exchanging-fields-that-introduce-nominal-types). Each build supplies its own declaration and dependencies for that comparison.
 
+### When two import paths share a type and a proof dependency
+
+Suppose `.left` and `.right` resolve to the same revision of one logical unit. One path supplies source and the other a checked interface. Both expose the following transparent fields, with `Nat` in scope.
+
+```sigmal
+Id = &@{} { value : Nat; };
+seed = 7;
+&{ Id = Id; seed = seed; }
+```
+
+Let `.ticket` supply the result of `x : .left.Id = &{ value = 7; }; x`. The next unit, available as `.attested`, proves that the ticket contains the current seed. Here `Eq` denotes the ordinary inductive equality family.
+
+```sigmal
+p : Eq Nat (.ticket.value) (.left.seed) = Eq.Refl Nat (.ticket.value);
+p
+```
+
+A reader, `.readCurrent`, takes both the ticket and the evidence. Its type refers to the shared unit through the other path.
+
+```sigmal
+\ (x : .right.Id) (p : Eq Nat x.value (.right.seed)) -> Nat = x.value
+```
+
+The entry `.readCurrent (.ticket) (.attested)` returns 7. The argument types agree through both paths, and the proof checks because the ticket contains 7 and the seed reduces to 7. Now keep the same logical unit and change only `seed = 7;` to `seed = 9;` for a second build.
+
+| Use in the second build | Result |
+| --- | --- |
+| Check `x : .right.Id = .ticket; x.value` as an independent entry | Returns 7. The declaration that owns the brand and its payload are unchanged. |
+| Check `.attested` from source or replay its claim against the current seed | Reject. Reflexivity would have to prove that 7 equals 9. |
+| Pass previously checked evidence whose closed type says the ticket contains 7 to `.readCurrent` | Reject at the call. The reader now requires evidence that the ticket contains 9. |
+
+The reader can be checked with either seed. Its body uses only the ticket. Its parameter type still matters to the caller. A cached reader that has already unfolded the seed to 7 cannot supply its old signature for the second build. Resolve the signature against the selected inputs or use a checked interface valid for them.
+
+A checker can recheck an entire affected unit against its current dependencies. Implementations can reuse finer-grained results when they can establish the dependencies of each judgment. If a build pinned to the first revision loses access to the evidence it needs, report which pinned input is unavailable. Substituting the newer seed would change the claim being checked. [Build snapshots](compilation.md#comparing-build-inputs) · [Identity of a local symbol](core/symbols.md#identity-of-a-local-symbol)
+
+The [Agda fixture](../examples/shared-unit-replay.txt) models the already identified `Id` with one record declaration. Run it in a scratch directory with Agda 2.8.0.
+
+```sh
+split-file shared-unit-replay.txt units
+cd units
+sh replay.sh
+```
+
+The script runs three clients, changes `seed` from 7 to 9 while keeping the generated interfaces, and checks each client again. `Plain` still passes. `Entry` fails while checking the proof in `Issue`. In `SavedClaim`, the proof about 7 still checks, and the call that passes it to the reader fails. Restoring 7 lets all three clients check again. The [site replay fixture](#replaying-two-nominal-types-with-the-same-payload) checks the correspondence between Sigmal’s source and interface brands.
+
 ### Replaying a function with a transparent type dependency
 
 Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a function of type `T -> $ { 0 }` and supplies the core body for `\ (x : T) -> $ { 0 } = x`. Whether that body checks depends on what the producer supplies.

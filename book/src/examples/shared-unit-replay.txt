@@ -1,0 +1,108 @@
+;--- Supplier.agda
+{-# OPTIONS --safe --without-K #-}
+module Supplier where
+
+open import Agda.Builtin.Nat using (Nat)
+
+record Id : Set where
+  constructor wrap
+  field value : Nat
+
+seed : Nat
+seed = 7
+;--- Ticket.agda
+{-# OPTIONS --safe --without-K #-}
+module Ticket where
+
+import Supplier as Left
+
+ticket : Left.Id
+ticket = Left.wrap 7
+;--- Issue.agda
+{-# OPTIONS --safe --without-K #-}
+module Issue where
+
+import Supplier as Left
+open import Ticket public
+open import Agda.Builtin.Equality using (_≡_; refl)
+
+attested : Left.Id.value ticket ≡ Left.seed
+attested = refl
+;--- Use.agda
+{-# OPTIONS --safe --without-K #-}
+module Use where
+
+import Supplier as Right
+open import Agda.Builtin.Equality using (_≡_; refl)
+open import Agda.Builtin.Nat using (Nat)
+
+readValue : Right.Id → Nat
+readValue = Right.Id.value
+
+readCurrent : (x : Right.Id) → readValue x ≡ Right.seed → Nat
+readCurrent x _ = readValue x
+;--- Plain.agda
+{-# OPTIONS --safe --without-K #-}
+module Plain where
+
+import Ticket
+import Use
+open import Agda.Builtin.Equality using (_≡_; refl)
+
+same-payload : Use.readValue Ticket.ticket ≡ 7
+same-payload = refl
+;--- Entry.agda
+{-# OPTIONS --safe --without-K #-}
+module Entry where
+
+import Issue
+import Use
+open import Agda.Builtin.Equality using (_≡_; refl)
+
+answer : Use.readCurrent Issue.ticket Issue.attested ≡ 7
+answer = refl
+;--- SavedClaim.agda
+{-# OPTIONS --safe --without-K #-}
+module SavedClaim where
+
+import Ticket
+import Use
+open import Agda.Builtin.Equality using (_≡_; refl)
+
+seven : Use.readValue Ticket.ticket ≡ 7
+seven = refl
+
+answer : Use.readCurrent Ticket.ticket seven ≡ 7
+answer = refl
+;--- replay.sh
+set -eu
+
+check() {
+    agda --no-libraries -Werror "$1.agda"
+}
+
+all_clients() {
+    for client in Plain Entry SavedClaim; do
+        check "$client"
+    done
+}
+
+all_clients
+cp Supplier.agda Supplier.original
+trap 'mv Supplier.original Supplier.agda' 0
+sed 's/^seed = 7$/seed = 9/' Supplier.original > Supplier.agda
+check Plain
+for client in Entry SavedClaim; do
+    if check "$client" > "$client.log" 2>&1; then
+        echo "$client unexpectedly accepted the changed seed" >&2
+        exit 1
+    fi
+    grep -F '7 != 9' "$client.log"
+    case "$client" in
+        Entry) grep -F 'the expression refl' "$client.log" ;;
+        SavedClaim) grep -F 'the expression seven' "$client.log" ;;
+    esac
+done
+mv Supplier.original Supplier.agda
+trap - 0
+all_clients
