@@ -2,6 +2,23 @@
 
 Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative. Under a static parameter, the checker may retain the pure level computation until substitution. A concrete finite level requires a natural-number normal form.
 
+## Computing a level from another type
+
+A local type can have a zero and a successor of its own. To use one of its values as a universe level, compute a standard `Nat`. Here `Nat` is the standard type and `S` is its successor.
+
+```sigmal
+Ticks = #{ Start; Step : Ticks -> Ticks; };
+count = \ (t : Ticks) -> Nat = ^ t {
+    Start => 0;
+    Step(p) => S (count p);
+};
+at = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
+two = Ticks.Step (Ticks.Step Ticks.Start);
+at (count two) ($ { 1 }) ($ { 0 })
+```
+
+The last line returns `$ { 0 }`. The checker unfolds `count`, reduces `count two` to 2, and checks `$ { 1 } : $ { 2 }` and `$ { 0 } : $ { 1 }`. If an interface exposes only the opaque signature `count : Ticks -> Nat`, the checker cannot establish level 2 for this call. Writing `$ { two }` fails earlier, when the checker compares `Ticks` with `Nat`. The [Agda fixture](../../examples/UniverseBounds.agda) checks the converted call with cumulativity disabled. Its `asLevel` function expresses Sigmal’s finite levels in Agda. [Kernel bootstrap](kernel.md#checking-nat-before-elaborating-source-numerals)
+
 ## Crossing finite universe levels
 
 Finite universes are exact. A term whose type is `$ { i }` checks at an expected universe `$ { j }` when the checked level expressions convert. Two expressions that normalize to the same numeral meet that requirement. A generic caller can also [forward the same static expression](kernel-records.md#forwarding-a-stored-level) on both sides. Knowing only that `i < j` leaves the required conversion unproved. This rule applies to arguments, result annotations, fields, and lexical default lookup.

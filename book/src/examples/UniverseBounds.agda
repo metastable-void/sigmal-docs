@@ -152,6 +152,24 @@ module EnumApplication (g : (b : Bool) → Set (asLevel (choose b))) where
 idAt : (u : Nat) (A : Set (asLevel u)) → A → A
 idAt u A x = x
 
+-- A second unary type can supply a finite level through an explicit conversion.
+module CountedLevel where
+  data Ticks : Set where
+    start : Ticks
+    step : Ticks → Ticks
+
+  count : Ticks → Nat
+  count start = zero
+  count (step t) = suc (count t)
+
+  two = step (step start)
+
+  selected : Set₁
+  selected = idAt (count two) Set₁ Set
+
+  selected-is-small-universe : selected ≡ Set
+  selected-is-small-universe = refl
+
 forward : (p : Packet) → Carrier p
 forward p = idAt (n p) (Carrier p) (item p)
 

@@ -18,6 +18,14 @@ The source arrow `A -> B` expands to `(Pi x A B)` with a fresh, unused `x`. The 
 
 The letters `A` and `B` range over the same terms as `t`. In a type position the term must itself have a universe as its type. In `Pi`, the binder scopes over `B`. In `lam`, it scopes over both `B` and `t`. In `let`, it scopes over `t` alone. Occurrences of `x` and `c` identify their respective binder or declaration. Consistently renaming a binder and its bound occurrences preserves the term up to **alpha-equivalence**.
 
+### Checking `Nat` before elaborating source numerals
+
+A checker can read the level in the core term `(U 0)` directly. The zero here is a finite mathematical index in the kernel grammar. Reading it requires no Sigmal binding. This lets the checker validate the standard natural-number family at level zero before it can elaborate the source expression `$ { 0 }`.
+
+The selected profile identifies the symbol carrier, the defining site of the natural-number brand, and the zero and successor keys. With these keys resolved, check a directly positive family `D` with one uniform parameter `b : Sym`, no indices, and result sort `(U 0)`. Its zero constructor returns `D b`. Its successor stores one recursive child of type `D b` and returns `D b`. Apply `D` to the designated brand to obtain the standard `Nat`. Both the family and the brand must agree by ordinary conversion. For example, applying the same family to a fresh brand gives a different type. The checker can perform these steps before loading the prelude or checking `NatSym`, whose own argument type is `Nat`. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums) · [Natural-number elimination](kernel-inductives.md#natural-numbers)
+
+When checking source, `$ { e }` requires an ordinary term of that `Nat` type. At a use requiring a concrete level, normalize the term and read its zero and successors. A compact numeral can supply the same result after its carrier and payload have been checked. A resolver that substitutes a type with similar constructors for the standard carrier fails the profile check. A transparent alias of the designated type passes. [Checked literal expansions](kernel-literals.md#replaying-a-payload)
+
 ## Checking rules
 
 Write `Γ ⊢ t : A` when term `t` has type `A` in local context `Γ`. The empty context is well formed. Extend a well-formed context with a fresh variable `x : A` after establishing `Γ ⊢ A : (U i)` for some `i`. A local definition `x : A = v` also requires `Γ ⊢ v : A` before extension. Freshness refers to binder identity. Two nested binders can have the same source spelling.
