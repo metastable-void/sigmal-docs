@@ -27,6 +27,7 @@ valid p q = valid-magnitude (magnitude p) q
 
 record Rational : Set where
   constructor rational
+  pattern
   field
     numerator : Signed
     denominator : N
@@ -127,3 +128,46 @@ module Negation where
 
   half-changes-sign : negate (rational (nonnegative 1) 2 refl) ≡ rational (negative 0) 2 refl
   half-changes-sign = refl
+
+-- A proof-carrying rational can have a witness supplied by its caller.
+module Witnesses where
+  open import FunctionTerms using (cong; sym; _∙_)
+  open Rational
+
+  choose : (a b : Bool) → a ≡ b → a ≡ b
+  choose false false _ = refl
+  choose true true _ = refl
+  choose false true ()
+  choose true false ()
+
+  -- Equality elimination varies the right endpoint. At reflexivity
+  -- the Boolean case determines which defining equation for choose applies.
+  choose-original : (a : Bool) {b : Bool} (e : a ≡ b) → choose a b e ≡ e
+  choose-original false refl = refl
+  choose-original true refl = refl
+
+  unique : (b : Bool) (e f : b ≡ true) → e ≡ f
+  unique false ()
+  unique true e f = sym (choose-original true e) ∙ choose-original true f
+
+  recover-at : ∀ p q b (test : valid p q ≡ b) (w : valid p q ≡ true) →
+               decode-at p q b test ≡ just (rational p q w)
+  recover-at p q true test w = cong (λ e → just (rational p q e)) (unique (valid p q) test w)
+  recover-at p q false test w with sym test ∙ w
+  ... | ()
+
+  recover : (r : Rational) → decode (numerator r) (denominator r) ≡ just r
+  recover (rational p q w) = recover-at p q (valid p q) refl w
+
+  makeHalf : true ≡ true → Rational
+  makeHalf h = rational (nonnegative 1) 2 h
+
+  -- The original producer preserves even a still-unknown argument.
+  keeps-witness : (h : true ≡ true) → canonical (makeHalf h) ≡ h
+  keeps-witness h = refl
+
+  at-reflexivity : decode (nonnegative 1) 2 ≡ just (makeHalf refl)
+  at-reflexivity = refl
+
+  half-with-witness : (h : true ≡ true) → makeHalf h ≡ makeHalf refl
+  half-with-witness h = cong makeHalf (unique true h refl)

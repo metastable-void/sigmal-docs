@@ -179,3 +179,23 @@ module SignedPairs where
 
   unreduced-negative : decode (negative 1) 4 ≡ nothing
   unreduced-negative = refl
+
+  -- Include values constructed with an arbitrary checked witness.
+  open import RationalLiteral using (rational; module Witnesses)
+  open Rational
+
+  scale-signed : N → Signed → Signed
+  scale-signed zero p = nonnegative 0
+  scale-signed (suc k) p = signed-scale k p
+
+  SameFraction : Rational → Rational → Set
+  SameFraction x y = scale-signed (denominator y) (numerator x) ≡ scale-signed (denominator x) (numerator y)
+
+  from-cross-products : (x y : Rational) → SameFraction x y → x ≡ y
+  from-cross-products (rational p zero ()) _
+  from-cross-products (rational p (suc b) h) (rational q zero ())
+  from-cross-products x@(rational p (suc b) h) y@(rational q (suc d) k) cross =
+    same-accepted-value p b q d (Witnesses.recover x) (Witnesses.recover y) cross
+
+  to-cross-products : {x y : Rational} → x ≡ y → SameFraction x y
+  to-cross-products refl = refl

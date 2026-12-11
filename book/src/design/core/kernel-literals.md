@@ -59,9 +59,9 @@ A producer can put its negative constructor first in a private table. Test the c
 
 At expected type `Rat`, the source literals `0.5` and `0.50` both produce the payload (1, 2). A purported canonical payload (2, 4), (0, 7), or (1, 0) fails validation. An ordinary checked function can of course compute one half from two and four using the arithmetic declared by its library.
 
-For example, a profile can define a checked rational constructor with fields `p : Int`, `q : Nat`, and a witness of `Eq Bool (valid p q) Bool.True`. Here `valid` is a checked total test of the denominator and gcd conditions above. For a canonical closed pair, its test reduces to `Bool.True`. The expansion fills the witness with `Eq.Refl Bool Bool.True` and checks the application. Both spellings of one half then produce the same constructor, numbers, and witness. This argument requires no rule making arbitrary proofs definitionally equal. The validator can use Euclid’s algorithm. A definition checked by structural recursion can give it natural-number fuel. For nonnegative inputs (*a*, *b*), each step with *b* > 0 replaces *b* by *a* mod *b*, which is strictly smaller. The initial *b* bounds the number of such steps.
+For example, a profile can use a nominal inductive family with one constructor taking `p : Int`, then `q : Nat`, then a witness of `Eq Bool (valid p q) Bool.True`. Here `valid` is a checked total test of the denominator and gcd conditions above. For a canonical closed pair, its test reduces to `Bool.True`. The expansion fills the witness with `Eq.Refl Bool Bool.True` and checks the application. Both spellings of one half then produce the same constructor, numbers, and witness. This argument requires no rule making arbitrary proofs definitionally equal. The validator can use Euclid’s algorithm. A definition checked by structural recursion can give it natural-number fuel. For nonnegative inputs (*a*, *b*), each step with *b* > 0 replaces *b* by *a* mod *b*, which is strictly smaller. The initial *b* bounds the number of such steps.
 
-The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof implementation of Euclid’s algorithm](well-founded-recursion.md). It constructs the ordinary checked record for `1/2`, `−1/2`, and `0/1`. For `2/4`, `0/7`, or any numerator over zero it returns no value. The equality checked for `1/2` compares the entire decoded record with the ordinary constructor applied to 1, 2, and reflexivity.
+The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof implementation of Euclid’s algorithm](well-founded-recursion.md). It constructs the ordinary checked value for `1/2`, `−1/2`, and `0/1`. For `2/4`, `0/7`, or any numerator over zero it returns no value. The equality checked for `1/2` compares the entire decoded record with the ordinary constructor applied to 1, 2, and reflexivity.
 
 For every signed numerator `p` and natural denominator `q`, the decoder succeeds exactly when `q` is positive and every common divisor of `abs(p)` and `q` is 1. The [gcd proof](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor) gives both directions. If the gcd is 1, any common divisor divides 1 and so equals 1. Conversely, the gcd itself is a common divisor. In particular, `q` divides both zero and `q`, so an accepted payload with numerator zero has denominator 1. These judgments concern the supplied pair. The [source reduction](source-literals.md#why-equivalent-decimals-give-the-same-rational) constructs a canonical pair and proves uniqueness for equivalent nonnegative fractions.
 
@@ -70,6 +70,25 @@ For every signed numerator `p` and natural denominator `q`, the decoder succeeds
 For positive denominators *b* and *d*, two fractions *p* / *b* and *q* / *d* have the same mathematical value exactly when their signed cross products *p* × *d* and *q* × *b* agree. A positive factor preserves the numerator's sign. Multiplying a negative numerator with payload *n* by *k* + 1 gives a negative result with payload (*k* + 1)*n* + *k*. For example, multiplying −1 by three gives −3, whose payload is two.
 
 When both pairs pass validation, equal cross products give equal numerators and denominators. Their signs agree, and their absolute cross products agree. The [uniqueness proof for coprime natural pairs](source-literals.md#why-equivalent-decimals-give-the-same-rational) then fixes both magnitudes and denominators. This includes zero, whose only accepted denominator is one. Applying the same decoder to the equal signed pairs gives equal decoded records, including their witnesses. A valid pair for −1/2 and the pair for −2/4 have equal cross products, but the second input fails validation. [Checked signed-pair proof](../../examples/RationalReduction.agda)
+
+### Replacing an ordinary rational with a compact literal
+
+An encoder can replace a transparent rational value with a compact literal when the original value converts to the profile’s expansion in the export’s checking context. In the example family that comparison includes the validity witness. Comparing just the numerator and denominator can change which clients typecheck.
+
+For example, let `.fractions` export the example family as `R`, its constructor under the key `Make`, and a transparent function `half h = R.Make 1 2 h`. The validity test at 1 and 2 computes to true. With the standard `Bool` and the identity family `Eq` in scope, this client checks by reflexivity.
+
+```sigmal
+R = .fractions.R;
+half = .fractions.half;
+\ (h : Eq Bool Bool.True Bool.True) -> Eq R (half h) (R.Make 1 2 h)
+= Eq.Refl R (half h)
+```
+
+If the producer emits the compact pair (1, 2) as the body of `half`, its expansion puts reflexivity in the third argument. In the client, `h` is still a variable. The two constructor applications have the same numeric arguments, but conversion compares `h` with reflexivity and the client fails. Specializing `h` to reflexivity makes both versions pass. A producer can keep the constructor application with `h` and compact its numeric arguments individually. [Separate checking](../checked-interfaces.md#checking-a-separately-supplied-value)
+
+For a Boolean `b`, any two proofs of `Eq Bool b Bool.True` are propositionally equal. To see why, choose reflexivity when the two Boolean endpoints agree and eliminate the impossible equality when they differ. Equality elimination with a varying endpoint proves that this choice equals the original witness. Applying congruence to `R.Make 1 2` gives the equality of the halves. A client needing that equality can use the proof explicitly. [Checked witness proof](../../examples/RationalLiteral.agda) · [Equality elimination with a varying endpoint](indexed-elimination.md#matching-an-equality-with-both-endpoints-fixed)
+
+For every value of this three-argument family, decoding its numerator and denominator returns a value propositionally equal to the original. Match on the constructor to obtain its three arguments, then use uniqueness of the Boolean witness. Consequently two ordinary values in this family are propositionally equal exactly when their signed cross products agree, even when a caller supplied either witness. In the fixture, changing `makeHalf` to discard its argument and always store reflexivity makes `keeps-witness` fail. [Cross-product proof](../../examples/RationalReduction.agda)
 
 ### Negating a checked rational
 
