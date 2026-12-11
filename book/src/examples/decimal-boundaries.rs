@@ -43,24 +43,50 @@ fn dyadic(seed: u64, exponent: i32, offset: i8) -> (String, usize) {
     }
 }
 
-// Compare n/10^places exactly. All inputs to this fixture are decimal digits.
-fn compare_decimal(a: &str, a_places: usize, b: &str, b_places: usize) -> std::cmp::Ordering {
-    let a = a.trim_start_matches('0').as_bytes();
-    let b = b.trim_start_matches('0').as_bytes();
-    if a.is_empty() || b.is_empty() {
-        return a.len().cmp(&b.len());
+// Input digits come from a validated decimal coefficient. Keep its decimal
+// order, the digits that can overlap a midpoint, and whether the tail is nonzero.
+struct DecimalPrefix {
+    order: i128,
+    kept: Vec<u8>,
+    nonzero_tail: bool,
+}
+
+impl DecimalPrefix {
+    fn read(digits: impl Iterator<Item = u8>, places: usize, limit: usize) -> Self {
+        let mut count = 0usize;
+        let mut kept = Vec::with_capacity(limit);
+        let mut nonzero_tail = false;
+        for digit in digits.skip_while(|&d| d == b'0') {
+            if count < limit {
+                kept.push(digit);
+            } else if digit != b'0' {
+                nonzero_tail = true;
+            }
+            count += 1;
+        }
+        while kept.last() == Some(&b'0') {
+            kept.pop();
+        }
+        Self {
+            order: count as i128 - 1 - places as i128,
+            kept,
+            nonzero_tail,
+        }
     }
-    let places = a_places.max(b_places);
-    let a_len = a.len() + (places - a_places);
-    let b_len = b.len() + (places - b_places);
-    a_len.cmp(&b_len).then_with(|| {
-        let zeros = std::iter::repeat(b'0');
-        a.iter()
-            .copied()
-            .chain(zeros.clone())
-            .take(a_len)
-            .cmp(b.iter().copied().chain(zeros).take(b_len))
-    })
+
+    fn compare_midpoint(&self, digits: &str, places: usize) -> std::cmp::Ordering {
+        let order = digits.len() as i128 - 1 - places as i128;
+        // Both coefficients start with a nonzero digit. With trailing zeros
+        // removed, lexicographic comparison agrees with padding them with zeros.
+        self.order
+            .cmp(&order)
+            .then_with(|| {
+                self.kept
+                    .as_slice()
+                    .cmp(digits.trim_end_matches('0').as_bytes())
+            })
+            .then_with(|| self.nonzero_tail.cmp(&false))
+    }
 }
 
 struct Format {
@@ -105,14 +131,25 @@ impl Format {
         dyadic(2 * significand + 1, power, 0)
     }
 
+    fn midpoint_digit_limit(&self) -> usize {
+        let last_at_min_spacing = (1u64 << self.precision) - 1;
+        let (at_min_spacing, _) = self.midpoint(last_at_min_spacing);
+        let (at_overflow, _) = self.midpoint(self.limit_bits() - 1);
+        at_min_spacing.len().max(at_overflow.len())
+    }
+
     fn round(&self, digits: &str, places: usize) -> Option<u64> {
         use std::cmp::Ordering::*;
+        let input = DecimalPrefix::read(digits.bytes(), places, self.midpoint_digit_limit());
+        if input.kept.is_empty() {
+            return Some(0);
+        }
         let mut low = 0;
         let mut high = self.limit_bits();
         while low < high {
             let lower = low + (high - low) / 2;
             let (boundary, boundary_places) = self.midpoint(lower);
-            match compare_decimal(digits, places, &boundary, boundary_places) {
+            match input.compare_midpoint(&boundary, boundary_places) {
                 Greater => low = lower + 1,
                 Equal if lower & 1 == 1 => low = lower + 1,
                 _ => high = lower,
@@ -224,6 +261,43 @@ fn every_boundary_in_a_small_format() {
             (midpoint + 1, lower + 1),
         ] {
             assert_eq!(small.round(&input.to_string(), 5), expected(code));
+        }
+    }
+}
+
+#[test]
+fn discarded_digits_on_both_sides_of_a_tie() {
+    for (format, limit) in [(BINARY32, 113), (BINARY64, 768)] {
+        assert_eq!(format.midpoint_digit_limit(), limit);
+        let min_power = 1 - format.bias() as i32 - format.precision as i32;
+        for lower in [
+            (1u64 << format.precision) - 2,
+            (1u64 << format.precision) - 1,
+        ] {
+            let (midpoint, places) = format.midpoint(lower);
+            assert_eq!(midpoint.len(), limit);
+            let (below, _) = dyadic(2 * lower + 1, min_power, -1);
+            let tail_len = 4096;
+            let scale = places + tail_len;
+            let tie = format!("000{midpoint}{}", "0".repeat(tail_len));
+            let above = format!("{midpoint}{}1", "0".repeat(tail_len - 1));
+            let below = format!("{below}{}", "9".repeat(tail_len));
+            let shorter = |s: &str| {
+                let prefix = DecimalPrefix::read(s.bytes(), scale, limit - 1);
+                (prefix.order, prefix.kept, prefix.nonzero_tail)
+            };
+            assert_eq!(shorter(&below), shorter(&above));
+            for (input, expected) in [(below, lower), (tie, lower + lower % 2), (above, lower + 1)]
+            {
+                assert_eq!(format.round(&input, scale), Some(expected));
+                let spelling = format!("{input}e-{scale}");
+                let native = match format.precision {
+                    24 => u64::from(spelling.parse::<f32>().unwrap().to_bits()),
+                    53 => spelling.parse::<f64>().unwrap().to_bits(),
+                    _ => unreachable!(),
+                };
+                assert_eq!(native, expected);
+            }
         }
     }
 }
