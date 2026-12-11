@@ -197,6 +197,27 @@ split-file returned-view.txt cases
 (cd cases && sh check.sh)
 ```
 
+#### Checking the actual sources at a call
+
+A wrapper can promise a result borrowed from its left input when it supplies that shared view for *both* arguments to an imported chooser. Either returning path then leads to the same input. A caller may move the independent right owner once its temporary loan ends, even while it still uses the result. Changing the chooser’s second argument to `p.right` invalidates this promise for arbitrary inputs. The Rust fixture above checks both versions.
+
+```sigmal
+\ (p : .Views) -> .H = .larger (&{ left = p.left; right = p.left; })
+```
+
+Keep each possible source together with its byte range. For example, suppose the caller lends one byte from each of two RAM views to the chooser. Assume the result accounts for everything the chooser retains after the call. The caller holds the right to write disjoint subranges, and each proposed write borrows exactly one byte. The offsets below count bytes from the start of the indicated backing allocation.
+
+| Possible sources of the returned view | Proposed write | While the view is live |
+| --- | --- | --- |
+| `A[1,2)` or `B[5,6)`, with distinct allocations | `A[5,6)` | Allowed. Only the second source covers offset 5, and it belongs to `B`. |
+| The same two sources | `A[1,2)` or `B[5,6)` | Each write conflicts with a possible result. |
+| `A[1,2)` or `A[5,6)` | `A[5,6)` | Rejected. Both arguments now refer to the same allocation. |
+| The same two ranges of `A` | `A[3,4)` | Allowed. Neither possible result covers byte 3. |
+
+A wrapper can carry the chooser’s source guarantee across the call. To justify a write, establish disjointness at the actual arguments or supply evidence that the call preserves an earlier disjointness proof. Two parameter names cannot establish distinct storage. Translate each view’s local offsets before comparing ranges. A view based at byte 4 of `A` lends `A[5,6)` when it lends its local byte 1. A write that takes an exclusive loan of the whole allocation would conflict even if it ultimately stores only to byte 3. [Checking byte ranges](region-borrows.md#deciding-whether-two-ranges-share-a-byte) · [Permissions on a reborrow](region-borrows.md#reborrowing-a-range)
+
+The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
+
 ## Scope-exit cleanup
 
 When a safe scope acquires ownership of an OS handle, its normal exit arranges to close the handle through the function's explicit effect handler. The function's effect interface must support that cleanup. Evaluating the Sigmal expression constructs a computation. The handler observes a close only when it executes the computation and control leaves the owning scope.

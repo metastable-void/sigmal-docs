@@ -30,7 +30,7 @@ For half-open ranges `[a,b)` and `[c,d)`, take `k = max(a,c)`. If `k < b` and `k
 | `[1,5)` | `[4,6)` | Byte 4. Independent access conflicts if either loan is mutable. |
 | `[0,8)` | `[4,4)` | None. The second loan contains no byte, even though 4 lies inside the first. |
 
-The [Agda fixture](../examples/ByteRanges.agda) returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it.
+The [Agda fixture](../examples/ByteRanges.agda) returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it. A write while a returned shared view is live must be disjoint from [each possible source of that view](ownership.md#checking-the-actual-sources-at-a-call).
 
 ### Passing a proof for two exclusive loans
 

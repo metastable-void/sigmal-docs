@@ -26,9 +26,13 @@ pub fn swapped<'left, 'right>(views: Views<'left, 'right>) -> &'right u8 {
     pick::pick(Views { left: views.right, right: views.left })
 }
 
+pub fn same_left<'left, 'right>(views: Views<'left, 'right>) -> &'left u8 {
+    pick::larger(Views { left: views.left, right: views.left })
+}
+
 pub use pick::larger;
 //--- client.rs
-use forward::{Views, larger, swapped};
+use forward::{Views, larger, same_left, swapped};
 
 struct Owner(u8);
 
@@ -49,6 +53,12 @@ fn read_before_moves(a: Owner, b: Owner) -> (Owner, Owner, u8) {
 fn main() {
     let (moved, mark) = read_after_move(Owner(7), Owner(11));
     assert_eq!((moved.0, mark), (7, 11));
+
+    let a = Owner(19);
+    let b = Owner(23);
+    let view = same_left(Views { left: &a.0, right: &b.0 });
+    let released = b;
+    assert_eq!((*view, released.0), (19, 23));
 
     let one = Owner(17);
     let mark = {
@@ -90,7 +100,8 @@ done
 
 sed "s/-> &'right u8/-> \&'left u8/" forward.rs > wrong_origin.rs
 sed 's/pick::pick(Views/pick::larger(Views/' forward.rs > narrowed.rs
-for src in wrong_origin.rs narrowed.rs; do
+sed 's/left: views.left, right: views.left/left: views.left, right: views.right/' forward.rs > distinct_inputs.rs
+for src in wrong_origin.rs narrowed.rs distinct_inputs.rs; do
     if rustc --edition=2024 --crate-type=rlib "$src" --extern pick=libpick.rlib > "$src.log" 2>&1; then
         echo "unexpectedly accepted $src" >&2
         exit 1

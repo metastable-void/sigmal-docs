@@ -178,3 +178,147 @@ empty-too-low = refl
 
 empty-too-high : fits? parent (span 2 2) (span 11 0) ≡ false
 empty-too-high = refl
+
+module ReturnedView where
+  open import FunctionNormalization using (natEq)
+  open import FunctionConversion using (Both; both)
+
+  -- Usage checking supplies the origin of a borrow. Distinct origins can
+  -- refer to one allocation. Extents use that allocation's byte origin.
+  record View : Set where
+    constructor view
+    pattern
+    field origin allocation : Nat
+          extent : Range
+
+  data From : View → View → Set where
+    subview : ∀ {o g r p} → Within r p → From (view o g r) (view o g p)
+
+  open View
+
+  record Hits (w r : View) : Set where
+    constructor same-byte
+    pattern
+    field
+      same-allocation : allocation w ≡ allocation r
+      common-byte : Common (extent w) (extent r)
+
+  data Either (P Q : Set) : Set where
+    left : P → Either P Q
+    right : Q → Either P Q
+
+  ResultFrom : View → View → View → Set
+  ResultFrom a b result = Either (From result a) (From result b)
+
+  through : ∀ {r s p} → From r s → From s p → From r p
+  through (subview rs) (subview sp) = subview (nested rs sp)
+
+  through-either : ∀ {r s a b} → From r s → ResultFrom a b s → ResultFrom a b r
+  through-either rs (left sa) = left (through rs sa)
+  through-either rs (right sb) = right (through rs sb)
+
+  forward : ∀ {r x y a b} → ResultFrom x y r →
+            ResultFrom a b x → ResultFrom a b y → ResultFrom a b r
+  forward (left rx) xSources _ = through-either rx xSources
+  forward (right ry) _ ySources = through-either ry ySources
+
+  -- Here the formal ranges already use the allocation's origin. A view with
+  -- its own base must translate offsets before applying this substitution.
+  assign : (Nat → Nat) → (Nat → Nat) → View → View
+  assign origins stores (view o g r) = view (origins o) (stores g) r
+
+  assign-from : ∀ origins stores {r a} → From r a →
+                From (assign origins stores r) (assign origins stores a)
+  assign-from origins stores (subview within) = subview within
+
+  assign-result : ∀ origins stores {r a b} → ResultFrom a b r →
+                  ResultFrom (assign origins stores a) (assign origins stores b) (assign origins stores r)
+  assign-result origins stores (left p) = left (assign-from origins stores p)
+  assign-result origins stores (right p) = right (assign-from origins stores p)
+
+  same-input : ∀ {a result} → ResultFrom a a result → From result a
+  same-input (left p) = p
+  same-input (right p) = p
+
+  widen-hit : ∀ {w r p} → From r p → Hits w r → Hits w p
+  widen-hit (subview within) (same-byte eq (byte i inWrite inResult)) =
+    same-byte eq (byte i inWrite (widen within inResult))
+
+  Apart : View → View → Set
+  Apart w r = Hits w r → Empty
+
+  DisjointFromEveryResult : View → View → View → Set
+  DisjointFromEveryResult w a b = ∀ {r} → ResultFrom a b r → Apart w r
+
+  sufficient : ∀ {w a b} → Both (Apart w a) (Apart w b) → DisjointFromEveryResult w a b
+  sufficient (both noLeft noRight) (left p) hit = noLeft (widen-hit p hit)
+  sufficient (both noLeft noRight) (right p) hit = noRight (widen-hit p hit)
+
+  itself : (v : View) → From v v
+  itself (view o g r) = subview (subrange (reflexive (start r)) (reflexive (end r)))
+
+  necessary : ∀ {w a b} → DisjointFromEveryResult w a b → Both (Apart w a) (Apart w b)
+  necessary {a = a} {b = b} safe = both (safe (left (itself a))) (safe (right (itself b)))
+
+  hits? : (w r : View) → Decide (Hits w r)
+  hits? w r with natEq (allocation w) (allocation r) | findCommon (extent w) (extent r)
+  ... | no distinct | _ = no (λ hit → distinct (Hits.same-allocation hit))
+  ... | yes eq | yes common = yes (same-byte eq common)
+  ... | yes _ | no apart = no (λ hit → apart (Hits.common-byte hit))
+
+  clears? : (w a b : View) → Decide (DisjointFromEveryResult w a b)
+  clears? w a b with hits? w a | hits? w b
+  ... | no p | no q = yes (sufficient (both p q))
+  ... | yes p | _ = no (λ safe → safe (left (itself a)) p)
+  ... | no _ | yes q = no (λ safe → safe (right (itself b)) q)
+
+  clears : View → View → View → Bool
+  clears w a b with clears? w a b
+  ... | yes _ = true
+  ... | no _ = false
+  ... | incomplete ()
+
+  A B : Nat → View
+  A start = view 0 0 (span start 1)
+  B start = view 1 1 (span start 1)
+
+  paired : clears (A 5) (A 1) (B 5) ≡ true
+  paired = refl
+  hits-left : clears (A 1) (A 1) (B 5) ≡ false
+  hits-left = refl
+  hits-right : clears (B 5) (A 1) (B 5) ≡ false
+  hits-right = refl
+  aliased : clears (A 5) (A 1) (A 5) ≡ false
+  aliased = refl
+  gap-remains : clears (A 3) (A 1) (A 5) ≡ true
+  gap-remains = refl
+
+  unrelated : ResultFrom (A 1) (B 5) (view 2 2 (span 1 1)) → Empty
+  unrelated (left ())
+  unrelated (right ())
+
+  -- The union covers both bytes, but the promised result must fit into one input.
+  spanning : ResultFrom (A 1) (A 2) (view 0 0 (span 1 2)) → Empty
+  spanning (left (subview (subrange _ hi))) = pastItself 2 hi
+  spanning (right (subview (subrange lo _))) = pastItself 1 lo
+
+  -- Substitution preserves the result's source but can change a caller's conflicts.
+  coalesce : View → View
+  coalesce = assign (λ o → o) (λ _ → 0)
+
+  cannot-reuse-clearance :
+    ((w a b : View) → clears w a b ≡ true →
+     clears (coalesce w) (coalesce a) (coalesce b) ≡ true) → Empty
+  cannot-reuse-clearance preserve with preserve (A 5) (A 1) (B 5) refl
+  ... | ()
+
+  offset-alias : clears (A 5) (view 1 0 (fromView 4 (span 1 1))) (B 5) ≡ false
+  offset-alias = refl
+
+  empty-result-at-end : ResultFrom (A 1) (B 5) (view 0 0 (span 2 0))
+  empty-result-at-end = left (subview (subrange (s≤ z≤) (reflexive 2)))
+
+  -- The same bytes reached through an unadvertised origin do not establish provenance.
+  wrong-origin : ResultFrom (A 1) (B 5) (view 2 0 (span 1 1)) → Empty
+  wrong-origin (left ())
+  wrong-origin (right ())
