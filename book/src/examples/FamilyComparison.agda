@@ -196,6 +196,13 @@ module Cases where
   stored-external : compare 0 external left layer ≡ ready false
   stored-external = refl
 
+  module Sort = FamilyConstructors.ResultSort
+
+  same-result-sort : compare 4 Sort.small
+    (decl Sort.h (keyed 0 Sort.keep ∷ []))
+    (decl (bind (U 0) (result (U 0))) (keyed 0 Sort.keep ∷ [])) ≡ ready true
+  same-result-sort = refl
+
   -- Both have the Zero key in slot 1. The families still have to agree.
   same-key-different-family : compareExports 0 external left (var 1) (var 2) layer (var 1) (var 2) ≡ ready false
   same-key-different-family = refl

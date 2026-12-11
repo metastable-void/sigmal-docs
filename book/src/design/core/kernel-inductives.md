@@ -131,7 +131,7 @@ p : Signal 7 = Signal.Ack 7;
 
 The ordinary call still checks and the unit returns 7. The receiver in `(Signal 7).Ack` now supplies an index, so that qualification fails. A match binds the stored field with `Ack(k)`. Here the scrutinee has index seven, which rules out `Reset`. A match at an unknown index must also handle `Reset`. Reordering the two constructors preserves their roles. [Constructor qualification](matches.md#where-constructor-qualification-stops) · [Contradictions in natural-number indices](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices)
 
-The [Agda fixture](../../examples/FamilyConstructors.agda) takes resolved headers and constructor field telescopes at a fixed finite result universe. It checks and normalizes each constructor signature in the full header scope, finds the matching prefix at each result and recursive child, and takes the shortest of those prefixes across the family. It then derives each callable type from its original telescope. The fixture covers function-valued fields, including a child at a fixed index inside a function result. Its input grammar covers functions and local definitions. [Recursive record fields](#recursive-children-inside-nested-fields) have their own fixture.
+The [Agda fixture](../../examples/FamilyConstructors.agda) takes a resolved family header and constructor field telescopes. It exposes the fixed finite result universe by conversion, then checks and normalizes each constructor signature in the full header scope, finds the matching prefix at each result and recursive child, and takes the shortest of those prefixes across the family. It then derives each callable type from its original telescope. The fixture covers function-valued fields, including a child at a fixed index inside a function result. Its input grammar covers functions and local definitions. [Recursive record fields](#recursive-children-inside-nested-fields) have their own fixture.
 
 ### When a recursive field changes the parameter split
 
@@ -176,6 +176,18 @@ StoredType = \ (A : $ { 0 }) -> $ { 0 } = #{
 ```
 
 `FixedType` checks. Its uniform parameter chooses the family instance and `Mark` has no fields. In `StoredType`, the constructor takes its own type `B` as a field. Using that field as the result index still requires checking its storage bound. Its type `$ { 0 }` lives at level one, so the declaration fails. Changing the result universe of `StoredType` to `$ { 1 }` suffices. Check field types in telescope order after the uniform parameters enter scope. The [field-level fixture](../../examples/ConstructorScope.agda) also checks a level-one constructor that stores `B : $ { 0 }` followed by `x : B`. The same parameter and field roles govern [constructor qualification](matches.md#where-constructor-qualification-stops).
+
+A family’s result annotation may name a universe through a transparent definition. Check the annotation in the scope of the header binders, before introducing the family itself. For a fixed finite result, the annotation must convert to `$ { l }` for a concrete level `l`. Use that level to check the stored fields. The header binders fix the family’s arity. An annotation that unfolds to a function type fails the result-universe check.
+
+```sigmal
+Small : $ { 1 } = $ { 0 };
+Box = \ (A : Small) -> Small = #{ Keep(x : A); };
+Box.Keep Nat 7
+```
+
+With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep(B : $ { 0 });` makes the declaration fail because storing a small type requires level one.
+
+Check the result universe even when the family has no constructors. If the only information about `Small` is an opaque assumption `Small : $ { 1 }`, the checker cannot establish that it denotes a universe. Replaying the header written with `Small` requires its checked transparent definition. A producer may instead supply the expanded header for independent checking. A reduction limit reached during conversion leaves the check unfinished. [Checking dependency references](../checked-interfaces.md#interpreting-a-producers-dependency-references) · [Family checker](../../examples/FamilyConstructors.agda) · [Structural comparison](../../examples/FamilyComparison.agda)
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
 

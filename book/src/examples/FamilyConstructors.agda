@@ -4,11 +4,12 @@ module FamilyConstructors where
 
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Nat using (_+_)
+open import Agda.Builtin.Sigma using (_,_)
 open import FunctionTerms
 open import FunctionConversion using (U)
-open import FunctionTyping using (Context; nil; param)
+open import FunctionTyping using (Context; nil; param; param✓; atLevel)
 open import FunctionBinders using (Header; bind; result; signature; bodyContext; bodyType; subHeader)
-open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence; module Check)
+open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence; module Check; module Conversion)
 open import FunctionNormalization using
   (termEq; natEq; bounded; NormalAt; complete; exhausted; module WithBudget)
 open import ConstructorScope using (smaller)
@@ -118,18 +119,25 @@ record Callables : Set where
     parameters : Nat
     constructors : List Term
 
-derive : Nat → Context → Header → List Header → Result Callables
-derive fuel outerCtx h ctors with bodyType h
-... | U level with Check.validateContext (limited fuel) (param outerCtx (signature h))
+-- Checking the telescope and its last annotation supplies evidence that the
+-- annotation is a type. Expose that type itself as a universe before binding self.
+resultLevel : Nat → Context → Header → Result Nat
+resultLevel fuel Γ h with Check.validateContext (limited fuel) (param (bodyContext Γ h) (bodyType h))
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes (param✓ g t) with Conversion.asSort (limited fuel) g (atLevel _ t)
+...   | yes (level , _) = ready level
 ...   | no _ = invalid
 ...   | incomplete _ = unfinished
-...   | yes _ =
-    split fuel level source (arity h) ctors >>= λ n →
-    exports fuel withSelf h n ctors >>= λ ts → ready (family n ts)
+
+derive : Nat → Context → Header → List Header → Result Callables
+derive fuel outerCtx h ctors =
+  resultLevel fuel outerCtx h >>= λ level →
+  split fuel level source (arity h) ctors >>= λ n →
+  exports fuel withSelf h n ctors >>= λ ts → ready (family n ts)
   where
     withSelf = param outerCtx (signature h)
     source = bodyContext withSelf (subHeader (λ i → var (suc i)) h)
-derive _ _ _ _ | _ = invalid
 
 module Signal where
   open import FunctionNormalization using (Outcome; outcome; accepted)
@@ -213,3 +221,52 @@ module Dependent where
   inferred : derive 0 surroundings header (fields 5 (var 1) ∷ []) ≡
              ready (family 2 (signature callable ∷ []))
   inferred = refl
+
+module ResultSort where
+  open import FunctionTyping using (local)
+
+  -- Under A : Small, the result refers to the outer Small. Before binding
+  -- the stored value, the slots are A, the family, and Small.
+  small = local nil (U 1) (U 0)
+  h = bind (var 0) (result (var 1))
+  keep = bind (var 0) (result (App (var 2) (var 1)))
+  callable = Pi (var 1) (Pi (var 0) (App (var 2) (var 1)))
+
+  transparent : derive 4 small h (keep ∷ []) ≡ ready (family 1 (callable ∷ []))
+  transparent = refl
+
+  empty-pending : derive 0 small h [] ≡ unfinished
+  empty-pending = refl
+
+  empty-checked : derive 1 small h [] ≡ ready (family 1 [])
+  empty-checked = refl
+
+  opaque-result : derive 4 (param nil (U 1)) h [] ≡ invalid
+  opaque-result = refl
+
+  function-result : derive 4 (local nil (U 1) (Pi (U 0) (var 0))) (result (var 0)) [] ≡ invalid
+  function-result = refl
+
+  -- Reducing the result first would hide the ill-typed initializer.
+  discarded : derive 4 nil (result (Let (U 0) (U 0) (U 0))) [] ≡ invalid
+  discarded = refl
+
+  -- The argument to this constant function is checked under the header binder.
+  fromArgument : Nat → Header
+  fromArgument i = bind (U 0) (result (App (Lam (U 0) (U 1) (U 0)) (var i)))
+
+  bound-argument : derive 1 nil (fromArgument 0) [] ≡ ready (family 1 [])
+  bound-argument = refl
+
+  out-of-scope-argument : derive 4 nil (fromArgument 1) [] ≡ invalid
+  out-of-scope-argument = refl
+
+  typeField = bind (U 0) (result (App (var 2) (var 1)))
+  storesType = Pi (var 1) (Pi (U 0) (App (var 2) (var 1)))
+
+  field-too-large : derive 4 small h (typeField ∷ []) ≡ invalid
+  field-too-large = refl
+
+  field-fits : derive 4 (local nil (U 2) (U 1)) h (typeField ∷ []) ≡
+               ready (family 1 (storesType ∷ []))
+  field-fits = refl
