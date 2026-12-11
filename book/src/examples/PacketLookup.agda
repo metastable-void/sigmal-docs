@@ -4,10 +4,11 @@ module PacketLookup where
 
 open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
-open import Agda.Builtin.Unit using (⊤)
-open import FunctionTerms using (Nat; []; _∷_; _≡_; refl; cong)
+open import Agda.Builtin.Unit using (⊤; tt)
+open import Agda.Builtin.Sigma using (Σ; _,_)
+open import FunctionTerms using (Nat; List; []; _∷_; _≡_; refl; cong)
 open import FunctionChecking using (yes; no)
-open import ClosedSymbols using (Key; text; natural; sequenceEqual)
+open import ClosedSymbols using (Key; text; natural; bytes; local; sequenceEqual; module Compare)
 open import SequenceLiterals using (scalar; module Text) renaming (yes to valid)
 open import FieldSelection using (Packet; countKey; itemKey; Select; Count; Item; numbers; flag; readField)
 open import ComparisonEvidence using (Sound; Empty; rules-out-at)
@@ -90,3 +91,87 @@ missing-result p = refl
 
 misses-other-reflexivity : equal textKeys (natural 0) (natural 0) ≡ false
 misses-other-reflexivity = refl
+
+-- An association list stores rows as data. Only the row's two fixed fields
+-- are projected; evidence from the supplied comparison changes the index.
+module Table {K : Set} (P : K → Set) (test : (j k : K) → Maybe (j ≡ k)) where
+  cast : ∀ {j k} → j ≡ k → P j → P k
+  cast refl v = v
+
+  find : (k : K) → List (Σ K P) → Maybe (P k)
+  find k [] = nothing
+  find k ((j , v) ∷ tail) with test j k
+  ... | just e = just (cast e v)
+  ... | nothing = find k tail
+
+  data HasKey (k : K) : List (Σ K P) → Set where
+    first : ∀ {v tail} → HasKey k ((k , v) ∷ tail)
+    later : ∀ {j v tail} → HasKey k tail → HasKey k ((j , v) ∷ tail)
+
+  -- Recognizing this queried key at itself suffices to certify a miss.
+  absent-key : ∀ k → (test k k ≡ nothing → Empty) →
+               ∀ rows → find k rows ≡ nothing → HasKey k rows → Empty
+  absent-key k self [] _ ()
+  absent-key k self ((j , v) ∷ tail) miss member with test j k in answer
+  ... | just e with miss
+  ...   | ()
+  absent-key k self ((j , v) ∷ tail) miss member | nothing with member
+  ...   | first = self answer
+  ...   | later inTail = absent-key k self tail miss inTail
+
+module ConstantPayload {K A : Set} (test : (j k : K) → Maybe (j ≡ k)) where
+  module Typed = Table (λ _ → A) test
+
+  -- The second endpoint varies in equality elimination, even for a loop.
+  cast-value : ∀ {j k} (e : j ≡ k) (v : A) → Typed.cast e v ≡ v
+  cast-value refl v = refl
+
+  scan : (matches : K → K → Bool) → K → List (Σ K (λ _ → A)) → Maybe A
+  scan matches k [] = nothing
+  scan matches k ((j , v) ∷ tail) with matches j k
+  ... | true = just v
+  ... | false = scan matches k tail
+
+  matches : K → K → Bool
+  matches j k = hit (test j k)
+
+  same-result : ∀ k rows → Typed.find k rows ≡ scan matches k rows
+  same-result k [] = refl
+  same-result k ((j , v) ∷ tail) with test j k
+  ... | just e = cong just (cast-value e v)
+  ... | nothing = same-result k tail
+
+module TableExample where
+  Payload : Key ⊤ → Set
+  Payload (text _) = Nat
+  Payload (natural _) = Bool
+  Payload (bytes _) = Bool
+  Payload (local _) = Bool
+
+  rows : List (Σ (Key ⊤) Payload)
+  rows = (countKey , 17) ∷ (natural 0 , true) ∷ (countKey , 42) ∷ []
+
+  module All = Compare {S = ⊤} (λ { tt tt → yes refl })
+  compareKeys : (j k : Key ⊤) → Maybe (j ≡ k)
+  compareKeys j k with All.equal j k
+  ... | yes eq = just eq
+  ... | no _ = nothing
+
+  first-match : Table.find Payload compareKeys countKey rows ≡ just 17
+  first-match = refl
+  dependent-hit : Table.find Payload compareKeys (natural 0) rows ≡ just true
+  dependent-hit = refl
+  no-row : Table.find Payload compareKeys itemKey rows ≡ nothing
+  no-row = refl
+  unrecognized : Table.find Payload observeText (natural 0) rows ≡ nothing
+  unrecognized = refl
+
+  oneNumber : List (Σ (Key ⊤) (λ _ → Nat))
+  oneNumber = (natural 0 , 17) ∷ []
+
+  module Exact = ConstantPayload {A = Nat} compareKeys
+  module TextOnly = ConstantPayload {A = Nat} observeText
+  exact-scan : Exact.scan Exact.matches (natural 0) oneNumber ≡ just 17
+  exact-scan = refl
+  text-scan : TextOnly.scan TextOnly.matches (natural 0) oneNumber ≡ nothing
+  text-scan = refl

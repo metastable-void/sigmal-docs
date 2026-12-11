@@ -33,6 +33,16 @@ big.seen
 
 Each universe argument here lives in the next universe. The type argument lives at 2⁶⁴, and the item has exactly that type. The result is the natural number 2⁶⁴. Reducing the level modulo 2⁶⁴ would return zero. The [universe fixture](../examples/UniverseBounds.agda) checks both lifted calls and the result for every level of the form `S (S n)`, including this one. A program can expose such a result through a foreign boundary only with an agreed [representation for the value](ffi.md#logical-binding-description).
 
+## Keeping the outcome of a comparison
+
+Suppose every row in the [symbol-keyed list](collections.md#searching-a-list-by-a-symbol-value) stores a `Nat`. On a successful comparison the source function transports that natural along an equality of keys. Equality elimination proves that the transported natural equals the stored one for every witness. In the reflexivity arm both sides reduce to that value. Conversion may still leave the transport stuck when the witness is opaque.
+
+At this specialization, a lookup can use a Boolean to distinguish a hit from a miss. On a hit it returns the stored natural directly. On a miss it continues with the tail. For any list and key, induction on the list gives the same optional result as the source lookup, provided the Boolean records the outcome of the supplied test.
+
+A caller comparing numeric zero with the sole key `NatSym 0` in a list containing 17 gets `Some 17` with the exact test. The test that recognizes only text keys gives `None` on the same input. Replacing both tests with machine key equality would change the second call. [Erasure proof and both results](../examples/PacketLookup.agda)
+
+This proves preservation of the pure return value. A separately compiled test still uses its published result representation. Changing an internal representation requires accounting for any storage or cleanup the chosen calling contract makes observable. [Erasure at an entry point](compilation.md#erasure-and-storage-at-an-entry-point)
+
 ## Checking which arguments a residual function needs
 
 After type checking and choosing runtime representations, consider a pure function body expressed with naturals, variables, functions, application, local definitions, and natural-number recursion. A backend can try a proposed change to the body's arguments as follows.

@@ -61,6 +61,8 @@ In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch
 
 A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. A [dictionary with a soundness proof](../typeclasses.md#using-a-comparison-result-as-evidence) can turn its own successful comparison into the evidence that `readSize` accepts. At every projection that reaches the kernel in this example, the refined key normalizes to a concrete symbol. After resolution the kernel can normalize the supplied Sigmal definition. It cannot perform device accesses or call executable-only host code to compute a key.
 
+When keys and entries come from runtime data, a [search through a list](../collections.md#searching-a-list-by-a-symbol-value) can return `Option (P k)` for an arbitrary supplied key `k`. The search needs only ordinary record fields, structural recursion, and a comparison that gives evidence on a hit.
+
 ### Selecting a field whose type depends on the record
 
 Suppose a packet has a count and an item. The count always has type `Nat`. The packet carries its item type in another field, `A`. A caller can pass a selector indexed by both the key and the type it wants back. The following unit uses the standard `Sym`, `Nat`, and `Bool` bindings. [Field selection unit](../../examples/field-selection.sigmal)

@@ -16,6 +16,18 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
+## Searching a list by a symbol value
+
+A caller can search a finite list for a key it receives at runtime. Each row has two fixed fields, `key : Sym` and `value : P key`, where the caller chooses the family `P`. Given a key `k`, the result has type `Option (P k)`. A constant family gives the usual association list with one value type for all keys. The following example assumes the ordinary `Sym`, `Eq`, `Option`, and `List` bindings. [Source fixture](../examples/keyed-list.sigmal)
+
+```sigmal
+{{#include ../examples/keyed-list.sigmal}}
+```
+
+The comparison supplies evidence that the stored key equals the requested one. In the successful arm, `atKey` uses that evidence to turn `row.value : P row.key` into a value of `P k`. On a miss, the recursive call searches the tail. Every record projection in the function has a fixed field name. The caller can supply an unknown `k` and an unknown list. [Static record keys](core/index.md#generic-projection-keys) · [Comparison dictionaries with evidence](typeclasses.md#using-a-comparison-result-as-evidence)
+
+For example, let text keys carry natural numbers and numeric keys carry Booleans. The first row holds the text key `count` with 17. The second holds the numeric key zero with `True`, and the third holds `count` again with 42. With an exact comparison, searching for `count` returns `Some 17`, the numeric key zero returns `Some True`, and the text key `item` returns `None`. This function takes the first recognized row. A comparison that recognizes only text keys also returns `None` for numeric zero, although the row exists. The fixture proves a sufficient condition for interpreting a miss. If the supplied test recognizes the requested key `k` when compared with itself, `None` rules out every occurrence of `k` in the list. The caller needs this guarantee only for the key it queries. [Checked table examples and absence proof](../examples/PacketLookup.agda)
+
 ## Indexing a vector with a bounded natural
 
 `Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its constructors. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.

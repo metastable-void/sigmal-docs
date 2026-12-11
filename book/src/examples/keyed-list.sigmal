@@ -1,0 +1,15 @@
+Entry = \ (P : Sym -> $ { 0 }) -> $ { 0 } = &{ key : Sym; value : P key; };
+KeyTest = \ (j : Sym) (k : Sym) -> Option (Eq Sym j k);
+
+atKey = \ (P : Sym -> $ { 0 }) (j : Sym) (k : Sym) (e : Eq Sym j k) (v : P j) -> P k =
+    ^ e : (\ (z : Sym) (_ : Eq Sym j z) -> $ { 0 } = P z) { Refl => v; };
+
+find = \ (P : Sym -> $ { 0 }) (test : KeyTest) (k : Sym) (rows : List (Entry P)) -> Option (P k) =
+    ^ rows {
+        Nil => Option.None (P k);
+        Cons(row, tail) => ^ (test row.key k) {
+            Some(e) => Option.Some (P k) (atKey P row.key k e row.value);
+            None => find P test k tail;
+        };
+    };
+find
