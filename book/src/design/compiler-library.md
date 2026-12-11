@@ -38,6 +38,29 @@ If the caller gives the checker a finite work allowance and the checker uses it 
 
 A storage callback may take an opaque logical identity. When it takes a Sigmal key, it must preserve the whole symbol, including its constructor and any embedded zero. A local symbol passed through a record retains its producer and introduction, including when the record forwards a field from another unit. [Imported local keys](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol) · [Resolver key examples for both interfaces](compile-units.md#dots-and-embedded-zeros-in-resolver-keys)
 
+### What a request returns
+
+A host can branch on the outcome of a single request without inspecting diagnostic text. The first C interface uses a signed 32-bit integer. The Rust interface preserves the same outcomes. A Rust binding can receive the integer in a transparent wrapper and match the values it knows. Zero is the only success. Callers receiving an unfamiliar nonzero value treat the request as failed and can retain the original number. [C declarations](../examples/hosted-memory-link.txt) · [Rust layout for fieldless enums](https://doc.rust-lang.org/reference/type-layout.html#reprc-field-less-enums)
+
+```c
+{{#include ../examples/hosted-memory-link.txt:status_codes}}
+```
+
+| Outcome | What the caller has established |
+| --- | --- |
+| `SIGMAL_OK` | The requested operation finished. A check produced a checked value and type. An artifact request completed its selected handoff. |
+| `SIGMAL_REJECTED` | The frontend or checker established a violation for these inputs, resolver and profile. Examples include malformed source at a verified revision and an ill-typed proof. |
+| `SIGMAL_CHECK_INCOMPLETE` | A finite checking allowance ran out before the checker settled the judgment. A larger allowance can settle the same input either way. |
+| `SIGMAL_INPUT_MISSING` | The request needs a logical input whose absence the configured lookup established. A miss in one cache can still be satisfied by a mirror. |
+| `SIGMAL_PROVIDER_FAILED` | A required lookup or read could not finish. This includes a provider unable to establish whether an optional companion exists when the link depends on that answer. |
+| `SIGMAL_REQUEST_FAILED` | Another ordinary failure prevented completion. Examples include an unsupported build target, an unresolved foreign symbol, and a destination that declined the artifact. The diagnostic gives the reason. |
+
+For example, the resolver can establish that a required unit is missing, fail while reading it, or supply a complete record type that lacks the requested field. These yield `SIGMAL_INPUT_MISSING`, `SIGMAL_PROVIDER_FAILED`, and `SIGMAL_REJECTED` respectively. For a unit whose only bytes so far are `42`, a failed read leaves the result unsettled even though the prefix would make a valid unit. The request may still succeed if it recovers the complete pinned input. [Resolver examples](compile-units.md#selecting-a-unit-before-fetching-its-source) · [Incomplete reads](#when-the-provider-cannot-finish-a-lookup)
+
+A build can check its entry successfully and still fail at link time. The outcome describes the requested build. If a provider failed to finish a required read, an LLD return code of zero and even a privately committed output buffer cannot establish success. An ordinary failure returns no new owned handle. A borrowing receiver that declined an offer keeps responsibility for any bytes it already wrote. A request can stop at a conclusive failure. When it has encountered several independent failures, the status identifies one cause established by that request. Each nested call returns its own outcome to its caller. A port's [terminal failure contract](#when-the-linker-can-run-again) covers paths on which the library cannot return.
+
+To check the distinction at a finite allowance, replay the same application with two proposed result types. At one step each request returns `SIGMAL_CHECK_INCOMPLETE`. At two steps the original claim gives `SIGMAL_OK` and the changed claim gives `SIGMAL_REJECTED`. Caching either one-step result as a rejection would give the wrong answer for the first claim. The [checker fixture](core/kernel.md#when-a-finite-allowance-settles-the-whole-check) supplies both judgments. The [hosted C and Rust callers](embedded-backend-tests.md#keeping-an-artifact-after-the-request) exercise the build outcomes.
+
 ### How long a callback can use the bytes
 
 The synchronous borrowing interface lends bytes for one invocation of the callback that receives them. It uses the same rule in both directions.

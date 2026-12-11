@@ -86,12 +86,19 @@ struct Request {
   ImportList *list = nullptr;
   std::optional<size_t> outputLimit;
   uintptr_t *committedAddress = nullptr;
+  sigmal_status inputStatus = SIGMAL_OK;
 };
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
 static Request *active = nullptr;
 static bool checkCallerEnvironment = false;
 static bool stableRows = false;
+
+static std::error_code inputError(sigmal_status status, std::errc cause) {
+  if (active->inputStatus == SIGMAL_OK)
+    active->inputStatus = status;
+  return std::make_error_code(cause);
+}
 
 static bool callerSees(const char *key, const char *expected) {
   const char *value = std::getenv(key);
@@ -143,10 +150,10 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
   }
   auto &store = active->store;
   if (store.allowRead && !store.allowRead(key))
-    return std::make_error_code(std::errc::io_error);
+    return inputError(SIGMAL_PROVIDER_FAILED, std::errc::io_error);
   auto entry = store.rows.find(key);
   if (entry == store.rows.end())
-    return std::make_error_code(std::errc::no_such_file_or_directory);
+    return inputError(SIGMAL_INPUT_MISSING, std::errc::no_such_file_or_directory);
   const auto &bytes = entry->second;
   const bool readFault = isImportList && active->list->fault == ListFault::read;
   const bool interruptedObject = store.interruptMember && key == "member.o";
@@ -175,7 +182,7 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
     } else if (isImportList) {
       active->list->diagnostic = "inputs.imports: incomplete input";
     }
-    return std::make_error_code(std::errc::io_error);
+    return inputError(SIGMAL_PROVIDER_FAILED, std::errc::io_error);
   }
 
   // Compare with the fixture's source row before the driver interprets the bytes.
@@ -203,7 +210,7 @@ std::error_code probeInput(const llvm::Twine &name, llvm::sys::fs::AccessMode mo
   list.probed = true;
   if (list.fault == ListFault::probe) {
     list.diagnostic = "inputs.imports: provider could not determine presence";
-    return std::make_error_code(std::errc::io_error);
+    return inputError(SIGMAL_PROVIDER_FAILED, std::errc::io_error);
   }
   if (active->store.rows.count("inputs.imports"))
     return {};
@@ -306,6 +313,7 @@ static std::optional<int> runDriver(Request &request, llvm::ArrayRef<const char 
 }
 
 struct LinkResult {
+  sigmal_status outcome;
   std::optional<int> driverStatus;
   unsigned privateCommits;
   std::string diagnostic;
@@ -314,16 +322,22 @@ struct LinkResult {
 
 static LinkResult finishLink(Request &request, std::optional<int> status, std::string diagnostic,
                              Receiver destination) {
-  if (request.list && !request.list->diagnostic.empty())
-    return {status, request.commits, std::move(request.list->diagnostic), {}};
+  if (request.list && !request.list->diagnostic.empty()) {
+    if (!diagnostic.empty() && diagnostic.back() != '\n')
+      diagnostic.push_back('\n');
+    diagnostic += request.list->diagnostic;
+  }
+  if (request.inputStatus != SIGMAL_OK)
+    return {request.inputStatus, status, request.commits, std::move(diagnostic), {}};
   if (!status || *status != 0)
-    return {status, request.commits, std::move(diagnostic), {}};
+    return {SIGMAL_REQUEST_FAILED, status, request.commits, std::move(diagnostic), {}};
   require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
   if (destination) {
     bool accepted = destination(request.artifact);
-    return {status, request.commits, accepted ? "" : "destination declined artifact", {}};
+    return {accepted ? SIGMAL_OK : SIGMAL_REQUEST_FAILED, status, request.commits,
+            accepted ? "" : "destination declined artifact", {}};
   }
-  return {status, request.commits, {}, std::move(request.artifact)};
+  return {SIGMAL_OK, status, request.commits, {}, std::move(request.artifact)};
 }
 
 static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<size_t> limit = {},
@@ -336,7 +350,7 @@ static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<si
   request.outputLimit = limit;
   std::string diagnostic;
   auto status = runDriver(request, args, diagnostic);
-  if (status == 0)
+  if (status == 0 && request.inputStatus == SIGMAL_OK)
     require(request.suppliedExtra, "link skipped required extra.o");
   return finishLink(request, status, std::move(diagnostic), destination);
 }
@@ -344,9 +358,9 @@ static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<si
 static Bytes link(bool wasm, const Inputs &objects, llvm::StringRef expectedError = {}) {
   auto result = linkObjects(wasm, objects);
   if (expectedError.empty()) {
-    require(result.driverStatus == 0, result.diagnostic.c_str());
+    require(result.outcome == SIGMAL_OK, result.diagnostic.c_str());
   } else {
-    if (result.driverStatus == 0 || !llvm::StringRef(result.diagnostic).contains(expectedError)) {
+    if (result.outcome == SIGMAL_OK || !llvm::StringRef(result.diagnostic).contains(expectedError)) {
       std::fprintf(stderr, "expected link failure containing '%s'\n%s\n",
                    expectedError.str().c_str(), result.diagnostic.c_str());
       std::exit(EXIT_FAILURE);
@@ -457,23 +471,23 @@ struct sigmal_artifact {
   ~sigmal_artifact() { ++pool.available; }
 };
 
-static int takeArchive(const Inputs &inputs, fixture_owner_pool *pool, int failProbe,
-                       sigmal_artifact **out) {
+static sigmal_status takeArchive(const Inputs &inputs, fixture_owner_pool *pool, ListFault fault,
+                                 sigmal_artifact **out) {
   *out = nullptr;
   if (!pool->available)
-    return 1;
+    return SIGMAL_REQUEST_FAILED;
   std::unique_ptr<sigmal_artifact> owner(new (std::nothrow) sigmal_artifact(*pool));
   if (!owner)
-    return 1;
+    return SIGMAL_REQUEST_FAILED;
   uintptr_t address = 0;
-  auto result = linkArchive(inputs, failProbe ? ListFault::probe : ListFault::none, {}, &address);
-  if (result.driverStatus != 0 || !result.diagnostic.empty())
-    return 1;
+  auto result = linkArchive(inputs, fault, {}, &address);
+  if (result.outcome != SIGMAL_OK)
+    return result.outcome;
   owner->bytes = std::move(result.artifact);
   require(reinterpret_cast<uintptr_t>(owner->bytes.data()) == address,
           "owned handoff replaced the committed output buffer");
   *out = owner.release();
-  return 0;
+  return SIGMAL_OK;
 }
 
 extern "C" const unsigned char *sigmal_artifact_view(const sigmal_artifact *artifact, size_t *size) {
@@ -483,13 +497,33 @@ extern "C" const unsigned char *sigmal_artifact_view(const sigmal_artifact *arti
 
 extern "C" void sigmal_artifact_release(sigmal_artifact *artifact) { delete artifact; }
 
-static Inputs answerArchive() {
+static constexpr char importingEntry[] = "declare i32 @hostValue()\n"
+                                         "define i32 @answer() { %v = call i32 @hostValue() ret i32 %v }";
+
+static Inputs answerArchive(bool useImport = false) {
+  const char *entry = useImport ? importingEntry : "define i32 @answer() { ret i32 42 }";
   return {{"inputs.a", emptyArchive},
-          {"entry.o", emit("wasm32-unknown-unknown", "define i32 @answer() { ret i32 42 }", "entry")}};
+          {"entry.o", emit("wasm32-unknown-unknown", entry, "entry")}};
 }
 
-extern "C" int fixture_take_answer(fixture_owner_pool *pool, int failProbe, sigmal_artifact **out) {
-  return takeArchive(answerArchive(), pool, failProbe, out);
+extern "C" sigmal_status fixture_take_answer(fixture_owner_pool *pool, int scenario,
+                                            sigmal_artifact **out) {
+  Inputs inputs = answerArchive(scenario == fixture_unresolved);
+  ListFault fault = ListFault::none;
+  switch (scenario) {
+  case fixture_complete:
+  case fixture_unresolved: break;
+  case fixture_failed_probe: fault = ListFault::probe; break;
+  case fixture_missing_entry: inputs.erase("entry.o"); break;
+  case fixture_short_read:
+    inputs["inputs.imports"] = {'h', 'o', 's', 't', 'V', 'a', 'l', 'u', 'e', '\n'};
+    fault = ListFault::read;
+    break;
+  default:
+    *out = nullptr;
+    return SIGMAL_REQUEST_FAILED;
+  }
+  return takeArchive(inputs, pool, fault, out);
 }
 
 static Bytes exerciseArchive() {
@@ -507,15 +541,21 @@ static Bytes exerciseArchive() {
           "caller could not retain and release independently owned artifacts");
   fixture_destination destination{};
   auto unknown = linkArchive(store, ListFault::probe, CopyTo{destination});
-  require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
+  require(unknown.outcome == SIGMAL_PROVIDER_FAILED && unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
               unknown.artifact.empty() && destination.calls == 0 &&
               unknown.diagnostic == "inputs.imports: provider could not determine presence",
           "a failed probe must withhold even a completed module");
+  auto missingEntry = store;
+  missingEntry.erase("entry.o");
+  auto both = linkArchive(missingEntry, ListFault::probe);
+  llvm::StringRef messages(both.diagnostic);
+  require((both.outcome == SIGMAL_INPUT_MISSING || both.outcome == SIGMAL_PROVIDER_FAILED) &&
+              both.artifact.empty() && messages.contains("cannot open entry.o") &&
+              messages.contains("inputs.imports: provider could not determine presence"),
+          "independent input failures lost their evidence");
   require(linkArchive(store).artifact == standalone.artifact, "failed probe affected retry");
 
-  store["entry.o"] = emit(triple, "declare i32 @hostValue()\n"
-                          "define i32 @answer() { %v = call i32 @hostValue() ret i32 %v }",
-                          "entry");
+  store["entry.o"] = emit(triple, importingEntry, "entry");
   auto expectUndefined = [&store] {
     auto denied = linkArchive(store);
     require(denied.driverStatus != 0 && denied.artifact.empty() &&
@@ -532,13 +572,13 @@ static Bytes exerciseArchive() {
   require(!imported.artifact.empty(), "complete list should permit the import");
   auto failedQuery = linkArchive(store, ListFault::probe);
   require(failedQuery.driverStatus != 0 && failedQuery.artifact.empty() &&
-              failedQuery.diagnostic == "inputs.imports: provider could not determine presence",
+              llvm::StringRef(failedQuery.diagnostic).contains("inputs.imports: provider could not determine presence"),
           "a driver error hid the unresolved provider query");
   auto expectReadFailure = [&store] {
     fixture_destination receiver{};
     auto failed = linkArchive(store, ListFault::read, CopyTo{receiver});
     require(receiver.calls == 0 && failed.artifact.empty() &&
-                failed.diagnostic == "inputs.imports: provider failed after the first line",
+                llvm::StringRef(failed.diagnostic).contains("inputs.imports: provider failed after the first line"),
             "failed input lookup delivered an artifact or lost the input diagnostic");
   };
   expectReadFailure();
@@ -672,7 +712,7 @@ static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
                 nested.privateCommits == 0 && nested.artifact.empty() &&
                 innerReads == 0 && slot.calls == 0, "nested provider link did work");
     sigmal_artifact *handle = nullptr;
-    require(takeArchive(archive, &pool, 0, &handle) != 0 && !handle && pool.available == 1,
+    require(takeArchive(archive, &pool, ListFault::none, &handle) != 0 && !handle && pool.available == 1,
             "busy link left an owned artifact or a reserved slot");
     return supplyMember;
   };
@@ -703,7 +743,7 @@ static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
   require(accepted.driverStatus == 0 && accepted.diagnostic.empty() && attempts > refusedAttempts &&
               deliveries == 1, "handled busy result did not preserve the outer link");
   sigmal_artifact *handle = nullptr;
-  require(takeArchive(archive, &pool, 0, &handle) == 0 && handle && pool.available == 0,
+  require(takeArchive(archive, &pool, ListFault::none, &handle) == 0 && handle && pool.available == 0,
           "owned request did not recover after the outer link");
   sigmal_artifact_release(handle);
   require(pool.available == 1, "owned retry did not return its slot");
@@ -759,6 +799,24 @@ int main(int argc, char **argv) {
   for (const auto &artifact : artifacts)
     save(artifact.first.c_str(), artifact.second);
 }
+;--- sigmal-status.h
+#ifndef SIGMAL_STATUS_H
+#define SIGMAL_STATUS_H
+
+#include <stdint.h>
+
+// ANCHOR: status_codes
+typedef int32_t sigmal_status;
+enum {
+    SIGMAL_OK = 0,
+    SIGMAL_REJECTED = 1,
+    SIGMAL_CHECK_INCOMPLETE = 2,
+    SIGMAL_INPUT_MISSING = 3,
+    SIGMAL_PROVIDER_FAILED = 4,
+    SIGMAL_REQUEST_FAILED = 5
+};
+// ANCHOR_END: status_codes
+#endif
 ;--- sigmal-artifact.h
 #ifndef SIGMAL_ARTIFACT_H
 #define SIGMAL_ARTIFACT_H
@@ -783,6 +841,7 @@ void sigmal_artifact_release(struct sigmal_artifact *artifact);
 #define SIGMAL_FIXTURE_ROW_H
 
 #include "sigmal-artifact.h"
+#include "sigmal-status.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -790,7 +849,10 @@ extern "C" {
 struct fixture_owner_pool {
     size_t available;
 };
-int fixture_take_answer(struct fixture_owner_pool *pool, int fail_probe, struct sigmal_artifact **out);
+enum fixture_scenario {
+    fixture_complete, fixture_failed_probe, fixture_missing_entry, fixture_short_read, fixture_unresolved
+};
+sigmal_status fixture_take_answer(struct fixture_owner_pool *pool, int scenario, struct sigmal_artifact **out);
 int check_owned_artifacts(const unsigned char *expected, size_t size);
 
 struct fixture_destination {
@@ -864,18 +926,27 @@ int check_owned_artifacts(const unsigned char *expected, size_t size) {
     struct fixture_owner_pool pool = {1};
     size_t len = 0;
     int status = 1;
-    if (fixture_take_answer(&pool, 0, &first) != 0 || !first || pool.available != 0)
+    if (fixture_take_answer(&pool, fixture_complete, &first) != 0 || !first || pool.available != 0)
         goto done;
     const unsigned char *view = sigmal_artifact_view(first, &len);
     if (len != size || memcmp(view, expected, size) != 0)
         goto done;
 
-    if (fixture_take_answer(&pool, 0, &failed) == 0 || failed || pool.available != 0)
+    if (fixture_take_answer(&pool, fixture_complete, &failed) != SIGMAL_REQUEST_FAILED || failed || pool.available != 0)
         goto done;
     ++pool.available;
-    if (fixture_take_answer(&pool, 1, &failed) == 0 || failed || pool.available != 1)
-        goto done;
-    if (fixture_take_answer(&pool, 0, &second) != 0 || !second || pool.available != 0)
+    const struct { int scenario; sigmal_status outcome; } cases[] = {
+        {fixture_failed_probe, SIGMAL_PROVIDER_FAILED},
+        {fixture_missing_entry, SIGMAL_INPUT_MISSING},
+        {fixture_short_read, SIGMAL_PROVIDER_FAILED},
+        {fixture_unresolved, SIGMAL_REQUEST_FAILED}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (fixture_take_answer(&pool, cases[i].scenario, &failed) != cases[i].outcome ||
+            failed || pool.available != 1)
+            goto done;
+    }
+    if (fixture_take_answer(&pool, fixture_complete, &second) != 0 || !second || pool.available != 0)
         goto done;
     const unsigned char *other = sigmal_artifact_view(second, &len);
     if (len != size || memcmp(other, expected, size) != 0)

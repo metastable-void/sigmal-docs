@@ -12,8 +12,27 @@ struct Slots {
     available: usize,
 }
 
+#[repr(transparent)]
+#[derive(Debug, PartialEq, Eq)]
+struct Status(i32);
+
+impl Status {
+    const OK: Self = Self(0);
+    const INPUT_MISSING: Self = Self(3);
+    const PROVIDER_FAILED: Self = Self(4);
+    const REQUEST_FAILED: Self = Self(5);
+}
+
+enum Scenario {
+    Complete,
+    FailedProbe,
+    MissingEntry,
+    ShortRead,
+    Unresolved,
+}
+
 unsafe extern "C" {
-    fn fixture_take_answer(pool: *mut Slots, fail_probe: c_int, out: *mut *mut c_void) -> c_int;
+    fn fixture_take_answer(pool: *mut Slots, scenario: c_int, out: *mut *mut c_void) -> Status;
     fn sigmal_artifact_view(artifact: *const c_void, length: *mut usize) -> *const u8;
     fn sigmal_artifact_release(artifact: *mut c_void);
 }
@@ -29,18 +48,17 @@ impl Host {
         }
     }
 
-    fn take(&self, fail_probe: bool) -> Option<Artifact<'_>> {
+    fn take(&self, scenario: Scenario) -> Result<Artifact<'_>, Status> {
         let mut raw = ptr::null_mut();
         // The single-threaded adapter updates the slots through Cell. Its input
         // table lives inside this call. Only successful handles retain the pool.
-        let status = unsafe {
-            fixture_take_answer(self.slots.as_ptr(), c_int::from(fail_probe), &raw mut raw)
-        };
-        if status != 0 {
-            return None;
+        let status =
+            unsafe { fixture_take_answer(self.slots.as_ptr(), scenario as c_int, &raw mut raw) };
+        if status != Status::OK {
+            return Err(status);
         }
-        Some(Artifact {
-            raw: NonNull::new(raw)?,
+        Ok(Artifact {
+            raw: NonNull::new(raw).ok_or(Status::REQUEST_FAILED)?,
             host: PhantomData,
         })
     }
@@ -78,11 +96,19 @@ unsafe extern "C" fn check_owned_artifacts(expected: *const u8, size: usize) -> 
     let expected = unsafe { slice::from_raw_parts(expected, size) };
     let a = Host::new();
     let b = Host::new();
-    let Some(first) = a.take(false) else { return 1 };
-    if first.as_bytes() != expected || a.take(false).is_some() || b.take(true).is_some() {
+    let Ok(first) = a.take(Scenario::Complete) else {
+        return 1;
+    };
+    if first.as_bytes() != expected
+        || a.take(Scenario::Complete).err() != Some(Status::REQUEST_FAILED)
+        || b.take(Scenario::FailedProbe).err() != Some(Status::PROVIDER_FAILED)
+        || b.take(Scenario::MissingEntry).err() != Some(Status::INPUT_MISSING)
+        || b.take(Scenario::ShortRead).err() != Some(Status::PROVIDER_FAILED)
+        || b.take(Scenario::Unresolved).err() != Some(Status::REQUEST_FAILED)
+    {
         return 2;
     }
-    let Some(second) = b.take(false) else {
+    let Ok(second) = b.take(Scenario::Complete) else {
         return 3;
     };
     let view = second.as_bytes();
@@ -91,7 +117,9 @@ unsafe extern "C" fn check_owned_artifacts(expected: *const u8, size: usize) -> 
     if a.slots.get().available != 1 || b.slots.get().available != 0 {
         return 4;
     }
-    let Some(retry) = a.take(false) else { return 5 };
+    let Ok(retry) = a.take(Scenario::Complete) else {
+        return 5;
+    };
     if retry.as_bytes() != expected || view != expected || second.as_bytes().as_ptr() != address {
         return 6;
     }
