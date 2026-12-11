@@ -182,6 +182,22 @@ The first field type belongs to `(U 1)` and the second to `(U 0)`, so `R : (U 1)
 
 Take `d` to be `(rec R [(default, zero), (A, Nat)])`. Substituting into the second field's type gives `Nat`, so the initializer `zero` checks. The projection reduces to `zero`, and its type reduces to `Nat`. Replacing `zero` with `(U 0)` fails the initializer check. Replacing the key `default` with a second `A` fails the key check before projection.
 
+## Rebuilding a record from its projections
+
+Suppose a checked interface supplies a record `r` with a length and a vector of that length. The consumer knows the record type but cannot unfold `r`. With `Nat` and `Vec` in scope, it can copy the fields.
+
+```sigmal
+Packet = &{ n : Nat; items : Vec Nat n; };
+make = \ (count : Nat) (xs : Vec Nat count) -> Packet = &{ n = count; items = xs; };
+rebuild = \ (r : Packet) -> Packet = make r.n r.items;
+```
+
+Projecting `(rebuild r).n` reduces to `r.n`. Projecting `(rebuild r).items` reduces to `r.items` at type `Vec Nat r.n`. The length and vector can both be unknown. More generally, at each field the rebuilt literal projects to the original initializer `r.key`. Substituting its earlier projections in the field type gives the same type as projecting directly from `r`. The [Agda proof](../../examples/RecordRebuild.agda) checks this for every position in a finite dependent record whose field types live in one universe.
+
+A client holding `v : F r.n` can return it directly at `F ((rebuild r).n)` for any `F : Nat -> $ { 0 }`. The two lengths convert. Given an arbitrary `P : Packet -> $ { 0 }` and `v : P r`, returning `v` at `P (rebuild r)` fails. Conversion sees an opaque receiver on one side and a literal on the other. A witness of `Eq0 Packet r (rebuild r)` lets the caller transport `v` across that equality. If the receiver is already `make count xs`, both records reduce to literals with the same entries and reflexivity supplies the witness, even for unknown `count` and `xs`. [Sigmal example](../../examples/record-rebuild.sigmal) · [Equality and transport](indexed-elimination.md#equality-and-empty-elimination)
+
+For the empty record type `R : $ { 0 } = &{};`, rebuilding any `r : R` gives the empty record literal. There are no projections to compare. Conversion still distinguishes a variable `r` from that literal. A failure of reflexivity here establishes no proof of inequality. The empty block `{}` belongs to the inductive type `Unit`, which has its own eliminator. [Empty record notation](syntax.md#empty-record-notation) · [The sole constructor of Unit](kernel-inductives.md#checking-a-result-indexed-by-unit)
+
 ## Why literal projection preserves types
 
 Let `r` be a literal checked at a record type with field types `Aᵢ`, binders `xᵢ`, and keys `kᵢ`. For field *i*, introduction checks the initializer `vᵢ` at `Aᵢ[vⱼ/xⱼ]` for all earlier fields *j*. Projection assigns `get r kᵢ` the type `Aᵢ[(get r kⱼ)/xⱼ]` over those same fields. Each earlier projection reduces to its initializer. By conversion under the field type, the two types agree. The reduct `vᵢ` therefore checks at the projection’s type. The argument proceeds in the declared dependency order, even if the literal lists its entries by key in a different order.

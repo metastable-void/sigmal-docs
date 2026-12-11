@@ -1,0 +1,21 @@
+Packet = &{ n : Nat; items : Vec Nat n; };
+make = \ (count : Nat) (xs : Vec Nat count) -> Packet = &{ n = count; items = xs; };
+rebuild = \ (r : Packet) -> Packet = make r.n r.items;
+
+Eq0 = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Eq0 A x x;
+};
+itemsAgree = \ (r : Packet) -> Eq0 (Vec Nat r.n) ((rebuild r).items) r.items =
+    Eq0.Refl (Vec Nat r.n) r.items;
+byLength = \ (F : Nat -> $ { 0 }) (r : Packet) (v : F r.n) -> F ((rebuild r).n) = v;
+atLiteral = \ (n : Nat) (xs : Vec Nat n) ->
+    Eq0 Packet (make n xs) (rebuild (make n xs)) = Eq0.Refl Packet (make n xs);
+
+transport = \ (A : $ { 0 }) (P : A -> $ { 0 }) (x : A) (y : A)
+              (e : Eq0 A x y) (v : P x) -> P y =
+    ^ e : (\ (z : A) (_ : Eq0 A x z) -> $ { 0 } = P z) { Refl => v; };
+carry = \ (P : Packet -> $ { 0 }) (r : Packet)
+          (e : Eq0 Packet r (rebuild r)) (v : P r) -> P (rebuild r) =
+    transport Packet P r (rebuild r) e v;
+
+&{ packet = Packet; rebuild = rebuild; itemsAgree = itemsAgree; byLength = byLength; atLiteral = atLiteral; carry = carry; }
