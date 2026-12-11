@@ -1,0 +1,17 @@
+&{ ... } = .rootInputs;
+
+Root = &{ root : Nat; remainder : Nat; };
+rootRem = \ (digits : List (Fin 4)) -> Root = ^ digits {
+    Nil => &{ root = 0; remainder = 0; };
+    Cons(low, high) => {
+        previous = rootRem high;
+        even = mul 2 previous.root;
+        available = add (mul 4 previous.remainder) (digitValue low);
+        cost = add (mul 2 even) 1;
+        ^ le cost available {
+            True => &{ root = add even 1; remainder = sub available cost; };
+            False => &{ root = even; remainder = available; };
+        }
+    };
+};
+rootRem

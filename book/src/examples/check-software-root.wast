@@ -1,0 +1,7 @@
+(assert_return (invoke "positive_root_bits" (i32.const 0x00000001)) (i32.const 0x1a3504f3))
+(assert_return (invoke "positive_root_bits" (i32.const 0x007fffff)) (i32.const 0x1fffffff))
+(assert_return (invoke "positive_root_bits" (i32.const 0x00800000)) (i32.const 0x20000000))
+(assert_return (invoke "positive_root_bits" (i32.const 0x3f800001)) (i32.const 0x3f800000))
+(assert_return (invoke "positive_root_bits" (i32.const 0x40000000)) (i32.const 0x3fb504f3))
+(assert_return (invoke "positive_root_bits" (i32.const 0x40800000)) (i32.const 0x40000000))
+(assert_return (invoke "positive_root_bits" (i32.const 0x7f7fffff)) (i32.const 0x5f7fffff))

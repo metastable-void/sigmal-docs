@@ -81,6 +81,8 @@ wasm-shell math.wast
 
 The module linked with no imports and passed the same assertions at `-O=0` and `-O=2`. In a separate build, replacing the real subtraction with `llvm.fma.f32(a, c, −bd)` made the LLVM 20 Wasm backend emit a reference to `fmaf`. The link failed at that symbol. To offer fused arithmetic on this target, a profile using that lowering must supply a routine that implements the single rounding.
 
+A [software square root](software-square-root.md) shows how to implement a correctly rounded operation for positive finite binary32 inputs. It works from the input bits, using the remainder of an integer square root to decide which way to round.
+
 ## A pure addition dictionary for binary32
 
 A library can supply an `Add` record for binary32 whose result bits are determined by its two arguments. Consider this contract. For finite inputs, add their exact values and round once to binary32, to nearest with ties to even. Preserve subnormals. Overflow gives the infinity with the sum’s sign. An exact zero has positive sign unless both operands are negative zero. If one argument is infinite and the other finite, return the infinity. Like-signed infinities give that infinity. Opposite infinities or a NaN argument give the positive quiet NaN with bits `7FC00000`. The caller selects this dictionary explicitly or through its lexical default. [Addition dictionaries](../typeclasses.md#addition)
