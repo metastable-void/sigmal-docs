@@ -36,3 +36,46 @@ define void @copy_bytes(ptr %dst, ptr %src, i64 %count) {
     call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %count, i1 false)
     ret void
 }
+;--- copy-support.ll
+; The three test targets use a 64-bit size_t. The helper is local to the linked library.
+define hidden ptr @memcpy(ptr %dst, ptr %src, i64 %count) "no-builtins" {
+entry:
+    br label %test
+test:
+    %i = phi i64 [ 0, %entry ], [ %next, %byte ]
+    %finished = icmp eq i64 %i, %count
+    br i1 %finished, label %done, label %byte
+byte:
+    %from = getelementptr i8, ptr %src, i64 %i
+    %to = getelementptr i8, ptr %dst, i64 %i
+    %value = load i8, ptr %from, align 1
+    store i8 %value, ptr %to, align 1
+    %next = add i64 %i, 1
+    br label %test
+done:
+    ret ptr %dst
+}
+;--- check-copy.c
+#include <stddef.h>
+#include <string.h>
+
+extern void copy_bytes(void *dst, const void *src, size_t count);
+
+/* Keep the caller's libc reference observable in the linked image. */
+static void *(*volatile libc_copy)(void *, const void *, size_t) = memcpy;
+
+int main(void) {
+    unsigned char source[66], actual[66], expected[66];
+    for (size_t i = 0; i < sizeof source; ++i)
+        source[i] = (unsigned char)(3 * i + 1);
+
+    for (size_t count = 0; count <= sizeof source - 2; ++count) {
+        memset(actual, 0xa5, sizeof actual);
+        memset(expected, 0xa5, sizeof expected);
+        libc_copy(expected + 1, source + 1, count);
+        copy_bytes(actual + 1, source + 1, count);
+        if (memcmp(actual, expected, sizeof actual) != 0)
+            return 1;
+    }
+    return 0;
+}

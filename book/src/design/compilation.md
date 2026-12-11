@@ -49,6 +49,31 @@ llvm-nm -u win-copy.obj mac-copy.o
 
 When the copy is reachable from an export, the link plan must supply a compatible implementation or an explicitly selected target library that provides it. The process-ID descriptions above supply neither symbol. A backend may also lower the copy inline. The actual external references depend on the target, toolchain version, and code-generation options. The same rule applies to compiler runtime routines such as arithmetic helpers. [LLVM memory intrinsics](https://llvm.org/docs/LangRef.html#llvm-memcpy-intrinsic) · [LLVM compiler runtime](https://compiler-rt.llvm.org/)
 
+The fixture supplies one implementation in `copy-support.ll` for targets with 64-bit `size_t`. It copies initialized bytes of ordinary RAM and returns the original destination pointer. At length zero it performs no load or store. Each target compiles that body under its own ABI. With the two copy objects built above, the links select only `copy_bytes` as a public export.
+
+```sh
+llc -O=2 -mtriple=x86_64-pc-windows-msvc -filetype=obj copy-support.ll -o win-support.obj
+lld-link /dll /noentry /nodefaultlib /machine:x64 /export:copy_bytes /out:win-copy.dll win-copy.obj win-support.obj
+llc -O=2 -mtriple=arm64-apple-macosx13.0.0 -filetype=obj copy-support.ll -o mac-support.o
+ld64.lld -arch arm64 -platform_version macos 13.0 13.0 -dylib -fixup_chains -Z \
+  -install_name @rpath/libcopy.dylib -exported_symbol _copy_bytes -o libcopy.dylib mac-copy.o mac-support.o system.tbd
+```
+
+On x86-64 Linux, the same PIC object can use the private helper or the application’s libc. The C caller in the fixture also calls libc’s own `memcpy` to produce its expected bytes. It compares the entire destination, including the bytes around the requested range, for each length from 0 through 64.
+
+```sh
+llc -O=2 -mtriple=x86_64-unknown-linux-gnu -relocation-model=pic -filetype=obj copy.ll -o copy-linux.o
+llc -O=2 -mtriple=x86_64-unknown-linux-gnu -relocation-model=pic -filetype=obj copy-support.ll -o support-linux.o
+ld.lld -shared -z defs copy-linux.o support-linux.o -o libcopy-private.so
+cc -shared -Wl,-z,defs copy-linux.o -o libcopy-host.so
+for provider in private host; do
+    cc -std=c99 check-copy.c "./libcopy-$provider.so" -o "check-$provider"
+    "./check-$provider" || exit 1
+done
+```
+
+Both callers passed. The private library had no dynamic import or export of `memcpy`, and the hosted library imported it from libc. In the three private-helper builds, disassembly showed a byte loop that returned directly. Check the generated helper when changing the optimization pipeline. A recursive call back to `memcpy` could resolve at link time and still fail to copy a single byte.
+
 ## Bare WebAssembly
 
 For `wasm32-unknown-unknown`, the first compiler lowers checked Sigmal code to LLVM IR. LLVM’s WebAssembly backend emits relocatable Wasm objects. LLD’s embedded WebAssembly driver links them into a bare module with the exports selected by the build. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
