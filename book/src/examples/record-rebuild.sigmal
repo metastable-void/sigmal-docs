@@ -18,4 +18,19 @@ carry = \ (P : Packet -> $ { 0 }) (r : Packet)
           (e : Eq0 Packet r (rebuild r)) (v : P r) -> P (rebuild r) =
     transport Packet P r (rebuild r) e v;
 
-&{ packet = Packet; rebuild = rebuild; itemsAgree = itemsAgree; byLength = byLength; atLiteral = atLiteral; carry = carry; }
+keepFact = \ (A : $ { 0 }) (P : A -> $ { 0 }) (G : $ { 0 })
+             (Holds : \ (i : A) (w : P i) -> G -> $ { 0 })
+             (x : A) (v : P x) (g : G) (h : Holds x v g)
+             (y : A) (e : Eq0 A x y) -> Holds y (transport A P x y e v) g =
+    ^ e : (\ (z : A) (q : Eq0 A x z) -> $ { 0 } =
+        Holds z (transport A P x z q v) g) { Refl => h; };
+
+&{
+    packet = Packet;
+    rebuild = rebuild;
+    itemsAgree = itemsAgree;
+    byLength = byLength;
+    atLiteral = atLiteral;
+    carry = carry;
+    keepFact = keepFact;
+}

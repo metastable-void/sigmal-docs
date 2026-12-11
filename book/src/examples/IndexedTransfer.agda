@@ -139,3 +139,36 @@ module ChangedMark (Grant : Set) where
 
   delivers : (g : Grant) → Prepared.repack (issued g) ≡ (ticket g true , current)
   delivers g = refl
+
+module Transport where
+  open import RecordRebuild using (transport)
+  open import NaturalCoverage using (Unit; unit; Empty)
+  open import Agda.Builtin.Bool using (Bool; true; false)
+
+  keepFact : {A G : Set} (P : A → Set) (Holds : (i : A) → P i → G → Set)
+             {x y : A} (v : P x) (g : G) → Holds x v g → (e : x ≡ y) →
+             Holds y (transport P e v) g
+  keepFact P Holds v g h refl = h
+
+  -- Read an identifier from an indexed value. The identifier stays fixed
+  -- under transport, including when the equality witness is a variable.
+  identifier : {A G : Set} (P : A → Set) (grantOf : (i : A) → P i → G)
+               {x y : A} (v : P x) (e : x ≡ y) →
+               grantOf y (transport P e v) ≡ grantOf x v
+  identifier P grantOf {x} v e =
+    keepFact P (λ i w g → grantOf i w ≡ g) v (grantOf x v) refl e
+
+  -- At a reflexive index, changing the identifier would have to turn a
+  -- witness for true into one for false, even with just one payload value.
+  data Charged : Bool → Set where
+    original : Charged true
+
+  wrong : Charged false → Empty
+  wrong ()
+
+  wrong-identifier :
+    ((P : Unit → Set) (Holds : (i : Unit) → P i → Bool → Set)
+     (x y : Unit) (v : P x) (g g′ : Bool) → Holds x v g → (e : x ≡ y) →
+     Holds y (transport P e v) g′) → Empty
+  wrong-identifier change =
+    wrong (change (λ _ → Unit) (λ _ _ g → Charged g) unit unit unit true false original refl)
