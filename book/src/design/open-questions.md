@@ -52,7 +52,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 40 (settled) | [Can a local symbol leave its unit?](core/symbols.md#identity-of-a-local-symbol) | Each declaration site has stable identity across replay, specialization, and export. |
 | 41 (settled) | [How does source introduce a local symbol?](core/syntax.md#declaring-a-local-unique-symbol) | A named definition with whole initializer `@{}` binds the symbol belonging to that site. |
 | 42 (settled) | [Which scalars can appear in bare alphanumeric names?](core/source-tokens.md#source-text-and-bare-names) | Use Unicode `XID_Start` or leading underscore followed by `XID_Continue`, preserving the original scalars. |
-| 43 (settled) | [Does whitespace change a projection?](core/syntax.md#projection-and-application) | `f .x` projects from `f`. Passing a root field uses `f (.x)`. |
+| 43 (settled) | [Does whitespace change a projection?](core/function-expressions.md#projection-and-application) | `f .x` projects from `f`. Passing a root field uses `f (.x)`. |
 | 44 (settled) | [How do arrows and equals interact with longer symbolic names?](core/source-tokens.md#classifying-a-symbolic-run) | Classify the whole maximal run. Only the exact `=`, `->`, and `=>` spellings have their reserved roles. |
 | 45 (settled) | [Can an expression use bare `^` as a function name?](core/source-tokens.md#classifying-a-symbolic-run) | Bare `^` starts a match. Quoting it gives an ordinary name, and `^^` is ordinary without quotes. |
 | 46 (settled) | [Can Unicode symbols be ordinary operator names?](core/source-tokens.md#classifying-a-symbolic-run) | Unicode symbol categories extend the ASCII alphabet. Identifier characters and delimiters have priority. |
@@ -102,6 +102,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 90 (settled) | [What type holds a chosen number of low bits?](core/numbers.md#extracting-a-chosen-number-of-bits) | At positive width `k`, extracting low bits from `Int` yields `Fin (2^k)`. Convert `Fin 256` explicitly to `U8` at eight bits. |
 | 91 (settled) | [May a strong cycle retain a handle whose close is owed?](ownership.md#reference-cycles-and-an-owed-close) | Safe shared ownership requires a separate cleanup owner or checked evidence that the cycle will be broken in time to perform the promised close. |
 | 92 (settled) | [Does exchanging independent record initializers change their anonymous brands?](core/symbols.md#exchanging-fields-that-introduce-nominal-types) | Preserve each brand by its resolved public field key when the initializers and their dependencies remain the same after resolution. |
+| 93 (settled) | [May a lambda supply an unparenthesized argument?](core/function-expressions.md#a-lambda-as-an-argument) | Yes. Its body extends to the enclosing delimiter. Parenthesize the lambda to pass a further argument to the outer call. |
 
 ## Core and proof checking
 

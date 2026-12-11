@@ -15,7 +15,7 @@ Consider an [HTTP server](effects.md#unbounded-repetition) on a freestanding tar
 
 ## Design rationale
 
-One of Sigmal’s design goals is to keep the language core minimal. When a feature can be expressed as a library definition or expanded into existing core terms, Sigmal favors that approach. For example, a function written with several parameters expands into nested single-argument functions. An independent checker can check each binder with the same rule. [Expansion of function bindings](core/syntax.md#expanding-a-function-with-several-binders)
+One of Sigmal’s design goals is to keep the language core minimal. When a feature can be expressed as a library definition or expanded into existing core terms, Sigmal favors that approach. For example, a function written with several parameters expands into nested single-argument functions. An independent checker can check each binder with the same rule. [Expansion of function bindings](core/function-expressions.md#expanding-a-function-with-several-binders)
 
 - **Leave words available to programs.** Sigmal intentionally reserves no alphanumeric keywords. A library can bind `default` or `module` just as it can bind `add`. Punctuation marks the language’s binding forms, so recognizing a definition requires no list of reserved words. [Names and tokens](core/source-tokens.md#source-text-and-bare-names)
 - **Make the structure visible in the tokens.** Braces delimit blocks. Semicolons terminate local definitions and match arms and separate record fields. A block’s final expression supplies its value. Moving `{ x = 7; x }` onto three lines preserves its meaning. Indentation and line breaks never insert a semicolon or open or close a scope. [Block grammar](core/syntax.md#parsing-a-block-or-compile-unit)

@@ -1,0 +1,69 @@
+# Function expressions and application
+
+## Projection and application
+
+At the start of an operand, a dot followed by a key starts from the resolver root. After an operand, consume its following dot projections before looking for another argument. Whitespace and comments on either side of a dot do not change this rule. Parentheses start a new expression and can make a resolver-rooted value the argument of an application.
+
+| Input | Parse |
+| --- | --- |
+| `f.x`, `f .x`, `f . x` | Project `x` from `f`. |
+| `f (.x)` | Apply `f` to field `x` of the resolver root. |
+| `f x.y`, `f x .y` | Apply `f` to the projection of `y` from `x`. |
+| `(f x).y` | Project `y` from the result of applying `f` to `x`. |
+| `.a.b c` | Select `a` then `b` from the root and apply the result to `c`. |
+
+Application associates to the left and binds more tightly than the nondependent function arrow. The arrow associates to the right. Thus `F A -> B -> C` means `(F A) -> (B -> C)`. A trailing dot without a key is a syntax error.
+
+## A lambda as an argument
+
+A backslash can start the last unparenthesized argument of an application. Read its parameter list, result annotation, and optional body. The body extends to the expression’s enclosing delimiter. In `map \ (x : A) -> B = g x`, the call to `g` supplies the body of the function passed to `map`. To give `map` another argument, write `map (\ (x : A) -> B = g x) xs`. To project from the result of the application, close the application first, as in `(f \ (x : A) -> R = g x).field`.
+
+Without a body, the argument denotes a function type. Thus `F \ (x : A) -> B x` passes the dependent product to `F`. The enclosing delimiter still applies. In `v : F \ (x : A) -> B x = rhs;`, the binding’s `=` ends the whole type annotation and `rhs` initializes `v`. A grouped expression can contain a function value with its own body, as in `v : F (\ (x : A) -> B = g x) = rhs;`. Each form must then typecheck at its use. [Definition annotations](syntax.md#parsing-a-block-or-compile-unit) · [Match header delimiters](matches.md#where-a-match-header-ends)
+
+Consider the following unit with the standard types and literal carriers in scope. [Source fixture](../../examples/lambda-arguments.sigmal)
+
+```sigmal
+{{#include ../../examples/lambda-arguments.sigmal}}
+```
+
+The field `bare` is 11. Both `x` and `11` are arguments of `second`. The field `grouped` is 9, the argument that follows the parenthesized lambda. Removing those parentheses puts `x 9` in the lambda body, which fails because `x : Nat`. The field `projected` is 7. Its projection selects from the box returned by `atSeven`.
+
+The field `scoped` is 13. In the result annotation of `readOuter`, `AsNat` receives the function type `\ (y : Nat) -> Nat`. The following `=` starts the body of `readOuter`. There the inner parameter is out of scope, so `y` refers to the earlier binding of 13. Removing that binding leaves the body with an unbound name.
+
+### Checking the grouping grammar
+
+The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. Each application starts with an operand and consumes successive projected operands from the left. Only its first operand can start with a root dot. A backslash after those operands begins the final argument. If it has a body, parse that body as a full expression. An arrow reads a full expression on its right. While reading an unparenthesized result or definition annotation, the parser reserves the next same-depth `=` for the enclosing construct. Parentheses start a fresh expression.
+
+Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one token. Use `n:` for a name or key and `a:` for an already recognized atom such as a literal or a complete record. The grammar covers ordinary binders and a single expression or annotated definition. Lexing, decrease clauses, and the interiors of matches and braces have their own rules.
+
+```sh
+yacc -v expression-spines.y
+cc -std=c99 y.tab.c -o expression-spines
+./expression-spines n:map '\' '(' n:x ':' n:A ')' '->' n:B '=' n:g n:x
+```
+
+In the example the last three reductions are `apply`, `attach body`, and `apply`. They construct `g x`, complete the lambda, and apply `map` to it. The generated parse table has no conflicts.
+
+## Scope of a nondependent arrow
+
+Both sides of `A -> B` use the lexical scope at the arrow. Expand it to a dependent product with an unused parameter and retain every binding that `B` already refers to. In a representation using de Bruijn indices, weaken `B` by one binder when placing it in the codomain. Applying the resulting function to any argument then recovers `B` as its result type.
+
+In the source fixture, `Constant Nat` is the type of a function taking a small type and returning a natural number. Consequently `seven Bool` returns 7. While checking the definition of `Constant`, the product’s codomain refers to the outer `A`. Accidentally capturing the newly bound type would give `\ (T : $ { 0 }) -> T`. Both products are well formed in `$ { 1 }`, but the latter would require `seven Bool` to produce a Boolean. The [finite-kernel fixture](../../examples/FunctionBinders.agda) checks the two products and rejects the captured type for a function that returns an outer value. It also proves that substituting for an enclosing variable commutes with the arrow expansion.
+
+## Expanding a function with several binders
+
+In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](symbols.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
+
+For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
+
+This unit uses two nominal record types and returns `7 : Nat`.
+
+```sigmal
+copy = \ (A : $ { 0 }) (x : &@{} { value : A; }) -> &@{} { value : A; } =
+    &{ value = x.value; };
+(copy Nat &{ value = 7; }).value
+```
+
+The argument literal checks at the input type. The body constructs a record at the output type. Returning `x` directly would fail because the two written `&@{}` occurrences introduce distinct identities. For the same reason, `copy Nat (copy Nat &{ value = 7; })` fails. Conversely, creating fresh identities when copying the annotations into the outer product would reject the valid definition itself.
+
+For any number of binders, start with the resolved result annotation and body. Work outward one binder at a time. Given the remaining type `T` and term `t`, a binder `(x : A)` produces the type `(Pi x A T)` and term `(lam x A T t)`. The finite-kernel proof checks that this expansion preserves typing for every well-formed sequence of annotations. Substituting for an enclosing variable before or after expansion gives the same core term, including under the new binders. The proof’s nominal example models the resolved input and output types with distinct opaque type families. [Checked expansion](../../examples/FunctionBinders.agda) · [Kernel notation](kernel.md)

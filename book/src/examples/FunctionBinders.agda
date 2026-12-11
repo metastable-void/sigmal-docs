@@ -120,3 +120,43 @@ module DependentResult where
   captured = Lam (var 2) outerClaim (Lam (var 3) atY body)
   wrong-binder : outcome (WithBudget.replay 0 Γ (Pi (var 2) outerClaim) captured) ≡ rejected
   wrong-binder = refl
+
+-- Both source operands of A -> B were elaborated in the same context.
+module AnonymousArrow where
+  open import FunctionTyping using (maxN; renameTyped; weakenP)
+
+  arrow : Term → Term → Term
+  arrow A B = Pi A (ren suc B)
+
+  formed : ∀ {Γ A B i j} → Γ ⊢ A ∶ U i → Γ ⊢ B ∶ U j →
+           Γ ⊢ arrow A B ∶ U (maxN i j)
+  formed a b = product a (renameTyped weakenP b)
+
+  result-at : ∀ B a → (ren suc B [ a ]) ≡ B
+  result-at B a = subRen (single a) suc var (λ _ → refl) B ∙ subId var (λ _ → refl) B
+
+  specializes : ∀ σ A B → sub σ (arrow A B) ≡ arrow (sub σ A) (sub σ B)
+  specializes σ A B = cong (Pi (sub σ A))
+    (subRen (liftS inner σ) suc (λ i → ren suc (σ i)) (λ _ → refl) B ∙
+     sym (renSub suc σ (λ i → ren suc (σ i)) (λ _ → refl) B))
+
+  -- In context A : U 0, both candidate products live in U 1.
+  withA = param nil (U 0)
+  correct = arrow (U 0) (var 0)
+  captured = Pi (U 0) (var 0)
+
+  correct-forms : outcome (WithBudget.replay 0 withA (U 1) correct) ≡ accepted
+  correct-forms = refl
+  captured-forms : outcome (WithBudget.replay 0 withA (U 1) captured) ≡ accepted
+  captured-forms = refl
+
+  -- Also assume a : A. Under the anonymous type parameter, a is 1 and A is 2.
+  withValue = param withA (var 0)
+  returns-a = Lam (U 0) (var 2) (var 1)
+  check : Term → Outcome
+  check T = outcome (WithBudget.replay 0 withValue (ren suc T) returns-a)
+
+  constant-result : check correct ≡ accepted
+  constant-result = refl
+  dependent-impostor : check captured ≡ rejected
+  dependent-impostor = refl

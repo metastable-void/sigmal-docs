@@ -18,7 +18,7 @@ When several surface forms express the same construct, they must desugar to one 
 | --- | --- |
 | `A -> B` | `\ (_ : A) -> B` with a fresh, unused binder |
 | `\ (x : A) (y : B) -> C` | `\ (x : A) -> \ (y : B) -> C` |
-| `\ (x : A) (y : B) -> C = e` | `(lam x A (Pi y B C) (lam y B C e))`, using the [same annotations](#expanding-a-function-with-several-binders) in both places |
+| `\ (x : A) (y : B) -> C = e` | `(lam x A (Pi y B C) (lam y B C e))`, using the [same annotations](function-expressions.md#expanding-a-function-with-several-binders) in both places |
 | `\ (x : A) ^ (down = cert) -> B = body` | A lambda calling the checked [accessibility recursor](well-founded-recursion.md#surface-shorthand) at `x` and `cert` |
 | `f x y` | `(f x) y`, two applications |
 | A bare key `k` | `@{ .std.core.TextSym "k" }` |
@@ -28,19 +28,7 @@ When several surface forms express the same construct, they must desugar to one 
 
 Parentheses group expressions. `f (g x)` passes the result of `g x` to `f`. In `g f x` the first argument to `g` is `f`. A bare identifier in an expression refers to its lexical binding.
 
-### Projection and application
-
-At the start of an operand, a dot followed by a key starts from the resolver root. After an operand, consume its following dot projections before looking for another argument. Whitespace and comments on either side of a dot do not change this rule. Parentheses start a new expression and can make a resolver-rooted value the argument of an application.
-
-| Input | Parse |
-| --- | --- |
-| `f.x`, `f .x`, `f . x` | Project `x` from `f`. |
-| `f (.x)` | Apply `f` to field `x` of the resolver root. |
-| `f x.y`, `f x .y` | Apply `f` to the projection of `y` from `x`. |
-| `(f x).y` | Project `y` from the result of applying `f` to `x`. |
-| `.a.b c` | Select `a` then `b` from the root and apply the result to `c`. |
-
-Application associates to the left and binds more tightly than the nondependent function arrow. The arrow associates to the right. Thus `F A -> B -> C` means `(F A) -> (B -> C)`. A trailing dot without a key is a syntax error.
+<span id="projection-and-application"></span>Projection binds more tightly than application. A bare lambda can supply the last argument of a call. [Projection and application](function-expressions.md#projection-and-application) · [A lambda as an argument](function-expressions.md#a-lambda-as-an-argument)
 
 ## Literals
 
@@ -68,23 +56,7 @@ The name `identity` alone denotes a function value. A generic caller can [forwar
 
 An abstraction without a body, such as `\ (x : A) -> B`, denotes a function type. Adding `= body` constructs a function of that type. Application places the argument after the function. Whitespace can be omitted when the tokens stay the same, as in `-1`. To pass the result of that application to `f`, write `f (-1)`.
 
-### Expanding a function with several binders
-
-In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](symbols.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
-
-For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
-
-This unit uses two nominal record types and returns `7 : Nat`.
-
-```sigmal
-copy = \ (A : $ { 0 }) (x : &@{} { value : A; }) -> &@{} { value : A; } =
-    &{ value = x.value; };
-(copy Nat &{ value = 7; }).value
-```
-
-The argument literal checks at the input type. The body constructs a record at the output type. Returning `x` directly would fail because the two written `&@{}` occurrences introduce distinct identities. For the same reason, `copy Nat (copy Nat &{ value = 7; })` fails. Conversely, creating fresh identities when copying the annotations into the outer product would reject the valid definition itself.
-
-For any number of binders, start with the resolved result annotation and body. Work outward one binder at a time. Given the remaining type `T` and term `t`, a binder `(x : A)` produces the type `(Pi x A T)` and term `(lam x A T t)`. The finite-kernel proof checks that this expansion preserves typing for every well-formed sequence of annotations. Substituting for an enclosing variable before or after expansion gives the same core term, including under the new binders. The proof’s nominal example models the resolved input and output types with distinct opaque type families. [Checked expansion](../../examples/FunctionBinders.agda) · [Kernel notation](kernel.md)
+<span id="expanding-a-function-with-several-binders"></span>A function with several parameters expands one binder at a time. The product and lambda share the resolved annotations. [Expanding a function with several binders](function-expressions.md#expanding-a-function-with-several-binders)
 
 ### Scope of an inductive self-reference
 

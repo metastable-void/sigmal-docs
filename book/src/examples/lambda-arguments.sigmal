@@ -1,0 +1,18 @@
+atSeven = \ (R : $ { 0 }) (f : Nat -> R) -> R = f 7;
+callAt = \ (f : Nat -> Nat) (n : Nat) -> Nat = f n;
+second = \ (_ : Nat) (y : Nat) -> Nat = y;
+Box = &{ value : Nat; };
+box = \ (x : Nat) -> Box = &{ value = x; };
+
+Constant = \ (A : $ { 0 }) -> $ { 1 } = $ { 0 } -> A;
+seven : Constant Nat = \ (_ : $ { 0 }) -> Nat = 7;
+y = 13;
+AsNat = \ (_ : $ { 0 }) -> $ { 0 } = Nat;
+readOuter = \ (_ : Nat) -> AsNat \ (y : Nat) -> Nat = y;
+&{
+    bare = atSeven Nat \ (x : Nat) -> Nat = second x 11;
+    grouped = callAt (\ (x : Nat) -> Nat = x) 9;
+    projected = (atSeven Box \ (x : Nat) -> Box = box x).value;
+    constant = seven Bool;
+    scoped = readOuter 0;
+}

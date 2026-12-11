@@ -8,7 +8,7 @@ After `^`, read the scrutinee up to a single `:` or the opening brace of the arm
 
 A nested `^` reads its own header and arms first. Once its arms close, the enclosing expression resumes. A following `.key` projects from the completed match. If the enclosing expression is itself a header, the next bare opening brace at that depth starts its arms. The two introducers in `^ ^ x` are separate tokens. The single token `^^` names an ordinary binding. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
 
-Ordinary application resumes on the left. In `^ s { C => g; } x`, the match returns the function to apply to `x`. In `f ^ s { C => g; } x`, the match supplies the first argument of `f`, and `x` supplies the second. To pass the entire application as one argument, write `f (^ s { C => g; } x)`. [Projection and application](syntax.md#projection-and-application)
+Ordinary application resumes on the left. In `^ s { C => g; } x`, the match returns the function to apply to `x`. In `f ^ s { C => g; } x`, the match supplies the first argument of `f`, and `x` supplies the second. To pass the entire application as one argument, write `f (^ s { C => g; } x)`. [Projection and application](function-expressions.md#projection-and-application)
 
 The parser consumes the braces of a record, universe, injected key, or nominal type before looking for the arms. In `^ r.@{ k } { … }`, the first pair contains the key expression. In `^ f &@{} { v : Nat; } { … }`, the first two pairs belong to the nominal argument. Whitespace between tokens leaves these roles intact. [Nominal type expressions](syntax.md#nominal-type-expressions)
 
