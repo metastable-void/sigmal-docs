@@ -52,26 +52,62 @@ struct DecimalPrefix {
 }
 
 impl DecimalPrefix {
-    fn read(digits: impl Iterator<Item = u8>, places: usize, limit: usize) -> Self {
-        let mut count = 0usize;
-        let mut kept = Vec::with_capacity(limit);
-        let mut nonzero_tail = false;
-        for digit in digits.skip_while(|&d| d == b'0') {
-            if count < limit {
-                kept.push(digit);
-            } else if digit != b'0' {
-                nonzero_tail = true;
+    // The lexer has already validated this decimal token, including separators.
+    fn from_token(token: &str, limit: usize) -> Self {
+        let (coefficient, exponent) = token.split_once(['e', 'E']).unwrap_or((token, ""));
+        let mut input = Self {
+            order: 0,
+            kept: Vec::with_capacity(limit),
+            nonzero_tail: false,
+        };
+        let mut fractional = false;
+        for d in coefficient.bytes() {
+            match d {
+                b'_' => continue,
+                b'.' => {
+                    fractional = true;
+                    continue;
+                }
+                _ => {}
             }
-            count += 1;
+            if input.kept.is_empty() {
+                if fractional {
+                    input.order -= 1;
+                }
+                if d == b'0' {
+                    continue;
+                }
+            } else if !fractional {
+                input.order += 1;
+            }
+            if input.kept.len() < limit {
+                input.kept.push(d);
+            } else if d != b'0' {
+                input.nonzero_tail = true;
+            }
         }
-        while kept.last() == Some(&b'0') {
-            kept.pop();
+        while input.kept.last() == Some(&b'0') {
+            input.kept.pop();
         }
-        Self {
-            order: count as i128 - 1 - places as i128,
-            kept,
-            nonzero_tail,
+        if exponent.is_empty() || input.kept.is_empty() {
+            return input;
         }
+
+        // Every midpoint of either target has decimal order in [-324, 308].
+        // Once this cap is reached the exponent's sign settles every comparison.
+        let cap = input.order.abs() + 325;
+        let digits = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+        let magnitude = digits.bytes().filter(|&d| d != b'_').fold(0_i128, |n, d| {
+            n.saturating_mul(10)
+                .saturating_add(i128::from(d - b'0'))
+                .min(cap)
+        });
+        if exponent.starts_with('-') {
+            input.order -= magnitude;
+        } else {
+            input.order += magnitude;
+        }
+        input
     }
 
     fn compare_midpoint(&self, digits: &str, places: usize) -> std::cmp::Ordering {
@@ -138,9 +174,9 @@ impl Format {
         at_min_spacing.len().max(at_overflow.len())
     }
 
-    fn round(&self, digits: &str, places: usize) -> Option<u64> {
+    fn round(&self, token: &str) -> Option<u64> {
         use std::cmp::Ordering::*;
-        let input = DecimalPrefix::read(digits.bytes(), places, self.midpoint_digit_limit());
+        let input = DecimalPrefix::from_token(token, self.midpoint_digit_limit());
         if input.kept.is_empty() {
             return Some(0);
         }
@@ -197,10 +233,10 @@ impl Format {
         for (seed, exponent, answers) in cases {
             for (offset, expected) in [-1, 0, 1].into_iter().zip(answers) {
                 let (mut text, places) = dyadic(seed, exponent, offset);
-                assert_eq!(self.round(&text, places), expected, "{} {text}", self.name);
                 if places > 0 {
                     text.push_str(&format!("e-{places}"));
                 }
+                assert_eq!(self.round(&text), expected, "{} {text}", self.name);
 
                 let (bits, width) = match self.precision {
                     24 => (u64::from(text.parse::<f32>().unwrap().to_bits()), 8),
@@ -251,7 +287,7 @@ fn every_boundary_in_a_small_format() {
     let expected = |code| (code < limit).then_some(code);
     for (code, &value) in (0u64..).zip(&units) {
         let exact = (value * 6250).to_string();
-        assert_eq!(small.round(&exact, 5), expected(code));
+        assert_eq!(small.round(&format!("{exact}e-5")), expected(code));
     }
     for (lower, neighbors) in (0u64..).zip(units.windows(2)) {
         let midpoint = (neighbors[0] + neighbors[1]) * 3125;
@@ -260,7 +296,7 @@ fn every_boundary_in_a_small_format() {
             (midpoint, lower + lower % 2),
             (midpoint + 1, lower + 1),
         ] {
-            assert_eq!(small.round(&input.to_string(), 5), expected(code));
+            assert_eq!(small.round(&format!("{input}e-5")), expected(code));
         }
     }
 }
@@ -283,14 +319,14 @@ fn discarded_digits_on_both_sides_of_a_tie() {
             let above = format!("{midpoint}{}1", "0".repeat(tail_len - 1));
             let below = format!("{below}{}", "9".repeat(tail_len));
             let shorter = |s: &str| {
-                let prefix = DecimalPrefix::read(s.bytes(), scale, limit - 1);
+                let prefix = DecimalPrefix::from_token(&format!("{s}e-{scale}"), limit - 1);
                 (prefix.order, prefix.kept, prefix.nonzero_tail)
             };
             assert_eq!(shorter(&below), shorter(&above));
             for (input, expected) in [(below, lower), (tie, lower + lower % 2), (above, lower + 1)]
             {
-                assert_eq!(format.round(&input, scale), Some(expected));
                 let spelling = format!("{input}e-{scale}");
+                assert_eq!(format.round(&spelling), Some(expected));
                 let native = match format.precision {
                     24 => u64::from(spelling.parse::<f32>().unwrap().to_bits()),
                     53 => spelling.parse::<f64>().unwrap().to_bits(),
@@ -308,17 +344,33 @@ fn exponents_and_fractional_digits() {
     let negative = "1e-18446744073709551616";
     let zero = "0e18446744073709551616";
     let cancelled = format!("0.{}1e401", "0".repeat(400));
+    let cancelled_negative = format!("1{}E-4_000", "0".repeat(4000));
+    let large_positive = format!("1e+{}", "9".repeat(2048));
+    let large_negative = format!("1e-{}", "9".repeat(2048));
+    let padded_exponent = format!("0_0.0_2E+{}2", "0".repeat(2048));
     for (text, b32, b64) in [
         (positive, f32::INFINITY, f64::INFINITY),
         (negative, 0.0, 0.0),
         (zero, 0.0, 0.0),
         (cancelled.as_str(), 1.0, 1.0),
+        (cancelled_negative.as_str(), 1.0, 1.0),
+        (large_positive.as_str(), f32::INFINITY, f64::INFINITY),
+        (large_negative.as_str(), 0.0, 0.0),
+        (padded_exponent.as_str(), 2.0, 2.0),
     ] {
-        assert_eq!(text.parse::<f32>().unwrap().to_bits(), b32.to_bits());
-        assert_eq!(text.parse::<f64>().unwrap().to_bits(), b64.to_bits());
+        let expected32 = b32.is_finite().then(|| u64::from(b32.to_bits()));
+        let expected64 = b64.is_finite().then(|| b64.to_bits());
+        assert_eq!(BINARY32.round(text), expected32);
+        assert_eq!(BINARY64.round(text), expected64);
+        let rust_text = text.replace('_', "");
+        assert_eq!(rust_text.parse::<f32>().unwrap().to_bits(), b32.to_bits());
+        assert_eq!(rust_text.parse::<f64>().unwrap().to_bits(), b64.to_bits());
     }
-    assert_eq!(BINARY32.round("1", 46), Some(0));
-    assert_eq!(BINARY32.round("9", 46), Some(1));
-    assert_eq!(BINARY64.round("1", 324), Some(0));
-    assert_eq!(BINARY64.round("3", 324), Some(1));
+    assert_eq!(BINARY32.round("1e-46"), Some(0));
+    assert_eq!(BINARY32.round("9e-46"), Some(1));
+    assert_eq!(BINARY64.round("1e-324"), Some(0));
+    assert_eq!(BINARY64.round("3e-324"), Some(1));
+    assert_eq!(BINARY64.round("3e-325"), Some(0));
+    assert_eq!(BINARY64.round("3000e-327"), Some(1));
+    assert_eq!(BINARY64.round("2000e-327"), Some(0));
 }
