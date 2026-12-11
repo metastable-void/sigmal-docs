@@ -25,6 +25,8 @@ Both the main agent and its subagents should use scripts to route routine work a
 
 Prefer a smaller model for delegated work. In Codex, use `gpt-6.2-terra` when available, or a comparable lightweight model. Choose a more capable model when a difficult task needs it. Give each subagent a bounded scope and a concrete result to check.
 
-For every important or difficult decision, the coding agent leading the work **MUST** consult a coding agent from another provider before settling the decision. Give the reviewer the goal, proposal, and assumptions. Explicitly ask them to challenge choices that do not fit the goal, explain what could fail, and identify missing requirements or cases. Check the proposal and any objections against the specification, a primary source, or a test. Revise the proposal when the evidence warrants it.
+For every important or difficult decision, the coding agent leading the work **MUST** consult a coding agent from another provider before settling the decision. Give the reviewer the goal, proposal, and assumptions. Ask which choices they would change or drop and why, which assumptions could fail, and what requirements or cases the proposal misses.
+
+Check the proposal and the reviewer’s objections against the specification, a primary source, or a test. Revise the proposal when the evidence warrants it. If no reviewer from another provider is available, leave the decision open and continue work that can proceed independently.
 
 When writing English, use any available natural-language writing skills to make the prose read naturally and explain the technical details clearly.
