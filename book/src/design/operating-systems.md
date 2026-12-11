@@ -30,7 +30,28 @@ A program supplies its hostname lookup service like any other capability. It can
 
 The same choice applies on macOS and Windows. Selecting the macOS system service can preserve per-domain VPN resolution. Selecting Winsock’s `GetAddrInfoW` lets Windows resolve the name. A caller that wants its own DNS policy on either platform can supply its own server settings and transport. A list of DNS servers alone cannot reproduce all host naming policies. [Apple split DNS](https://developer.apple.com/documentation/networkextension/nednssettings/matchdomains) · [Microsoft hostname lookup](https://learn.microsoft.com/en-us/windows/win32/api/ws2tcpip/nf-ws2tcpip-getaddrinfow)
 
-For a conformance check, give a client only a table mapping `printer.example.` to `192.0.2.17`. The lookup must return that address without opening a file or submitting a network request. In a second run, select a configuration reader for `/etc/resolv.conf` that returns a permission error and supply no fallback. That run must report the failure without consulting a host resolver. Both checks can run against recording handlers in memory.
+### Running the same lookup with different providers
+
+This client asks for `printer.example.`. Its argument supplies the lookup policy. To use DNS, the caller can build a provider with `configured`. The settings source takes a continuation, so it can supply a server from memory or request a file read before continuing. `onError` handles settings failures. The `query` binding describes a DNS request to the selected server. The executor performs each request. [Source fixture](../examples/hostname-lookup.sigmal)
+
+```sigmal
+{{#include ../examples/hostname-lookup.sigmal}}
+```
+
+Here `.hostnameInputs` supplies `Text`, `Plan`, `Result`, `Server`, `Issue`, and `query : Server -> Text -> Plan`. A completed plan returns `Result (Option Address) Issue`. A table hit yields `Ok (Some address)` and a table miss yields `Ok None`. The fixture uses one address per name to keep the policy visible.
+
+| Selected provider and input | Requests the handler sees, in order | Result |
+| --- | --- | --- |
+| Table containing `printer.example.` at `192.0.2.17` | None | The table address |
+| Same table, absent name | None | Successful lookup with no address |
+| Unix settings file, permission denied, caller chose to report errors | Read `/etc/resolv.conf` | Permission error |
+| Same denial, caller chose system lookup on a denied settings read | Read the file, then look up the name with the system service | System provider’s reply |
+| Settings file gives server *s* | Read the file, then query *s* for the name | Transport’s reply |
+| Settings in memory give server *s* | Query *s* for the name | Transport’s reply |
+
+A fallback on a denied **settings read** applies only there. Invalid settings still report an error in this policy. Once settings have selected a server, an empty DNS answer or a transport permission error goes straight back to the client. The [checked provider model](../examples/HostnameProviders.agda) establishes the complete trace and result for arbitrary transport and system replies. Changing the table to call the system service on a miss breaks its proof, even if the service also returns no address.
+
+The model starts at the provider boundary. The file provider supplies decoded settings or a read or parse error. A system lookup appears as one request, and its implementation may consult the sources covered by the selected platform policy.
 
 ### Optional host services
 

@@ -1,0 +1,13 @@
+&{ ... } = .hostnameInputs;
+
+Lookup = Text -> Plan;
+client = \ (lookup : Lookup) -> Plan = lookup "printer.example.";
+
+configured = \ (settings : (Result Server Issue -> Plan) -> Plan)
+               (onError : Issue -> Text -> Plan) (name : Text) -> Plan =
+    settings (\ (result : Result Server Issue) -> Plan = ^ result {
+        Ok(server) => query server name;
+        Err(issue) => onError issue name;
+    });
+
+&{ client = client; configured = configured; }
