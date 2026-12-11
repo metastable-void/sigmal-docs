@@ -246,6 +246,7 @@ For the identity proof, the consumer first requires `Unary` followed by `Same`, 
 | Change to the producer | What the fixture checks |
 | --- | --- |
 | Use the original source | The body agrees with the independently written core term. Replay accepts it at allowance 3 and reports an unfinished check at 0. |
+| Remove the documentation line before `proof` | Both sources produce identical declarations and the same term. The consumer checks the original source against its independently written claim. |
 | Declare `Next` before `Zero` | The reader emits the constructors in that order. The consumer still checks the proof at `Unary.Zero`. Pairing the reordered declarations with the original body fails because its constructor references still use the old slots. |
 | Rename the type parameter of `identity` to `Unary` | The parameter shadows the outer family. The resolved declarations and body stay identical. A separate use of `Unary.Zero` through that parameter fails in the reader. |
 | Change only the final endpoint in the annotation of `proof` | Replay rejects the initializer, even though dropping the annotation would leave the same returned witness. |

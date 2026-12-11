@@ -2,6 +2,10 @@
 
 extern crate alloc;
 
+#[path = "comment-scanner.rs"]
+mod comments;
+use comments::{FenceError, Source};
+
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -52,6 +56,22 @@ fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
         let start = input.len() - source.len();
         if c.is_whitespace() {
             source = &source[c.len_utf8()..];
+            continue;
+        }
+        if source.starts_with("::") {
+            let mut comment = Source {
+                chars: source.chars().map(Ok::<_, FenceError>).peekable(),
+                offset: start,
+            };
+            comment.at_colon().map_err(|error| Diagnostic {
+                range: start..comment.offset,
+                message: match error {
+                    FenceError::Unterminated => "unterminated block comment",
+                    FenceError::PositionTooLarge => "source position exceeds reader range",
+                }
+                .into(),
+            })?;
+            source = &input[comment.offset..];
             continue;
         }
         let n = if c.is_ascii_alphanumeric() || c == '_' {
@@ -507,6 +527,37 @@ mod constructor_tests {
         assert_eq!(readings[0], readings[1]);
         assert_eq!(readings[0], readings[2]);
         assert!(readings[0].contains("(bind (Pi (var 2) (var 3)) (bind (var 3) (result (var 2))))"));
+    }
+
+    #[test]
+    fn comments_separate_tokens_and_preserve_the_checked_input() {
+        let plain = read(b"D = #{ Zero; }; D.Zero").unwrap();
+        let annotated = "\u{feff}::: doc\u{2028}still doc\r\n\
+            D::[[ ignore ]:: here ]]::= #{ Zero; }; D.:::[µ]::x]:::Zero::done";
+        assert_eq!(read(annotated.as_bytes()).unwrap(), plain);
+
+        let split = tokens("+::[]::+ Z::[]::ero").unwrap();
+        let spellings: Vec<_> = split.iter().map(|t| t.text).collect();
+        assert_eq!(spellings, ["+", "+", "Z", "ero"]);
+    }
+
+    #[test]
+    fn errors_after_or_inside_comments_use_the_original_byte_range() {
+        let bad_name = "\u{feff}D = #{ Z; }; ::[[µ\n🦀]]:: D.No";
+        let error = read(bad_name.as_bytes()).unwrap_err();
+        assert_eq!(error.range, bad_name.rfind("No").unwrap()..bad_name.len());
+
+        let tail = "::[é]:::";
+        let unit = format!("D = #{{ Z; }}; D.Z{tail}");
+        let error = read(unit.as_bytes()).unwrap_err();
+        assert_eq!(error.message, "unterminated block comment");
+        assert_eq!(&unit[error.range], tail);
+
+        let mut invalid = b"D = #{ Z; }; D.Z::".to_vec();
+        invalid.push(0xff);
+        let error = read(&invalid).unwrap_err();
+        assert_eq!(error.message, "invalid UTF-8");
+        assert_eq!(error.range, invalid.len() - 1..invalid.len());
     }
 
     #[test]

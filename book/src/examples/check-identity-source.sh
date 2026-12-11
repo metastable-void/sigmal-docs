@@ -14,6 +14,12 @@ rustc --edition=2021 -Dwarnings --test --cfg c_reader_test -C link-arg=reader-ho
 ./check-reader
 source_unit=$examples/closed-identity.sigmal
 
+# Comments may separate tokens. The independent core claim below stays fixed.
+sed '/^::: /d' "$source_unit" > plain-proof.sigmal
+./read-identity < "$source_unit" > with-doc.term
+./read-identity < plain-proof.sigmal > plain.term
+cmp with-doc.term plain.term
+
 # Keep the consumer's claim fixed while changing the producer.
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/x/value/g' "$source_unit" > renamed.sigmal
 sed 's/) Unary.Zero =$/) (Unary.Next Unary.Zero) =/' "$source_unit" > endpoint.sigmal

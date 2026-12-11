@@ -139,7 +139,7 @@ This three-colon block contains a two-colon closing fence.
 
 ### A closing fence at a chunk boundary
 
-Suppose a provider delivers the following bytes up to and including the last colon. If it confirms the end of the unit there, the comment is complete and the unit returns the function `id`.
+With `Nat` in scope, suppose a provider delivers the following bytes up to and including the last colon. If it confirms the end of the unit there, the comment is complete and the unit returns the function `id`.
 
 ```sigmal
 id = \ (x : Nat) -> Nat = x;
@@ -150,7 +150,7 @@ If the next bytes are `42`, the two colons close the comment and the unit evalua
 
 Bracket runs can also cross chunks. In `::[[a]::b]]]::z`, the single `]` after `a` belongs to the doc text. Of the three brackets after `b`, the last two close the comment together with the colons. The text is `a]::b]` and the next name is `z`.
 
-The [Rust fixture](../../examples/comment-fences.rs) starts its comment checks at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. Its [quoted token cases](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover all four quoted forms, malformed UTF-8, and provider failures. Run it with `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and `check_quotes` and takes no host imports.
+The [Rust fixture](../../examples/comment-fences.rs) starts its comment checks at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. Its [quoted token cases](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover all four quoted forms, malformed UTF-8, and provider failures. The proof reader uses the [same fence scanner](../../examples/comment-scanner.rs) on its UTF-8 input. From `book/src/examples/`, run `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and `check_quotes` and takes no host imports.
 
 ### Documentation comments
 

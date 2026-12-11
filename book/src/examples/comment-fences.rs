@@ -1,7 +1,10 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
-use core::iter::{from_fn, Peekable};
-use core::ops::Range;
+#[path = "comment-scanner.rs"]
+mod comments;
+
+use comments::{FenceError, Kind, Source};
+use core::iter::from_fn;
 use core::str;
 
 #[cfg(target_arch = "wasm32")]
@@ -19,15 +22,6 @@ enum Error {
     Escape,
     NonAsciiByte,
     InteriorNul,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Colon,
-    Line,
-    DocLine,
-    Block,
-    DocBlock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,42 +65,16 @@ fn scalars(
     })
 }
 
-struct Source<I: Iterator<Item = Result<char, Error>>> {
-    chars: Peekable<I>,
-    offset: usize,
+impl From<FenceError> for Error {
+    fn from(error: FenceError) -> Self {
+        match error {
+            FenceError::PositionTooLarge => Self::PositionTooLarge,
+            FenceError::Unterminated => Self::Unterminated,
+        }
+    }
 }
 
 impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
-    fn peek(&mut self) -> Result<Option<char>, Error> {
-        self.chars.peek().copied().transpose()
-    }
-
-    fn take(&mut self) -> Result<Option<char>, Error> {
-        let next = self.chars.next().transpose()?;
-        if let Some(c) = next {
-            self.offset = self
-                .offset
-                .checked_add(c.len_utf8())
-                .ok_or(Error::PositionTooLarge)?;
-        }
-        Ok(next)
-    }
-
-    fn eat(&mut self, c: char) -> Result<bool, Error> {
-        if self.peek()? == Some(c) {
-            self.take()?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn run(&mut self, c: char) -> Result<usize, Error> {
-        let start = self.offset;
-        while self.eat(c)? {}
-        Ok((self.offset - start) / c.len_utf8())
-    }
-
     // The caller has consumed the first scalar at a token boundary. A bare b
     // or c starts a name unless an opening quote follows immediately.
     fn quote_after(&mut self, first: char) -> Result<Option<Quote>, Error> {
@@ -183,48 +151,6 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
             has_nul |= scalar == '\0';
             for byte in scalar.encode_utf8(&mut [0; 4]).bytes() {
                 emit(byte);
-            }
-        }
-    }
-
-    // Called at a colon outside a quoted form. Leave the next token or line ending buffered.
-    fn at_colon(&mut self) -> Result<(Kind, Range<usize>), Error> {
-        let opening = self.offset;
-        let width = self.run(':')?;
-        assert!(width > 0, "expected a colon at this position");
-        if width == 1 {
-            return Ok((Kind::Colon, opening..self.offset));
-        }
-        if !self.eat('[')? {
-            let start = self.offset;
-            while !matches!(self.peek()?, None | Some('\r' | '\n')) {
-                self.take()?;
-            }
-            let kind = if width == 3 {
-                Kind::DocLine
-            } else {
-                Kind::Line
-            };
-            return Ok((kind, start..self.offset));
-        }
-
-        let doc = width == 2 && self.eat('[')?;
-        let brackets = if doc { 2 } else { 1 };
-        let start = self.offset;
-        loop {
-            match self.peek()? {
-                None => return Err(Error::Unterminated),
-                Some(']') => {
-                    let count = self.run(']')?;
-                    let after_brackets = self.offset;
-                    if count >= brackets && self.run(':')? == width {
-                        let kind = if doc { Kind::DocBlock } else { Kind::Block };
-                        return Ok((kind, start..after_brackets - brackets));
-                    }
-                }
-                Some(_) => {
-                    self.take()?;
-                }
             }
         }
     }
