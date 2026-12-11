@@ -206,18 +206,18 @@ The same exchanging function is a valid user binding. Under a conforming root, a
 
 `&{ ... } = expr;` binds the immediate named fields of a record in the current lexical scope. The three dots are a single wildcard in this binding pattern. The fields come from the static record type of `expr`. The right-hand side is evaluated once. A [nominal record](core/syntax.md#destructuring-nominal-values) supplies its public fields through the same projections. The original value keeps its nominal type.
 
-For example, suppose the resolver supplies `.std.core.prelude` with exactly the fields `Nat` and `Bool`. Then
+Suppose a unit at `.basic` returns a record with just `Nat` and `Bool`. A client can open it in its current scope.
 
 ```sigmal
-&{ ... } = .std.core.prelude;
+&{ ... } = .basic;
 ```
 
-desugars to the following bindings, where `preludeValue` stands for a fresh compiler-generated name.
+Here `basicValue` stands for a fresh compiler-generated name.
 
 ```sigmal
-preludeValue = .std.core.prelude;
-Nat = preludeValue.Nat;
-Bool = preludeValue.Bool;
+basicValue = .basic;
+Nat = basicValue.Nat;
+Bool = basicValue.Bool;
 ```
 
 The expansion binds each field through a projection of the same record, including when its type depends on an earlier field. Every text-derived key has a [quoted identifier spelling](core/source-tokens.md#quoted-identifiers), including the empty key. Reserved-looking keys such as `->` and `_` bind ordinary names. A nontext key or a duplicate binding in the current scope makes the whole wildcard binding fail. Bind the record itself and project the fields you want in that case. The wildcard opens only the record’s immediate fields.
@@ -274,11 +274,33 @@ The standard library uses resolver-rooted names. `.std.core` provides the pure f
 
 ### Which names a prelude version exports
 
-Each standard library version specifies every immediate public field of `.std.core.prelude` by its ASCII key and checked type. A hosted resolver and a freestanding resolver claiming that version must supply the same fields at those types, up to ordinary conversion. Fields also retain their specified meanings. If the roster exports the natural-number type as `Nat`, substituting `Bool` violates that contract even though both types inhabit `$ { 0 }`. Host-specific exports can live in a separate record. Opening the prelude is an ordinary lexical binding.
+The first standard library version gives `.std.core.prelude` the following checked record type. The name `Prelude` is local to the example. The record type lives in `$ { 1 }` because it has fields of type `$ { 0 }`. Every hosted and freestanding implementation of this version supplies exactly these thirteen immediate fields. [Source fixture](../examples/core-prelude.sigmal)
 
-Adding, removing, or renaming a field changes the roster and requires a different standard library version. For example, take a version whose prelude contains only `Nat` and `Bool`. A unit can bind `size = 7;`, open the prelude, and return `size`. If a later version adds `size`, that wildcard now fails at the duplicate binding, even though the unit never uses the new field. A client that projects only `.std.core.prelude.Nat` can still use either version. [Wildcard expansion](#which-fields-a-wildcard-needs-to-know)
+```sigmal
+{{#include ../examples/core-prelude.sigmal:interface}}
+```
 
-The two names above illustrate the rule. A release must publish its complete checked roster before a resolver can claim conformance to that version. Other records keep their own interface contracts.
+The library profile identifies the nine checked carrier declarations independently of this record. Each type field must convert to its designated carrier. For example, `CString` is the checked type of terminated C strings. Its bytes can share a storage layout with a `ByteString`, but the two types remain distinct. The `Bool` field exposes the small family with the two nullary constructors `Bool.False` and `Bool.True`. The value `unit` re-exports `.std.core.unit` at `.std.core.Unit`. [Literal carriers](core/source-literals.md#recognizing-the-expected-carrier) · [Checked literals](core/kernel-literals.md#replaying-a-payload) · [Unit](core/kernel-inductives.md#unit)
+
+The last three fields re-export the checked values at `.std.core.TextSym`, `.std.core.NatSym`, and `.std.core.BytesSym`. A transparent alias of a binding exposes the same value, even when a caller passes the constructor as a function. The underlying standard constructor must compute its specified key for each input. A test on one string cannot establish that contract for all strings. [Symbol constructors](core/symbols.md#symbols-and-static-keys) · [A resolver that exchanges two names](#two-names-exchanged-by-a-resolver)
+
+A client can project `.std.core.prelude.Int` directly or open the whole record with `&{ ... } = .std.core.prelude;`. Opening it binds the thirteen names in the current scope and installs no defaults. Callers can qualify a constructor as `Bool.True`. A host can supply additional names in a separate record. Changing the public keys, their checked types, or their specified meanings requires a different standard library version. For example, a client can bind `size = 7;` and then open this prelude. Adding `size` in a later version would make that client fail at the duplicate name. [Wildcard expansion](#which-fields-a-wildcard-needs-to-know)
+
+#### Checking the first prelude from a client
+
+For any parameter `p : Prelude`, the ordinary projection rule gives `p.NatSym : p.Nat -> p.Sym`. At the standard prelude, the checked interface must also expose what those fields denote. An opaque record of type `Prelude` leaves `p.Nat` unknown. A provider writing a record literal can check it against `Prelude` to retain the declared field dependencies. [Record synthesis and checking](core/syntax.md#inferring-a-record-values-type)
+
+The following client continues the same compile unit. It must check with the standard prelude supplied as source or as a checked interface.
+
+```sigmal
+{{#include ../examples/core-prelude.sigmal:client}}
+```
+
+The first three result fields return 11, 17, and 19. They select three distinct keys whose payloads describe the letter A, the number 65, and the byte `41` (hex). The two matches return 23 and 31. Resolving `Bool.True` requires the public family interface, and reducing the matches requires the constructors of the supplied values. [Qualifying a constructor](core/matches.md#referring-to-constructors)
+
+Exchange just the values stored in `Int` and `Rat`. Both inhabit `$ { 0 }`, so the altered record still checks at `Prelude`. The standalone `decimal` already has the profile’s exact rational type. The annotation `half : Rat = decimal;` now asks for an integer and the client fails. A transparent alias of the designated rational type passes the same check. [Two-carrier checker fixture](../examples/RecordLiteralChecking.agda)
+
+Adding a fourteenth field such as `size` fails earlier, when checking the record’s type against `Prelude`. The same holds for an extra field with a nontext key. [Exact field sets](core/syntax.md#scope-of-record-initializers)
 
 ### Checking source without an open prelude
 

@@ -1,0 +1,45 @@
+:: ANCHOR: interface
+Prelude = &{
+    Nat : $ { 0 };
+    Int : $ { 0 };
+    Rat : $ { 0 };
+    Bool : $ { 0 };
+    Unit : $ { 0 };
+    unit : Unit;
+    Sym : $ { 0 };
+    Text : $ { 0 };
+    ByteString : $ { 0 };
+    CString : $ { 0 };
+    TextSym : Text -> Sym;
+    NatSym : Nat -> Sym;
+    BytesSym : ByteString -> Sym;
+};
+:: ANCHOR_END: interface
+
+:: ANCHOR: client
+p : Prelude = .std.core.prelude;
+&{ ... } = p;
+whole = 65;
+number : Nat = whole;
+signed : Int = 65;
+decimal = 0.5;
+half : Rat = decimal;
+flag : Bool = Bool.True;
+single : Unit = unit;
+letters : Text = "A";
+octets : ByteString = b"A";
+terminated : CString = c"A";
+key : Sym = TextSym letters;
+table = &{
+    A = 11;
+    @{ .std.core.NatSym 65 } = 17;
+    @{ .std.core.BytesSym b"A" } = 19;
+};
+&{
+    text = table.@{ key };
+    natural = table.@{ NatSym number };
+    bytes = table.@{ BytesSym octets };
+    choice = ^ flag { True => 23; False => 0; };
+    one = ^ single { unit => 31; };
+}
+:: ANCHOR_END: client

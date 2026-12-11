@@ -245,3 +245,31 @@ module Cases where
 
   extra-before-conversion : observe (project 0 alias one (labelled 90 (var 4) ∷ row) 10) ≡ invalid
   extra-before-conversion = refl
+
+-- Two type fields of the prelude. The client already holds a value of the
+-- designated rational type before it checks an annotation using the record.
+module PreludeCarriers where
+  Γ = param (param (param nil (U 0)) (U 0)) (var 0)
+  int = var 2
+  rat = var 1
+  fraction = var 0
+  types = labelled 1 (U 0) ∷ labelled 2 (U 0) ∷ []
+  carriers : Term → Term → List Field
+  carriers I R = labelled 1 I ∷ labelled 2 R ∷ []
+
+  client : List Field → Attempt Term
+  client fields = andThen (project 4 Γ types fields 2) λ projected →
+    andThen (Using.inspect (WithBudget.service 4) (Rules.replay Γ (Projection.value projected) fraction))
+            (λ _ → done fraction)
+
+  standard : client (carriers int rat) ≡ done fraction
+  standard = refl
+
+  alias : client (carriers int (Let (U 0) rat (var 0))) ≡ done fraction
+  alias = refl
+
+  swapped-record : Cases.observe (project 4 Γ types (carriers rat int) 2) ≡ done (U 0 , int)
+  swapped-record = refl
+
+  swapped-client : client (carriers rat int) ≡ invalid
+  swapped-client = refl
