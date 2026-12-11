@@ -1,0 +1,2 @@
+Signal = #{ Idle; Ready; };
+Signal.Ready

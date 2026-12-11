@@ -127,11 +127,9 @@ module UnitReplay where
   -- The body's source-level names may vary. The consumer fixes its claim here.
   open import Agda.Builtin.String using (String)
 
-  data KeyedConstructor : Set where
-    keyed : String → Header → KeyedConstructor
-
-  data Declaration : Set where
-    decl : Header → List KeyedConstructor → Declaration
+  open import FamilyComparison using (module Declarations)
+  open Declarations String public using (Declaration; decl; keyed)
+  KeyedConstructor = Declarations.Named String Header
 
   expectedDeclarations : UnaryOrder → List Declaration
   expectedDeclarations order =

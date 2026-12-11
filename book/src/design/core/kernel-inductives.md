@@ -261,6 +261,22 @@ In a comparison of `Left` with `Layer`, the domain of `Left.Next` refers to its 
 
 For `one`, the constructor references `Left.Next` and `Right.Next` agree by family and key, as do the two `Zero` references. Their applications compare the supplied arguments. This makes the reflexivity proof check. It also preserves the type of a dependent match across units. For a motive `P : Right -> U 0`, eliminating `one` with branches `base` and `step` reduces to `step Left.Zero base`. That result has type `P (Right.Next Left.Zero)`, which converts to `P one`.
 
+### Comparing constructor values from two units
+
+Suppose one unit returns `Signal.Ready`.
+
+```sigmal
+{{#include ../../examples/signal-value.sigmal}}
+```
+
+A second unit declares `Signal = #{ Ready; Idle; };`. Either constructor has type `Signal` in either unit. If the second unit returns `Signal.Ready`, its value converts to the first unit’s result. If it returns `Signal.Idle`, the values differ. In the source reader’s representation, `Ready` in the first unit and `Idle` in the second both occupy slot zero. The slot identifies a binding only within its own unit. The checker compares the resolved `Sym` keys by kernel conversion. A program’s equality dictionary plays no part in that check.
+
+To compare these exports, check each declaration and derive its parameter count and callable types. Compare the family kinds in the common outer context. Once they agree, compare matching constructor signatures under one fresh self binder of that kind. Each signature can refer to the shared outer context, self, and its own parameters and fields. Sibling constructors do not enter its scope. The parameter count matters even when the callable types agree. For example, `Ack` can take a code and return `Signal` at that code in both declarations. A match binds the code only in the declaration that stores it as a field. [Changing a parameter into an index](#adding-a-constructor-can-change-a-parameter-into-an-index)
+
+Map the producer’s family binder to the consumer’s and each constructor to the binding for its key. Check that assignment, transport the producer’s term and type, and compare them with the consumer’s in the common context. Constructor arguments go through the same comparison. If `Next` and `Skip` both take one child, `Next Zero` still differs from `Skip Zero`. If `Mark` takes a uniform type parameter and stores no fields, `Mark X` and `Mark Y` require `X` and `Y` to convert. [Checking an assignment between interfaces](../checked-interfaces.md#interpreting-a-producers-dependency-references)
+
+The Agda fixture checks finite family headers, their parameter splits, and signatures with direct or function-selected recursive children. It assumes the units’ outer dependencies already refer to a common checked context. The fixture checks a changed result index, a stored external family in place of a recursive child, an ill-typed annotation that would disappear under reduction, and an unfinished comparison at insufficient fuel. The source replay command also runs the three `Signal` units through the Rust reader. [Agda comparison](../../examples/FamilyComparison.agda) · [Run the source replay](kernel.md#reading-the-proof-from-sigmal-source)
+
 ## Nominal type expressions
 
 The surface expressions [`&@ Id { … }` and `#@ Id { … }`](syntax.md#nominal-type-expressions) return types carrying an identity. Two types with different identities can expose the same fields or constructor names and carry the same data. An ordinary type alias preserves the type value it refers to. Ordinary record and inductive expressions keep their structural comparison rules.

@@ -41,7 +41,12 @@ grep -F 'no constructor Unary.Zero in this scope' shadow.error >/dev/null
 cat > SourceRun.agda <<'AGDA'
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 module SourceRun where
+open import Agda.Builtin.Bool using (Bool; true; false)
+open import Agda.Builtin.String using (String; primStringEquality)
 open import FunctionTerms
+open import FunctionTyping using (nil)
+open import FamilyConstructors using (Result; ready; invalid)
+import FamilyComparison as FC
 open import FunctionBinders using (bind; result; signature; abstraction)
 open import FunctionConversion using (U)
 open import FunctionNormalization using (accepted; rejected; unfinished)
@@ -60,20 +65,23 @@ case_source() {
 }
 emit() {
     printf '\n  %s : Reading\n  %s = ' "$1" "$1" >> SourceRun.agda
+    ./read-identity < "$2" >> SourceRun.agda
+}
+emit_identity() {
     case_source "$2" > case.sigmal
-    ./read-identity < case.sigmal >> SourceRun.agda
+    emit "$1" case.sigmal
 }
 for order in zeroFirst nextFirst; do
     printf '\nmodule Cases-%s where\n  order = %s\n' "$order" "$order" >> SourceRun.agda
-    emit original "$source_unit"
-    emit renamed renamed.sigmal
-    emit endpoint endpoint.sigmal
-    emit successor successor.sigmal
-    emit changedKey key.sigmal
-    emit changedFamily family.sigmal
-    emit missingKey missing.sigmal
-    emit extraKey extra.sigmal
-    emit swappedSignatures signatures.sigmal
+    emit_identity original "$source_unit"
+    emit_identity renamed renamed.sigmal
+    emit_identity endpoint endpoint.sigmal
+    emit_identity successor successor.sigmal
+    emit_identity changedKey key.sigmal
+    emit_identity changedFamily family.sigmal
+    emit_identity missingKey missing.sigmal
+    emit_identity extraKey extra.sigmal
+    emit_identity swappedSignatures signatures.sigmal
 
     cat >> SourceRun.agda <<'AGDA'
   renamed-binders : renamed ≡ original
@@ -119,7 +127,37 @@ AGDA
     grep -F 'duplicate constructor Unary.Zero' duplicate.error >/dev/null
 done
 
+# Read three independent one-declaration units. Both constructors have type Signal.
+base_signal=$examples/signal-value.sigmal
+sed 's/Idle; Ready;/Ready; Idle;/' "$base_signal" > reversed-signal.sigmal
+sed 's/^Signal\.Ready$/Signal.Idle/' reversed-signal.sigmal > idle-signal.sigmal
+printf '\nmodule SignalUnits where\n' >> SourceRun.agda
+emit readyFirstUnit "$base_signal"
+emit readySecondUnit reversed-signal.sigmal
+emit idleSecondUnit idle-signal.sigmal
+
 cat >> SourceRun.agda <<'AGDA'
+  module Keys = FC.Declarations.Using String primStringEquality
+
+  compareExports : Reading → Reading → Result Bool
+  compareExports (reading (l ∷ []) a) (reading (r ∷ []) b) =
+    Keys.compareExports 0 nil l a (var 2) r b (var 2)
+  compareExports _ _ = invalid
+
+  -- Each unit has two constructor bindings above its own Signal type.
+  resolved-slots : (Reading.body readyFirstUnit ∷ Reading.body readySecondUnit ∷
+                    Reading.body idleSecondUnit ∷ []) ≡ (var 0 ∷ var 1 ∷ var 0 ∷ [])
+  resolved-slots = refl
+
+  reordered-ready : compareExports readyFirstUnit readySecondUnit ≡ ready true
+  reordered-ready = refl
+
+  same-slot-wrong-key : compareExports readyFirstUnit idleSecondUnit ≡ ready false
+  same-slot-wrong-key = refl
+
+  well-formed-idle : compareExports idleSecondUnit idleSecondUnit ≡ ready true
+  well-formed-idle = refl
+
 original-body : Reading.body Cases-zeroFirst.original ≡ unit (claim idZ z)
 original-body = refl
 
