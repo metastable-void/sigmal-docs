@@ -17,6 +17,8 @@ Use `./commit.sh` to create a signed, signed-off commit. List the paths that bel
 
 ## Coding agents
 
+Keep the design and the work simple. When several approaches satisfy the same rule, choose the one that gets the specification finished sooner and is easiest to check for correctness.
+
 Delegate simple bulk tasks, such as updating a repeated link across chapters, to subagents running a smaller model. In Codex, use `gpt-6.2-terra` when available, or a comparable lightweight model. Give each subagent a bounded set of files and a concrete result to check. Review the combined diff and verify the changes before committing.
 
 For difficult tasks, question your own reasoning and ask a coding agent from another provider for an independent review. Give it the assumptions and ask where the proposed solution could fail. Check both your conclusion and the reviewer’s against the specification, a primary source, or a test.
