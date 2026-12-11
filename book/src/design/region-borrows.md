@@ -92,6 +92,8 @@ If the description is reusable, executing it once leaves the borrow in force whi
 
 For instance, if the last user-visible handle to a pending write disappears, an implementation can transfer the grant to a pending-operation table. It can also use another ownership representation with the same lifetime. Reusing the bytes while the device can still write is invalid in either representation. A target on which cancellation cannot be confirmed must keep the grant live until completion or until its execution contract otherwise establishes quiescence.
 
+For an [append into spare storage](buffers.md#appending-bytes-supplied-by-a-reader), cancellation can end the loan only when the writer has stopped. The completion must also establish which bytes the caller can publish.
+
 ## Moving and running a borrowed action
 
 In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs. A containing record can transfer just the [independently owned field captured by a closure](owned-fields.md#capturing-one-owned-field-in-a-closure).

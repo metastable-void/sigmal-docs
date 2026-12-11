@@ -135,3 +135,18 @@ On a Unix host, run the fixture from a scratch directory containing its source.
 rustc --edition=2024 pending-reader.rs -o check-reader
 ./check-reader
 ```
+
+### Reading into spare buffer capacity
+
+This adapter makes one attempt to append bytes to a caller-owned buffer. It limits the offer to the smaller of the caller’s request and the spare capacity. With a zero-byte offer it returns `no_offer` without calling the reader. On a positive offer to a nonblocking POSIX pipe, a positive return from `read` gives the number of bytes transferred. An empty pipe with a live writer reports `EAGAIN`. An empty pipe with all writers closed gives end of input. Both return control to the caller with the buffer length intact. [POSIX read contract](https://man7.org/linux/man-pages/man3/read.3p.html) · [Buffer grant](buffers.md#appending-bytes-supplied-by-a-reader)
+
+Start with the byte 7 in a buffer of capacity five. The fixture first reads from the empty pipe with the writer open. It then queues a single zero byte and offers three slots. The read returns one and the initialized bytes are now `[7, 0]`. Queue 42, close the writer and try again. The next read appends 42. A further positive offer reports end of input with `[7, 0, 42]` still available. The caller can inspect the prefix after each completed call.
+
+The same buffer adapter also runs against a device model with its own input cursor. Give it one spare slot. It writes 17 into the slot, advances its cursor, and returns an error without a count. On the next request it writes 18 but claims two bytes. Two would fit in the allocation, yet the offer was one. The adapter rejects the count. Its initialized length is still one after both calls. A third request writes 19 and reports one. The caller receives `[7, 19]`. This control assumes that even the faulty reporter writes within the granted space. A length check cannot contain an out-of-range foreign write.
+
+Run the [C fixture](../examples/append-read.c) in a scratch directory on a POSIX host. The pipe calls exercise the OS binding. The device model uses only its supplied state. Both readers return before the grant is released.
+
+```sh
+cc -std=c99 -O2 -Wall -Wextra -pedantic append-read.c -o check-append
+./check-append
+```
