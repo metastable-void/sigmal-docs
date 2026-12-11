@@ -55,7 +55,7 @@ A dependent pair (Σ-type) packages a value `a : A` with a value of type `B a`. 
 
 ## Inductive families and elimination
 
-An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family. The first profile checks [strict positivity for direct children, products, and structural record fields](kernel-inductives.md#checking-a-directly-recursive-declaration). Nested recursive occurrences under another family and mutual declaration groups are unsupported. Here `S` is the successor on natural numbers.
+An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family. The first profile checks [strict positivity for direct children, products, and structural record fields](kernel-inductives.md#checking-a-directly-recursive-declaration). Nested recursive occurrences under another family and mutual declaration groups are unsupported. Here `S` is the successor on natural numbers. The structural `Vec` below illustrates the parameter and index rules. The standard library’s `Vec` uses the same source signatures with a fixed brand. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
 
 ```sigmal
 Vec =
@@ -95,7 +95,7 @@ If `.alias` refers to the same producing unit as `.left`, the analogous function
 
 For `^ x : P { … }`, first obtain the checked family, uniform parameters, and indices of `x`. Check that `P` accepts those indices and the scrutinee at those indices and returns a type. For each constructor, substitute its result indices and its constructed value into `P` to get the branch's expected result type. The match returns `P` applied to the original indices and scrutinee. A nominal brand is already among the fixed family parameters.
 
-For example, assume `Bool` has the two nullary constructors used in the [surface grammar](syntax.md#records-inductives-and-matching).
+For example, take the [standard nominal `Bool`](kernel-inductives.md#standard-bool) with its two nullary constructors.
 
 ```sigmal
 Pick = \ (b : Bool) -> $ { 0 } = ^ b {

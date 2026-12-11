@@ -99,6 +99,35 @@ module WrapClient (brand : N) where
   agreement : (x : N) → read (receive (makeFromRow (cell x))) ≡ x
   agreement x = refl
 
+module StandardFlags where
+  -- The two sites have already been resolved against their logical producers.
+  data Site : Set where
+    standard other : Site
+
+  data FlagAt (brand : Site) : Set where
+    False True : FlagAt brand
+
+  Bool = FlagAt standard
+
+  data Copy : Set where
+    False True : Copy
+
+  toBool : Copy → Bool
+  toBool False = FlagAt.False
+  toBool True = FlagAt.True
+
+  fromBool : Bool → Copy
+  fromBool False = Copy.False
+  fromBool True = Copy.True
+
+  round-trip : (b : Bool) → toBool (fromBool b) ≡ b
+  round-trip False = refl
+  round-trip True = refl
+
+  elim : ∀ {ℓ} (P : Bool → Set ℓ) → P FlagAt.False → P FlagAt.True → (b : Bool) → P b
+  elim P f t False = f
+  elim P f t True = t
+
 data Vec (A : Set) : N → Set where
   nil  : Vec A zero
   cons : (n : N) → A → Vec A n → Vec A (succ n)

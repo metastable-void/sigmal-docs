@@ -30,7 +30,7 @@ Source escapes, radix prefixes, decimal rounding, and lexical defaults have alre
 The negative tag stores one less than the absolute value. A profile can realize the two logical cases with the following ordinary family. The names here illustrate the profile's choice of constructors, and `S` names natural-number successor.
 
 ```sigmal
-Signed = #{
+Signed = #@{} {
     Nonnegative : Nat -> Signed;
     NegativeStep : Nat -> Signed;
 };
@@ -77,11 +77,11 @@ One ordinary expansion uses a list of checked scalars for `Text` and a list of `
 ```sigmal
 Holds = \ (b : Bool) -> $ { 0 } = #{ Yes : Holds Bool.True; };
 Scalar = #{ Make : \ (n : Nat) -> Holds (validScalar n) -> Scalar; };
-Text = List Scalar;
-ByteString = List (Fin 256);
+Text = &@{} { scalars : List Scalar; };
+ByteString = &@{} { octets : List (Fin 256); };
 ```
 
-These example names stand for checked declarations in a profile. For each scalar number `n`, the decoder checks `validScalar n`. On success, `Holds.Yes` supplies the witness for `Scalar.Make n`. The expansion uses this constructor even if a producer can prove validity some other way. For each byte, the decoder checks the number against the bound 256 and retains the resulting finite index. One invalid element rejects the whole payload, even after a valid prefix.
+These example names stand for checked declarations in a profile. `Holds` and `Scalar` here are local helper families. The two public carriers wrap their checked lists at distinct standard brands. For each scalar number `n`, the decoder checks `validScalar n`. On success, `Holds.Yes` supplies the witness for `Scalar.Make n`. The expansion uses this constructor even if a producer can prove validity some other way. For each byte, the decoder checks the number against the bound 256 and retains the resulting finite index. One invalid element rejects the whole payload, even after a valid prefix.
 
 | Carrier | Logical payload (hexadecimal numbers) | Result |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ These example names stand for checked declarations in a profile. For each scalar
 
 The table begins after any decoding required by the interface’s storage format. A profile that stores text as UTF-8 must decode `C3 A9` to the single scalar U+00E9 and reject ill-formed UTF-8. With the byte carrier those same two bytes remain two octets. Both carriers admit an empty payload, so the interface must still identify the carrier. A checker comparing an empty text with an empty byte string checks their types.
 
-The [Agda fixture](../../examples/SequenceLiterals.agda) proves that replaying an encoding recovers the whole value, including the scalar witnesses. In the other direction, re-encoding any successful replay recovers exactly the supplied numbers in order. The proof uses the sole constructor of `Holds` and the ordinary [bounded-natural check](../collections.md#checking-an-element-index-or-a-split-point). A checker using packed storage must preserve these values in each supported operation. For instance, exposing the head of the text containing U+1F600 gives one scalar with that number, even on a host that uses two UTF-16 code units to store it.
+The [Agda fixture](../../examples/SequenceLiterals.agda) models the list payload and proves that replaying an encoding recovers the whole list, including the scalar witnesses. In the other direction, re-encoding any successful replay recovers exactly the supplied numbers in order. The profile expansion wraps the verified list once in the designated carrier. The proof uses the sole constructor of `Holds` and the ordinary [bounded-natural check](../collections.md#checking-an-element-index-or-a-split-point). A checker using packed storage must preserve these values in each supported operation. For instance, exposing the head of the text containing U+1F600 gives one scalar with that number, even on a host that uses two UTF-16 code units to store it.
 
 ## The terminator in a C string
 

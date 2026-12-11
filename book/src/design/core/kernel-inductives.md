@@ -19,18 +19,18 @@ The following equations use ordinary mathematical application and lambda notatio
 
 ### Checking the branch a closed match will skip
 
-Suppose a unit supplies a small `Bool` with two nullary constructors and the standard `Nat`. A match selects a one-field record and projects its `value`. Below, `Bool` and `Nat` refer to the checked declarations. The field and constructor keys stand for text symbols. The numerals abbreviate zero and its successor.
+Use the standard `Bool` and `Nat`. Write `D` for the underlying Boolean family and `β` for its standard brand, so `Bool = D β`. A match selects a one-field record and projects its `value`. The field and constructor keys stand for text symbols. The numerals abbreviate zero and its successor.
 
 ```text
 R        = (RecT [(value, v, Nat)])
 P        = (lam b Bool (U 0) R)
 branches = [(False, (rec R [(value, 0)])), (True, (rec R [(value, 1)]))]
-result   = (get (elim Bool 0 [] P branches [] (ctor Bool False)) value)
+result   = (get (elim D 0 [β] P branches [] (app (ctor D False) β)) value)
 ```
 
-The two empty lists in `elim` are the parameter and index arguments. The motive returns `R : (U 0)`, hence the zero after `Bool` in `elim`. The function type `Bool -> (U 0)` itself lives in `(U 1)`. Each branch needs a term of type `P` applied to its constructor, which reduces to `R`. The match at `False` reduces to the first record, and the projection returns `0 : Nat`.
+The parameter list fixes `β` and the index list is empty. The motive returns `R : (U 0)`, hence the zero after `D` in `elim`. The function type `Bool -> (U 0)` itself lives in `(U 1)`. Each branch needs a term of type `P` applied to its constructor, which reduces to `R`. The match at `False` reduces to the first record, and the projection returns `0 : Nat`.
 
-Now replace the `1` in the `True` branch with `(ctor Bool True)`. That branch still requires a natural in its `value` field. Reject the supplied term even though reducing the closed match first would still give zero. An interface containing only `0 : Nat` checks on its own. That judgment establishes nothing about the discarded branches. [Checking record initializers](kernel-records.md#checking-a-literal-before-projecting-from-it) · [Agda reduction fixture](../../examples/DependentReductions.agda)
+Now replace the `1` in the `True` branch with `(app (ctor D True) β)`. That branch still requires a natural in its `value` field. Reject the supplied term even though reducing the closed match first would still give zero. An interface containing only `0 : Nat` checks on its own. That judgment establishes nothing about the discarded branches. [Checking record initializers](kernel-records.md#checking-a-literal-before-projecting-from-it) · [Agda reduction fixture](../../examples/DependentReductions.agda)
 
 ## Inferring the parameter prefix
 
@@ -189,7 +189,7 @@ For two already checked, singly recursive structural family declarations, compar
 2. For each matching key, compare the constructor fields in telescope order and the result indices by conversion. Treat each self binder as a fresh variable that matches only its counterpart. Compare arguments to the paired heads as usual. External family references still refer to their own checked declarations.
 3. The [recursive children](#generating-the-branch-hypotheses) must correspond in each field. Compare direct children at their indices, function-selected children under corresponding binders, and record children along the same field keys. This preserves the type and order of every induction hypothesis. For applications of agreeing families, compare the supplied arguments as well.
 
-For example, two units can separately declare the book's `Vec` with different local binder names and opposite ordering of `Nil` and `Cons`. Both `Cons` results contain the matched family head applied to `A` and `S k`, so they agree. Changing one result index to `k` fails the comparison against `S k` for a fresh `k`. Likewise, a match between the two declarations does not equate `Vec Nat 0` with `Vec Nat 1`. Recursors select branches by the matching constructor keys. A [local unique symbol](symbols.md#identity-of-a-local-symbol) used as a key retains its site identity during this comparison.
+For example, two units can separately declare the same unbranded `Vec` example with different local binder names and opposite ordering of `Nil` and `Cons`. Both `Cons` results contain the matched family head applied to `A` and `S k`, so they agree. Changing one result index to `k` fails the comparison against `S k` for a fresh `k`. Likewise, a match between the two declarations does not equate `Vec Nat 0` with `Vec Nat 1`. Recursors select branches by the matching constructor keys. A [local unique symbol](symbols.md#identity-of-a-local-symbol) used as a key retains its site identity during this comparison.
 
 Apply this rule to ordinary inductive declarations. For a profile primitive, apply the profile’s rules and compare any [remaining opaque heads](index.md#comparing-opaque-primitive-declarations) by declaration identity. The first profile rejects mutually recursive declaration groups.
 
@@ -278,13 +278,31 @@ Two packages can have the same brand and still store different types. Take indep
 
 For `Box Nat`, the match `^ b { Wrap(x) => x; }` elaborates to the ordinary family eliminator with parameters `[brand, Nat]`, no indices, constant motive `Nat`, and branch `λ x. x`. It reduces to `7` on `Box.Wrap Nat 7`. The source pattern contributes only the stored constructor fields. The brand is already fixed when the kernel checks the scrutinee. Neither form of elimination adds a conversion between two differently branded types. [Surface examples](syntax.md#destructuring-nominal-values)
 
+## Standard Bool
+
+The canonical declaration has the source form `Bool = #@{} { False; True; };`. Both keys are text symbols. Let `β` stand for its local brand in the defining standard unit. The ordinary nominal expansion gives this structural family and its application.
+
+```text
+D (brand : Sym) : U 0
+  False : D brand
+  True  : D brand
+
+Bool       = D β
+Bool.False = app (ctor D False) β
+Bool.True  = app (ctor D True) β
+```
+
+The underlying family has one uniform parameter and no indices. Both source constructors are nullary. For `P : Bool -> U ℓ`, a match needs branches of types `P Bool.False` and `P Bool.True`. Its result on `b : Bool` has type `P b`. At a constructor it reduces to the branch for that key. At a neutral scrutinee it waits. A C or Wasm adapter chooses how to encode the two values at its boundary. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums) · [Foreign Boolean bindings](../ffi.md#passing-a-boolean-or-decoding-a-numeric-flag)
+
+The [checked Boolean model](../../examples/DependentReductions.agda) in `StandardFlags` fixes the brand, converts both constructors of a separate enum, and proves by cases that converting a standard value out and back preserves it. A direct return of the other enum, or of the same family at a different brand, fails at the result type.
+
 ## Unit
 
-The first profile supplies an ordinary inductive type `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. The abstract core value is `(ctor Unit unit)`, where `Unit` identifies that family and the second `unit` is its constructor key.
+The first profile supplies the nominal inductive `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. For the underlying family `Dᵤ` and the standard brand `υ`, `Unit` is `Dᵤ υ` and its constructor is `(app (ctor Dᵤ unit) υ)`.
 
 A block or compile unit with no final expression elaborates to this constructor after its local definitions. The elaborator uses the profile's checked declarations even when no prelude has been opened. An empty block therefore has type `Unit`. In `{ unit = 7; {} }` the local name denotes a number, and the empty inner block still returns the standard constructor. A discarded effect description followed by the implicit unit result performs no effect.
 
-For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Unit ℓ [] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
+For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Dᵤ ℓ [υ] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
 
 ### Checking a result indexed by `Unit`
 
@@ -311,16 +329,18 @@ The same construction gives a proof of a [universe bound over `Unit`](universes.
 
 ## A match that computes its result type
 
-For the [source definitions of `Pick` and `choose`](type-system.md#checking-a-match-result), take `Bool : (U 0)` with nullary constructors `True` and `False`. Neither constructor supplies fields or induction hypotheses. Written with the core eliminator, the definitions have the following bodies.
+For the [source definitions of `Pick` and `choose`](type-system.md#checking-a-match-result), use the standard `Bool = D β` above. Neither constructor supplies fields or induction hypotheses. Written with the core eliminator, the definitions have the following bodies.
 
 ```text
-Pick b   = elim Bool 1 [] (λ _. U 0) {True ↦ Nat, False ↦ Bool} [] b
-choose b = elim Bool 0 [] Pick       {True ↦ 7,   False ↦ False} [] b
+Pick b   = elim D 1 [β] (λ _. U 0) {True ↦ Nat, False ↦ Bool}       [] b
+choose b = elim D 0 [β] Pick       {True ↦ 7,   False ↦ Bool.False} [] b
 ```
 
 In the first line the motive returns `U 0`, which itself belongs to `U 1`. The branch expressions `Nat` and `Bool` each inhabit `U 0`. In the second line `Pick` returns a small type. At `False` that type reduces to `Bool`, so the `False` constructor checks there. At `True` it reduces to `Nat`, and `choose True` returns 7. With a bound variable `b`, the checked result type stays `Pick b`; neither branch is chosen by type inference.
 
 ## Natural numbers
+
+For the standard `Nat`, both the zero constructor and the successor constructor use the same fixed brand. The recursive child of a successor has that `Nat` type. Literal expansion and the recursor use those checked constructors. A separate unary family must convert its values explicitly before using them as standard naturals or as universe levels.
 
 For `n : Nat`, let `P n : (U ℓ)`. Supply `z : P 0` and a step taking `k : Nat` and `ih : P k` to `P (S k)`. Write `N n : P n` for this elimination of `n`.
 

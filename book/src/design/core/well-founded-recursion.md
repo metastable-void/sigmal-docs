@@ -11,7 +11,7 @@ Acc A R : A -> U(max(a,r))                 where A : U a, R : A -> A -> U r
 Intro : (x : A) -> ((y : A) -> R y x -> Acc A R y) -> Acc A R x
 ```
 
-The [positivity check](kernel-inductives.md#checking-a-directly-recursive-declaration) admits the child function. Its two domains are free of `Acc`. The declaration has uniform parameters `A, R` after the fixed level arguments and one index `x`. A witness for a particular `x` suffices for a call. A proof `(x : A) -> Acc A R x` supplies one for every input.
+The [positivity check](kernel-inductives.md#checking-a-directly-recursive-declaration) admits the child function. Its two domains are free of `Acc`. The standard `Acc` family carries its fixed brand in addition to the level arguments, uniform parameters `A, R`, and index `x`. Its qualified constructors and the equations above have that brand supplied. A witness for a particular `x` suffices for a call. A proof `(x : A) -> Acc A R x` supplies one for every input.
 
 For a result family `P : A -> U p`, the ordinary library function `wfRec` has the following interface and constructor equation.
 

@@ -1,6 +1,6 @@
 # Collections
 
-Sigmal provides finite sequences as library types. Choose the type by what the caller needs to do with its elements.
+Sigmal provides finite sequences as library types. Choose the type by what the caller needs to do with its elements. The distinct standard collection types have nominal identities. Their constructors, element parameters, and length indices retain their ordinary source syntax. [Standard type identities](compile-units.md#identity-of-standard-structs-and-enums)
 
 | Type | Contract |
 | --- | --- |
@@ -30,10 +30,10 @@ For example, let text keys carry natural numbers and numeric keys carry Booleans
 
 ## Indexing a vector with a bounded natural
 
-`Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its constructors. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
+`Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its nominal declaration at the defining site. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
 
 ```sigmal
-Fin = \ (n : Nat) -> $ { 0 } = #{
+Fin = \ (n : Nat) -> $ { 0 } = #@{} {
     First : \ (k : Nat) -> Fin (S k);
     Next : \ (k : Nat) -> Fin k -> Fin (S k);
 };

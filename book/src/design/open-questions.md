@@ -110,6 +110,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 98 (settled) | [May `&@ x` call a function named `&@`?](core/syntax.md#nominal-markers-in-operand-and-key-positions) | Quote `&@` or `#@` to call a binding with that name. At the start of an operand the bare markers introduce nominal types. After a dot they name fields. |
 | 99 (settled) | [Can callers construct and match a nominal record through its wrapper?](core/kernel-inductives.md#expansion-of-a-nominal-record) | Yes. The public `Wrap` constructor takes the structural payload. A hand-written copy of the exact family compares equal at the same brand and payload. |
 | 100 (settled) | [In what order does ownership checking process `f x`?](owned-fields.md#passing-an-owned-argument-before-the-last-call) | Check the function position first, then its argument. If `saved h` moves `h`, bind the result of `tag h` before applying `saved h` to it. |
+| 101 (settled) | [Which standard types have nominal identities?](compile-units.md#identity-of-standard-structs-and-enums) | Each distinct standard struct or enum, including `Bool` and dictionary types, has its own brand. Aliases preserve it. Records grouping exports stay structural. |
 
 ## Core and proof checking
 

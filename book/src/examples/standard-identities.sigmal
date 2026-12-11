@@ -1,0 +1,21 @@
+Bool = .std.core.prelude.Bool;
+Nat = .std.core.prelude.Nat;
+
+Copy = #{ False; True; };
+asBool = \ (x : Copy) -> Bool = ^ x {
+    False => Bool.False;
+    True => Bool.True;
+};
+
+Id = &@{} { value : Nat; };
+short : Id = &{ value = 7; };
+explicit = Id.Wrap (&{ value = 7; });
+read = \ (x : Id) -> Nat = ^ x { Wrap(row) => row.value; };
+
+Reply = #@{} { Missing; Found(n : Nat); };
+reply = Reply.Found (read explicit);
+&{
+    flag = asBool Copy.True;
+    projected = short.value;
+    matched = ^ reply { Missing => 0; Found(n) => n; };
+}

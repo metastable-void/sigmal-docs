@@ -186,6 +186,8 @@ asNat = \ (b : Bool) -> Nat = ^ b {
 asNat
 ```
 
+The `Bool` defined here is a local structural example. Standard `Bool` uses the [nominal declaration](kernel-inductives.md#standard-bool).
+
 Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make(x : Nat)(y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
 
 The [match grammar](matches.md#where-a-match-header-ends) specifies how to read a match used as another match’s scrutinee or motive.
@@ -263,6 +265,14 @@ r = &{ &@ = `#@`; #@ = `&@`; };
 With `Nat` in scope, the unit returns 7, 9, and 11 respectively. The two definitions and the field labels put the markers in name positions. A longer symbolic run such as `&@@` is an ordinary identifier even at the start of an operand. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
 
 ### Destructuring nominal values
+
+For a branded struct, an expected type or its public `Wrap` constructor determines which struct to construct. For a branded enum, qualify the constructor with its family. A match reads the constructor keys from its scrutinee’s type. This unit exercises both forms and converts a local enum to standard `Bool`. [Source fixture](../../examples/standard-identities.sigmal)
+
+```sigmal
+{{#include ../../examples/standard-identities.sigmal}}
+```
+
+The result contains standard `Bool.True` and two sevens. Replacing `asBool Copy.True` with `Copy.True` gives that field type `Copy`. At an expected type of standard `Bool` the replacement fails. A caller holding `Reply.Missing` can use the same match and get zero.
 
 A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. The match `^ x { Wrap(r) => r.value; }` reads the same field as `x.value`. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
 
