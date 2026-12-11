@@ -125,7 +125,7 @@ module UnitReplay where
 
   -- The source fixture fixes two structural declarations, including the keys.
   -- The body's source-level names may vary. The consumer fixes its claim here.
-  open import Agda.Builtin.String using (String)
+  open import Agda.Builtin.String using (String; primStringEquality)
 
   open import FamilyComparison using (module Declarations)
   open Declarations String public using (Declaration; decl; keyed)
@@ -142,6 +142,19 @@ module UnitReplay where
     field
       declarations : List Declaration
       body : Term
+
+  -- Interpret each declaration before adding its family and constructors to
+  -- the context used by later declarations and the final annotated term.
+  module SourceKeys = Declarations.Using String primStringEquality
+  contextAfter : Nat → Context → List Declaration → Families.Result Context
+  contextAfter fuel Γ [] = Families.ready Γ
+  contextAfter fuel Γ (d ∷ ds) = SourceKeys.prepare fuel Γ d Families.>>= λ where
+    (Declarations.checked h _ cs) →
+      contextAfter fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds
+
+  checkReadingAt : Nat → Reading → Term → Families.Result Outcome
+  checkReadingAt fuel (reading ds body) expected = contextAfter fuel nil ds Families.>>= λ Γ →
+    Families.ready (outcome (WithBudget.replay fuel Γ expected body))
 
   replayReading : (order : UnaryOrder) → Nat → (input : Reading) →
                   Reading.declarations input ≡ expectedDeclarations order → Maybe Outcome

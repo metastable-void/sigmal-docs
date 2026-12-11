@@ -241,7 +241,7 @@ Run the following command from the repository root with Rust, a C11 compiler, an
 sh book/src/examples/check-identity-source.sh
 ```
 
-The consumer first requires the two declarations it expects, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The reader supplies no parameter counts, callable types, or verdict.
+For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The reader supplies no parameter counts, callable types, or verdict.
 
 | Change to the producer | What the fixture checks |
 | --- | --- |
@@ -254,9 +254,11 @@ The consumer first requires the two declarations it expects, including the const
 
 The script also reads two separate declarations of `Signal` with their two nullary constructors in opposite orders. Agda compares the declarations and the returned values by constructor key. A third unit returns the other constructor at the same type. [Comparing constructor values from two units](kernel-inductives.md#comparing-constructor-values-from-two-units)
 
+In `Stamp`, the family parameter and the field of `Mark(tag : Unary);` have the same name. The shorthand takes two arguments. Passing zero and its successor gives a value of `Stamp Unary.Zero`. If the written result refers to the stored `tag`, the constructor takes just the stored value, and passing the successor gives a value of `Stamp (Unary.Next Unary.Zero)`. Agda checks the resolved signatures against independently written ones and rejects each call at the other result type. [Source unit](../../examples/shadowed-stamp.sigmal) · [Constructor field scope](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter)
+
 The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. Success here means the reader produced terms for replay. Agda supplies the typing verdict. [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
 
-The reader covers the ASCII names, level-zero universe, family headers, lambdas, annotated bindings, applications, and qualified constructor references used here. It takes the meaning of `$ { 0 }` and text-derived names from the fixture setup. The consumer expects `Unary` followed by `Same`. Each test pins the expected order of `Unary`’s two constructors, derives their callable types in that order, and uses the corresponding slot for `Unary.Zero` in its own claim. General frontend conformance also requires profile lookup, the full source grammar, and [structural comparison of separately declared families](kernel-inductives.md#comparing-separately-declared-families). The data passed here uses Agda notation. A portable checked-interface format remains open.
+The reader handles the subset used by these fixtures, including bare ASCII names, named and anonymous product binders, constructor shorthand, and qualified constructor references. The fixture fixes the meaning of `$ { 0 }` and text-derived names. A general frontend must implement profile lookup and the full source grammar. The replay uses Agda notation. A portable checked-interface format remains open. [Source syntax](syntax.md)
 
 ### Replaying reflexivity with distinct variables
 

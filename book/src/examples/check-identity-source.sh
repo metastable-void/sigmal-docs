@@ -158,6 +158,59 @@ cat >> SourceRun.agda <<'AGDA'
   well-formed-idle : compareExports idleSecondUnit idleSecondUnit ≡ ready true
   well-formed-idle = refl
 
+AGDA
+
+stamp=$examples/shadowed-stamp.sigmal
+sed 's/Mark(tag : Unary);/Mark : \\ (stored : Unary) -> Stamp tag;/' "$stamp" > explicit-stamp.sigmal
+sed -e 's/(stored : Unary)/(tag : Unary)/' -e 's/^Stamp\.Mark Unary\.Zero /Stamp.Mark /' \
+    explicit-stamp.sigmal > indexed-stamp.sigmal
+sed 's/Stamp tag;/Stamp;/' explicit-stamp.sigmal > missing-stamp-index.sigmal
+sed 's/Stamp tag;/Stamp tag tag;/' explicit-stamp.sigmal > extra-stamp-index.sigmal
+printf '\nmodule StampUnits where\n' >> SourceRun.agda
+emit shorthand "$stamp"
+emit written explicit-stamp.sigmal
+emit indexed indexed-stamp.sigmal
+emit tooFew missing-stamp-index.sigmal
+emit tooMany extra-stamp-index.sigmal
+
+cat >> SourceRun.agda <<'AGDA'
+  same-reading : shorthand ≡ written
+  same-reading = refl
+
+  -- Under stored, tag, Stamp, Next, Zero, Unary, the implicit tag is slot 1.
+  unaryDecl = decl unaryHeader (orderedPair zeroFirst (keyed "Zero" zeroHeader) (keyed "Next" nextHeader))
+  stampAt : Nat → Declaration
+  stampAt i = decl (bind (var 2) (result (U 0)))
+    (keyed "Mark" (bind (var 4) (result (App (var 2) (var i)))) ∷ [])
+
+  original-tag : Reading.declarations shorthand ≡ (unaryDecl ∷ stampAt 1 ∷ [])
+  original-tag = refl
+
+  stored-tag : Reading.declarations indexed ≡ (unaryDecl ∷ stampAt 0 ∷ [])
+  stored-tag = refl
+
+  -- In the final term the slots are Mark, Stamp, Next, Zero, Unary.
+  atZero = App (var 1) (var 3)
+  atOne = App (var 1) (App (var 2) (var 3))
+
+  uniform-result : checkReadingAt 0 shorthand atZero ≡ ready accepted
+  uniform-result = refl
+
+  wrong-uniform-result : checkReadingAt 0 shorthand atOne ≡ ready rejected
+  wrong-uniform-result = refl
+
+  indexed-result : checkReadingAt 0 indexed atOne ≡ ready accepted
+  indexed-result = refl
+
+  wrong-indexed-result : checkReadingAt 0 indexed atZero ≡ ready rejected
+  wrong-indexed-result = refl
+
+  missing-argument : checkReadingAt 0 tooFew atZero ≡ invalid
+  missing-argument = refl
+
+  extra-argument : checkReadingAt 0 tooMany atZero ≡ invalid
+  extra-argument = refl
+
 original-body : Reading.body Cases-zeroFirst.original ≡ unit (claim idZ z)
 original-body = refl
 

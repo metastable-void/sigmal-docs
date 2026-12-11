@@ -194,7 +194,11 @@ asNat
 
 The `Bool` defined here is a local structural example. Standard `Bool` uses the [nominal declaration](kernel-inductives.md#standard-bool).
 
-Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make(x : Nat)(y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
+Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make(x : Nat)(y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`.
+
+In an explicit signature, `K : (A -> B) -> D;` stores one function. `K : (A -> B -> D);` stores two fields, one of type `A` and one of type `B`.
+
+A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
 
 The [match grammar](matches.md#where-a-match-header-ends) specifies how to read a match used as another match’s scrutinee or motive.
 

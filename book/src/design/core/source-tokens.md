@@ -92,7 +92,7 @@ At the start of an operand, the exact unquoted `^` starts a match. In a binding 
 | `^=>` | one name `^=>` |
 | `^: T = v;` | caret, annotation colon, name `T`, binding `=`, name `v`, semicolon |
 
-The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The default formatter can add spaces while preserving the tokens.
+The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The same rule applies to `D = #{ C; };`. Joining the `=` and `#` produces the single name `=#`. That name is available as a constructor key, as in `Op = #{ =#; }; Op.=#`.
 
 At the start of an operand the parser reserves the exact runs `&@` and `#@` for nominal types. After a dot, either run names a projected field. In `&@ @{} {}`, whitespace separates the record marker from the explicit fresh identity. Joining those runs as `&@@` gives one ordinary identifier. The compact spelling `&@{} {}` ends the marker with a brace, so the lexer can recognize it directly. [Nominal markers in operand and key positions](syntax.md#nominal-markers-in-operand-and-key-positions)
 

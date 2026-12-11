@@ -23,11 +23,17 @@ impl Token<'_> {
     }
 }
 
+fn symbol_byte(b: u8) -> bool {
+    b"!#$%&'*+-/<=>?@[]^|~".contains(&b)
+}
+
 fn name(token: &str) -> bool {
-    token
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_alphabetic)
+    let Some(&first) = token.as_bytes().first() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        || (first == b'_' && token != "_")
+        || (symbol_byte(first) && !matches!(token, "=" | "->" | "=>"))
 }
 
 fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
@@ -39,11 +45,14 @@ fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
             source = &source[c.len_utf8()..];
             continue;
         }
-        let n = if c.is_ascii_alphanumeric() {
-            source.bytes().take_while(u8::is_ascii_alphanumeric).count()
-        } else if source.starts_with("->") {
-            2
-        } else if c.is_ascii() && b"\\#$.{}():;=".contains(&(c as u8)) {
+        let n = if c.is_ascii_alphanumeric() || c == '_' {
+            source
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count()
+        } else if c.is_ascii() && symbol_byte(c as u8) {
+            source.bytes().take_while(|b| symbol_byte(*b)).count()
+        } else if c.is_ascii() && b"\\.{}():;".contains(&(c as u8)) {
             1
         } else {
             return Err(Token {
@@ -97,7 +106,8 @@ fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<
     Ok(format!("(var {})", scope.len() - 1 - slot))
 }
 
-// Only constructor keys enter Agda strings, and the lexer restricts them to ASCII names.
+// Constructor keys are bare ASCII names in this reader. Their alphabets exclude
+// the string delimiter and backslash in the Agda output.
 fn list(items: &[String]) -> String {
     if items.is_empty() {
         "[]".into()
@@ -113,6 +123,31 @@ fn header(domains: &[String], result: String) -> String {
         .fold(format!("(result {result})"), |h, a| {
             format!("(bind {a} {h})")
         })
+}
+
+// Preserve an outer product through parentheses. In a constructor signature
+// its binders are stored fields. In a field's domain it is one function type.
+enum Expr {
+    Term(String),
+    Product(String, Box<Expr>),
+}
+
+impl Expr {
+    fn term(self) -> String {
+        match self {
+            Self::Term(t) => t,
+            Self::Product(domain, result) => format!("(Pi {domain} {})", result.term()),
+        }
+    }
+
+    fn constructor_header(self) -> String {
+        match self {
+            Self::Term(t) => format!("(result {t})"),
+            Self::Product(domain, result) => {
+                format!("(bind {domain} {})", result.constructor_header())
+            }
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -140,6 +175,10 @@ impl<'a> Parser<'a> {
         true
     }
 
+    fn brace_form(&self, prefix: &str) -> bool {
+        self.peek() == prefix && self.rest.get(1).is_some_and(|t| t.text == "{")
+    }
+
     fn expect(&mut self, token: &str) -> Checked<()> {
         if self.eat(token) {
             Ok(())
@@ -159,32 +198,33 @@ impl<'a> Parser<'a> {
         Ok(token)
     }
 
-    fn application(&mut self, scope: &[Slot]) -> Checked<String> {
-        let mut term = None;
+    fn application(&mut self, scope: &[Slot]) -> Checked<Expr> {
+        let mut term: Option<Expr> = None;
         loop {
             let arg = if self.eat("(") {
                 let t = self.expr(scope)?;
                 self.expect(")")?;
                 t
-            } else if self.eat("$") {
+            } else if self.brace_form("$") {
+                self.expect("$")?;
                 self.expect("{")?;
                 self.expect("0")?;
                 self.expect("}")?;
-                "(U 0)".into()
-            } else if name(self.peek()) {
+                Expr::Term("(U 0)".into())
+            } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
                 let root = self.identifier()?;
                 let key = if self.eat(".") {
                     Some(self.identifier()?)
                 } else {
                     None
                 };
-                variable(scope, root, key)?
+                Expr::Term(variable(scope, root, key)?)
             } else {
                 break;
             };
             term = Some(match term {
                 None => arg,
-                Some(f) => format!("(App {f} {arg})"),
+                Some(f) => Expr::Term(format!("(App {} {})", f.term(), arg.term())),
             });
         }
         term.ok_or_else(|| {
@@ -193,46 +233,70 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn expr(&mut self, scope: &[Slot]) -> Checked<String> {
+    fn expr(&mut self, scope: &[Slot]) -> Checked<Expr> {
+        if self.eat("\\") {
+            let mut inner = scope.to_vec();
+            let domains = self.binders(&mut inner)?;
+            self.expect("->")?;
+            let result = self.expr(&inner)?;
+            return Ok(domains
+                .into_iter()
+                .rev()
+                .fold(result, |rest, domain| Expr::Product(domain, Box::new(rest))));
+        }
         let domain = self.application(scope)?;
         if !self.eat("->") {
             return Ok(domain);
         }
         let mut inner = scope.to_vec();
         inner.push(Slot::Anonymous);
-        Ok(format!("(Pi {domain} {})", self.expr(&inner)?))
+        Ok(Expr::Product(domain.term(), Box::new(self.expr(&inner)?)))
+    }
+
+    fn binders(&mut self, scope: &mut Vec<Slot>) -> Checked<Vec<String>> {
+        let mut domains = Vec::new();
+        loop {
+            self.expect("(")?;
+            let binding = if self.eat("_") {
+                Slot::Anonymous
+            } else {
+                Slot::Local(self.identifier()?.text.into())
+            };
+            self.expect(":")?;
+            domains.push(self.expr(scope)?.term());
+            self.expect(")")?;
+            scope.push(binding);
+            if self.peek() != "(" {
+                return Ok(domains);
+            }
+        }
     }
 
     fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<String> {
-        let mut domains = Vec::new();
-        self.expect("(")?;
-        loop {
-            let param = self.identifier()?;
-            self.expect(":")?;
-            domains.push(self.expr(scope)?);
-            self.expect(")")?;
-            scope.push(Slot::Local(param.text.into()));
-            if !self.eat("(") {
-                break;
-            }
-        }
+        let domains = self.binders(scope)?;
         self.expect("->")?;
-        let result = self.expr(scope)?;
+        let result = self.expr(scope)?.term();
         self.expect("=")?;
         Ok(header(&domains, result))
     }
 
-    fn constructor(&mut self, scope: &[Slot]) -> Checked<String> {
-        let mut scope = scope.to_vec();
-        let mut fields = Vec::new();
-        loop {
-            let t = self.application(&scope)?;
-            if !self.eat("->") {
-                return Ok(header(&fields, t));
-            }
-            fields.push(t);
-            scope.push(Slot::Anonymous);
+    fn constructor(&mut self, scope: &[Slot], header_arity: usize) -> Checked<String> {
+        if self.eat(":") {
+            return Ok(self.expr(scope)?.constructor_header());
         }
+        let fields = if self.peek() == "(" {
+            self.binders(&mut scope.to_vec())?
+        } else {
+            Vec::new()
+        };
+        // The implicit result uses self and the original header variables.
+        // Each stored field pushes those slots one position farther away.
+        let self_slot = fields.len() + header_arity;
+        let mut result = format!("(var {self_slot})");
+        for i in (fields.len()..self_slot).rev() {
+            result = format!("(App {result} (var {i}))");
+        }
+        Ok(header(&fields, result))
     }
 
     fn family(
@@ -245,7 +309,7 @@ impl<'a> Parser<'a> {
         let owner = scope.len();
         // The family is in scope in constructor signatures, outside the header binders.
         inner.insert(owner, Slot::Family(key.into()));
-        let parameters = inner.len() - owner - 1;
+        let header_arity = inner.len() - owner - 1;
         let mut ctors = Vec::new();
         let mut keys = Vec::new();
         self.expect("{")?;
@@ -254,13 +318,7 @@ impl<'a> Parser<'a> {
             if keys.contains(&k.text) {
                 return Err(k.error(format!("duplicate constructor {key}.{}", k.text)));
             }
-            let signature = if self.eat(":") {
-                self.constructor(&inner)?
-            } else if parameters == 0 {
-                "(result (var 0))".into()
-            } else {
-                return Err(k.error("this fixture needs an explicit indexed constructor result"));
-            };
+            let signature = self.constructor(&inner, header_arity)?;
             self.expect(";")?;
             ctors.push(format!("(keyed \"{}\" {signature})", k.text));
             keys.push(k.text);
@@ -287,9 +345,9 @@ impl<'a> Parser<'a> {
             }
             let typed = self.eat(":");
             let local = if typed {
-                let ty = self.expr(&scope)?;
+                let ty = self.expr(&scope)?.term();
                 self.expect("=")?;
-                Some((ty, self.expr(&scope)?))
+                Some((ty, self.expr(&scope)?.term()))
             } else {
                 self.expect("=")?;
                 let mut inner = scope.clone();
@@ -299,7 +357,8 @@ impl<'a> Parser<'a> {
                 } else {
                     "(result (U 0))".into()
                 };
-                if self.eat("#") {
+                if self.brace_form("#") {
+                    self.expect("#")?;
                     if !lets.is_empty() {
                         return Err(
                             key.error("this fixture needs families before local definitions")
@@ -308,7 +367,7 @@ impl<'a> Parser<'a> {
                     families.push(self.family(key.text, &mut scope, inner, &h)?);
                     None
                 } else if lambda {
-                    let value = self.expr(&inner)?;
+                    let value = self.expr(&inner)?.term();
                     Some((
                         format!("(signature {h})"),
                         format!("(abstraction {h} {value})"),
@@ -323,7 +382,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(";")?;
         }
-        let mut body = self.expr(&scope)?;
+        let mut body = self.expr(&scope)?.term();
         if !self.rest.is_empty() {
             return Err(self
                 .current()
@@ -391,6 +450,78 @@ pub unsafe extern "C" fn fixture_read_identity(
             };
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod constructor_tests {
+    use super::*;
+
+    #[test]
+    fn implicit_result_preserves_self_and_header_order() {
+        // At the result the nearest slots are _, D (field), x (field),
+        // y (header), x (header), D (self). Neither shadowing name is looked up again.
+        let input = br"D = \ (x : $ { 0 }) (y : $ { 0 }) -> $ { 0 } = #{
+            Make(x : x)(D : y)(_ : y -> y);
+            Empty;
+        }; D.Make";
+        let parsed = read(input).unwrap();
+        assert!(parsed.contains("(result (App (App (var 5) (var 4)) (var 3)))"));
+        assert!(parsed.contains("(keyed \"Empty\" (result (App (App (var 2) (var 1)) (var 0))))"));
+    }
+
+    #[test]
+    fn constructor_domains_see_the_fields_to_their_left() {
+        let mut scope = vec![Slot::Local("A".into()), Slot::Local("F".into())];
+        let input = "(x : A)(y : F x)";
+        let ts = tokens(input).unwrap();
+        let mut parser = Parser {
+            rest: &ts,
+            end: input.len(),
+        };
+        assert_eq!(
+            parser.binders(&mut scope).unwrap(),
+            ["(var 1)", "(App (var 1) (var 0))"]
+        );
+        assert!(parser.rest.is_empty());
+    }
+
+    #[test]
+    fn grouped_products_keep_the_constructor_field_boundary() {
+        let prefix = "U = #{ Z; }; ";
+        let cases = [
+            r"D = #{ K(f : U -> U)(x : U); }; D.K",
+            r"D = #{ K : ((U -> U) -> U -> D); }; D.K",
+            r"D = #{ K : (\ (f : U -> U) -> (U -> D)); }; D.K",
+        ];
+        let readings = cases.map(|s| read(format!("{prefix}{s}").as_bytes()).unwrap());
+        assert_eq!(readings[0], readings[1]);
+        assert_eq!(readings[0], readings[2]);
+        assert!(readings[0].contains("(bind (Pi (var 2) (var 3)) (bind (var 3) (result (var 2))))"));
+    }
+
+    #[test]
+    fn maximal_symbol_runs_keep_their_grammatical_roles() {
+        let ts = tokens("D=#{ C; }; A->$ { 0 }").unwrap();
+        let runs: Vec<_> = ts
+            .iter()
+            .filter(|t| matches!(t.text, "=#" | "->$"))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].start, 1);
+        assert_eq!(runs[1].start, 12);
+        for bad in [
+            "D=#{ C; }; D.C",
+            r"D = \ (A : $ { 0 })->$ { 0 } = #{ C; }; D.C",
+        ] {
+            assert!(read(bad.as_bytes()).is_err());
+        }
+        let compact = br"U= #{ Z; }; D=\ (t:U)-> $ { 0 }= #{ K(t:U); }; D.K";
+        let spaced = br"U = #{ Z; }; D = \ (t : U) -> $ { 0 } = #{ K(t : U); }; D.K";
+        assert_eq!(read(compact).unwrap(), read(spaced).unwrap());
+        let named = read(b"D = #{ =#; ->$; }; D.=#").unwrap();
+        assert!(named.contains("(keyed \"=#\" (result (var 0)))"));
+        assert!(named.ends_with("(var 1)"));
     }
 }
 

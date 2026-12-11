@@ -1,0 +1,3 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Stamp = \ (tag : Unary) -> $ { 0 } = #{ Mark(tag : Unary); };
+Stamp.Mark Unary.Zero (Unary.Next Unary.Zero)

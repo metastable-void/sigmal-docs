@@ -77,7 +77,7 @@ read (Stamp.Mark 3 7)
 
 Renaming the stored field gives the signature `Mark : \ (stored : Nat) -> Stamp n;`. The result uses the header parameter, so `Stamp.Mark 3 7` has type `Stamp 3` and `read` returns 7. Only the stored natural appears in the pattern. The anonymous brand travels with the family.
 
-Writing the explicit signature `Mark : \ (n : Nat) -> Stamp n;` changes that result. The written `n` resolves to the field. Now the family's source argument is an index, and `Stamp.Mark 7` has type `Stamp 7`. A caller requiring `Stamp 3` rejects it. Both signatures are well formed. The [scope fixture](../../examples/ConstructorScope.agda) checks the application with two independent naturals and distinguishes the two result types.
+Writing the explicit signature `Mark : \ (n : Nat) -> Stamp n;` changes that result. The written `n` resolves to the field. Now the family's source argument is an index, and `Stamp.Mark 7` has type `Stamp 7`. A caller requiring `Stamp 3` rejects it. Both signatures are well formed. One fixture checks the application with two independent naturals. A second reads the structural form of `Stamp` from Sigmal source and checks the result of each spelling. It also rejects explicit results with a missing or extra family argument. [Scope fixture](../../examples/ConstructorScope.agda) · [Source replay](kernel.md#reading-the-proof-from-sigmal-source)
 
 ### Where the prefix ends
 
