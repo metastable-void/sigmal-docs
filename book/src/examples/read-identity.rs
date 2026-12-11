@@ -1,4 +1,13 @@
-use std::ops::Range;
+#![cfg_attr(identity_reader_no_std, no_std)]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::ops::Range;
 
 #[derive(Debug)]
 pub struct Diagnostic {
@@ -396,7 +405,7 @@ impl<'a> Parser<'a> {
 }
 
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
-    let source = std::str::from_utf8(input).map_err(|error| {
+    let source = core::str::from_utf8(input).map_err(|error| {
         let start = error.valid_up_to();
         let end = error.error_len().map_or(input.len(), |n| start + n);
         Diagnostic {
@@ -423,15 +432,15 @@ pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
 pub unsafe extern "C" fn fixture_read_identity(
     input: *const u8,
     len: usize,
-    context: *mut std::ffi::c_void,
-    value: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
-    diagnostic: unsafe extern "C" fn(*mut std::ffi::c_void, usize, usize, *const u8, usize),
+    context: *mut c_void,
+    value: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    diagnostic: unsafe extern "C" fn(*mut c_void, usize, usize, *const u8, usize),
 ) -> i32 {
     let bytes = if len == 0 {
         &[]
     } else {
         // The caller lends one initialized, readable allocation for this call.
-        unsafe { std::slice::from_raw_parts(input, len) }
+        unsafe { core::slice::from_raw_parts(input, len) }
     };
     match read(bytes) {
         Ok(term) => {
@@ -557,7 +566,7 @@ fn locations_in_decoded_input() {
     assert_eq!(&text[error.range], "Bad");
 }
 
-#[cfg(not(identity_reader_library))]
+#[cfg(not(any(identity_reader_library, identity_reader_no_std)))]
 fn main() -> Result<(), String> {
     use std::io::{self, Read};
     let mut input = Vec::new();

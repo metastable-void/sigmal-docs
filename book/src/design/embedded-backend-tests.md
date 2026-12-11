@@ -2,6 +2,18 @@
 
 A hosted process can check which inputs LLVM and LLD obtain from the provider. A guest with no disk can also check startup and measure how much memory the backends use. Both tests begin with LLVM IR. The reference compiler’s [acceptance test](compiler-library.md#acceptance-test) begins with Sigmal source and exercises the public Rust and C interfaces.
 
+## Reading Sigmal source in a bare Wasm host
+
+A small Rust reader accepts the closed identity proof as a byte slice and returns its declarations and term in Agda notation. The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
+
+Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
+
+```sh
+sh book/src/examples/check-freestanding-reader.sh
+```
+
+The script cross-compiles the reader library for bare x86-64 and executes the Wasm build. It checks that the module has no imports, then reads the program through the Rust interface and the C callback. Each must return the same bytes as the hosted reader, reject invalid UTF-8, and detect a changed byte in the expected term. The C caller also checks diagnostic spans against a saved source revision. A separate Agda replay checks the resulting proof against the consumer’s claim. Running the full path from Sigmal source through LLVM and LLD in one freestanding host remains an acceptance test for the reference implementation. [Proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) · [Compiler acceptance test](compiler-library.md#acceptance-test)
+
 ## What the backend tests cover
 
 The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](compiler-library.md#when-a-build-requires-a-relocatable-object).

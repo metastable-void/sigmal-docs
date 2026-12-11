@@ -1,6 +1,5 @@
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 typedef void (*Value)(void *, const uint8_t *, size_t);
 typedef void (*Diagnostic)(void *, size_t, size_t, const uint8_t *, size_t);
@@ -17,11 +16,19 @@ struct Host {
     int mismatch;
 };
 
+static int bytes_equal(const uint8_t *left, const uint8_t *right, size_t len)
+{
+    for (size_t i = 0; i < len; ++i)
+        if (left[i] != right[i])
+            return 0;
+    return 1;
+}
+
 static void value(void *context, const uint8_t *bytes, size_t len)
 {
     struct Host *host = context;
     ++host->values;
-    if (len != host->term_len || memcmp(bytes, host->expected_term, len) != 0)
+    if (len != host->term_len || !bytes_equal(bytes, host->expected_term, len))
         host->mismatch = 1;
 }
 
@@ -34,12 +41,12 @@ static void diagnostic(void *context, size_t start, size_t end, const uint8_t *m
         host->mismatch = 1;
 }
 
-static int excerpt(struct Location loc, struct Source source, const char *expected)
+static int excerpt(struct Location loc, struct Source source, const uint8_t *expected, size_t len)
 {
     if (source.unit != loc.unit || source.revision != loc.revision ||
-        loc.start > loc.end || loc.end > source.len || loc.end - loc.start != strlen(expected))
+        loc.start > loc.end || loc.end > source.len || loc.end - loc.start != len)
         return 0;
-    return memcmp(source.bytes + loc.start, expected, loc.end - loc.start) == 0;
+    return bytes_equal(source.bytes + loc.start, expected, len);
 }
 
 static int run(struct Host *host, struct Source source)
@@ -72,8 +79,10 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
 
     struct Source latest = {2, 20, revised, sizeof revised - 1};
     struct Source different_unit = {3, 17, old, sizeof old - 1};
-    if (!excerpt(saved, pinned, "Bad") || excerpt(saved, latest, "Z  ") ||
-        excerpt(saved, different_unit, "Bad"))
+    static const uint8_t bad_key[] = "Bad", latest_key[] = "Z  ";
+    if (!excerpt(saved, pinned, bad_key, sizeof bad_key - 1) ||
+        excerpt(saved, latest, latest_key, sizeof latest_key - 1) ||
+        excerpt(saved, different_unit, bad_key, sizeof bad_key - 1))
         return 5;
     return host.mismatch || host.values != 1 || host.diagnostics != 3;
 }
