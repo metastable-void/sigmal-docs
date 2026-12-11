@@ -7,7 +7,7 @@ open import Agda.Builtin.Sigma using (Σ; _,_)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Nat using (_==_)
 open import FunctionTerms
-open import FunctionBinders using (Header; bind; result; signature)
+open import FunctionBinders using (Header; bind; result; signature; subHeader)
 open import ConstructorExport using (arity; raiseBy)
 open import FunctionTyping using (Context; nil; param; local; Valid; _⊢_∶_)
 open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence)
@@ -38,6 +38,9 @@ module Declarations (Key : Set) where
 
   data Declaration : Set where
     decl : Header → List (Named Header) → Declaration
+
+  data Export : Set where
+    exports : Declaration → (value type : Term) → Export
 
   -- Constructor entries are nearest binder first, as in a resolved reference.
   data Interface : Set where
@@ -103,7 +106,7 @@ module Declarations (Key : Set) where
     outerImages (param Γ _) i = var i ∷ outerImages Γ (suc i)
     outerImages (local Γ _ _) i = var i ∷ outerImages Γ (suc i)
 
-    -- The common dependencies and family keep their positions. Resolve each
+    -- The tail supplies the family and its outer dependencies. Resolve each
     -- source constructor independently, including two with identical types.
     correspondence : List (Named Term) → List (Named Term) → List Term → Result (List Term)
     correspondence [] _ tail = ready tail
@@ -131,16 +134,45 @@ module Declarations (Key : Set) where
       normalsAgree fuel (contextOK left) (resultTerm left) right
       where open ReplayEvidence.Interface
 
+    mapList : ∀ {A B : Set} → (A → B) → List A → List B
+    mapList f [] = []
+    mapList f (x ∷ xs) = f x ∷ mapList f xs
+
+    -- The header precedes self. Every exported callable is under one self,
+    -- regardless of its position in the constructor table.
+    moveFamily : Sub → Interface → Interface
+    moveFamily σ (checked h p cs) = checked (subHeader σ h) p (mapList move cs)
+      where
+        move : Named Term → Named Term
+        move (keyed k t) = keyed k (sub (liftS inner σ) t)
+
+    acrossResolved : Nat → Context → Interface → Term → Term →
+                           Context → Interface → Term → Term → List Term → Result Bool
+    acrossResolved fuel Δ consumer@(checked h _ ls) a A Γ producer@(checked j _ rs) b B xs =
+      sameFamily fuel Δ consumer (moveFamily (Transfer.images xs) producer) and
+      (correspondence rs ls tail >>= λ full →
+       compareTerms fuel (bindConstructors (param Δ (signature h)) ls) a A
+                         (bindConstructors (param Γ (signature j)) rs) b B full)
+      where
+        n = length ls
+        tail = var n ∷ mapList (raiseBy (suc n)) xs
+
     across : Nat → Context → Interface → Term → Term → Interface → Term → Term → Result Bool
-    across fuel Γ l@(checked h _ ls) a A r@(checked j _ rs) b B =
-      sameFamily fuel Γ l r and
-      (correspondence rs ls (outerImages (param Γ (signature j)) (length ls)) >>= λ xs →
-       compareTerms fuel (bindConstructors (param Γ (signature h)) ls) a A
-                         (bindConstructors (param Γ (signature j)) rs) b B xs)
+    across fuel Γ l a A r b B = acrossResolved fuel Γ l a A Γ r b B (outerImages Γ 0)
 
     compareExports : Nat → Context → Declaration → Term → Term → Declaration → Term → Term → Result Bool
     compareExports fuel Γ left a A right b B = prepare fuel Γ left >>= λ l →
       prepare fuel Γ right >>= λ r → across fuel Γ l a A r b B
+
+    -- xs comes from resolution against the producer's pinned dependencies.
+    -- Type checking the images cannot recover the identities by itself.
+    compareImported : Nat → Context → Export → Context → Export → List Term → Result Bool
+    compareImported fuel Γ (exports source b B) Δ (exports target a A) xs
+      with Transfer.assignment fuel Γ Δ xs
+    ... | Attempts.invalid = invalid
+    ... | Attempts.pending = unfinished
+    ... | Attempts.done _ = prepare fuel Γ source >>= λ producer →
+      prepare fuel Δ target >>= λ consumer → acrossResolved fuel Δ consumer a A Γ producer b B xs
 
 module Cases where
   open import FunctionConversion using (U)

@@ -149,6 +149,41 @@ A later dependency can expose the error in its type. Extend the producer’s con
 
 The [Agda fixture](../examples/InterfaceSubstitution.agda) takes resolved references, validates both raw contexts, replays the producer’s claim, and checks the assignment. On success it supplies a derivation of the translated term at the translated type in the finite function kernel. A safe interface carrying a borrowed or owned value also needs its [usage contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+### A family whose imports occupy different slots
+
+Suppose two units get the same declarations from a resolver. Each returns a packet. The producer uses the following source, and the consumer declares the constructors in the opposite order.
+
+```sigmal
+&{ A; B; F; x; v; } = .inputs;
+Packet = \ (tag : A) -> $ { 0 } = #{
+    Hold : F x -> Packet x;
+    Spare : B -> Packet x;
+};
+Packet.Hold v
+```
+
+Here `A` and `B` are distinct opaque types. The imported family `F` takes an `A`, and `v` has type `F x`. Both constructors return a packet at the imported point `x`, so the header binder `tag` is an index. Either constructor can be used without supplying `tag` as an argument.
+
+A reader can encounter these entries in different dependency orders. The last entry added occupies slot zero in this example.
+
+| Producer context, oldest first | Consumer context, oldest first |
+| --- | --- |
+| `A, B, F : A -> $ { 0 }, x : A, v : F x` | `Extra, B, A, x : A, F : A -> $ { 0 }, v : F x` |
+
+The producer’s slot 2 denotes `F`. Its image is consumer slot 1. The producer’s slot 1 denotes `x`, whose image is consumer slot 2. Recover each fixed reference from the producer’s pinned dependencies, then check the assignment of the producer context into the consumer context. For `v`, this checks the consumer’s value at the image of `F x`. A second producer reference through an alias can use the same consumer binding. If the consumer keeps both `x` and a transparent alias for it, either checked path supplies `x`. Extra consumer entries need no producer counterpart.
+
+Check each family in its original context. Substitute the outer assignment into the producer’s checked header and constructor signatures, keeping its recorded parameter and index telescopes. The header is outside the self binder. In a constructor signature, protect self and every parameter and field binder as the substitution passes under them. Now compare the declarations in the consumer context. To check the returned application, match `Hold` by key and carry the outer image of `v` past the consumer’s family and constructor bindings. Both units then return the same `Hold v : Packet x`. [Constructor comparison](core/kernel-inductives.md#comparing-constructor-values-from-two-units)
+
+Three changes distinguish the checks a reader makes.
+
+| Change | Outcome |
+| --- | --- |
+| The consumer declares `Spare : Extra -> Packet x` | Both units still construct `Hold v`. Their families differ at `Spare`. |
+| The reader can recover only another opaque type at the slot formerly used for `B` | The pinned dependency is unavailable. A proposed mapping that claims this slot still denotes `B` fails the identity check, even though the positional terms and all their types can still agree. |
+| A field has type `Saved`, an imported transparent alias for `A`. The supplied entry claims the same alias but defines it as `B` | Checking its defining equation rejects the assignment. If the allowance runs out while comparing two matching bodies, replay is unfinished. |
+
+The executable fixture starts from already identified dependencies and checks the resolver’s proposed slots, the assignment, the family, and the exported terms. Its identity labels stand for declarations in the example’s profile and snapshot. The language requires no shared numbering scheme. [Dependency replay fixture](../examples/FamilyDependencies.agda)
+
 ### Replaying two nominal types with the same payload
 
 Let `.src` expose the following producer from source and `.iface` expose its checked result. Both identify the same pinned logical unit. The result exposes its type fields transparently. [Producer fixture](../examples/nominal-sites.sigmal)

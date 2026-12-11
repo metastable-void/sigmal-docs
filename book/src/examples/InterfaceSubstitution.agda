@@ -6,7 +6,8 @@ open import FunctionTerms
 open import FunctionConversion using (U)
 open import LocalDefinitions using (In)
 open import FunctionTyping
-open import FunctionChecking using (module Rules; module Requests; module ReplayEvidence)
+open import FunctionChecking using (module Check; module Rules; module Requests; module ReplayEvidence)
+open import ReplayBudget using (limited)
 open import FunctionNormalization using (bounded; complete; exhausted; compareAnswers; liftDecision; module WithBudget;
                                          module WithNormalForms; outcome; accepted)
 open import RecordFieldComparison using (Attempt; done; invalid; pending; stopped; andThen; decision)
@@ -49,6 +50,14 @@ module Verify (fuel : Nat) {Δ : Context} (g : Valid Δ) where
   transport : ∀ {Γ t A} → Valid Γ → Γ ⊢ t ∶ A → (xs : List Term) →
               Attempt (Δ ⊢ sub (images xs) t ∶ sub (images xs) A)
   transport source derivation xs = andThen (check source xs) λ m → done (substitute m derivation)
+
+-- Verify an assignment even when the eventual comparison will stop at the
+-- family header without reaching a constructor or exported term.
+assignment : ∀ fuel Γ Δ xs → Attempt (Assigns Γ Δ (images xs))
+assignment fuel Γ Δ xs =
+  andThen (decision (Check.validateContext (limited fuel) Γ)) λ source →
+  andThen (decision (Check.validateContext (limited fuel) Δ)) λ destination →
+  Verify.check fuel destination source xs
 
 -- The input references have been resolved. Check both raw contexts and the
 -- original claim before transporting it along the proposed assignment.
