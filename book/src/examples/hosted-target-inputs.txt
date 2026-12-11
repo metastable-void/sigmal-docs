@@ -29,3 +29,10 @@ exports:
   - targets: [ arm64-macos ]
     symbols: [ _getpid ]
 ...
+;--- copy.ll
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+
+define void @copy_bytes(ptr %dst, ptr %src, i64 %count) {
+    call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %count, i1 false)
+    ret void
+}

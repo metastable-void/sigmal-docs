@@ -18,6 +18,12 @@ Choose the adapter per platform. On macOS it can call documented functions in `l
 
 The target profile can supply the declarations and linker inputs for those calls. A Linux host can build a Windows DLL that uses `KERNEL32.dll` or a macOS dynamic library that uses `libSystem` without installing the vendor’s development tools. [Cross-linking Windows and macOS](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
 
+### What it costs to support a target
+
+For each hosted target, Sigmal takes responsibility for the work a libc would otherwise do for the operations the profile promises. A port must implement or bind each operation, translate native errors into its published results, and test those results on the supported OS versions. For example, a portable byte reader needs to distinguish a delivered byte, end of input, and an error on every target. A Linux system-call handler and a Windows handler can satisfy that contract through different platform interfaces. [Reader contract](#a-reader-shared-between-two-environments)
+
+Code that does not depend on the OS can be shared. A DNS message decoder can process bytes on every target. The transport and the choice of configuration come from the selected providers. A freestanding profile can use the decoder with bytes supplied by its caller. Providing this Sigmal library and offering a drop-in C runtime are separate commitments. A profile that offers the latter also owes its C callers the advertised symbols, ABI, and observable behavior. A program that links ordinary C objects can instead link the libc those objects require. [Mixed-language linkage](#linking-a-direct-os-adapter-with-libc)
+
 ### Choosing how to resolve hostnames
 
 A program supplies its hostname lookup service like any other capability. It can delegate a lookup to the platform, provide a table in memory, or use a Sigmal DNS client with caller-supplied configuration and transport. A Unix configuration provider can read `/etc/resolv.conf` when the caller or its deployment profile explicitly selects that provider and grants file access. Another provider can parse the same bytes from memory. A failed file read is reported according to the selected policy. Falling back to another file, to the network, or to the host resolver requires that choice too. Compile-unit imports use their own resolver. [Unix resolver configuration](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) · [Compile-unit resolution](compile-units.md#resolver)

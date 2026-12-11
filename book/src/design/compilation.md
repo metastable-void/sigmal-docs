@@ -37,6 +37,18 @@ llvm-nm -m libprobe.dylib
 
 On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. Inspecting the images checks their linkage. A target runtime test must load the library, call the export, and compare its result with the process ID on that OS. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
 
+### Runtime helpers introduced by LLVM
+
+A target profile also has to account for external routines introduced during code generation. For example, `copy.ll` in the same fixture copies a caller-supplied number of bytes between disjoint buffers. The IR uses an LLVM intrinsic. With LLVM 20 at `-O=2`, the Windows object referenced `memcpy` and the macOS object referenced `_memcpy`. Inspect the objects from the same directory.
+
+```sh
+llc -O=2 -mtriple=x86_64-pc-windows-msvc -filetype=obj copy.ll -o win-copy.obj
+llc -O=2 -mtriple=arm64-apple-macosx13.0.0 -filetype=obj copy.ll -o mac-copy.o
+llvm-nm -u win-copy.obj mac-copy.o
+```
+
+When the copy is reachable from an export, the link plan must supply a compatible implementation or an explicitly selected target library that provides it. The process-ID descriptions above supply neither symbol. A backend may also lower the copy inline. The actual external references depend on the target, toolchain version, and code-generation options. The same rule applies to compiler runtime routines such as arithmetic helpers. [LLVM memory intrinsics](https://llvm.org/docs/LangRef.html#llvm-memcpy-intrinsic) · [LLVM compiler runtime](https://compiler-rt.llvm.org/)
+
 ## Bare WebAssembly
 
 For `wasm32-unknown-unknown`, the first compiler lowers checked Sigmal code to LLVM IR. LLVM’s WebAssembly backend emits relocatable Wasm objects. LLD’s embedded WebAssembly driver links them into a bare module with the exports selected by the build. Host-provided facilities are explicit imports. A bare module has no implicit dependency on WASI, a filesystem, or a default allocator.
