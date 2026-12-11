@@ -186,7 +186,7 @@ A bare Wasm target has no implicit x86 CPU capability. If an entry requires one 
 
 ## Allocation and representation
 
-The pure core gives values immutable semantics. A backend needs representations for records and inductive values that support projection and pattern matching. An allocator can manage storage explicitly, and a library can provide a default allocator or reference-counted values. Freestanding execution requires no tracing garbage collector or mandatory managed runtime.
+The pure core gives values immutable semantics. A backend needs representations for records and inductive values that support projection and pattern matching. An allocator can manage storage explicitly, and a library can provide a default allocator or reference-counted values. Freestanding execution requires no tracing garbage collector or mandatory managed runtime. For a graph that also holds an OS handle, the [shared-owner contract](ownership.md#reference-cycles-and-an-owed-close) accounts for its promised close.
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 

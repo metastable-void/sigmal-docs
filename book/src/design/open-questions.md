@@ -100,6 +100,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 88 (settled) | [Can a freestanding kernel host the reference compiler?](compiler-library.md) | The Rust library and its C ABI must accept caller-supplied storage and return linked bytes through embedded LLVM and LLD, with no filesystem or subprocess. |
 | 89 (settled) | [How does a match inspect a constructor field?](core/matches.md#matching-a-field-with-a-second-match) | Each arm names one constructor and binds its fields. Use a second explicit `^` match to inspect a field. A match has at most one arm per normalized constructor key. |
 | 90 (settled) | [What type holds a chosen number of low bits?](core/numbers.md#extracting-a-chosen-number-of-bits) | At positive width `k`, extracting low bits from `Int` yields `Fin (2^k)`. Convert `Fin 256` explicitly to `U8` at eight bits. |
+| 91 (settled) | [May a strong cycle retain a handle whose close is owed?](ownership.md#reference-cycles-and-an-owed-close) | Safe shared ownership requires a separate cleanup owner or checked evidence that the cycle will be broken in time to perform the promised close. |
 
 ## Core and proof checking
 
@@ -155,7 +156,7 @@ Decision 60 requires [checked ownership information at each safe boundary](owner
 
 A [checked runtime split](machine-and-memory.md#checked-ranges-and-disjoint-subregions) can establish disjointness for adjacent ranges, including splits at the endpoints. A general interface for caller-provided disjointness evidence remains open.
 
-The [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Abort-time reclamation and reference-count cycles remain open.
+The [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Decision 91 requires a [separate cleanup owner or a checked teardown](ownership.md#reference-cycles-and-an-owed-close) when reference-counted ownership can form a cycle around an owed handle. Abort-time reclamation remains open.
 
 ### Effect interfaces and optimization
 
