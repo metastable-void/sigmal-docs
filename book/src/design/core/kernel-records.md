@@ -46,6 +46,16 @@ Compute the universe of the record **type** when checking its declaration. First
 
 Here the three levels before closing field binders are `0`, `S n`, and `n`. The last two each give ω, so their maximum with zero is ω. Constructing `small` specializes the field checks to `Nat : $ { 0 }` and `7 : Nat`. Another value of the very same record type can store `n = 1`, `Carrier = $ { 0 }`, and `item = Nat`. At that level, substituting `Carrier = Nat` would fail the exact-universe check. Supplying only small values never lowers the universe of the declared record type.
 
+The same declaration can store a type from any finite universe. With natural-number successor bound as `S`, this producer accepts the type itself as data.
+
+```sigmal
+packType = \ (k : Nat) (A : $ { k }) -> Packet =
+    &{ n = S k; Carrier = $ { k }; item = A; };
+recover = \ (k : Nat) (A : $ { k }) -> $ { k } = (packType k A).item;
+```
+
+The `Carrier` field stores `$ { k }`, whose type is `$ { S k }`. Writing `n = k` would fail that field check, even for `k = 0`. The last field stores `A`, and projecting it from `packType k A` reduces to `A` with both parameters still bound. For any proposed finite bound `k`, the call `packType (S k) ($ { k })` constructs a packet whose stored level is `S (S k)`. Its construction uses only finite universe expressions. [Checked package examples](../../examples/UniverseBounds.agda)
+
 For an outer parameter `f : Nat -> Nat`, the type `&{ n : Nat; Carrier : $ { f n }; }` has level `supNat(n. S (f n))`. It can travel through a checked interface before `f` is known. Substituting a function that always returns zero gives level 1. Substituting the identity gives ω.
 
 Closing each field’s level separately matters on replay. Add a second field `B : $ { g n }` and specialize `g` to a function that always returns 7. Its contribution reduces to 8, leaving `max(supNat(n. S (f n)), 8)`. Rechecking the specialized source yields the same level, including when the independent fields `B` and `Carrier` are exchanged. Different fields can depend on different natural fields by the same rule.

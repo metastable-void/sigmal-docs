@@ -97,6 +97,20 @@ large = record { n = 1; Carrier = Set; item = Nat }
 unpack : (p : Packet) → Carrier p
 unpack p = item p
 
+packType : (k : Nat) → Set (asLevel k) → Packet
+packType k A = record { n = suc k; Carrier = Set (asLevel k); item = A }
+
+recover-type : (k : Nat) (A : Set (asLevel k)) → item (packType k A) ≡ A
+recover-type k A = refl
+
+-- A closed choice of type argument works for every proposed finite bound.
+above : Nat → Packet
+above k = packType (suc k) (Set (asLevel k))
+
+above-bound : (k : Nat) → n (above k) ≤ k → Empty
+above-bound zero ()
+above-bound (suc k) (suc≤ p) = above-bound k p
+
 slowZero : Nat → Nat
 slowZero zero = zero
 slowZero (suc n) = slowZero n
