@@ -99,7 +99,7 @@ A consumer checking the same logical unit revision, resolved inputs, and profile
 
 | Consumer use | Information needed |
 | --- | --- |
-| Typecheck a call | The checked function type, including dependent parameter and result types, and the declarations needed for conversion. |
+| Typecheck a call | The checked product, including its dependent codomain, and the declarations needed for conversion at the supplied argument. [A call at a symbolic universe](#replaying-a-product-whose-universe-depends-on-an-import) |
 | Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
 | Replay a compact literal | Its checked carrier, the profile’s validation and expansion, and the dependencies of the ordinary value. A [byte-key proof](core/kernel-literals.md#replaying-a-proof-from-another-unit) exercises both representations. |
 | Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
@@ -224,6 +224,40 @@ Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a 
 | `T : $ { 0 } = $ { 0 };` | Reject the producer’s declaration. Its initializer lives in `$ { 1 }`. |
 
 The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
+
+### Replaying a product whose universe depends on an import
+
+Suppose `.T` supplies this transparent type. The producer resolves `.producerLevel` to a checked function `F : Nat -> Nat`.
+
+```sigmal
+\ (n : Nat) -> $ { .producerLevel n }
+```
+
+At each `n` the codomain is the universe `$ { F n }`. The product itself has level `supNat(n. S (F n))`, since that codomain lives one level higher. An interface can carry this symbolic bound or let the checker reconstruct it from the product. To accept a claimed level for `.T`, the checker must compare the claim with the level of the whole product under the selected profile and dependencies. [Symbolic product levels](core/universes.md#checking-a-symbolic-product-level)
+
+Now check a consumer that uses just one argument.
+
+```sigmal
+\ (g : .T) -> $ { .clientLevel 0 } = g 0
+```
+
+Unfolding `.T` and substituting zero gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks when `F 0` converts to `H 0`. Forming the consumer’s function type uses the maximum of the level of `.T` and `S (H 0)`, both independent of `g`. Neither step requires a numeral for the level of `.T`. In the table, `id n = n` and `alwaysZero n = 0` are transparent natural-number functions.
+
+| Producer’s `F` | Consumer’s `H` | Judgment |
+| --- | --- | --- |
+| An opaque assumption | A transparent alias of the same assumption | The body checks. Both indices refer to the same application. The product’s level stays symbolic. |
+| An opaque assumption | A distinct opaque assumption | The body fails in this context. The common signature `Nat -> Nat` gives no equation between the indices. A later specialization can make them agree. |
+| `id` | `alwaysZero` | The body checks at zero. Changing both occurrences of `0` in the consumer to `1` makes it fail. |
+| `id` | Natural-number successor | The body fails at zero. Using either function in the producer gives its product level ω by the successor rule. Their indices at zero are 0 and 1. |
+| `alwaysZero` | Natural-number successor | The producer’s type lives in `$ { 1 }`. The body still fails at zero. |
+
+These judgments apply with the imported assumptions in scope. The checker needs a product it can expose, with the binder scoped over the codomain and each surviving dependency identified. If `.T` exposes only an opaque type and its universe, applying `g` fails. A missing body for a promised transparent dependency leaves any check that needs that body unresolved.
+
+Suppose a producer claims that `.T` lives in `$ { 1 }`. With `F = alwaysZero`, checking the claim can eliminate every occurrence of `F`, leaving the product `Nat -> $ { 0 }`. Reusing that judgment for the producer still depends on the definition that justified the reduction. If the next build supplies `id` for `F`, the product has level ω. The old claim fails even though the consumer with `H = alwaysZero` still checks at zero. If `F` is now an opaque assumption, its signature alone also cannot justify the old claim. [Dependencies of a source check](#when-a-discarded-expression-depends-on-an-import)
+
+Checking more sample calls cannot establish that claim. For any finite list of sampled naturals, choose `m` at least as large as each one. Truncated subtraction `F n = n − m` gives zero on the entire list. Yet for every proposed finite bound `k`, taking `n = m + k` gives codomain level `S k`. This one input refutes the proposed bound. The [Agda fixture](../examples/UniverseBounds.agda) proves agreement through any cutoff and failure of every finite bound.
+
+To classify the product, normalize the body with `n` bound. For the fixture’s definition of subtraction, a cutoff of zero reduces `F n` to `n`, so the product has level ω by conversion. At a positive numeral cutoff, reduction stops at a match on the bound `n`. The level stays symbolic even though the proof establishes unboundedness. The Agda fixture also checks the application through an alias and at the shared zero. Its product declaration has the fixed Agda sort `Setω`. Reusing that annotation for Sigmal would lose the level-one specialization of `alwaysZero`.
 
 ### When a discarded expression depends on an import
 

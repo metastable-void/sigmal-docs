@@ -367,3 +367,42 @@ module ReportUses (seed : Nat) where
 
   past-u64 : observed-level 0xfffffffffffffffe ≡ 0x10000000000000000
   past-u64 = exact-level 0xfffffffffffffffe
+
+-- Agda classifies this declaration at Setω. The client tests exercise its codomain.
+module ProductImport (F : Nat → Nat) where
+  Family : Setω
+  Family = (n : Nat) → Set (asLevel (F n))
+
+  same-level = F
+
+  read : (g : Family) (k : Nat) → Set (asLevel (same-level k))
+  read g k = g k
+
+module ProductClient where
+  identityLevel : Nat → Nat
+  identityLevel n = n
+
+  zeroLevel : Nat → Nat
+  zeroLevel _ = 0
+
+  read-at-shared-zero : ProductImport.Family identityLevel → Set (asLevel (zeroLevel 0))
+  read-at-shared-zero g = g 0
+
+  different-at-one : identityLevel 1 ≡ zeroLevel 1 → Empty
+  different-at-one ()
+
+  independent-at-zero : ((F H : Nat → Nat) → F 0 ≡ H 0) → Empty
+  independent-at-zero equate with equate identityLevel suc
+  ... | ()
+
+  -- The level functions coincide on any chosen finite prefix.
+  open JointBounds using (gap)
+
+  agrees-through : ∀ cutoff n → n ≤ cutoff → gap cutoff n ≡ zeroLevel n
+  agrees-through zero zero zero≤ = refl
+  agrees-through (suc cutoff) zero zero≤ = refl
+  agrees-through (suc cutoff) (suc n) (suc≤ within) = agrees-through cutoff n within
+
+  exceeds-every-bound : ∀ cutoff k → ((n : Nat) → suc (gap cutoff n) ≤ k) → Empty
+  exceeds-every-bound zero k bound = aboveSelf k (bound k)
+  exceeds-every-bound (suc cutoff) k bound = exceeds-every-bound cutoff k (λ n → bound (suc n))
