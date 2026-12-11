@@ -90,6 +90,14 @@ for order in zeroFirst nextFirst; do
   positive : replayReading order 3 original refl ≡ just accepted
   positive = refl
 
+  with-recorded-roles : checkReadingAt 3 (reading (coreDeclarations order) (Reading.body original))
+                          (claimAt (zeroRef order)) ≡ ready accepted
+  with-recorded-roles = refl
+
+  changed-endpoint : checkReadingAt 3 (reading (coreDeclarations order) (Reading.body successor))
+                       (claimAt (zeroRef order)) ≡ ready rejected
+  changed-endpoint = refl
+
   insufficient-fuel : replayReading order 0 original refl ≡ just unfinished
   insufficient-fuel = refl
 
@@ -218,8 +226,9 @@ module ProofRequest where
   open import FunctionNormalization using (module WithBudget)
   open import Agda.Builtin.Maybe using (nothing)
 
+  -- Each packet combines a source-read body and explicit core declarations.
   -- The caller pins Unary and Same before interpreting its own references.
-  use : (r : Reading) → Reading.declarations r ≡ expectedDeclarations zeroFirst →
+  use : (r : Reading) → Reading.declarations r ≡ coreDeclarations zeroFirst →
         Term → Term → Result (Attempts.Attempt Bool)
   use (reading ds t) refl claim wanted = contextAfter 3 nil ds Families.>>= λ Γ → ready
     (Attempts.andThen (Attempts.decision (WithBudget.replay 3 Γ claim t)) λ checked →
@@ -227,18 +236,20 @@ module ProofRequest where
        (just _) → Attempts.done true
        nothing → Attempts.done false)
 
+  zeroPacket = reading (coreDeclarations zeroFirst) (Reading.body Cases-zeroFirst.original)
+  successorPacket = reading (coreDeclarations zeroFirst) (Reading.body Cases-zeroFirst.successor)
   atSuccessor = claimAt (App (nextRef zeroFirst) (zeroRef zeroFirst))
 
-  original-proof : use Cases-zeroFirst.original refl exported exported ≡ ready (Attempts.done true)
+  original-proof : use zeroPacket refl exported exported ≡ ready (Attempts.done true)
   original-proof = refl
 
-  valid-at-successor : use Cases-zeroFirst.successor refl atSuccessor atSuccessor ≡ ready (Attempts.done true)
+  valid-at-successor : use successorPacket refl atSuccessor atSuccessor ≡ ready (Attempts.done true)
   valid-at-successor = refl
 
-  different-claim : use Cases-zeroFirst.successor refl atSuccessor exported ≡ ready (Attempts.done false)
+  different-claim : use successorPacket refl atSuccessor exported ≡ ready (Attempts.done false)
   different-claim = refl
 
-  false-claim : use Cases-zeroFirst.successor refl exported atSuccessor ≡ ready Attempts.invalid
+  false-claim : use successorPacket refl exported atSuccessor ≡ ready Attempts.invalid
   false-claim = refl
 
 original-body : Reading.body Cases-zeroFirst.original ≡ unit (claim idZ z)

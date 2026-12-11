@@ -114,6 +114,24 @@ To derive the type, keep each retained parameter’s annotation in its original 
 
 The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether source elaboration may first reduce away such a mention remains open.
 
+### Replaying the recorded split
+
+A checked declaration gives the parameter telescope and the index telescope. A reader can represent them as one ordered header with a boundary after the last parameter. Check that the boundary lies within the header, and check each binder’s type in the scope of its predecessors. The family’s type takes arguments from both telescopes. A constructor signature starts with only the outer declarations, the family itself, and its uniform parameters in scope. Its own fields then enter scope in order.
+
+```sigmal
+D = \ (tag : Nat) (i : Nat) -> $ { 0 } = #{
+    Tip : \ (n : Nat) -> D tag n;
+    Step : \ (children : \ (k : Nat) -> D tag k) -> D tag 0;
+};
+D.Step 7 (D.Tip 7)
+```
+
+The recorded split has one parameter, `tag`, and one index, `i`. Every occurrence of `D` takes two arguments. In the type of `children`, the first argument is still the outer parameter and the second is the callback’s own `k`. The header index `i` supplies no local variable there. Changing the child type to `D k k` leaves a well-formed function type, but violates the declared uniform parameter. A reader must check occurrences inside recursive fields as well as the final result. [Checking recursive field shapes](#checking-a-directly-recursive-declaration)
+
+Derive each callable by binding the declared parameters around its checked field telescope and result. Moving the parameter domains under the family’s self binder must preserve their references to earlier parameters and outer declarations. Here `D.Tip 7` takes any `k : Nat` and returns `D 7 k`, so the unit’s final call has type `D 7 0`. The fixture checks the call with distinct variables for the tag and result index and rejects their exchange. It also checks the dependent parameters and fields of `Transfer` above. [Constructor replay](../../examples/FamilyConstructors.agda) · [Call against a checked interface](../../examples/FamilyComparison.agda)
+
+For an empty source family, inference records the whole header as parameters. Whether the first profile admits an empty family supplied directly as core with an explicit index remains open.
+
 ### Adding a constructor can change a parameter into an index
 
 Suppose a library exports `Signal = \ (code : Nat) -> $ { 0 } = #{ Ack; };`. Its only constructor returns `Signal code`. A caller can write `Signal.Ack 7` or `(Signal 7).Ack`. A match arm uses the bare pattern `Ack` because the constructor stores no fields.

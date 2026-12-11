@@ -128,13 +128,23 @@ module UnitReplay where
   open import Agda.Builtin.String using (String; primStringEquality)
 
   open import FamilyComparison using (module Declarations)
-  open Declarations String public using (Declaration; decl; keyed)
+  open Declarations String public using (Declaration; decl; coreDecl; keyed)
   KeyedConstructor = Declarations.Named String Header
 
   expectedDeclarations : UnaryOrder → List Declaration
   expectedDeclarations order =
     decl unaryHeader (orderedPair order (keyed "Zero" zeroHeader) (keyed "Next" nextHeader)) ∷
     decl sameHeader (keyed "Refl" (result sourceResult) ∷ []) ∷ []
+
+  -- Here the roles and constructor scopes have already been recorded.
+  -- Refl's result sees x, A, and Same, with no binder for the index y.
+  coreDeclarations : UnaryOrder → List Declaration
+  coreDeclarations order =
+    coreDecl unaryHeader 0 (orderedPair order (keyed "Zero" zeroHeader) (keyed "Next" nextHeader)) ∷
+    coreDecl sameHeader 2 (keyed "Refl" (result constructorResult) ∷ []) ∷ []
+
+  stale-constructor-scope : Families.replayCore 0 withNext sameHeader 2 (result sourceResult ∷ []) ≡ Families.invalid
+  stale-constructor-scope = refl
 
   record Reading : Set where
     pattern

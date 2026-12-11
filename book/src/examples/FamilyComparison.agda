@@ -14,7 +14,7 @@ open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence)
 open import FunctionNormalization using (module WithBudget; bounded; exhausted; complete; compareAnswers)
 import InterfaceSubstitution as Transfer
 import RecordFieldComparison as Attempts
-open import FamilyConstructors using (derive; family; Result; ready; invalid; unavailable; unfinished; _>>=_)
+open import FamilyConstructors using (derive; replayCore; Callables; family; Result; ready; invalid; unavailable; unfinished; _>>=_)
 
 -- Both types are formed in the same resolved context. Ask whether a fresh
 -- value of the first type checks at the second.
@@ -36,8 +36,11 @@ module Declarations (Key : Set) where
   data Named (A : Set) : Set where
     keyed : Key → A → Named A
 
+  -- Source constructor headers see all family binders. Core constructor
+  -- headers see the first parameterCount binders, in addition to self.
   data Declaration : Set where
     decl : Header → List (Named Header) → Declaration
+    coreDecl : Header → (parameterCount : Nat) → List (Named Header) → Declaration
 
   data Export : Set where
     exports : Declaration → (value type : Term) → Export
@@ -48,6 +51,8 @@ module Declarations (Key : Set) where
 
   -- The caller supplies the kernel's exact equality on resolved keys.
   module Using (sameKey : Key → Key → Bool) where
+    open import FamilyConstructors public using (mapList)
+
     -- Start at the nearest constructor and return its slot and callable.
     find : ∀ {A : Set} → Key → List (Named A) → Nat → Maybe (Σ Nat (λ _ → A))
     find k [] i = nothing
@@ -66,9 +71,20 @@ module Declarations (Key : Set) where
     ... | nothing = collect rest ts (keyed k t ∷ acc)
     collect _ _ _ = invalid
 
+    tableFor : Header → List (Named Header) → Callables → Result Interface
+    tableFor h cs (family n ts) = collect cs ts [] >>= λ table → ready (checked h n table)
+
+    -- Source inference makes the whole empty-family header uniform. Admission
+    -- of an explicitly indexed empty family remains open in this fixture.
+    coreTable : Header → List (Named Header) → Callables → Result Interface
+    coreTable h [] c@(family n _) with n == arity h
+    ... | true = tableFor h [] c
+    ... | false = unavailable
+    coreTable h cs@(_ ∷ _) c = tableFor h cs c
+
     prepare : Nat → Context → Declaration → Result Interface
-    prepare fuel Γ (decl h cs) = derive fuel Γ h (headers cs) >>= λ where
-      (family n ts) → collect cs ts [] >>= λ table → ready (checked h n table)
+    prepare fuel Γ (decl h cs) = derive fuel Γ h (headers cs) >>= tableFor h cs
+    prepare fuel Γ (coreDecl h n cs) = replayCore fuel Γ h n (headers cs) >>= coreTable h cs
 
     -- Every sibling signature has the same self binder. Only its own
     -- parameters and fields extend the context inside that signature.
@@ -133,10 +149,6 @@ module Declarations (Key : Set) where
       convertTypes fuel Δ A (sub (Transfer.images xs) B) and
       normalsAgree fuel (contextOK left) (resultTerm left) right
       where open ReplayEvidence.Interface
-
-    mapList : ∀ {A B : Set} → (A → B) → List A → List B
-    mapList f [] = []
-    mapList f (x ∷ xs) = f x ∷ mapList f xs
 
     -- The header precedes self. Every exported callable is under one self,
     -- regardless of its position in the constructor table.
@@ -230,6 +242,43 @@ module Cases where
 
   stored-callable : derive 0 inputs h (storedAck ∷ []) ≡ ready (family 0 (ackType ∷ []))
   stored-callable = refl
+
+  -- In the explicit indexed declaration, the stored code is in scope in
+  -- the result. There is no separate header variable for that index.
+  storedCore = coreDecl h 0 (keyed 0 (bind (var 2) (result (App (var 1) (var 0)))) ∷ [])
+  source-and-core : compare 0 inputs stored storedCore ≡ ready true
+  source-and-core = refl
+
+  same-callable-different-role : compare 0 inputs uniform storedCore ≡ ready false
+  same-callable-different-role = refl
+
+  duplicate-core-key : prepare 0 external (coreDecl kind 0 (point ∷ point ∷ [])) ≡ invalid
+  duplicate-core-key = refl
+
+  empty-source-split : compare 0 inputs (decl h []) (coreDecl h 1 []) ≡ ready true
+  empty-source-split = refl
+
+  empty-indexed-split : prepare 0 inputs (coreDecl h 0 []) ≡ unavailable
+  empty-indexed-split = refl
+
+  module Callback = FamilyConstructors.RecordedParameters
+  tip = bind (var 3) (result (Callback.at 2 1 0))
+  tree = coreDecl Callback.h 1 (keyed 0 tip ∷ keyed 1 (Callback.step 1) ∷ [])
+
+  open import FunctionNormalization using (outcome; Outcome; accepted; rejected)
+  callStep : Nat → Nat → Result Outcome
+  callStep tag index = prepare 0 inputs tree >>= λ where
+    (checked header _ cs) →
+      let Δ = bindConstructors (param inputs (signature header)) cs
+          -- Extend with a fresh tag. Slots are tag, Step, Tip, D, z, N.
+          call = App (App (var 1) (var 0)) (App (var 2) (var 0))
+      in ready (outcome (WithBudget.replay 0 (param Δ (var 4)) (Callback.at 3 tag index) call))
+
+  callback-call : callStep 0 4 ≡ ready accepted
+  callback-call = refl
+
+  exchanged-result : callStep 4 0 ≡ ready rejected
+  exchanged-result = refl
 
   -- Under index, self, hi, lo, N, both result indices have type N.
   points = param inputs (var 1)

@@ -40,31 +40,32 @@ agreement (suc n) locals (a ∷ rest) with termEq a (var (locals + n))
 ... | no _ = 0
 agreement _ _ _ = 0
 
-atSelf : Nat → Nat → Term → Maybe Nat
-atSelf width locals t with spine (locals + width) width t []
-... | just args = just (agreement width locals args)
-... | nothing = nothing
-
--- A product in a field is a function stored as one field. Only its
--- codomain may contain a recursive child, under the function argument.
-fieldPrefix : Nat → Nat → Term → Maybe Nat
-fieldPrefix width locals (Pi A B) with smaller (locals + width) A
-... | just _ = fieldPrefix width (suc locals) B
-... | nothing = nothing
-fieldPrefix width locals t with smaller (locals + width) t
-... | just _ = just width
-... | nothing = atSelf width locals t
-
 both : Maybe Nat → Maybe Nat → Maybe Nat
 both (just i) (just j) = just (minimum i j)
 both _ _ = nothing
 
--- Preserve the constructor's original field count when exposing products.
-occurrences : Nat → Nat → Nat → Term → Maybe Nat
-occurrences width locals zero t = atSelf width locals t
-occurrences width locals (suc n) (Pi A B) =
-  both (fieldPrefix width locals A) (occurrences width (suc locals) n B)
-occurrences _ _ (suc _) _ = nothing
+-- A self application takes the whole header. Only the header variables in
+-- scope here can be forwarded as uniform parameters.
+module Occurrences (width visible : Nat) where
+  atSelf : Nat → Term → Maybe Nat
+  atSelf locals t with spine (locals + visible) width t []
+  ... | just args = just (agreement visible locals args)
+  ... | nothing = nothing
+
+  fieldPrefix : Nat → Term → Maybe Nat
+  fieldPrefix locals (Pi A B) with smaller (locals + visible) A
+  ... | just _ = fieldPrefix (suc locals) B
+  ... | nothing = nothing
+  fieldPrefix locals t with smaller (locals + visible) t
+  ... | just _ = just visible
+  ... | nothing = atSelf locals t
+
+  -- A product inside a field stays one function-valued field.
+  inspect : Nat → Nat → Term → Maybe Nat
+  inspect locals zero t = atSelf locals t
+  inspect locals (suc n) (Pi A B) =
+    both (fieldPrefix locals A) (inspect (suc locals) n B)
+  inspect _ (suc _) _ = nothing
 
 data Result (A : Set) : Set where
   ready : A → Result A
@@ -83,21 +84,21 @@ unfinished >>= _ = unfinished
 
 open ReplayEvidence.Interface using (contextOK; resultTerm)
 
--- In the full header scope, the constructor product lives in the family's
--- result universe exactly when all its stored field types fit there.
-one : Nat → Nat → Context → Nat → Header → Result Nat
-one fuel level ctx width ctor with WithBudget.replay fuel ctx (U level) (signature ctor)
+-- Check the stored field types against the result universe before scanning
+-- the normalized constructor signature for occurrences of self.
+one : Nat → Nat → Context → Nat → Nat → Header → Result Nat
+one fuel level ctx width visible ctor with WithBudget.replay fuel ctx (U level) (signature ctor)
 ... | no _ = invalid
 ... | incomplete _ = unfinished
 ... | yes proof with bounded fuel (contextOK proof) (resultTerm proof)
 ...   | exhausted _ = unfinished
-...   | complete nf = fromMaybe (occurrences width 0 (arity ctor) (NormalAt.value nf))
+...   | complete nf = fromMaybe (Occurrences.inspect width visible 0 (arity ctor) (NormalAt.value nf))
 
-split : Nat → Nat → Context → Nat → List Header → Result Nat
-split _ _ _ width [] = ready width
-split fuel level ctx width (ctor ∷ rest) =
-  one fuel level ctx width ctor >>= λ i →
-  split fuel level ctx width rest >>= λ j →
+split : Nat → Nat → Context → Nat → Nat → List Header → Result Nat
+split _ _ _ _ visible [] = ready visible
+split fuel level ctx width visible (ctor ∷ rest) =
+  one fuel level ctx width visible ctor >>= λ i →
+  split fuel level ctx width visible rest >>= λ j →
   ready (minimum i j)
 
 -- Each exported type is formed in the same context with just the family
@@ -133,11 +134,35 @@ resultLevel fuel Γ h with Check.validateContext (limited fuel) (param (bodyCont
 derive : Nat → Context → Header → List Header → Result Callables
 derive fuel outerCtx h ctors =
   resultLevel fuel outerCtx h >>= λ level →
-  split fuel level source (arity h) ctors >>= λ n →
+  split fuel level source (arity h) (arity h) ctors >>= λ n →
   exports fuel withSelf h n ctors >>= λ ts → ready (family n ts)
   where
     withSelf = param outerCtx (signature h)
     source = bodyContext withSelf (subHeader (λ i → var (suc i)) h)
+
+mapList : ∀ {A B : Set} → (A → B) → List A → List B
+mapList f [] = []
+mapList f (x ∷ xs) = f x ∷ mapList f xs
+
+-- The split is explicit. The combined header precedes self. Constructor
+-- headers already refer to self and the retained parameters, in that order.
+replayCore : Nat → Context → Header → Nat → List Header → Result Callables
+replayCore fuel Γ h params ctors = resultLevel fuel Γ h >>= λ level →
+  enter level suc params (param Γ (signature h)) h >>= λ ts → ready (family params ts)
+  where
+    requireParameters : Nat → Result (List Term)
+    requireParameters n with natEq n params
+    ... | yes _ = ready (mapList signature ctors)
+    ... | no _ = invalid
+
+    enter : Nat → Ren → Nat → Context → Header → Result (List Term)
+    enter level ρ zero ctx _ =
+      split fuel level ctx (arity h) params ctors >>= requireParameters
+    enter level ρ (suc n) ctx (result _) = invalid
+    enter level ρ (suc n) ctx (bind A rest) =
+      let dom = ren ρ A in
+      enter level (liftR inner ρ) n (param ctx dom) rest >>= λ ts →
+      ready (mapList (Pi dom) ts)
 
 module Signal where
   open import FunctionNormalization using (Outcome; outcome; accepted)
@@ -270,3 +295,51 @@ module ResultSort where
   field-fits : derive 4 (local nil (U 2) (U 1)) h (typeField ∷ []) ≡
                ready (family 1 (storesType ∷ []))
   field-fits = refl
+
+module RecordedParameters where
+  open Signal using (inputs)
+  -- Outer declarations are N : U 0, z : N. The header binds tag : N,
+  -- then i : N. At the start of a core constructor only tag, self, z, N are in scope.
+  h = bind (var 1) (bind (var 2) (result (U 0)))
+  at : Nat → Nat → Nat → Term
+  at d p i = App (App (var d) (var p)) (var i)
+
+  -- Within the callback: x, tag, self, z, N. The stored callback returns
+  -- a child at x. The constructor result uses z as its index.
+  step : Nat → Header
+  step p = bind (Pi (var 3) (at 2 p 0)) (result (at 2 1 3))
+  stepType = Pi (var 2) (Pi (Pi (var 3) (at 2 1 0)) (at 2 1 3))
+  run : Header → Result Callables
+  run c = replayCore 0 inputs h 1 (c ∷ [])
+
+  callback-child : run (step 1) ≡ ready (family 1 (stepType ∷ []))
+  callback-child = refl
+
+  -- D x x is well typed but changes the uniform tag to the callback argument.
+  open import FunctionNormalization using (outcome; accepted)
+  tagScope = param (param inputs (signature h)) (var 2)
+  wrong-tag-still-types : outcome (WithBudget.replay 0 tagScope (U 0) (signature (step 0))) ≡ accepted
+  wrong-tag-still-types = refl
+
+  callback-changes-tag : run (step 0) ≡ invalid
+  callback-changes-tag = refl
+
+  changed-at-result : run (result (at 1 2 0)) ≡ invalid
+  changed-at-result = refl
+
+  -- The old source scope contained i as well. Slot 4 cannot name N here.
+  stale-reference : run (bind (var 4) (result (at 2 1 3))) ≡ invalid
+  stale-reference = refl
+
+  beyond-header : replayCore 0 inputs h 3 [] ≡ invalid
+  beyond-header = refl
+
+  -- Remove both indices of Transfer. The field types depend on the earlier
+  -- parameters and on one another, and adapt is a function-valued field.
+  open ConstructorExport.Transfer using (surroundings; header; callable; fiber)
+  open FunctionBinders.AnonymousArrow using (arrow)
+  coreFields = bind (var 4) (bind (fiber 4 0) (bind (arrow (fiber 5 3) (fiber 5 1))
+    (result (ConstructorExport.Transfer.at 5 4 3 2 (var 1)))))
+  dependent-fields : replayCore 0 surroundings header 2 (coreFields ∷ []) ≡
+                     ready (family 2 (signature callable ∷ []))
+  dependent-fields = refl

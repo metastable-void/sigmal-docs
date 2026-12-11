@@ -241,7 +241,7 @@ Run the following command from the repository root with Rust, a C11 compiler, an
 sh book/src/examples/check-identity-source.sh
 ```
 
-For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The reader supplies no parameter counts, callable types, or verdict.
+For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
 
 | Change to the producer | What the fixture checks |
 | --- | --- |
@@ -256,7 +256,7 @@ The script also reads two separate declarations of `Signal` with their two nulla
 
 In `Stamp`, the family parameter and the field of `Mark(tag : Unary);` have the same name. The shorthand takes two arguments. Passing zero and its successor gives a value of `Stamp Unary.Zero`. If the written result refers to the stored `tag`, the constructor takes just the stored value, and passing the successor gives a value of `Stamp (Unary.Next Unary.Zero)`. Agda checks the resolved signatures against independently written ones and rejects each call at the other result type. [Source unit](../../examples/shadowed-stamp.sigmal) · [Constructor field scope](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter)
 
-For proof exchange, the script supplies an explicit producer claim for each of the zero and successor units. It checks the term at that claim before comparing it with the caller’s requested theorem. [Checking the requested theorem](../checked-interfaces.md#checking-the-theorem-the-caller-asked-for)
+For proof exchange, the script combines each source-read body with the core family declarations and an explicit producer claim. It checks the term at that claim before comparing it with the caller’s requested theorem. [Checking the requested theorem](../checked-interfaces.md#checking-the-theorem-the-caller-asked-for)
 
 The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. Success here means the reader produced terms for replay. Agda supplies the typing verdict. [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
 
