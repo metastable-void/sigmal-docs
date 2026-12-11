@@ -1,0 +1,47 @@
+&{ ... } = .magnitudeInputs;
+
+Bounds = &{ lo : U32; hi : U32; };
+infinity : U32 = 0x7f800000;
+
+units = \ (bits : U32) -> Nat = {
+    e = exponentField bits;
+    f = fractionField bits;
+    ^ eqNat e 0 {
+        True => f;
+        False => mulNat (addNat 0x800000 f) (pow2 (subNat e 1));
+    }
+};
+square = \ (n : Nat) -> Nat = mulNat n n;
+
+finite = \ (a : U32) (b : U32) -> U32 = {
+    fourSum = mulNat 4 (addNat (square (units a)) (square (units b)));
+    step = \ (s : Bounds) -> Bounds = ^ ltWord s.lo s.hi {
+        False => s;
+        True => {
+            lower = addWord s.lo (halfWord (subWord s.hi s.lo));
+            next = addWord lower 1;
+            boundary = square (addNat (units lower) (units next));
+            up = or (ltNat boundary fourSum) (and (eqNat boundary fourSum) (oddWord lower));
+            ^ up {
+                True => &{ lo = next; hi = s.hi; };
+                False => &{ lo = s.lo; hi = lower; };
+            }
+        };
+    };
+    start : Bounds = &{ lo = maxWord a b; hi = infinity; };
+    (iterate 0 Bounds step start 31).lo
+};
+
+magnitude32 = \ (z : Complex 0 Float32) -> Float32 = {
+    a = clearSign (toBits z.re);
+    b = clearSign (toBits z.im);
+    bits : U32 = ^ or (eqWord a infinity) (eqWord b infinity) {
+        True => infinity;
+        False => ^ ltWord infinity (maxWord a b) {
+            True => 0x7fc00000;
+            False => finite a b;
+        };
+    };
+    fromBits bits
+};
+magnitude32

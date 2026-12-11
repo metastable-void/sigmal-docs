@@ -20,6 +20,7 @@
   - [Universes](design/core/universes.md)
   - [Numbers and arithmetic](design/core/numbers.md)
     - [A software square root](design/core/software-square-root.md)
+    - [Magnitude of a complex number](design/core/complex-magnitude.md)
   - [Kernel terms for functions and local definitions](design/core/kernel.md)
   - [Termination of the finite function fragment](design/core/finite-normalization.md)
   - [Checking closed literals](design/core/kernel-literals.md)
