@@ -7,7 +7,7 @@ open import FunctionTerms hiding (scopes)
 open import FunctionConversion using (U; _≈_; equal; chain; step; zeta; stay)
 open import LocalDefinitions using (subConv)
 open import FunctionTyping using (Context; local; env; Valid; local✓; _⊢_∶_; let′; Formed;
-                                  atLevel; poly; param; universe′; hereP; skipP)
+                                  atLevel; poly; param; universe′; hereP; skipP; typeFormed; productParts)
 open import FunctionChecking using (module Rules)
 open import FunctionNormalization using (module WithBudget; module WithNormalForms; complete; exhausted;
                                          next; advance; halt)
@@ -139,6 +139,43 @@ module Cases where
   withBoundNat = add (withItem byte boundNat) 10 (U 0) (ren suc (ren suc byte))
   fixed-local : observe Γ schema (done withBoundNat) ≡ invalid
   fixed-local = refl
+
+  -- item = identity 0 _ _; A = selector item; copy = item
+  -- Infer the selector in the enclosing scope, where item is still unknown.
+  selectDefault : Nat → Term → Attempt Written
+  selectDefault fuel selector =
+    andThen (Using.inspect (WithBudget.service fuel)
+             (Rules.functionOf G.okΓ (Rules.infer G.okΓ selector))) λ { (D , _ , f) →
+      let domain = Rules.left (productParts (Formed.formation (typeFormed G.okΓ f)))
+      in andThen (pick fuel G.okΓ domain scopes) λ { (v , _) →
+        let item = add start 20 D (App (App poly D) v)
+            carrier = add item 10 (U 0) (App (ren suc selector) (var 0))
+        in done (add carrier 30 (ren suc (ren suc D)) (var 1)) } }
+
+  selector : Term → Term → Term
+  selector D T = Lam D (U 0) (ren suc T)
+
+  chosenByDomain : Term → Attempt (Σ Term (λ _ → Term))
+  chosenByDomain f = observe Γ schema (selectDefault 12 f)
+
+  byte-by-domain : chosenByDomain (selector byte byte) ≡ done (byte , byteValue)
+  byte-by-domain = refl
+
+  nat-by-domain : chosenByDomain (selector nat nat) ≡ done (nat , natValue)
+  nat-by-domain = refl
+
+  byteAlias = Let (U 0) byte (var 0)
+  unfinished-domain : selectDefault 0 (selector byteAlias byte) ≡ pending
+  unfinished-domain = refl
+
+  reduced-domain : chosenByDomain (selector byteAlias byte) ≡ done (byte , byteValue)
+  reduced-domain = refl
+
+  wrong-result : chosenByDomain (selector byte nat) ≡ invalid
+  wrong-result = refl
+
+  nonfunction : chosenByDomain byteValue ≡ invalid
+  nonfunction = refl
 
   -- Extend the context with another byte (the literal 7) and an opaque selector.
   Δ = param (param Γ byte) (Pi (var 3) (U 0))

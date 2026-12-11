@@ -34,7 +34,7 @@ The [projection and application rules](core/function-expressions.md#projection-a
 
 ### S5. Record syntax and scope
 
-The [surface record rules](core/syntax.md#scope-of-record-initializers) fix initializer scope, exact key sets, field reordering under a dependent expectation, and duplicate keys. [Synthesis](core/syntax.md#inferring-a-record-values-type) substitutes earlier values to obtain concrete field types. [Empty record notation](core/syntax.md#empty-record-notation) covers type and value contexts and excludes mixed field kinds. The [initializer fixture](core/syntax.md#when-a-later-field-determines-an-earlier-fields-type) checks resolved field references and their local bindings. A surface elaborator must still infer those local types from the source constraints.
+The [surface record rules](core/syntax.md#scope-of-record-initializers) fix initializer scope, exact key sets, field reordering under a dependent expectation, and duplicate keys. [Synthesis](core/syntax.md#inferring-a-record-values-type) substitutes earlier values to obtain concrete field types. [Empty record notation](core/syntax.md#empty-record-notation) covers type and value contexts and excludes mixed field kinds. The [initializer fixture](core/syntax.md#when-a-later-field-determines-an-earlier-fields-type) derives an earlier field’s type from a later selector call, resolves defaults, and checks the resulting local bindings. General inference for several interdependent initializer constraints remains open.
 
 ### S6. Symbol identity and bootstrap
 

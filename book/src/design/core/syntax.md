@@ -330,9 +330,11 @@ Use the expected record's field constraints before choosing defaults for initial
 {{#include ../../examples/record-initializers.sigmal}}
 ```
 
-In `checked`, the expected type of `item` reduces to the supplied `U8`. This settles the first hole of `identity 0 _ _`, and the second takes the byte default, 17. In `inferred`, the initializer has no expected field type. Its holes take the type default `Nat` and then the value default 37. In both records, `copy` refers to the preceding `item`. The unit returns 17, 37, and 7 in its three named fields.
+In `checked`, the expected type of `item` reduces to the supplied `U8`. This settles the first hole of `identity 0 _ _`, and the second takes the byte default, 17. In `inferred`, the initializer has no expected field type. Its holes take the type default `Nat` and then the value default 37. In both records, `copy` refers to the preceding `item`. The fields `byte`, `count`, and `seven` return 17, 37, and 7 respectively.
 
-The [Agda fixture](../../examples/RecordInitializers.agda) starts with resolved keys and candidate local types. It checks the local bindings in written order and the resulting field references against the expected record. Its cases exercise default lookup, reduction of the selector, and rejection of a separately bound value whose type is already fixed.
+In `byByte` and `byNat`, the first initializer is identical. To check `A = chooseByte item`, look up the type of `chooseByte` in the enclosing scope. Its domain gives `item` the expected type `U8`, so `identity 0 _ _` becomes `identity 0 U8` applied to the byte default. With `chooseNat`, the same initializer takes the natural-number default. The result fields `fromByte` and `fromNat` are 17 and 37. Both later references to `item` resolve to its first local binding.
+
+After solving the holes, check the record against `Packet`. If a selector accepts a byte but returns the type `Nat`, its argument checks and the record fails because `item` must have the type stored in `A`. The fixture derives the selector’s domain with the ordinary function checker, resolves the default at that type, and rechecks the emitted local definitions in written order. A transparent alias of `U8` gives the same byte once conversion completes. Exhausting the conversion budget leaves the check unfinished. [Agda fixture](../../examples/RecordInitializers.agda)
 
 ### Inferring a record value's type
 

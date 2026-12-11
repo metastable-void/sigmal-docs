@@ -9,8 +9,11 @@ checked : Packet = &{ item = identity 0 _ _; copy = item; A = U8; };
 inferred = &{ item = identity 0 _ _; copy = item; A = U8; };
 chooseByte = \ (_ : U8) -> $ { 0 } = U8;
 selected : Packet = &{ item = 7; A = chooseByte item; copy = item; };
+chooseNat = \ (_ : Nat) -> $ { 0 } = Nat;
+byByte : Packet = &{ item = identity 0 _ _; A = chooseByte item; copy = item; };
+byNat : Packet = &{ item = identity 0 _ _; A = chooseNat item; copy = item; };
 
 byte : U8 = checked.copy;
 count : Nat = inferred.copy;
 seven : U8 = selected.copy;
-&{ byte = byte; count = count; seven = seven; }
+&{ byte = byte; count = count; seven = seven; fromByte = byByte.copy; fromNat = byNat.copy; }
