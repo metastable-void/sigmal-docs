@@ -111,7 +111,21 @@ Every `i : Fin n` determines the two counts. Decoding them recovers the pair of 
 
 Dropping an index that disappears from a level expression can change the numerical bound. Suppose `f n i` ignores `i`, returning 5 at length zero and 0 at every positive length. Every valid position gives field level 1. Ranging over all natural lengths would also admit zero and give a maximum of 6. The fixture checks both conclusions. The independent-selector rule can drop an unused selector because each of its domains is inhabited. For `Fin n`, that premise fails at zero.
 
-This representation has public fields `before` and `after`. An interface that promises fields `n : Nat` and `i : Fin n` has a different record type. Allowing `Cell : $ { f n i }` directly in that interface still requires a formation rule for selectors with dependent domains. [Open universe question](../open-questions.md#where-to-start)
+This representation has public fields `before` and `after`. An interface that promises fields `n : Nat` and `i : Fin n` has a different record type. If `f n i` reduces to `n`, the field `Cell : $ { n }` contributes ω by the existing unary bound. The type `Fin n` lives at level zero. When the normalized level needs the position as well as its length, checking that direct field declaration still requires a rule for selectors with dependent domains. [Open universe question](../open-questions.md#where-to-start)
+
+#### Storing the level with the position
+
+An interface can keep the original length and position and still type its payload using the existing record rules. Store the universe level as a natural number and require a proof that the selected position gives that level. This unit assumes the standard `Nat` and the `Fin` family from the collections chapter are in scope. [Compile unit](../../examples/position-level.sigmal)
+
+```sigmal
+{{#include ../../examples/position-level.sigmal}}
+```
+
+The types of `position` and `agrees` both live at level zero, even though the two sides of the equality depend on several fields. Only `stored : Nat` determines the levels of `Carrier` and `item`. Closing over that one field gives `Selection` level ω. The function `get` also has a type at ω. Its domain lives at ω and its result type `p.Carrier` has finite level `p.stored` at each `p`. [Product formation](universes.md#checking-a-symbolic-product-level)
+
+The client function `forward` uses the proof to turn a `Fin p.stored` into a `Fin (p.levelAt p.length p.position)`. Its motive returns `Fin m` at level zero for every `m`. In the reflexivity branch the bounds coincide, so the original index `j` checks. For unknown `p`, checking `p.Carrier` directly at `$ { p.levelAt p.length p.position }` would require the two level expressions to convert. Merely projecting the witness does not perform that conversion. A format that always uses `pick` can omit `levelAt` and name `pick` in the type of `agrees`.
+
+At length two, `pick` returns 1 at the first position and 0 at the second. The first record carries the *type* `Nat`, and the second carries the *value* `7`. The last binding gives `answer` the type `get first`, which reduces to `Nat`, and the value `get second`, which reduces to `7`. Changing only the first call’s position to the second makes its proof fail at `Eq0 Nat 1 0`. The carrier check fails in both directions. At the first position, `pack 1 Nat 7` supplies a level-zero type where level one is required. At the second, `$ { 0 }` as the carrier would be one level too high. The fixture checks the two records and proves that a claimed level of 1 at the second position is impossible. [Checked examples](../../examples/BoundedPositionLevels.agda)
 
 ### Forwarding a stored level
 

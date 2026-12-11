@@ -1,0 +1,28 @@
+Eq0 = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq0 A x x; };
+LevelAt = \ (n : Nat) -> Fin n -> Nat;
+Selection = &{
+    levelAt : LevelAt;
+    length : Nat;
+    position : Fin length;
+    stored : Nat;
+    agrees : Eq0 Nat stored (levelAt length position);
+    Carrier : $ { stored };
+    item : Carrier;
+};
+
+pack = \ (u : Nat) (A : $ { u }) (x : A)
+         (f : LevelAt) (n : Nat) (i : Fin n) (eq : Eq0 Nat u (f n i)) -> Selection =
+    &{ levelAt = f; length = n; position = i; stored = u; agrees = eq; Carrier = A; item = x; };
+
+pick = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
+    First(k) => k;
+    Next(_, _) => 0;
+};
+first = pack 1 ($ { 0 }) Nat pick 2 (Fin.First 1) (Eq0.Refl Nat 1);
+second = pack 0 Nat 7 pick 2 (Fin.Next 1 (Fin.First 0)) (Eq0.Refl Nat 0);
+Bound = \ (n : Nat) (m : Nat) (_ : Eq0 Nat n m) -> $ { 0 } = Fin m;
+forward = \ (p : Selection) (j : Fin p.stored) -> Fin (p.levelAt p.length p.position) =
+    ^ p.agrees : (Bound p.stored) { Refl => j; };
+get = \ (p : Selection) -> p.Carrier = p.item;
+answer : get first = get second;
+answer

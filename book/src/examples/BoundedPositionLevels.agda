@@ -100,3 +100,51 @@ position-example = refl
 
 item-example : Package.item example ≡ Set
 item-example = refl
+
+-- Carry the computed level and an ordinary proof relating it to the selected position.
+record Selection : Setω where
+  field
+    levelAt : (n : Nat) → Fin n → Nat
+    length : Nat
+    position : Fin length
+    stored : Nat
+    agrees : stored ≡ levelAt length position
+    Carrier : Set (asLevel stored)
+    item : Carrier
+
+pack : (u : Nat) (A : Set (asLevel u)) (x : A)
+       (f : (n : Nat) → Fin n → Nat) (n : Nat) (i : Fin n) →
+       u ≡ f n i → Selection
+pack u A x f n i eq = record
+  { levelAt = f; length = n; position = i; stored = u
+  ; agrees = eq; Carrier = A; item = x }
+
+pick : (n : Nat) → Fin n → Nat
+pick (suc k) first = k
+pick (suc _) (next _) = 0
+
+firstOfTwo secondOfTwo : Selection
+firstOfTwo = pack 1 Set Nat pick 2 first refl
+secondOfTwo = pack 0 Nat 7 pick 2 (next first) refl
+
+get : (p : Selection) → Selection.Carrier p
+get p = Selection.item p
+
+read-first : get firstOfTwo
+read-first = 7
+
+read-second : get secondOfTwo ≡ read-first
+read-second = refl
+
+wrong-position : 1 ≡ pick 2 (next first) → UniverseBounds.Empty
+wrong-position ()
+
+along-bound : (n m : Nat) → n ≡ m → Fin n → Fin m
+along-bound n .n refl j = j
+
+forward : (p : Selection) → Fin (Selection.stored p) →
+          Fin (Selection.levelAt p (Selection.length p) (Selection.position p))
+forward p = along-bound _ _ (Selection.agrees p)
+
+first-forward : forward firstOfTwo first ≡ first
+first-forward = refl
