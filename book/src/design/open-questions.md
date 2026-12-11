@@ -208,7 +208,7 @@ Decision 6 requires an [explicit target layout](ffi.md#foreign-record-layout) fo
 
 A native C caller passed and received the example header by value through a Rust function using the x86-64 System V C ABI. Both sides checked the size, alignment, and offsets. Reversing the C fields still passed the size and alignment checks and failed both offset checks.
 
-Separate C and Rust builds also called `bump` and `capture` in both directions on the x86-64 System V LP64 target. Each caller checked the returned fields. The Rust/LLVM object for `capture` read `Sample` from the stack, took `scale` in `xmm0`, and returned the caller's result address in `rax`. [By-value calling example](ffi.md#passing-records-by-value-on-x86-64-system-v)
+Separate C and Rust builds also called `bump` and `capture` in both directions on the x86-64 System V LP64 target. Each caller checked the returned fields. The Rust/LLVM object for `capture` read `Sample` from the stack, took `scale` in `xmm0`, and returned the caller's result address in `rax`. [By-value calling example](ffi-layout.md#passing-records-by-value-on-x86-64-system-v)
 
 Decision 7 fixes the [record layout within a published ABI version](ffi.md#published-abi-versions). A native test linked the same compiled C caller against the original Rust implementation and then against a version 1 adapter over version 2. Both returned the expected field values. With only the version 2 symbol present, the old caller failed to link. A version 2 caller worked with either build that exported its symbol.
 

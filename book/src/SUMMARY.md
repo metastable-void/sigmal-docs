@@ -41,6 +41,7 @@
 - [Errors and abort](design/errors.md)
 - [Operating systems](design/operating-systems.md)
 - [Foreign function interface](design/ffi.md)
+  - [C struct and array layouts](design/ffi-layout.md)
   - [A two-byte format and its proof](design/option-wire.md)
 - [Compilation and artifacts](design/compilation.md)
   - [Erasing arguments after specialization](design/argument-erasure.md)

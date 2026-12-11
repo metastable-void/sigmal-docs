@@ -1,0 +1,112 @@
+# C struct and array layouts
+
+A C binding maps each exposed Sigmal field to a member of a target type. The [header example](ffi.md#foreign-record-layout) gives the mapping for a single struct. The examples below check a borrowed aggregate’s layout and show how an ABI passes records by value.
+
+## Checking the layout of a borrowed C struct
+
+Consider a binding that borrows a whole, read-only C struct. The description identifies the target ABI and lists the C members in declaration order, with a C type and a resolved Sigmal field key for each. A cross-compiler can take those facts from its target profile. For example, the C member `count` below maps to the Sigmal key `length`. Its type is the target’s unsigned carrier for `size_t`, supplied here as `.target.Word`. The other fields map to `tag : U8` and `flags : U16`. The caller keeps a live, aligned object readable throughout the borrow. [Target-sized word types](checked-interfaces.md#replaying-a-proof-about-a-target-sized-word)
+
+```c
+struct Row { uint8_t tag; size_t count; uint16_t flags; };
+```
+
+This rule covers nonempty structs of unsigned 8-, 16-, 32-, or 64-bit integer members with ordinary alignment. Visit the members in **C declaration order**, using each member’s size and alignment from the target ABI. Start at offset zero. For each member, round the current offset up to a multiple of its alignment, record that offset under its mapped key, and advance by its size. The struct takes the greatest member alignment. Round the final offset up to that alignment to get its size and the stride between successive array elements. Compute exact byte counts and check that the resulting layout fits the target’s object-size limits. These examples use little-endian representations on both targets. [x86-64 System V data layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [WebAssembly C ABI data layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation)
+
+| Target for `Row` | `size_t` bytes | `tag` offset | `length` offset | `flags` offset | Struct alignment | Array stride |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64 System V LP64 | 8 | 0 | 8 | 16 | 8 | 24 |
+| Bare wasm32, Basic C ABI | 4 | 0 | 4 | 8 | 4 | 12 |
+
+In the tested wasm32 Clang build, `size_t` is `unsigned long` and `uint32_t` is `unsigned int`. Both store a 32-bit unsigned value. The foreign declaration keeps its C types, and the binding selects `U32` for the Sigmal value of `length`. [WebAssembly C scalar types](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation)
+
+For this whole-record binding, check that every member and field participates exactly once. Compare the checked carrier and its selected representation for each key. If the description supplies offsets, size, or alignment, compare them with the derived facts. A claimed `tag` offset of 1 fits inside either struct and has the right byte alignment, but the C declaration places it at 0. Reordering the Sigmal fields preserves the mapping. Changing the C order to `count, flags, tag` puts `length` at 0 and changes the stride to 16 or 8 respectively. Only the mapped field bytes determine the Sigmal value.
+
+The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. Special layout attributes, bit-fields, and unions need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
+
+Run the native check on x86-64 Linux and the Wasm check with Clang, LLD, and WABT. The Wasm export returns zero. Selecting the other target’s word width makes each check return 1.
+
+```sh
+cc -std=c11 -O2 -DPROFILE_WORD=u64 -DNATIVE_CALLER check-record-layout.c -o check-layout
+./check-layout
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -DPROFILE_WORD=u32 \
+    -c check-record-layout.c -o layout.o
+wasm-ld --no-entry --export=check_layout layout.o -o layout.wasm
+wasm-interp layout.wasm --run-all-exports
+```
+
+## An inline record inside another C struct
+
+Suppose a C caller lends two consecutive values of this type. `Row` has the layout above, with its C member `count` mapped to the Sigmal key `length`.
+
+```c
+struct Envelope { uint8_t tag; struct Row row; uint8_t last; };
+```
+
+Check an inline member’s layout before placing it in its parent. Use its alignment to place the member and advance by its **complete size**, including trailing padding. Repeat for any finite nesting of the supported structs. Resolve field keys within each record. For example, `e.tag` selects the outer byte, and `e.row.tag` selects a byte inside `Row`. The offset of `e.row.length` is the sum of the offsets of `row` in `Envelope` and `count` in `Row`. [WebAssembly C aggregate layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation) · [x86-64 System V data layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+| Byte position from the start of the two-element array | x86-64 LP64 | wasm32 |
+| --- | ---: | ---: |
+| First envelope’s `row` | 8 | 4 |
+| First envelope’s `last` | 32 | 16 |
+| Second envelope’s start | 40 | 20 |
+| Second envelope’s `row.length` | 56 | 28 |
+
+Putting `last` immediately after `row.flags` would place it at byte 26 or 14, inside the first row’s trailing padding. The fixture rejects both layouts. It also checks a different inner declaration with `flags` first and `tag` last. The replacement has the same size and alignment as the original row. Every outer member stays at its original offset. Checking the inner field mapping detects the change. To read at the computed offset, the caller’s grant must keep the second envelope live, aligned, and readable. [C layout fixture](../examples/check-record-layout.c)
+
+The binding retains the declared C member type and the checked Sigmal field type. For instance, a second C struct tag in the same scope can declare identical members and still designate a distinct type. On the Sigmal side, constructing a branded row uses the brand named by the checked interface. [C11 draft, §6.7.2.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=137) · [Nominal records](core/kernel-inductives.md#expansion-of-a-nominal-record)
+
+## A fixed-length array inside a C struct
+
+A C array member stores its elements inline. Its binding gives the complete element type and a positive, statically known count *N*. For the ordinary members covered here, use the element’s target alignment and its complete size as the stride. The array occupies exactly *N* strides. Check that the product and the enclosing layout fit the target’s object-size limits before narrowing either to a machine word. For example, an array of 2³⁰ four-byte words occupies 2³² bytes, which exceeds wasm32’s `size_t` range. [WebAssembly C aggregate layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation) · [x86-64 System V data layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+```c
+struct Batch { uint8_t tag; struct Row rows[2]; uint8_t last; };
+```
+
+| From the start of `Batch` | x86-64 LP64 | wasm32 |
+| --- | ---: | ---: |
+| Bytes occupied by `rows` | `[8, 56)` | `[4, 28)` |
+| Offset of `rows[1].count` | 40 | 20 |
+| Offset of `last` | 56 | 28 |
+| Size of `Batch` | 64 | 32 |
+
+For several dimensions, apply the rule inside out and retain each count in the binding. `struct Row rows[1][2]` puts two rows at the same offsets as the example, but the outer array has one element, itself an array of two. A parameter declared `struct Row rows[2]` in a C function has an adjusted pointer type. Its binding needs a separate grant for the promised element count. A flexible array member takes its extent from the actual allocation and the API contract. [C11 draft, array declarators and parameter adjustment](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=150)
+
+A read-only adapter can lend a view of the two rows under the parent’s grant. A request for the Sigmal field `length` at position `i : Fin 2` reads `count` at that row’s checked offset when the handler runs. A caller starting with a `Nat` checks the index before computing an element address. Position 2 is a valid cut. The empty suffix starts at the address of `last` and grants zero bytes there. Reading `last` requires the parent’s grant for that field. A caller that needs an immutable `Vec Row 2` can copy the two rows’ field values while the grant is live. [Checked indices and cuts](collections.md#checking-an-element-index-or-a-split-point) · [Reborrowing](region-borrows.md#reborrowing-a-range) · [Reading into a vector](collections.md#reading-once-into-an-immutable-vector)
+
+The C caller lends an initialized `Batch` to the Rust reader and keeps its rows stable through the call. A valid index returns status 1 and writes the count to a separate output word. An out-of-range index returns status 0 and leaves that word untouched. The caller checks a successful zero count, a count near `SIZE_MAX`, and indices 2 and `SIZE_MAX`. On x86-64 it also passes 2³² + 1. Narrowing that index to 32 bits would wrongly select the second row. Its C11 type check takes the address of the array member to preserve its declared bound. [C caller and Rust reader](../examples/inline-array.txt)
+
+From a scratch directory containing the fixture, run `split-file inline-array.txt parts`, then run these commands in `parts`. The native caller exits with status zero. The bare Wasm export returns zero.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 reader.rs -o reader.o
+cc -std=c11 -O2 -DNATIVE_CALLER caller.c reader.o -o check-rows
+./check-rows
+
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 reader.rs -o reader-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
+wasm-ld --no-entry --export=check_rows caller-wasm.o reader-wasm.o -o rows.wasm
+wasm-interp rows.wasm --run-all-exports
+```
+
+## Passing records by value on x86-64 System V
+
+For an ordinary, unpacked C struct on the x86-64 System V LP64 target, the call depends on the representations of its fields and the registers available at that point in the signature. Consider two fixed-argument functions.
+
+```c
+{{#include ../examples/check-aggregates.c:signatures}}
+```
+
+`Sample` occupies 16 bytes with alignment 8. The ABI classifies its first eight bytes as SSE and its next eight as INTEGER. Changing `count` to a second `double` preserves size, alignment, and offsets but changes the second class to SSE. A binding that checks only offsets would miss the incompatible call.
+
+| Function | Arguments at entry | Result on return |
+| --- | --- | --- |
+| `bump` | `s.value` in `xmm0`, `s.count` in `rdi`, `bias` in `xmm1`. | `value` in `xmm0`, `count` in `rax`. |
+| `capture` | The caller supplies the result address in `rdi`. Arguments `a` through `e` take `rsi`, `rdx`, `rcx`, `r8`, and `r9`. The whole `Sample` goes on the stack. The trailing `scale` uses `xmm0`. | The callee writes the 24-byte `Snapshot` to the supplied storage and returns that address in `rax`. |
+
+`Snapshot` has three eight-byte fields and is a MEMORY-class result on this target. In `capture`, the hidden result pointer counts toward the integer argument registers. With no integer register left for `s.count`, the ABI rolls back the tentative assignment of `s.value` to `xmm0`. The next argument, `scale`, can use that register. The C parameter `s` still has by-value semantics. [x86-64 psABI, parameter passing and return values](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+An LLVM adapter can express `capture` with a `void` IR return, an `sret` pointer for the result, and a `byval` pointer for the stack argument. The caller and definition must agree on the ABI-affecting attributes and alignment. Splitting `s` into independent `double` and integer parameters would take `s.value` in `xmm0` and move `scale` to `xmm1`. A C caller using this declaration puts `scale` in `xmm0`. The target backend implements the machine-level return in `rax`. These rules apply to this C ABI. A bare Wasm export needs its own external signature. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes)
+
+The conformance caller checks both layouts, then calls both functions. Its `bump` provider adds the bias to the value and increments the count. Its `capture` provider copies the value and scale and adds `10000*a + 1000*b + 100*c + 10*d + e` to the count, using unsigned 64-bit arithmetic. A count above 2³² detects truncation, and the five decimal place values distinguish the integer argument positions. The caller exits zero when both records contain the expected fields. [Complete C11 caller](../examples/check-aggregates.c)

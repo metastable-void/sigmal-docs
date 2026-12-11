@@ -1,0 +1,72 @@
+//--- reader.rs
+#![no_std]
+
+#[repr(C)]
+struct Row {
+    tag: u8,
+    count: usize,
+    flags: u16,
+}
+
+#[repr(C)]
+pub struct Batch {
+    tag: u8,
+    rows: [Row; 2],
+    last: u8,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn read_row_count(batch: *const Batch, index: usize, out: *mut usize) -> i32 {
+    // The caller lends a live, initialized Batch and a separate writable output.
+    let rows = unsafe { &(*batch).rows };
+    let Some(row) = rows.get(index) else {
+        return 0;
+    };
+    unsafe { out.write(row.count) };
+    1
+}
+//--- caller.c
+#include <stddef.h>
+#include <stdint.h>
+
+struct Row { uint8_t tag; size_t count; uint16_t flags; };
+struct Batch { uint8_t tag; struct Row rows[2]; uint8_t last; };
+
+struct Grid { uint8_t tag; struct Row rows[1][2]; uint8_t last; };
+#define IS_ROW_PAIR(member) _Generic(&(member), struct Row (*)[2]: 1, default: 0)
+
+_Static_assert(IS_ROW_PAIR(((struct Batch *)0)->rows), "Batch.rows must be Row[2]");
+_Static_assert(!IS_ROW_PAIR(((struct Grid *)0)->rows), "Row[1][2] has a different shape");
+_Static_assert(sizeof(struct Batch) == sizeof(struct Grid) &&
+               offsetof(struct Batch, last) == offsetof(struct Grid, last), "same outer footprint");
+_Static_assert(offsetof(struct Batch, rows) == (sizeof(size_t) == 8 ? 8 : 4), "rows offset");
+_Static_assert(offsetof(struct Batch, rows) + sizeof(struct Row) + offsetof(struct Row, count)
+               == (sizeof(size_t) == 8 ? 40 : 20), "second count offset");
+_Static_assert(offsetof(struct Batch, last) == (sizeof(size_t) == 8 ? 56 : 28), "last offset");
+_Static_assert(sizeof(struct Batch) == (sizeof(size_t) == 8 ? 64 : 32), "Batch size");
+
+extern int32_t read_row_count(const struct Batch *batch, size_t index, size_t *out);
+
+int check_rows(void)
+{
+    const struct Batch batch = {3, {{11, 0, 1}, {17, SIZE_MAX - 6, 2}}, 42};
+    size_t out = 77;
+    if (read_row_count(&batch, 0, &out) != 1 || out != 0)
+        return 1;
+    if (read_row_count(&batch, 1, &out) != 1 || out != SIZE_MAX - 6)
+        return 2;
+    out = 77;
+    if (read_row_count(&batch, 2, &out) != 0 || out != 77)
+        return 3;
+    if (read_row_count(&batch, SIZE_MAX, &out) != 0 || out != 77)
+        return 4;
+#if SIZE_MAX == UINT64_MAX
+    if (read_row_count(&batch, UINT64_C(0x100000001), &out) != 0 || out != 77)
+        return 5;
+#endif
+    return 0;
+}
+
+#ifdef NATIVE_CALLER
+int main(void) { return check_rows(); }
+#endif
