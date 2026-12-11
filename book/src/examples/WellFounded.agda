@@ -15,6 +15,30 @@ wfRec A R P step x (intro .x children) =
 
 open import Agda.Builtin.Nat public using (zero; suc) renaming (Nat to N)
 
+-- This library function applies the step before inspecting its witness.
+-- Its recursive callback calls the standard recursor on the selected child.
+module StepOrder (A : Set) (R : A → A → Set) where
+  child : (x : A) → Acc R x → (y : A) → R y x → Acc R y
+  child x (intro .x children) = children
+
+  module WithStep (P : A → Set)
+    (step : (x : A) → ((y : A) → R y x → P y) → P x) where
+    standard = wfRec A R P step
+
+    stepFirst : (x : A) → Acc R x → P x
+    stepFirst x witness = step x (λ y e → standard y (child x witness y e))
+
+    agree : (x : A) (witness : Acc R x) → standard x witness ≡ stepFirst x witness
+    agree x (intro .x children) = refl
+
+  module Seven = WithStep (λ _ → N) (λ _ _ → 7)
+
+  early : (x : A) (c : Acc R x) → Seven.stepFirst x c ≡ 7
+  early x c = refl
+
+  on-witness : (x : A) (c : Acc R x) → Seven.standard x c ≡ 7
+  on-witness = Seven.agree
+
 data _≤_ : N → N → Set where
   z≤ : {n : N} → zero ≤ n
   s≤ : {m n : N} → m ≤ n → suc m ≤ suc n

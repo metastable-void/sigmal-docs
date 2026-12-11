@@ -241,7 +241,7 @@ The frontend obtains its standard declarations from the selected profile and res
 | --- | --- |
 | A bare or quoted field key, as in `r.size` | The resolver-rooted `.std.core.TextSym` applied to the decoded name. The three segments of the constructor’s own path use the [bootstrap keys](#bootstrapping-key-notation). |
 | A block or unit with no final expression | The checked [`Unit` family and its sole constructor](core/kernel-inductives.md#unit). Their standard names are `.std.core.Unit` and `.std.core.unit`. |
-| A function with a decrease-proof clause | The [checked family and function](core/well-founded-recursion.md#surface-shorthand) at `.std.core.Acc` and `.std.core.wfRec`. |
+| A function with a decrease-proof clause | The [accessibility family and the checked recursion function](core/well-founded-recursion.md#what-a-caller-can-reduce) at `.std.core.Acc` and `.std.core.wfRec`. |
 | A numeral or a universe level | The [numeric carrier](core/source-literals.md#recognizing-the-expected-carrier) selected by the literal rules. The expression inside `$ { … }` checks at the profile’s `Nat`. |
 | A text, byte, or C-string literal | The [carrier](core/source-literals.md#literal-contents) designated for that spelling, respectively `Text`, `ByteString`, or `CString`. |
 

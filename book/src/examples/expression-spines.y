@@ -41,6 +41,12 @@ annotation
 abstraction
     : product
     | product '=' expression { puts("attach body"); }
+    | decrease_head annotation '=' expression { puts("attach body"); }
+    ;
+decrease_head
+    : '\\' binders '^' '(' key '=' expression ')' ARROW {
+          printf("decrease binder %s after %d parameters\n", key_name($5), $2);
+      }
     ;
 product
     : '\\' binders ARROW annotation { printf("function type %d\n", $2); }
@@ -181,6 +187,7 @@ header_annotation
 header_abstraction
     : header_product
     | header_product '=' header { puts("attach body"); }
+    | decrease_head header_annotation '=' header { puts("attach body"); }
     ;
 header_product
     : '\\' binders ARROW header_annotation { printf("function type %d\n", $2); }

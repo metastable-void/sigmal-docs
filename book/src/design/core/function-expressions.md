@@ -34,7 +34,7 @@ The field `scoped` is 13. In the result annotation of `readOuter`, `AsNat` recei
 
 The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. An application consumes successive projected operands from the left. Only the first operand can start with a root dot. A backslash after those operands begins the final argument. Its body and the right side of an arrow extend to the enclosing delimiter. In a match header, that can be the colon before the motive or the brace before the arms. A nested match first consumes its own header and arms. In a result or definition annotation, the next available `=` at that depth belongs to the enclosing function or definition. Parentheses start a fresh expression.
 
-Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard bindings, ordinary binders, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. Decrease clauses keep their own grammar.
+Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard bindings, ordinary binders, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. A [decrease-proof clause](well-founded-recursion.md#surface-shorthand) begins with `^` after the last binder. Its certificate uses the ordinary expression grammar inside the parentheses. The function then requires both a result annotation and a body.
 
 ```sh
 yacc -v expression-spines.y
@@ -65,6 +65,8 @@ For an anonymous nominal record, these two inputs give the same trace. Each prod
 ```
 
 A bare `n:Tag` in the identity position produces `identity key Tag`. An injected `'@' '{' n:Tag '}'` reads the expression `Tag` and supplies its symbol value. The nominal record body accepts field types. Putting `v = 7` in that body is a syntax error. An inductive body uses the same constructor declarations after `#@ Id` as after `#`.
+
+To check the decrease clause, parse `\ (x : A) ^ (down = c x) -> B = g x`. Its trace reads the application `c x` before reporting `decrease binder down after 1 parameters`. Removing `= g x` leaves an incomplete function. In `^ test \ (x : A) ^ (down = c x) -> B = g x { C => r; }`, the first caret starts the match, the second introduces the clause, and the brace after `g x` opens the arms.
 
 ## Scope of a nondependent arrow
 

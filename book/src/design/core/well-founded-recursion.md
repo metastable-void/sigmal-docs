@@ -31,7 +31,7 @@ Define `wfRec` by the [generated recursor](kernel-inductives.md#generating-the-b
 \ (x : A) ^ (down = certificate) -> B = body
 ```
 
-The clause follows the last named parameter in a function **value**. Parameters before `x` stay fixed. Check `certificate` in their scope and that of `x`. Its type must expose the checked family `.std.core.Acc a r A R x`, up to conversion. The carrier and relation must be well formed in the fixed context before `x`. The result annotation `B` may depend on `x` and must have a fixed finite universe `p` in that context extended with `x`. The name `down` binds an ordinary argument in `body` only. At current input `x`, `down y edge` checks `edge : R y x` and returns `B[y/x]`.
+The clause follows the last named parameter in a function **value**. Parameters before `x` stay fixed. Check `certificate` in their scope and that of `x`. Its type must expose the checked family `.std.core.Acc a r A R x`, up to conversion. The carrier and relation must be well formed in the fixed context before `x`. Choose the finite motive level `p` in the fixed context **before** `x`. With `x` in scope, check `B : $ { p }` by conversion. The result type may depend on `x`. For example, `Vec Nat x` lives at level zero for every `x`. The result annotation `$ { x }` for `x : Nat` would need level `S x`, which varies with the recursive input. It cannot supply the single `p` required by this `wfRec`. The name `down` binds an ordinary argument in `body` only. At current input `x`, `down y edge` checks `edge : R y x` and returns `B[y/x]`.
 
 Let `P = λ x. B`. With fresh internal binders, elaborate the displayed value to this one term. Here λ abbreviates a checked lambda with the annotations determined above.
 
@@ -44,6 +44,18 @@ Let `P = λ x. B`. With fresh internal binders, elaborate the displayed value to
 The substitution is capture-avoiding. Earlier parameters remain ordinary outer lambdas. A trailing argument that can change at the recursive call belongs in the result function, as in `Nat -> Nat` below. The two resolver-rooted library names refer to checked declarations and require no open prelude or lexical default. For each concrete level instantiation the consumer can replay the ordinary inductive and function definitions. The shorthand introduces no new kernel term, trusted reduction rule, or binding for the function being defined.
 
 The parser recognizes the exact token `^` followed by `(name = expression)` between the last parameter and the result arrow. The binder must name a variable. Recognize at most one such clause, and require a function body. Its parenthesized `=` belongs to the clause. A clause in a function type annotation is an error. In an expression, `^ x { … }` still starts a match, and `^^` still names an ordinary identifier.
+
+### What a caller can reduce
+
+The following unit returns 7. With `Nat` in scope, it constructs a certificate for a relation with no edges. For each `x`, the constructor needs a function that supplies a certificate for any smaller `y`. Eliminating the empty edge supplies that function’s result. [Source fixture](../../examples/accessibility-clause.sigmal)
+
+```sigmal
+{{#include ../../examples/accessibility-clause.sigmal}}
+```
+
+The concrete call exposes `Intro` in `certify 0`. The recursor selects its branch, which returns 7. Now take a parameter `proof` of the same type as `certify`. In `seven proof x`, the scrutinee `proof x` is neutral. The body still ignores `down`, but the match must expose the witness constructor before it reduces. Reflexivity alone therefore fails at `Eq Nat (seven proof x) 7`. To prove the equality, first abstract over the witness at `x` and match on it. The constructor arm checks by reflexivity. Applying that proof to `proof x` gives the requested equality.
+
+This gives a test for a resolver supplying `.std.core.wfRec`. A different pure function of the same type could apply `step x` immediately and pass it a callback that projects the child witness only when called. With the step above, that function reduces to 7 even at a variable witness. On a constructor, the two definitions agree if the callback uses the ordinary recursor on each child. For any witness, case analysis proves the two results equal. Accepting the alternative as the standard definition would nevertheless change which proofs typecheck by reflexivity. A checker replaying the shorthand uses the standard definition for conversion. A runtime backend can return 7 directly for this specialized call under the [host replacement rules](index.md#host-implementations-and-definitional-equality). The [checked comparison](../../examples/WellFounded.agda) gives both functions and their pointwise equality.
 
 ## Euclid’s algorithm
 

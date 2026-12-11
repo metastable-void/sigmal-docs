@@ -1,0 +1,9 @@
+Empty = #{};
+NoEdge = \ (_y : Nat) (_x : Nat) -> $ { 0 } = Empty;
+Accessible = .std.core.Acc 0 0 Nat NoEdge;
+certify = \ (x : Nat) -> Accessible x =
+    Accessible.Intro x (\ (y : Nat) (edge : Empty) -> Accessible y = ^ edge {});
+
+seven = \ (proof : \ (i : Nat) -> Accessible i)
+          (x : Nat) ^ (down = proof x) -> Nat = 7;
+seven certify 0
