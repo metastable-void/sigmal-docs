@@ -122,6 +122,33 @@ Compare two builds of the *same* logical `.ids` unit. The first defines `User = 
 
 A cache hit must preserve these judgments. Check or replay a missing dependency when it becomes necessary. If the required evidence cannot be recovered, report that the use could not be checked. A resolver may still supply an explicitly opaque execution binding wherever its checked interface permits one. [Proof replay](core/index.md#checking-an-imported-declaration-again) · [Stable local symbols](core/symbols.md#identity-of-a-local-symbol) · [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
+### Interpreting a producer’s dependency references
+
+A producer and a consumer can number their declarations differently. For a reference to a particular declaration, recover the declaration selected by the producer’s resolver and dependency snapshot. For a formal parameter, use the argument the caller actually supplied. The checked interface distinguishes these cases. Matching types alone cannot identify which declaration a reference denotes. [Resolver redirects](compile-units.md#when-a-resolver-redirects-a-dependency)
+
+In the finite function kernel, suppose the producer has checked a result `t : T` in a context of parameters and transparent definitions. To use that derivation in another well-formed context, process the producer’s entries in dependency order. For each entry `x : A`, check its proposed replacement at `A` with the preceding replacements applied. For a definition `x : A = v`, the replacement must also convert to `v` after those substitutions. A reader can use the substituted body directly. Once the assignment checks, apply it to both `t` and `T`. Under a product, lambda, or local definition, preserve the inner binder and shift outer references where the binder is in scope. The same assignment preserves source conversion, including an unfolding whose two sides become identical after substitution. [Kernel substitution](core/kernel.md#substitution-in-a-dependent-context)
+
+For example, suppose the two contexts contain these declarations in the order shown. The producer returns the function `λ (z : A). chosen` at `A -> A`. The agreed references take `A` to `T`, `left` to `p`, and `right` to `q`.
+
+```text
+Producer    A : U 0, left : A, right : A, chosen : A = left
+Consumer    T : U 0, q : T, p : T, cached : T = p, Extra : U 0
+```
+
+| Replacement for `chosen` | Result |
+| --- | --- |
+| `p` | Checks directly against the substituted body `p`. |
+| `cached` | Checks after unfolding `cached` once. With zero steps available for that comparison, replay is incomplete. |
+| `q` | Has the required type `T`, but the distinct parameters `q` and `p` do not convert in this context. |
+
+With `cached`, the translated function returns that outer binding under the fresh `z`. A reader that instead returns `q` can still produce a function of type `T -> T`. Even checking all the definition bodies cannot detect a consistent exchange of `left` and `right` if the reader has already resolved them to the wrong declarations. Reuse as the producer’s result requires both the correct references and the checked assignment. Rechecking the producer against a changed resolver is a new judgment. [Build snapshots](compilation.md#comparing-build-inputs)
+
+If `left` and `right` are formal parameters, a caller can supply `p` for both. Their images now convert even though the two parameter references did not convert in the producer’s context. Reusing that negative comparison at the call would reject a valid specialization.
+
+A later dependency can expose the error in its type. Extend the producer’s context with `F : A -> U 0` and `w : F chosen`. Let the consumer supply `F : T -> U 0` and two witnesses, one at `F p` and one at `F q`. When `chosen` maps to `cached`, the first witness checks at `F cached` because `cached` unfolds to `p`. The second witness fails. Returning `λ (z : A). w` also carries the substituted dependency into the function’s result type.
+
+The [Agda fixture](../examples/InterfaceSubstitution.agda) takes resolved references, validates both raw contexts, replays the producer’s claim, and checks the assignment. On success it supplies a derivation of the translated term at the translated type in the finite function kernel. A safe interface carrying a borrowed or owned value also needs its [usage contract](ownership.md#ownership-at-a-compile-unit-boundary).
+
 ### Replaying two nominal types with the same payload
 
 Let `.src` expose the following producer from source and `.iface` expose its checked result. Both identify the same pinned logical unit. The result exposes its type fields transparently. [Producer fixture](../examples/nominal-sites.sigmal)

@@ -102,6 +102,18 @@ typed (assignParam {σ = σ} {x = x} m p) (skipP {B = B} q)
 equations (assignParam {σ = σ} {x = x} m p) (pastVar {v = v} q)
   rewrite subRen (consSub x σ) suc σ (λ _ → refl) v = equations m q
 
+-- A mapped definition must preserve the equation used when the source unfolds it.
+assignLocal : ∀ {Γ Δ σ A v x} → Assigns Γ Δ σ → Δ ⊢ x ∶ sub σ A →
+              In (env Δ) x (sub σ v) → Assigns (local Γ A v) Δ (consSub x σ)
+typed (assignLocal {σ = σ} {A = A} {x = x} m p eq) hereD
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) A = p
+typed (assignLocal {σ = σ} {x = x} m p eq) (skipD {B = B} q)
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) B = typed m q
+equations (assignLocal {σ = σ} {v = v} {x} m p eq) newest
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) v = eq
+equations (assignLocal {σ = σ} {x = x} m p eq) (pastDef {v = w} q)
+  rewrite subRen (consSub x σ) suc σ (λ _ → refl) w = equations m q
+
 underP : ∀ {Γ Δ σ} (A : Term) → Assigns Γ Δ σ →
          Assigns (param Γ A) (param Δ (sub σ A)) (liftS inner σ)
 typed (underP {σ = σ} A m) hereP rewrite expandShift σ (liftS inner σ) (λ i → refl) A =

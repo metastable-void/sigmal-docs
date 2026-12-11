@@ -195,20 +195,26 @@ mutual
 data Terminates (Γ : Env) (t : Term) : Set where
   allSteps : (∀ {u} → Reduce Γ t u → Terminates Γ u) → Terminates Γ t
 
-record Answer (Γ : Context) (t : Term) (i : Nat) : Set where
+record NormalAt (Γ : Context) (t A : Term) : Set where
   pattern
   constructor answer
   field
     value : Term
-    proof : Γ ⊢ value ∶ U i
+    proof : Γ ⊢ value ∶ A
     normalForm : Finished (env Γ) value
     agrees : In (env Γ) t value
-open Answer
 
-prependStep : ∀ {Γ t u i} → Reduce (env Γ) t u → Answer Γ u i → Answer Γ t i
+-- Inference requests normal forms of types at a known universe.
+Answer : Context → Term → Nat → Set
+Answer Γ t i = NormalAt Γ t (U i)
+module Answer {Γ : Context} {t : Term} {i : Nat} (a : Answer Γ t i) where
+  open NormalAt a public
+open NormalAt
+
+prependStep : ∀ {Γ t u A} → Reduce (env Γ) t u → NormalAt Γ u A → NormalAt Γ t A
 prependStep r (answer v p n eq) = answer v p n (trans (asEquation r) eq)
 
-normalize : ∀ {Γ t i} → Valid Γ → Γ ⊢ t ∶ U i → Terminates (env Γ) t → Answer Γ t i
+normalize : ∀ {Γ t A} → Valid Γ → Γ ⊢ t ∶ A → Terminates (env Γ) t → NormalAt Γ t A
 normalize {Γ} {t} g typing (allSteps smaller) with next (env Γ) t
 ... | halt ready = answer t typing ready (raw equal)
 ... | advance p = prependStep p (normalize g (preserve g typing p) (smaller p))
@@ -259,7 +265,7 @@ data Work (E P : Set) : Set where
   exhausted : E → Work E P
 
 -- Once the normal forms are available, these decisions use no service.
-compareAnswers : ∀ {Γ A B i j} → Answer Γ A i → Answer Γ B j → Decide (In (env Γ) A B)
+compareAnswers : ∀ {Γ t u A B} → NormalAt Γ t A → NormalAt Γ u B → Decide (In (env Γ) t u)
 compareAnswers (answer t _ p et) (answer u _ q eu) with termEq t u
 ... | yes refl = yes (trans et (reverse eu))
 ... | no diff = no (λ e → diff (sameNormal p q (trans (reverse et) (trans e eu))))
@@ -313,11 +319,11 @@ module DecideTypes (termination : FiniteTermination) where
 data Budget : Set where
   limit : Budget
 
-prependWork : ∀ {Γ t u i} → Reduce (env Γ) t u → Work Budget (Answer Γ u i) → Work Budget (Answer Γ t i)
+prependWork : ∀ {Γ t u A} → Reduce (env Γ) t u → Work Budget (NormalAt Γ u A) → Work Budget (NormalAt Γ t A)
 prependWork r (exhausted e) = exhausted e
 prependWork r (complete a) = complete (prependStep r a)
 
-bounded : ∀ {Γ t i} → Nat → Valid Γ → Γ ⊢ t ∶ U i → Work Budget (Answer Γ t i)
+bounded : ∀ {Γ t A} → Nat → Valid Γ → Γ ⊢ t ∶ A → Work Budget (NormalAt Γ t A)
 bounded {Γ} {t} k g p with next (env Γ) t
 ... | halt n = complete (answer t p n (raw equal))
 ... | advance reduction with k
@@ -325,7 +331,7 @@ bounded {Γ} {t} k g p with next (env Γ) t
 ...   | suc j = prependWork reduction (bounded j g (preserve g p reduction))
 
 -- Raising the allowance preserves a completed answer and its evidence.
-extendBudget : ∀ {Γ t i} k extra (g : Valid Γ) (p : Γ ⊢ t ∶ U i) (a : Answer Γ t i) →
+extendBudget : ∀ {Γ t A} k extra (g : Valid Γ) (p : Γ ⊢ t ∶ A) (a : NormalAt Γ t A) →
                bounded k g p ≡ complete a → bounded (k + extra) g p ≡ complete a
 extendBudget {Γ} {t} k extra g p a with next (env Γ) t
 ... | halt _ = λ eq → eq
@@ -336,7 +342,7 @@ extendBudget {Γ} {t} k extra g p a with next (env Γ) t
 ...     | complete b = λ eq → cong (prependWork r) (extendBudget j extra g (preserve g p r) b atJ) ∙ eq
 
 -- Count the steps selected by next along an accessible reduction path.
-sufficientBudget : ∀ {Γ t i} (g : Valid Γ) (p : Γ ⊢ t ∶ U i) (h : Terminates (env Γ) t) →
+sufficientBudget : ∀ {Γ t A} (g : Valid Γ) (p : Γ ⊢ t ∶ A) (h : Terminates (env Γ) t) →
                    Σ Nat (λ k → bounded k g p ≡ complete (normalize g p h))
 sufficientBudget {Γ} {t} g p (allSteps smaller) with next (env Γ) t
 ... | halt _ = zero , refl

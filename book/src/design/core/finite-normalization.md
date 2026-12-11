@@ -46,7 +46,7 @@ The reverse implication fails on raw input. Compare `(lam x (U 0) (U 0) x)` with
 
 Symbols with computation rules, inductive recursors, and inferred infinite levels each need their own normalization argument.
 
-The [decision procedure](kernel.md#checking-raw-input) uses termination only on types for which it already has typing evidence. It can also return an incomplete check when a chosen reduction budget runs out. A [whole-check proof](kernel.md#when-a-finite-allowance-settles-the-whole-check) follows the successive queries to show that replay eventually finishes at a finite allowance under this termination premise.
+The [type inference procedure](kernel.md#checking-raw-input) normalizes types for which it already has typing evidence. A [whole-check proof](kernel.md#when-a-finite-allowance-settles-the-whole-check) follows its successive queries to show that inference and replay each finish at a finite allowance under this termination premise. When a consumer [checks a dependency assignment](../checked-interfaces.md#interpreting-a-producers-dependency-references), it can also compare two definition bodies already checked at a common type. The same termination argument applies to both bodies. A bounded check can report exhaustion before their comparison finishes.
 
 ## Why no closed function can return an inhabitant of every small type
 
