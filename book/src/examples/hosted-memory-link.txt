@@ -7,8 +7,10 @@
 #include <llvm/ADT/Twine.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/FileOutputBuffer.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -25,7 +27,7 @@ LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
 
 using Bytes = std::vector<uint8_t>;
-using Objects = std::map<std::string, Bytes>;
+using Inputs = std::map<std::string, Bytes>;
 
 [[noreturn]] static void fail(const char *message) {
   std::fprintf(stderr, "%s\n", message);
@@ -37,50 +39,102 @@ static void require(bool condition, const char *message) {
     fail(message);
 }
 
+enum class ListFault { none, probe, read };
+
+struct ImportList {
+  ListFault fault;
+  bool probed = false;
+  bool readAttempted = false;
+  std::string diagnostic;
+};
+
+static const Bytes emptyArchive{'!', '<', 'a', 'r', 'c', 'h', '>', '\n'};
+
 struct Request {
-  const Objects &objects;
+  const Inputs &inputs;
   bool wasm;
   Bytes artifact;
   unsigned commits = 0;
   bool suppliedExtra = false;
+  ImportList *list = nullptr;
 };
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
 static Request *active = nullptr;
 
+static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
+  auto object = llvm::object::ObjectFile::createObjectFile(buffer);
+  if (!object) {
+    llvm::consumeError(object.takeError());
+    return false;
+  }
+  const auto &file = **object;
+  if (!file.isRelocatableObject())
+    return false;
+  if (wasm)
+    return file.isWasm() && file.getArch() == llvm::Triple::wasm32;
+  return file.isELF() && file.getArch() == llvm::Triple::x86_64 &&
+         file.isLittleEndian() && file.getBytesInAddress() == 8;
+}
+
 llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
-readObject(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment)
+readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment)
     asm("__wrap__ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE");
 
 llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
-readObject(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment) {
+readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment) {
   require(active != nullptr, "object lookup outside a link request");
-  auto entry = active->objects.find(name.str());
-  if (entry == active->objects.end())
+  auto key = name.str();
+  const bool isImportList = active->list && key == "inputs.imports";
+  if (isImportList) {
+    require(active->list->probed, "companion read before the existence query");
+    active->list->readAttempted = true;
+  }
+  auto entry = active->inputs.find(key);
+  if (entry == active->inputs.end())
     return std::make_error_code(std::errc::no_such_file_or_directory);
   const auto &bytes = entry->second;
+  if (isImportList && active->list->fault == ListFault::read) {
+    // This provider delivers the first line, then fails before confirming end of input.
+    auto lf = std::find(bytes.begin(), bytes.end(), '\n');
+    require(lf != bytes.end(), "test list has no complete first line");
+    std::string prefix(bytes.begin(), lf + 1);
+    require(prefix == "hostValue\n" && prefix.size() < bytes.size(), "wrong partial read");
+    active->list->diagnostic = "inputs.imports: provider failed after the first line";
+    return std::make_error_code(std::errc::io_error);
+  }
   auto buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(bytes.size(), name, alignment);
   if (!buffer)
     return std::make_error_code(std::errc::not_enough_memory);
   if (!bytes.empty())
     std::memcpy(buffer->getBufferStart(), bytes.data(), bytes.size());
 
-  // All three inputs in this build are target relocatable objects.
-  auto object = llvm::object::ObjectFile::createObjectFile(buffer->getMemBufferRef());
-  if (!object) {
-    llvm::consumeError(object.takeError());
-    return std::make_error_code(std::errc::executable_format_error);
+  if (active->list && key == "inputs.a") {
+    require(bytes == emptyArchive, "this build requires the test's empty archive");
+  } else if (!isImportList) {
+    if (!isTargetObject(buffer->getMemBufferRef(), active->wasm))
+      return std::make_error_code(std::errc::executable_format_error);
+    if (key == "extra.o")
+      active->suppliedExtra = true;
   }
-  const auto &file = **object;
-  bool targetMatches = active->wasm
-      ? file.isWasm() && file.getArch() == llvm::Triple::wasm32
-      : file.isELF() && file.getArch() == llvm::Triple::x86_64 &&
-            file.isLittleEndian() && file.getBytesInAddress() == 8;
-  if (!targetMatches || !file.isRelocatableObject())
-    return std::make_error_code(std::errc::executable_format_error);
-  if (entry->first == "extra.o")
-    active->suppliedExtra = true;
   return std::unique_ptr<llvm::MemoryBuffer>(std::move(buffer));
+}
+
+std::error_code probeInput(const llvm::Twine &, llvm::sys::fs::AccessMode)
+    asm("__wrap__ZN4llvm3sys2fs6accessERKNS_5TwineENS1_10AccessModeE");
+std::error_code probeInput(const llvm::Twine &name, llvm::sys::fs::AccessMode mode) {
+  require(active && active->list && name.str() == "inputs.imports" &&
+              mode == llvm::sys::fs::AccessMode::Exist,
+          "unexpected input probe");
+  auto &list = *active->list;
+  list.probed = true;
+  if (list.fault == ListFault::probe) {
+    list.diagnostic = "inputs.imports: provider could not determine presence";
+    return std::make_error_code(std::errc::io_error);
+  }
+  if (active->inputs.count("inputs.imports"))
+    return {};
+  return std::make_error_code(std::errc::no_such_file_or_directory);
 }
 
 class Output : public llvm::FileOutputBuffer {
@@ -156,23 +210,30 @@ static Bytes emit(const char *triple, llvm::StringRef source, const char *label)
   return object;
 }
 
-static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedError = {}) {
-  const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
-                        wasm ? "--no-entry" : "-shared",
-                        wasm ? "--export=answer" : "--no-undefined",
-                        "-o", "result", "entry.o", "member.o", "extra.o"};
-  lld::DriverDef driver = wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
-                               : lld::DriverDef{lld::Gnu, lld::elf::link};
-  std::string output, diagnostics;
+static int runDriver(Request &request, llvm::ArrayRef<const char *> args,
+                     std::string &diagnostics) {
+  lld::DriverDef driver = request.wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
+                                       : lld::DriverDef{lld::Gnu, lld::elf::link};
+  std::string output;
   llvm::raw_string_ostream out(output), err(diagnostics);
   require(active == nullptr, "overlapping link requests");
-  Request request{objects, wasm, {}};
   active = &request;
   auto result = lld::lldMain(args, out, err, {driver});
   active = nullptr;
   require(result.canRunAgain, "driver cannot accept another request");
+  return result.retCode;
+}
+
+static Bytes link(bool wasm, const Inputs &objects, llvm::StringRef expectedError = {}) {
+  const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
+                        wasm ? "--no-entry" : "-shared",
+                        wasm ? "--export=answer" : "--no-undefined",
+                        "-o", "result", "entry.o", "member.o", "extra.o"};
+  Request request{objects, wasm, {}};
+  std::string diagnostics;
+  int status = runDriver(request, args, diagnostics);
   if (!expectedError.empty()) {
-    if (result.retCode == 0 || !llvm::StringRef(diagnostics).contains(expectedError)) {
+    if (status == 0 || !llvm::StringRef(diagnostics).contains(expectedError)) {
       std::fprintf(stderr, "expected link failure containing '%s'\n%s",
                    expectedError.str().c_str(), diagnostics.c_str());
       std::exit(EXIT_FAILURE);
@@ -180,7 +241,7 @@ static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedErr
     require(request.commits == 0, "failed link committed output");
     return {};
   }
-  require(result.retCode == 0, diagnostics.c_str());
+  require(status == 0, diagnostics.c_str());
   require(request.suppliedExtra, "link skipped required extra.o");
   require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
   return std::move(request.artifact);
@@ -188,7 +249,7 @@ static Bytes link(bool wasm, const Objects &objects, llvm::StringRef expectedErr
 
 static Bytes exercise(bool wasm) {
   const char *triple = wasm ? "wasm32-unknown-unknown" : "x86_64-unknown-linux-musl";
-  Objects objects;
+  Inputs objects;
   objects["entry.o"] = emit(triple, "declare i32 @other()\n"
                             "define i32 @answer() { %x = call i32 @other() ret i32 %x }", "entry");
   // The exclamation mark is outside the source range.
@@ -212,7 +273,7 @@ static Bytes exercise(bool wasm) {
   link(wasm, objects, prefix + missing.message());
   objects["extra.o"] = {};
   link(wasm, objects, prefix + badFormat.message());
-  objects["extra.o"] = {'!', '<', 'a', 'r', 'c', 'h', '>', '\n'}; // empty archive
+  objects["extra.o"] = emptyArchive;
   link(wasm, objects, prefix + badFormat.message());
   objects["extra.o"] = first;
   link(wasm, objects, prefix + badFormat.message());
@@ -225,6 +286,81 @@ static Bytes exercise(bool wasm) {
   objects["extra.o"] = std::move(emptyObject);
   require(link(wasm, objects) == first, "restoring the objects changed the artifact");
   return first;
+}
+
+struct ArchiveResult {
+  int driverStatus;
+  unsigned privateCommits;
+  std::string diagnostic;
+  Bytes artifact;
+};
+
+static ArchiveResult linkArchive(const Inputs &inputs, ListFault fault = ListFault::none) {
+  const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
+                        "-o", "result", "entry.o", "inputs.a"};
+  ImportList list{fault};
+  Request request{inputs, true, {}};
+  request.list = &list;
+  std::string diagnostic;
+  int status = runDriver(request, args, diagnostic);
+  require(list.probed, "driver skipped the archive companion probe");
+  bool expectRead = inputs.count("inputs.imports") != 0 && fault != ListFault::probe;
+  require(list.readAttempted == expectRead, "unexpected companion read behavior");
+  if (!list.diagnostic.empty())
+    return {status, request.commits, std::move(list.diagnostic), {}};
+  if (status != 0)
+    return {status, request.commits, std::move(diagnostic), {}};
+  require(request.commits == 1 && !request.artifact.empty(), "missing Wasm module");
+  return {status, request.commits, {}, std::move(request.artifact)};
+}
+
+static Bytes exerciseArchive() {
+  const char *triple = "wasm32-unknown-unknown";
+  Inputs store{{"inputs.a", emptyArchive}};
+  store["entry.o"] = emit(triple, "define i32 @answer() { ret i32 42 }", "entry");
+  auto standalone = linkArchive(store);
+  require(!standalone.artifact.empty(), "confirmed absence should allow this link");
+  auto unknown = linkArchive(store, ListFault::probe);
+  require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
+              unknown.artifact.empty() &&
+              unknown.diagnostic == "inputs.imports: provider could not determine presence",
+          "a failed probe must withhold even a completed module");
+  require(linkArchive(store).artifact == standalone.artifact, "failed probe affected retry");
+
+  store["entry.o"] = emit(triple, "declare i32 @hostValue()\n"
+                          "define i32 @answer() { %v = call i32 @hostValue() ret i32 %v }",
+                          "entry");
+  auto expectUndefined = [&store] {
+    auto denied = linkArchive(store);
+    require(denied.driverStatus != 0 && denied.artifact.empty() &&
+                llvm::StringRef(denied.diagnostic).contains("undefined symbol: hostValue"),
+            "missing permission should give a link error");
+  };
+  expectUndefined();
+  store["inputs.imports"] = {};
+  expectUndefined();
+  const std::string permission = "hostValue\n";
+  const std::string fullList = permission + "unused\n";
+  store["inputs.imports"] = Bytes(fullList.begin(), fullList.end());
+  auto imported = linkArchive(store);
+  require(!imported.artifact.empty(), "complete list should permit the import");
+  auto failedQuery = linkArchive(store, ListFault::probe);
+  require(failedQuery.driverStatus != 0 && failedQuery.artifact.empty() &&
+              failedQuery.diagnostic == "inputs.imports: provider could not determine presence",
+          "a driver error hid the unresolved provider query");
+  auto partial = linkArchive(store, ListFault::read);
+  require(partial.artifact.empty() &&
+              partial.diagnostic == "inputs.imports: provider failed after the first line",
+          "the partial list must not authorize an import");
+  require(linkArchive(store).artifact == imported.artifact, "failed read affected retry");
+  store["inputs.imports"] = Bytes(permission.begin(), permission.end());
+  require(!linkArchive(store).artifact.empty(), "a complete one-line list should suffice");
+  const std::string unrelated = "unused\n";
+  store["inputs.imports"] = Bytes(unrelated.begin(), unrelated.end());
+  expectUndefined();
+  store.erase("inputs.imports");
+  expectUndefined();
+  return std::move(imported.artifact);
 }
 
 static void save(const char *name, const Bytes &bytes) {
@@ -246,15 +382,18 @@ int main() {
   LLVMInitializeX86AsmPrinter();
   auto wasm = exercise(true);
   auto elf = exercise(false);
+  auto imported = exerciseArchive();
   std::fputs("END COMPILATION\n", stderr);
   save("returned.wasm", wasm);
   save("returned.so", elf);
+  save("imported.wasm", imported);
 }
 ;--- wrap.rsp
 -Wl,--wrap=_ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE
 -Wl,--wrap=_ZN4llvm16FileOutputBuffer6createENS_9StringRefEmj
 -Wl,--wrap=_ZN3lld13tryCreateFileEN4llvm9StringRefE
 -Wl,--wrap=_ZN3lld11unlinkAsyncEN4llvm9StringRefE
+-Wl,--wrap=_ZN4llvm3sys2fs6accessERKNS_5TwineENS1_10AccessModeE
 ;--- caller.c
 extern int answer(void);
 
@@ -263,6 +402,28 @@ int main(void) {
 }
 ;--- answer.wast
 (assert_return (invoke "answer") (i32.const 42))
+;--- import-calls.wast.in
+(module)
+(register "env")
+(assert_unlinkable
+LINKED_MODULE
+  "unknown import")
+
+(module (func (export "hostValue") (param i32) (result i32) local.get 0))
+(register "env")
+(assert_unlinkable
+LINKED_MODULE
+  "incompatible import type")
+
+(module (func (export "hostValue") (result i32) i32.const 67))
+(register "env")
+LINKED_MODULE
+(assert_return (invoke "answer") (i32.const 67))
+
+(module (func (export "hostValue") (result i32) i32.const 91))
+(register "env")
+LINKED_MODULE
+(assert_return (invoke "answer") (i32.const 91))
 ;--- interval.awk
 /write\(2, "BEGIN COMPILATION\\n"/ { begins++; inside = 1; next }
 /write\(2, "END COMPILATION\\n"/   { ends++; if (!inside) bad = 1; inside = 0; next }

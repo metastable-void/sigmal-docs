@@ -51,9 +51,9 @@ Checking only that `answer()` still works would miss an input error here. With t
 
 At the provider boundary, both Rust and C distinguish three outcomes. A lookup can supply the complete input, establish that the logical key is absent, or fail before the provider can answer. This applies to optional inputs too. Suppose a provider delivers `42` and then reports that the source read failed. Those bytes happen to form a valid compile unit. The compiler can retry the read or use a copy verified against the pinned input. If it cannot establish that it has the complete source, it returns an input diagnostic and no checked value. When the provider completes a later read of exactly those two bytes, the value is `42 : Nat`.
 
-The [Wasm archive example](#optional-import-lists-for-wasm-archives) exercises a failed existence query. With a library member that returned 42 directly, LLD 20.1.8 finished linking even when the provider reported an error probing `inputs.imports`. Its Boolean existence check had treated the error as absence. The embedding adapter kept the provider error on the request and returned it to the caller without publishing the module. When the provider confirmed absence, the same link succeeded. [LLVM’s existence check](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/include/llvm/Support/FileSystem.h#L450-L458)
+The [hosted fixture](#what-the-backend-tests-cover) gives LLD an empty archive named `inputs.a`. The driver asks whether its optional companion `inputs.imports` exists. For an entry that returns 42 directly, confirming absence allows the link to succeed. If the provider fails during that query, LLD 20.1.8 still returns success and commits a complete module to the adapter's private buffer. Its Boolean existence check gives the same answer in both cases. The adapter records the provider error on that request and returns a diagnostic naming `inputs.imports` without delivering the module. Once the provider confirms absence again, the new request reproduces the original bytes. [LLVM’s existence check](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/include/llvm/Support/FileSystem.h#L450-L458)
 
-With a member that called `hostValue`, the provider failed after reading the first ten bytes of the list, `hostValue` followed by LF. That prefix contained the needed permission, but the failed request still yielded no artifact. Retrying with the complete pinned list reproduced the original module. A provider error supplies no evidence for caching a missing key. [Build snapshots](compilation.md#comparing-build-inputs)
+Change the entry so it calls `hostValue`, which appears on the complete import list. An absent list and a present empty list both leave the symbol unresolved. The driver reads the empty list only after the provider confirms its presence. If the provider fails after delivering the first ten bytes, `hostValue` followed by LF, the request returns an input diagnostic. The same ten bytes, supplied as a complete one-line list, permit the import. Retrying with the complete pinned list reproduces the successful module. Replacing the list with one that names only `unused`, or removing it in a later snapshot, makes the link fail again. A failed lookup supplies no evidence for caching absence. [Build snapshots](compilation.md#comparing-build-inputs)
 
 ## Adapting LLVM and LLD
 
@@ -67,7 +67,7 @@ In a hosted test, the archive member called `hostValue() -> i32`, for which ther
 
 After routing the probe to the provider, omitting the list gave the undefined-symbol error in either directory. Supplying the bytes `hostValue` followed by LF linked byte-identical modules in both directories, with no filesystem calls during the link. The module imported `env.hostValue : () -> i32`. Instantiation failed when that import was missing. A host function returning 67 made `answer()` return 67. The list permits an unresolved symbol at link time. The instantiating host still has to supply a function of the declared type. [Wasm binding failures](ffi.md#when-a-foreign-binding-fails)
 
-The companion list applies to the whole link. A second test used an empty archive and put the call to `hostValue` directly in `entry.o`. The missing list still failed the link, and the supplied list still produced the `env.hostValue` import. A build that checks its permitted foreign imports must account for those contributed by companion lists, even when an archive supplies no code.
+The companion list applies to the whole link. The [hosted fixture](#what-the-backend-tests-cover) puts the call to `hostValue` directly in `entry.o` and supplies an archive with no members. The full list still permits the import. A build that checks which foreign imports it permits must account for companion lists even when the archive supplies no code.
 
 The [diskless guest](#running-the-backends-in-a-guest-without-a-filesystem) also compiled the two LLVM inputs, constructed an ordinary archive in memory, and linked four requests in succession. Omitting the list failed, supplying it succeeded, and repeating both requests gave the same outcomes. The guest recorded zero filesystem or descriptor calls during that interval. Its 312-byte Wasm module matched the hosted result byte for byte.
 
@@ -101,9 +101,9 @@ Repeat with the logical object present but defining an unrelated symbol. Expect 
 
 ### What the backend tests cover
 
-The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. During the link, four test adapters handle object reads, output probes, output removal, and the final write. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](#when-a-build-requires-a-relocatable-object).
+The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](#when-a-build-requires-a-relocatable-object).
 
-To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The four linker flags name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
+To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The linker flags in `wrap.rsp` name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
 
 ```sh
 split-file hosted-memory-link.txt src
@@ -115,7 +115,7 @@ c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
 
-Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and all twenty link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the bare Wasm module.
+Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and the object and archive link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the Wasm modules.
 
 ```sh
 strace -f -o calls.log -e trace=%file,%desc,%process ./adapter
@@ -128,7 +128,17 @@ wast2json check.wast -o check.json
 spectest-interp check.json
 ```
 
-Both callers obtained 42. A file named `member.o` in the working directory left the missing-object diagnostic and both successful artifacts unchanged. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. This fixture exercises ordinary object inputs and the options shown in its adapter. Archives, startup in a kernel, and failure to deliver a complete output have separate tests in this chapter.
+The native and bare Wasm callers both obtained 42. Supplying conflicting files named `member.o` and `inputs.imports` in the working directory preserved the diagnostics and all three returned artifacts. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. The fixture covers ordinary object inputs and one empty Wasm archive. The guest and output-delivery tests exercise other embedding requirements.
+
+The archive build returns `imported.wasm`. Use the same module under four different hosts. WABT rejects instantiation if `env.hostValue` is absent or takes an extra `i32` argument. With the required `() -> i32` signature, hosts that return 67 and 91 give those respective results when they call `answer()`. The permission list decides whether the linker may leave the import unresolved. The instance supplies the function that actually runs.
+
+```sh
+wasm2wat imported.wasm -o imported.wat
+sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
+    src/import-calls.wast.in > import-calls.wast
+wast2json import-calls.wast -o import-calls.json
+spectest-interp import-calls.json
+```
 
 ### Running the backends in a guest without a filesystem
 
