@@ -94,9 +94,9 @@ A Wasm archive request tests why delivery must wait until the compiler has check
 
 ### Keeping an artifact after the request
 
-The C caller in the [hosted fixture](../examples/hosted-memory-link.txt) takes an opaque handle to a linked Wasm module and saves a view of its bytes. The next request fails while probing for an archive’s companion list. LLD finishes the module, but the caller receives an error and a null handle. A third request succeeds. The caller compares the third module byte for byte with the same build delivered to the borrowing callback, releases it, and checks the original view again before releasing its first handle.
+The C caller in the [hosted fixture](../examples/hosted-memory-link.txt) reserves one handle slot and takes ownership of a Wasm module. While it holds that module, another request finds the pool full and returns an error before linking. The caller adds a slot and tries a request whose archive companion lookup fails. This time LLD finishes the module. The adapter discards it, returns the slot to the pool, and gives the caller a null handle. Both errors leave the first module readable.
 
-The adapter reserves the handle before linking. After the final checks it moves the output vector into that handle. Releasing the handle destroys the vector using the allocator that created it. These entry points exercise the [owned-buffer contract](compiler-library.md#taking-ownership-of-an-artifact). Their C names and layout are local to the fixture.
+The caller retries with a working provider, compares the new module with the bytes received by the borrowing callback, and releases it. It checks the first view again and releases the first handle. Both slots are now available. The pool limits only outstanding handles in this fixture. General heap exhaustion has its own [backend failure contract](compiler-library.md#when-the-linker-can-run-again). The C names and layout are local to the fixture.
 
 ### A C provider with one reusable input buffer
 
