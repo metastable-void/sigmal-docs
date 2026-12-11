@@ -246,14 +246,15 @@ The consumer first requires the two declarations it expects, including the const
 | Change to the producer | What the fixture checks |
 | --- | --- |
 | Use the original source | The body agrees with the independently written core term. Replay accepts it at allowance 3 and reports an unfinished check at 0. |
+| Declare `Next` before `Zero` | The reader emits the constructors in that order. The consumer still checks the proof at `Unary.Zero`. Pairing the reordered declarations with the original body fails because its constructor references still use the old slots. |
 | Rename the type parameter of `identity` to `Unary` | The parameter shadows the outer family. The resolved declarations and body stay identical. A separate use of `Unary.Zero` through that parameter fails in the reader. |
 | Change only the final endpoint in the annotation of `proof` | Replay rejects the initializer, even though dropping the annotation would leave the same returned witness. |
-| Replace every use of `Unary.Zero` with `Unary.Next Unary.Zero` | The new proof checks at the successor on both sides. The consumer’s original claim fails. |
-| Rename `Refl` and its use together, or change its declared result to `Same A x y` | The producer’s declaration differs from the one the consumer requires. |
+| Replace every use of `Unary.Zero` in the proof with `Unary.Next Unary.Zero` | In either declaration order, the proof checks at the successor on both sides and fails at the consumer’s requested zero endpoints. |
+| Rename `Refl` and its use together, change its declared result to `Same A x y`, add or remove a key, or exchange the signatures of `Zero` and `Next` | The declarations fail the consumer’s interface check. The reader itself rejects a duplicate `Zero`. |
 
 The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. Success here means the reader produced terms for replay. Agda supplies the typing verdict. [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
 
-The reader covers the ASCII names, level-zero universe, family headers, lambdas, annotated bindings, applications, and qualified constructor references used here. It takes the meaning of `$ { 0 }` and text-derived names from the fixture setup. The consumer compares declarations in this fixture’s order. General frontend conformance also requires profile lookup, the full source grammar, and [structural comparison of separately declared families](kernel-inductives.md#comparing-separately-declared-families). The data passed here uses Agda notation. A portable checked-interface format remains open.
+The reader covers the ASCII names, level-zero universe, family headers, lambdas, annotated bindings, applications, and qualified constructor references used here. It takes the meaning of `$ { 0 }` and text-derived names from the fixture setup. The consumer expects `Unary` followed by `Same`. Each test pins the expected order of `Unary`’s two constructors, derives their callable types in that order, and uses the corresponding slot for `Unary.Zero` in its own claim. General frontend conformance also requires profile lookup, the full source grammar, and [structural comparison of separately declared families](kernel-inductives.md#comparing-separately-declared-families). The data passed here uses Agda notation. A portable checked-interface format remains open.
 
 ### Replaying reflexivity with distinct variables
 

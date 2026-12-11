@@ -22,6 +22,10 @@ sed 's/Refl/Fixed/g' "$source_unit" > key.sigmal
 sed 's/Refl : Same A x x;/Refl : Same A x y;/' "$source_unit" > family.sigmal
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/= x;/= Unary.Zero;/' "$source_unit" > shadow.sigmal
 
+sed '/^Unary = /s/Next : Unary -> Unary; //' "$source_unit" > missing.sigmal
+sed '/^Unary = /s/};/Other; };/' "$source_unit" > extra.sigmal
+sed '/^Unary = /s/Zero; Next : Unary -> Unary;/Zero : Unary -> Unary; Next;/' "$source_unit" > signatures.sigmal
+
 for control in ./*.sigmal; do
     if cmp -s "$source_unit" "$control"; then
         printf 'Mutation did not change %s\n' "$control" >&2
@@ -40,52 +44,88 @@ module SourceRun where
 open import FunctionTerms
 open import FunctionBinders using (bind; result; signature; abstraction)
 open import FunctionConversion using (U)
-open import FunctionNormalization using (outcome; accepted; rejected; unfinished; module WithBudget)
+open import FunctionNormalization using (accepted; rejected; unfinished)
 open import Agda.Builtin.Maybe using (just)
 open import ClosedIdentityReplay using (atEndpoints; module UnitReplay)
 open UnitReplay
+data Impossible : Set where
 AGDA
-emit() {
-    printf '\n%s : Reading\n%s = ' "$1" "$1" >> SourceRun.agda
-    ./read-identity < "$2" >> SourceRun.agda
+case_source() {
+    if [ "$order" = zeroFirst ]; then
+        cat "$1"
+    else
+        # Exchange the first two entries, carrying each signature with its key.
+        sed '/^Unary = /s/#{ \([^;{}]*;\) \([^;{}]*;\)/#{ \2 \1/' "$1"
+    fi
 }
-emit original "$source_unit"
-emit renamed renamed.sigmal
-emit endpoint endpoint.sigmal
-emit successor successor.sigmal
-emit changedKey key.sigmal
-emit changedFamily family.sigmal
+emit() {
+    printf '\n  %s : Reading\n  %s = ' "$1" "$1" >> SourceRun.agda
+    case_source "$2" > case.sigmal
+    ./read-identity < case.sigmal >> SourceRun.agda
+}
+for order in zeroFirst nextFirst; do
+    printf '\nmodule Cases-%s where\n  order = %s\n' "$order" "$order" >> SourceRun.agda
+    emit original "$source_unit"
+    emit renamed renamed.sigmal
+    emit endpoint endpoint.sigmal
+    emit successor successor.sigmal
+    emit changedKey key.sigmal
+    emit changedFamily family.sigmal
+    emit missingKey missing.sigmal
+    emit extraKey extra.sigmal
+    emit swappedSignatures signatures.sigmal
+
+    cat >> SourceRun.agda <<'AGDA'
+  renamed-binders : renamed ≡ original
+  renamed-binders = refl
+
+  positive : replayReading order 3 original refl ≡ just accepted
+  positive = refl
+
+  insufficient-fuel : replayReading order 0 original refl ≡ just unfinished
+  insufficient-fuel = refl
+
+  bad-annotation : replayReading order 3 endpoint refl ≡ just rejected
+  bad-annotation = refl
+
+  other-claim : replayReading order 3 successor refl ≡ just rejected
+  other-claim = refl
+
+  valid-at-one : replayUnit 3 (claimAt (App (nextRef order) (zeroRef order)))
+                   (Reading.body successor) (unaryConstructors order) ≡ just accepted
+  valid-at-one = refl
+
+  wrong-key : Reading.declarations changedKey ≡ expectedDeclarations order → Impossible
+  wrong-key ()
+
+  wrong-result : Reading.declarations changedFamily ≡ expectedDeclarations order → Impossible
+  wrong-result ()
+
+  missing-key : Reading.declarations missingKey ≡ expectedDeclarations order → Impossible
+  missing-key ()
+
+  extra-key : Reading.declarations extraKey ≡ expectedDeclarations order → Impossible
+  extra-key ()
+
+  wrong-signatures : Reading.declarations swappedSignatures ≡ expectedDeclarations order → Impossible
+  wrong-signatures ()
+AGDA
+
+    case_source "$source_unit" | sed '/^Unary = /s/};/Zero; };/' > duplicate.sigmal
+    if ./read-identity < duplicate.sigmal > duplicate.term 2> duplicate.error; then
+        printf 'Accepted a duplicate constructor in %s\n' "$order" >&2
+        exit 1
+    fi
+    grep -F 'duplicate constructor Unary.Zero' duplicate.error >/dev/null
+done
 
 cat >> SourceRun.agda <<'AGDA'
-original-body : Reading.body original ≡ unit (claim idZ z)
+original-body : Reading.body Cases-zeroFirst.original ≡ unit (claim idZ z)
 original-body = refl
 
-renamed-binders : renamed ≡ original
-renamed-binders = refl
-
-positive : replayReading 3 original refl ≡ just accepted
-positive = refl
-
-insufficient-fuel : replayReading 0 original refl ≡ just unfinished
-insufficient-fuel = refl
-
-bad-annotation : replayReading 3 endpoint refl ≡ just rejected
-bad-annotation = refl
-
-other-claim : replayReading 3 successor refl ≡ just rejected
-other-claim = refl
-
-one = App (var 2) (var 3)
-valid-at-one : outcome (WithBudget.replay 3 families
-  (atEndpoints (var 1) (var 4) one one) (Reading.body successor)) ≡ accepted
-valid-at-one = refl
-
-data Impossible : Set where
-
-wrong-key : Reading.declarations changedKey ≡ expectedDeclarations → Impossible
-wrong-key ()
-
-wrong-result : Reading.declarations changedFamily ≡ expectedDeclarations → Impossible
-wrong-result ()
+stale-body : replayReading nextFirst 3
+  (reading (Reading.declarations Cases-nextFirst.original) (Reading.body Cases-zeroFirst.original))
+  refl ≡ just rejected
+stale-body = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda

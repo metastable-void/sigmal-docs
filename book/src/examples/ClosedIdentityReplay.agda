@@ -38,9 +38,17 @@ module UnitReplay where
   -- Each signature is in the scope of the preceding declarations.
   unaryHeader = result (U 0)
   unary = param nil (signature unaryHeader)
-  unaryConstructors = Families.derive 0 nil unaryHeader
-    (result (var 0) ∷ bind (var 0) (result (var 1)) ∷ [])
-  unary-signatures : unaryConstructors ≡ Families.ready (Families.family 0 (var 0 ∷ Pi (var 0) (var 1) ∷ []))
+  data UnaryOrder : Set where zeroFirst nextFirst : UnaryOrder
+
+  orderedPair : ∀ {A : Set} → UnaryOrder → A → A → List A
+  orderedPair zeroFirst z n = z ∷ n ∷ []
+  orderedPair nextFirst z n = n ∷ z ∷ []
+
+  zeroHeader = result (var 0)
+  nextHeader = bind (var 0) (result (var 1))
+  unaryConstructors : UnaryOrder → Families.Result Families.Callables
+  unaryConstructors order = Families.derive 0 nil unaryHeader (orderedPair order zeroHeader nextHeader)
+  unary-signatures : unaryConstructors zeroFirst ≡ Families.ready (Families.family 0 (var 0 ∷ Pi (var 0) (var 1) ∷ []))
   unary-signatures = refl
   withZero = param unary (var 0)
   withNext = param withZero (AnonymousArrow.arrow (var 1) (var 1))
@@ -77,7 +85,16 @@ module UnitReplay where
   -- type is stated outside the identity and proof binders.
   unit : Term → Term
   unit annotation = Let identityType identityBody (Let annotation witness (var 0))
-  exported = atEndpoints (var 1) (var 4) (var 3) (var 3)
+  -- Outside both lets, Refl and Same occupy slots 0 and 1.
+  zeroRef nextRef : UnaryOrder → Term
+  zeroRef zeroFirst = var 3
+  zeroRef nextFirst = var 2
+  nextRef zeroFirst = var 2
+  nextRef nextFirst = var 3
+
+  claimAt : Term → Term
+  claimAt x = atEndpoints (var 1) (var 4) x x
+  exported = claimAt (zeroRef zeroFirst)
 
   -- Contracting both lets on raw syntax erases even an invalid annotation.
   erase-lets : ∀ annotation → unit annotation ⇒ App (App (var 0) (var 4)) (var 3)
@@ -89,21 +106,21 @@ module UnitReplay where
   insufficient : check 0 (claim idZ z) ≡ unfinished
   insufficient = refl
 
-  replaySame : Nat → Term → Context → Families.Result Families.Callables → Maybe Outcome
-  replaySame fuel body deps (Families.ready (Families.family _ (ctorType ∷ []))) =
+  replaySame : Nat → Term → Term → Context → Families.Result Families.Callables → Maybe Outcome
+  replaySame fuel expected body deps (Families.ready (Families.family _ (ctorType ∷ []))) =
     just (outcome (WithBudget.replay fuel (param (param deps (signature sameHeader)) ctorType)
-                                   exported body))
-  replaySame _ _ _ _ = nothing
+                                   expected body))
+  replaySame _ _ _ _ _ = nothing
 
   -- Both Unary constructor types were derived in the context of Unary.
   -- Weaken the second type under the first constructor's binding.
-  replayUnit : Nat → Term → Families.Result Families.Callables → Maybe Outcome
-  replayUnit fuel body (Families.ready (Families.family _ (zeroType ∷ nextType ∷ []))) =
-    replaySame fuel body deps (Families.derive 0 deps sameHeader (result sourceResult ∷ []))
-    where deps = param (param unary zeroType) (ren suc nextType)
-  replayUnit _ _ _ = nothing
+  replayUnit : Nat → Term → Term → Families.Result Families.Callables → Maybe Outcome
+  replayUnit fuel expected body (Families.ready (Families.family _ (firstType ∷ secondType ∷ []))) =
+    replaySame fuel expected body deps (Families.derive 0 deps sameHeader (result sourceResult ∷ []))
+    where deps = param (param unary firstType) (ren suc secondType)
+  replayUnit _ _ _ _ = nothing
 
-  source-result : replayUnit 3 (unit (claim idZ z)) unaryConstructors ≡ just accepted
+  source-result : replayUnit 3 exported (unit (claim idZ z)) (unaryConstructors zeroFirst) ≡ just accepted
   source-result = refl
 
   -- The source fixture fixes two structural declarations, including the keys.
@@ -116,10 +133,9 @@ module UnitReplay where
   data Declaration : Set where
     decl : Header → List KeyedConstructor → Declaration
 
-  expectedDeclarations : List Declaration
-  expectedDeclarations =
-    decl unaryHeader (keyed "Zero" (result (var 0)) ∷
-                      keyed "Next" (bind (var 0) (result (var 1))) ∷ []) ∷
+  expectedDeclarations : UnaryOrder → List Declaration
+  expectedDeclarations order =
+    decl unaryHeader (orderedPair order (keyed "Zero" zeroHeader) (keyed "Next" nextHeader)) ∷
     decl sameHeader (keyed "Refl" (result sourceResult) ∷ []) ∷ []
 
   record Reading : Set where
@@ -129,8 +145,10 @@ module UnitReplay where
       declarations : List Declaration
       body : Term
 
-  replayReading : Nat → (input : Reading) → Reading.declarations input ≡ expectedDeclarations → Maybe Outcome
-  replayReading fuel (reading .expectedDeclarations body) refl = replayUnit fuel body unaryConstructors
+  replayReading : (order : UnaryOrder) → Nat → (input : Reading) →
+                  Reading.declarations input ≡ expectedDeclarations order → Maybe Outcome
+  replayReading order fuel (reading .(expectedDeclarations order) body) refl =
+    replayUnit fuel (claimAt (zeroRef order)) body (unaryConstructors order)
 
   changed-right : check 3 (claim idZ nextZ) ≡ rejected
   changed-right = refl

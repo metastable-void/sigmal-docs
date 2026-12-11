@@ -8,7 +8,7 @@ Sigmal’s ambition is to be more Haskell than Haskell about purity, more Coq th
 
 For a first example, read the two-byte decoder. Its Sigmal compile unit returns an encoder, a decoder, and a proof that decoding recovers the value that was encoded. A C caller tests every byte pair, including malformed input. [A two-byte format and its proof](design/option-wire.md)
 
-The language overview explains how the layers fit together. The planned Rust reference compiler builds on two ideas you can try separately. An executable Agda checker accepts or rejects dependent functions at finite universe levels, and a freestanding kernel runs LLVM and LLD on inputs it holds in memory. [Language overview](design/index.md) · [Checking raw kernel terms](design/core/kernel.md#checking-raw-input) · [Replaying the proof fixtures](design/implementation-gaps.md#replaying-the-proof-fixtures) · [Running the backends without a filesystem](design/embedded-backend-tests.md#running-the-backends-in-a-guest-without-a-filesystem)
+A fixture for the planned reference compiler lets Rust and C callers pass a Sigmal proof to a small Rust reader as a byte slice. An independent Agda checker accepts the proof that applying the identity function to zero gives zero. Change the claimed result to one and the checker rejects it. With too little fuel it reports that the check is unfinished. A separate freestanding kernel runs LLVM and LLD with its inputs in memory. [Language overview](design/index.md) · [Replay the proof from Sigmal source](design/core/kernel.md#reading-the-proof-from-sigmal-source) · [Run the backends without a filesystem](design/embedded-backend-tests.md#running-the-backends-in-a-guest-without-a-filesystem)
 
 ## Licensing
 
