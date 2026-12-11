@@ -1,0 +1,32 @@
+ByteList = List U8;
+Tail = \ (ys : ByteList) (xs : ByteList) -> $ { 0 } = #{
+    First : \ (b : U8) (bs : ByteList) -> Tail bs (List.Cons U8 b bs);
+    More : \ (rest : ByteList) (b : U8) (bs : ByteList) -> Tail rest bs -> Tail rest (List.Cons U8 b bs);
+};
+Reply = \ (xs : ByteList) -> $ { 0 } = #{
+    Wrote : \ (ys : ByteList) -> Tail ys xs -> Reply xs;
+    NoProgress : WriteError -> Reply xs;
+};
+Plan = #{
+    Done : Plan;
+    Stopped : WriteError -> ByteList -> Plan;
+    Send : \ (b : U8) (bs : ByteList) -> (Reply (List.Cons U8 b bs) -> Plan) -> Plan;
+};
+
+Resume = \ (xs : ByteList) -> $ { 0 } = \ (ys : ByteList) -> Tail ys xs -> Plan;
+At = \ (xs : ByteList) -> $ { 0 } = Resume xs -> Plan;
+front = \ (xs : ByteList) -> At xs = ^ xs : At {
+    Nil => \ (_ : Resume (List.Nil U8)) -> Plan = Plan.Done;
+    Cons(b, bs) => {
+        offered = List.Cons U8 b bs;
+        \ (go : Resume offered) -> Plan = Plan.Send b bs
+            (\ (r : Reply offered) -> Plan = ^ r {
+                Wrote(ys, cut) => go ys cut;
+                NoProgress(e) => Plan.Stopped e offered;
+            })
+    };
+};
+Accessible = .std.core.Acc 0 0 ByteList Tail;
+drain = \ (access : \ (xs : ByteList) -> Accessible xs)
+          (xs : ByteList) ^ (again = access xs) -> Plan = front xs again;
+drain

@@ -108,6 +108,23 @@ A target entry that runs a computation identifies the checked operation interfac
 
 For the [checksum entry](ffi.md#exporting-a-checksum), the handler reads the lent bytes in increasing order and returns the accumulated `U32`. It needs neither an OS handle nor a scheduler. For the server below, the handler can have a pending accept for which no answer is available. A backend may lower either handler directly to target operations if it preserves the grants, results, and observations of that handler. Evaluating either description in the checker cannot issue a read or an accept.
 
+### Sending the remaining bytes after a short write
+
+Suppose a writer accepts the first two bytes of `[17, 0, 42]`. Its next request should offer `[42]`. A finite write description can make that choice even if the handler decides how many bytes to accept at each step.
+
+The [Sigmal example](../examples/short-writes.sigmal) takes `List`, `U8`, and a small error type `WriteError` in scope. On empty input the plan issues no request. For a nonempty offer `xs`, a sequential handler resumes the description once it has a terminal reply.
+
+| Reply | What the handler reports | What the continuation does |
+| --- | --- | --- |
+| `Wrote(ys, cut)` | The sink accepted exactly the nonempty prefix ending where suffix `ys` begins. The witness `cut : Tail ys xs` identifies that split. | Offer `ys`, or finish if it is empty. |
+| `NoProgress(e)` | The request ended and the sink accepted zero bytes from this offer. | Return `e` and the whole current offer to the caller. |
+
+Each `Wrote` shortens the list. The [decrease clause](core/well-founded-recursion.md#surface-shorthand) uses that fact to construct the description. For the three-byte example, if the second request reports no progress, the caller receives the error and `[42]`. The caller can offer that one byte again. Offering the original input can send 17 and 0 twice.
+
+The [Agda fixture](../examples/ShortWrites.agda) proves two properties for every sequential model handler that answers each request once. Concatenating the prefixes reported as accepted with the returned suffix recovers the input in order. The number of answered requests is at most the original byte count, including the final attempt if it stops with an error. That last attempt requires at least one byte still on offer. As a control, drop the first byte of the offer in the `noProgress` arm of `front`. The result still has type `Plan`, but the reconstruction proof fails.
+
+A target adapter must establish what its sink accepted. A suffix witness proves a fact about the list alone. If a failure leaves the accepted count unknown, this protocol cannot promise a safe retry from the whole offer. If the write is still pending, the executor retains any borrow of the source bytes. A single request may wait indefinitely. Retrying a fixed number of times can use ordinary recursion on that count. Retrying indefinitely without progress needs an [explicit execution contract](#unbounded-repetition).
+
 ## Unbounded repetition
 
 A Sigmal program can run an infinite loop only through an explicit effect system that supports unbounded repetition. For example, an HTTP server can supply a listener and a connection-handling function to a server effect. Constructing this description terminates. At execution time, the target accepts a connection, runs the computation described by the function for that connection, and returns to the accept operation. It can do this indefinitely, even when each individual request completes.

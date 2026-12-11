@@ -95,6 +95,8 @@ With LLD 20.1.8, refusing to create the output buffer returned an ordinary link 
 
 The adapter keeps the writable buffer private to the request. It checks the limit before allocating the buffer. At LLD’s commit step it moves the allocation into the request without allocating or calling the host. It offers the bytes to the destination only after the driver succeeds and the adapter has checked for provider errors. If the destination declines, the compiler reports a delivery error. A caller that accepts the bytes and later writes them to a database handles that write under the database’s own contract.
 
+For example, a kernel can accept the artifact into its own memory and send it to a serial device later. If the device accepts only a prefix, keep the first unsent byte as the starting point for the next write. Repeating the link and sending the whole reproducible artifact would repeat that prefix. [A finite plan for short writes](effects.md#sending-the-remaining-bytes-after-a-short-write)
+
 The hosted fixture exercises both boundaries with the same artifact. Reducing the linker’s output limit by one byte prevents the call to the destination. Reducing the destination’s capacity by one byte lets the link finish, then the destination declines the full artifact. Restoring both capacities reproduces the original bytes. Heap exhaustion elsewhere in LLVM or LLD still needs the port’s own failure contract. [Replaying delivery to a C caller](embedded-backend-tests.md#delivering-a-linked-artifact-to-a-c-caller)
 
 ## Acceptance test
