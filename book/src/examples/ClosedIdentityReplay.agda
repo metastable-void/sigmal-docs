@@ -7,8 +7,8 @@ open import FunctionConversion using (U; Both; both; Neutral; applied; equal; _�
 open import FunctionTyping using (Context; nil; param; local; env; _⊢_∶_; Formed; unique; convert; appEq)
 open import LocalDefinitions using (In; raw; expand; expanded; fromExpanded)
 open import NeutralConversion using (decompose; argument)
-open import Agda.Builtin.Maybe using (just; nothing)
-open import ConstructorScope using (smaller)
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+open import ConstructorExport using (constructorType)
 open import FunctionBinders using (bind; result; signature; abstraction; module AnonymousArrow)
 open import FunctionNormalization using (Outcome; outcome; accepted; rejected; unfinished; module WithBudget)
 
@@ -49,10 +49,10 @@ module UnitReplay where
   -- Source signature under A, x, y. Only A and x are parameters.
   sourceResult = atEndpoints (var 3) (var 2) (var 1) (var 1)
   constructorResult = atEndpoints (var 2) (var 1) (var 0) (var 0)
-  discharge-index : smaller 0 sourceResult ≡ just constructorResult
-  discharge-index = refl
-
+  derived = constructorType 2 sameHeader (result sourceResult)
   reflHeader = bind (U 0) (bind (var 0) (result constructorResult))
+  derived-signature : derived ≡ just (signature reflHeader)
+  derived-signature = refl
   families = param withSame (signature reflHeader)
 
   identityHeader = bind (U 0) (bind (var 0) (result (var 1)))
@@ -83,7 +83,12 @@ module UnitReplay where
   insufficient : check 0 (claim idZ z) ≡ unfinished
   insufficient = refl
 
-  source-result : check 3 (claim idZ z) ≡ accepted
+  replayWith : Maybe Term → Maybe Outcome
+  replayWith nothing = nothing
+  replayWith (just ctorType) = just (outcome (WithBudget.replay 3 (param withSame ctorType)
+                                        exported (unit (claim idZ z))))
+
+  source-result : replayWith derived ≡ just accepted
   source-result = refl
 
   changed-right : check 3 (claim idZ nextZ) ≡ rejected
@@ -113,7 +118,7 @@ module UnitReplay where
   reflexivity-at-left = refl
 
   -- Reading the third argument from y would keep a binder that the split removed.
-  refers-to-y : smaller 0 (atEndpoints (var 3) (var 2) (var 1) (var 0)) ≡ nothing
+  refers-to-y : constructorType 2 sameHeader (result (atEndpoints (var 3) (var 2) (var 1) (var 0))) ≡ nothing
   refers-to-y = refl
 
   -- The candidate has the right arity and always produces Same Unary Zero Zero.

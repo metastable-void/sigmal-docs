@@ -96,6 +96,24 @@ Zero differs from the fresh `n`, so both arguments are indices. To check `Origin
 
 At every position within an agreeing prefix, substitution of the earlier actual arguments gives a type convertible to the corresponding header argument’s type. This justifies comparing the next pair at a common type. A completed split supplies agreement at every occurrence in each retained position and, if an index follows, a failed conversion at its first position. Those facts determine one length. Adding occurrences to the same comparison problem can shorten that length or leave it unchanged. The [prefix fixture](../../examples/UniformPrefix.agda) proves both properties, exercises a conversion that exhausts its allowance, and checks the dependent argument types of `Pin` in the finite function kernel.
 
+### Deriving a constructor’s callable type
+
+A caller supplies the uniform parameters followed by the constructor’s fields, in declaration order. Consider a type `T : $ { 0 }` and a family `F : T -> $ { 0 }`.
+
+```sigmal
+Transfer = \ (tag : T) (mark : F tag) (i : T) (j : F i) -> $ { 0 } = #{
+    Carry : \ (k : T) (payload : F k) (adapt : F tag -> F k) ->
+        Transfer tag mark k payload;
+};
+Transfer.Carry
+```
+
+The prefix ends after `mark`. The callable type binds `tag`, `mark`, `k`, `payload`, and `adapt`, and returns `Transfer tag mark k payload`. The function `adapt` occupies one field. Changing its domain to `F i` would leave the caller with no source for `i`. Changing it to `F k` gives a well-formed constructor with a different type. In particular, a caller with `adapt : F tag -> F k` could then fail to type-check.
+
+To derive the type, keep each retained parameter’s annotation in its original scope. When bringing it under the family’s self binder, preserve references to outer declarations such as `T` and `F` and to earlier parameters such as `tag`. Remove the header indices from the scope of the entire constructor field telescope and result, including annotations inside function-valued fields. Bind the retained parameters around that telescope. Check the resulting field types and result at the [declared family](#checking-a-directly-recursive-declaration).
+
+The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether source elaboration may first reduce away such a mention remains open.
+
 ### When a recursive field changes the parameter split
 
 The following declaration fails even though both constructors return `D n`.
