@@ -233,6 +233,26 @@ The unit body binds `identity`, then `proof`, and returns `proof`. Contracting b
 
 There is a second test for clients of a checked interface. Give the client an opaque declaration for `identity` at the same function type. The application at `Unary` and `z` stays neutral. Reflexivity alone cannot discharge this version of the claim. If a producer instead declares the identity transparent and its required body is unavailable, replay needs that dependency to finish. The [Agda fixture](../../examples/DependentReductions.agda) checks the closed proof and eliminates a hypothetical equality of zero with its successor.
 
+### Reading the proof from Sigmal source
+
+Run the following command from the repository root with Rust and Agda 2.8.0 available. It reads the checked-in source on each run. The Rust fixture takes its input on standard input and emits the two family declarations and the complete term, including the annotations on the local definitions. Agda checks the result against a claim supplied by the consumer. [Source reader](../../examples/read-identity.rs) · [Replay script](../../examples/check-identity-source.sh)
+
+```sh
+sh book/src/examples/check-identity-source.sh
+```
+
+The consumer first requires the two declarations it expects, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The reader supplies no parameter counts, callable types, or verdict.
+
+| Change to the producer | What the fixture checks |
+| --- | --- |
+| Use the original source | The body agrees with the independently written core term. Replay accepts it at allowance 3 and reports an unfinished check at 0. |
+| Rename the type parameter of `identity` to `Unary` | The parameter shadows the outer family. The resolved declarations and body stay identical. A separate use of `Unary.Zero` through that parameter fails in the reader. |
+| Change only the final endpoint in the annotation of `proof` | Replay rejects the initializer, even though dropping the annotation would leave the same returned witness. |
+| Replace every use of `Unary.Zero` with `Unary.Next Unary.Zero` | The new proof checks at the successor on both sides. The consumer’s original claim fails. |
+| Rename `Refl` and its use together, or change its declared result to `Same A x y` | The producer’s declaration differs from the one the consumer requires. |
+
+The reader covers the ASCII names, level-zero universe, family headers, lambdas, annotated bindings, applications, and qualified constructor references used here. It takes the meaning of `$ { 0 }` and text-derived names from the fixture setup. The consumer compares declarations in this fixture’s order. General frontend conformance also requires profile lookup, the full source grammar, and [structural comparison of separately declared families](kernel-inductives.md#comparing-separately-declared-families). The data passed here uses Agda notation. A portable checked-interface format remains open.
+
 ### Replaying reflexivity with distinct variables
 
 In the same source unit, replace the final expression `proof` with these two definitions and their result.

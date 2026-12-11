@@ -10,7 +10,7 @@ open import NeutralConversion using (decompose; argument)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import ConstructorExport using (constructorType)
 import FamilyConstructors as Families
-open import FunctionBinders using (bind; result; signature; abstraction; module AnonymousArrow)
+open import FunctionBinders using (Header; bind; result; signature; abstraction; module AnonymousArrow)
 open import FunctionNormalization using (Outcome; outcome; accepted; rejected; unfinished; module WithBudget)
 
 atEndpoints : Term → Term → Term → Term → Term
@@ -89,22 +89,48 @@ module UnitReplay where
   insufficient : check 0 (claim idZ z) ≡ unfinished
   insufficient = refl
 
-  replaySame : Context → Families.Result Families.Callables → Maybe Outcome
-  replaySame deps (Families.ready (Families.family _ (ctorType ∷ []))) =
-    just (outcome (WithBudget.replay 3 (param (param deps (signature sameHeader)) ctorType)
-                                   exported (unit (claim idZ z))))
-  replaySame _ _ = nothing
+  replaySame : Nat → Term → Context → Families.Result Families.Callables → Maybe Outcome
+  replaySame fuel body deps (Families.ready (Families.family _ (ctorType ∷ []))) =
+    just (outcome (WithBudget.replay fuel (param (param deps (signature sameHeader)) ctorType)
+                                   exported body))
+  replaySame _ _ _ _ = nothing
 
   -- Both Unary constructor types were derived in the context of Unary.
   -- Weaken the second type under the first constructor's binding.
-  replayUnit : Families.Result Families.Callables → Maybe Outcome
-  replayUnit (Families.ready (Families.family _ (zeroType ∷ nextType ∷ []))) =
-    replaySame deps (Families.derive 0 deps sameHeader (result sourceResult ∷ []))
+  replayUnit : Nat → Term → Families.Result Families.Callables → Maybe Outcome
+  replayUnit fuel body (Families.ready (Families.family _ (zeroType ∷ nextType ∷ []))) =
+    replaySame fuel body deps (Families.derive 0 deps sameHeader (result sourceResult ∷ []))
     where deps = param (param unary zeroType) (ren suc nextType)
-  replayUnit _ = nothing
+  replayUnit _ _ _ = nothing
 
-  source-result : replayUnit unaryConstructors ≡ just accepted
+  source-result : replayUnit 3 (unit (claim idZ z)) unaryConstructors ≡ just accepted
   source-result = refl
+
+  -- The source fixture fixes two structural declarations, including the keys.
+  -- The body's source-level names may vary. The consumer fixes its claim here.
+  open import Agda.Builtin.String using (String)
+
+  data KeyedConstructor : Set where
+    keyed : String → Header → KeyedConstructor
+
+  data Declaration : Set where
+    decl : Header → List KeyedConstructor → Declaration
+
+  expectedDeclarations : List Declaration
+  expectedDeclarations =
+    decl unaryHeader (keyed "Zero" (result (var 0)) ∷
+                      keyed "Next" (bind (var 0) (result (var 1))) ∷ []) ∷
+    decl sameHeader (keyed "Refl" (result sourceResult) ∷ []) ∷ []
+
+  record Reading : Set where
+    pattern
+    constructor reading
+    field
+      declarations : List Declaration
+      body : Term
+
+  replayReading : Nat → (input : Reading) → Reading.declarations input ≡ expectedDeclarations → Maybe Outcome
+  replayReading fuel (reading .expectedDeclarations body) refl = replayUnit fuel body unaryConstructors
 
   changed-right : check 3 (claim idZ nextZ) ≡ rejected
   changed-right = refl
