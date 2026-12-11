@@ -56,7 +56,31 @@ For example, `z : Complex 0 Rat = &{ re = 0.5; im = 0.25; };` stores one half an
 
 Here `Float32` names the profile’s binary32 carrier. In the last row the exact first product is 1 − 2⁻⁴⁶. It rounds to 1 before the subtraction. Fusing that first product with the subtraction of 1 would give −2⁻⁴⁶ and change the real component. The compiler must preserve the selected operations, including their rounding and exceptional results. A library can offer a separate complex multiplication function if it needs fused arithmetic or special handling of infinities. [Laws and optimization](../typeclasses.md#laws-and-optimization)
 
-Exact division needs a contract of its own. For example, 1/(1 + 2*i*) has components ⅕ and −⅖. A caller with `Complex 0 Int` can convert each component to `Rat` and use rational complex division, supplying a nonzero divisor or handling a zero-divisor error. A binary32 division routine needs its own rounding contract. The squared magnitude of 1 + *i* is the integer 2, while its magnitude is √2. The library can compute a [correctly rounded binary32 magnitude](complex-magnitude.md) even when squaring the components in binary32 would overflow. Passing the pair through an FFI also requires a [declared layout](../ffi.md#foreign-record-layout).
+The squared magnitude of 1 + *i* is the integer 2, while its magnitude is √2. The library can compute a [correctly rounded binary32 magnitude](complex-magnitude.md) even when squaring the components in binary32 would overflow. Passing the pair through an FFI requires a [declared layout](../ffi.md#foreign-record-layout).
+
+### Exact division with rational components
+
+Dividing 1 by 1 + 2*i* gives ⅕ − ⅖*i*. Even for these integer inputs, the quotient falls outside `Complex 0 Int`. An integer caller can widen each component to `Rat` explicitly. Addition and multiplication can still use the original component type.
+
+The following unit imports the `Complex` declaration from the arithmetic example above. The resolver supplies the ordinary `Result` family, exact rational addition, subtraction, multiplication, and `reciprocal : Rat -> Result Rat Unit`. The sole error, `Err unit`, reports a zero divisor. [Recoverable errors](../errors.md#recoverable-errors) · [Source fixture](../../examples/complex-division.sigmal)
+
+```sigmal
+{{#include ../../examples/complex-division.sigmal}}
+```
+
+For a canonical rational *p/q*, `reciprocal` inspects the signed numerator. Zero gives the error. Otherwise it returns *q/|p|* with the sign of *p*. Swapping two coprime positive magnitudes keeps them coprime. For example, −2/3 becomes −3/2. Their negative numerator tags carry 1 and 2 respectively. The zero test uses the representation of `Rat` and needs no equality dictionary. [Signed integer representation](kernel-literals.md#the-two-signed-integer-constructors)
+
+Write the dividend as *a + bi* and the divisor as *c + di*. Multiplying both by *c − di* gives the real denominator *s = c² + d²*. Each rational square is nonnegative and is positive when its component is nonzero. Hence the error occurs exactly when *c* and *d* are both zero, for every dividend. On success the real numerator is *ac + bd* and the imaginary numerator is *bc − ad*. Multiplying the quotient back by *c + di* recovers the dividend. Its real numerator becomes *(ac + bd)c − (bc − ad)d = as*, and its imaginary numerator becomes *(ac + bd)d + (bc − ad)c = bs*.
+
+| Dividend | Divisor | Result |
+| --- | --- | --- |
+| 1 + 2*i* | 3 + 4*i* | 11/25 + (2/25)*i* |
+| ½ + ½*i* | ½ − ½*i* | *i*, with real component 0/1 |
+| Any value, including zero | 0 | `Err unit` |
+
+The Agda fixture implements the scalar operations over the existing canonical rational representation. It models `Err unit` as `nothing` and `Ok q` as `just q`. It proves for every input that division succeeds exactly when at least one divisor component has a nonzero numerator. It also computes the example quotients and multiplies ⅕ − ⅖*i* by 1 + 2*i* to recover 1. [Checked division fixture](../../examples/ComplexDivision.agda)
+
+Floating-point division needs its own contract for rounding, intermediate overflow, and exceptional values.
 
 ## Implementing math in Sigmal
 

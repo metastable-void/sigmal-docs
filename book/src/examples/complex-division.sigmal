@@ -1,0 +1,16 @@
+&{ Rat; Unit; } = .std.core.prelude;
+Complex = .complexArithmetic.Complex;
+&{ Result; add; sub; mul; reciprocal; } = .rationalOps;
+C = Complex 0 Rat;
+
+divide = \ (x : C) (y : C) -> Result C Unit = {
+    norm2 = add (mul y.re y.re) (mul y.im y.im);
+    ^ reciprocal norm2 {
+        Err(e) => Result.Err C Unit e;
+        Ok(k) => Result.Ok C Unit (&{
+            re = mul k (add (mul x.re y.re) (mul x.im y.im));
+            im = mul k (sub (mul x.im y.re) (mul x.re y.im));
+        });
+    }
+};
+divide
