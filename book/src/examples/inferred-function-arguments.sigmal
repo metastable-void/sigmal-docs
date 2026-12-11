@@ -1,0 +1,9 @@
+idAt = \ (T : $ { 0 }) (x : T) -> T = x;
+applyAt = \ (A : $ { 0 }) (f : A -> Nat -> A) (x : A) -> A = f x 7;
+keepFirst = \ (x : Nat) (_ : Nat) -> Nat = x;
+
+atNat = \ (A : $ { 0 }) (get : \ (T : $ { 0 }) -> A) -> A = get Nat;
+dropType = \ (_ : $ { 0 }) -> $ { 0 } = Nat;
+seven = \ (T : $ { 0 }) -> dropType T = 7;
+
+&{ first = applyAt _ keepFirst 23; second = atNat _ seven; }

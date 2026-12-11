@@ -119,6 +119,24 @@ An inference variable may be solved only by a term well typed in the scope where
 
 For example, let `same` take a type `A : $ { 0 }` followed by two values of type `A`. In `same _ flag count` with `flag : Bool` and `count : Nat`, the argument types already conflict. No choice of a lexical default can repair them. If a necessary constraint is still stuck when inference, eligible defaults, and numeral fallback have all stopped, the call fails checking.
 
+### Solving a type hole under a function binder
+
+A hole for `A : $ { 0 }` asks for one type in the scope of the call. Comparing two function types can produce an equation for that hole under an extra binder. The following unit assumes only `Nat` and returns 23 and 7. [Source fixture](../../examples/inferred-function-arguments.sigmal)
+
+```sigmal
+{{#include ../../examples/inferred-function-arguments.sigmal}}
+```
+
+In `applyAt _ keepFirst 23`, the domain of `keepFirst` fixes `A = Nat`. Now try `applyAt _ (idAt _)`. Write `B` for the inner hole. The supplied function has type `B -> B`, and the parameter requires `A -> (Nat -> A)`. Comparing domains gives `B = A`. Comparing codomains gives `B = Nat -> A`. Substituting the first equation into the second would require `A = Nat -> A`. The checker rejects the partial application even before anyone supplies `x`.
+
+No type in the finite function fragment solves that equation. In the normal form of a candidate for `A`, count the leading products by following their codomains. Moving the candidate under a fresh binder shifts variable references and preserves this count. Forming `Nat -> A` adds one product. Conversion of the two formed types would require identical normal forms and therefore identical counts.
+
+In `atNat _ seven`, comparing the result types under a fresh `T` gives `A = dropType T`. Reduction gives `Nat`, which is in scope at the hole. In `atNat _ idAt`, the proposed result type is `T -> T`. Both occurrences refer to the parameter introduced during comparison. There is no such `T` at the hole. The fact that the body of `atNat` eventually calls `get Nat` cannot change the type required of its argument.
+
+To check a fully determined candidate, normalize it in the comparison context. Remove the extra binders if every free reference comes from the hole’s original context. Preserve binders inside the candidate and adjust indices that cross the removed binders. Check the recovered type at the universe expected by the hole. For example, under fresh parameters `T : $ { 0 }` and `x : T`, a candidate `T` still refers to a private binder after removing `x`. A candidate `X -> X` using an outer `X` survives both removals. With inference variables still unresolved, retain an equation whose outcome could change after substitution. Exhausting the normalization budget leaves the check incomplete.
+
+The [checked scope test](../../examples/InferenceScope.agda) returns a type checked in the outer context and evidence that moving it back under all the comparison binders recovers the candidate by conversion. It also proves why the cyclic function argument above has no solution. The fixture covers any finite sequence of comparison binders in the finite function fragment, including a parameter whose type mentions an earlier one.
+
 ## Inference at a local definition
 
 Finish checking an ordinary local initializer before introducing its name. An annotation on the definition gives the initializer its expected type. Without an annotation, infer the initializer's type using the arguments, holes, and defaults at that definition. Later callers see that checked type. Checking the final expression of a block against an expected type can constrain a call in that expression.
