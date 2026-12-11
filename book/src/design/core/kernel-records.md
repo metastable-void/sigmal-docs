@@ -109,6 +109,20 @@ Check key distinctness after normalizing the key expressions. For example, with 
 
 The same check applies to a literal before matching its initializers to an expected record. A caller cannot supply two initializers for one key by choosing different spellings. For a proposed function of two unrestricted keys `k, j : Sym`, distinct binder names do not establish that a record containing both labels is well formed. The caller could pass the same symbol twice. Generic [projection justified by equality evidence](index.md#generic-projection-keys) illustrates how a branch can refine a key before checking a concrete record operation.
 
+### Forming a record type after refining its key
+
+A function can return different structural record types for different symbols. In this unit, both types have a Boolean field named `tag`. A witness `s : Slot k` identifies the other field. Its key is the text symbol `size` in the `Named` arm and the natural symbol 0 in the `Numbered` arm. The selected field has type `Nat` in both cases. [Source unit](../../examples/selected-record.sigmal)
+
+```sigmal
+{{#include ../../examples/selected-record.sigmal}}
+```
+
+To check `Row`, eliminate `s` with the constant motive that returns `$ { 0 }`. That universe lives in `$ { 1 }`. Check each arm under the index supplied by its constructor. In source, both arms refer to `k`. In checked core, each `RecT` contains the corresponding concrete key. Changing `sizeKey` to `TextSym "tag"` creates two fields with the same key in the `Named` arm. Formation fails there even if the caller requests only the numbered row.
+
+The other two matches have small motives. In `pack`, the motive `Row` gives each arm its expected record type. In `read`, the motive `Reader` puts the record argument inside the arm, where its type has reduced to the corresponding record. With an unknown witness, `Row k s` remains a match on `s`. Even the common field `tag` needs the checker to expose a record type before it can project it. A generic caller can pass a value of `Row k s` directly to `read k s` because the argument types already agree.
+
+The unit returns 7 and 11. Passing `named` to `read zeroKey Slot.Numbered` fails because the field keys differ. For an arbitrary `n`, matching on `s` proves that `read k s (pack n k s)` equals `n`. Each constructor branch reduces to the selected initializer. Knowing only `s : Slot sizeKey` leaves the match on `s` stuck, so reflexivity alone cannot prove that equation at the unknown witness. The [Agda fixture](../../examples/RecordKeyReplay.agda) checks record formation, initializer types, and the selected value under both witnesses, rejects the duplicate key, and proves the round trip by cases. [Generic projections](index.md#generic-projection-keys) · [Indexed match motives](type-system.md#checking-a-match-result)
+
 ## Structural comparison
 
 First check that each record type is well formed in its own declaration order. Require equal key sets. Compare the types at matching keys by conversion, identifying the field binders by key and preserving the identities of outer variables. One way to perform the comparison is to normalize each field type in its own context, representing earlier field variables by neutral references to their keys in *this* record. Compare those terms with corresponding field references identified. A nested record introduces its own binders, even if it reuses a key from the enclosing record. Two literals at the same record type compare at corresponding keys by conversion of their initializers.

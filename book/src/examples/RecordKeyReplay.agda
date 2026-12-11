@@ -179,3 +179,67 @@ module Cases where
 
   opaque-family : compareFamily 2 (var 2) ≡ done false
   opaque-family = refl
+
+module SelectedRows where
+  open import SequenceLiterals using (scalar; yes)
+  open import FunctionTyping using (param)
+  open import RecordLiteralChecking using (project; Projection)
+  module Keys = Labels (Compare.equal natEq)
+
+  tagKey sizeKey zeroKey : Key Nat
+  tagKey = text (scalar 116 yes ∷ scalar 97 yes ∷ scalar 103 yes ∷ [])
+  sizeKey = text (scalar 115 yes ∷ scalar 105 yes ∷ scalar 122 yes ∷ scalar 101 yes ∷ [])
+  zeroKey = natural 0
+
+  data Slot : Key Nat → Set where
+    named : Slot sizeKey
+    numbered : Slot zeroKey
+
+  -- Outer context, newest first: n : N, flag : B, N : U 0, B : U 0.
+  carriers = param (param nil (U 0)) (U 0)
+  Γ = param (param carriers (var 1)) (var 1)
+
+  shape : Key Nat → List (Entry (Key Nat))
+  shape k = fieldAt tagKey (var 3) ∷ fieldAt k (var 3) ∷ []
+
+  -- The second field type sees the first binder. Both initializers use Γ.
+  readPacked : Key Nat → Attempt Term
+  readPacked k = andThen (project 0 Γ fields values selected) (λ p → done (Projection.value p))
+    where
+    table = tagKey ∷ k ∷ []
+    fields = Keys.lower {table = table} (shape k) (λ m → m)
+    entries = fieldAt tagKey (var 1) ∷ fieldAt k (var 0) ∷ []
+    values = Keys.lower {table = table} entries (λ m → m)
+    selected = Keys.slot {table = table} {k = k} (later here)
+
+  field-value : ∀ {k} → Slot k → readPacked k ≡ done (var 0)
+  field-value named = refl
+  field-value numbered = refl
+
+  different-rows : Keys.compareCheckedKeys 0 Γ (shape sizeKey) (shape zeroKey) ≡ done false
+  different-rows = refl
+
+  duplicate : readPacked tagKey ≡ invalid
+  duplicate = refl
+
+  -- Each branch uses one of the two checked field layouts above.
+  record Payload (fieldKey : Key Nat) : Set where
+    constructor payload
+    field tag : Bool
+          value : Nat
+
+  Row : ∀ {k} → Slot k → Set
+  Row named = Payload sizeKey
+  Row numbered = Payload zeroKey
+
+  pack : ∀ {k} → Nat → (s : Slot k) → Row s
+  pack n named = payload true n
+  pack n numbered = payload true n
+
+  read : ∀ {k} (s : Slot k) → Row s → Nat
+  read named = Payload.value
+  read numbered = Payload.value
+
+  round-trip : ∀ {k} n (s : Slot k) → read s (pack n s) ≡ n
+  round-trip n named = refl
+  round-trip n numbered = refl

@@ -1,0 +1,25 @@
+&{ ... } = .std.core.prelude;
+sizeKey = TextSym "size";
+zeroKey = NatSym 0;
+Slot = \ (k : Sym) -> $ { 0 } = #{
+    Named : Slot sizeKey;
+    Numbered : Slot zeroKey;
+};
+
+Row = \ (k : Sym) (s : Slot k) -> $ { 0 } = ^ s {
+    Named => &{ tag : Bool; @{ k } : Nat; };
+    Numbered => &{ tag : Bool; @{ k } : Nat; };
+};
+pack = \ (n : Nat) (k : Sym) (s : Slot k) -> Row k s = ^ s : Row {
+    Named => &{ tag = Bool.True; @{ k } = n; };
+    Numbered => &{ tag = Bool.True; @{ k } = n; };
+};
+Reader = \ (k : Sym) (s : Slot k) -> $ { 0 } = Row k s -> Nat;
+read = \ (k : Sym) (s : Slot k) -> Reader k s = ^ s : Reader {
+    Named => \ (r : Row sizeKey Slot.Named) -> Nat = r.@{ k };
+    Numbered => \ (r : Row zeroKey Slot.Numbered) -> Nat = r.@{ k };
+};
+
+named = pack 7 sizeKey Slot.Named;
+numbered = pack 11 zeroKey Slot.Numbered;
+&{ first = read sizeKey Slot.Named named; second = read zeroKey Slot.Numbered numbered; }
