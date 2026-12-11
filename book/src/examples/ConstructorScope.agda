@@ -161,3 +161,79 @@ module Indexed where
               (∀ k (z : D 0) → P 0 z → P k (step k z)) → ∀ n (v : D n) → P n v
   eliminate P b s .0 base = b
   eliminate P b s .k (step k z) = s k z (eliminate P b s 0 z)
+
+-- Qualification starts with a checked receiver and a resolved constructor.
+-- Only arguments from the receiver's uniform prefix can be carried over.
+module Qualification where
+  qualify : Nat → Term → List Term → Maybe Term
+  qualify _ ctor [] = just ctor
+  qualify zero _ (_ ∷ _) = nothing
+  qualify (suc remaining) ctor (a ∷ args) = qualify remaining (App ctor a) args
+
+  -- A paired family head D : (A : U 0) → A → U 0. The two source
+  -- signatures for Mark both become (A : U 0) → (x : A) → D A x.
+  kind = Pi (U 0) (Pi (var 0) (U 0))
+  markType = Pi (U 0) (Pi (var 0) (App (App (var 2) (var 1)) (var 0)))
+  withMark = param (param nil kind) markType
+  -- Extend with a type A and an element x. Nearest entries: x, A, Mark, D.
+  Γ = param (param withMark (U 0)) (var 0)
+  ctor = var 2
+  A = var 1
+  x = var 0
+  bothArgs = A ∷ x ∷ []
+  result = App (App (var 3) A) x
+
+  first-argument : ∀ remaining → qualify (suc remaining) ctor (A ∷ []) ≡ just (App ctor A)
+  first-argument remaining = refl
+
+  two-parameters : qualify 2 ctor bothArgs ≡ just (App (App ctor A) x)
+  two-parameters = refl
+
+  one-parameter-one-index : qualify 1 ctor bothArgs ≡ nothing
+  one-parameter-one-index = refl
+
+  ordinary-call : outcome (WithBudget.replay 0 Γ result (App (App ctor A) x)) ≡ accepted
+  ordinary-call = refl
+
+  wrong-field-type : outcome (WithBudget.replay 0 Γ result (App (App ctor A) A)) ≡ rejected
+  wrong-field-type = refl
+
+  -- For the constant motive returning A, the indexed branch receives a
+  -- field v : A. The parameter-only branch takes no arguments.
+  branch = Lam A (ren suc A) (var 0)
+  indexed-branch : outcome (WithBudget.replay 0 Γ (Pi A (ren suc A)) branch) ≡ accepted
+  indexed-branch = refl
+
+  fixed-branch : outcome (WithBudget.replay 0 Γ A branch) ≡ rejected
+  fixed-branch = refl
+
+module FieldLevels where
+  open import Agda.Builtin.Nat using (_<_)
+  open import Agda.Builtin.Bool using (true; false)
+  open import FunctionTyping using (Valid; nil✓; param✓; universe′; atLevel)
+  open import FunctionChecking using (incomplete; module Requests; module Rules)
+  open import FunctionNormalization using (Outcome; unfinished)
+  open import ReplayBudget using (limited)
+
+  -- The starting context already contains the checked uniform parameters.
+  -- Each checked field binds its value in the types of the remaining fields.
+  checkFields : ∀ {Γ} → Nat → Nat → Valid Γ → List Term → Outcome
+  checkFields _ _ _ [] = accepted
+  checkFields fuel level g (t ∷ ts) with Requests.run (limited fuel) (Rules.formationOf g (Rules.infer g t))
+  ... | incomplete _ = unfinished
+  ... | no _ = rejected
+  ... | yes (atLevel j p) with level < j
+  ...   | true = rejected
+  ...   | false = checkFields fuel level (param✓ g p) ts
+
+  type-parameter : checkFields 0 0 (param✓ nil✓ (universe′ 0)) [] ≡ accepted
+  type-parameter = refl
+
+  type-field-too-large : checkFields 0 0 nil✓ (U 0 ∷ []) ≡ rejected
+  type-field-too-large = refl
+
+  type-field-at-one : checkFields 0 1 nil✓ (U 0 ∷ []) ≡ accepted
+  type-field-at-one = refl
+
+  type-and-item : checkFields 0 1 nil✓ (U 0 ∷ var 0 ∷ []) ≡ accepted
+  type-and-item = refl

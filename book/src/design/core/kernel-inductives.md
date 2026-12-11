@@ -127,6 +127,17 @@ The first kernel checks one family at a time. Its core declaration supplies a pa
 
 At a fixed finite result level, every stored constructor field must have a type whose universe is at most that level. For example, storing `X : (U 0)` requires at least level one. An external parameter `A : (U 0)` shared by every constructor does not itself constitute a stored field. A family at level zero can store an element of `A`. Formation does not coerce a low-universe type argument into a higher expected universe.
 
+For example, check these declarations separately.
+
+```sigmal
+FixedType = \ (A : $ { 0 }) -> $ { 0 } = #{ Mark; };
+StoredType = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Mark : \ (B : $ { 0 }) -> StoredType B;
+};
+```
+
+`FixedType` checks. Its uniform parameter chooses the family instance and `Mark` has no fields. In `StoredType`, the constructor takes its own type `B` as a field. Using that field as the result index still requires checking its storage bound. Its type `$ { 0 }` lives at level one, so the declaration fails. Changing the result universe of `StoredType` to `$ { 1 }` suffices. Check field types in telescope order after the uniform parameters enter scope. The [field-level fixture](../../examples/ConstructorScope.agda) also checks a level-one constructor that stores `B : $ { 0 }` followed by `x : B`. The same parameter and field roles govern [constructor qualification](matches.md#where-constructor-qualification-stops).
+
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
 
 | Field shape | Check and recursive children |

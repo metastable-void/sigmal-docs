@@ -64,6 +64,31 @@ one = prepend 0 7 empty;
 
 The expression `Nil` binds `xs` to the empty list. The pattern `Nil` matches the empty vector. The partial application `prepend` fixes the element type and still expects the tail length, element, and tail. Replacing `Vec.Nil Nat` in the definition of `empty` with bare `Nil` fails because the lexical value has type `List Nat`. Without the first binding or another lexical import, bare `Nil` in the definition of `xs` is unbound even at that expected type. [Core constructor references](kernel-inductives.md#core-forms)
 
+### Where constructor qualification stops
+
+A producer exports two structural families. Each has a constructor called `Mark`. Calling either constructor takes a type `A` and a value of that type.
+
+```sigmal
+Fixed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{ Mark; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+&{ Fixed = Fixed; Indexed = Indexed; }
+```
+
+The two introductions differ in what they give a match arm. The shorthand in `Fixed` returns `Fixed A x` using both header parameters. Its constructor has no fields. In `Indexed`, the result uses the constructor’s field `v` at the second position, so only `A` is uniform. With the standard `Nat` in scope, the client below imports the producer as `.stamps` and returns 7. [Inferring the parameter prefix](kernel-inductives.md#inferring-the-parameter-prefix)
+
+```sigmal
+&{ Fixed; Indexed; } = .stamps;
+p : Fixed Nat 7 = (Fixed Nat 7).Mark;
+i : Indexed Nat 7 = (Indexed Nat).Mark 7;
+^ p { Mark => ^ i { Mark(k) => k; }; }
+```
+
+Qualification uses the producer’s checked parameter and index telescopes. If the receiver exposes `D a₁ … aⱼ` and those arguments fill only uniform parameter slots, `.Mark` expands to `(ctor D Mark) a₁ … aⱼ`. Apply the arguments once, in order, substituting each into the remaining parameter and field types. Here both `(Fixed Nat).Mark` and `(Indexed Nat).Mark` next expect a `Nat`. In `(Indexed Nat 7).Mark`, the receiver has supplied an index. Reject that qualification even though only one constructor can return a value at index 7. Binding `J = Indexed Nat 7;` gives the same rejection for `J.Mark`.
+
+If a consumer flattens both constructor signatures to `(A : U 0) → (z : A) → D A z` under a shared family head `D`, it loses the distinction. Assigning `i` to a variable of type `Fixed Nat 7` must fail the [structural family comparison](kernel-inductives.md#comparing-separately-declared-families). The [qualification fixture](../../examples/ConstructorScope.agda) uses that same flattened signature for both inputs. It checks the qualified calls and the branch types. For a constant motive returning `A`, the kernel expects a branch of type `A` for `Fixed` and `A -> A` for `Indexed`.
+
 ## Binding constructor fields
 
 In a match arm, write the key alone for a nullary constructor, as in `unit => 7;`. A standalone binding needs parentheses, as in `unit() = v;`, since `unit = v;` defines an ordinary name. Either pattern can eliminate a value of standard `Unit`, which has just that one constructor. [Destructuring bindings](syntax.md#destructuring-bindings)
