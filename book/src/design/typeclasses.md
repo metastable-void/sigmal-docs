@@ -166,4 +166,4 @@ Two dictionaries of type `Monad Option` can produce different results from the s
 
 For `m : Monad Option`, evaluate `m.bind Nat Nat (m.pure Nat 3) (m.pure Nat)`. With the first dictionary the result is `Option.Some Nat 3`. With the second it is `Option.None Nat`. Replacing that call with `m.pure Nat 3` would change the second program's result. The left-identity law would justify this rewrite only for an implementation that satisfies it.
 
-The compiler may inline a projection or specialize a known dictionary. Any optimization must preserve the caller's choice of implementation. Any future notation for monadic sequencing must desugar to operations on an explicit dictionary.
+The compiler may inline a projection or specialize a known dictionary. Any optimization must preserve the caller's choice of implementation. Any future notation for monadic sequencing must desugar to operations on an explicit dictionary. The [Free sequencing proof](effects.md#sequencing-under-a-stateful-handler) gives the laws for one dictionary and checks the resulting request traces.

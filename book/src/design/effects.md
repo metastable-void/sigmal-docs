@@ -64,6 +64,16 @@ The dictionary type lives in `$ { 1 }`. Each operation quantifies over small typ
 
 The interpreter below can return a computation in a smaller carrier `M : $ { 0 } -> $ { 0 }`. Its `m.bind` sequences that carrier. Supplying the small-carrier dictionary where the displayed `Free` dictionary is required fails the carrier-type check.
 
+### Sequencing under a stateful handler
+
+Consider a sequential handler that receives the request and its current state. Each request records one event and leaves an updated state. The handler either supplies an answer at the declared type or halts with a reason. A run records the events in order and ends with the final state and either the returned value or the halt reason.
+
+Running `bind p k` preserves the events of `p`. If `p` returns `a`, execution continues with `k a` in the state left by `p`. If `p` halts, the run ends with the same event sequence, state, and reason. For this handler model, binding `p` to `pure` therefore preserves the entire run. The two groupings of successive binds with `k` and `l` also have identical runs. Binding `Pure a` to `k` already reduces to `k a`.
+
+To check the step case, take an arbitrary frame `f`. Binding rebuilds the frame. Its answer type and request project to `f.X` and `f.op`, so the handler receives the same request in the same state on both sides. A halt settles that branch. A returned answer `x` selects the child `f.k x`, where induction applies at the updated state. The proof compares the runs pointwise, even when the frame’s fields remain unknown. [Checked sequencing laws](../examples/FreeSequencing.agda) · [Rebuilding an opaque record](core/kernel-records.md#rebuilding-a-record-from-its-projections)
+
+A different dictionary can have the same type and fail these laws. Suppose its `bind` issues each request in `p` twice, discards the first answer, and uses the second. Let the handler record its counter on each request and increment it before supplying the answer. From counter zero, one request for `Unit` followed by `pure` returns the unit value in both dictionaries. The specified bind records `[0]` and finishes at one. The other records `[0, 1]` and finishes at two. A compiler applying these laws to a target must also preserve any observable allocation, borrow, and cleanup obligations. Handlers that can wait or invoke a continuation more than once need a proof covering those behaviors. [Laws and optimization](typeclasses.md#laws-and-optimization)
+
 ## Interpretation
 
 A handler translates a request for an answer of type `X` into a computation of type `M X`. The caller chooses `M` and supplies its sequencing operations. For `Op` and `M` of type `$ { 0 } -> $ { 0 }`, the handler is an ordinary record.

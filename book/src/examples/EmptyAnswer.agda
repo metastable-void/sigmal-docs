@@ -6,10 +6,18 @@ open import Agda.Builtin.Equality using (_≡_; refl)
 open import ErrorContinuation using (Result; ok; err)
 open import NaturalCoverage using (Empty; Unit; unit)
 
--- The Step arguments are the three fields of the Sigmal request frame.
+record Frame (Op : Set → Set) (R : Set₁) : Set₁ where
+  constructor frame
+  field
+    Answer : Set
+    operation : Op Answer
+    resume : Answer → R
+
 data Free (Op : Set → Set) (A : Set) : Set₁ where
   pure : A → Free Op A
-  step : (X : Set) → Op X → (X → Free Op A) → Free Op A
+  issue : Frame Op (Free Op A) → Free Op A
+
+pattern step X op k = issue (frame X op k)
 
 module Requests (Op : Set → Set) where
   ask : (X : Set) → Op X → Free Op X
@@ -27,7 +35,8 @@ module Requests (Op : Set → Set) where
 
   fromAnswers : Answers → Extract
   fromAnswers answer A (pure a) = a
-  fromAnswers answer A (step X op k) = fromAnswers answer A (k (answer X op))
+  fromAnswers answer A (issue f) =
+    fromAnswers answer A (Frame.resume f (answer (Frame.Answer f) (Frame.operation f)))
 
   one-request : (answer : Answers) (X : Set) (op : Op X) →
                 fromExtract (fromAnswers answer) X op ≡ answer X op
@@ -38,7 +47,8 @@ module Requests (Op : Set → Set) where
 
   bind : {A B : Set} → Free Op A → (A → Free Op B) → Free Op B
   bind (pure a) next = next a
-  bind (step X op k) next = step X op (λ x → bind (k x) next)
+  bind (issue f) next =
+    step (Frame.Answer f) (Frame.operation f) (λ x → bind (Frame.resume f x) next)
 
 -- This model has two terminal outcomes and no pending requests.
 module Terminal (Reason : Set) where
@@ -50,8 +60,9 @@ module Terminal (Reason : Set) where
 
   run : {A : Set} → Free Outcome A → Outcome A
   run (pure a) = returned a
-  run (step _ (returned x) k) = run (k x)
-  run (step _ (halted why) k) = halted why
+  run (issue f) with Frame.operation f
+  ... | returned x = run (Frame.resume f x)
+  ... | halted why = halted why
 
   after-abort : {A B : Set} (why : Reason) (next : A → Free Outcome B) →
                 run (bind (stopAt (halted why) A) next) ≡ halted why
@@ -89,7 +100,8 @@ module TwoChoices where
 
   firstThenRight : Extract
   firstThenRight A (pure a) = a
-  firstThenRight A (step _ (l , r) k) = fromAnswers right A (k l)
+  firstThenRight A (issue f) with Frame.operation f
+  ... | l , r = fromAnswers right A (Frame.resume f l)
 
   two : Free Pair Bool
   two = step Unit (unit , unit) (λ _ → ask Bool (false , true))
