@@ -35,7 +35,7 @@ llvm-objdump --macho --dylibs-used libprobe.dylib
 llvm-nm -m libprobe.dylib
 ```
 
-On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. The [Windows console executable](operating-systems.md#an-x86-64-windows-console-executable) calls the DLL export and compares its result with the direct platform call. It has been exercised under Wine. The native Windows and macOS checks still require running the corresponding library on that OS. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
+On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. The [Windows console executable](operating-systems.md#an-x86-64-windows-console-executable) calls the DLL export and compares its result with the direct platform call. It has been exercised under Wine. The [arm64 macOS executable](operating-systems.md#an-arm64-macos-executable) links a C caller against the dylib and records where to load it. Native execution on each OS remains open. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
 
 ### Runtime helpers introduced by LLVM
 

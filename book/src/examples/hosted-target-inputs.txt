@@ -41,6 +41,13 @@ define i32 @read_pid() {
     %pid = call i32 @getpid()
     ret i32 %pid
 }
+;--- macos-caller.c
+extern int getpid(void);
+extern int read_pid(void);
+
+int main(void) {
+    return read_pid() == getpid() ? 42 : 37;
+}
 ;--- system.tbd
 --- !tapi-tbd
 tbd-version: 4

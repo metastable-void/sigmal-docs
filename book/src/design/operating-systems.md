@@ -137,6 +137,24 @@ To run the three cases, put a copy of the same executable in each of three clean
 
 All three cases ran under Wine 10 on Linux. The first two returned 42 and 37. Wine identified the missing DLL and reported loader status `C0000135` in the third case. Running the same artifacts on native Windows remains an open target check.
 
+## An arm64 macOS executable
+
+A C caller can link against the `read_pid` export on macOS. The [fixture](../examples/hosted-target-inputs.txt) declares the two functions it calls. Its `main` compares the ID returned by `read_pid()` with the one returned by `getpid()` and returns 42 if they agree or 37 if they differ.
+
+Start in the fixture directory after [building the macOS library](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk). Clang compiles the caller without headers. LLD links the caller object, the library, and the text stub for `libSystem`. The two version arguments set the minimum macOS version and the SDK version recorded in the executable. The link takes both numbers from the target profile.
+
+```sh
+clang --target=arm64-apple-macosx13.0.0 -std=c11 -O2 -nostdinc \
+  -c macos-caller.c -o macos-caller.o
+ld64.lld -arch arm64 -platform_version macos 13.0 13.0 -fixup_chains -Z \
+  -fatal_warnings -rpath @executable_path -o check-pid macos-caller.o libprobe.dylib system.tbd
+llvm-objdump --macho --private-headers --chained-fixups check-pid
+```
+
+LLVM and LLD 20.1.8 on Linux produced an arm64 executable with an `LC_MAIN` entry, the dynamic loader `/usr/lib/dyld`, and two imports. The fixups bind `_getpid` to `libSystem` and `_read_pid` to `libprobe`. The latter library has the install name `@rpath/libprobe.dylib`. The executable’s run path, `@executable_path`, lets the loader look beside the executable for that library. [Apple’s run-path dependent libraries](https://developer.apple.com/library/archive/documentation/DeveloperTools/Conceptual/DynamicLibraries/100-Articles/RunpathDependentLibraries.html)
+
+Omitting `libprobe.dylib` leaves `_read_pid` unresolved. Omitting `system.tbd` leaves `_getpid` unresolved. Compiling the same caller for `arm64-apple-ios16.0-simulator` makes LLD reject its platform even though the CPU matches. Native execution remains open. To exercise the runtime path on arm64 macOS 13 or later, put `libprobe.dylib` beside `check-pid` and run `./check-pid`. The expected exit status is 42.
+
 ## An x86-64 UEFI application loaded from memory
 
 On this target the linker produces a PE32+ image with the EFI application subsystem. The firmware calls its entry point using the x64 `EFIAPI` convention. The first argument is the application’s image handle, the second is a pointer to its EFI system table, and the result is an `EFI_STATUS`. A Sigmal entry adapter can accept this ABI and lend the program just the fields and services it uses. [UEFI image entry points](https://uefi.org/specs/UEFI/2.10/04_EFI_System_Table.html) · [Rust’s UEFI target](https://doc.rust-lang.org/rustc/platform-support/unknown-uefi.html)
