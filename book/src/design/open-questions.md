@@ -106,6 +106,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 94 (settled) | [Can `&` name the projected field immediately before match arms?](core/matches.md#where-a-match-header-ends) | Yes. After a dot it supplies the key. At the start of an operand, `&` followed by a brace introduces a record. |
 | 95 (settled) | [Which `=` starts the initializer when the annotation is a match with a lambda in its header?](core/matches.md#a-lambda-inside-the-header-of-an-annotated-definition) | The unfinished match consumes its header and arms. The lambda can have its own body, and the `=` after the complete annotation starts the initializer. |
 | 96 (settled) | [Which binding does a leading doc comment describe?](core/source-tokens.md#which-binding-a-doc-comment-describes) | It describes the following named definition, including when the comment starts on the previous definition’s line. |
+| 97 (settled) | [Can a later field constrain the type of an earlier initializer?](core/syntax.md#when-a-later-field-determines-an-earlier-fields-type) | Yes. Use the later call’s argument type and ordinary reduction, then emit well-scoped local bindings in written order. |
 
 ## Core and proof checking
 

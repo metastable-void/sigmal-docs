@@ -102,15 +102,19 @@ preserves : ∀ {Γ Δ k σ xs v A} {T : Telescope Γ} {layout : Layout T xs} �
 preserves (checked typed tail) head = typed
 preserves (checked typed tail) (next s) = preserves tail s
 
-project : (budget : Nat) (Γ : Context) (fields entries : List Field) (k : Nat) →
-          Attempt (Projection Γ k entries)
-project budget Γ fields entries k =
-  andThen (inspect (Rules.validateContext Γ)) λ g →
-  andThen (check g [] fields) λ T →
+projectIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) (k : Nat) →
+            Attempt (Projection Γ k entries)
+projectIn budget g fields entries k =
+  andThen (Using.check (WithBudget.service budget) g [] fields) λ T →
   andThen (align T entries) λ layout →
   andThen (Verify.values budget g (assignment (base g)) T layout) λ full →
   andThen (locate k var T layout) λ { (v , A , s) → done (found v A (source-at s) (preserves full s)) }
-  where open Using (WithBudget.service budget) using (inspect; check)
+
+project : (budget : Nat) (Γ : Context) (fields entries : List Field) (k : Nat) →
+          Attempt (Projection Γ k entries)
+project budget Γ fields entries k =
+  andThen (Using.inspect (WithBudget.service budget) (Rules.validateContext Γ)) λ g →
+  projectIn budget g fields entries k
 
 -- Once the earlier literal projections compute, conversion carries the
 -- initializer to the field type expressed with those projections.

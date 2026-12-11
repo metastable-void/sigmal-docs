@@ -113,6 +113,8 @@ Finish checking an ordinary local initializer before introducing its name. An an
 
 For example, with no defaults in scope, `n = identity 0 _ 7;` binds `n : Nat`. A later `takeByte n` fails. Writing `n : U8 = identity 0 _ 7;` fixes the type at the definition and the call succeeds. Writing `takeByte { identity 0 _ 7 }` also succeeds because the call inside the block is its final expression. In `takeByte { n = identity 0 _ 7; n }` the initializer has already fixed `n : Nat`.
 
+An expected record type can constrain holes in its field initializers. An ordinary definition inside an initializer still finishes at its own boundary. With a type default of `Nat`, writing `item = { t = identity 0 _ _; t };` fixes `t` at `Nat` even when the record requires a byte. [Record initializer example](syntax.md#when-a-later-field-determines-an-earlier-fields-type)
+
 <a id="whole-number-fallback"></a>
 
 ## Numeric literal fallback

@@ -1,0 +1,16 @@
+identity = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
+Packet = &{ A : $ { 0 }; item : A; copy : A; };
+
+_ ($ { 0 }) = Nat;
+_ (Nat) = 37;
+_ (U8) = 17;
+
+checked : Packet = &{ item = identity 0 _ _; copy = item; A = U8; };
+inferred = &{ item = identity 0 _ _; copy = item; A = U8; };
+chooseByte = \ (_ : U8) -> $ { 0 } = U8;
+selected : Packet = &{ item = 7; A = chooseByte item; copy = item; };
+
+byte : U8 = checked.copy;
+count : Nat = inferred.copy;
+seven : U8 = selected.copy;
+&{ byte = byte; count = count; seven = seven; }

@@ -284,6 +284,22 @@ Elaborate references to earlier initializers through fresh local definitions. Fo
 
 Record compatibility requires exactly the expected set of keys and convertible corresponding field types. A function taking `&{ a : Nat; b : Nat; }` rejects a record with an additional field `c`. Given such a record `r`, the caller can explicitly pass `&{ a = r.a; b = r.b; }`. This also makes the selection visible to ownership checking when a field is noncopyable.
 
+### When a later field determines an earlier field's type
+
+Suppose a record expects `x : A` and `chooseByte : U8 -> $ { 0 }` always returns `U8` by reduction. The literal `&{ x = 7; A = chooseByte x; }` checks. The call requires its argument `x` to have type `U8`, so the checker can type the literal `7` before binding `x`. The expected field type reduces to `U8` as well. The two core bindings, in order, are `x₀ : U8 = 7` and `a₀ : $ { 0 } = chooseByte x₀`. Each right-hand side uses only names in scope at that point.
+
+The argument type alone cannot justify the record. If the function instead returns `Nat`, the expected field type reduces to `Nat` and the supplied byte fails the check. An opaque function with the same signature leaves the required conversion unproved. With the original `chooseByte`, replacing `7` with `300` fails the range check for `U8`.
+
+Use the expected record's field constraints before choosing defaults for initializer holes. The following compile unit assumes `Nat` and `U8` are in scope. [Source fixture](../../examples/record-initializers.sigmal)
+
+```sigmal
+{{#include ../../examples/record-initializers.sigmal}}
+```
+
+In `checked`, the expected type of `item` reduces to the supplied `U8`. This settles the first hole of `identity 0 _ _`, and the second takes the byte default, 17. In `inferred`, the initializer has no expected field type. Its holes take the type default `Nat` and then the value default 37. In both records, `copy` refers to the preceding `item`. The unit returns 17, 37, and 7 in its three named fields.
+
+The [Agda fixture](../../examples/RecordInitializers.agda) starts with resolved keys and candidate local types. It checks the local bindings in written order and the resulting field references against the expected record. Its cases exercise default lookup, reduction of the selector, and rejection of a separately bound value whose type is already fixed.
+
 ### Inferring a record value's type
 
 When a literal has no expected record type, check its initializers in source order. Each new field has the type inferred for its initializer. Substitute the already bound field values into that type to express it in the enclosing context. Preserve dependencies on enclosing parameters, and introduce no dependency between public fields just because one initializer used another.
