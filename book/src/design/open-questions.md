@@ -101,6 +101,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 89 (settled) | [How does a match inspect a constructor field?](core/matches.md#matching-a-field-with-a-second-match) | Each arm names one constructor and binds its fields. Use a second explicit `^` match to inspect a field. A match has at most one arm per normalized constructor key. |
 | 90 (settled) | [What type holds a chosen number of low bits?](core/numbers.md#extracting-a-chosen-number-of-bits) | At positive width `k`, extracting low bits from `Int` yields `Fin (2^k)`. Convert `Fin 256` explicitly to `U8` at eight bits. |
 | 91 (settled) | [May a strong cycle retain a handle whose close is owed?](ownership.md#reference-cycles-and-an-owed-close) | Safe shared ownership requires a separate cleanup owner or checked evidence that the cycle will be broken in time to perform the promised close. |
+| 92 (settled) | [Does exchanging independent record initializers change their anonymous brands?](core/symbols.md#exchanging-fields-that-introduce-nominal-types) | Preserve each brand by its resolved public field key when the initializers and their dependencies remain the same after resolution. |
 
 ## Core and proof checking
 

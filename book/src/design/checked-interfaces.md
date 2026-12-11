@@ -142,6 +142,8 @@ The result has fields `shared = 5`, `first = 7`, and `second = 11`. Checking `.r
 
 An implementation can reorder its private site table if each reference still resolves to its producer’s introduction. The [Agda fixture](../examples/LocalSiteReplay.agda) checks a three-site table before and after renumbering. Swapping two resolved introductions changes the result. Erasing their origins during substitution loses the distinction between one introduction used twice and two independent introductions. Given the correspondence to binders, the fixture shows how to form each key from the owner’s normalized body and recover the same result on replay. [Forming keys from the normalized declaration](core/symbols.md#referring-to-a-site-in-its-own-normalized-declaration)
 
+The same pinned producer underlies both clients here. Across two builds of one logical unit, a reader can also compare the verified types after the producer [exchanges independent fields](core/symbols.md#exchanging-fields-that-introduce-nominal-types). Each build supplies its own declaration and dependencies for that comparison.
+
 ### Replaying a function with a transparent type dependency
 
 Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a function of type `T -> $ { 0 }` and supplies the core body for `\ (x : T) -> $ { 0 } = x`. Whether that body checks depends on what the producer supplies.
