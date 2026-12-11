@@ -63,6 +63,40 @@ brandedReduction key A x P y = refl
 rewrap : ∀ {key} {R : Set} (x : Branded key R) → wrap (unpack x) ≡ x
 rewrap (wrap r) = refl
 
+module Destructure (key : N) where
+  Box = Branded key Package
+
+  projected-type : Box → Set
+  projected-type p = Carrier (unpack p)
+
+  matched-type : Box → Set
+  matched-type (wrap r) = Carrier r
+
+  selected : (p : Box) → projected-type p
+  selected p = item (unpack p)
+
+  -- The explicit motive is checked for an arbitrary package.
+  eliminate : ∀ {ℓ} (P : Box → Set ℓ) → ((r : Package) → P (wrap r)) → (p : Box) → P p
+  eliminate P arm (wrap r) = arm r
+
+  matched : (p : Box) → projected-type p
+  matched = eliminate projected-type item
+
+  at-matched-type : (p : Box) → matched-type p
+  at-matched-type = eliminate matched-type item
+
+  values-agree : (p : Box) → selected p ≡ matched p
+  values-agree = eliminate (λ p → selected p ≡ matched p) (λ r → refl)
+
+  types-agree : (p : Box) → projected-type p ≡ matched-type p
+  types-agree = eliminate (λ p → projected-type p ≡ matched-type p) (λ r → refl)
+
+  convert-item : (p : Box) → projected-type p → matched-type p
+  convert-item = eliminate (λ q → projected-type q → matched-type q) (λ r x → x)
+
+  at-constructor : (r : Package) (x : Carrier r) → convert-item (wrap r) x ≡ x
+  at-constructor r x = refl
+
 record Cell (A : Set) : Set where
   constructor cell
   field value : A

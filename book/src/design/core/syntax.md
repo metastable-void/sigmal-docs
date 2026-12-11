@@ -290,11 +290,36 @@ head = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = {
 
 The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons(k, x, tail) => x; }`. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found(n) = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap(row) = u;` to bind its structural payload when `u` has that branded struct type.
 
-Use the ordinary match’s branch refinements, ownership checks, and result-type rules. The selected arm must check at the given indices, its field count must agree, and every other constructor must be excluded by the existing coverage rules. Optimizing a known scrutinee to a constructor cannot discharge coverage by itself. A family with no constructors requires an empty match. No runtime failure case is generated for a binding. At a neutral scrutinee, its elaborated match can stay neutral. If the tail needs a dependent motive that ordinary checking cannot recover, write the match with its motive explicitly. Refinements and pattern-bound names stay inside the tail. The enclosing expression has the motive applied to the original scrutinee.
+Use the ordinary match’s branch refinements, ownership checks, and result-type rules. The selected arm must check at the given indices, its field count must agree, and every other constructor must be excluded by the existing coverage rules. Optimizing a known scrutinee to a constructor cannot discharge coverage by itself. A family with no constructors requires an empty match. No runtime failure case is generated for a binding. At a neutral scrutinee, its elaborated match can stay neutral. As in an ordinary match without a motive annotation, check the tail at a common result type in the enclosing scope. To give the branch a result type that varies with the scrutinee, write the match with its motive explicitly. Refinements and pattern-bound names stay inside the tail.
 
 At compile-unit level the tail comprises the remaining definitions and final expression, with the usual implicit unit result when the final expression is absent. The compile unit returns that value. Both bindings preserve the original source scope. A following definition cannot bind the same name again. A constructor binding between two lexical default registrations does not create an inner scope in which the second registration could shadow the first. [Binding constructor fields](matches.md#binding-constructor-fields) · [Coverage for indexed matches](type-system.md#coverage-for-indexed-matches)
 
 The [complete example](../../examples/destructuring-bindings.sigmal) opens a pair with `Wrap(fields) = pair;`, selects two fields, and passes them to indexed constructors. It returns 3, 7, and 0. `Reading Bool.True` admits only `On`, and `Reading Bool.False` admits only `Off`. The [checked coverage fixture](../../examples/DependentReductions.agda) exercises both eliminations. With the Boolean index left arbitrary, a reader with only the `On` arm fails coverage.
+
+#### Returning a field whose type is stored in the same struct
+
+Suppose a branded struct stores a small type and a value of that type. A selective binding can return the value even when it omits the type field.
+
+```sigmal
+Package = &@{} { Carrier : $ { 0 }; item : Carrier; };
+carrier = \ (p : Package) -> $ { 0 } = p.Carrier;
+selected = \ (p : Package) -> carrier p = { &{ item = x; } = p; x };
+matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap(r) => r.item; };
+```
+
+In `selected`, the temporary for the receiver is a transparent local definition. The type of `x` therefore converts to `p.Carrier`. In `matched`, the branch has a fresh payload `r`. The result family `carrier` gives that branch the expected type `carrier (Package.Wrap r)`, which reduces to `r.Carrier`. The caller receives a value of type `carrier p`.
+
+A standalone constructor binding can also return the stored **type**. Here its tail has the common result type `$ { 0 }` in the enclosing scope.
+
+```sigmal
+matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap(r) = p; r.Carrier };
+readAtMatched = \ (p : Package) -> matchedCarrier p =
+    ^ p : matchedCarrier { Wrap(r) => r.item; };
+```
+
+If `matched` instead uses the body `{ Wrap(r) = p; r.item }`, it fails. Its return annotation supplies the fixed result type `carrier p`. That would require `r.item : carrier p` for every payload `r` with the original `p` fixed. Inferring `r.Carrier` as the type of the whole block would leave `r` out of scope. The explicit motive in `matched` supplies the required connection. [Checking a match result](type-system.md#checking-a-match-result)
+
+At `Package.Wrap r`, both carriers reduce to `r.Carrier`. For an unknown `p`, replacing the body of `readAtMatched` with `selected p` fails. Its expected type `matchedCarrier p` matches on the package. Its inferred type `carrier p` projects from the extracted payload. A caller can convert between them by matching on the package. [Passing a value between the two carriers](kernel-inductives.md#passing-a-value-between-projected-and-matched-carriers)
 
 ### Destructuring nominal values
 
@@ -306,7 +331,7 @@ For a branded struct, an expected type or its public `Wrap` constructor determin
 
 The result contains standard `Bool.True` and two sevens. Replacing `asBool Copy.True` with `Copy.True` gives that field type `Copy`. At an expected type of standard `Bool` the replacement fails. A caller holding `Reply.Missing` can use the same match and get zero.
 
-A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. The match `^ x { Wrap(r) => r.value; }` reads the same field as `x.value`. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
+A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. On that value, both `^ x { Wrap(r) => r.value; }` and `x.value` reduce to 7. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
 
 A wildcard binds the payload’s named fields. The constructor itself adds no field. To require a particular identity, give the input its nominal type.
 

@@ -289,6 +289,23 @@ Two packages can have the same brand and still store different types. Take indep
 
 For `Box Nat`, the match `^ b { Wrap(x) => x; }` elaborates to the ordinary family eliminator with parameters `[brand, Nat]`, no indices, constant motive `Nat`, and branch `λ x. x`. It reduces to `7` on `Box.Wrap Nat 7`. The source pattern contributes only the stored constructor fields. The brand is already fixed when the kernel checks the scrutinee. Neither form of elimination adds a conversion between two differently branded types. [Surface examples](syntax.md#destructuring-nominal-values)
 
+#### Passing a value between projected and matched carriers
+
+In the [dependent destructuring example](syntax.md#returning-a-field-whose-type-is-stored-in-the-same-struct), the structural payload and its wrapper both live in `U 1`. Extracting the payload uses `elim` at motive level 1. So does `matchedCarrier`, whose branch returns a term of type `U 0`. For a variable `p`, the head of `matchedCarrier p` is this stuck eliminator. The head of `carrier p` is a projection out of `payload p`. The two normal forms fail conversion. Rewriting the constructor binding as `r = ^ p { Wrap(row) => row; }; r.Carrier` would move the projection outside the arm and change that judgment.
+
+A caller may already hold `x : carrier p` and need a value of type `matchedCarrier p`. Give the match a function-valued motive so its branch receives the argument at the type selected by that branch.
+
+```sigmal
+Change = \ (q : Package) -> $ { 0 } = carrier q -> matchedCarrier q;
+convertItem = \ (p : Package) -> Change p = ^ p : Change {
+    Wrap(r) => \ (x : r.Carrier) -> r.Carrier = x;
+};
+```
+
+The caller can now use `convertItem p x`. At `Package.Wrap r` it reduces to `x`. Matching on `p` with just the motive `matchedCarrier` and returning the outer `x` in the branch would fail. That `x` still has type `carrier p`, and the branch requires `r.Carrier`.
+
+Matching with the motive `carrier` to return an item uses level 0. At that same level the identity family can compare `selected p` and `matched p`. To compare `carrier p` and `matchedCarrier p` themselves, instantiate the identity family at `U 0`, giving an equality type at level 1. Each proof eliminates the package once and uses reflexivity in the constructor branch. With `p` still a variable, reflexivity alone fails. [Checked eliminations](../../examples/DependentReductions.agda)
+
 ## Standard Bool
 
 The canonical declaration has the source form `Bool = #@{} { False; True; };`. Both keys are text symbols. Let `β` stand for its local brand in the defining standard unit. The ordinary nominal expansion gives this structural family and its application.
