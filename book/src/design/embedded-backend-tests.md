@@ -113,6 +113,21 @@ All three files matched byte for byte. The native and Wasm callers both obtained
 
 The failed import-list read exercises a different boundary. The callback accepts the complete first line, `hostValue` followed by LF. The provider then reports failure before confirming the whole list. The adapter drops the copied prefix and returns the input diagnostic. A later complete read of those same ten bytes permits the import. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
+### Borrowing a row in Rust
+
+The [Rust fixture](../examples/borrowed-delivery.rs) calls the same C row provider and artifact receiver. The Rust wrapper accepts a visitor with the bound `for<'row> FnMut(&'row [u8]) -> c_int`. The provider chooses how long each invocation borrows its row. Rust rejects a closure that assigns `saved = Some(bytes)` to keep that slice in an outer variable. The closure can copy to caller-owned storage before returning. [Callback contract](compiler-library.md#how-long-a-callback-can-use-the-bytes) · [Higher-ranked lifetime bounds](https://doc.rust-lang.org/reference/trait-bounds.html#higher-ranked-trait-bounds)
+
+Give the provider `[17, 0, 42]` and a three-byte scratch slot. While the slot is lent to Rust, the C receiver copies all three bytes into a separate destination. The provider then fills the slot with `A5` (hex). The destination still contains `[17, 0, 42]`. On the next offer the receiver has capacity two and declines. Its previous three bytes survive. A separate test delivers a present empty row as a null pointer and length zero. An offer too large for the provider’s slot never calls the Rust receiver.
+
+Run these commands in a scratch directory containing the [multi-file backend fixture](../examples/hosted-memory-link.txt) and the Rust fixture. This test links just the C callbacks.
+
+```sh
+split-file hosted-memory-link.txt parts
+cc -std=c99 -O2 -c parts/row.c -o row.o
+rustc --edition=2024 --test borrowed-delivery.rs -C link-arg=row.o -o check-loans
+./check-loans
+```
+
 ### Changing the host process environment
 
 In the private LLD archives, the build binds each direct reference to `getenv` to a function that returns a null pointer. The linker sees those settings as absent. The calling application, shared LLVM, and the C runtime keep their usual bindings. The following test covers two LLD settings.
