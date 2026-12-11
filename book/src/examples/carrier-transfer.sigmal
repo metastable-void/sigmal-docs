@@ -1,0 +1,33 @@
+Eq1 = \ (A : $ { 1 }) (x : A) (y : A) -> $ { 1 } = #{
+    Refl : Eq1 A x x;
+};
+Ops = &{ T : $ { 0 }; make : Nat -> T; read : T -> Nat; };
+
+carry = \ (s : Ops) (t : Ops) (e : Eq1 ($ { 0 }) s.T t.T) (x : s.T) -> t.T =
+    ^ e : (\ (C : $ { 0 }) (_p : Eq1 ($ { 0 }) s.T C) -> $ { 0 } = C) {
+        Refl => x;
+    };
+rebuild = \ (s : Ops) (t : Ops) (x : s.T) -> t.T = t.make (s.read x);
+
+Pair = &@{} { left : Nat; right : Nat; };
+leftOps : Ops = &{
+    T = Pair;
+    make = \ (n : Nat) -> Pair = &{ left = n; right = 0; };
+    read = \ (p : Pair) -> Nat = p.left;
+};
+rightOps : Ops = &{
+    T = Pair;
+    make = \ (n : Nat) -> Pair = &{ left = 0; right = n; };
+    read = \ (p : Pair) -> Nat = p.right;
+};
+
+readLeft = \ (s : Ops) (e : Eq1 ($ { 0 }) s.T Pair) (x : s.T) -> Nat =
+    (carry s leftOps e x).left;
+
+e = Eq1.Refl ($ { 0 }) Pair;
+v = leftOps.make 7;
+&{
+    carried = rightOps.read (carry leftOps rightOps e v);
+    rebuilt = rightOps.read (rebuild leftOps rightOps v);
+    projected = readLeft leftOps e v;
+}

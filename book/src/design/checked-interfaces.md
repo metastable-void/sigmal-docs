@@ -58,6 +58,28 @@ Inside `readBack`, `ops.make n` has type `ops.T`. Projecting `(ops.make n).value
 
 For the concrete producer above, reduction exposes `UserId` and its public field. A theorem of type `Eq Nat (readBack ops n) n` for every implementation would need a law relating `read` and `make`. Their function types alone admit an implementation of `read` that always returns zero. [Nominal destructuring](core/syntax.md#destructuring-nominal-values) · [Equality evidence](core/type-system.md#conversion-and-proofs)
 
+### Passing a value between two abstract carriers
+
+Let `s` and `t` be parameters of type `.idOps`. Each carrier is a small type. The interface gives `x : s.T` no visible constructor, so a generic client cannot match `Wrap(r)` on `x`. If a caller also supplies evidence that `s.T` and `t.T` are equal, the client can transport `x` to `t.T`. Alternatively, it can read a number through `s` and ask `t` to construct a value from that number. The following unit defines both functions and a pair of providers. It takes `Nat` from the enclosing scope. [Source fixture](../examples/carrier-transfer.sigmal)
+
+```sigmal
+{{#include ../examples/carrier-transfer.sigmal}}
+```
+
+`carry` matches on the equality witness. The left endpoint `s.T` is fixed. The right endpoint varies over small types `C`, and the motive returns `C`. In the `Refl` branch the result type is therefore `s.T`, precisely the type of `x`. The evidence lives in `$ { 1 }` because it compares two elements of `$ { 0 }`. The motive returns a type in `$ { 0 }`. A variable witness leaves the match stuck. Replacing the whole match with `x` would fail under independent `s` and `t`. [Equality elimination](core/indexed-elimination.md#equality-and-empty-elimination)
+
+In `readLeft`, the caller identifies the abstract carrier with the known type `Pair`. The result of `carry s leftOps e x` has type `Pair` even when `e` is a variable, so projecting its `left` field checks. Projecting `x.left` directly still fails under the same assumptions.
+
+Here both carrier projections reduce to `Pair`, so reflexivity supplies `e`. Both providers also satisfy `read (make n) = n` for every `n`. Even so, they give different readings after a transfer.
+
+| Expression in the result | Value | What the destination reads |
+| --- | ---: | --- |
+| `carried` | 0 | Transport along reflexivity returns the original pair. Its right field is zero. |
+| `rebuilt` | 7 | The source reads its left field. The destination stores that number in a new pair’s right field. |
+| `projected` | 7 | Transport exposes the original pair at its known type. The client selects its left field directly. |
+
+For arbitrary carriers, `rebuild` preserves the source reading whenever the destination satisfies `read (make n) = n`. Apply that law at `n = s.read x`. The source needs no such law, and the two carrier types can differ. A caller who needs `carry` to preserve the reading must establish `t.read (carry s t e x) = s.read x`. The example with two readers shows why that law needs its own proof. A checker specializing these clients must preserve which provider supplied each operation. The [Agda fixture](../examples/CarrierTransfer.agda) checks the general law and all three results.
+
 ## Importing a theorem
 
 Suppose the resolver supplies the [function over a dictionary of facts](core/type-system.md#host-supplied-evidence) as `.fromFacts`. Then `.fromFacts 0 (&{ zero = Eq.Refl Nat 0; })` proves `Eq Nat 0 0`. Replacing the first argument with `1` fails because the same proof cannot fill a field of type `Eq Nat 0 1`. An executable host dictionary with only a declaration for that field also leaves the premise outstanding.
