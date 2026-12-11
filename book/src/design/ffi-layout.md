@@ -55,15 +55,47 @@ To replay the checks, run `split-file packed-row.txt parts` in a scratch directo
 
 ```sh
 rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 provider.rs -o provider.o
-cc -std=c11 -O2 -DNATIVE_CALLER caller.c provider.o -o check-packed
+cc -std=c17 -O2 -DNATIVE_CALLER caller.c provider.o -o check-packed
 ./check-packed
 
 rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
     -Cpanic=abort -Copt-level=2 provider.rs -o provider-wasm.o
-clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c17 -O2 -c caller.c -o caller-wasm.o
 wasm-ld --no-entry --export=check_packed caller-wasm.o provider-wasm.o -o packed.wasm
 wasm-interp packed.wasm --run-all-exports
 ```
+
+## Packing or aligning one member
+
+For a borrowed C struct, derive placement from each member’s declaration. The rules below cover addressable 8-, 16-, 32-, and 64-bit unsigned members on x86-64 System V LP64 and wasm32 Basic C ABI, with default struct layout options and nonatomic, nonvolatile accesses. A packing pragma or a typedef that changes alignment requires layout facts for that case.
+
+- Start with the member’s ordinary target alignment. A C `_Alignas(0)` has no effect. Each nonzero request must be valid for a member on this target. Use the strictest such request and reject it if it would weaken the ordinary alignment. [WG14 alignment rules, §6.7.5](https://open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=145) · [C17 correction for member declarations](https://www.open-std.org/jtc1/sc22/wg14/issues/c11c17/issue0444.html)
+- With GNU member attributes, `packed` alone places the member on a byte boundary. A supported numeric `aligned(N)` alone uses the greater of `N` and the member’s natural alignment. With both `packed` and `aligned(N)` on the member, use the supported power-of-two alignment `N`. For a four-byte word, `packed, aligned(2)` permits placement at offset 2. Writing `_Alignas(2)` alone on the same word fails the C alignment constraint on these targets. [GNU member attributes](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Common-Variable-Attributes.html)
+
+```c
+struct MemberRow {
+    uint8_t tag;
+    uint32_t small __attribute__((packed));
+    uint16_t flags;
+    _Alignas(16) uint32_t count;
+    uint8_t last;
+};
+```
+
+Round each member’s start up to its placement alignment and advance by its scalar size. Round the final size up to the strictest member alignment. On both profiles this gives a 16-byte-aligned row and a 32-byte array stride. The four-byte `count` starts at 16, so `last` fits at 20. [x86-64 System V aggregate layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [WebAssembly C aggregate layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation)
+
+| Declaration checked by the C caller | `tag` | `small` | `flags` | `count` | `last` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `MemberRow` | 0 | 1 | 6 | 16 | 20 |
+| Omit `packed` from `small` | 0 | 4 | 8 | 16 | 20 |
+| Give `small` the GNU attributes `packed, aligned(2)` | 0 | 2 | 6 | 16 | 20 |
+| Pack the entire struct and keep `_Alignas(16)` on `count` | 0 | 1 | 5 | 16 | 20 |
+
+All four declarations have size 32 and alignment 16 on the tested targets. The caller checks the offsets before invoking the adapter. The last row shows why a checker must validate even the fields a particular operation never accesses. [C declarations and Rust adapter](../examples/packed-row.txt)
+
+The fixture’s `copy_count` copies `small` into `count` in one array element. Its raw entry checks the base alignment and requires `index < extent / 32` before calculating the byte offset. A successful call also requires a live array in one allocation, initialized source bytes, and permission to write the destination. Rust reads the packed word by value and writes the destination at its natural alignment. In the two-byte-aligned variant, offset 2 in a 16-byte-aligned row always misses a four-byte boundary. With `-DCHECK_PACKED_POINTER -Werror=address-of-packed-member`, GCC and Clang reject the fixture function that returns `&row->small` as a `uint32_t *`. The two Rust adapters emit a four-byte LLVM load with `align 1` and a four-byte store with `align 4`. Neither accesses padding.
+
+A base eight bytes past a 16-byte boundary fails the whole-row check even though it could support a four-byte store. A 63-byte grant cannot supply row 1, and an index whose stride multiplication would wrap to zero fails before multiplication. The [packed-struct replay](#reading-and-passing-a-packed-scalar-struct) exercises these cases on both targets.
 
 ## Borrowing a C record with unsigned bit-fields
 

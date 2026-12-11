@@ -41,6 +41,37 @@ pub extern "C" fn advance(row: Row, step: u32) -> Row {
 pub extern "C" fn echo_count_first(value: CountFirst) -> CountFirst {
     value
 }
+
+// The caller grants access to one live array. Read only the initialized
+// source word and write only the destination word in the selected row.
+unsafe fn copy_member<const SMALL: usize>(
+    rows: *mut core::ffi::c_void, extent: usize, index: usize,
+) -> i32 {
+    const STRIDE: usize = 32;
+    let rows = rows.cast::<u8>();
+    if rows.addr() % 16 != 0 || index >= extent / STRIDE {
+        return 0;
+    }
+    let row = unsafe { rows.add(index * STRIDE) };
+    let small = unsafe { row.add(SMALL).cast::<u32>().read_unaligned() };
+    unsafe { row.add(16).cast::<u32>().write(small) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn copy_count(
+    rows: *mut core::ffi::c_void, extent: usize, index: usize,
+) -> i32 {
+    unsafe { copy_member::<1>(rows, extent, index) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn copy_half_aligned_count(
+    rows: *mut core::ffi::c_void, extent: usize, index: usize,
+) -> i32 {
+    unsafe { copy_member::<2>(rows, extent, index) }
+}
+
 //--- caller.c
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +85,82 @@ _Static_assert(sizeof(struct Row) == 7 && _Alignof(struct Row) == 1, "packed row
 _Static_assert(offsetof(struct CountFirst, count) == 0 && offsetof(struct CountFirst, flags) == 4 &&
                offsetof(struct CountFirst, tag) == 6, "count-first field offsets");
 _Static_assert(sizeof(struct CountFirst) == 7 && _Alignof(struct CountFirst) == 1, "count-first layout");
+
+/* Only small is packed. Only count requests stricter placement. */
+struct MemberRow {
+    uint8_t tag;
+    uint32_t small __attribute__((packed));
+    uint16_t flags;
+    _Alignas(16) uint32_t count;
+    uint8_t last;
+};
+
+struct __attribute__((packed)) WholePacked {
+    uint8_t tag;
+    uint32_t small;
+    uint16_t flags;
+    _Alignas(16) uint32_t count;
+    uint8_t last;
+};
+
+struct HalfAligned {
+    uint8_t tag;
+    uint32_t small __attribute__((packed, aligned(2)));
+    uint16_t flags;
+    _Alignas(16) uint32_t count;
+    uint8_t last;
+};
+
+struct NaturalSmall {
+    uint8_t tag;
+    uint32_t small;
+    uint16_t flags;
+    _Alignas(16) uint32_t count;
+    uint8_t last;
+};
+
+#define MEMBER_LAYOUT(T, small_offset, flags_offset) (sizeof(struct T) == 32 && _Alignof(struct T) == 16 && \
+    offsetof(struct T, tag) == 0 && offsetof(struct T, small) == (small_offset) && \
+    offsetof(struct T, flags) == (flags_offset) && offsetof(struct T, count) == 16 && \
+    offsetof(struct T, last) == 20)
+_Static_assert(MEMBER_LAYOUT(MemberRow, 1, 6), "member placement");
+_Static_assert(MEMBER_LAYOUT(NaturalSmall, 4, 8), "ordinary small member");
+_Static_assert(MEMBER_LAYOUT(WholePacked, 1, 5), "whole-struct packing");
+_Static_assert(MEMBER_LAYOUT(HalfAligned, 2, 6), "packed member aligned to two bytes");
+
+#ifdef CHECK_PACKED_POINTER
+uint32_t *word_pointer(struct HalfAligned *row) { return &row->small; }
+#endif
+
+extern int32_t copy_count(void *rows, size_t extent, size_t index);
+extern int32_t copy_half_aligned_count(void *rows, size_t extent, size_t index);
+
+static int check_member_row(void)
+{
+    struct MemberRow rows[2] = {
+        {3, UINT32_C(0x11223344), 5, 0, 7},
+        {11, UINT32_C(0xfedcba98), 13, 17, 19}
+    };
+    _Alignas(16) unsigned char bytes[40] = {0};
+    if (copy_count(bytes + 8, 32, 0))
+        return 4;
+    if (copy_count(&rows, sizeof rows - 1, 1) || copy_count(&rows, sizeof rows, SIZE_MAX) ||
+        copy_count(&rows, sizeof rows, SIZE_MAX / 32 + 1) ||
+        rows[0].count != 0 || rows[1].count != 17)
+        return 1;
+    if (!copy_count(&rows, sizeof rows, 1) || rows[1].count != UINT32_C(0xfedcba98) ||
+        rows[0].count != 0 || rows[1].tag != 11 || rows[1].flags != 13 || rows[1].last != 19)
+        return 2;
+    if (!copy_count(&rows, sizeof rows, 0) || rows[0].count != UINT32_C(0x11223344) ||
+        rows[1].count != UINT32_C(0xfedcba98))
+        return 3;
+
+    struct HalfAligned half = {17, UINT32_C(0x12345678), 19, 0, 23};
+    if (!copy_half_aligned_count(&half, sizeof half, 0) || half.count != UINT32_C(0x12345678) ||
+        half.tag != 17 || half.flags != 19 || half.last != 23)
+        return 5;
+    return 0;
+}
 
 extern int32_t read_count(const struct Row *, size_t extent, size_t index, uint32_t *out);
 extern struct Row advance(struct Row, uint32_t step);
@@ -87,7 +194,7 @@ int check_packed(void)
     struct CountFirst returned = echo_count_first(input);
     if (returned.count != input.count || returned.flags != input.flags || returned.tag != input.tag)
         return 7;
-    return 0;
+    return check_member_row();
 }
 
 #ifdef NATIVE_CALLER
