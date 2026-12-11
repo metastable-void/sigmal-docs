@@ -1,0 +1,99 @@
+//--- pick.rs
+#![no_std]
+
+pub struct Views<'left, 'right> {
+    pub left: &'left u8,
+    pub right: &'right u8,
+}
+
+pub fn pick<'left>(views: Views<'left, '_>) -> &'left u8 {
+    views.left
+}
+
+pub fn larger<'view>(views: Views<'view, 'view>) -> &'view u8 {
+    if views.left >= views.right {
+        views.left
+    } else {
+        views.right
+    }
+}
+//--- forward.rs
+#![no_std]
+
+pub use pick::Views;
+
+pub fn swapped<'left, 'right>(views: Views<'left, 'right>) -> &'right u8 {
+    pick::pick(Views { left: views.right, right: views.left })
+}
+
+pub use pick::larger;
+//--- client.rs
+use forward::{Views, larger, swapped};
+
+struct Owner(u8);
+
+fn read_after_move(a: Owner, b: Owner) -> (Owner, u8) {
+    let view = swapped(Views { left: &a.0, right: &b.0 });
+    let moved = a;
+    (moved, *view)
+}
+
+fn read_before_moves(a: Owner, b: Owner) -> (Owner, Owner, u8) {
+    let mark = {
+        let view = larger(Views { left: &a.0, right: &b.0 });
+        *view
+    };
+    (a, b, mark)
+}
+
+fn main() {
+    let (moved, mark) = read_after_move(Owner(7), Owner(11));
+    assert_eq!((moved.0, mark), (7, 11));
+
+    let one = Owner(17);
+    let mark = {
+        let view = larger(Views { left: &one.0, right: &one.0 });
+        *view
+    };
+    let moved = one;
+    assert_eq!((moved.0, mark), (17, 17));
+
+    for (left, right) in [(19, 3), (7, 11)] {
+        let (a, b, mark) = read_before_moves(Owner(left), Owner(right));
+        assert_eq!((a.0, b.0, mark), (left, right, left.max(right)));
+    }
+}
+//--- check.sh
+set -eu
+
+rustc --edition=2024 --crate-type=rlib pick.rs
+rustc --edition=2024 --crate-type=rlib forward.rs --extern pick=libpick.rlib
+
+client() {
+    rustc --edition=2024 "$1" -L dependency=. --extern forward=libforward.rlib -o client
+}
+
+client client.rs
+./client
+
+sed 's/let moved = a;/let moved = b;/' client.rs > move_source.rs
+sed '/let view = swapped/s/right: &b[.]0/right: \&a.0/' client.rs > same_owner.rs
+sed 's/let view = swapped/let view = larger/' client.rs > either_left.rs
+sed 's/let moved = a;/let moved = b;/' either_left.rs > either_right.rs
+for src in move_source.rs same_owner.rs either_left.rs either_right.rs; do
+    if client "$src" > "$src.log" 2>&1; then
+        echo "unexpectedly accepted $src" >&2
+        exit 1
+    fi
+    grep -F 'E0505' "$src.log"
+done
+
+sed "s/-> &'right u8/-> \&'left u8/" forward.rs > wrong_origin.rs
+sed 's/pick::pick(Views/pick::larger(Views/' forward.rs > narrowed.rs
+for src in wrong_origin.rs narrowed.rs; do
+    if rustc --edition=2024 --crate-type=rlib "$src" --extern pick=libpick.rlib > "$src.log" 2>&1; then
+        echo "unexpectedly accepted $src" >&2
+        exit 1
+    fi
+    grep -F 'lifetime may not live long enough' "$src.log"
+done

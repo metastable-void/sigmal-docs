@@ -123,7 +123,7 @@ A published safe interface accompanies the value it describes, including a funct
 | At a call | What the interface specifies |
 | --- | --- |
 | Which inputs does the callee use? | For each resource-bearing argument or capture, whether the call moves it, copies it under a copyability requirement, or borrows it with shared or exclusive access. Identify the storage and range of each borrow in terms of the inputs or supplied grants. |
-| What can escape? | For each return path, which grants or borrows a result, closure, or pending operation retains. Identify the source and lifetime of each. Distinguish a fresh grant from a view into caller-owned storage. |
+| What can escape? | For each return path, which grants or borrows a result, closure, or pending operation retains. Identify their sources and lifetimes. A returned shared view can name [either of two inputs](#a-shared-view-with-either-of-two-sources) as its source. Distinguish a fresh grant from a view into caller-owned storage. |
 | When can the caller use the storage again? | Which accesses end on return, and which require release of a returned value, completion of an operation, or confirmed cancellation. A recoverable failure can have different ownership consequences from success. |
 
 The producer checks the body with the permissions promised for its parameters. Moving an input consumes the old binding on that path. Copying a resource requires evidence of copyability. Borrowing requires a live grant with compatible access for the borrowed range. The checker follows these uses through projections, applications, captures, and branch results. Each return must justify its advertised grants and account for every borrow that can still access the storage. A body that stores a borrowed buffer in a returned closure cannot publish a contract claiming that its last borrow ends on return.
@@ -150,6 +150,52 @@ Here `.forward` is that checked wrapper, `h` is the caller’s owner, `pass` tak
 | `{ local = pass h; .forward local }` | The result carries the local owner out of scope. | The returned view would outlive its local owner. |
 
 The fixture checks the producer, the forwarding unit, and each caller with the same ordinary core typing rules. It also checks the two reduction steps that turn the wrapper back into the identity function. Its shared views have explicit scopes, and the conflicting move above has a later use of the view. [Agda fixture](../examples/HandleTransfer.agda)
+
+### Following a returned loan through a wrapper
+
+Suppose `.Views` has two fields, `left` and `right`, both of ordinary type `.H`. A producer exports `\ (p : .Views) -> .H = p.left` as `.pick`. Its safe interface takes the pair by value with a shared view in each field. The two views may refer to different owners or to the same owner. The result borrows from the left field, and the call retains no other access. A second unit exports the following function as `.swapped`.
+
+```sigmal
+\ (p : .Views) -> .H = .pick (&{ left = p.right; right = p.left; })
+```
+
+The wrapper passes `p.right` as the left field of the argument to `.pick`. Its returned view therefore borrows from `p.right`. Check the wrapper’s published contract by following the actual argument at the call. Advertising a result borrowed only from `p.left` fails for independent owners, even though both projections have type `H`. A client can use the checked contract without unfolding either function.
+
+Let `lend` borrow an owner and return a shared view. Start with two independent owners `a` and `b` and no other loans. The caller passes both views in a temporary record.
+
+```sigmal
+v = .swapped (&{ left = lend a; right = lend b; });
+&{ owner = pass a; mark = tag v; }
+```
+
+With the precise result contract, only `v` retains a loan after the call, and its source is `b`. The caller can move `a` and then read `v`. Changing the move to `pass b` fails because `tag v` still needs the loan. Changing just the right initializer to `lend a` also makes the original move fail. Both shared loans can coexist during that call, and the result still borrows from `a`.
+
+### A shared view with either of two sources
+
+A safe interface may promise that a returned shared view comes from either input and keep the choice private. The producer must establish on every returning path that the view borrows within one of the two declared input grants and ranges. A wrapper whose result always comes from its right input can publish this less precise contract. A wrapper checking a call with only the either-source contract needs further evidence to promise the right input alone.
+
+At the call, substitute the actual sources for the two formal inputs. While the view can still be used, keep both possible owners live and preserve shared access to both advertised ranges. Shared reads remain valid. Moving an owner with `pass`, closing it, or writing bytes covered by either possible loan would conflict. If both fields borrow the same range of one grant, there is only one source to protect. Equal bytes in separate grants still give two possible sources. The result gives its caller one shared view.
+
+Substitution also applies when one input is itself a returned view. If the left input can borrow from `a` or `b` and the right input borrows from `c`, a caller must keep all three possible owners live. A result that might borrow a block-local owner cannot escape its scope, even on a run where the function selected the outer owner.
+
+For example, suppose `.larger` takes the same pair, returns a view of the larger byte, and publishes the either-source contract. Substituting `.larger` for `.swapped` in the previous caller makes `pass a` fail. The same happens with `pass b`. A caller that only needs the byte can finish reading before moving either owner.
+
+```sigmal
+mark = {
+    v = .larger (&{ left = lend a; right = lend b; });
+    tag v
+};
+&{ left = pass a; right = pass b; mark = mark; }
+```
+
+Here only a copyable tag leaves the block. If a copy of the view or a pending operation can still access it, both possible sources remain subject to the loan. [Borrows in deferred computations](region-borrows.md#borrows-in-deferred-computations)
+
+The [Rust fixture](../examples/returned-view.txt) compiles the producer, wrapper, and caller as separate crates. It checks both choices of byte and the moves a caller can make under each signature. The Rust lifetimes bound how long the reference can be used. To establish the Sigmal source guarantee, the producer must also account for the reference itself. Returning a reference to an unrelated static byte would satisfy the lifetime bound and violate the advertised sources. Run the fixture from a scratch directory.
+
+```sh
+split-file returned-view.txt cases
+(cd cases && sh check.sh)
+```
 
 ## Scope-exit cleanup
 
