@@ -66,11 +66,33 @@ For each accessed field of the resolver root, obtain its logical identity, its t
 
 An absent key fails resolution of the requested path. A value present at the path but failing its claimed type fails checking. Neither failure can turn into a runtime lookup. Within a successful check, all uses of one identified definition must agree, including uses through alternate root keys. For example, a ticket keeps its nominal type when a sibling definition changes, but a proof used by the caller can depend on that definition. [Replaying both import paths](checked-interfaces.md#when-two-import-paths-share-a-type-and-a-proof-dependency)
 
-A resolver can implement an override table that falls back to a base table when a key is absent. Suppose the base supplies `7` for `.seed`. A confirmed miss in the override selects 7. If the override table cannot answer, the base value alone cannot establish what `.seed` denotes. Conversely, an override that supplies `9` settles this lookup even if the base is offline. The compiler needs the outcome of the logical lookup under the resolver’s declared policy. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
-
 The first profile rejects cycles in the dependency graph needed to check an entry unit. An edge from A to B means that A needs B's checked type, value, or definition to check A. A mention inside a function body can introduce such an edge even if the function never executes. Account for import paths used during normalization as well as direct source references. Report the cycle with the logical keys or identities that form its chain.
 
 For example, with A importing B and B importing an alias for A, checking the entry A fails with the chain A, B, A. With A importing B and C, both importing the same D, checking A can reuse D and succeeds if the declarations check. Concurrent requests for D are insufficient evidence of a cycle. The error requires a path of dependencies back to a unit on that path. A resolver can use files, rows, or objects for both cases. The [snapshot rules](compilation.md#comparing-build-inputs) additionally pin the inputs in reproducible mode.
+
+### Selecting a unit before fetching its source
+
+Suppose a resolver looks up each root field in an override table first, then in a base table on a confirmed miss. Each binding selects a whole unit at an identified revision. The base maps `.api` to `Base` revision 1, whose source is `&{ number = 7; }`. A client asks for `.api.number`.
+
+| What the resolver can establish | Outcome for the client |
+| --- | --- |
+| The override has no `api` binding. | Select `Base` revision 1 and return 7. |
+| The override table cannot answer. The only available evidence is the base binding. | The selection is unresolved. |
+| The override selects `Patch` revision 2. Only `Base` revision 1 and `Patch` revision 1 are available. | Report the unavailable `Patch` revision 2 if the provider cannot recover the input or a checked interface valid for this projection at that revision. |
+| A mirror supplies the pinned `Patch` revision 2 source, `&{ other = 11; }`. | `.api.other` gives 11. Checking `.api.number` fails because the selected record has no such field. |
+| In a later snapshot, the override selects a complete zero-byte source. | `.api` gives `unit`. Projecting `number` from that value fails. |
+
+The confirmed override settles `.api` even if the base table is offline. Both `.api.number` and `.api.other` project from that value, in either lookup order. Its checked record type can establish that `number` is absent. A failure fetching the necessary interface leaves the projection unresolved. If the pinned source is malformed, report the error in that unit. To combine exports, a unit can import the two producers through distinct root entries and return an ordinary record. [Typed resolver inputs](#requests-dependencies-and-cycles) · [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+
+In the [SQLite fixture](../examples/resolver-overlay.sql), the binding table is complete for each request and the local cache of source bytes can be partial. Priority zero wins over priority one.
+
+```sql
+{{#include ../examples/resolver-overlay.sql:select}}
+```
+
+After a successful query, no result row means the root key is absent. A row with a null `source` identifies the selected revision whose bytes are missing locally. A zero-length blob supplies the complete empty source. Joining to resident bytes before selecting the highest-priority binding would let cache contents change the program. With only the older sources present, an inner join followed by `ORDER BY priority LIMIT 1` returns `Base` and the client would get 7. Run `sqlite3 -batch -bail :memory: < resolver-overlay.sql` to check a root miss, base selection, a missing revision, recovery, and an empty source. [Comparing build inputs](compilation.md#comparing-build-inputs)
+
+In a separate SQLite run, two connections shared an in-memory database with a table per layer. While one connection inserted the new override in a write transaction, the other could read `Base` but received a lock error on the override table. A fresh lookup after commit found `Patch`. Treating the lock error as a miss would have selected the base without establishing the override’s answer.
 
 ### When a resolver redirects a dependency
 

@@ -174,6 +174,8 @@ Compare named entries by logical key and ordered arguments in their specified or
 
 A storage provider can keep one copy of the bytes for two distinct logical units. Suppose both return `&{ local = &@{} { value : Nat; }; shared = .imported; }` with the same standard `Nat` and the same imported type. Their `local` types are distinct. Their `shared` fields return the very same type. A cache can share the source buffer, but replay must preserve the unit that introduced each site, including sites reached through imports. Two aliases for one logical unit agree on both fields. [Identity of sites in exported fields](core/symbols.md#exchanging-fields-that-introduce-nominal-types)
 
+If a snapshot selects the base unit, replay still uses that selection after an override appears in the live table. A new snapshot that selects a different unit must use that unit’s identity even if a mirror supplies identical source bytes. In the example above, the new selection changes `local` and preserves `shared`. A saved result keyed only by the root field would use the wrong brand. [Selecting a unit before fetching its source](compile-units.md#selecting-a-unit-before-fetching-its-source)
+
 For example, the following snapshot exports an identity function on 32-bit unsigned words. The table gives exact source contents between backticks, without a trailing newline. The resolver root supplies the same checked unsigned 32-bit type at `.word` in each build. Logical keys in this table describe the inputs and prescribe no storage layout.
 
 | Logical unit | Source in snapshot A | Source in snapshot B |
