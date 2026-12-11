@@ -1,0 +1,11 @@
+a = 1; ::: Result of the inner calculation.
+:: An ordinary comment between the two parts.
+::[[ Uses the inner binding of `a`. ]]::
+
+b : Nat = {
+    a = 2;
+    ::: Local copy of `a`.
+    b = a;
+    b
+};
+b

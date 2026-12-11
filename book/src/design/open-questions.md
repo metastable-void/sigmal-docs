@@ -105,6 +105,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 93 (settled) | [May a lambda supply an unparenthesized argument?](core/function-expressions.md#a-lambda-as-an-argument) | Yes. Its body extends to the enclosing delimiter. Parenthesize the lambda to pass a further argument to the outer call. |
 | 94 (settled) | [Can `&` name the projected field immediately before match arms?](core/matches.md#where-a-match-header-ends) | Yes. After a dot it supplies the key. At the start of an operand, `&` followed by a brace introduces a record. |
 | 95 (settled) | [Which `=` starts the initializer when the annotation is a match with a lambda in its header?](core/matches.md#a-lambda-inside-the-header-of-an-annotated-definition) | The unfinished match consumes its header and arms. The lambda can have its own body, and the `=` after the complete annotation starts the initializer. |
+| 96 (settled) | [Which binding does a leading doc comment describe?](core/source-tokens.md#which-binding-a-doc-comment-describes) | It describes the following named definition, including when the comment starts on the previous definition’s line. |
 
 ## Core and proof checking
 
@@ -138,7 +139,7 @@ The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) requir
 
 ### Symbols, binders, and imports
 
-Decision 17 settles the [doc-comment delimiters](core/source-tokens.md#documentation-comments). How should a tool determine which binding, field, constructor, or final expression a doc comment describes?
+Decision 17 settles the [doc-comment delimiters](core/source-tokens.md#documentation-comments). Decision 96 specifies [attachment to a named definition](core/source-tokens.md#which-binding-a-doc-comment-describes) in a block or compile unit. Attachment to a record field, constructor, or final expression remains open.
 
 Decision 37 specifies [text-derived symbol identity](core/symbols.md#text-derived-symbol-identity) across independently compiled units. Bare, quoted, and computed names agree on their decoded Unicode scalars. [Decision 39](core/symbols.md#other-symbol-constructors) adds local unique, numeric, and byte-array symbols. [Decision 40](core/symbols.md#identity-of-a-local-symbol) fixes the identity of a local declaration site across scope and export.
 

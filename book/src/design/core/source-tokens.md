@@ -154,6 +154,22 @@ Documentation tools retain the text and source location of each doc comment. The
 ]]::
 ```
 
+### Which binding a doc comment describes
+
+In a compile unit or block, a doc comment describes the following named definition if only whitespace or other comments separate it from the first token of the binding name. Blank lines count as whitespace. Keep the attached doc comments in source order. For a quoted name the first token is the quoted identifier. For an injected name such as `@{ key }` it is the `@`.
+
+With `Nat` in scope, this unit returns `2`. It contains two bindings named `b`. [Source fixture](../../examples/binding-docs.sigmal)
+
+```sigmal
+{{#include ../../examples/binding-docs.sigmal}}
+```
+
+The line comment after `a = 1;` and the doc block both describe the outer `b`. The ordinary comment between them contributes no documentation. The line about the local copy describes the inner `b`. A tool can use the first token of each parsed definition to distinguish even two bindings with the same name.
+
+In `a = 1 ::[[ before the semicolon ]]:: ; b = 2;`, the next token after the doc block is `;`. The leading comments for `b` start after that semicolon. A closing brace or the end of a compile unit likewise ends the search for a following binding. Documentation tools still retain each comment’s text and location.
+
+A formatter may move the first `:::` onto its own line after `a = 1;`. Formatting must preserve the binding each comment describes and the order of comments on that binding. Compare the two lists for `b` before and after formatting. Comparing the unit’s value alone would miss a misplaced comment.
+
 ## Default formatter
 
 Changing the spacing of accepted source must preserve its token boundaries and parse. An ordinary name keeps its symbol, a string keeps its carrier and decoded contents, and a numeral keeps the information needed for type inference. These properties can matter even when both the original and the changed text typecheck.
