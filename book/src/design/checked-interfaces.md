@@ -149,6 +149,18 @@ A later dependency can expose the error in its type. Extend the producer’s con
 
 The [Agda fixture](../examples/InterfaceSubstitution.agda) takes resolved references, validates both raw contexts, replays the producer’s claim, and checks the assignment. On success it supplies a derivation of the translated term at the translated type in the finite function kernel. A safe interface carrying a borrowed or owned value also needs its [usage contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+### Checking the theorem the caller asked for
+
+The producer supplies a resolved core term `t` and its claimed type `T` in the producer’s declaration context. The caller supplies the type `B` it wants to use in its own context. Replay uses the selected kernel profile and the resolver’s identification of the producer, revision, and dependencies. Resolve the declarations in the caller’s request independently. In the closed example below, the caller identifies its equality family by the checked declaration, including the constructor signature. The term and its type may travel together or by reference. [Proof inputs](core/index.md#checking-an-imported-declaration-again) · [Resolver snapshots](compilation.md#comparing-build-inputs)
+
+1. Check the producer’s context, form `T`, and check `t : T` there. A prior check can supply this judgment when its profile and dependencies still agree.
+2. Check the caller’s context and the assignment of producer references. Apply the assignment to both `t` and `T`. The caller’s `B` already refers to its own declarations. [Checking the assignment](#interpreting-a-producers-dependency-references)
+3. Form `B` in the caller’s context. Compare the translated `T` with `B` by kernel conversion. Agreement gives the caller the translated term at `B`. A failed comparison between well-formed types leaves the producer’s proof valid at its own claim. A missing required definition or an exhausted conversion allowance leaves the check incomplete.
+
+Consider a theorem with parameters `A : $ { 0 }`, `p : A`, `q : A`, `F : A -> $ { 0 }`, and evidence `w : F p`. Returning `w` at the claimed type `F p` checks. A caller asking for `F q` while its own `p` and `q` are distinct opaque parameters gets a mismatch. If the producer instead claims `w : F q`, its export fails the first step. Checking only after a caller supplies the same value for both parameters would conceal that error. [Checked assignment and request](../examples/InterfaceSubstitution.agda)
+
+The same rule applies to closed exports. In the source replay, one producer proves reflexivity at zero and another proves it at its successor. Both proofs check at their respective claims. If the second producer claims reflexivity at zero, its term fails even when the caller asks for the successor. A numeric literal also keeps the type chosen by its producer. A caller expecting `Int` needs an explicit conversion to use an export of `0 : Nat`. [Source replay](core/kernel.md#reading-the-proof-from-sigmal-source) · [Literal types](core/source-literals.md)
+
 ### A family whose imports occupy different slots
 
 Suppose two units get the same declarations from a resolver. Each returns a packet. The producer uses the following source, and the consumer declares the constructors in the opposite order.

@@ -211,6 +211,36 @@ cat >> SourceRun.agda <<'AGDA'
   extra-argument : checkReadingAt 0 tooMany atZero ≡ invalid
   extra-argument = refl
 
+module ProofRequest where
+  import InterfaceSubstitution as Transfer
+  import RecordFieldComparison as Attempts
+  import FamilyConstructors as Families
+  open import FunctionNormalization using (module WithBudget)
+  open import Agda.Builtin.Maybe using (nothing)
+
+  -- The caller pins Unary and Same before interpreting its own references.
+  use : (r : Reading) → Reading.declarations r ≡ expectedDeclarations zeroFirst →
+        Term → Term → Result (Attempts.Attempt Bool)
+  use (reading ds t) refl claim wanted = contextAfter 3 nil ds Families.>>= λ Γ → ready
+    (Attempts.andThen (Attempts.decision (WithBudget.replay 3 Γ claim t)) λ checked →
+     Attempts.andThen (Transfer.atRequested 3 checked wanted) λ where
+       (just _) → Attempts.done true
+       nothing → Attempts.done false)
+
+  atSuccessor = claimAt (App (nextRef zeroFirst) (zeroRef zeroFirst))
+
+  original-proof : use Cases-zeroFirst.original refl exported exported ≡ ready (Attempts.done true)
+  original-proof = refl
+
+  valid-at-successor : use Cases-zeroFirst.successor refl atSuccessor atSuccessor ≡ ready (Attempts.done true)
+  valid-at-successor = refl
+
+  different-claim : use Cases-zeroFirst.successor refl atSuccessor exported ≡ ready (Attempts.done false)
+  different-claim = refl
+
+  false-claim : use Cases-zeroFirst.successor refl exported atSuccessor ≡ ready Attempts.invalid
+  false-claim = refl
+
 original-body : Reading.body Cases-zeroFirst.original ≡ unit (claim idZ z)
 original-body = refl
 

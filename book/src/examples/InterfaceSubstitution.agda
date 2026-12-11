@@ -2,11 +2,12 @@
 
 module InterfaceSubstitution where
 
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms
 open import FunctionConversion using (U)
 open import LocalDefinitions using (In)
 open import FunctionTyping
-open import FunctionChecking using (module Check; module Rules; module Requests; module ReplayEvidence)
+open import FunctionChecking using (yes; no; incomplete; module Check; module Rules; module Requests; module Conversion; module ReplayEvidence)
 open import ReplayBudget using (limited)
 open import FunctionNormalization using (bounded; complete; exhausted; compareAnswers; liftDecision; module WithBudget;
                                          module WithNormalForms; outcome; accepted)
@@ -59,14 +60,36 @@ assignment fuel Γ Δ xs =
   andThen (decision (Check.validateContext (limited fuel) Δ)) λ destination →
   Verify.check fuel destination source xs
 
+open ReplayEvidence using (Interface; checked)
+open Interface using (contextOK; resultType; resultTerm)
+
 -- The input references have been resolved. Check both raw contexts and the
 -- original claim before transporting it along the proposed assignment.
+replayInterface : ∀ fuel Γ Δ T t xs → Attempt (Interface Δ (sub (images xs) T) (sub (images xs) t))
+replayInterface fuel Γ Δ T t xs = andThen (decision (WithBudget.replay fuel Γ T t)) λ original →
+  andThen (decision (Check.validateContext (limited fuel) Δ)) λ g →
+  andThen (Verify.transport fuel g (contextOK original) (resultTerm original) xs) λ p →
+  done (checked g (typeFormed g p) p)
+
 replay : ∀ fuel Γ Δ T t xs → Attempt (Δ ⊢ sub (images xs) t ∶ sub (images xs) T)
-replay fuel Γ Δ T t xs = andThen (decision (WithBudget.replay fuel Γ T t)) λ original →
-  andThen (decision (Requests.run Service.conversion (Rules.validateContext Δ))) λ g →
-  Verify.transport fuel g (ReplayEvidence.Interface.contextOK original)
-                          (ReplayEvidence.Interface.resultTerm original) xs
-  where module Service = WithNormalForms (WithBudget.service fuel)
+replay fuel Γ Δ T t xs = andThen (replayInterface fuel Γ Δ T t xs) λ i → done (resultTerm i)
+
+-- The client wrote B in Δ. Only the producer's term and claim are transported.
+-- A completed mismatch still means the producer supplied a well-typed export.
+atRequested : ∀ {Δ A t} → Nat → Interface Δ A t → (B : Term) → Attempt (Maybe (Δ ⊢ t ∶ B))
+atRequested {Δ} {t = t} fuel i B = andThen (decision (Check.formationOf c g (Check.infer c g B))) compareClaim
+  where
+    c = limited fuel
+    g = contextOK i
+    compareClaim : Formed Δ B → Attempt (Maybe (Δ ⊢ t ∶ B))
+    compareClaim b with Conversion.compare c g (resultType i) b
+    ... | yes eq = done (just (convert (resultTerm i) (Formed.formation b) eq))
+    ... | no _ = done nothing
+    ... | incomplete e = stopped e
+
+replayAt : ∀ fuel Γ Δ T t xs B → Attempt (Maybe (Δ ⊢ sub (images xs) t ∶ B))
+replayAt fuel Γ Δ T t xs B =
+  andThen (replayInterface fuel Γ Δ T t xs) λ i → atRequested fuel i B
 
 data Verdict : Set where passes fails unfinished : Verdict
 
@@ -135,3 +158,53 @@ module Example where
 
   witness-for-q : carryWitness (var 0) ≡ fails
   witness-for-q = refl
+
+module RequestedTheorem where
+  open import Agda.Builtin.Bool using (Bool; true; false)
+
+  -- A : U 0, p q : A, F : A → U 0, w : F p. Each term is in the scope
+  -- of its preceding entries. Both points remain distinct in this context.
+  points = param (param (param nil (U 0)) (var 0)) (var 1)
+  predicates = param points (Pi (var 2) (U 0))
+  Γ = param predicates (App (var 0) (var 2))
+  atP = App (var 1) (var 3)
+  atQ = App (var 1) (var 2)
+
+  -- Taking q to p is a valid specialization of that formal parameter.
+  arguments : Term → List Term
+  arguments q = var 0 ∷ var 1 ∷ q ∷ var 3 ∷ var 4 ∷ []
+
+  request : Nat → Term → Term → Term → Attempt Bool
+  request fuel claim q wanted = andThen (replayAt fuel Γ Γ claim (var 0) (arguments q) wanted) λ where
+    (just _) → done true
+    nothing → done false
+
+  same-theorem : request 0 atP (var 2) atP ≡ done true
+  same-theorem = refl
+
+  different-theorem : request 0 atP (var 2) atQ ≡ done false
+  different-theorem = refl
+
+  -- Specialization would erase the error in the original claim w : F q.
+  specialized-alone : outcome (WithBudget.replay 0 Γ (sub (images (arguments (var 3))) atQ) (var 0)) ≡ accepted
+  specialized-alone = refl
+
+  malformed-before-specialization : request 0 atQ (var 3) atP ≡ invalid
+  malformed-before-specialization = refl
+
+  valid-specialization : request 0 atP (var 3) atP ≡ done true
+  valid-specialization = refl
+
+  -- The client's q remains its own q even when the producer's q goes to p.
+  client-keeps-its-context : request 0 atP (var 3) atQ ≡ done false
+  client-keeps-its-context = refl
+
+  transparent = Let (U 0) atP (var 0)
+  comparison-stopped : request 0 atP (var 2) transparent ≡ pending
+  comparison-stopped = refl
+
+  convertible-request : request 1 atP (var 2) transparent ≡ done true
+  convertible-request = refl
+
+  bad-request : request 2 atP (var 2) (Let (U 0) (U 0) (ren suc atP)) ≡ invalid
+  bad-request = refl
