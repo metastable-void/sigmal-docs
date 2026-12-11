@@ -1,6 +1,6 @@
 # Universes
 
-Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. A universe belongs to the next universe. For example, `$ { 0 } : $ { 1 }`. Two level expressions that normalize to the same natural number specify the same universe. For example, when `+` is bound to natural-number addition, `$ { + 1 1 }` and `$ { 2 }` are definitionally equal. The hierarchy is predicative. Under a static parameter, the checker may retain the pure level computation until substitution. A concrete finite level requires a natural-number normal form.
+Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. The hierarchy is predicative. A universe belongs to the next universe, as in `$ { 0 } : $ { 1 }`. Under a static parameter, the checker can compare two checked level expressions while they still depend on that parameter. When a use requires level 2, the expression must convert to the numeral `2`. For example, with natural-number addition bound to `+`, `$ { + 1 1 }` and `$ { 2 }` specify the same universe. [Forwarding a stored level](kernel-records.md#forwarding-a-stored-level)
 
 ## Computing a level from another type
 

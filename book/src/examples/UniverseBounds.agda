@@ -176,6 +176,22 @@ forward p = idAt (n p) (Carrier p) (item p)
 forwardSmall : forward small ≡ 7
 forwardSmall = refl
 
+readSelected : (p : Packet) → Carrier p
+readSelected p =
+  let x = item p
+      T = Carrier p
+      k = n p
+  in idAt k T x
+
+selectedItem : (p : Packet) → readSelected p ≡ item p
+selectedItem p = refl
+
+flag : Packet
+flag = record { n = 0; Carrier = Bool; item = true }
+
+readAtFlagLevel : idAt (n flag) (Carrier small) (item small) ≡ 7
+readAtFlagLevel = refl
+
 record Grid (f : Nat → Nat → Nat) : Setω where
   field
     row column : Nat

@@ -101,7 +101,18 @@ read small
 
 The first argument instantiates `u` with the static expression `p.n`. The next argument must have type `$ { p.n }`, which is exactly the declared type of `p.Carrier`. The last argument has type `p.Carrier`. Each comparison uses the same checked projection. None needs to extract a numeral. A consumer can replay these judgments from the checked types even when it has no body for the package. At `small` the call reduces to `7`.
 
-Changing the call to `identity 2 p.Carrier p.item` fails for an arbitrary `p`. The carrier’s declared universe does not convert to `$ { 2 }`. When an interface requires that particular level, the checker must establish the conversion, for example from a transparent package whose level projects to 2. A machine request returning a number cannot discharge that obligation by executing during checking. The [fixture](../../examples/UniverseBounds.agda) checks the generic call and its reduction on `small`.
+Changing the call to `identity 2 p.Carrier p.item` fails for an arbitrary `p`. The carrier’s declared universe does not convert to `$ { 2 }`. A transparent package whose level projects to 2 supplies that conversion. A machine request returning a number cannot discharge the obligation by executing during checking.
+
+A [selective binding](syntax.md#destructuring-bindings) preserves the same dependency even if it selects the fields in reverse order.
+
+```sigmal
+readSelected = \ (p : Packet) -> p.Carrier = {
+    &{ item = x; Carrier = T; n = k; } = p;
+    identity k T x
+};
+```
+
+Here `T` stands for `p.Carrier` and `k` for `p.n`, so `T : $ { k }`. With an independent argument `q : Packet`, writing `identity q.n T x` fails because the checker cannot establish that `p.n` and `q.n` agree. When both projections reduce to zero, the call checks even if `p` carries `Nat` and `q` carries `Bool`. Only the level comes from `q`. The [Agda fixture](../../examples/UniverseBounds.agda) checks both the reordered bindings and the call with two different carriers at level zero.
 
 ### Collisions between computed keys
 
