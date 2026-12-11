@@ -118,7 +118,7 @@ The [Free dictionary](effects.md#sequencing-across-two-universes) and [reference
 
 ### E2. Unbounded effects and errors
 
-The [sequential server model](effects.md#a-reference-execution-for-a-repeating-handler) specifies the handler type, state, wait, completion, recoverable failure, and abort. Its [checked traces](../examples/ServerExecution.agda) cover arbitrary finite runs, including a pending close that delays error delivery and an abort after close submission. Concrete target bindings must still specify external resource reclamation on abort and cancellation of pending work. [Repetition](effects.md#unbounded-repetition) · [Recoverable errors and abort](errors.md)
+The [sequential server model](effects.md#a-reference-execution-for-a-repeating-handler) specifies the handler type, state, wait, completion, recoverable failure, and abort. Its [checked traces](../examples/ServerExecution.agda) cover arbitrary finite runs, including a pending close that delays error delivery and an abort after close submission. An [abort operation with an empty answer type](errors.md#an-abort-request-with-an-empty-answer-type) has a pure description at every small result type. Its checked model distinguishes a recoverable error delivered to a continuation from a halt that skips it. Concrete target bindings must still specify external resource reclamation on abort and cancellation of pending work. [Repetition](effects.md#unbounded-repetition) · [Recoverable errors and abort](errors.md)
 
 ### M1. Machine primitives and authority
 

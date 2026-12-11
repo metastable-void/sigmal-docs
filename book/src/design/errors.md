@@ -45,6 +45,23 @@ A target may supply an explicit abort capability for unrecoverable failures. A p
 
 Returning `Err e` gives the caller a value to inspect. Executing an abort offers no such recovery through `Result`. Whether a target also supports stack unwinding is an [open design question](open-questions.md).
 
+### An abort request with an empty answer type
+
+Suppose an operation signature provides `stop : Op Empty`, where `Empty` has no constructors, and its handler contract says that executing `stop` aborts. With the book’s [Free construction](effects.md#the-free-construction), a library can describe that request at any small result type.
+
+```sigmal
+stopAt = \ (Op : $ { 0 } -> $ { 0 }) (stop : Op Empty) (A : $ { 0 }) -> Free Op A =
+    Free.Step Op A &{
+        X = Empty;
+        op = stop;
+        k = \ (x : Empty) -> Free Op A = ^ x {};
+    };
+```
+
+The continuation checks by empty elimination. Its result type is `Free Op A : $ { 1 }`, so its constant motive returns a type at level one. Applying `stopAt Op stop Empty` constructs a request description. A pure function promising to extract an `A` from *every* `Free Op A` could be applied to this description to produce an inhabitant of `Empty`. Thus such an extractor and the supplied request together imply a contradiction. [Empty elimination](core/indexed-elimination.md#equality-and-empty-elimination) · [When a handler can return a pure value](effects.md#when-a-handler-can-return-a-pure-value)
+
+A synchronous model can interpret a computation with one of two outcomes, `Returned a` or `Halted reason`. On a returned answer the interpreter runs the request’s continuation. On a halt it returns the reason immediately. For example, if a request expects `Unit` and halts with reason `first`, a continuation that would halt with reason `later` never runs. If a read instead returns `Returned (Err e)`, the continuation receives that error value and can audit it. The [checked fixture](../examples/EmptyAnswer.agda) verifies both cases and the effect of binding a further continuation after `stopAt`. If the reason type is itself empty, the model can extract a pure result by empty elimination in the halt branch. A target’s contract still determines when an operation aborts, waits, or releases a resource.
+
 ### Executing an abort at a boundary
 
 A build binding for a function that can abort must account for that outcome. A normal ABI return is possible only when the computation produced a value of the declared result type. For an abort-only binding, execution passes control to the supplied abort handler and never runs the ordinary continuation. In particular, a caller borrowing a buffer until normal return cannot assume that a pending device access has completed just because abort was requested.
