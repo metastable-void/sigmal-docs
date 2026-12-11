@@ -27,21 +27,33 @@ Source escapes, radix prefixes, decimal rounding, and lexical defaults have alre
 
 ## The two signed integer constructors
 
-The negative tag stores one less than the absolute value. A profile can realize the two logical cases with the following ordinary family. The names here illustrate the profile's choice of constructors, and `S` names natural-number successor.
+The first profile defines standard `Int` as an ordinary nominal family in `$ { 0 }`. Check standard `Nat` first. In the checked declaration below, `nonnegativeKey` and `negativeKey` stand for the two resolved constructor keys. The profile identifies the defining site of `intBrand`.
+
+```text
+D (b : Sym) : U 0
+  nonnegativeKey : Nat -> D b
+  negativeKey    : Nat -> D b
+
+Int = D intBrand
+```
+
+There is one uniform parameter and there are no indices. Each constructor stores one standard natural number. Its qualified type after applying the brand is `Nat -> Int`. An alias of `.std.core.prelude.Int` preserves this type across imports. A fresh brand gives a different type even with the same constructor keys and field types. [Checking the natural-number family](kernel.md#checking-nat-before-elaborating-source-numerals) · [Comparing family declarations](kernel-inductives.md#comparing-separately-declared-families)
+
+The profile assigns two distinct constructor keys to the nonnegative and negative cases. A compact nonnegative payload *n* expands to the nonnegative constructor applied to *n*. A compact negative payload *n* expands to the negative constructor applied to *n* and represents −(*n* + 1). Thus zero and −1 both carry natural zero. A consumer obtains the assignment from the identified profile. For a compact value it uses the key assigned to the sign. For an ordinary constructor application it uses the key that the producer’s reference resolves to. A host may use a different declaration order or choose different numeric tags.
+
+For example, suppose the two keys are spelled `Nonnegative` and `NegativeStep`, and `S` names natural-number successor. A client of the signed type can compute its magnitude with one match.
 
 ```sigmal
-Signed = #@{} {
-    Nonnegative : Nat -> Signed;
-    NegativeStep : Nat -> Signed;
-};
-absolute = \ (x : Signed) -> Nat = ^ x {
+absolute = \ (x : Int) -> Nat = ^ x {
     Nonnegative(n) => n;
     NegativeStep(n) => S n;
 };
-absolute (Signed.NegativeStep 0)
+absolute (Int.NegativeStep 0)
 ```
 
-With this family selected as the signed carrier, a compact negative tag and payload zero expand to `Signed.NegativeStep 0`. The match returns 1. The nonnegative tag with the same payload expands to `Signed.Nonnegative 0`, whose absolute value is zero. These constructors can be distinguished by ordinary elimination at any payload. Replay uses the checked constructor references recorded by the profile, independently of the source binding for `-`. [Checked magnitude used for rational numerators](../../examples/RationalLiteral.agda) · [Negation and literals](source-literals.md) · [Finite bits and sign extension](numbers.md#reconstructing-an-integer-from-its-bits)
+The result is 1. Even under a binder `n : Nat`, `absolute (Int.NegativeStep n)` reduces to `S n`. The outer constructor selects the branch before the checker knows the payload. With a dependent motive `P`, that branch takes just `n` and returns a value of type `P (Int.NegativeStep n)`. For an unknown `x : Int` the match waits for a constructor. The lexical binding of `-` governs the source expression `-1` independently of this expansion. [Match computation](kernel-inductives.md#generating-the-branch-hypotheses) · [Signed source expressions](source-literals.md)
+
+A producer can put its negative constructor first in a private table. Test the consumer with two values. It must read zero as nonnegative with payload 0 and −1 as negative with payload 0. Exchanging the references still gives well-typed `Int` values, but changes both results. For example, the checked numerator of −1/2 then becomes zero, and the rational decoder rejects 0/2. In the [replay fixture](../../examples/IntegerProfile.agda), each sign has a fixed reference and the payload passes through unchanged. Under those assumptions the two observations determine correct decoding for *every* signed payload. The fixture also checks the constructor signatures by kernel conversion and uses Agda’s signed constructors to model their values. [Agda’s integer type](https://agda.readthedocs.io/en/v2.8.0/language/built-ins.html#integers)
 
 ## Rational examples
 

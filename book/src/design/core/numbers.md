@@ -4,6 +4,8 @@
 
 `Nat` is the type of nonnegative integers. `Int` is its signed counterpart and contains every mathematical integer. Both types live in `$ { 0 }` and have unbounded range. In particular, addition and multiplication on `Int` give exact integer results at every target word size.
 
+An `Int` match exposes a natural payload in either case. The nonnegative case contains its value directly. The negative case with payload *n* represents −(*n* + 1), so its payload is 0 at −1, 1 at −2, and so on. [Standard constructors and literal replay](kernel-literals.md#the-two-signed-integer-constructors)
+
 Their binary expansions describe which 2-adic integers belong to each type. Read the least significant bit on the right. A `Nat` has all zeros sufficiently far to the left. An `Int` has either all zeros there (zero or positive) or all ones (negative). For every positive bit count *k*, the rightmost *k* bits of an integer *x* encode the least nonnegative residue of *x* modulo 2ᵏ. For −1 that residue is 2ᵏ − 1, so every bit is one. [Keith Conrad, *The p-adic Expansion of Rational Numbers*](https://kconrad.math.uconn.edu/blurbs/gradnumthy/rationalsinQp.pdf#page=1)
 
 | Integer | Binary expansion |
@@ -13,7 +15,7 @@ Their binary expansions describe which 2-adic integers belong to each type. Read
 | −1 | `...1111111111` |
 | −2 | `...1111111110` |
 
-The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. Every `Int` has a finite description, for example a natural number *n* or the negative integer −(*n* + 1). A checker can therefore compute with integers using finite data. The bit model leaves the storage layout to the implementation. A [freestanding successor](../llvm-lowering.md#computing-an-exact-successor-in-caller-supplied-storage) exercises these two cases on a 256-bit input.
+The ellipsis is mathematical notation for sign extension. An expansion such as `...01010101` whose high bits alternate forever lies outside both types. The constructor and its natural payload give every `Int` a finite description. The implementation chooses its storage layout. A [freestanding successor](../llvm-lowering.md#computing-an-exact-successor-in-caller-supplied-storage) exercises these two cases on a 256-bit input.
 
 ### Reconstructing an integer from its bits
 
