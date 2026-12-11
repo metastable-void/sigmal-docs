@@ -1,0 +1,87 @@
+# Testing the embedded backends
+
+A hosted process can check which inputs LLVM and LLD obtain from the provider. A guest with no disk can also check startup and measure how much memory the backends use. Both tests begin with LLVM IR. The reference compiler’s [acceptance test](compiler-library.md#acceptance-test) begins with Sigmal source and exercises the public Rust and C interfaces.
+
+## What the backend tests cover
+
+The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](compiler-library.md#when-a-build-requires-a-relocatable-object).
+
+To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The linker flags in `wrap.rsp` name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
+
+```sh
+split-file hosted-memory-link.txt src
+lld_prefix=${LLD_PREFIX:-$(llvm-config --prefix)}
+c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
+    src/adapter.cpp @src/wrap.rsp -o adapter -Wl,--start-group \
+    "$lld_prefix/lib/liblldWasm.a" "$lld_prefix/lib/liblldELF.a" \
+    "$lld_prefix/lib/liblldCommon.a" -Wl,--end-group \
+    $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
+```
+
+Run the adapter under `strace`. The markers bracket LLVM target initialization, object emission, and the object and archive link requests. Between them, the trace check allows anonymous memory mappings with descriptor −1. It reports any other traced pathname, descriptor, or process call and fails if either marker is missing. The caller then saves the returned buffers. Use a C caller for the ELF shared object and WABT for the Wasm modules.
+
+```sh
+strace -f -o calls.log -e trace=%file,%desc,%process ./adapter
+awk -f src/interval.awk calls.log
+cc src/caller.c ./returned.so -o check-native
+./check-native
+wasm2wat returned.wasm -o returned.wat
+cat returned.wat src/answer.wast > check.wast
+wast2json check.wast -o check.json
+spectest-interp check.json
+```
+
+The native and bare Wasm callers both obtained 42. Supplying conflicting files named `member.o` and `inputs.imports` in the working directory preserved the diagnostics and all three returned artifacts. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. The fixture covers ordinary object inputs and one empty Wasm archive. The guest and output-delivery tests exercise other embedding requirements.
+
+The archive build returns `imported.wasm`. Use the same module under four different hosts. WABT rejects instantiation if `env.hostValue` is absent or takes an extra `i32` argument. With the required `() -> i32` signature, hosts that return 67 and 91 give those respective results when they call `answer()`. The permission list decides whether the linker may leave the import unresolved. The instance supplies the function that actually runs.
+
+```sh
+wasm2wat imported.wasm -o imported.wat
+sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
+    src/import-calls.wast.in > import-calls.wast
+wast2json import-calls.wast -o import-calls.json
+spectest-interp import-calls.json
+```
+
+## Running the backends in a guest without a filesystem
+
+An x86-64 guest booted a single static ELF image containing the LLVM and LLD libraries, their C and C++ runtimes, and a small implementation of the runtime services they used. QEMU loaded the image through the 32-bit PVH entry point with one CPU, 192 MiB of RAM, and no disk or network device. A C caller and a `no_std` Rust caller used the same C ABI to a test adapter. Their inputs were two LLVM IR units held in memory. This tests the backend portion of the proposed Sigmal library. [x86 direct boot ABI](https://github.com/xen-project/xen/blob/master/docs/misc/pvh.pandoc)
+
+```llvm
+; First unit
+declare i32 @other()
+define i32 @answer() {
+  %value = call i32 @other()
+  ret i32 %value
+}
+```
+
+```llvm
+; Second unit. The next caller can supply 43 here.
+define i32 @other() { ret i32 42 }
+```
+
+The guest initialized both targets, emitted relocatable objects, and ran the Wasm and ELF linkers. Each request exercised the missing object, the unresolved symbol, and the successful retry. After each link test returned its buffer, the harness copied it to an observation port. Outside the guest, a Wasm interpreter invoked the export and a native C caller invoked the ELF shared object. Both obtained 42 from the C caller’s inputs and 43 from the changed Rust inputs. Supplying the original definition from Rust reproduced the C caller’s bytes for each target. Changing the guest heap’s starting address and the runtime’s startup seed also preserved all six buffers. The outputs needed no target C runtime.
+
+The guest ran the libraries’ Linux-targeted runtimes against its own service implementation. It supplied heap and anonymous page allocation, thread-local storage, a one-CPU affinity mask, and the single-threaded wake operations these requests used. The runtime received fixed test bytes during startup. It also tried to read `/proc/self/exe` and probe standard error. All three path or descriptor calls failed, and startup continued. The guest recorded no such calls from target initialization through code generation or linking, including the two ordinary link failures. Other linker options and crash paths need their own tests.
+
+| Measurement for this two-target guest | Observed value |
+| --- | --- |
+| Stripped static boot image, including the runtimes | 112,816,008 bytes (107.6 MiB) |
+| Peak combined heap-break growth and active anonymous mappings, from process-style startup to exit | 2,306,048 bytes |
+| Extent of the application stack touched, measured against a fill pattern after the run | 19,880 bytes |
+
+The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The acceptance test still needs the Sigmal frontend, its public Rust and C interfaces, and measurements on representative compile units.
+
+## Including only the Wasm target
+
+An x86-64 kernel that emits only Wasm needs LLVM’s WebAssembly target. Its own CPU architecture need not appear in the compiler’s output target list. LLD 20.1.8’s Wasm driver initializes every backend configured into that driver, even for a link containing only relocatable objects. Selecting the Wasm linker entry point alone can therefore pull other code generators into a static image. LLVM’s `LLVM_TARGETS_TO_BUILD` setting controls the configured list. [LLD Wasm driver initialization](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Driver.cpp#L80-L89) · [LLVM target configuration](https://releases.llvm.org/20.1.0/docs/CMake.html#llvm-related-variables)
+
+Two builds of the same Wasm-only exercise used the pinned driver source and static LLVM libraries. The first driver registered the distribution’s configured targets. The second was compiled with WebAssembly as its sole target and linked with the other target archives omitted. After linking a module, a request for an x86-64 code generator succeeded in the first guest and reported an unavailable target in the second.
+
+| Wasm-producing x86-64 guest | Stripped boot image |
+| --- | ---: |
+| Driver with the full target list | 109,547,400 bytes (104.5 MiB) |
+| Driver with only WebAssembly | 37,494,920 bytes (35.8 MiB) |
+
+The smaller image completed the C and Rust calls, both ordinary link failures, and the successful retries in a 56 MiB guest. Its three returned Wasm modules matched the larger guest’s bytes and the previously exercised modules returning 42, 43, and 42. It recorded no path or descriptor calls during compilation. Runs with 48 and 52 MiB did not complete in this harness. The smallest usable RAM budget for a production port remains unmeasured.

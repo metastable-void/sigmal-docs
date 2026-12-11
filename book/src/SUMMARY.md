@@ -42,6 +42,7 @@
   - [Erasing arguments after specialization](design/argument-erasure.md)
   - [Testing arithmetic and memory operations through LLVM](design/llvm-lowering.md)
 - [Embedding the reference compiler](design/compiler-library.md)
+  - [Testing the embedded backends](design/embedded-backend-tests.md)
 
 ---
 
