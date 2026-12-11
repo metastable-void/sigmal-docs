@@ -368,7 +368,24 @@ The ordinary client returns 19 for `bytes`, 17 for `number`, and the small unive
 
 The [Agda replay fixture](../examples/PreludeReplay.agda) takes the profile declarations as checked inputs. It checks all initializers against the dependent record type, then compares each projected value and its type against the profile reference at that key. Reordering the stored entries preserves all thirteen comparisons. Exchanging the two pairs changes four. A transparent alias passes once conversion has enough reduction steps.
 
-For the four value fields, this test recognizes exact re-exports. Replacing `NatSym` with a constant function gives it the right type but changes the key it returns on some inputs. A forwarding lambda illustrates a different case. If the profile reference `f` is opaque in the comparison context, `\ (n : Nat) -> Sym = f n` computes the same application at every argument, yet the unapplied lambda and `f` do not convert. Whether pointwise evidence can also satisfy the prelude’s re-export contract remains open. The underlying standard operations must in any case compute the specified keys. [Conversion and proofs](core/type-system.md#conversion-and-proofs) · [Symbol bootstrap contract](#bootstrapping-key-notation)
+#### Using a symbol constructor as a type index
+
+A caller can use the symbol returned by `NatSym` as a type index. It can also use the function itself as an index. Here `.candidate` supplies a checked prelude record whose `Nat` and `Sym` fields re-export the profile carriers. Its interface exposes the value of `NatSym` to the caller.
+
+```sigmal
+&{ Nat; Sym; } = .std.core.prelude;
+Fn = Nat -> Sym;
+original = .std.core.NatSym;
+selected = .candidate.NatSym;
+
+byKey = \ (n : Nat) (P : Sym -> $ { 0 }) (w : P (original n)) -> P (selected n) = w;
+byFunction = \ (P : Fn -> $ { 0 }) (w : P original) -> P selected = w;
+&{ byKey = byKey; byFunction = byFunction; }
+```
+
+Both definitions check when `selected` is a transparent alias of `original`. Now let the candidate supply `\ (n : Nat) -> Sym = original n`, and suppose the profile exposes `original` as an opaque function in this context. In `byKey`, applying the lambda to the caller’s unknown `n` gives `original n`. The witness already has the required type. In `byFunction`, the caller supplies the family `P`. Conversion must compare the two functions themselves, and the first profile has no function η rule to identify them. The body fails to type-check. [Conversion and proofs](core/type-system.md#conversion-and-proofs)
+
+The [checker fixture](../examples/PreludeReplay.agda) replays both bodies after projecting the candidate’s checked field. A constant function of the right type fails even the `byKey` check at an unknown input. A provider with a proof that two functions return equal keys at every input can offer that proof to clients. The proof does not change kernel conversion. Whether the first prelude accepts such a provider for its three symbol-constructor fields remains open. The standard operations themselves must compute their specified keys. [Symbol bootstrap contract](#bootstrapping-key-notation)
 
 ### Checking source without an open prelude
 

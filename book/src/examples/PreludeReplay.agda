@@ -181,6 +181,45 @@ module ExportValues where
   applied : ∀ x → App forwarding x ⇒ App (var 5) x
   applied x = beta (stay (App (var 6) (var 0))) (stay x)
 
+  -- In Γ′, assume P : D -> U 0 and witness : P original. The client
+  -- returns witness at P selected. P is an arbitrary caller-supplied family.
+  useWitness : Context → Term → Term → Term → Outcome
+  useWitness Γ′ D original selected =
+    outcome (WithBudget.replay 4 withWitness expected (var 0))
+    where
+    withP       = param Γ′ (Pi D (U 0))
+    withWitness = param withP (App (var 0) (ren suc original))
+    expected    = App (var 1) (ren suc (ren suc selected))
+
+  atFunction : Term → Outcome
+  atFunction = useWitness Γ (arrow 14 10) (var 5)
+
+  atKey : Term → Outcome
+  atKey selected = useWitness (param Γ (var 14)) (var 11)
+    (App (var 6) (var 0)) (App (ren suc selected) (var 0))
+
+  clientAt : (Term → Outcome) → List Field → Attempt Outcome
+  clientAt use fs = andThen (project 4 Γ schema fs 11) λ fieldValue →
+    done (use (Projection.value fieldValue))
+
+  sameFunction = replace 11 (Let (arrow 14 10) (var 5) (var 0)) official
+  forwarded    = replace 11 forwarding official
+
+  alias-as-index : clientAt atFunction sameFunction ≡ done accepted
+  alias-as-index = refl
+
+  alias-key-as-index : clientAt atKey sameFunction ≡ done accepted
+  alias-key-as-index = refl
+
+  forwarded-key-as-index : clientAt atKey forwarded ≡ done accepted
+  forwarded-key-as-index = refl
+
+  forwarded-function-as-index : clientAt atFunction forwarded ≡ done rejected
+  forwarded-function-as-index = refl
+
+  constant-key-as-index : clientAt atKey (replace 11 constantKey official) ≡ done rejected
+  constant-key-as-index = refl
+
   -- With n at the type projected from the input, check the operand of a
   -- universe expression against the independently supplied Nat in Γ.
   levelOperand : List Field → Attempt Outcome
