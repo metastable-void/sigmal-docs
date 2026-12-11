@@ -354,6 +354,22 @@ Exchange just the values stored in `Int` and `Rat`. Both inhabit `$ { 0 }`, so t
 
 Adding a fourteenth field such as `size` fails earlier, when checking the record’s type against `Prelude`. The same holds for an extra field with a nontext key. [Exact field sets](core/syntax.md#scope-of-record-initializers)
 
+#### Exchanging two carriers and their symbol constructors
+
+Give the resolver field `.Prelude` the record type defined above. The [source fixture](../examples/prelude-carrier-swap.sigmal) constructs a candidate of that type from the standard prelude. It exchanges the values of `Nat` and `ByteString` and also those of `NatSym` and `BytesSym`.
+
+With only the first exchange, the original `NatSym` has the wrong domain for its field and the record fails to check. With both exchanges, every initializer checks. The candidate’s `NatSym` now takes a byte string and constructs a byte-string key. A provider claiming to supply the standard prelude must still provide the designated carrier at each public key. The paired exchange fails that check even though all thirteen original values are present.
+
+```sigmal
+{{#include ../examples/prelude-carrier-swap.sigmal:client}}
+```
+
+The ordinary client returns 19 for `bytes`, 17 for `number`, and the small universe for `small`. Its local `Nat` names the byte-string type. The zero inside `$ { 0 }` checks at the natural-number type from the kernel profile. Replacing the zero with `n` fails while checking the level operand, before there is a natural number to normalize. [Checking the profile’s natural numbers](core/kernel.md#checking-nat-before-elaborating-source-numerals)
+
+The [Agda replay fixture](../examples/PreludeReplay.agda) takes the profile declarations as checked inputs. It checks all initializers against the dependent record type, then compares each projected value and its type against the profile reference at that key. Reordering the stored entries preserves all thirteen comparisons. Exchanging the two pairs changes four. A transparent alias passes once conversion has enough reduction steps.
+
+For the four value fields, this test recognizes exact re-exports. Replacing `NatSym` with a constant function gives it the right type but changes the key it returns on some inputs. A forwarding lambda illustrates a different case. If the profile reference `f` is opaque in the comparison context, `\ (n : Nat) -> Sym = f n` computes the same application at every argument, yet the unapplied lambda and `f` do not convert. Whether pointwise evidence can also satisfy the prelude’s re-export contract remains open. The underlying standard operations must in any case compute the specified keys. [Conversion and proofs](core/type-system.md#conversion-and-proofs) · [Symbol bootstrap contract](#bootstrapping-key-notation)
+
 ### Checking source without an open prelude
 
 The frontend obtains its standard declarations from the selected profile and resolver. Opening a prelude brings names into lexical scope. The following source forms work without that binding.

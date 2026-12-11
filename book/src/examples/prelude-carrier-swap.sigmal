@@ -1,0 +1,30 @@
+p : .Prelude = .std.core.prelude;
+candidate : .Prelude = &{
+    Nat = p.ByteString;
+    Int = p.Int;
+    Rat = p.Rat;
+    Bool = p.Bool;
+    Unit = p.Unit;
+    unit = p.unit;
+    Sym = p.Sym;
+    Text = p.Text;
+    ByteString = p.Nat;
+    CString = p.CString;
+    TextSym = p.TextSym;
+    NatSym = p.BytesSym;
+    BytesSym = p.NatSym;
+};
+
+:: ANCHOR: client
+&{ Nat; NatSym; } = candidate;
+n : Nat = b"A";
+table = &{
+    @{ .std.core.NatSym 65 } = 17;
+    @{ .std.core.BytesSym b"A" } = 19;
+};
+&{
+    bytes = table.@{ NatSym n };
+    number = table.@{ candidate.BytesSym 65 };
+    small = $ { 0 };
+}
+:: ANCHOR_END: client

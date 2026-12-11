@@ -102,13 +102,20 @@ preserves : ∀ {Γ Δ k σ xs v A} {T : Telescope Γ} {layout : Layout T xs} �
 preserves (checked typed tail) head = typed
 preserves (checked typed tail) (next s) = preserves tail s
 
-projectIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) (k : Nat) →
-            Attempt (Projection Γ k entries)
-projectIn budget g fields entries k =
+Projections : Context → List Field → Set
+Projections Γ entries = (k : Nat) → Attempt (Projection Γ k entries)
+
+projectionsIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) → Attempt (Projections Γ entries)
+projectionsIn budget g fields entries =
   andThen (Using.check (WithBudget.service budget) g [] fields) λ T →
   andThen (align T entries) λ layout →
   andThen (Verify.values budget g (assignment (base g)) T layout) λ full →
-  andThen (locate k var T layout) λ { (v , A , s) → done (found v A (source-at s) (preserves full s)) }
+  done λ k → andThen (locate k var T layout) λ { (v , A , s) →
+    done (found v A (source-at s) (preserves full s)) }
+
+projectIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) (k : Nat) →
+            Attempt (Projection Γ k entries)
+projectIn budget g fields entries k = andThen (projectionsIn budget g fields entries) (λ get → get k)
 
 project : (budget : Nat) (Γ : Context) (fields entries : List Field) (k : Nat) →
           Attempt (Projection Γ k entries)
