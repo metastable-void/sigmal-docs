@@ -103,6 +103,8 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 91 (settled) | [May a strong cycle retain a handle whose close is owed?](ownership.md#reference-cycles-and-an-owed-close) | Safe shared ownership requires a separate cleanup owner or checked evidence that the cycle will be broken in time to perform the promised close. |
 | 92 (settled) | [Does exchanging independent record initializers change their anonymous brands?](core/symbols.md#exchanging-fields-that-introduce-nominal-types) | Preserve each brand by its resolved public field key when the initializers and their dependencies remain the same after resolution. |
 | 93 (settled) | [May a lambda supply an unparenthesized argument?](core/function-expressions.md#a-lambda-as-an-argument) | Yes. Its body extends to the enclosing delimiter. Parenthesize the lambda to pass a further argument to the outer call. |
+| 94 (settled) | [Can `&` name the projected field immediately before match arms?](core/matches.md#where-a-match-header-ends) | Yes. After a dot it supplies the key. At the start of an operand, `&` followed by a brace introduces a record. |
+| 95 (settled) | [Which `=` starts the initializer when the annotation is a match with a lambda in its header?](core/matches.md#a-lambda-inside-the-header-of-an-annotated-definition) | The unfinished match consumes its header and arms. The lambda can have its own body, and the `=` after the complete annotation starts the initializer. |
 
 ## Core and proof checking
 

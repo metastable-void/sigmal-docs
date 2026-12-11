@@ -7,13 +7,23 @@ static char **tokens;
 static int next_token;
 static int yylex(void);
 static void yyerror(const char *message);
+static const char *key_name(int index);
 %}
-%token NAME ATOM ARROW
-%start input
+%token NAME ATOM ARROW ARM_ARROW
+/* At operand start a following brace belongs to the unquoted sigil. */
+%nonassoc BARE_SIGIL
+%nonassoc '{'
+%start body
 %%
-input
-    : expression
-    | NAME ':' annotation '=' expression ';' { printf("define %s\n", tokens[$1] + 2); }
+body
+    : /* empty */
+    | expression
+    | definition body
+    ;
+definition
+    : key '=' expression ';' { printf("define %s\n", key_name($1)); }
+    | key ':' annotation '=' { puts("binding annotation"); }
+      expression ';' { printf("define %s\n", key_name($1)); }
     ;
 expression
     : spine
@@ -39,7 +49,7 @@ binders
     | binders binder { $$ = $1 + 1; }
     ;
 binder
-    : '(' NAME ':' expression ')' { printf("parameter %s\n", tokens[$2] + 2); }
+    : '(' key ':' expression ')' { printf("parameter %s\n", key_name($2)); }
     ;
 spine
     : first
@@ -50,21 +60,110 @@ first
     | rooted
     ;
 rooted
-    : '.' NAME { printf("root field %s\n", tokens[$2] + 2); }
-    | rooted '.' NAME { printf("field %s\n", tokens[$3] + 2); }
+    : '.' key { printf("root field %s\n", key_name($2)); }
+    | rooted '.' key { printf("field %s\n", key_name($3)); }
     ;
 argument
     : atom
-    | argument '.' NAME { printf("field %s\n", tokens[$3] + 2); }
+    | argument '.' key { printf("field %s\n", key_name($3)); }
     ;
 atom
-    : NAME { printf("name %s\n", tokens[$1] + 2); }
+    : closed_atom
+    | '{' { puts("begin block"); } body '}' { puts("block"); }
+    ;
+closed_atom
+    : key { printf("name %s\n", key_name($1)); }
     | ATOM { printf("atom %s\n", tokens[$1] + 2); }
     | '(' expression ')'
+    | '$' '{' expression '}' { puts("universe"); }
+    | record
+    | match
+    ;
+key
+    : NAME
+    | '&' %prec BARE_SIGIL
+    | '$' %prec BARE_SIGIL
+    | '@' %prec BARE_SIGIL
+    | '@' '{' expression '}' { puts("computed key"); $$ = -1; }
+    ;
+record
+    : '&' '{' '}' { puts("empty record"); }
+    | '&' '{' values end_field '}' { printf("record value %d\n", $3); }
+    | '&' '{' types end_field '}' { printf("record type %d\n", $3); }
+    ;
+values
+    : value_field { $$ = 1; }
+    | values ';' value_field { $$ = $1 + 1; }
+    ;
+value_field
+    : key '=' expression { printf("value field %s\n", key_name($1)); }
+    ;
+types
+    : type_field { $$ = 1; }
+    | types ';' type_field { $$ = $1 + 1; }
+    ;
+type_field
+    : key ':' expression { printf("type field %s\n", key_name($1)); }
+    ;
+end_field
+    : /* empty */
+    | ';'
+    ;
+match
+    : '^' header '{' arms '}' { printf("match %d\n", $4); }
+    | '^' header ':' header '{' arms '}' { printf("match with motive %d\n", $6); }
+    ;
+arms
+    : /* empty */ { $$ = 0; }
+    | arms pattern ARM_ARROW expression ';' { puts("arm"); $$ = $1 + 1; }
+    ;
+pattern
+    : key { printf("pattern %s\n", key_name($1)); }
+    | key '(' parameters ')' { printf("pattern %s\n", key_name($1)); }
+    ;
+parameters
+    : key { printf("bind field %s\n", key_name($1)); }
+    | parameters ',' key { printf("bind field %s\n", key_name($3)); }
+    ;
+/* At this depth a bare opening brace starts the arms. A delimited
+   subexpression, including a nested match, still has its own contents. */
+header
+    : header_spine
+    | header_spine ARROW header { puts("arrow"); }
+    | header_abstraction
+    | header_spine header_abstraction { puts("apply"); }
+    ;
+header_annotation
+    : header_spine
+    | header_spine ARROW header_annotation { puts("arrow"); }
+    | header_product
+    | header_spine header_product { puts("apply"); }
+    ;
+header_abstraction
+    : header_product
+    | header_product '=' header { puts("attach body"); }
+    ;
+header_product
+    : '\\' binders ARROW header_annotation { printf("function type %d\n", $2); }
+    ;
+header_spine
+    : rooted
+    | header_argument
+    | header_spine header_argument { puts("apply"); }
+    ;
+header_argument
+    : closed_atom
+    | header_argument '.' key { printf("field %s\n", key_name($3)); }
     ;
 %%
-/* The caller supplies classified tokens, one per argument. A complete
-   delimited construct can stand in for an atom or a computed name here. */
+static const char *key_name(int index) {
+    if (index < 0)
+        return "<computed>";
+    const char *s = tokens[index];
+    return strncmp(s, "n:", 2) == 0 ? s + 2 : s;
+}
+
+/* The caller supplies classified tokens, one per argument. */
 static int yylex(void) {
     const char *s = tokens[next_token];
     if (s == NULL)
@@ -76,7 +175,9 @@ static int yylex(void) {
         return ATOM;
     if (strcmp(s, "->") == 0)
         return ARROW;
-    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;", s[0]) != NULL)
+    if (strcmp(s, "=>") == 0)
+        return ARM_ARROW;
+    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@", s[0]) != NULL)
         return (unsigned char)s[0];
     fprintf(stderr, "unknown fixture token: %s\n", s);
     exit(2);

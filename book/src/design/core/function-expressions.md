@@ -32,9 +32,9 @@ The field `scoped` is 13. In the result annotation of `readOuter`, `AsNat` recei
 
 ### Checking the grouping grammar
 
-The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. Each application starts with an operand and consumes successive projected operands from the left. Only its first operand can start with a root dot. A backslash after those operands begins the final argument. If it has a body, parse that body as a full expression. An arrow reads a full expression on its right. While reading an unparenthesized result or definition annotation, the parser reserves the next same-depth `=` for the enclosing construct. Parentheses start a fresh expression.
+The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. An application consumes successive projected operands from the left. Only the first operand can start with a root dot. A backslash after those operands begins the final argument. Its body and the right side of an arrow extend to the enclosing delimiter. In a match header, that can be the colon before the motive or the brace before the arms. A nested match first consumes its own header and arms. In a result or definition annotation, the next available `=` at that depth belongs to the enclosing function or definition. Parentheses start a fresh expression.
 
-Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one token. Use `n:` for a name or key and `a:` for an already recognized atom such as a literal or a complete record. The grammar covers ordinary binders and a single expression or annotated definition. Lexing, decrease clauses, and the interiors of matches and braces have their own rules.
+Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, ordinary binders, record fields, universes, injected keys, and matches. Other forms, including nominal type expressions and decrease clauses, keep their own grammar.
 
 ```sh
 yacc -v expression-spines.y
@@ -42,7 +42,20 @@ cc -std=c99 y.tab.c -o expression-spines
 ./expression-spines n:map '\' '(' n:x ':' n:A ')' '->' n:B '=' n:g n:x
 ```
 
-In the example the last three reductions are `apply`, `attach body`, and `apply`. They construct `g x`, complete the lambda, and apply `map` to it. The generated parse table has no conflicts.
+In the example the last three reductions are `apply`, `attach body`, and `apply`. They construct `g x`, complete the lambda, and apply `map` to it. Yacc reports no unresolved conflicts. At the start of an operand the grammar gives the brace form priority over treating its sigil as an ordinary name.
+
+To check a projected symbol at the end of a match header, pass each brace as its own token. The trace selects `field &`, reads the arm, then completes the match. Passing `n:&` in place of the raw `&` would test an already classified name and bypass the choice this example exercises. [Where a match header ends](matches.md#where-a-match-header-ends)
+
+```sh
+./expression-spines '^' n:r '.' '&' '{' n:C '=>' a:7 ';' '}'
+```
+
+The next input puts a lambda inside the match header of an annotated definition. The trace completes the lambda and applies `test` before reading the arm. Its last four lines are `match 1`, `binding annotation`, `atom 7`, and `define v`.
+
+```sh
+./expression-spines n:v ':' '^' n:test '\' '(' n:x ':' n:A ')' '->' n:B '=' \
+    n:g n:x '{' n:C '=>' n:Nat ';' '}' '=' a:7 ';'
+```
 
 ## Scope of a nondependent arrow
 

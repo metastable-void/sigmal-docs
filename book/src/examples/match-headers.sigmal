@@ -20,4 +20,12 @@ identity = \ (n : Nat) -> Nat = n;
 seven = \ (_ : Nat) -> Nat = 7;
 applied = ^ Bool.True { True => identity; False => seven; } { n = 9; n };
 
-&{ projected = projected; chosen = chosen; applied = applied; }
+sigils = ^ &{ & = Bool.True; }.& { True => 7; False => 11; };
+
+test = \ (f : Nat -> Bool) -> Bool = f 7;
+picked : ^ test \ (_ : Nat) -> Bool = Bool.True {
+    True => Nat;
+    False => Bool;
+} = 17;
+
+&{ projected = projected; chosen = chosen; applied = applied; sigils = sigils; picked = picked; }

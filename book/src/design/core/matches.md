@@ -12,9 +12,11 @@ Ordinary application resumes on the left. In `^ s { C => g; } x`, the match retu
 
 The parser consumes the braces of a record, universe, injected key, or nominal type before looking for the arms. In `^ r.@{ k } { … }`, the first pair contains the key expression. In `^ f &@{} { v : Nat; } { … }`, the first two pairs belong to the nominal argument. Whitespace between tokens leaves these roles intact. [Nominal type expressions](syntax.md#nominal-type-expressions)
 
+After a dot the parser expects a key. In `^ r.&{ C => 7; }`, the unquoted `&` names the field and the brace opens the arms. In `^ &{ & = b; }.& { C => 7; }`, the first `&` starts an operand, so its brace opens a record. The record has a field named `&`, and the projection selects it. An injected key still consumes its own braces after a dot. Matching on `r.@{ k }` therefore needs another brace pair for the arms. [Symbolic identifiers](source-tokens.md#symbolic-identifiers)
+
 To use a bare block in a header, put it or its enclosing application in parentheses. Both `^ f ({ x }) { … }` and `^ (f { x }) { … }` match on the result of applying `f` to the block. In `^ f { x } { … }`, the parser starts reading arms at the first opening brace and encounters `}` where the arm needs `=>`. An arm result is an ordinary expression and may start with a bare block. [Block expressions](syntax.md#block-expressions)
 
-With `Nat` and the two-constructor `Bool` in scope, this unit returns three natural numbers. [Source fixture](../../examples/match-headers.sigmal)
+With `Nat` and the two-constructor `Bool` in scope, this unit returns five natural numbers. [Source fixture](../../examples/match-headers.sigmal)
 
 ```sigmal
 {{#include ../../examples/match-headers.sigmal}}
@@ -25,6 +27,8 @@ With `Nat` and the two-constructor `Bool` in scope, this unit returns three natu
 | `projected` | `42` | The inner match returns a record containing `Bool.False`. Its `.flag` field supplies the outer scrutinee. |
 | `chosen` | `5` | The inner match selects `AsNat` as the outer motive. The outer scrutinee is `Bool.False`, whose arm returns `5`. |
 | `applied` | `9` | The match returns `identity`. The block after the arms supplies its argument. |
+| `sigils` | `7` | The match projects the field named `&` from a record literal. The field holds `Bool.True`. |
+| `picked` | `17` | The match in the definition annotation selects `Nat`. The `=` after its arms starts the initializer. |
 
 Changing the selector in the motive from `Bool.True` to `Bool.False` selects `AsBool`. The syntax still parses, but the two numeric arm results then fail to check at `Bool`. [Checking a match result](type-system.md#checking-a-match-result)
 
@@ -32,6 +36,12 @@ The following two controls distinguish constructor lookup from arm order and nes
 
 - Given `[ = Bool.True;`, the expression `^ [ { False => 42; True => 17; }` returns `17`. Putting the `True` arm first gives the same result. The token `[` refers to the local binding. [Symbolic identifiers](source-tokens.md#symbolic-identifiers)
 - In `^ ^ a : ^ m { K => P; } { A => x; } : Q { B => y; }`, the match on `m` supplies the motive for the match on `a`. The outer match takes that second match as its scrutinee and `Q` as its motive. Removing the final arms leaves the outer match incomplete.
+
+### A lambda inside the header of an annotated definition
+
+In the definition of `picked`, the first `=` belongs to the lambda passed to `test`. Its body ends at the bare opening brace of the arms. The enclosing definition still needs the complete match as its type. Once the arms close, the parser returns to that annotation and the second `=` binds `picked`. Changing the lambda body to `Bool.False` selects `Bool` as the type of `picked`, so the initializer `17` fails to check. Removing the arms entirely leaves an incomplete match.
+
+Grouping can change the extent of the lambda body. In a header, use `= ({ x })` to make a bare block its body, then supply the arms. In an arm result, a lambda body can begin directly with a block. The arm ends at its semicolon. [A lambda as an argument](function-expressions.md#a-lambda-as-an-argument)
 
 ## Referring to constructors
 

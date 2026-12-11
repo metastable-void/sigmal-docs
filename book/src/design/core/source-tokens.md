@@ -67,7 +67,7 @@ The first profile's ASCII ordinary-symbol characters are shown below. A space in
 ! # $ % & ' * + - / < = > ? @ [ ] ^ | ~
 ```
 
-Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. The standalone sigils `&`, `#`, `$`, and `@` introduce their specified brace forms when followed by a brace. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. At the start of an operand, a standalone `&`, `#`, `$`, or `@` followed by a brace introduces its specified brace form. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 
 For example, U+2118 (`℘`) is both a mathematical symbol and an `XID_Start` character. Thus `a℘b` is one alphanumeric name, while `+℘b` gives the symbolic name `+` followed by the alphanumeric name `℘b`. U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name. [Unicode 17 identifier data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Unicode 17 general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 
@@ -87,6 +87,8 @@ Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole
 | `^^ x` | name `^^`, name `x` |
 
 The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The default formatter can add spaces while preserving the tokens.
+
+After a dot, the parser expects a key. In `r.&{`, the tokens after `r` are `.`, `&`, and `{`. The projection takes `&` as its field name. An enclosing match can then take the brace for its arms. [Match headers](matches.md#where-a-match-header-ends)
 
 ## Quoted identifiers
 
