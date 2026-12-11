@@ -16,6 +16,8 @@ The same request can use database rows, an object store, or files through caller
 
 The Rust and C APIs let a caller choose a checked unit, a relocatable object, or a linked artifact. Each request needs the inputs for the result it promises.
 
+The target belongs to the build request. A Windows import library or a macOS text stub can arrive from the same provider as a Sigmal unit or an object. A host with only in-memory storage can supply those bytes under their logical keys. [Cross-linking with explicit target inputs](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
+
 | Requested result | What a kernel host can expect |
 | --- | --- |
 | Checked unit | Given the unit, its kernel profile, and the dependencies needed to check it, obtain its checked value and type. A unit can return a proof or a type with no foreign representation. Checking a target-independent unit requires no code generator, linker, target ABI, or export description. |

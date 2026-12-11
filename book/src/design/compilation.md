@@ -8,7 +8,34 @@ Elaboration translates surface notation to the pure core. Type checking uses nor
 
 Sigmal emits machine object files through LLVM. A target linker can combine these objects with other objects and libraries. Depending on the target and link configuration, the result can be a shared object, a PE or ELF executable, or an EFI application. These are examples of possible artifacts. A compile unit does not imply an executable, a process, or a predefined entry function.
 
+Native and cross builds use the same compile request. The host runs the compiler. The selected target determines the data layout, calling conventions, OS bindings, object format, and linker. A build can use the same checked target-independent function with several target adapters. A dependency that assumes a particular target must satisfy the selected profile. A missing binding or link input is a build error on either host.
+
 A caller can enter a shared object through an exported function. An OS loader can start an executable, and firmware can invoke an EFI application. Each entry point follows its target’s calling convention and declares its [memory contract](machine-and-memory.md#memory-at-entry). A loader or firmware can supply resources through its own startup interface. A callable export can receive a buffer as an ordinary argument. [An EFI application loaded from memory](operating-systems.md#an-x86-64-uefi-application-loaded-from-memory) · [A static Linux process entry](operating-systems.md#a-static-x86-64-linux-executable)
+
+### Cross-linking Windows and macOS without a vendor SDK
+
+For the Windows and macOS interfaces a Sigmal target profile supports, a build must work without Visual Studio, the Windows SDK, Xcode, or the macOS SDK installed on the build host. The profile supplies the ABI declarations for the selected architecture and OS version, including calling conventions, data layouts, symbol names, and link inputs. Sigmal can maintain these descriptions or a caller can provide them through the build provider. For additional foreign code, the build also needs any libraries or startup objects that code references. [Supplying logical build inputs](compiler-library.md#a-compile-request-in-a-kernel)
+
+The [cross-link fixture](../examples/hosted-target-inputs.txt) exports `read_pid` from two shared libraries. On x86-64 Windows it calls `GetCurrentProcessId`. A short definition naming the DLL and its export supplies the import library. On arm64 macOS it calls `getpid`. A text stub gives the linker the target, the install name of `libSystem`, and the external symbol. The target OS supplies the actual function when the library runs. Each library returns to its caller and needs no application startup code. [Windows process ID API](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentprocessid) · [Apple process ID API](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/getpid.2.html) · [LLVM text stubs](https://llvm.org/devmtg/2019-10/slides/Lotfi-ClangInterfaceStubs.pdf)
+
+Run these commands with LLVM and LLD in a scratch directory. They exercise the code-generation and link steps that the reference compiler will expose in memory.
+
+```sh
+split-file hosted-target-inputs.txt inputs
+cd inputs
+llc -filetype=obj windows.ll -o windows.obj
+llvm-dlltool -m i386:x86-64 -d kernel32.def -l kernel32.lib
+lld-link /dll /noentry /nodefaultlib /machine:x64 /export:read_pid /out:probe.dll windows.obj kernel32.lib
+llvm-readobj --coff-imports --coff-exports probe.dll
+
+llc -filetype=obj macos.ll -o macos.o
+ld64.lld -arch arm64 -platform_version macos 13.0 13.0 -dylib -fixup_chains -Z \
+  -install_name @rpath/libprobe.dylib -o libprobe.dylib macos.o system.tbd
+llvm-objdump --macho --dylibs-used libprobe.dylib
+llvm-nm -m libprobe.dylib
+```
+
+On Linux the Windows image exported `read_pid` and imported `KERNEL32.dll!GetCurrentProcessId`. The Mach-O image exported `_read_pid` and recorded `_getpid` from `/usr/lib/libSystem.B.dylib`. Removing the named function from either link description makes that link fail. Inspecting the images checks their linkage. A target runtime test must load the library, call the export, and compare its result with the process ID on that OS. [LLD for Windows](https://lld.llvm.org/windows_support.html) · [LLD for Mach-O](https://lld.llvm.org/MachO/index.html)
 
 ## Bare WebAssembly
 

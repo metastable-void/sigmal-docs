@@ -1,0 +1,21 @@
+//--- pid.s
+.text
+.globl sigmal_example_process_id
+.type sigmal_example_process_id,@function
+sigmal_example_process_id:
+    movl $39, %eax
+    syscall
+    ret
+.size sigmal_example_process_id, .-sigmal_example_process_id
+.section .note.GNU-stack,"",@progbits
+//--- caller.c
+#define _POSIX_C_SOURCE 200809L
+#include <stdint.h>
+#include <unistd.h>
+
+extern int64_t sigmal_example_process_id(void);
+
+int main(void) {
+    int64_t expected = getpid();
+    return expected > 0 && sigmal_example_process_id() == expected ? 0 : 1;
+}

@@ -6,9 +6,57 @@ The CPU and memory target alone cannot determine which services exist. A program
 
 A filesystem is one possible OS service. Neither a running program nor the compiler's development environment requires one. The choice of how to find [compile units](compile-units.md) is independent of the services available to the resulting program.
 
-An OS library may use the [foreign function interface](ffi.md) to call existing library code. Other libraries can use that same interface on targets without an OS.
-
 An OS library can return a handle owned by a safe scope. When that scope exits normally with the handle still in its care, the program's explicit effect handler executes its close. An interface that borrows a caller-owned handle leaves responsibility for closing it with the caller. A handler closing several owned handles documents their order, and the resource API specifies how it reports a close failure alongside the body result. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
+
+## Sigmal-native OS libraries
+
+The goal is to write hosted libraries in Sigmal against the platform’s supported application ABI. On Linux, a target adapter can issue system calls directly. The public library can expose an operation as a typed request with an owned result or an explicit error, independently of libc’s names, signatures, and `errno` convention. Only the selected handler performs the OS operation. A program can also choose a libc-backed implementation or supply its own handler. [Linux system call conventions](https://man7.org/linux/man-pages/man2/syscall.2.html) · [Typed effects](effects.md)
+
+An OS-specific interface can expose facilities beyond portable Unix services. A Linux library might offer Netlink queries and notifications, or operations on eBPF maps. Its contract identifies which facilities and permissions a request needs and how it reports an unavailable or denied operation. These are optional library capabilities. [Linux Netlink](https://docs.kernel.org/userspace-api/netlink/intro.html) · [Linux eBPF userspace API](https://docs.kernel.org/userspace-api/ebpf/index.html)
+
+Choose the adapter per platform. On macOS it can call documented functions in `libSystem` or an Apple framework. On Windows it can call documented Win32 entry points in system DLLs. A Sigmal interface can use the same types and ownership rules with either backend. Go illustrates the distinction on Darwin, where it switched to `libSystem` for system calls to preserve compatibility with later OS releases. [Go’s Darwin port](https://go.dev/doc/go1.12#darwin) · [Windows example in Winsock](https://learn.microsoft.com/en-us/windows/win32/api/ws2tcpip/nf-ws2tcpip-getaddrinfow)
+
+The target profile can supply the declarations and linker inputs for those calls. A Linux host can build a Windows DLL that uses `KERNEL32.dll` or a macOS dynamic library that uses `libSystem` without installing the vendor’s development tools. [Cross-linking Windows and macOS](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
+
+### Choosing how to resolve hostnames
+
+A program supplies its hostname lookup service like any other capability. It can delegate a lookup to the platform, provide a table in memory, or use a Sigmal DNS client with caller-supplied configuration and transport. A Unix configuration provider can read `/etc/resolv.conf` when the caller or its deployment profile explicitly selects that provider and grants file access. Another provider can parse the same bytes from memory. A failed file read is reported according to the selected policy. Falling back to another file, to the network, or to the host resolver requires that choice too. Compile-unit imports use their own resolver. [Unix resolver configuration](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) · [Compile-unit resolution](compile-units.md#resolver)
+
+The same choice applies on macOS and Windows. Selecting the macOS system service can preserve per-domain VPN resolution. Selecting Winsock’s `GetAddrInfoW` lets Windows resolve the name. A caller that wants its own DNS policy on either platform can supply its own server settings and transport. A list of DNS servers alone cannot reproduce all host naming policies. [Apple split DNS](https://developer.apple.com/documentation/networkextension/nednssettings/matchdomains) · [Microsoft hostname lookup](https://learn.microsoft.com/en-us/windows/win32/api/ws2tcpip/nf-ws2tcpip-getaddrinfow)
+
+For a conformance check, give a client only a table mapping `printer.example.` to `192.0.2.17`. The lookup must return that address without opening a file or submitting a network request. In a second run, select a configuration reader for `/etc/resolv.conf` that returns a permission error and supply no fallback. That run must report the failure without consulting a host resolver. Both checks can run against recording handlers in memory.
+
+### Optional host services
+
+Select each userspace integration for the service it provides. A GNU/Linux program can combine Sigmal’s direct kernel adapter with any of the following providers. Linking a C object into the program does not select any of them for Sigmal.
+
+| Provider | What the caller selects |
+| --- | --- |
+| Name Service Switch (NSS) | Host policy for a named database, such as `hosts`, `passwd`, or `group`. A hostname lookup through glibc can consult the configured sources in order. Selecting a DNS client that reads `resolv.conf` is a different policy. [NSS databases and lookup order](https://www.man7.org/linux/man-pages/man5/nsswitch.conf.5.html) |
+| PAM | A transaction for a named service through the host’s configured authentication or account-management stack. Looking up a user record alone supplies no authentication decision. [Linux-PAM application interface](https://www.man7.org/linux/man-pages/man3/pam.3.html) |
+| D-Bus | A messaging connection to a selected bus or peer. The connection and the destination service have separate availability and access conditions. [D-Bus specification](https://dbus.freedesktop.org/doc/dbus-specification.html) |
+| systemd | An operation on a particular systemd service, such as querying a unit through the service manager. A provider using the manager’s D-Bus interface declares that dependency. Other D-Bus clients need only their own destination. [systemd manager API](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) |
+
+Apply the same boundary on Windows and macOS according to the host’s actual services. On Windows, an application can select SSPI for an authentication exchange and the Service Control Manager for service management independently. On macOS it can select Open Directory to look up a user, XPC to communicate with a service, or a `launchd` integration for a managed job. Each provider keeps the outcomes its native service can distinguish. [Windows SSPI](https://learn.microsoft.com/en-us/windows/win32/secauthn/sspi) · [Windows Service Control Manager](https://learn.microsoft.com/en-us/windows/win32/services/service-control-manager) · [Open Directory](https://developer.apple.com/documentation/opendirectory) · [XPC](https://developer.apple.com/documentation/xpc) · [Apple launch daemons and agents](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+
+For example, a reachable bus can have no systemd manager at the selected destination. A query must report the unavailable service while leaving unrelated bus connections usable under their own contracts. Likewise, selecting the system hostname service authorizes its documented lookup policy, including the sources it consults internally. Selecting only the in-memory table keeps that lookup within the table.
+
+### Linking a direct OS adapter with libc
+
+A library object can export an ordinary function with the target C ABI and issue a kernel request in its body. The final program can link that object alongside objects that call libc. The application supplies process startup once. The Sigmal object exports the names selected by its FFI contract. If an interface exchanges handles or allocated memory, it identifies who closes the handle or which allocator releases the memory. A handler that changes process-wide state, such as a signal disposition, must coordinate that change with its host. [Foreign ABI contracts](ffi.md#abi-contract)
+
+The [mixed-link fixture](../examples/mixed-linux-pid.txt) makes both calls in one x86-64 Linux process. A small adapter returns the result of the Linux `getpid` system call. A C caller compares it with libc’s `getpid()`. Build in a scratch directory on x86-64 Linux.
+
+```sh
+split-file mixed-linux-pid.txt mixed
+cd mixed
+llvm-mc -triple=x86_64-unknown-linux-gnu -filetype=obj pid.s -o pid.o
+cc -std=c99 -c caller.c -o caller.o
+cc caller.o pid.o -o mixed-pid
+./mixed-pid
+```
+
+The executable exits with status zero when the two process IDs agree. The adapter object defines only `sigmal_example_process_id` and has no undefined symbols. Omitting it leaves that name unresolved in the C caller. The [standalone executable](#a-static-x86-64-linux-executable) below supplies a different entry contract. [Linux x86-64 system call table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
 
 ## A static x86-64 Linux executable
 

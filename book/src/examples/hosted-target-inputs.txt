@@ -1,0 +1,31 @@
+;--- windows.ll
+target triple = "x86_64-pc-windows-msvc"
+
+declare dllimport i32 @GetCurrentProcessId()
+
+define i32 @read_pid() {
+    %pid = call i32 @GetCurrentProcessId()
+    ret i32 %pid
+}
+;--- kernel32.def
+LIBRARY KERNEL32.dll
+EXPORTS
+    GetCurrentProcessId
+;--- macos.ll
+target triple = "arm64-apple-macosx13.0.0"
+
+declare i32 @getpid()
+
+define i32 @read_pid() {
+    %pid = call i32 @getpid()
+    ret i32 %pid
+}
+;--- system.tbd
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _getpid ]
+...
