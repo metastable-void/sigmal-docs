@@ -61,7 +61,7 @@ selection
     ;
 binding_fields
     : /* empty */
-    | parameters
+    | field_binders
     ;
 expression
     : spine
@@ -219,11 +219,15 @@ arms
     ;
 pattern
     : key { printf("pattern %s\n", key_name($1)); }
-    | key '(' parameters ')' { printf("pattern %s\n", key_name($1)); }
+    | key '(' field_binders ')' { printf("pattern %s\n", key_name($1)); }
     ;
-parameters
-    : key { printf("bind field %s\n", key_name($1)); }
-    | parameters ',' key { printf("bind field %s\n", key_name($3)); }
+field_binders
+    : field_binder
+    | field_binders ',' field_binder
+    ;
+field_binder
+    : named_key { printf("bind field %s\n", key_name($1)); }
+    | '_' { puts("unnamed field"); }
     ;
 /* At this depth a bare opening brace starts the arms. A delimited
    subexpression, including a nested match, still has its own contents. */

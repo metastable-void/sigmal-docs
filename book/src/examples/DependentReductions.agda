@@ -182,6 +182,22 @@ data Vec (A : Set) : N → Set where
   nil  : Vec A zero
   cons : (n : N) → A → Vec A n → Vec A (succ n)
 
+module UnnamedFields where
+  tailOf : ∀ {A n} → Vec A (succ n) → Vec A n
+  tailOf (cons _ _ rest) = rest
+
+  tail-of-cons : ∀ {A} n (x : A) rest → tailOf (cons n x rest) ≡ rest
+  tail-of-cons n x rest = refl
+
+  data Packet : Set₁ where
+    pack : (A : Set) → A → (A → N) → Packet
+
+  read : Packet → N
+  read (pack _ x f) = f x
+
+  read-packed : ∀ A (x : A) f → read (pack A x f) ≡ f x
+  read-packed A x f = refl
+
 module VectorElimination
   {ℓ} (A : Set) (P : (n : N) → Vec A n → Set ℓ)
   (base : P zero nil)

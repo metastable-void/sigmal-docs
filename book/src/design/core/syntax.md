@@ -140,7 +140,8 @@ definition  ::= name (":" annotation)? "=" expression ";"
               | "_" "(" annotation ")" "=" expression ";"
               | "&" "{" "..." "}" "=" expression ";"
               | "&" "{" selection (";" selection)* ";"? "}" "=" expression ";"
-              | name "(" (key ("," key)*)? ")" "=" expression ";"
+              | name "(" (field-binder ("," field-binder)*)? ")" "=" expression ";"
+field-binder ::= name | "_"
 selection   ::= name | key "=" (name | "_")
 ```
 
@@ -282,13 +283,13 @@ A selection contains at least one field. To open all immediate fields use the ex
 An enum constructor can bind its fields when the ordinary coverage checker establishes that it is the only possible constructor. Give the constructor key and its field binders in parentheses. A nullary binding uses empty parentheses, as in `Only() = v;`. The spelling `Only = v;` remains an ordinary name definition. The constructor key is looked up in the scrutinee’s family just as in a match. The brand and the family parameters are already supplied.
 
 ```sigmal
-head = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = {
-    Cons(k, x, tail) = xs;
-    x
+tailOf = \ (n : Nat) (xs : Vec Nat (S n)) -> Vec Nat n = {
+    Cons(_, _, rest) = xs;
+    rest
 };
 ```
 
-The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons(k, x, tail) => x; }`. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found(n) = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap(row) = u;` to bind its structural payload when `u` has that branded struct type.
+The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons(_, _, rest) => rest; }`. The first two slots leave the stored length and the head unnamed. If the length is `k`, the constructor gives `rest : Vec Nat k`. Matching `S k` with `S n` refines `k` to `n`, so `rest` checks at the declared result type. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found(n) = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap(row) = u;` to bind its structural payload when `u` has that branded struct type.
 
 Use the ordinary match’s branch refinements, ownership checks, and result-type rules. The selected arm must check at the given indices, its field count must agree, and every other constructor must be excluded by the existing coverage rules. Optimizing a known scrutinee to a constructor cannot discharge coverage by itself. A family with no constructors requires an empty match. No runtime failure case is generated for a binding. At a neutral scrutinee, its elaborated match can stay neutral. As in an ordinary match without a motive annotation, check the tail at a common result type in the enclosing scope. To give the branch a result type that varies with the scrutinee, write the match with its motive explicitly. Refinements and pattern-bound names stay inside the tail.
 

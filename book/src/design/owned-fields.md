@@ -89,7 +89,7 @@ The same accounting applies inside a constructor arm. For example, let an owned 
 }
 ```
 
-On `One(a)` the result owns `a` and the handler has nothing to close. On `Two(a, b)` the result owns `a` and the handler closes `b` once on exit. The leading underscore suppresses the unused-name warning. The binding still owns its handle. The kernel can type the match in isolation. The safe checker rejects the `Two` arm if the enclosing computation cannot discharge the close obligation for `b`.
+On `One(a)` the result owns `a` and the handler has nothing to close. On `Two(a, b)` the result owns `a` and the handler closes `b` once on exit. The leading underscore in `_spare` suppresses the unused-name warning. Writing `Two(h, _)` leaves the second handle unnamed. This consuming match still owes the same close for `b`. The kernel can type the match in isolation. The safe checker rejects the arm if the enclosing computation cannot discharge that obligation.
 
 A returned borrow must also survive cleanup. If `h` instead borrows storage kept alive by `_spare`, returning `h` while closing `_spare` fails the ownership check. An interface can return both together when its contract keeps the owner live for the borrow. [Scope-exit cleanup](ownership.md#scope-exit-cleanup) · [Nominal patterns](core/syntax.md#destructuring-nominal-values)
 

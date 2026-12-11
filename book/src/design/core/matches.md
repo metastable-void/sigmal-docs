@@ -108,6 +108,20 @@ Here `Cons` binds its stored length `k`, its head `x : Nat`, and its tail `tail 
 
 Each bound name scopes over that arm's result. The same name may be used in another arm. A name bound twice in one pattern is an error. For a dependent constructor field, substitute the preceding field arguments into its type as the constructor signature requires. The [kernel branch rule](kernel-inductives.md#generating-the-branch-hypotheses) also supplies recursive hypotheses for the fields that have children. An ordinary case analysis can ignore them.
 
+In a field-binder list, each bare `_` occupies one slot and introduces no source name. It can appear several times. A quoted underscore binds an ordinary name, so `` Cons(_, `_`, _) => `_` `` returns the head. With three unnamed fields, that quoted reference would need an outer binding. A bare `_` in the arm result is a separate hole. Field binders install no lexical defaults. The usage checker treats an unnamed field as it would a field bound to a fresh, unused name under the same contract. [Standalone constructor bindings](syntax.md#destructuring-bindings) · [Cleanup in a consuming match](../owned-fields.md#cleanup-after-destructuring)
+
+A later field can depend on an unnamed one. In this example, the first field of `Pack` supplies the type of `x` and the argument type of `f`.
+
+```sigmal
+Packet : $ { 1 } = #@{} {
+    Pack : \ (A : $ { 0 }) -> A -> (A -> Nat) -> Packet;
+};
+read = \ (p : Packet) -> Nat = ^ p { Pack(_, x, f) => f x; };
+read (Packet.Pack Nat 7 (\ (n : Nat) -> Nat = n))
+```
+
+While checking the branch, keep its stored type as a fresh variable in the typing context. The value `x` has this type and `f` accepts it, so `f x` has type `Nat` and the call returns 7. Returning `x` directly fails because the caller can pack any small type. If a constructor instead stores two types `A` and `B` followed by `x : A` and `f : B -> Nat`, then `Pack(_, _, x, f) => f x` fails too. The two unnamed positions still hold independently chosen types. [Checked dependent examples](../../examples/DependentReductions.agda)
+
 ## Matching a field with a second match
 
 Resolve each arm’s constructor key in the family of the scrutinee, before introducing that arm’s field binders. Two arms in the same match that resolve to the same key are an error, even if their results agree. For example, `Some(x)` and `` `Some`(y) `` both select the constructor named `Some`. An injected key that normalizes to that symbol also duplicates it. Reordering the arms cannot resolve the duplicate.

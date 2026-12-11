@@ -53,6 +53,12 @@ Pass `_` for the raw underscore and `n:_` for the quoted name. The first command
 ./expression-spines n:f _ '(' n:r ')' '.' n:k
 ```
 
+In a constructor field list the same two tokens produce different binders. This trace prints `unnamed field`, `bind field _`, and `unnamed field` in order. The arm result refers to the middle field. [Binding constructor fields](matches.md#binding-constructor-fields)
+
+```sh
+./expression-spines '^' n:v '{' n:Cons '(' _ ',' n:_ ',' _ ')' '=>' n:_ ';' '}'
+```
+
 To check a projected symbol at the end of a match header, pass each brace as its own token. The trace selects `field &`, reads the arm, then completes the match. Passing `n:&` in place of the raw `&` would test an already classified name and bypass the choice this example exercises. [Where a match header ends](matches.md#where-a-match-header-ends)
 
 ```sh
