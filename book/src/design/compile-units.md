@@ -86,6 +86,23 @@ If two workers start on `Left` and `Right`, the first answer `.pickL → Right` 
 
 The [Rust fixture](../examples/resolver-aliases.rs) supplies both lookup answers in memory. It checks all sixteen assignments of the two keys to the two forwarding units or the two numbers, in both response orders. A partial answer stays pending unless the known links already settle it. Every reported cycle visits actual dependency edges and ends where it started. Run it with `rustc --edition=2024 resolver-aliases.rs -o check-aliases` and `./check-aliases`.
 
+#### Dependency edges belong to the check that discovered them
+
+Consider two requests using the units in the table above. Both roots supply exactly the same source for `Left` and `Right`. Their answers to those units’ lookups differ.
+
+| Request | Entry | First lookup answered | Second lookup answered | Result |
+| --- | --- | --- | --- | --- |
+| A | `.left` | `Left → Right` | `Right → Seven` | 7 |
+| B | `.right` | `Right → Left` | `Left → Nine` | 9 |
+
+After the first answer in each row, both checks can still be waiting. The two known edges would make a cycle if combined, but neither root supplied both edges. Once the remaining answers arrive, A reaches `Seven` and B reaches `Nine`. Change only B’s second answer to `Left → Right`. B must now report `Right → Left → Right` or the same cycle starting at `Left`. A still returns 7.
+
+Shared work must preserve each request’s lookup answers, including those on the reported cycle. The compiler may share parsed source or reuse checked work when the dependencies agree. A matching unit name and source body alone do not establish that two unfinished checks can use the same result. The [resolver fixture](../examples/resolver-aliases.rs) tests all six interleavings that preserve the response order within each row. Combining both requests’ edges reports a false cycle as soon as the first two answers arrive. A single-threaded implementation can run the checks in sequence and obtain the same final results.
+
+A third root with `Left → Right → Left` agrees with A on the first lookup from `Left` and with B on the first lookup from `Right`. Reusing either completed value after checking only that first lookup would hide the cycle. Two callers using the cyclic root can also enter it from opposite ends. Sharing an unfinished check must still let both callers receive a cycle diagnostic. A report can start at either end and must follow the dependencies of the caller’s own check.
+
+A cycle elsewhere in a root also need not be a dependency of the entry. Under B’s cyclic mapping, let the independent root field `.seven` supply `Seven`. The unit `.seven` returns 7. The unit `_ = .left; .seven` fails because checking the discarded expression needs `Left`. Both use the same root. What matters is which declarations the entry needs for checking, including its unused initializers. [Discarded expressions](core/syntax.md#underscores-in-bindings-and-arguments) · [Checking every local definition](core/syntax.md#block-expressions)
+
 ### Looking up a root field with an imported local symbol
 
 Let `KeysA` and `KeysB` be distinct logical units with identical source.

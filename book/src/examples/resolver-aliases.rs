@@ -78,6 +78,49 @@ fn check(mapping: [Unit; 2], order: [usize; 2], expected: Option<(u8, u8)>) {
     assert_eq!(result, expected);
 }
 
+fn check_interleaved_roots(first_right: Unit, second_left: Unit, expected: [Option<u8>; 2]) {
+    // Request 0 learns Left's edge first. Request 1 learns Right's.
+    let answers = [
+        [(0, Right), (1, first_right)],
+        [(1, Left), (0, second_left)],
+    ];
+    for schedule in [
+        [0, 1, 0, 1],
+        [0, 0, 1, 1],
+        [0, 1, 1, 0],
+        [1, 0, 0, 1],
+        [1, 0, 1, 0],
+        [1, 1, 0, 0],
+    ] {
+        let mut links = [[None; 2]; 2];
+        let mut received = [0; 2];
+        for request in schedule {
+            let (slot, target) = answers[request][received[request]];
+            links[request][slot] = Some(target);
+            received[request] += 1;
+
+            if received == [1, 1] {
+                assert_eq!(observe(&links[0], Left), Observation::Waiting);
+                assert_eq!(observe(&links[1], Right), Observation::Waiting);
+            }
+        }
+
+        for (request, entry) in [Left, Right].into_iter().enumerate() {
+            let root = &links[request];
+            let value = match observe(root, entry) {
+                Observation::Value(n) => Some(n),
+                Observation::Cycle(chain) => {
+                    check_cycle(&chain, root);
+                    None
+                }
+                Observation::Waiting => panic!("both lookups have returned"),
+            };
+            assert_eq!(value, expected[request]);
+            assert_eq!(observe(root, Seven), Observation::Value(7));
+        }
+    }
+}
+
 fn main() {
     let units = [Left, Right, Seven, Nine];
     // Rows give Left's target and columns give Right's, in the order above.
@@ -106,4 +149,9 @@ fn main() {
         observe(&[Some(Right), Some(Seven)], Left),
         Observation::Value(7)
     );
+
+    check_interleaved_roots(Seven, Nine, [Some(7), Some(9)]);
+    check_interleaved_roots(Seven, Right, [Some(7), None]);
+    check_interleaved_roots(Left, Nine, [None, Some(9)]);
+    check_interleaved_roots(Left, Right, [None, None]);
 }
