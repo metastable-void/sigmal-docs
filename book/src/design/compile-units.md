@@ -231,6 +231,26 @@ picked
 
 The client consisting only of `.bundle.picked` returns 7 for all three producers. Each producer here supplies a well-formed record. When a resolver delivers a checked interface in pieces, the wildcard client needs evidence that the field list is complete. That evidence can come from the checked record type even if the resolver stores field values separately. A failed read halfway through the list cannot establish that no other public field collides with `busy`. A cached wildcard expansion must account for this dependency when the producer changes. The ordinary projection client still checks the type and dependencies of the selected field. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
+### Opening a record that contains a default value
+
+A wildcard introduces ordinary field bindings. A default registration belongs to its lexical scope. For example, let `.tools` return this unit’s result, with the standard `Nat` in scope.
+
+```sigmal
+_ (Nat) = 11;
+identity = \ (x : Nat) -> Nat = x;
+&{ chosen = identity _; apply = identity; `_` = 7; }
+```
+
+Here is a consumer with the same `Nat` in scope.
+
+```sigmal
+_ (Nat) = 5;
+&{ ... } = .tools;
+&{ producer = chosen; caller = apply _; named = `_`; }
+```
+
+The consumer returns 11, 5, and 7. The producer already resolved the argument of `identity` to its own default. The new hole in `apply _` uses the consumer’s registration. The quoted name `` `_` `` reads the field introduced by the wildcard. Remove the consumer’s registration and `apply _` fails even though several imported values have type `Nat`. To use the exported seven as the default, open the record and then write `` _ (Nat) = `_`; `` in a scope with no existing registration for `Nat`. The same rules apply when the record comes from a prelude. [Lexical defaults](core/lexical-defaults.md#resolving-argument-holes)
+
 ## Standard library names
 
 The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services.
