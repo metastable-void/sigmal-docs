@@ -64,7 +64,7 @@ For instance, if the last user-visible handle to a pending write disappears, an 
 
 ## Moving and running a borrowed action
 
-In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs. A containing record can transfer just the [independently owned field captured by a closure](ownership.md#capturing-one-owned-field-in-a-closure).
+In the safe ownership layer, a deferred action that captures a mutable borrow carries the authority to write through that borrow. Its handle can move to a new binding, a record field, or a closure. After a move, only the destination can use the handle. Running the action borrows its handle exclusively for the duration of the run. When the run finishes, the holder can run it again. The captured borrow of the underlying bytes lasts as long as the action can use them, including between runs. A containing record can transfer just the [independently owned field captured by a closure](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
 Suppose `bump` adds one to a borrowed byte of ordinary RAM, initially zero. Assume each write succeeds and no other code writes that byte.
 

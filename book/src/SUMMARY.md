@@ -33,6 +33,7 @@
 
 - [Machine and memory](design/machine-and-memory.md)
 - [Ownership and cleanup](design/ownership.md)
+  - [Owned fields and closure capture](design/owned-fields.md)
   - [Borrowed regions and deferred operations](design/region-borrows.md)
 - [Effects and handlers](design/effects.md)
 - [Errors and abort](design/errors.md)

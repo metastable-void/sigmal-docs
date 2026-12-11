@@ -285,7 +285,7 @@ unbox (Box.Wrap Nat 7)
 
 The pattern binds `x : Nat`. The checked family supplies the brand and the parameter `Nat`. Neither appears as a pattern binder. A separately branded family can expose a constructor also named `Wrap`, but its value fails the argument check for `unbox`. Matching an indexed nominal family also uses its checked indices for coverage and branch refinement.
 
-An owning field or constructor argument carries its usual usage obligations into the binding. The safe checker permits a move out of an independently owned field and requires a checked split when cleanup needs the intact value. [Core expansion](kernel-inductives.md#destructuring-at-a-fixed-brand) · [Partial moves](../ownership.md#moving-one-field-of-a-record) · [Cleanup after destructuring](../ownership.md#cleanup-after-destructuring)
+An owning field or constructor argument carries its usual usage obligations into the binding. The safe checker permits a move out of an independently owned field and requires a checked split when cleanup needs the intact value. [Core expansion](kernel-inductives.md#destructuring-at-a-fixed-brand) · [Partial moves](../owned-fields.md#moving-one-field-of-a-record) · [Cleanup after destructuring](../owned-fields.md#cleanup-after-destructuring)
 
 ### Empty record notation
 

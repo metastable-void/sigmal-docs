@@ -70,7 +70,7 @@ For example, grant five bytes starting at absolute offset 17. Start each row wit
 | 5, 5, 0 | Success at the exclusive end | `11 22 33 44 55` |
 | 6, 0, 0 | Bounds error on the empty destination | `11 22 33 44 55` |
 
-The [LLVM fixture](llvm-lowering.md#checking-a-copy-within-one-region) exercises both interfaces on the same memory. This byte-copy contract assumes ordinary, unshared RAM. Moving elements that own resources requires the [ownership rules](ownership.md#moving-one-field-of-a-record).
+The [LLVM fixture](llvm-lowering.md#checking-a-copy-within-one-region) exercises both interfaces on the same memory. This byte-copy contract assumes ordinary, unshared RAM. Moving elements that own resources requires the [ownership rules](owned-fields.md#moving-one-field-of-a-record).
 
 ## Unsafe access and ownership
 
