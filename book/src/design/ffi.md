@@ -176,6 +176,27 @@ Here are three instances. `sum` denotes the checked adapter for the checksum fun
 
 Resolve the endpoint and check its static arguments before comparing the ABI signature. Check that each grant refers to arguments and a memory present in that binding. Reject a missing selector, incompatible argument or result representation, or two competing definitions of the same external export in the same target namespace. For example, selecting a proof of a byte-range property where the descriptor requires a function returning a 32-bit word fails before linking. A valid unversioned native import still requires its author to match the foreign implementation's actual signature and memory contract.
 
+### Checking a scalar export before emission
+
+Suppose a bare wasm32 build requests a function with Sigmal type `U32 -> U32`. Both words cross the boundary as `i32` with unsigned interpretation. The producer below receives the checked `U32` and equality family `Eq` from `.exportInputs`. The build selects a field from the returned record and supplies any static arguments. [Producer source](../examples/scalar-exports.sigmal)
+
+```sigmal
+{{#include ../examples/scalar-exports.sigmal}}
+```
+
+| Field and static arguments | Outcome for the requested binding |
+| --- | --- |
+| `identity` with `U32`, exported as `id32` | Accept. Calling `id32` with 17 returns 17. |
+| `zero`, exported as `zero32` | Accept. Calling `zero32` with 17 returns 0. |
+| `identty` with `U32` | Reject at selection. The record has no such key. |
+| `identity` with no static argument, or with the word value `0` | The first leaves the type parameter unapplied. The second supplies a word where a type is required. Neither entry checks. |
+| `identity` with the signed type `I32` | Reject at signature checking. This specialization takes and returns signed words. The Wasm function type alone cannot detect this mismatch. |
+| `certify`, or `zeroProof` | The first takes a word and returns equality evidence. The second is a witness of equality at zero. Neither has the requested function type. |
+
+Before publishing the requested module, the build also checks its export names. Giving both accepted entries the name `id32` fails, as does giving one of them the name of an exported memory. Repeating the same entry would still repeat its name. One function can be exported under two different names. Each separately linked module has its own export names. [WebAssembly module validation](https://www.w3.org/TR/wasm-core-1/#valid-module)
+
+The Agda fixture takes the two word types, unsigned zero, and equality and reflexivity at `U32` as checked dependencies. It uses ordinary record projection and application to check each selected term against `U32 -> U32`. If the descriptor supplies a transparent alias for `U32`, the checker must reduce it. A reduction allowance of zero leaves the check unfinished. An allowance of four suffices to accept it. [Scalar export fixture](../examples/ScalarExports.agda)
+
 ### Exporting a checksum
 
 This compile unit returns a function that sums the bytes of a borrowed slice modulo 2³².

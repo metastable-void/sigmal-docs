@@ -1,0 +1,7 @@
+&{ ... } = .exportInputs;
+&{
+    identity = \ (A : $ { 0 }) (x : A) -> A = x;
+    zero = \ (_ : U32) -> U32 = 0;
+    certify = \ (x : U32) -> Eq U32 x x = Eq.Refl U32 x;
+    zeroProof = Eq.Refl U32 0;
+}

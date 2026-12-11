@@ -166,7 +166,7 @@ For each OS or firmware profile claimed, specify the entry adapter and the actua
 
 ### F1. Describing a binding
 
-The [logical binding description](ffi.md#logical-binding-description) gives endpoint selection, ABI arguments and result, grants, handler, and validation for both checksum exports and the inverse native import. Portable serialization and detailed layout descriptors remain open. Test a misspelled selector, duplicate external name, and a proof-only value selected as a scalar export. [Selecting an export](ffi.md#selecting-a-foreign-export) · [Binding an import](ffi.md#binding-a-foreign-import)
+The [logical binding description](ffi.md#logical-binding-description) gives endpoint selection, ABI arguments and result, grants, handler, and validation for both checksum exports and the inverse native import. The [scalar export fixture](ffi.md#checking-a-scalar-export-before-emission) checks specialization, a missing selector, a proof selected for a word result, and competing definitions of one Wasm export name. Portable serialization and detailed layout descriptors remain open. [Selecting an export](ffi.md#selecting-a-foreign-export) · [Binding an import](ffi.md#binding-a-foreign-import)
 
 ### F2. What can cross each ABI
 
