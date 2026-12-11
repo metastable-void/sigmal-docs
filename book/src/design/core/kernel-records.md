@@ -221,3 +221,17 @@ readBack
 With `d` in scope, `d.payload` has type `d.Family d.item`. Unfolding `d` and selecting those fields gives `P x`, the type of `y`. Replacing the stored item with another variable `other : A` would require `P other` for the payload. Having `y : P x` alone would no longer suffice.
 
 A [standalone Agda fixture](../../examples/DependentReductions.agda) checks this reduction and the [capture-avoidance example](kernel.md#worked-judgments) by reflexivity with open arguments. It disables cumulativity and record eta. In a scratch directory containing the fixture, run `agda --no-libraries DependentReductions.agda`. This checks the examples shared by the two calculi. The general Sigmal preservation obligation still applies to every reduction its kernel profile admits.
+
+### Checking a literal before projecting from it
+
+A checked interface may list `payload` first. To check `readBack`, look up the entries by key and check `A`, `x`, `P`, and `y` in the order declared by `Package`. Substituting the first three values into the field type of `payload` gives `P x`. The initializer `y` already refers to the enclosing function parameter. Substituting into `y` would read its variable index in the wrong scope.
+
+When replaying a literal from untrusted input, check every initializer before accepting a projection. With `item = other`, even projecting `Carrier` fails because the payload has the wrong type. Keys also matter when two fields have the same type. If the entries of an `A`-valued pair arrive as `right = other` followed by `left = x`, selecting `left` must return `x`. Returning `other` would pass a check of the result type alone.
+
+The fixture checks the raw context and record declaration, then removes one initializer for each declared key. A missing entry or a nonempty remainder makes the literal invalid. This catches duplicates and extra keys before spending any allowance on initializer conversion. For example, a one-field literal takes one step to unfold a type alias. At allowance zero the check is unfinished. Adding an extra key gives an invalid literal at that same allowance. [Executable literal checker](../../examples/RecordLiteralChecking.agda)
+
+For each field, the proof identifies its initializer in the supplied list and derives its type with the earlier values substituted. Given well-typed earlier projections and their computation equations, conversion also gives the initializer the type written with those projections. The fixture checks literal receivers with resolved keys and uses the finite function fragment for field types and initializers.
+
+The proof transports a typing derivation through any permutation of the resolved entries. Removing the entry for a key from both lists leaves a permutation of the remaining entries. Each field keeps its initializer and instantiated type. The declaration stays fixed throughout. Exchanging source initializers before name resolution can change which binding they use. [Scope of record initializers](syntax.md#scope-of-record-initializers)
+
+Substitution must also respect a field type’s own binders. With `Carrier = A`, a field declared as `method : \ (T : $ { 0 }) -> Carrier` accepts the initializer `\ (_ : $ { 0 }) -> A = x`. The caller’s `A` stays in scope under `T`. Changing the field’s result type to `T` asks the same initializer to return a value of every small type and fails.
