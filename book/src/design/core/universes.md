@@ -104,6 +104,19 @@ For example, take `choose Bool.True = 0` and `choose Bool.False = 3`. Let `T` st
 
 Application substitutes the supplied constructor into the **codomain**. The type of the original function still covers both inputs. The [fixture](../../examples/UniverseBounds.agda) proves by cases that 4 is the least numerical upper bound and checks the two application types. That proof contributes no extra kernel conversion rule. This example assumes `g` at its checked type. Constructing a value by an indexed match still requires a motive at an admitted universe.
 
+### A bound over the sole constructor of `Unit`
+
+The finite-enumeration rule also applies when there is exactly one constructor. For a bound function `f : Unit -> Nat`, the type `\ (u : Unit) -> $ { f u }` has level `sup(Unit; u. S (f u))`. Its least mathematical bound is `S (f {})`. To establish the upper bound for every `u`, match on `u`. The only branch needs reflexivity of the natural-number order at `S (f {})`. Conversely, any proposed upper bound must hold at `{}`. These are ordinary proofs about natural numbers. The checker retains the symbolic bound while its body depends on the bound variable. [Dependent elimination at `Unit`](kernel-inductives.md#checking-a-result-indexed-by-unit) · [Checked bound and leastness proof](../../examples/UnitElimination.agda)
+
+These two level functions agree on every input.
+
+```sigmal
+ignore = \ (_ : Unit) -> Nat = 0;
+inspect = \ (u : Unit) -> Nat = ^ u { unit => 0; };
+```
+
+With `ignore`, the body level reduces to 1 under the binder, so `T : $ { 1 } = \ (u : Unit) -> $ { ignore u };` checks. Substituting `inspect` in the same annotation leaves a match on the variable `u`. The exact-level check fails, although 1 is still the least bound. A caller given `g : \ (u : Unit) -> $ { inspect u }` can use `g {}` at `$ { 0 }`. Here application supplies the constructor and the match computes.
+
 ### A level that changes after specialization
 
 A Boolean can determine whether a product has a finite level or level ω. The result type below needs no arithmetic dictionary.

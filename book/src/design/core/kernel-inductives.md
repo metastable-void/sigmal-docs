@@ -247,6 +247,8 @@ The two orders of application give different checks.
 
 To prove the second equality for every `u`, match on `u` with the motive `λ v. Eq0 (P v) (extend P (atUnit P f) v) (f v)`. In the constructor branch both endpoints reduce to `f {}`, so `Eq0.Refl (P {}) (f {})` checks. Applying this proof at an unknown `u` gives equality of two values of `P u`. Its conclusion is pointwise. Turning such a proof into equality of the functions would require a further argument. [Complete Sigmal unit](../../examples/unit-elimination.sigmal) · [Checked proof](../../examples/UnitElimination.agda) · [Conversion and proofs](type-system.md#conversion-and-proofs)
 
+The same construction gives a proof of a [universe bound over `Unit`](universes.md#a-bound-over-the-sole-constructor-of-unit) by extending the bound at its sole constructor.
+
 ## A match that computes its result type
 
 For the [source definitions of `Pick` and `choose`](type-system.md#checking-a-match-result), take `Bool : (U 0)` with nullary constructors `True` and `False`. Neither constructor supplies fields or induction hypotheses. Written with the core eliminator, the definitions have the following bodies.

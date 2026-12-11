@@ -30,3 +30,30 @@ at-every-index = Sections.extend Only at-unit
 
 at-the-index : at-every-index unit ≡ at-unit
 at-the-index = refl
+
+open import WellFounded using (N; zero; suc; _≤_; reflexive)
+
+module LevelBound (f : Unit → N) where
+  Upper : N → Set
+  Upper k = (u : Unit) → suc (f u) ≤ k
+
+  upper : Upper (suc (f unit))
+  upper = Sections.extend (λ u → suc (f u) ≤ suc (f unit)) (reflexive (suc (f unit)))
+
+  least : (k : N) → Upper k → suc (f unit) ≤ k
+  least k bound = bound unit
+
+ignore : Unit → N
+ignore _ = zero
+
+inspect : Unit → N
+inspect unit = zero
+
+agree : (u : Unit) → inspect u ≡ ignore u
+agree unit = refl
+
+one-bounds : LevelBound.Upper inspect 1
+one-bounds = LevelBound.upper inspect
+
+one-is-least : (k : N) → LevelBound.Upper inspect k → 1 ≤ k
+one-is-least = LevelBound.least inspect
