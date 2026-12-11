@@ -12,6 +12,20 @@ At the start of an operand, a dot followed by a key starts from the resolver roo
 | `(f x).y` | Project `y` from the result of applying `f` to `x`. |
 | `.a.b c` | Select `a` then `b` from the root and apply the result to `c`. |
 
+A projected key can change how many arguments a call receives. When the next two tokens in key position are bare `@` and `{`, the braces enclose the expression that computes the key. A space or comment between those tokens preserves the grouping. With `Nat`, `Sym`, and `TextSym` in scope, this unit returns `computed = 7` and `literal = 9`.
+
+```sigmal
+k = TextSym "size";
+r = &{ size = 7; `@` = 9; };
+first = \ (n : Nat) (_ : Sym) -> Nat = n;
+&{
+    computed = (first r.@ { k }) k;
+    literal = first (r.@) { k };
+}
+```
+
+In `first r.@ { k }`, the only argument is `r.size`, so the call still expects a symbol. In `first (r.@) { k }`, the closing parenthesis ends the projection of the field named `@`. The block `{ k }` supplies the second argument. Quoting the key gives the same two-argument call, `` first r.`@` { k } ``. The parser can group all three calls before it knows the type of `first`. [Match headers](matches.md#where-a-match-header-ends)
+
 Application associates to the left and binds more tightly than the nondependent function arrow. The arrow associates to the right. Thus `F A -> B -> C` means `(F A) -> (B -> C)`. A trailing dot without a key is a syntax error.
 
 ## A lambda as an argument
@@ -36,7 +50,7 @@ The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. 
 
 Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard and selective record bindings, irrefutable constructor bindings, default registrations, discards, function parameters, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. A [decrease-proof clause](well-founded-recursion.md#surface-shorthand) begins with `^` after the last binder. Its certificate uses the ordinary expression grammar inside the parentheses. The function then requires both a result annotation and a body.
 
-At the start of a block or compile-unit item, a record selector list or a constructor’s parenthesized binder list followed by `=` introduces a [destructuring binding](syntax.md#destructuring-bindings). The parser looks past the balanced group to distinguish `K(x) = r;` from the application `K(x)`. The position matters. In `v : K(x) = r;`, `K(x)` belongs to the type annotation. `_ (T) = v;` retains its lexical-default meaning.
+At the start of a block or compile-unit item, a record selector list or a constructor’s parenthesized binder list followed by `=` introduces a [destructuring binding](syntax.md#destructuring-bindings). The parser looks past the balanced group to distinguish `K(x) = r;` from the application `K(x)`. The fixture indexes the closing braces and parentheses in its classified input so each lookahead can jump directly to the next token. A quoted key containing `}` occupies one name token. The position matters. In `v : K(x) = r;`, `K(x)` belongs to the type annotation. `_ (T) = v;` retains its lexical-default meaning.
 
 ```sh
 yacc -v expression-spines.y

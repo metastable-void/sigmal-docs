@@ -5,6 +5,7 @@
 
 static char **tokens;
 static int next_token;
+static int *after_close;
 static int pattern_prefix;
 static int starts_pattern(int index);
 static int yylex(void);
@@ -268,16 +269,21 @@ static const char *key_name(int index) {
     return strncmp(s, "n:", 2) == 0 ? s + 2 : s;
 }
 
-/* Look past a balanced group in the already classified token stream. */
-static int after_group(int start, const char *open, const char *close) {
-    int depth = 0;
-    for (int i = start; tokens[i]; ++i) {
-        if (strcmp(tokens[i], open) == 0)
-            ++depth;
-        else if (strcmp(tokens[i], close) == 0 && --depth == 0)
-            return i + 1;
+/* The grammar checks nesting. For lookahead, each pending closer links
+   to the next unmatched closer of the same kind on its right. */
+static void index_groups(int count, const char *open, const char *close) {
+    int pending = -1;
+    for (int i = count - 1; i >= 0; --i) {
+        if (strcmp(tokens[i], close) == 0) {
+            after_close[i] = pending;
+            pending = i;
+        } else if (strcmp(tokens[i], open) == 0) {
+            int closer = pending;
+            if (closer >= 0)
+                pending = after_close[closer];
+            after_close[i] = closer < 0 ? -1 : closer + 1;
+        }
     }
-    return -1;
 }
 
 /* Only a block or unit item can start a destructuring definition. */
@@ -287,17 +293,17 @@ static int starts_pattern(int i) {
         return 0;
     int next = i + 1;
     if (strcmp(s, "&") == 0 && strcmp(tokens[next], "{") == 0) {
-        next = after_group(next, "{", "}");
+        next = after_close[next];
     } else {
         if (strcmp(s, "@") == 0 && strcmp(tokens[next], "{") == 0)
-            next = after_group(next, "{", "}");
+            next = after_close[next];
         else if (strncmp(s, "n:", 2) != 0 && strcmp(s, "&@") != 0 &&
                  strcmp(s, "#@") != 0 &&
                  !(s[0] && !s[1] && strchr("#&$@^", s[0])))
             return 0;
         if (next < 0 || !tokens[next] || strcmp(tokens[next], "(") != 0)
             return 0;
-        next = after_group(next, "(", ")");
+        next = after_close[next];
     }
     return next >= 0 && tokens[next] && strcmp(tokens[next], "=") == 0;
 }
@@ -337,7 +343,15 @@ static void yyerror(const char *message) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
     tokens = argv + 1;
-    return yyparse();
+    after_close = calloc((size_t)argc, sizeof(*after_close));
+    if (!after_close) {
+        fputs("out of memory\n", stderr);
+        return 2;
+    }
+    index_groups(argc - 1, "(", ")");
+    index_groups(argc - 1, "{", "}");
+    int result = yyparse();
+    free(after_close);
+    return result;
 }
