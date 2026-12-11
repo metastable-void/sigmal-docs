@@ -28,6 +28,8 @@ For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return
 
 A host can also assemble a complete source buffer from several parts before passing it to the compiler. The source fixtures exercise splits inside tokens, a failed read inside a UTF-8 sequence, and a read that stops at an apparent closing fence. [Source partitions](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Comment fences](core/source-tokens.md#a-closing-fence-at-a-chunk-boundary)
 
+A database cursor may reuse one buffer for every row. In the hosted test, a C provider lends those bytes during a callback and overwrites them when it returns. The adapter copies each object while the bytes are available. A present zero-byte required object reaches format validation and fails there. A provider failure after the first line of an import list produces an input diagnostic. [C provider and linker test](embedded-backend-tests.md#a-c-provider-with-one-reusable-input-buffer)
+
 ### When a build requires a relocatable object
 
 A build can require an object even if it contributes no symbols. The input must be a relocatable object for the selected target. The provider reports whether the key exists and supplies the bytes. The compiler checks what those bytes contain. The same logical name can designate a different kind of input in a different build. [Comparing build inputs](compilation.md#comparing-build-inputs)

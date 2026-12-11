@@ -1,4 +1,5 @@
 ;--- adapter.cpp
+#include "row.h"
 #include <lld/Common/Driver.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/IRReader.h>
@@ -42,6 +43,18 @@ static void require(bool condition, const char *message) {
     fail(message);
 }
 
+struct RowStore {
+  const Inputs &rows;
+  Bytes slot;
+
+  explicit RowStore(const Inputs &rows) : rows(rows) {
+    size_t capacity = 0;
+    for (const auto &row : rows)
+      capacity = std::max(capacity, row.second.size());
+    slot.resize(capacity);
+  }
+};
+
 enum class ListFault { none, probe, read };
 
 struct ImportList {
@@ -54,7 +67,7 @@ struct ImportList {
 static const Bytes emptyArchive{'!', '<', 'a', 'r', 'c', 'h', '>', '\n'};
 
 struct Request {
-  const Inputs &inputs;
+  RowStore store;
   bool wasm;
   Bytes artifact;
   unsigned commits = 0;
@@ -65,6 +78,7 @@ struct Request {
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
 static Request *active = nullptr;
 static bool checkCallerEnvironment = false;
+static bool stableRows = false;
 
 static bool callerSees(const char *key, const char *expected) {
   const char *value = std::getenv(key);
@@ -86,6 +100,22 @@ static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
          file.isLittleEndian() && file.getBytesInAddress() == 8;
 }
 
+struct RowCopy {
+  const std::string &key;
+  std::optional<llvm::Align> alignment;
+  std::unique_ptr<llvm::WritableMemoryBuffer> buffer;
+};
+
+extern "C" int copyRow(void *context, const unsigned char *data, size_t length) {
+  auto &copy = *static_cast<RowCopy *>(context);
+  copy.buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(length, copy.key, copy.alignment);
+  if (!copy.buffer)
+    return 1;
+  if (length)
+    std::memcpy(copy.buffer->getBufferStart(), data, length);
+  return 0;
+}
+
 llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
 readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment)
     asm("__wrap__ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE");
@@ -103,27 +133,36 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
     require(active->list->probed, "companion read before the existence query");
     active->list->readAttempted = true;
   }
-  auto entry = active->inputs.find(key);
-  if (entry == active->inputs.end())
+  auto &store = active->store;
+  auto entry = store.rows.find(key);
+  if (entry == store.rows.end())
     return std::make_error_code(std::errc::no_such_file_or_directory);
   const auto &bytes = entry->second;
-  if (isImportList && active->list->fault == ListFault::read) {
-    // This provider delivers the first line, then fails before confirming end of input.
+  const bool partial = isImportList && active->list->fault == ListFault::read;
+  size_t length = bytes.size();
+  if (partial) {
     auto lf = std::find(bytes.begin(), bytes.end(), '\n');
     require(lf != bytes.end(), "test list has no complete first line");
-    std::string prefix(bytes.begin(), lf + 1);
-    require(prefix == "hostValue\n" && prefix.size() < bytes.size(), "wrong partial read");
+    length = static_cast<size_t>(lf - bytes.begin()) + 1;
+    require(length < bytes.size(), "test list has no second line");
+  }
+  RowCopy copy{key, alignment, {}};
+  int status = stableRows ? copyRow(&copy, bytes.data(), length)
+                          : read_fixture_row(store.slot.data(), store.slot.size(), bytes.data(),
+                                             length, &copy, copyRow);
+  if (status != 0)
+    return std::make_error_code(std::errc::not_enough_memory);
+  // With a scratch row, the provider has already overwritten the delivered bytes.
+  auto &buffer = copy.buffer;
+  if (partial) {
+    require(buffer->getMemBufferRef().getBuffer() == "hostValue\n", "wrong partial read");
     active->list->diagnostic = "inputs.imports: provider failed after the first line";
     return std::make_error_code(std::errc::io_error);
   }
-  auto buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(bytes.size(), name, alignment);
-  if (!buffer)
-    return std::make_error_code(std::errc::not_enough_memory);
-  if (!bytes.empty())
-    std::memcpy(buffer->getBufferStart(), bytes.data(), bytes.size());
 
   if (active->list && key == "inputs.a") {
-    require(bytes == emptyArchive, "this build requires the test's empty archive");
+    require(buffer->getMemBufferRef().getBuffer() == "!<arch>\n",
+            "this build requires the test's empty archive");
   } else if (!isImportList) {
     if (!isTargetObject(buffer->getMemBufferRef(), active->wasm))
       return std::make_error_code(std::errc::executable_format_error);
@@ -145,7 +184,7 @@ std::error_code probeInput(const llvm::Twine &name, llvm::sys::fs::AccessMode mo
     list.diagnostic = "inputs.imports: provider could not determine presence";
     return std::make_error_code(std::errc::io_error);
   }
-  if (active->inputs.count("inputs.imports"))
+  if (active->store.rows.count("inputs.imports"))
     return {};
   return std::make_error_code(std::errc::no_such_file_or_directory);
 }
@@ -242,7 +281,7 @@ static Bytes link(bool wasm, const Inputs &objects, llvm::StringRef expectedErro
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
                         "-o", "result", "entry.o", "member.o", "extra.o"};
-  Request request{objects, wasm, {}};
+  Request request{RowStore(objects), wasm, {}};
   std::string diagnostics;
   int status = runDriver(request, args, diagnostics);
   if (!expectedError.empty()) {
@@ -312,7 +351,7 @@ static ArchiveResult linkArchive(const Inputs &inputs, ListFault fault = ListFau
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
-  Request request{inputs, true, {}};
+  Request request{RowStore(inputs), true, {}};
   request.list = &list;
   std::string diagnostic;
   int status = runDriver(request, args, diagnostic);
@@ -384,9 +423,14 @@ static void save(const char *name, const Bytes &bytes) {
 }
 
 int main(int argc, char **argv) {
-  require(argc == 1 || (argc == 2 && std::strcmp(argv[1], "--check-caller") == 0),
-          "usage: adapter [--check-caller]");
-  checkCallerEnvironment = argc == 2;
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--check-caller") == 0)
+      checkCallerEnvironment = true;
+    else if (std::strcmp(argv[i], "--stable-rows") == 0)
+      stableRows = true;
+    else
+      fail("usage: adapter [--check-caller] [--stable-rows]");
+  }
   std::fputs("BEGIN COMPILATION\n", stderr);
   LLVMInitializeWebAssemblyTargetInfo();
   LLVMInitializeWebAssemblyTarget();
@@ -403,6 +447,38 @@ int main(int argc, char **argv) {
   save("returned.wasm", wasm);
   save("returned.so", elf);
   save("imported.wasm", imported);
+}
+;--- row.h
+#ifndef SIGMAL_FIXTURE_ROW_H
+#define SIGMAL_FIXTURE_ROW_H
+
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef int (*row_reader)(void *, const unsigned char *, size_t);
+int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *row,
+                     size_t length, void *context, row_reader read);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+;--- row.c
+#include "row.h"
+#include <string.h>
+
+int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *row,
+                     size_t length, void *context, row_reader read) {
+    if (length > capacity)
+        return 1;
+    if (length)
+        memcpy(slot, row, length);
+    int status = read(context, length ? slot : NULL, length);
+    if (length)
+        memset(slot, 0xa5, length);
+    return status;
 }
 ;--- wrap.rsp
 -Wl,--wrap=_ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE

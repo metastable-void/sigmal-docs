@@ -16,8 +16,9 @@ for driver in Wasm ELF Common; do
     llvm-objcopy --redefine-sym getenv=sigmal_fixture_lld_getenv \
         "$lld_prefix/lib/liblld$driver.a" "lld/liblld$driver.a"
 done
+cc -std=c99 -c src/row.c -o row.o
 c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
-    src/adapter.cpp @src/wrap.rsp -o adapter -Wl,--start-group \
+    src/adapter.cpp row.o @src/wrap.rsp -o adapter -Wl,--start-group \
     lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
@@ -46,6 +47,28 @@ sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
 wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
+
+### A C provider with one reusable input buffer
+
+The fixture's C provider uses one byte buffer for every row in a link request. It copies the requested row into that buffer and calls the adapter with the address and length. For a present empty row it calls the adapter with a null pointer and length zero. A missing row takes the lookup error path. The callback copies the bytes it needs into an LLVM buffer with the requested alignment. As soon as the callback returns, the provider fills the delivered range with `A5` (hex). LLD can keep reading its own copy while the provider reuses the slot for another object or an archive’s import list.
+
+Use the same link requests with the rows held at stable addresses. Compare the complete artifacts from the two providers.
+
+```sh
+mkdir stable
+(
+    set -eu
+    cd stable
+    ../adapter --stable-rows
+    for artifact in returned.wasm imported.wasm returned.so; do
+        cmp "$artifact" "../$artifact"
+    done
+)
+```
+
+All three files matched byte for byte. The native and Wasm callers both obtained 42 from `answer` with the reusable buffer. As a control, delaying the copy until after the provider overwrote its slot made the first object fail format validation. The slot stayed allocated throughout the control.
+
+The failed import-list read exercises a different boundary. The callback accepts the complete first line, `hostValue` followed by LF. The provider then reports failure before confirming the whole list. The adapter drops the copied prefix and returns the input diagnostic. A later complete read of those same ten bytes permits the import. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
 ### Changing the host process environment
 
