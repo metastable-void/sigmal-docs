@@ -1,0 +1,22 @@
+Unit = .std.core.Unit;
+Eq0 = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Eq0 A x x;
+};
+
+extend = \ (P : Unit -> $ { 0 }) (b : P {}) (u : Unit) -> P u =
+    ^ u : P { unit => b; };
+atUnit = \ (P : Unit -> $ { 0 }) (f : \ (u : Unit) -> P u) -> P {} = f {};
+
+Law = \ (P : Unit -> $ { 0 }) (f : \ (u : Unit) -> P u) (u : Unit) -> $ { 0 } =
+    Eq0 (P u) (extend P (atUnit P f) u) (f u);
+pointwise = \ (P : Unit -> $ { 0 }) (f : \ (u : Unit) -> P u) (u : Unit) -> Law P f u =
+    ^ u : (Law P f) { unit => Eq0.Refl (P {}) (f {}); };
+
+Only = \ (u : Unit) -> $ { 0 } = #{
+    AtUnit : Only {};
+};
+&{
+    family = Only;
+    atEveryIndex = extend Only Only.AtUnit;
+    recover = pointwise;
+}

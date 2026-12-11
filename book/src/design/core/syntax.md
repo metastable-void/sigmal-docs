@@ -298,6 +298,7 @@ The parser produces one empty-record expression for `&{}`. In a type position or
 | `&{}` as the unannotated final expression | Returns the empty record value. |
 | `R : $ { 1 } = &{};` | Fails. The empty record type lives at level zero and crossing levels requires a lift. |
 | `{}` | Returns the nullary inductive constructor of `Unit`. |
+| `r : R = {};` or `u : Unit = &{};` with the empty record type `R` above | Both fail. The inductive type `Unit` and the structural record type `R` have distinct type constructors. |
 
 For a nonempty record, `:` introduces a field type and `=` introduces a field value. A single literal mixing field types and initializers has neither form and is rejected. A value can itself be a type, as in `&{ elementType = Nat; }`.
 

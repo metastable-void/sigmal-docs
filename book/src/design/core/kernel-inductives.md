@@ -226,6 +226,27 @@ A block or compile unit with no final expression elaborates to this constructor 
 
 For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Unit ℓ [] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
 
+### Checking a result indexed by `Unit`
+
+Suppose `P : Unit -> $ { 0 }` and `b : P {}`. A caller wants a function that returns a value of type `P u` for every `u : Unit`. The sole branch of a match on `u` checks at `P {}`, exactly the type of `b`.
+
+```sigmal
+extend = \ (P : Unit -> $ { 0 }) (b : P {}) (u : Unit) -> P u =
+    ^ u : P { unit => b; };
+atUnit = \ (P : Unit -> $ { 0 }) (f : \ (u : Unit) -> P u) -> P {} = f {};
+```
+
+Here `{}` supplies the standard constructor and the pattern `unit` selects its key. Replacing the whole match with `b` fails. With `P` and `u` bound, the checker cannot convert `P {}` to `P u`. For a concrete example, let `Only : Unit -> $ { 0 }` have one constructor `AtUnit : Only {}`. Then `extend Only Only.AtUnit` works at every index. Returning `Only.AtUnit` directly at an unknown index fails for the same reason.
+
+The two orders of application give different checks.
+
+| Expression | What the checker can establish |
+| --- | --- |
+| `atUnit P (extend P b)` | Reduces to `b` even when `b` is a variable. The scrutinee is the constructor. |
+| `extend P (atUnit P f) u` | Has type `P u`. For variables `f` and `u`, the match waits for `u`, and reflexivity alone cannot identify its result with `f u`. |
+
+To prove the second equality for every `u`, match on `u` with the motive `λ v. Eq0 (P v) (extend P (atUnit P f) v) (f v)`. In the constructor branch both endpoints reduce to `f {}`, so `Eq0.Refl (P {}) (f {})` checks. Applying this proof at an unknown `u` gives equality of two values of `P u`. Its conclusion is pointwise. Turning such a proof into equality of the functions would require a further argument. [Complete Sigmal unit](../../examples/unit-elimination.sigmal) · [Checked proof](../../examples/UnitElimination.agda) · [Conversion and proofs](type-system.md#conversion-and-proofs)
+
 ## A match that computes its result type
 
 For the [source definitions of `Pick` and `choose`](type-system.md#checking-a-match-result), take `Bool : (U 0)` with nullary constructors `True` and `False`. Neither constructor supplies fields or induction hypotheses. Written with the core eliminator, the definitions have the following bodies.
