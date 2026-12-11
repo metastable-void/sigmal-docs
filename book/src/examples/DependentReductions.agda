@@ -5,6 +5,22 @@ module DependentReductions where
 data _≡_ {A : Set} (x : A) : A → Set where
   refl : x ≡ x
 
+module ClosedIdentity where
+  data Unary : Set where
+    base : Unary
+    next : Unary → Unary
+
+  identity : (A : Set) → A → A
+  identity A x = x
+
+  proof : identity Unary base ≡ base
+  proof = refl
+
+  data Empty : Set where
+
+  unequal : identity Unary base ≡ next base → Empty
+  unequal ()
+
 record Package : Set₁ where
   field
     Carrier : Set

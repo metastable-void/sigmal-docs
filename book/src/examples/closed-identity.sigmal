@@ -1,0 +1,8 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+identity = \ (A : $ { 0 }) (x : A) -> A = x;
+proof : Same Unary (identity Unary Unary.Zero) Unary.Zero =
+    Same.Refl Unary Unary.Zero;
+proof

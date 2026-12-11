@@ -180,3 +180,29 @@ Inside the outer body, unfolding `T` allows `zero` to check at type `T`. The inn
 The result is alpha-equivalent to `(lam z A A y)` for fresh `z`. Returning `(lam y A A y)` would change the result into the identity function. Both terms have the same type, so testing the result type alone would miss this error.
 
 The [kernel rules for records](kernel-records.md) extend these judgments to dependent fields and projection. For a directly positive inductive family, the elaborator [infers the uniform parameter prefix](kernel-inductives.md#inferring-the-parameter-prefix) and records it in the checked declaration. The kernel uses that split to check constructors and eliminators. General formation with open or higher levels remains [work for the kernel specification](../implementation-gaps.md#k1-a-checkable-core).
+
+## Replaying a closed identity proof
+
+This unit defines a type of unary natural numbers and a family for equality at any small type. Supply the standard text-key constructor and the profile’s `Nat` for the level expression `$ { 0 }`. The program opens no prelude. Its own zero is `Unary.Zero`. [Source fixture](../../examples/closed-identity.sigmal) · [Frontend dependencies](../compile-units.md#checking-source-without-an-open-prelude)
+
+```sigmal
+{{#include ../../examples/closed-identity.sigmal}}
+```
+
+To replay the elaborated unit, first check these two family declarations. Each result universe is `(U 0)`. Juxtaposition below denotes ordinary application. [Checking family declarations](kernel-inductives.md#checking-a-directly-recursive-declaration)
+
+| Family | Parameters | Indices | Constructors under the parameters |
+| --- | --- | --- | --- |
+| `Unary` | none | none | `Zero : Unary`, `Next : Unary -> Unary` |
+| `Same` | `A : (U 0), x : A` | `y : A` | `Refl : Same A x x` |
+
+Check the closed lambda for `identity` in the [worked judgments](#worked-judgments). Let `z` abbreviate `(ctor Unary Zero)`. Supply the proof term and its claimed type separately.
+
+```text
+term         = (ctor Same Refl) Unary z
+claimed type = Same Unary (identity Unary z) z
+```
+
+The constructor application has type `Same Unary z z`. Unfolding `identity` and applying its two lambdas reduces the first endpoint of the claim to `z`, so the term checks. Now change only the last endpoint to `(ctor Unary Next) z`. At the last index, the inferred type has `Zero` and the claim has `Next z`. Those constructor heads differ, so the claim fails conversion.
+
+There is a second test for clients of a checked interface. Give the client an opaque declaration for `identity` at the same function type. The application at `Unary` and `z` stays neutral. Reflexivity alone cannot discharge this version of the claim. If a producer instead declares the identity transparent and its required body is unavailable, replay needs that dependency to finish. The [Agda fixture](../../examples/DependentReductions.agda) checks the closed proof and eliminates a hypothetical equality of zero with its successor.
