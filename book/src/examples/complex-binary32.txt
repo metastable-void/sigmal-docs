@@ -1,0 +1,38 @@
+;--- math.ll
+define i32 @abs_bits(i32 %bits) {
+    %positive = and i32 %bits, 2147483647
+    ret i32 %positive
+}
+
+; Test ABI: pack the real component in the low 32 bits.
+define i64 @product_bits(i32 %a_bits, i32 %b_bits, i32 %c_bits, i32 %d_bits) {
+    %a = bitcast i32 %a_bits to float
+    %b = bitcast i32 %b_bits to float
+    %c = bitcast i32 %c_bits to float
+    %d = bitcast i32 %d_bits to float
+    %ac = fmul float %a, %c
+    %bd = fmul float %b, %d
+    %ad = fmul float %a, %d
+    %bc = fmul float %b, %c
+    %real = fsub float %ac, %bd
+    %imag = fadd float %ad, %bc
+    %real_bits = bitcast float %real to i32
+    %imag_bits = bitcast float %imag to i32
+    %low = zext i32 %real_bits to i64
+    %high = zext i32 %imag_bits to i64
+    %shifted = shl i64 %high, 32
+    %packed = or i64 %shifted, %low
+    ret i64 %packed
+}
+;--- cases.wast
+(assert_return (invoke "abs_bits" (i32.const 0x80000000)) (i32.const 0))
+(assert_return (invoke "abs_bits" (i32.const 0xff800000)) (i32.const 0x7f800000))
+(assert_return (invoke "abs_bits" (i32.const 0xff800007)) (i32.const 0x7f800007))
+(assert_return (invoke "product_bits"
+    (i32.const 0x3f800000) (i32.const 0x40000000)
+    (i32.const 0x40400000) (i32.const 0x40800000))
+  (i64.const 0x41200000c0a00000))
+(assert_return (invoke "product_bits"
+    (i32.const 0x3f800001) (i32.const 0x3f800000)
+    (i32.const 0x3f7ffffe) (i32.const 0x3f800000))
+  (i64.const 0x4000000000000000))

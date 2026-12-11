@@ -27,7 +27,7 @@ Sigmal aims to keep the language small and focused while giving programmers enou
 
 - [Type system](core/type-system.md) covers dependent functions, structural records, and inductive families.
 - [Universes](core/universes.md) gives the rules for exact finite levels, explicit lifts, and symbolic bounds.
-- [Numbers and arithmetic](core/numbers.md) covers exact numbers, fixed-width arithmetic, and checked conversions.
+- [Numbers and arithmetic](core/numbers.md) covers exact numbers, fixed-width arithmetic, checked conversions, and complex numbers over a caller’s component type.
 - [Surface syntax](core/syntax.md) defines notation and its expansion.
 - [Compile units and imports](compile-units.md) describes unit values and resolver-supplied imports.
 - [Typeclasses](typeclasses.md) defines explicit dictionaries for library abstractions.

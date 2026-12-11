@@ -36,6 +36,51 @@ For two `Int` values with natural payloads *n* and *m*, a single positive width 
 
 The exact rational type `Rat` represents ratios of an integer numerator to a positive natural denominator. A [decimal literal](source-literals.md#exact-decimals-and-floating-point-rounding) elaborated at `Rat` uses the pair in lowest terms. For example, `0.50` and `5e-1` give the same closed value with numerator 1 and denominator 2. A unit returning this value preserves the fraction across imports. Rounding to a machine format occurs when the caller explicitly requests that conversion or when the literal itself is checked at a floating-point type.
 
+## Complex numbers over a component type
+
+The numeric library can represent a complex number as a branded record with real and imaginary components of the same type. Constructing or projecting the pair requires only its component type. Each operation takes the arithmetic it uses. This unit expects the ordinary `Add` dictionary type at `.Add`. Its result includes a function that turns a scalar addition dictionary into addition on complex numbers. [Addition dictionaries](../typeclasses.md#addition) · [Source fixture](../../examples/complex-arithmetic.sigmal)
+
+```sigmal
+{{#include ../../examples/complex-arithmetic.sigmal}}
+```
+
+For example, `z : Complex 0 Rat = &{ re = 0.5; im = 0.25; };` stores one half and one quarter exactly. The following examples use the same multiplication body. Each caller specializes it with the component type and the three scalar operations.
+
+| Component type | Inputs as (real, imaginary) | Product |
+| --- | --- | --- |
+| `Int`, exact arithmetic | (1, 2) and (3, 4) | (−5, 10) |
+| `Rat`, exact arithmetic | (½, ¼) and (2, 4) | (0, 5⁄2) |
+| `Float32`, binary32 arithmetic rounded to nearest, ties to even at each operation | (1 + 2⁻²³, 1) and (1 − 2⁻²³, 1) | (+0, 2) |
+
+Here `Float32` names the profile’s binary32 carrier. In the last row the exact first product is 1 − 2⁻⁴⁶. It rounds to 1 before the subtraction. Fusing that first product with the subtraction of 1 would give −2⁻⁴⁶ and change the real component. The compiler must preserve the selected operations, including their rounding and exceptional results. A library can offer a separate complex multiplication function if it needs fused arithmetic or special handling of infinities. [Laws and optimization](../typeclasses.md#laws-and-optimization)
+
+Exact division needs a contract of its own. For example, 1/(1 + 2*i*) has components ⅕ and −⅖. A caller with `Complex 0 Int` can convert each component to `Rat` and use rational complex division, supplying a nonzero divisor or handling a zero-divisor error. Binary32 would have to round both components. Likewise, the squared magnitude of 1 + *i* is the integer 2, while its magnitude is √2. Storing a pair alone promises neither a square root in the component type nor a foreign complex layout. [Foreign record layout](../ffi.md#foreign-record-layout)
+
+## Implementing math in Sigmal
+
+The standard library’s math operations must be usable without a system `libm`. Sigmal can implement the algorithms itself, much as a C library does. For example, a portable binary32 absolute value can clear the sign bit. Given bit-preserving conversions between `Float32` and `U32` and unsigned bitwise AND, its whole body is an ordinary expression.
+
+```sigmal
+abs32 = \ (x : Float32) -> Float32 =
+    fromBits (andBits (toBits x) 0x7fffffff);
+```
+
+This operation maps negative zero to positive zero and preserves every NaN payload bit. More elaborate functions such as sine or logarithm can supply their own algorithms, tables, and precision bounds. Each operation a library offers specifies its domain, accuracy, and exceptional results. A target can use an instruction or a caller-selected implementation when it meets that contract. An unsupported lowering must not silently introduce a host math dependency. [Target runtime helpers](../compilation.md#runtime-helpers-introduced-by-llvm)
+
+The [bare Wasm fixture](../../examples/complex-binary32.txt) exercises the sign-bit implementation and the binary32 specialization of complex multiplication. It checks finite products, including the rounding example above, and absolute value on negative zero, infinity, and a NaN. In this test the product packs two bit patterns into a 64-bit result so the caller can inspect both. Run the following commands in a scratch directory containing the fixture.
+
+```sh
+split-file complex-binary32.txt math
+cd math
+llc -O=2 -mtriple=wasm32-unknown-unknown -filetype=obj math.ll -o math.o
+wasm-ld --no-entry --export=abs_bits --export=product_bits math.o -o math.wasm
+wasm-dis math.wasm -o math.wat
+cat math.wat cases.wast > math.wast
+wasm-shell math.wast
+```
+
+The module linked with no imports and passed the same assertions at `-O=0` and `-O=2`. In a separate build, replacing the real subtraction with `llvm.fma.f32(a, c, −bd)` made the LLVM 20 Wasm backend emit a reference to `fmaf`. The link failed at that symbol. To offer fused arithmetic on this target, a profile using that lowering must supply a routine that implements the single rounding.
+
 ## A pure addition dictionary for binary32
 
 A library can supply an `Add` record for binary32 whose result bits are determined by its two arguments. Consider this contract. For finite inputs, add their exact values and round once to binary32, to nearest with ties to even. Preserve subnormals. Overflow gives the infinity with the sum’s sign. An exact zero has positive sign unless both operands are negative zero. If one argument is infinite and the other finite, return the infinity. Like-signed infinities give that infinity. Opposite infinities or a NaN argument give the positive quiet NaN with bits `7FC00000`. The caller selects this dictionary explicitly or through its lexical default. [Addition dictionaries](../typeclasses.md#addition)

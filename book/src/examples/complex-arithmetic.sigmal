@@ -1,0 +1,21 @@
+Nat = .std.core.prelude.Nat;
+Add = .Add;
+
+Complex = \ (u : Nat) (A : $ { u }) -> $ { u } =
+    &@{} { re : A; im : A; };
+
+liftAdd = \ (u : Nat) (A : $ { u }) (scalar : Add u A) -> Add u (Complex u A) = &{
+    add = \ (x : Complex u A) (y : Complex u A) -> Complex u A = &{
+        re = scalar.add x.re y.re;
+        im = scalar.add x.im y.im;
+    };
+};
+
+multiply = \ (u : Nat) (A : $ { u }) (add : A -> A -> A)
+             (sub : A -> A -> A) (mul : A -> A -> A)
+             (x : Complex u A) (y : Complex u A) -> Complex u A = &{
+    re = sub (mul x.re y.re) (mul x.im y.im);
+    im = add (mul x.re y.im) (mul x.im y.re);
+};
+
+&{ Complex = Complex; liftAdd = liftAdd; multiply = multiply; }
