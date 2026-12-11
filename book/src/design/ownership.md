@@ -31,7 +31,7 @@ In the third expression, ordinary let substitution discards the unused binding a
 
 Now add `tag : H -> Tag`, which borrows its argument until the call returns and yields a copyable tag. `{ seen = tag h; pass h }` checks because the borrow has ended before the move. After `moved = pass h;`, the checker permits `tag moved` and rejects `tag h`. A temporary borrow ends without returning a moved grant to its former holder.
 
-The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. The same fixture checks a [curried function that transfers a handle](owned-fields.md#passing-an-owned-argument-before-the-last-call). It covers one grant, a borrow that ends on return, and a closure that returns its captured handle. General closures, escaping loans, cleanup, and the full rules for branch joins remain open.
+The [Agda fixture](../examples/HandleTransfer.agda) passes these expressions through the [finite core checker](core/kernel.md#checking-raw-input). Its usage check consumes the returned typing derivation. It tracks the current holder through local bindings and applies the supplied transfer or borrow contract at each call. It skips conversion evidence. The fixture also checks that `pass pass` fails ordinary typing. The same fixture checks a [curried function that transfers a handle](owned-fields.md#passing-an-owned-argument-before-the-last-call). It covers one grant, a borrow that ends on return, a [returned shared view](#re-exporting-an-owner-or-a-shared-view), and a closure that returns its captured handle. General lifetime inference, cleanup, and the full rules for branch joins remain open.
 
 ### Which constructor arms can reach a later move
 
@@ -130,6 +130,23 @@ The consumer instantiates these obligations at the actual arguments, checks for 
 For example, suppose one unit exports `deferWrite`, which borrows one byte exclusively and returns an unstarted reusable write action. Its checked result contract retains the input borrow. A second unit obtains the action and moves it into `next`. An attempt to overwrite the byte through the original owner now fails at the caller, even if the producer's source is unavailable. If `next` is released unused, with no other retained access, the caller regains access. If a write has started, the [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) also apply. Checking the producer from source and replaying its safe interface must give the same call-site judgments. The wire encoding and source notation for usage contracts remain open.
 
 A safe caller also needs the provenance of an operation that reaches raw memory. For instance, a foreign function may accept a pointer and length and promise to stop using the bytes when it returns. A safe wrapper can borrow the indicated storage for the call if its trusted foreign contract gives that guarantee. If the foreign function retains the pointer, the wrapper must retain the grant for the longer lifetime. Giving the raw function a new lexical name, packing it into a dictionary, or importing it through another unit cannot shorten that lifetime. An ordinary address integer or a public record with matching fields supplies no grant. [Foreign bindings](ffi.md#logical-binding-description)
+
+### Re-exporting an owner or a shared view
+
+Suppose two units both export the identity function `\ (h : H) -> H = h` on a noncopyable handle. One unit accepts ownership and returns it. The result holds the same grant and owes any close that the caller owed. The other unit accepts a shared loan and returns a view under that loan. The caller keeps the owner, and the result can be used only while its source grant is live.
+
+A third unit can forward either function with `\ (h : H) -> H = .access h`. Check the call to `.access` against the dependency’s published contract at the original call site. The kernel may unfold the body when checking conversion. The forwarding function can promise ownership if it receives and returns the grant. It can promise a shared view if the dependency accepts the borrow and returns a view of the promised input. Changing the dependency can invalidate the wrapper’s contract even when both versions reduce to the same identity function.
+
+Here `.forward` is that checked wrapper, `h` is the caller’s owner, `pass` takes exclusive ownership and returns it, and `tag` reads a handle and returns a copyable value. Each row starts with a fresh owner.
+
+| Caller expression | Ownership contract | Shared-view contract |
+| --- | --- | --- |
+| `pass (.forward h)` | Transfers the returned owner. | Fails because the result grants only shared access. |
+| `{ t = { v = .forward h; seen = tag h; tag v }; pass h }` | Fails at `tag h` because `v` owns the grant. | Both reads succeed. Only a copyable tag leaves the inner scope, so the caller can move `h`. |
+| `{ v = .forward h; u = pass h; tag v }` | Fails at the second move from `h`. | Fails at `pass h` because the later read through `v` still needs the loan. |
+| `{ local = pass h; .forward local }` | The result carries the local owner out of scope. | The returned view would outlive its local owner. |
+
+The fixture checks the producer, the forwarding unit, and each caller with the same ordinary core typing rules. It also checks the two reduction steps that turn the wrapper back into the identity function. Its shared views have explicit scopes, and the conflicting move above has a later use of the view. [Agda fixture](../examples/HandleTransfer.agda)
 
 ## Scope-exit cleanup
 

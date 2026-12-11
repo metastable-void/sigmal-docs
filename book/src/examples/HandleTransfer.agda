@@ -4,6 +4,7 @@ module HandleTransfer where
 
 open import FunctionTerms
 open import FunctionConversion using (U)
+open import LocalDefinitions using (pastVar; newest)
 open import FunctionTyping
 open import FunctionChecking using (yes; no; incomplete; module Check)
 open import FunctionNormalization using (module WithBudget; natEq; outcome; accepted)
@@ -17,7 +18,7 @@ context = param withPass (var 2)
 
 data Role : Set where
   handle copyable transferFn borrowFn saveFn savedClosure other : Role
-  packet moveField copyField : Role
+  packet moveField copyField sharedHandle lendFn : Role
 
 roleAt : List Role → Nat → Role
 roleAt [] i = other
@@ -25,19 +26,33 @@ roleAt (r ∷ rs) zero = r
 roleAt (r ∷ rs) (suc i) = roleAt rs i
 
 data Usage : Set where
-  transferred captured retained unavailable unsupported : Usage
+  transferred captured retained lent unavailable unsupported : Usage
 
 useHandle : Usage → Nat → Nat → Usage
 useHandle success owner i with natEq i owner
 ... | yes _ = success
 ... | no _ = unavailable
 
--- tag borrows the current holder directly and returns a copyable value.
-borrow : List Role → Nat → Term → Usage
-borrow roles owner (var i) with roleAt roles i
-... | handle = useHandle retained owner i
+-- The fixture keeps each shared view live for its explicit scope. Every
+-- view refers to the one grant; pass requires exclusive ownership of it.
+moveFrom : List Role → Usage → Nat → Nat → Usage
+moveFrom [] success owner i = useHandle success owner i
+moveFrom (sharedHandle ∷ _) _ _ _ = unavailable
+moveFrom (_ ∷ rest) success owner i = moveFrom rest success owner i
+
+-- tag ends its borrow on return; lend returns a shared view of the same grant.
+readFrom : Usage → List Role → Nat → Term → Usage
+readFrom result roles owner (var i) with roleAt roles i
+... | handle = useHandle result owner i
+... | sharedHandle = result
 ... | _ = unsupported
-borrow roles owner (node _ _) = unsupported
+readFrom _ _ _ (node _ _) = unsupported
+
+takeOwner : Usage → Usage
+takeOwner transferred = transferred
+takeOwner lent = unavailable
+takeOwner unavailable = unavailable
+takeOwner _ = unsupported
 
 -- A packet parameter has one independently owned field and a copyable field
 -- with no loan. Its accessors accept a direct reference to that parameter.
@@ -51,12 +66,14 @@ atPacket _ (node _ _) _ = unsupported
 -- Exercising cleanup of an owner left behind requires a larger fragment.
 leaveOwner : Usage → Usage
 leaveOwner retained = unsupported
+leaveOwner lent = unavailable
 leaveOwner result = result
 
 -- A saved handle is still the same grant, now held by a closure. In this
 -- fragment the closure accepts an independently available copyable token.
 enclose : Usage → Usage
 enclose transferred = captured
+enclose lent = unavailable
 enclose unavailable = unavailable
 enclose _ = unsupported
 
@@ -69,23 +86,26 @@ invoke _ _ _ = unsupported
 
 usage : ∀ {Γ t T} → List Role → Nat → Γ ⊢ t ∶ T → Usage
 usage roles owner (variable′ {i = i} _) with roleAt roles i
-... | handle = useHandle transferred owner i
+... | handle = moveFrom roles transferred owner i
 ... | packet = useHandle unsupported owner i
-... | savedClosure = useHandle captured owner i
+... | savedClosure = moveFrom roles captured owner i
 ... | copyable = retained
+... | sharedHandle = lent
 ... | _ = unsupported
 usage roles owner (apply′ {f = var i} {a = a} f x) with roleAt roles i
-... | transferFn = usage roles owner x
+... | transferFn = takeOwner (usage roles owner x)
 ... | saveFn = enclose (usage roles owner x)
-... | savedClosure = invoke roles (useHandle captured owner i) a
-... | borrowFn = borrow roles owner a
-... | moveField = atPacket roles a (useHandle transferred owner)
+... | savedClosure = invoke roles (moveFrom roles captured owner i) a
+... | borrowFn = readFrom retained roles owner a
+... | lendFn = readFrom lent roles owner a
+... | moveField = atPacket roles a (moveFrom roles transferred owner)
 ... | copyField = atPacket roles a (λ _ → retained)
 ... | _ = unsupported
 usage roles owner (apply′ {f = node _ _} {a = a} f x) = invoke roles (usage roles owner f) a
 usage roles owner (let′ a x t) with usage roles owner x
 ... | transferred = leaveOwner (usage (handle ∷ roles) 0 t)
 ... | captured = leaveOwner (usage (savedClosure ∷ roles) 0 t)
+... | lent = usage (sharedHandle ∷ roles) (suc owner) t
 ... | retained = usage (copyable ∷ roles) (suc owner) t
 ... | unavailable = unavailable
 ... | unsupported = unsupported
@@ -93,7 +113,7 @@ usage roles owner (convert t _ _) = usage roles owner t
 usage roles owner (universe′ _) = unsupported
 usage roles owner (product _ _) = unsupported
 usage roles owner (lambda {t = var (suc i)} _ _ _) with roleAt roles i
-... | handle = useHandle captured owner i
+... | handle = moveFrom roles captured owner i
 ... | _ = unsupported
 usage roles owner (lambda _ _ _) = unsupported
 
@@ -150,6 +170,10 @@ borrowOld = refl
 borrowOwner : check (readAfterMove 0) ≡ checked transferred
 borrowOwner = refl
 
+functionBody : ∀ {Γ t T} → Role → List Role → Γ ⊢ t ∶ T → Usage
+functionBody {t = Lam _ _ _} formal imports p = usage (formal ∷ imports) 0 (LambdaParts.term (lambdaParts p))
+functionBody _ _ _ = unsupported
+
 module Partial where
   -- An imported producer with type H -> Tag -> H. Its first parameter
   -- receives the single grant; the client supplies a copyable tag later.
@@ -159,15 +183,11 @@ module Partial where
 
   -- The caller transfers its handle to the producer's first parameter.
   -- The grant promised in the result must come from this binding.
-  inspectBody : ∀ {Γ t T} → List Role → Γ ⊢ t ∶ T → Usage
-  inspectBody {t = Lam _ _ _} roles p = usage (handle ∷ roles) 0 (LambdaParts.term (lambdaParts p))
-  inspectBody _ _ = unsupported
-
   checkProducer : Context → List Role → Term → Term → Term → Result
   checkProducer Γ roles h tag t with WithBudget.replay 2 Γ (signature h tag) t
   ... | no _ = illTyped
   ... | incomplete _ = outOfSteps
-  ... | yes ok = checked (inspectBody roles (Check.Interface.resultTerm ok))
+  ... | yes ok = checked (functionBody handle roles (Check.Interface.resultTerm ok))
 
   permit : Result → Role
   permit (checked captured) = saveFn
@@ -235,6 +255,89 @@ module Partial where
   borrow-first : clientCheck (var 5)
     (Let (var 6) (App (var 4) (var 2)) (App (App (var 2) (var 3)) (var 0))) ≡ checked transferred
   borrow-first = refl
+
+-- Recheck the same core identity and forwarding wrapper under two possible
+-- interfaces. Each published role describes the formal and the result.
+module Reexport where
+  data Contract : Set where
+    owned shared : Contract
+
+  formal : Contract → Role
+  formal owned = handle
+  formal shared = sharedHandle
+
+  checkFunction : Contract → Context → List Role → Term → Term → Result
+  checkFunction c Γ imports h fn with WithBudget.replay 2 Γ (Pi h (ren suc h)) fn
+  ... | yes ok = checked (functionBody (formal c) imports (Check.Interface.resultTerm ok))
+  ... | no _ = illTyped
+  ... | incomplete _ = outOfSteps
+
+  publish : Contract → Result → Role
+  publish owned (checked transferred) = transferFn
+  publish shared (checked lent) = lendFn
+  publish _ _ = other
+
+  types = Partial.types
+  identity = Lam (var 0) (var 1) (var 0)
+  access : Contract → Role
+  access c = publish c (checkFunction c types [] (var 0) identity)
+
+  -- Dependency, H, Tag. Inside the lambda slot zero is its own formal.
+  imports = param types (Pi (var 0) (var 1))
+  wrapper = Lam (var 1) (var 2) (App (var 1) (var 0))
+  forward : Contract → Contract → Role
+  forward advertised dependency = publish advertised
+    (checkFunction advertised imports (access dependency ∷ []) (var 1) wrapper)
+
+  -- With the identity available for unfolding, the wrapper reduces to it.
+  transparent = local types (Pi (var 0) (var 1)) identity
+  unfolded = Lam (var 1) (var 2) (App (ren suc (ren suc identity)) (var 0))
+  unfoldCall : Reduce (env transparent) wrapper unfolded
+  unfoldCall = lamBody (function (fromBody (pastVar newest)))
+  reduceCall : Reduce (env transparent) unfolded (ren suc identity)
+  reduceCall = lamBody betaR
+
+  moves : forward owned owned ≡ transferFn
+  moves = refl
+  lends : forward shared shared ≡ lendFn
+  lends = refl
+  changedToLoan : forward owned shared ≡ other
+  changedToLoan = refl
+  changedToMove : forward shared owned ≡ other
+  changedToMove = refl
+
+  -- Nearest entries: re-exported function, h, pass, tag, H, Tag.
+  Γ = param context (Pi (var 3) (var 4))
+  client : Contract → Term → Term → Result
+  client c = checkAt Γ (forward c c ∷ handle ∷ transferFn ∷ borrowFn ∷ []) 1
+  accessH = App (var 0) (var 1)
+  passResult = App (var 2) accessH
+  -- v = access h; seen = tag h; tag v
+  inspect = Let (var 4) accessH (Let (var 6) (App (var 4) (var 2)) (App (var 5) (var 1)))
+  afterInspection = Let (var 5) inspect (App (var 3) (var 2))
+
+  ownedResult : client owned (var 4) passResult ≡ checked transferred
+  ownedResult = refl
+  viewIsNotOwner : client shared (var 4) passResult ≡ checked unavailable
+  viewIsNotOwner = refl
+  loanEnds : client shared (var 4) afterInspection ≡ checked transferred
+  loanEnds = refl
+  oldOwnerGone : client owned (var 4) afterInspection ≡ checked unavailable
+  oldOwnerGone = refl
+
+  -- v = access h; u = pass h; tag v. The shared view is used after the move.
+  useAfterPass = Let (var 4) accessH (Let (var 5) (App (var 3) (var 2)) (App (var 5) (var 1)))
+  moveDuringLoan : client shared (var 5) useAfterPass ≡ checked unavailable
+  moveDuringLoan = refl
+  movedTwice : client owned (var 5) useAfterPass ≡ checked unavailable
+  movedTwice = refl
+
+  -- local = pass h; access local. Only an owned result can leave this scope.
+  takeLocal = Let (var 4) (App (var 2) (var 1)) (App (var 1) (var 0))
+  leaveWithOwner : client owned (var 4) takeLocal ≡ checked transferred
+  leaveWithOwner = refl
+  loanCannotEscape : client shared (var 4) takeLocal ≡ checked unavailable
+  loanCannotEscape = refl
 
 -- Compare the sequences of handle transfers on the two vector paths.
 -- The ordinary coverage proof excludes the second sequence at length zero.

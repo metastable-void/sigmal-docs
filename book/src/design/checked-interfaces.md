@@ -105,7 +105,8 @@ A consumer checking the same logical unit revision under the same profile must o
 | Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
 | Use a nominal record's constructor or public fields | Check its [wrapper family](core/kernel-inductives.md#expansion-of-a-nominal-record), including the text key `Wrap`, the brand, and the structural payload. A hand-written family with the same checked expansion supports the same operations. |
 | Expand a wildcard binding | The complete immediate key set from the checked record type and the dependent types of the projections it introduces. |
-| Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage of the same typed interface](ownership.md#one-typing-judgment-with-usage-information), respectively. |
+| Apply an imported proof | The proof’s explicit premises and transitive evidence. |
+| Use or re-export a resource-bearing function | The checked input and result permissions for the calls its contract relies on. A change from returning an owner to returning a shared loan requires rechecking any cached usage judgment that depended on ownership, even when the normalized core term is identical. [Checked forwarding example](ownership.md#re-exporting-an-owner-or-a-shared-view) |
 
 For example, let `.ids` and `.again` resolve to the same revision of a unit returning `&@{} { value : Nat; }`. With `Nat` in scope, this consumer returns `7` through either resolver representation.
 
