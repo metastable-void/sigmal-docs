@@ -44,7 +44,7 @@ Source conversion also survives translation. The proof expands the local context
 
 The reverse implication fails on raw input. Compare `(lam x (U 0) (U 0) x)` with `(lam x (U 0) (U 1) x)`. The source checker accepts the first and rejects the second because `x` has type `U 0`. Both raw terms are in source normal form and their result annotations differ. In the target, one β-step under each lambda removes the identity at its result annotation. Both give `λ x : (U 1). x`. A checker must validate the source annotations and use [source conversion](kernel.md#what-conversion-of-two-products-tells-the-checker) when comparing them.
 
-Symbols with computation rules, inductive recursors, and inferred infinite levels each need their own normalization argument.
+For simple types with a nondependent natural-number recursor, a separate [strong normalization proof](kernel-inductives.md#termination-under-every-reduction-order) bounds every reduction sequence. Extending the dependent function argument to inductive recursors, symbols with computation rules, and inferred infinite levels remains open.
 
 The [type inference procedure](kernel.md#checking-raw-input) normalizes types for which it already has typing evidence. A [whole-check proof](kernel.md#when-a-finite-allowance-settles-the-whole-check) follows its successive queries to show that inference and replay each finish at a finite allowance under this termination premise. When a consumer [checks a dependency assignment](../checked-interfaces.md#interpreting-a-producers-dependency-references), it can also compare two definition bodies already checked at a common type. The same termination argument applies to both bodies. A bounded check can report exhaustion before their comparison finishes.
 
