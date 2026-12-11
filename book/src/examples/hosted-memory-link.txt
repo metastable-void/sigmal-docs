@@ -20,6 +20,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -414,12 +415,45 @@ static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault:
   return finishLink(request, status, std::move(diagnostic), destination);
 }
 
+struct fixture_artifact {
+  Bytes bytes;
+};
+
+extern "C" int fixture_take_archive(const void *inputs, int failProbe, fixture_artifact **out) {
+  *out = nullptr;
+  std::unique_ptr<fixture_artifact> owner(new (std::nothrow) fixture_artifact);
+  if (!owner)
+    return 1;
+  auto result = linkArchive(*static_cast<const Inputs *>(inputs),
+                            failProbe ? ListFault::probe : ListFault::none);
+  if (result.driverStatus != 0 || !result.diagnostic.empty())
+    return 1;
+  owner->bytes = std::move(result.artifact);
+  *out = owner.release();
+  return 0;
+}
+
+extern "C" const unsigned char *fixture_artifact_view(const fixture_artifact *artifact, size_t *size) {
+  *size = artifact->bytes.size();
+  return artifact->bytes.data();
+}
+
+extern "C" void fixture_release(fixture_artifact *artifact) { delete artifact; }
+
 static Bytes exerciseArchive() {
   const char *triple = "wasm32-unknown-unknown";
   Inputs store{{"inputs.a", emptyArchive}};
   store["entry.o"] = emit(triple, "define i32 @answer() { ret i32 42 }", "entry");
   auto standalone = linkArchive(store);
   require(!standalone.artifact.empty(), "confirmed absence should allow this link");
+  Bytes borrowed(standalone.artifact.size());
+  fixture_destination baseline{borrowed.data(), borrowed.size(), 0, 0};
+  auto delivered = linkArchive(store, ListFault::none, &baseline);
+  require(delivered.driverStatus == 0 && delivered.diagnostic.empty() && baseline.calls == 1 &&
+              baseline.offered == borrowed.size() && borrowed == standalone.artifact,
+          "borrowed callback did not receive the baseline module");
+  require(check_owned_artifacts(&store, borrowed.data(), borrowed.size()) == 0,
+          "C caller could not retain and release independently owned artifacts");
   fixture_destination destination{};
   auto unknown = linkArchive(store, ListFault::probe, &destination);
   require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
@@ -595,6 +629,12 @@ int main(int argc, char **argv) {
 extern "C" {
 #endif
 
+struct fixture_artifact;
+int fixture_take_archive(const void *inputs, int fail_probe, struct fixture_artifact **out);
+const unsigned char *fixture_artifact_view(const struct fixture_artifact *, size_t *size);
+void fixture_release(struct fixture_artifact *);
+int check_owned_artifacts(const void *inputs, const unsigned char *expected, size_t size);
+
 struct fixture_destination {
     unsigned char *bytes;
     size_t capacity;
@@ -634,6 +674,37 @@ int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *
     int status = read(context, length ? slot : NULL, length);
     if (length)
         memset(slot, 0xa5, length);
+    return status;
+}
+;--- owned.c
+#include "row.h"
+#include <string.h>
+
+int check_owned_artifacts(const void *inputs, const unsigned char *expected, size_t size) {
+    struct fixture_artifact *first = NULL, *second = NULL, *failed = NULL;
+    size_t len = 0;
+    int status = 1;
+    if (fixture_take_archive(inputs, 0, &first) != 0 || !first)
+        goto done;
+    const unsigned char *view = fixture_artifact_view(first, &len);
+    if (len != size || memcmp(view, expected, size) != 0)
+        goto done;
+
+    if (fixture_take_archive(inputs, 1, &failed) == 0 || failed)
+        goto done;
+    if (fixture_take_archive(inputs, 0, &second) != 0 || !second)
+        goto done;
+    const unsigned char *other = fixture_artifact_view(second, &len);
+    if (len != size || memcmp(other, expected, size) != 0)
+        goto done;
+    fixture_release(second);
+    second = NULL;
+    status = memcmp(view, expected, size) != 0;
+
+done:
+    if (failed) fixture_release(failed);
+    if (second) fixture_release(second);
+    if (first) fixture_release(first);
     return status;
 }
 ;--- wrap.rsp

@@ -272,6 +272,14 @@ The consumer returns 11, 5, and 7. The producer already resolved the argument of
 
 The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services.
 
+### Which names a prelude version exports
+
+Each standard library version specifies every immediate public field of `.std.core.prelude` by its ASCII key and checked type. A hosted resolver and a freestanding resolver claiming that version must supply the same fields at those types, up to ordinary conversion. Fields also retain their specified meanings. If the roster exports the natural-number type as `Nat`, substituting `Bool` violates that contract even though both types inhabit `$ { 0 }`. Host-specific exports can live in a separate record. Opening the prelude is an ordinary lexical binding.
+
+Adding, removing, or renaming a field changes the roster and requires a different standard library version. For example, take a version whose prelude contains only `Nat` and `Bool`. A unit can bind `size = 7;`, open the prelude, and return `size`. If a later version adds `size`, that wildcard now fails at the duplicate binding, even though the unit never uses the new field. A client that projects only `.std.core.prelude.Nat` can still use either version. [Wildcard expansion](#which-fields-a-wildcard-needs-to-know)
+
+The two names above illustrate the rule. A release must publish its complete checked roster before a resolver can claim conformance to that version. Other records keep their own interface contracts.
+
 ### Checking source without an open prelude
 
 The frontend obtains its standard declarations from the selected profile and resolver. Opening a prelude brings names into lexical scope. The following source forms work without that binding.

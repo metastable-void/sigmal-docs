@@ -17,8 +17,9 @@ for driver in Wasm ELF Common; do
         "$lld_prefix/lib/liblld$driver.a" "lld/liblld$driver.a"
 done
 cc -std=c99 -c src/row.c -o row.o
+cc -std=c99 -c src/owned.c -o owned.o
 c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
-    src/adapter.cpp row.o @src/wrap.rsp -o adapter -Wl,--start-group \
+    src/adapter.cpp row.o owned.o @src/wrap.rsp -o adapter -Wl,--start-group \
     lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
@@ -90,6 +91,12 @@ The adapter retains the first successful artifact and repeats the link with two 
 The test fills the destination with `A5` (hex) and checks every byte after refusal. Checking capacity before copying is a property of this C receiver. An object store defines what a failed write can leave behind. In the default run, the Wasm artifact occupied 278 bytes and the ELF shared object 2,456 bytes. Both returned 42 when called.
 
 A Wasm archive request tests why delivery must wait until the compiler has checked the provider’s status. LLD commits the module and returns success even though the provider could not establish whether a companion input exists. The C receiver gets zero calls. [Provider failure after private output](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+
+### Keeping an artifact after the request
+
+The C caller in the [hosted fixture](../examples/hosted-memory-link.txt) takes an opaque handle to a linked Wasm module and saves a view of its bytes. The next request fails while probing for an archive’s companion list. LLD finishes the module, but the caller receives an error and a null handle. A third request succeeds. The caller compares the third module byte for byte with the same build delivered to the borrowing callback, releases it, and checks the original view again before releasing its first handle.
+
+The adapter reserves the handle before linking. After the final checks it moves the output vector into that handle. Releasing the handle destroys the vector using the allocator that created it. These entry points exercise the [owned-buffer contract](compiler-library.md#taking-ownership-of-an-artifact). Their C names and layout are local to the fixture.
 
 ### A C provider with one reusable input buffer
 
