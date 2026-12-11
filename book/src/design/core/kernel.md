@@ -82,6 +82,16 @@ The [checked confluence proof](../../examples/FunctionConversion.agda) allows a 
 
 The proof treats references as rigid and studies raw terms. The checker uses conversion on well-typed endpoints. [Typed preservation](#preservation-under-every-reduction) covers those reductions, and a [separate termination argument](finite-normalization.md) accounts for reductions in annotations and unused initializers. A profile that adds computation rules must establish confluence for the enlarged relation.
 
+### Comparing applications of an assumed function
+
+Suppose `F` is a function parameter and the checker must compare `F a b` with `F c d`. In this context it must establish that `a` converts to `c` and `b` to `d`. More generally, two applications headed by an assumption or an opaque declaration with no computation rule convert exactly when their heads agree, they have the same number of arguments, and corresponding arguments convert. Head identity is the resolved binder or declaration identity. A local alias of `F` exposes that same head when unfolded.
+
+The reason is that reduction can change the arguments but leaves the head and the number of applications intact. If the two terms convert, confluence gives them a common reduct. The arguments at each position consequently have a common reduct too. In the other direction, conversion of corresponding arguments can be used inside their applications. The [checked proof](../../examples/NeutralConversion.agda) derives both directions for the finite function grammar and recovers argument conversion under local definitions when their expansions have neutral heads.
+
+For example, let `F : $ { 1 } -> $ { 1 }`. Both `$ { 0 }` and `($ { 0 } -> $ { 0 })` inhabit `$ { 1 }`. Given `x : F ($ { 0 })`, checking `x` at `F ($ { 0 } -> $ { 0 })` fails because a universe and a product have different heads. Now supply the constant function `\ (_ : $ { 1 }) -> $ { 1 } = $ { 0 }` for `F`. Both result types reduce to `$ { 0 }` and the specialized check succeeds.
+
+This distinction matters for coverage. A mismatch between arguments to an assumed function cannot by itself justify omitting a branch that becomes reachable at a concrete function. Proving that a function is injective is a separate obligation. Given an arbitrary `f : A -> B`, evidence of `Eq B (f x) (f y)` alone cannot establish `Eq A x y`. A constant Boolean function gives reflexivity at its outputs even when its inputs are distinct constructors. [Coverage at a function-computed index](type-system.md#when-a-function-computes-the-index)
+
 ### Comparing terms under local definitions
 
 In a context with an assumed type `A` and the local definitions `T = A -> A` and `Alias = T`, the checker may apply a value of type `Alias` to an argument of type `A`. Expanding `Alias` must recover the original outer `A`, including under a later binder that also happens to be called `A`.
