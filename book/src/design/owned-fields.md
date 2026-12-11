@@ -100,7 +100,16 @@ At `wait = saved h;` the binding `h` loses its grant and `wait` acquires the clo
 
 Suppose `tag h` borrows the handle briefly to produce a copyable tag. Inserting `seen = tag h;` before the definition of `wait` lets the caller finish with `wait seen`. Inserting it after that definition fails because the first application has already transferred the handle. A client importing `saved` needs the first call’s transfer contract even if it never supplies the second argument. A client receiving `wait` needs to know what the closure owns and what invoking it transfers. [Function binder expansion](core/function-expressions.md#expanding-a-function-with-several-binders)
 
-The [single-grant fixture](../examples/HandleTransfer.agda) checks the producer’s typed body with its first parameter as the owner. Replacing `owner` in the body with a different handle from the enclosing scope preserves the ordinary function type but fails the promised transfer. The client then checks direct application, moving the intermediate closure, and an attempted second use with an opaque producer and its checked contract. This case uses an independently available tag and performs no I/O.
+In `(saved h) (tag h)`, the function position is `saved h`. That first call moves the handle into the closure. Checking the operand `tag h` then fails at the borrow. Parentheses around the inner call make the grouping explicit. The usual spelling `saved h (tag h)` has the same grouping.
+
+```sigmal
+t = tag h;
+saved h t
+```
+
+Here the first binding finishes the borrow while `h` is still available. Looking up an ordinary function can also leave the grant with the caller. For example, `pass { seen = tag h; h }` checks when `pass` takes and returns ownership. Looking up `pass` holds no grant, so its argument can read the handle and then supply it. Function-first order governs usage of runtime occurrences. The kernel can still reduce either side of an application when checking conversion.
+
+The [single-grant fixture](../examples/HandleTransfer.agda) checks the producer’s typed body with its first parameter as the owner. Replacing `owner` in the body with a different handle from the enclosing scope preserves the ordinary function type but fails the promised transfer. The client then checks direct application, moving the intermediate closure, and an attempted second use with an opaque producer and its checked contract. It also checks both orders of borrowing and moving the handle, including a borrow inside the argument to `pass`.
 
 ### Returning a closure that borrows an owner
 

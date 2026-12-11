@@ -12,8 +12,11 @@ Write the safe judgment schematically as `Γ ; Ω ⊢ t : A ▷ outcomes`. The o
 | --- | --- |
 | A reference inspected only to compare types, such as an index in `Vec Byte n` | Use ordinary conversion. Inspection moves no resource and issues no request. |
 | An argument recovered by inference or a lexical default | Use its parameter’s checked usage. If the callee reads the argument during execution, account for how it obtains that value, including any borrow. |
+| An application `f x` | Check the function position first. Keep its captures and loans live while checking the argument under the parameter’s contract. Apply the call’s transfer and result rules to the permissions that reach the call. [Curried example](owned-fields.md#passing-an-owned-argument-before-the-last-call) |
 | A let, projection, or captured variable | Follow the binding to its grant or loan. A move transfers it once. A closure retains each capture it can still use. |
 | A constructor arm followed by a common continuation | Check each reachable arm with its incoming permissions. The continuation may use only permissions justified on every path to it. Preserve path-specific cleanup. |
+
+In a curried call, apply the rule at each application in the elaborated term. An inferred runtime argument occupies the same position as an explicit one. A loan needed to invoke the function stays live through that call and for as long as its result retains it. For example, an operand cannot move a closure’s owner while the callable still borrows it. Constructing an effect description follows its capture contract. Its handler determines when the described action runs.
 
 Check the elaborated occurrences before an optimization discards or duplicates them. For example, suppose `consume h` transfers an owned handle and its contract arranges a close through the handler. Even if the result is always `unit`, replacing the call by `unit` during usage checking would lose both the transfer and the close. A type annotation can still mention the original binding when it costs no runtime access. If an inferred argument would *read* the moved handle at runtime, its use fails. Substitution in a type and substitution in executable code use the same binders, with these different obligations.
 

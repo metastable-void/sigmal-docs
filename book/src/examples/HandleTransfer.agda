@@ -28,20 +28,30 @@ roleAt (r ∷ rs) (suc i) = roleAt rs i
 data Usage : Set where
   transferred captured retained lent unavailable unsupported : Usage
 
-useHandle : Usage → Nat → Nat → Usage
-useHandle success owner i with natEq i owner
+-- A pending application can hold the grant while its argument is checked.
+data Holder : Set where
+  atBinding : Nat → Holder
+  inCallable : Holder
+
+underBinder : Holder → Holder
+underBinder (atBinding i) = atBinding (suc i)
+underBinder inCallable = inCallable
+
+useHandle : Usage → Holder → Nat → Usage
+useHandle _ inCallable _ = unavailable
+useHandle success (atBinding owner) i with natEq i owner
 ... | yes _ = success
 ... | no _ = unavailable
 
 -- The fixture keeps each shared view live for its explicit scope. Every
 -- view refers to the one grant; pass requires exclusive ownership of it.
-moveFrom : List Role → Usage → Nat → Nat → Usage
+moveFrom : List Role → Usage → Holder → Nat → Usage
 moveFrom [] success owner i = useHandle success owner i
 moveFrom (sharedHandle ∷ _) _ _ _ = unavailable
 moveFrom (_ ∷ rest) success owner i = moveFrom rest success owner i
 
 -- tag ends its borrow on return; lend returns a shared view of the same grant.
-readFrom : Usage → List Role → Nat → Term → Usage
+readFrom : Usage → List Role → Holder → Term → Usage
 readFrom result roles owner (var i) with roleAt roles i
 ... | handle = useHandle result owner i
 ... | sharedHandle = result
@@ -77,14 +87,14 @@ enclose lent = unavailable
 enclose unavailable = unavailable
 enclose _ = unsupported
 
-invoke : List Role → Usage → Term → Usage
-invoke roles captured (var i) with roleAt roles i
-... | copyable = transferred
-... | _ = unsupported
-invoke roles unavailable _ = unavailable
-invoke _ _ _ = unsupported
+-- The caller can supply a copyable tag after the callable captures the handle.
+invoke : Usage → Usage → Usage
+invoke captured retained = transferred
+invoke captured unavailable = unavailable
+invoke unavailable _ = unavailable
+invoke _ _ = unsupported
 
-usage : ∀ {Γ t T} → List Role → Nat → Γ ⊢ t ∶ T → Usage
+usage : ∀ {Γ t T} → List Role → Holder → Γ ⊢ t ∶ T → Usage
 usage roles owner (variable′ {i = i} _) with roleAt roles i
 ... | handle = moveFrom roles transferred owner i
 ... | packet = useHandle unsupported owner i
@@ -95,18 +105,18 @@ usage roles owner (variable′ {i = i} _) with roleAt roles i
 usage roles owner (apply′ {f = var i} {a = a} f x) with roleAt roles i
 ... | transferFn = takeOwner (usage roles owner x)
 ... | saveFn = enclose (usage roles owner x)
-... | savedClosure = invoke roles (moveFrom roles captured owner i) a
+... | savedClosure = invoke (moveFrom roles captured owner i) (usage roles inCallable x)
 ... | borrowFn = readFrom retained roles owner a
 ... | lendFn = readFrom lent roles owner a
 ... | moveField = atPacket roles a (moveFrom roles transferred owner)
 ... | copyField = atPacket roles a (λ _ → retained)
 ... | _ = unsupported
-usage roles owner (apply′ {f = node _ _} {a = a} f x) = invoke roles (usage roles owner f) a
+usage roles owner (apply′ {f = node _ _} f x) = invoke (usage roles owner f) (usage roles inCallable x)
 usage roles owner (let′ a x t) with usage roles owner x
-... | transferred = leaveOwner (usage (handle ∷ roles) 0 t)
-... | captured = leaveOwner (usage (savedClosure ∷ roles) 0 t)
-... | lent = usage (sharedHandle ∷ roles) (suc owner) t
-... | retained = usage (copyable ∷ roles) (suc owner) t
+... | transferred = leaveOwner (usage (handle ∷ roles) (atBinding 0) t)
+... | captured = leaveOwner (usage (savedClosure ∷ roles) (atBinding 0) t)
+... | lent = usage (sharedHandle ∷ roles) (underBinder owner) t
+... | retained = usage (copyable ∷ roles) (underBinder owner) t
 ... | unavailable = unavailable
 ... | unsupported = unsupported
 usage roles owner (convert t _ _) = usage roles owner t
@@ -123,7 +133,7 @@ data Result : Set where
 
 checkWithBudget : Nat → Context → List Role → Nat → Term → Term → Result
 checkWithBudget k Γ roles owner T t with WithBudget.replay k Γ T t
-... | yes interface = checked (usage roles owner (Check.Interface.resultTerm interface))
+... | yes interface = checked (usage roles (atBinding owner) (Check.Interface.resultTerm interface))
 ... | no _ = illTyped
 ... | incomplete _ = outOfSteps
 
@@ -171,7 +181,7 @@ borrowOwner : check (readAfterMove 0) ≡ checked transferred
 borrowOwner = refl
 
 functionBody : ∀ {Γ t T} → Role → List Role → Γ ⊢ t ∶ T → Usage
-functionBody {t = Lam _ _ _} formal imports p = usage (formal ∷ imports) 0 (LambdaParts.term (lambdaParts p))
+functionBody {t = Lam _ _ _} formal imports p = usage (formal ∷ imports) (atBinding 0) (LambdaParts.term (lambdaParts p))
 functionBody _ _ _ = unsupported
 
 module Partial where
@@ -251,9 +261,26 @@ module Partial where
     (withLater (Let (ren suc laterType) (var 0) (App (var 1) (var 2)))) ≡ checked unavailable
   old-closure = refl
 
+  -- (saved h) (tag h). The callable holds the grant before tag sees h.
+  readTag = App (var 4) (var 2)
+  competingArgument = App partial readTag
+  operator-first : clientCheck (var 5) competingArgument ≡ checked unavailable
+  operator-first = refl
+
+  -- Moving the existing closure into function position has the same ordering.
+  named-operator-first : clientCheck (var 5)
+    (withLater (App (var 0) (ren suc readTag))) ≡ checked unavailable
+  named-operator-first = refl
+
+  -- Looking up pass holds no grant. The argument may read and then move h.
+  readThenReturn = Let (var 6) readTag (var 3)
+  read-in-argument : clientCheck (var 5)
+    (App (var 3) readThenReturn) ≡ checked transferred
+  read-in-argument = refl
+
   -- An independent copy of the tag may be obtained before the transfer.
   borrow-first : clientCheck (var 5)
-    (Let (var 6) (App (var 4) (var 2)) (App (App (var 2) (var 3)) (var 0))) ≡ checked transferred
+    (Let (var 6) readTag (App (ren suc partial) (var 0))) ≡ checked transferred
   borrow-first = refl
 
 -- Recheck the same core identity and forwarding wrapper under two possible
