@@ -9,7 +9,9 @@
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/ADT/Twine.h>
+#include <llvm/BinaryFormat/Magic.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileOutputBuffer.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
@@ -33,8 +35,23 @@
 LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
 
+constexpr lld::DriverDef wasmDriver{lld::Wasm, lld::wasm::link};
+constexpr lld::DriverDef elfDriver{lld::Gnu, lld::elf::link};
+
 // Only the fixture's private LLD archives bind their getenv references here.
 extern "C" char *sigmal_fixture_lld_getenv(const char *) { return nullptr; }
+
+#ifdef SIGMAL_DARWIN_FIXTURE
+LLD_HAS_DRIVER(macho)
+constexpr lld::DriverDef darwinDriver{lld::Darwin, lld::macho::link};
+
+// This driver receives the fixture's complete argument vector. In particular,
+// @rpath in an install name is literal data for the target loader.
+extern "C" bool sigmal_fixture_darwin_arguments(llvm::StringSaver &, llvm::cl::TokenizerCallback,
+                                               llvm::SmallVectorImpl<const char *> &) {
+  return true;
+}
+#endif
 
 using Bytes = std::vector<uint8_t>;
 using Inputs = std::map<std::string, Bytes>;
@@ -79,7 +96,7 @@ static const Bytes emptyArchive{'!', '<', 'a', 'r', 'c', 'h', '>', '\n'};
 
 struct Request {
   RowStore store;
-  bool wasm;
+  lld::DriverDef driver;
   Bytes artifact;
   unsigned commits = 0;
   bool suppliedExtra = false;
@@ -87,9 +104,10 @@ struct Request {
   std::optional<size_t> outputLimit;
   uintptr_t *committedAddress = nullptr;
   sigmal_status inputStatus = SIGMAL_OK;
+  llvm::StringRef textStub;
 };
 
-// The fixture makes serial, single-threaded calls. Each call supplies its store.
+// The caller serializes requests to LLD. Each request supplies its own store.
 static Request *active = nullptr;
 static bool checkCallerEnvironment = false;
 static bool stableRows = false;
@@ -105,7 +123,7 @@ static bool callerSees(const char *key, const char *expected) {
   return value && std::strcmp(value, expected) == 0;
 }
 
-static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
+static bool isTargetObject(llvm::MemoryBufferRef buffer, lld::Flavor flavor) {
   auto object = llvm::object::ObjectFile::createObjectFile(buffer);
   if (!object) {
     llvm::consumeError(object.takeError());
@@ -114,7 +132,9 @@ static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
   const auto &file = **object;
   if (!file.isRelocatableObject())
     return false;
-  if (wasm)
+  if (flavor == lld::Darwin)
+    return file.isMachO() && file.getArch() == llvm::Triple::aarch64;
+  if (flavor == lld::Wasm)
     return file.isWasm() && file.getArch() == llvm::Triple::wasm32;
   return file.isELF() && file.getArch() == llvm::Triple::x86_64 &&
          file.isLittleEndian() && file.getBytesInAddress() == 8;
@@ -191,8 +211,11 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
   if (active->list && key == "inputs.a") {
     require(buffer->getMemBufferRef().getBuffer() == "!<arch>\n",
             "this build requires the test's empty archive");
+  } else if (active->driver.f == lld::Darwin && key == active->textStub) {
+    if (llvm::identify_magic(buffer->getMemBufferRef().getBuffer()) != llvm::file_magic::tapi_file)
+      return std::make_error_code(std::errc::executable_format_error);
   } else if (!isImportList) {
-    if (!isTargetObject(buffer->getMemBufferRef(), active->wasm))
+    if (!isTargetObject(buffer->getMemBufferRef(), active->driver.f))
       return std::make_error_code(std::errc::executable_format_error);
     if (key == "extra.o")
       active->suppliedExtra = true;
@@ -300,12 +323,10 @@ static std::optional<int> runDriver(Request &request, llvm::ArrayRef<const char 
     diagnostics = "linker busy";
     return std::nullopt;
   }
-  lld::DriverDef driver = request.wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
-                                       : lld::DriverDef{lld::Gnu, lld::elf::link};
   std::string output;
   llvm::raw_string_ostream out(output), err(diagnostics);
   active = &request;
-  auto result = lld::lldMain(args, out, err, {driver});
+  auto result = lld::lldMain(args, out, err, {request.driver});
   if (!result.canRunAgain)
     lld::exitLld(result.retCode ? result.retCode : EXIT_FAILURE);
   active = nullptr;
@@ -346,7 +367,7 @@ static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<si
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
                         "-o", "result", "entry.o", "member.o", "extra.o"};
-  Request request{RowStore{objects, interruptMember, allowRead}, wasm, {}};
+  Request request{RowStore{objects, interruptMember, allowRead}, wasm ? wasmDriver : elfDriver, {}};
   request.outputLimit = limit;
   std::string diagnostic;
   auto status = runDriver(request, args, diagnostic);
@@ -450,7 +471,7 @@ static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault:
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
-  Request request{RowStore{inputs}, true, {}};
+  Request request{RowStore{inputs}, wasmDriver, {}};
   request.list = &list;
   request.committedAddress = committedAddress;
   std::string diagnostic;
@@ -749,6 +770,64 @@ static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
   require(pool.available == 1, "owned retry did not return its slot");
 }
 
+#ifdef SIGMAL_DARWIN_FIXTURE
+static LinkResult linkDarwin(const Inputs &inputs, const char *stubKey = "contract.tbd") {
+  const char *args[] = {"ld64.lld", "--threads=1", "-arch", "arm64", "-platform_version",
+                        "macos", "13.0", "13.0", "-Z", "-fatal_warnings", "-dylib",
+                        "-fixup_chains", "-install_name", "@rpath/libprobe.dylib",
+                        "-o", "result", "process.o", stubKey};
+  Request request{RowStore{inputs}, darwinDriver, {}};
+  request.textStub = stubKey;
+  std::string diagnostic;
+  auto status = runDriver(request, args, diagnostic);
+  return finishLink(request, status, std::move(diagnostic), {});
+}
+
+static Bytes exerciseDarwin(llvm::StringRef ir, llvm::StringRef stub) {
+  LLVMInitializeAArch64TargetInfo();
+  LLVMInitializeAArch64Target();
+  LLVMInitializeAArch64TargetMC();
+  LLVMInitializeAArch64AsmPrinter();
+  const char *triple = "arm64-apple-macosx13.0.0";
+  Inputs inputs{{"process.o", emit(triple, ir, "macos")},
+                {"contract.tbd", Bytes(stub.begin(), stub.end())}};
+  auto first = linkDarwin(inputs);
+  require(first.outcome == SIGMAL_OK, first.diagnostic.c_str());
+
+  inputs.erase("contract.tbd");
+  auto missing = linkDarwin(inputs);
+  require(missing.outcome == SIGMAL_INPUT_MISSING && missing.artifact.empty() &&
+              llvm::StringRef(missing.diagnostic).contains("contract.tbd"), "missing Darwin stub");
+
+  inputs["contract.tbd"] = emit(triple, "define i32 @getpid() { ret i32 42 }", "local");
+  auto wrongKind = linkDarwin(inputs);
+  const auto formatError = std::make_error_code(std::errc::executable_format_error).message();
+  require(wrongKind.outcome == SIGMAL_REQUEST_FAILED && wrongKind.artifact.empty() &&
+              llvm::StringRef(wrongKind.diagnostic).contains("contract.tbd: " + formatError),
+          "relocatable definition supplied as a Darwin text stub");
+
+  std::string changed = stub.str();
+  const auto symbol = changed.find("_getpid");
+  require(symbol != std::string::npos, "fixture stub must declare _getpid");
+  changed.replace(symbol, 7, "_getppid");
+  inputs["contract.tbd"].assign(changed.begin(), changed.end());
+  auto unresolved = linkDarwin(inputs);
+  require(unresolved.outcome == SIGMAL_REQUEST_FAILED && unresolved.artifact.empty() &&
+              llvm::StringRef(unresolved.diagnostic).contains("_getpid"), "unresolved Darwin import");
+
+  inputs["contract.tbd"].assign(stub.begin(), stub.end());
+  auto retry = linkDarwin(inputs);
+  require(retry.outcome == SIGMAL_OK && retry.artifact == first.artifact, "Darwin retry changed artifact");
+  auto renamed = inputs.extract("contract.tbd");
+  renamed.key() = "row-17";
+  inputs.insert(std::move(renamed));
+  auto alternate = linkDarwin(inputs, "row-17");
+  require(alternate.outcome == SIGMAL_OK && alternate.artifact == first.artifact,
+          "changing the provider key changed the dylib");
+  return std::move(first.artifact);
+}
+#endif
+
 static void save(const char *name, const Bytes &bytes) {
   auto file = std::fopen(name, "wb");
   require(file != nullptr, "cannot open returned artifact");
@@ -756,6 +835,18 @@ static void save(const char *name, const Bytes &bytes) {
   require(std::fclose(file) == 0, "cannot close returned artifact");
 }
 
+#ifdef SIGMAL_DARWIN_FIXTURE
+int main(int argc, char **argv) {
+  require(argc == 3, "usage: darwin-adapter IR STUB");
+  auto ir = llvm::MemoryBuffer::getFileAsStream(argv[1]);
+  auto stub = llvm::MemoryBuffer::getFileAsStream(argv[2]);
+  require(ir && stub, "caller could not load Darwin fixture inputs");
+  std::fputs("BEGIN COMPILATION\n", stderr);
+  auto library = exerciseDarwin((*ir)->getBuffer(), (*stub)->getBuffer());
+  std::fputs("END COMPILATION\n", stderr);
+  save("returned.dylib", library);
+}
+#else
 int main(int argc, char **argv) {
   enum { links, snapshots, objectsOnly, nestedLinks } mode = links;
   for (int i = 1; i < argc; ++i) {
@@ -799,6 +890,7 @@ int main(int argc, char **argv) {
   for (const auto &artifact : artifacts)
     save(artifact.first.c_str(), artifact.second);
 }
+#endif
 ;--- sigmal-status.h
 #ifndef SIGMAL_STATUS_H
 #define SIGMAL_STATUS_H
@@ -961,6 +1053,27 @@ done:
     if (first) sigmal_artifact_release(first);
     return status || pool.available != 2;
 }
+;--- darwin-image.check
+IMAGE: imports_count = 1{{$}}
+IMAGE: dyld chained import[0]
+IMAGE-NEXT: lib_ordinal = 1 (libSystem)
+IMAGE-NEXT: weak_import = 0
+IMAGE-NEXT: name_offset = 0 (_getpid)
+IMAGE: MH_MAGIC_64 ARM64 {{.*}} DYLIB
+IMAGE: cmd LC_ID_DYLIB
+IMAGE: name @rpath/libprobe.dylib (offset
+IMAGE: cmd LC_BUILD_VERSION
+IMAGE: platform macos
+IMAGE: sdk 13.0
+IMAGE: minos 13.0
+IMAGE: cmd LC_LOAD_DYLIB
+IMAGE: name /usr/lib/libSystem.B.dylib (offset
+IMAGE: cmd LC_CODE_SIGNATURE
+SYMBOL: (undefined) external _getpid (from libSystem)
+SYMBOL: (__TEXT,__text) external _read_pid
+;--- darwin-symbols.txt
+getenv sigmal_fixture_lld_getenv
+_ZN4llvm2cl19ExpandResponseFilesERNS_11StringSaverEPFvNS_9StringRefES2_RNS_15SmallVectorImplIPKcEEbES8_ sigmal_fixture_darwin_arguments
 ;--- wrap.rsp
 -Wl,--wrap=_ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE
 -Wl,--wrap=_ZN4llvm16FileOutputBuffer6createENS_9StringRefEmj

@@ -18,7 +18,7 @@ For the Windows and macOS interfaces a Sigmal target profile supports, a build m
 
 The [cross-link fixture](../examples/hosted-target-inputs.txt) exports `read_pid` from two shared libraries. On x86-64 Windows it calls `GetCurrentProcessId`. A short definition naming the DLL and its export supplies the import library. On arm64 macOS it calls `getpid`. A text stub gives the linker the target, the install name of `libSystem`, and the external symbol. The target OS supplies the actual function when the library runs. Each library returns to its caller and needs no application startup code. [Windows process ID API](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentprocessid) · [Apple process ID API](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/getpid.2.html) · [LLVM text stubs](https://llvm.org/devmtg/2019-10/slides/Lotfi-ClangInterfaceStubs.pdf)
 
-Run these commands with LLVM and LLD in a scratch directory. They exercise the code-generation and link steps that the reference compiler will expose in memory.
+Run these commands with LLVM and LLD in a scratch directory. The commands use files. The [embedded Mach-O test](embedded-backend-tests.md#linking-an-arm64-macos-library-from-buffers) runs the macOS library build with the object, text stub, and output in memory.
 
 ```sh
 split-file hosted-target-inputs.txt inputs

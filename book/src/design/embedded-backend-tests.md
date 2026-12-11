@@ -16,7 +16,7 @@ The script cross-compiles the reader library for bare x86-64 and executes the Wa
 
 ## What the backend tests cover
 
-The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. Each LLD driver runs on one thread. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](compiler-library.md#when-a-build-requires-a-relocatable-object).
+The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. The Wasm and ELF drivers run on one thread in these tests. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](compiler-library.md#when-a-build-requires-a-relocatable-object).
 
 To run the fixture on x86-64 Linux, place the input bundle in an empty directory. Use matching LLVM and LLD 20.1.8 development packages with the WebAssembly and X86 backends, shared LLVM, static LLD archives, and the zlib and zstd development libraries. Put the LLVM tools on `PATH`. If the LLD headers and archives are installed under another prefix, set `LLD_PREFIX` to that directory. The linker flags in `wrap.rsp` name C++ symbols from this build and require a GNU-compatible ELF linker. A port using another version or ABI must check where its drivers access storage. [LLD library entry and return status](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/include/lld/Common/Driver.h#L31-L42)
 
@@ -60,6 +60,44 @@ sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
 wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
+
+### Linking an arm64 macOS library from buffers
+
+The caller supplies LLVM IR for `read_pid` and a text stub declaring `getpid`. It loads them before the trace marker. Inside the request, LLVM emits an arm64 object into memory. LLD reads that object and the stub from the provider and commits the dylib into memory. The caller saves the returned bytes after the closing marker. The stub’s storage key is `contract.tbd`. Its install name, `/usr/lib/libSystem.B.dylib`, tells the target loader which library supplies `_getpid`. [Cross-link inputs](../examples/hosted-target-inputs.txt) · [LLD’s Mach-O input reader](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/MachO/InputFiles.cpp#L208-L217)
+
+For this test, add the AArch64 backend and the matching Mach-O LLD archive to the Linux host setup above. Place `hosted-target-inputs.txt` alongside the backend fixture. Build a second adapter with a private copy of the Mach-O driver.
+
+```sh
+split-file hosted-target-inputs.txt inputs
+llvm-objcopy --redefine-syms=src/darwin-symbols.txt \
+    "$lld_prefix/lib/liblldMachO.a" lld/liblldMachO.a
+c++ $(llvm-config --cxxflags) -DNDEBUG -DSIGMAL_DARWIN_FIXTURE -I"$lld_prefix/include" \
+    -c src/adapter.cpp -o darwin.o
+c++ darwin.o row.o owned.o @src/wrap.rsp -o darwin-adapter -Wl,--start-group \
+    lld/liblldMachO.a lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
+    $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
+mkdir darwin
+(
+    set -eu
+    cd darwin
+    mkdir rpath
+    printf '%s\n' another-install-name > rpath/libprobe.dylib
+    cp ../inputs/system.tbd contract.tbd
+    strace -f -qq -o calls.log -e trace=%file,%desc,execve,execveat \
+        ../darwin-adapter ../inputs/macos.ll ../inputs/system.tbd
+    awk -f ../src/interval.awk calls.log
+    llvm-objdump --macho --private-headers --chained-fixups returned.dylib > image.txt
+    FileCheck ../src/darwin-image.check --check-prefix=IMAGE < image.txt
+    llvm-nm -m returned.dylib > symbols.txt
+    FileCheck ../src/darwin-image.check --check-prefix=SYMBOL < symbols.txt
+)
+```
+
+The request supplies complete linker arguments. The driver’s usual argument parser treated the leading `@` in `@rpath/libprobe.dylib` as a possible response file and probed the host working directory. The fixture disables response-file expansion in its private Mach-O archive. The test places a file at that host path. The emitted `LC_ID_DYLIB` still contains the literal `@rpath/libprobe.dylib`. The image exports `_read_pid`, records macOS 13.0, carries an `LC_CODE_SIGNATURE` command, and has one chained import binding `_getpid` to `libSystem`. [Target-side library lookup](operating-systems.md#an-arm64-macos-executable)
+
+Removing the provider’s stub gives `SIGMAL_INPUT_MISSING` even with a valid stub on disk. A relocatable object defining `getpid` also fails at that key because the request calls for a text stub. Supplying the same key with only `_getppid` gives an unresolved `_getpid` and no artifact. Restoring the original bytes works on the next request. Supplying the same stub under `row-17` also reproduces the original dylib byte for byte.
+
+The trace found no host filesystem access or program execution inside the markers, including on the error paths. A process trace also showed that the hosted Mach-O writer creates and joins a map-writing thread for each successful link, even with `--threads=1`. A single-threaded kernel port must account for that worker. Running the image on arm64 macOS remains open. [LLD’s writer thread](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/MachO/Writer.cpp#L1253-L1263)
 
 ### Linking an object returned by the hosted fixture
 
