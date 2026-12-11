@@ -51,6 +51,19 @@ record Cell (A : Set) : Set where
   constructor cell
   field value : A
 
+module BranchReplay where
+  open import Agda.Builtin.Bool using (Bool; false; true)
+
+  elim : (P : Bool → Set) → P false → P true → (b : Bool) → P b
+  elim P f t false = f
+  elim P f t true = t
+
+  fromFalse : N
+  fromFalse = Cell.value (elim (λ _ → Cell N) (cell 0) (cell 1) false)
+
+  first : fromFalse ≡ 0
+  first = refl
+
 module WrapClient (brand : N) where
   generic : (A : Set) → Set
   generic A = Branded brand (Cell A)

@@ -2,6 +2,21 @@
 
 Sigmal bases its core on the Calculus of Inductive Constructions (CIC) and aims to keep its typing and evaluation rules minimal. Terms include types, functions, proofs, and data. The same calculus defines their types and how they evaluate. The core can serve as a foundation for a future proof assistant. Tactics and proof automation are outside the current specification.
 
+## What the kernel checks
+
+A compile unit can return a type, a proof, or an ordinary data value. In each case the consumer checks a result term at its claimed type against the declarations it uses. The table collects the term forms used by the book’s kernel rules. The notation describes checked structure. A binary encoding can use different tags or binder numbers. [Checking a separately supplied value](../checked-interfaces.md#checking-a-separately-supplied-value)
+
+| Term forms | What the checker needs |
+| --- | --- |
+| Bound variable `x`, declaration reference `c` | Resolve the binder in its context or the declaration in the checked dependencies. Unfold a transparent definition when conversion needs its body. [Function kernel](kernel.md#checking-rules) |
+| Universe `(U i)` | In the finite grammar `i` is a natural number. Under a static binder the level can retain a checked expression. A product can also have an inferred higher or symbolic level. [Universes](universes.md#checking-a-symbolic-product-level) |
+| `Pi`, `lam`, `app`, `let` | Check function types, annotated lambdas, applications, and nonrecursive local definitions with their indicated binder scopes. [Terms and scope](kernel.md) |
+| `RecT`, `rec`, `get` | Check a record type with field binders, a value with a record type annotation and keyed entries, or a projection with a resolved key. [Record rules](kernel-records.md#terms-and-scope) |
+| `ctor`, `elim` | A constructor reference selects a checked family and constructor key. Its eliminator carries the family, motive level, parameters, motive, keyed branches, indices, and scrutinee. The family declaration determines how to check each branch. [Constructor and eliminator rules](kernel-inductives.md#core-forms) |
+| `(localSym s)` | Resolve the site reference to its stable introduction in the producing unit. [Local symbol identity](symbols.md#identity-of-a-local-symbol) |
+
+A family declaration supplies its parameter and index telescopes, result universe, and constructors. A reference to its type constructor can appear in a term and take ordinary arguments. Nominal types expand to families applied to a brand. Typeclass implementations elaborate to ordinary record values, and well-founded recursion expands to a checked library call. A profile may also accept a compact literal when it can validate it and recover the same ordinary value. [Family declarations](kernel-inductives.md#checking-a-directly-recursive-declaration) · [Nominal expansion](kernel-inductives.md#nominal-type-expressions) · [Recursion shorthand](well-founded-recursion.md#surface-shorthand) · [Literal replay](kernel-literals.md#replaying-a-payload)
+
 ## Evaluation
 
 Sigmal is total. Evaluation of every well-typed Sigmal term terminates. Pure evaluation admits no infinite loops or unrestricted recursion. A general fixed-point combinator such as the Y combinator is neither provided nor definable. Structural recursion follows the [recursor generated for the inductive type](type-system.md#structural-recursion-and-induction). For example, a list constructor exposes its tail as a child, so a function processing the list can recurse on that tail. The [finite function fragment](finite-normalization.md) has a termination argument for dependent functions and local definitions.

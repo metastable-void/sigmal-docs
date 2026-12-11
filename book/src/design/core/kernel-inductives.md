@@ -17,6 +17,21 @@ When the scrutinee reduces to a saturated constructor, select its branch and app
 
 The following equations use ordinary mathematical application and lambda notation for [core applications and annotated lambdas](kernel.md). Their binder and result types are supplied by the displayed branch interfaces. Each recursor name abbreviates the single `elim` form above.
 
+### Checking the branch a closed match will skip
+
+Suppose a unit supplies a small `Bool` with two nullary constructors and the standard `Nat`. A match selects a one-field record and projects its `value`. Below, `Bool` and `Nat` refer to the checked declarations. The field and constructor keys stand for text symbols. The numerals abbreviate zero and its successor.
+
+```text
+R        = (RecT [(value, v, Nat)])
+P        = (lam b Bool (U 0) R)
+branches = [(False, (rec R [(value, 0)])), (True, (rec R [(value, 1)]))]
+result   = (get (elim Bool 0 [] P branches [] (ctor Bool False)) value)
+```
+
+The two empty lists in `elim` are the parameter and index arguments. The motive returns `R : (U 0)`, hence the zero after `Bool` in `elim`. The function type `Bool -> (U 0)` itself lives in `(U 1)`. Each branch needs a term of type `P` applied to its constructor, which reduces to `R`. The match at `False` reduces to the first record, and the projection returns `0 : Nat`.
+
+Now replace the `1` in the `True` branch with `(ctor Bool True)`. That branch still requires a natural in its `value` field. Reject the supplied term even though reducing the closed match first would still give zero. An interface containing only `0 : Nat` checks on its own. That judgment establishes nothing about the discarded branches. [Checking record initializers](kernel-records.md#checking-a-literal-before-projecting-from-it) · [Agda reduction fixture](../../examples/DependentReductions.agda)
+
 ## Inferring the parameter prefix
 
 In a source family `D a₁ … aₙ`, the leading binders that every constructor passes through unchanged are its uniform parameters. The rest are its indices. The source elaborator computes the split once for the whole family.
