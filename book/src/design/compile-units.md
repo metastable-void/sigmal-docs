@@ -28,6 +28,18 @@ A unit can return the [universe-generic identity function](core/universes.md#fun
 
 If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can use `.api.id 0 Nat 3` to obtain `3` and `.api.id 1 ($ { 0 }) Nat` to obtain `Nat`. Both projections select the same function.
 
+## Where an expected type comes from
+
+A block receives an expected type from its enclosing expression. A consumer of a compile unit receives the producer’s checked value and type. For example, suppose the entire source of `.empty` is `&{}` and the producer has no expected result type. Its result is the empty record value. Check the following clients separately against that same producer. [Block results](core/syntax.md#block-expressions) · [Empty record notation](core/syntax.md#empty-record-notation)
+
+| Client source | Outcome |
+| --- | --- |
+| `r : &{} = .empty; r` | Returns the imported empty record value. The annotation denotes its record type. |
+| `R : $ { 0 } = .empty; R` | Fails. The imported value inhabits the empty record type. The consumer asked for a type in `$ { 0 }`. |
+| `R : $ { 0 } = { &{} }; R` | Returns the empty record type. The local block passes its expected universe to its final expression. |
+
+The first two clients must get the same outcomes whether the resolver supplies source or a checked interface, in either checking order. To export the type, the producer can write `E : $ { 0 } = &{}; E`. If it ends immediately after the semicolon, it instead returns the standard `unit` constructor. An invalid initializer still fails checking in that case. [Checking a separately supplied value](checked-interfaces.md#checking-a-separately-supplied-value)
+
 ## Values imported from another unit
 
 A resolver can supply a unit as source or as a checked interface. For the same unit revision and kernel profile, a consumer must get the same typing judgments through either route. For instance, a value constructed with a producer's nominal type can be passed to another consumer of that type through either route. The interface carries the identity needed to check the call. [Checking values across compile units](checked-interfaces.md)
