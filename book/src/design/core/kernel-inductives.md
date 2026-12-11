@@ -435,6 +435,21 @@ Second, different numerals cannot convert. Interpret `Nat` as the natural number
 
 The procedure takes closed terms of the standard `Nat` type after checking. An opaque `h : Nat -> Nat` leaves `h 0` outside its domain. A checker comparing such open or opaque terms uses the [ordinary neutral-term rules](kernel.md#comparing-applications-of-an-assumed-function).
 
+### Comparing open terms with natural-number recursion
+
+A checker can decide conversion in the same simply typed fragment with variables in scope and with a function as the result. For example, define `copy` by the two recursor equations below. Under a binder `x : Nat`, unfolding `copy x` leaves a recursor whose scrutinee is `x`. The term `x` itself is a variable. The checker therefore rejects their conversion. At each numeral the terms do convert, as induction using the two equations shows. [Checked comparison and examples](../../examples/OpenNaturalConversion.agda)
+
+```text
+copy 0      → 0
+copy (S k)  → S (copy k)
+```
+
+Normalize the branches even when the scrutinee is unknown. Replacing the step `λ k ih. S ih` with `λ k ih. let y = ih in S y` preserves conversion of the two open recursors. A recursor can also return a function. If its scrutinee is neutral, keep the recursor in the normal form. Comparing that function with a lambda that applies it to a fresh argument fails. [Function conversion](type-system.md#conversion-and-proofs)
+
+The procedure computes a normal form and a conversion to it. At a function type it also records how to normalize an application after renaming the free variables and supplying an argument with the same evidence at its own type. This lets the procedure work under a lambda while preserving the distinction between lambdas and neutral functions. For recursion it inspects the scrutinee’s normal form. Zero selects the base, a successor supplies the predecessor and the recursive result to the step, and a neutral scrutinee retains both normalized branches.
+
+Two terms convert exactly when they have a common reduct by parallel steps. When a successor step duplicates the predecessor and the step function, reduction can follow both copies. A normal form admits only identity parallel steps. Thus two different normal forms rule out conversion, including derivations that use the equations backwards. The normalizer supplies a terminating procedure for this fragment, and confluence justifies its negative verdicts. Dependent motives and termination of every reduction order remain separate obligations. [Checked confluence proof](../../examples/NaturalConfluence.agda)
+
 ## Indexed families
 
 The [indexed elimination chapter](indexed-elimination.md) derives the kernel branches for matches whose coverage or result depends on an index.
