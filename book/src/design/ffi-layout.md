@@ -21,7 +21,7 @@ In the tested wasm32 Clang build, `size_t` is `unsigned long` and `uint32_t` is 
 
 For this whole-record binding, check that every member and field participates exactly once. Compare the checked carrier and its selected representation for each key. If the description supplies offsets, size, or alignment, compare them with the derived facts. A claimed `tag` offset of 1 fits inside either struct and has the right byte alignment, but the C declaration places it at 0. Reordering the Sigmal fields preserves the mapping. Changing the C order to `count, flags, tag` puts `length` at 0 and changes the stride to 16 or 8 respectively. Only the mapped field bytes determine the Sigmal value.
 
-The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. A [packed scalar struct](#reading-and-passing-a-packed-scalar-struct) selects byte placement explicitly. Bit-fields and unions need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
+The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. A [packed scalar struct](#reading-and-passing-a-packed-scalar-struct) selects byte placement explicitly. A [borrowed bit-field record](#borrowing-a-c-record-with-unsigned-bit-fields) also needs a mapping from keys to bits. Union bindings remain open. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
 
 Run the native check on x86-64 Linux and the Wasm check with Clang, LLD, and WABT. The Wasm export returns zero. Selecting the other target’s word width makes each check return 1.
 
@@ -63,6 +63,54 @@ rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj
 clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
 wasm-ld --no-entry --export=check_packed caller-wasm.o provider-wasm.o -o packed.wasm
 wasm-interp packed.wasm --run-all-exports
+```
+
+## Borrowing a C record with unsigned bit-fields
+
+A C bit-field has a value but no address of its own. Its binding identifies the declared member by key and describes where its bits lie within the borrowed object. C leaves the order of bit-field allocation within a storage unit to the implementation. For direct access, obtain that mapping from the selected target profile, including the C layout options. An interface can also bind an ordinary C getter or setter. [C11 draft, §6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=132)
+
+```c
+struct Status {
+    unsigned int kind : 3;
+    unsigned int code : 9;
+    unsigned int stamp : 20;
+};
+```
+
+For this binding, the three unsigned fields occupy every bit of four initialized bytes at offset zero. The struct has alignment four. Record the byte span and its byte order, then each key’s width and shift from the least significant bit of the decoded word. Check that the field widths match the declaration and that their bit ranges are disjoint and together cover bits 0 through 31. The target layout must also place each named field at the claimed shift. Exchanging two ranges could satisfy the arithmetic checks and still give the wrong value.
+
+| Target and C layout | Byte order | Shifts for `kind`, `code`, `stamp` | Bytes for `{5, 301, 0xabcde}` in address order |
+| --- | --- | --- | --- |
+| x86-64 System V LP64 and wasm32 Basic C ABI | Little-endian | 0, 3, 12 | `6d e9 cd ab` |
+| Big-endian PowerPC64 Linux, Clang 20.1.8 | Big-endian | 29, 20, 0 | `b2 da bc de` |
+
+The caller must initialize all four bytes before lending this group, even for a read of just `code`. The handler copies the bytes into a local value under a readable grant. It never needs an `unsigned int` lvalue at the object’s address. Given the word `w`, extracting `code` takes two pure operations. Shift right by its declared shift and keep the low nine bits. The result fits `Fin 512`. The fixture returns it in a `uint32_t`. Applying the little-endian target’s shift to the correctly byte-decoded PowerPC word would return 411.
+
+The fixture’s checked setter accepts 0 through 511. It rejects a larger input before writing. For a valid value, clear just the nine bits covered by the shifted mask and insert the new value there. The handler needs exclusive read and write access to the group throughout this operation. Disjoint masks do not grant independent mutable loans. C treats these adjacent nonzero-width fields as one memory location, and the adapter reads and writes all four bytes. The caller keeps the object live and excludes conflicting foreign access. [C11 memory locations, §3.14](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=23) · [Checked byte-range borrows](region-borrows.md#shared-and-mutable-byte-ranges)
+
+The C memory location and the byte span accessed by the handler are separate facts. Consider `Tagged` in the same fixture. It has fields of widths 3, 9, and 4 followed by an ordinary `unsigned char guard`. The fields occupy bytes 0 and 1. The guard starts at byte 2 and the four-byte struct has trailing padding. The caller can lend the first two initialized bytes exclusively and keep using the guard. Clearing `code` uses a two-byte load and store on both tested targets. A four-byte update would exceed the grant even if it wrote the original guard value back. A group access must fit the granted range and respect the C memory locations that other code can still use.
+
+The [C caller and Rust adapter](../examples/unsigned-bit-fields.txt) exchange the middle field in both directions for all 512 values. The caller checks both neighboring fields after each successful or rejected update. Split the fixture with `split-file unsigned-bit-fields.txt parts` and run these commands in `parts`. The native process and the bare Wasm export both returned zero.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 adapter.rs -o adapter.o
+cc -std=c11 -O2 -DNATIVE_CALLER caller.c adapter.o -o check-bits
+./check-bits
+
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 adapter.rs -o adapter-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
+wasm-ld --no-entry --export=check_bits caller-wasm.o adapter-wasm.o -o bits.wasm
+wasm-interp bits.wasm --run-all-exports
+```
+
+For PowerPC, Clang emits seven C initializers. The first four set one field bit each. The last three keep the same neighbors and give `code` the values 301, 0, and 511. The Rust test runs on the build host. It decodes all seven words using the measured big-endian mapping and checks that clearing or setting the middle field reproduces the bytes from C. Native PowerPC execution remains open.
+
+```sh
+clang --target=powerpc64-unknown-linux-gnu -ffreestanding -std=c11 -DLAYOUT_PROBE -c caller.c -o bits-ppc64.o
+llvm-objcopy --dump-section .sigmal_bits=ppc-bits.bin bits-ppc64.o copy.o
+rustc --edition=2024 --test adapter.rs -o decode-ppc
+./decode-ppc
 ```
 
 ## An inline record inside another C struct

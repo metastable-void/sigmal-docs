@@ -16,6 +16,8 @@ Suppose a reusable deferred read holds a shared borrow of just byte 4 in a 16-by
 
 If the read borrows the whole region and only accesses byte 4, its borrow also covers byte 5. In that case the write to byte 5 must wait until the shared borrow ends. The borrow ends once no usable copy, continuation, or pending access can use it.
 
+For a [C bit-field setter](ffi-layout.md#borrowing-a-c-record-with-unsigned-bit-fields), the loan covers the storage group the handler reads and updates. Two field names in that group can designate disjoint bits while their handlers require the same bytes. The existing range check then rejects a second independent loan when either is mutable. An ordinary neighboring member in a separate C memory location can remain usable when its bytes lie outside that loan.
+
 ### Deciding whether two ranges share a byte
 
 Start with two live views of the same allocation. Translate their starts and ends to byte offsets from the same origin. For example, offset 4 in a view based at 3 and offset 2 in a view based at 5 both designate byte 7. An equal numeric address from a later allocation has a different lifetime. [Storage identity](machine-and-memory.md#storage-identity-and-overlapping-regions) · [Reuse of released storage](machine-and-memory.md#reuse-of-released-storage)

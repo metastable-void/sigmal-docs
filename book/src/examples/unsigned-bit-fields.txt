@@ -1,0 +1,124 @@
+//--- adapter.rs
+#![no_std]
+
+use core::ffi::c_void;
+
+const MAX_CODE: u32 = 511;
+
+fn code(word: u32, shift: u32) -> u32 {
+    (word >> shift) & MAX_CODE
+}
+
+fn with_code(word: u32, shift: u32, value: u32) -> u32 {
+    (word & !(MAX_CODE << shift)) | (value << shift)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn read_code(status: *const c_void) -> u32 {
+    // The caller lends all four initialized bytes of the selected C object.
+    let bytes = unsafe { status.cast::<[u8; 4]>().read() };
+    code(u32::from_le_bytes(bytes), 3)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn try_set_code(status: *mut c_void, value: u32) -> i32 {
+    if value > MAX_CODE {
+        return 0;
+    }
+    // The caller grants exclusive read and write access through this update.
+    let group = status.cast::<[u8; 4]>();
+    let old = u32::from_le_bytes(unsafe { group.read() });
+    let updated = with_code(old, 3, value);
+    unsafe { group.write(updated.to_le_bytes()) };
+    1
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn clear_tagged_code(status: *mut c_void) -> u32 {
+    // The grant covers the two group bytes. The next byte belongs to guard.
+    let group = status.cast::<[u8; 2]>();
+    let word = u32::from(u16::from_le_bytes(unsafe { group.read() }));
+    let updated = with_code(word, 3, 0) as u16;
+    unsafe { group.write(updated.to_le_bytes()) };
+    code(word, 3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{code, with_code};
+
+    #[test]
+    fn powerpc_initializers() {
+        let bytes: &[u8; 28] = include_bytes!("ppc-bits.bin");
+        let word = |i: usize| u32::from_be_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap());
+        for (i, expected) in [0, 1, 256, 0, 301, 0, 511].into_iter().enumerate() {
+            assert_eq!(code(word(i), 20), expected);
+        }
+        assert_eq!(with_code(word(4), 20, 0), word(5));
+        assert_eq!(with_code(word(4), 20, 511), word(6));
+    }
+}
+//--- caller.c
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct Status {
+    unsigned int kind : 3;
+    unsigned int code : 9;
+    unsigned int stamp : 20;
+};
+
+struct Tagged {
+    unsigned int kind : 3;
+    unsigned int code : 9;
+    unsigned int stamp : 4;
+    unsigned char guard;
+};
+
+_Static_assert(offsetof(struct Tagged, guard) == 2 && sizeof(struct Tagged) == 4, "Tagged layout");
+_Static_assert(CHAR_BIT == 8 && sizeof(unsigned int) == 4 && UINT_MAX == UINT32_MAX, "32-bit unsigned int");
+_Static_assert(sizeof(struct Status) == 4 && _Alignof(struct Status) == 4, "Status layout");
+
+#ifdef LAYOUT_PROBE
+const struct Status probes[] __attribute__((section(".sigmal_bits"))) = {
+    {1, 0, 0}, {0, 1, 0}, {0, 256, 0}, {0, 0, 1},
+    {5, 301, 0xabcde}, {5, 0, 0xabcde}, {5, 511, 0xabcde}
+};
+#else
+extern uint32_t read_code(const void *status);
+extern int32_t try_set_code(void *status, uint32_t value);
+extern uint32_t clear_tagged_code(void *status);
+
+int check_bits(void)
+{
+    struct Status s;
+    for (unsigned code = 0; code < 512; ++code) {
+        unsigned kind = code & 7;
+        unsigned stamp = (code * 2053u + 0x51234u) & 0xfffffu;
+        s.kind = kind;
+        s.code = code;
+        s.stamp = stamp;
+        if (read_code(&s) != code)
+            return 1;
+        unsigned other = 511u - code;
+        if (try_set_code(&s, other) != 1 || s.code != other ||
+            s.kind != kind || s.stamp != stamp)
+            return 2;
+        const uint32_t invalid[] = {512, UINT32_MAX};
+        for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+            if (try_set_code(&s, invalid[i]) != 0 ||
+                s.code != other || s.kind != kind || s.stamp != stamp)
+                return 3;
+        }
+    }
+    struct Tagged tagged = {5, 301, 13, 0xa7};
+    if (clear_tagged_code(&tagged) != 301 || tagged.code != 0 ||
+        tagged.kind != 5 || tagged.stamp != 13 || tagged.guard != 0xa7)
+        return 4;
+    return 0;
+}
+
+#ifdef NATIVE_CALLER
+int main(void) { return check_bits(); }
+#endif
+#endif

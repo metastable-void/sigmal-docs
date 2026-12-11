@@ -251,7 +251,7 @@ A Rust adapter for this native signature can return the seed as soon as `len` is
 
 ## Foreign record layout
 
-A foreign interface that exposes a record directly must select a layout for the target. The layout maps each exposed field by its Sigmal key to a foreign representation and byte offset. It determines the record’s size, alignment, and padding. The interface can name an ABI type that determines these facts, such as a C struct on a specified target. For a by-value parameter or result, the calling convention must also support passing that aggregate. For a borrowed record, the interface still specifies access and lifetime.
+A foreign interface that exposes a record directly must select a layout for the target. The layout maps each exposed field by its Sigmal key to a foreign representation and position within the object. A scalar member has a byte offset. A bit-field also needs its bit range and the byte order of the group containing it. It determines the record’s size, alignment, and padding. The interface can name an ABI type that determines these facts, such as a C struct on a specified target. For a by-value parameter or result, the calling convention must also support passing that aggregate. For a borrowed record, the interface still specifies access and lifetime.
 
 For example, `&{ tag : U8; len : U32; }` and `&{ len : U32; tag : U8; }` are the same [Sigmal record type](core/type-system.md#records-and-dependent-fields). Suppose the foreign interface selects this C layout on the x86-64 System V ABI.
 
@@ -271,6 +271,7 @@ The [C struct and array layouts](ffi-layout.md) chapter derives offsets and arra
 - <span id="checking-the-layout-of-a-borrowed-c-struct"></span>[Borrowing a C struct](ffi-layout.md#checking-the-layout-of-a-borrowed-c-struct)
 - <span id="an-inline-record-inside-another-c-struct"></span>[Nesting one struct inside another](ffi-layout.md#an-inline-record-inside-another-c-struct)
 - [Reading and passing a packed scalar struct](ffi-layout.md#reading-and-passing-a-packed-scalar-struct)
+- [Borrowing a record with unsigned bit-fields](ffi-layout.md#borrowing-a-c-record-with-unsigned-bit-fields)
 - [Borrowing an inline array](ffi-layout.md#a-fixed-length-array-inside-a-c-struct)
 - [Reading a flexible array member](ffi-layout.md#reading-a-c-flexible-array-member)
 - <span id="passing-records-by-value-on-x86-64-system-v"></span>[Passing records by value on x86-64 System V](ffi-layout.md#passing-records-by-value-on-x86-64-system-v)
@@ -291,7 +292,7 @@ An unbounded `Nat` also needs an explicit representation. A scalar export that p
 
 ## Published ABI versions
 
-For a given target, a published ABI version fixes the mapping from each exposed field key to its foreign representation and byte offset, together with the record’s size and alignment. Every implementation offering that version must honor those mappings for both arguments and results. Reordering independent fields in Sigmal is compatible if the foreign layout stays the same. Moving a field in the published layout requires a distinct ABI version.
+For a given target, a published ABI version fixes the mapping from each exposed field key to its foreign representation and position, together with the record’s size and alignment. For a bit-field, this fixes which bits encode its value and which access rights the caller must grant. Every implementation offering that version must honor those mappings for both arguments and results. Reordering independent fields in Sigmal is compatible if the foreign layout stays the same. Moving a field in the published layout requires a distinct ABI version.
 
 For the header above, suppose version 1 puts `len` at offset 4 and version 2 puts it at offset 0. Both records still occupy eight bytes with four-byte alignment. A library can offer both versions. Its version 1 adapter reads the old argument layout, passes the named values to the new implementation, and writes the result in the old layout.
 
