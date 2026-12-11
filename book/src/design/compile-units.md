@@ -2,13 +2,15 @@
 
 A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an optional expression. When present, that final expression gives the unit its value. An empty unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
 
-For example, with `+` bound to natural-number addition, a unit can return an increment function directly.
+For example, suppose the resolver supplies natural-number addition at `.addNat`. This unit binds two local names and returns an increment function. The selective binding takes `Nat` from the standard prelude. The next line gives `+` its meaning in this unit.
 
 ```sigmal
+&{ Nat; } = .std.core.prelude;
++ = .addNat;
 \ (x : Nat) -> Nat = + x 1
 ```
 
-If that unit is available as `.inc`, another unit can evaluate `.inc 41` to obtain `42`. A unit whose final expression is `Nat` supplies a type. A unit whose final expression is the following record supplies two fields.
+If that unit is available as `.inc`, another unit can evaluate `.inc 41` to obtain `42`. A unit whose entire source is `.std.core.prelude.Nat` supplies a type. A unit whose final expression is the following record supplies two fields.
 
 ```sigmal
 zero = 0;
@@ -23,10 +25,11 @@ A consumer can project `start` and `next` from this value. The binding `zero` is
 A unit can return the [universe-generic identity function](core/universes.md#functions-over-finite-universe-levels) as its final expression.
 
 ```sigmal
+&{ Nat; } = .std.core.prelude;
 \ (u : Nat) (A : $ { u }) (x : A) -> A = x
 ```
 
-If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can use `.api.id 0 Nat 3` to obtain `3` and `.api.id 1 ($ { 0 }) Nat` to obtain `Nat`. Both projections select the same function.
+If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can bind `&{ Nat = Count; } = .std.core.prelude;`. Its call `.api.id 0 Count 3` returns `3`, and `.api.id 1 ($ { 0 }) Count` returns the standard natural-number type. The producer’s local name `Nat` and the consumer’s local name `Count` denote the same type. A bare `Nat` in this consumer would need its own binding.
 
 ## Where an expected type comes from
 

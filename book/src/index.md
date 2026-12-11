@@ -6,7 +6,23 @@ Sigmal is a total formal language for systems programming. Evaluating a well-typ
 
 Sigmal’s ambition is to be more Haskell than Haskell about purity, more Coq than Coq about proof, and lower-level than Rust.
 
-For a first example, read the two-byte decoder. Its Sigmal compile unit returns an encoder, a decoder, and a proof that decoding recovers the value that was encoded. A C caller tests every byte pair, including malformed input. [A two-byte format and its proof](design/option-wire.md)
+## A first compile unit
+
+```sigmal
+{{#include examples/signal-value.sigmal}}
+```
+
+The first line binds `Signal` to a type with two constructors. The semicolon ends that definition. The last line is an expression, so the whole compile unit returns the value `Signal.Ready`. [Source](examples/signal-value.sigmal)
+
+Suppose a resolver supplies that value at `.signal`. A second unit can use it directly.
+
+```sigmal
+^ .signal { Idle => 0; Ready => 1; }
+```
+
+This unit returns the natural number 1. The match looks up `Idle` and `Ready` in the type of `.signal`. The name `Signal` was local to the first unit. Neither unit needs to open the prelude. If the producer returns `Signal.Idle` instead, the same consumer returns 0. [Compile units and imports](design/compile-units.md) · [Constructor patterns](design/core/matches.md#referring-to-constructors)
+
+The two-byte decoder uses the same match syntax. Its compile unit returns an encoder, a decoder, and a proof that decoding recovers the encoded value. A C caller tests every byte pair, including malformed input. [A two-byte format and its proof](design/option-wire.md)
 
 A fixture for the planned reference compiler lets Rust and C callers pass a Sigmal proof to a small Rust reader as a byte slice. An independent Agda checker accepts the proof that applying the identity function to zero gives zero. Change the claimed result to one and the checker rejects it. With too little fuel it reports that the check is unfinished. A separate freestanding kernel runs LLVM and LLD with its inputs in memory. [Language overview](design/index.md) · [Replay the proof from Sigmal source](design/core/kernel.md#reading-the-proof-from-sigmal-source) · [Run the backends without a filesystem](design/embedded-backend-tests.md#running-the-backends-in-a-guest-without-a-filesystem)
 

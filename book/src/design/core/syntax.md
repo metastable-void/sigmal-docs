@@ -45,9 +45,10 @@ The [source literal rules](source-literals.md) specify token boundaries, decodin
 
 ## Bindings and functions
 
-`=` binds a name and `:` introduces a type annotation. A definition ends with `;`. Two bindings in the same scope must have distinct names, including bindings introduced by desugaring. The final expression gives the value of the unit.
+`=` binds a name and `:` introduces a type annotation. A definition ends with `;`. Two bindings in the same scope must have distinct names, including bindings introduced by desugaring. The final expression gives the value of the unit. Here the first line binds just `Nat` from the prelude.
 
 ```sigmal
+&{ Nat; } = .std.core.prelude;
 identity = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
 identity 0 Nat 3
 ```
