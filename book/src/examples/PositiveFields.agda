@@ -220,6 +220,19 @@ double-negative = refl
 nested-family : classify (external (arg recursive noArgs)) ≡ invalid
 nested-family = refl
 
+-- W brand Payload is an application of a separate family.
+wrapped : Shape → Shape
+wrapped payload = external (arg ordinary (arg payload noArgs))
+
+structural-child : classify rightBranch ≡ valid (just (project key child))
+structural-child = refl
+
+wrapped-child : classify (wrapped rightBranch) ≡ invalid
+wrapped-child = refl
+
+wrapped-metadata : classify (wrapped (row (slot tag ordinary empty))) ≡ valid nothing
+wrapped-metadata = refl
+
 recursive-index : classify (self (arg recursive noArgs)) ≡ invalid
 recursive-index = refl
 

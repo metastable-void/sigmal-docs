@@ -30,18 +30,42 @@ keepOuter A outer other = refl
 
 open import Agda.Builtin.Nat public using (zero) renaming (Nat to N; suc to succ)
 
-data Branded (key : N) : Set₁ where
-  wrap : Package → Branded key
+-- Numbers stand for resolved brand keys. The payload stays a parameter at every level.
+data Branded {ℓ} (key : N) (R : Set ℓ) : Set ℓ where
+  wrap : R → Branded key R
 
-unpack : ∀ {key} → Branded key → Package
+unpack : ∀ {ℓ key} {R : Set ℓ} → Branded key R → R
 unpack (wrap p) = p
 
-readBranded : ∀ {key} (u : Branded key) → Family (unpack u) (item (unpack u))
+readBranded : ∀ {key} (u : Branded key Package) → Family (unpack u) (item (unpack u))
 readBranded u = payload (unpack u)
 
 brandedReduction : (key : N) (A : Set) (x : A) (P : A → Set) (y : P x) →
-                   readBranded (wrap {key} (make A x P y)) ≡ y
+                   readBranded (wrap {key = key} (make A x P y)) ≡ y
 brandedReduction key A x P y = refl
+
+rewrap : ∀ {key} {R : Set} (x : Branded key R) → wrap (unpack x) ≡ x
+rewrap (wrap r) = refl
+
+record Cell (A : Set) : Set where
+  constructor cell
+  field value : A
+
+module WrapClient (brand : N) where
+  generic : (A : Set) → Set
+  generic A = Branded brand (Cell A)
+
+  concrete : Set
+  concrete = Branded brand (Cell N)
+
+  read : concrete → N
+  read x = Cell.value (unpack x)
+
+  receive : generic N → concrete
+  receive w = w
+
+  agreement : (x : N) → read (receive (wrap (cell x))) ≡ x
+  agreement x = refl
 
 data Vec (A : Set) : N → Set where
   nil  : Vec A zero

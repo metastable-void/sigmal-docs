@@ -1,0 +1,14 @@
+RecordBox = \ (b : Sym) (R : $ { 0 }) -> $ { 0 } = #{
+    Wrap : R -> RecordBox b R;
+};
+Cell = \ (A : $ { 0 }) -> $ { 0 } = &@ Item { Wrap : A; };
+Row = &{ Wrap : Nat; };
+Id = &@ Item { Wrap : Nat; };
+Manual = RecordBox (.std.core.TextSym "Item") Row;
+
+created : Cell Nat = &{ Wrap = 7; };
+received : Manual = created;
+explicit : Id = Manual.Wrap (&{ Wrap = 11; });
+unwrap = \ (x : Id) -> Row = ^ x { Wrap(r) => r; };
+same : Id = Id.Wrap (unwrap received);
+&{ first = same.Wrap; second = (unwrap explicit).Wrap; }

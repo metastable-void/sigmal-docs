@@ -262,7 +262,9 @@ With `Nat` in scope, the unit returns 7, 9, and 11 respectively. The two definit
 
 ### Destructuring nominal values
 
-For a nominal record, project a public field with `u.value` or bind all its named fields with the existing record wildcard. The type of the right-hand side determines the interface. To require a particular identity, give the input its nominal type.
+A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. The match `^ x { Wrap(r) => r.value; }` reads the same field as `x.value`. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
+
+A wildcard binds the payload’s named fields. The constructor itself adds no field. To require a particular identity, give the input its nominal type.
 
 ```sigmal
 UserId = &@{} { value : Nat; };

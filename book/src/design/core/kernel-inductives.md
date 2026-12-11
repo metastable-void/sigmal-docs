@@ -152,6 +152,8 @@ For a motive `P`, the `Branch` arm takes the frame `f` and one record of hypothe
 
 For example, take a constant `Nat` motive, give `End` the score 1, and compute `2 × ih.left + ih.right` at a branch. A branch over two leaves scores 3. Placing that branch on the left of a new root and a leaf on the right gives 7. Placing it on the right gives 5. The calculation depends on which child each key selects.
 
+In `PairTree.Branch`, changing the type of `right` to `&@ Frame { child : PairTree; }` puts the recursive occurrence inside the payload argument of a [nominal record wrapper](#expansion-of-a-nominal-record). The first profile rejects that nested inductive application. A nominal field such as `&@ Meta { tag : Nat; }` is admissible because its payload is free of `PairTree`. The enclosing tree itself can have a brand (`PairTree = #@ Tree { … };`) and still use the original structural frame to expose both children.
+
 Applications and projections can also alternate. For a field `g : Nat -> &{ take : Bool -> D; }` of a family `D`, the hypothesis takes `i : Nat` and `b : Bool` and yields `P (((g i).take) b)`. Construct it by applying `g` to `i`, projecting `take`, and applying the result to `b`. The single recursive component in the record introduces no record wrapper around that hypothesis.
 
 The [checked field-shape algorithm](../../examples/PositiveFields.agda) takes resolved fields after type checking and normalization. For each shape it either proves the occurrence rule above or refutes it. For every admitted shape it proves that the generated hypotheses reach exactly the prescribed paths through applications and projections. It also checks the `PairTree` branch for an arbitrary motive, computes both example scores, and verifies the order of operations in the alternating example. Field types, key distinctness, uniform arguments, and universe levels are premises supplied by the declaration checker.
@@ -218,11 +220,40 @@ Aliasing or re-exporting the type value preserves its identity. The brand parame
 
 ### Expansion of a nominal record
 
-Use the same family construction for a nominal record, with one constructor taking the underlying structural record as its payload. To check a record literal against the nominal type, check its fields against the underlying record type and then apply the wrapper constructor. To project a field, eliminate the wrapper to obtain the payload and apply the ordinary record projection. For a dependent field, earlier field projections in its result type use the same expansion. The checked interface exposes these introduction and projection rules to consumers.
+First form the structural payload type `R` from the fields and determine its exact universe level ℓ. At that level, the expansion uses the following ordinary inductive declaration. `W` stands for its bound family head. The constructor key is the text symbol `Wrap` (capital W).
+
+```text
+W (brand : Sym) (Payload : U ℓ) : U ℓ
+  Wrap : Payload -> W brand Payload
+```
+
+Both arguments are uniform parameters, in the order shown. There are no indices. The constructor stores one value. For a normalized identity `b`, the nominal record type is `W b R`. Free variables of `R` stay in that argument. Even a closed or empty record supplies its payload type here. Hard-coding the fields into a new family declaration would change its parameter telescope.
+
+The level ℓ above is notation for the checked payload level. The family has no extra term parameter for it. At a finite level `u`, the parameter `Payload` ranges over `$ { u }`. The stored field has type `Payload`, and the family result lies in `$ { u }`. The universe `$ { u }` itself lives one level higher. For `&@ Item { v : Nat; }` the payload level is zero. Checking it where a type in `$ { 1 }` is required still needs an explicit lift. The payload in `&@ Item { T : $ { 0 }; }` lives at level one. Replay uses the level in the family declaration and checks the supplied payload at that level. The same schema at an inferred level requires the ordinary formation judgment there. [Universe formation](universes.md) · [Checking a directly recursive declaration](#checking-a-directly-recursive-declaration)
+
+Let `Id` denote `W b R`. At expected type `Id`, check a record literal against `R` and apply `Id.Wrap` to the result. In an explicit call `Id.Wrap r`, the receiver already supplies both parameters, so the constructor takes only `r : R`. Matching `Wrap(r)` binds that same payload. Project a field from a wrapped value by eliminating the wrapper and projecting from the payload. Dependent field types use earlier projections from that payload. These record operations require the checker to expose the relevant structural record shape.
 
 For two nominal record types `UserId` and `OrderId` both declaring `value : Nat`, a variable `u : UserId` cannot be returned directly as an `OrderId`. A function with result annotation `OrderId` can explicitly return `&{ value = u.value; }`. It constructs a new value at the required type. With `Alias = UserId;`, the same variable can be returned directly as an `Alias`. These judgments depend only on core conversion and elaboration of the literal. An equality dictionary can choose how to compare ID values without changing these judgments.
 
 A public nominal record with a public initializer still allows its callers to construct values. An ownership interface that grants authority additionally needs checked construction and usage restrictions. Foreign layout remains an explicit [ABI choice](../ffi.md#foreign-record-layout).
+
+#### The same wrapper from another compile unit
+
+The following unit writes out the ordinary family at level zero. It assumes `Sym`, `Nat`, and the standard text-symbol constructor. [Source fixture](../../examples/nominal-wrap.sigmal)
+
+```sigmal
+{{#include ../../examples/nominal-wrap.sigmal}}
+```
+
+`Cell Nat`, `Manual`, and `Id` all use the text brand `Item` and the payload type `Row`. The [family comparison](#comparing-separately-declared-families) pairs the two self binders and compares the parameter telescopes, the result sort, the constructor key, and its signature. Comparing the applied families also checks the brand and the payload. A consumer gets the same judgment if `Cell` and `RecordBox` arrive through separate checked interfaces. A compiler's private declaration number or a source marker cannot establish that judgment.
+
+The unit returns 7 and 11. In `Id.Wrap` the receiver is the type, so `Wrap` selects the constructor. In `same.Wrap` the receiver is a value, so `Wrap` selects its numeric field. Changing the constructor key of `RecordBox` to `wrap` makes the assignment to `received` fail. Changing the brand to `Other` or the payload field to `Bool` also makes it fail. The ordinary family may be applied to any suitable type. For example, `RecordBox key Nat` has a constructor and a match arm, but its payload exposes no field named `Wrap`.
+
+Compare the declarations with `Payload` still a parameter. For example, suppose a second family has the same parameters and `Wrap` key but always stores a `Row`. At `Payload = Row` its constructor accepts exactly the expected argument. At another payload it still demands a `Row`. The heads differ, so an imported value from this family fails the assignment even at `Row`. Checking only the specialized constructor type or trusting an interface flag would miss the difference.
+
+The [finite replay fixture](../../examples/NominalWrapperReplay.agda) checks the parameter split, constructor key, family type, and constructor signature under a shared self binder. It checks the applied brand and record payload across producer symbol tables. Its inputs are checked declarations at finite levels.
+
+Unwrapping a constructor application returns its supplied payload. For an unknown `x : Id`, a match on `x` proves that `Id.Wrap (unwrap x)` equals `x`. In the sole arm both sides reduce to `Id.Wrap r`, so reflexivity suffices. Conversion alone leaves the match on an unknown `x` stuck. The [value model](../../examples/DependentReductions.agda) checks this round trip and the dependent payload projection.
 
 ### Destructuring at a fixed brand
 

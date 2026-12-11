@@ -81,7 +81,7 @@ A consumer checking the same logical unit revision under the same profile must o
 | Reduce a transparent definition in a type or specialize a static argument | Its checked body and the definitions needed by that reduction. Machine code alone cannot decide a static argument. |
 | Replay a compact literal | Its checked carrier, the profile’s validation and expansion, and the dependencies of the ordinary value. A [byte-key proof](core/kernel-literals.md#replaying-a-proof-from-another-unit) exercises both representations. |
 | Construct or eliminate a value of an imported family | The checked parameter and index telescopes, result universe, constructor keys and signatures, and the self and local-symbol references they use. Recheck which fields contain recursive children under the declaration's own self binder before deriving its recursor. |
-| Use a nominal record's public fields | Its brand and checked wrapper and payload interface. Preserve the introduction and projection elaborations of the producing type. |
+| Use a nominal record's constructor or public fields | Check its [wrapper family](core/kernel-inductives.md#expansion-of-a-nominal-record), including the text key `Wrap`, the brand, and the structural payload. A hand-written family with the same checked expansion supports the same operations. |
 | Expand a wildcard binding | The complete immediate key set from the checked record type and the dependent types of the projections it introduces. |
 | Apply an imported proof or use an ownership grant | The proof's explicit premises and transitive evidence, or the safe interface's [checked usage of the same typed interface](ownership.md#one-typing-judgment-with-usage-information), respectively. |
 

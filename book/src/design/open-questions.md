@@ -108,6 +108,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 96 (settled) | [Which binding does a leading doc comment describe?](core/source-tokens.md#which-binding-a-doc-comment-describes) | It describes the following named definition, including when the comment starts on the previous definition’s line. |
 | 97 (settled) | [Can a later field constrain the type of an earlier initializer?](core/syntax.md#when-a-later-field-determines-an-earlier-fields-type) | Yes. Use the later call’s argument type and ordinary reduction, then emit well-scoped local bindings in written order. |
 | 98 (settled) | [May `&@ x` call a function named `&@`?](core/syntax.md#nominal-markers-in-operand-and-key-positions) | Quote `&@` or `#@` to call a binding with that name. At the start of an operand the bare markers introduce nominal types. After a dot they name fields. |
+| 99 (settled) | [Can callers construct and match a nominal record through its wrapper?](core/kernel-inductives.md#expansion-of-a-nominal-record) | Yes. The public `Wrap` constructor takes the structural payload. A hand-written copy of the exact family compares equal at the same brand and payload. |
 
 ## Core and proof checking
 
