@@ -217,6 +217,26 @@ For this fixed-size memory and one-byte displacement, `icmp ult i32 %base, 65535
 
 With LLVM 20.1.8 at `O2` and LLD, the guarded Wasm export returned normally for 65534, trapped for 65535 and `0xffffffff`, and recorded one completion. Replacing the guard with an unused plain load made the first out-of-bounds call return normally.
 
+### Combining two Wasm stores
+
+The [store fixture](../examples/wasm-store-traps.txt) implements the two-byte sequence on one fixed page. Its LLVM function `pair` tests `base < 65535` unsigned. On success both bytes fit and it uses one 16-bit store. Otherwise it executes the two byte stores in order. The host owns the page and reads it again after each call. The raw exports also let the caller test each instruction sequence directly. [Expected bytes after a trap](machine-and-memory.md#what-remains-in-memory-after-a-wasm-store-traps)
+
+Split the fixture with `split-file wasm-store-traps.txt inputs` and run these commands in `inputs`.
+
+```sh
+llvm-mc -triple=wasm32-unknown-unknown -filetype=obj raw.s -o raw.o
+opt -passes='default<O2>' -verify-each pair.ll -o pair.bc
+llc -O=2 -filetype=obj pair.bc -o pair.o
+wasm-ld --no-entry --import-memory --initial-memory=65536 --max-memory=65536 \
+    -z stack-size=0 --export=store_word --export=store_bytes --export=pair raw.o pair.o -o stores.wasm
+wasm2wat stores.wasm -o stores.wat
+cat host.wast stores.wat calls.wast > stores.wast
+wast2json stores.wast -o stores.json
+spectest-interp stores.json
+```
+
+The caller passed in WABT and Binaryen with LLVM 20.1.8 and LLD 23.1.5 at optimization levels 0 and 2. To exercise an incorrect lowering, substitute the fixture’s `plain.ll` for `pair.ll` in the `opt` command. Its two ordinary LLVM byte stores became one `i32.store16` at `O2`. The call still trapped at 65535, but the last byte stayed `40` where the caller expected `AD`. Splitting the raw `store_word` into unchecked byte stores produced the opposite error. The separate assembly routine in the passing fixture preserves the two target instructions wherever the first write can survive the trap.
+
 ## Observing Wasm memory growth
 
 The [memory-growth fixture](../examples/wasm-memory-growth.txt) exports three operations on one memory. `pages` reads its size. `grow` returns the raw Wasm result. `added_pages` reads the size before and after a growth request and returns the difference. Its caller observes the change even though the function discards the instruction’s own result. The instance runs without concurrent writers or other growers. [Raw growth contract](machine-and-memory.md#growing-a-wasm32-linear-memory)

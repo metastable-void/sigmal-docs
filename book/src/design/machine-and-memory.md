@@ -52,6 +52,20 @@ This script discards each loaded byte and counts how often execution reaches the
 
 Running the script leaves the count at one. Constructing the corresponding Sigmal operation description performs none of these accesses. A checked subregion read tests the grant's range first and can return `Err OutOfBounds` even for an address inside this page. [Bounded-region reads](#bounded-region-reads) · [Preserving the trap through LLVM](llvm-lowering.md#preserving-a-wasm-trap)
 
+### What remains in memory after a Wasm store traps
+
+Suppose a raw wasm32 handler grants writes throughout one fixed, unshared page of ordinary RAM. Its out-of-bounds stores trap. The host retains the memory and can inspect it after the invocation. Compare two ways to write the low 16 bits of `0x1234DEAD`. One executes `i32.store16`. The other executes `i32.store8` twice, first writing `AD` at the base, then `DE` with a static displacement of 1. Each instruction checks its full byte range before changing memory. A trap ends the invocation. Writes completed by earlier instructions remain visible. [WebAssembly store instruction](https://www.w3.org/TR/wasm-core-1/#exec-store)
+
+Start each call with the last four bytes set to `10 20 30 40`, in increasing address order.
+
+| Base | One 16-bit store | Two byte stores |
+| ---: | --- | --- |
+| 65533 | Returns. Bytes are `10 AD DE 40`. | Returns with the same bytes. |
+| 65535 | Traps. Bytes remain `10 20 30 40`. | Traps on the second store. Bytes are `10 20 30 AD`. |
+| 65536 | Traps before writing. | Traps on the first store, before writing. |
+
+At 65535 the trap and the surviving byte are both observable. Here both bytes come from one value already in hand. A lowering can combine these consecutive writes on a path where both bytes fit and nobody can observe the intermediate state in RAM. A device contract that counts writes requires its own access sequence. [LLVM lowering and caller](llvm-lowering.md#combining-two-wasm-stores) · [Ordering of observable operations](#what-a-ram-optimization-must-preserve)
+
 ### Copying overlapping bytes in Wasm
 
 Consider one unshared wasm32 linear memory with the bulk-memory feature. The raw request takes a destination offset, a source offset, and a byte count, all unsigned 32-bit values. Its caller grants read access to the source bytes and write access to the destination bytes for the execution. The two ranges may overlap. Constructing the description leaves memory untouched. When the handler executes `memory.copy`, it first checks both mathematical end offsets against the current memory size. If either end exceeds that size, the instruction traps before writing any byte. Otherwise each destination byte takes the value its corresponding source byte held before the copy. Bytes outside the destination keep their values. [WebAssembly Core §4.4.7.11](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#exec-memory-copy)

@@ -1,0 +1,94 @@
+//--- raw.s
+.text
+.globl store_word
+.type store_word,@function
+store_word:
+  .functype store_word (i32, i32) -> ()
+  local.get 0
+  local.get 1
+  i32.store16 0:p2align=0
+  end_function
+
+.globl store_bytes
+.type store_bytes,@function
+store_bytes:
+  .functype store_bytes (i32, i32) -> ()
+  local.get 0
+  local.get 1
+  i32.store8 0
+  local.get 0
+  local.get 1
+  i32.const 8
+  i32.shr_u
+  i32.store8 1
+  end_function
+
+//--- pair.ll
+target triple = "wasm32-unknown-unknown"
+
+declare void @store_word(i32, i32)
+declare void @store_bytes(i32, i32)
+
+; The caller grants the whole unshared page; only out-of-bounds accesses trap.
+define void @pair(i32 %base, i32 %bits) {
+  %fits = icmp ult i32 %base, 65535
+  br i1 %fits, label %both, label %separate
+both:
+  call void @store_word(i32 %base, i32 %bits)
+  ret void
+separate:
+  call void @store_bytes(i32 %base, i32 %bits)
+  ret void
+}
+
+//--- plain.ll
+; Negative control: ordinary LLVM stores do not specify the Wasm trap contract.
+target triple = "wasm32-unknown-unknown"
+define void @pair(i32 %base, i32 %bits) {
+  %p = inttoptr i32 %base to ptr
+  %q = getelementptr i8, ptr %p, i32 1
+  %lo = trunc i32 %bits to i8
+  %shifted = lshr i32 %bits, 8
+  %hi = trunc i32 %shifted to i8
+  store i8 %lo, ptr %p, align 1
+  store i8 %hi, ptr %q, align 1
+  ret void
+}
+
+//--- host.wast
+(module $host
+  (memory (export "memory") 1 1)
+  (func (export "reset")
+    (i32.store (i32.const 65532) (i32.const 0x40302010)))
+  (func (export "last_four") (result i32)
+    (i32.load (i32.const 65532))))
+(register "env" $host)
+
+//--- calls.wast
+(invoke $host "reset")
+(assert_return (invoke "store_word" (i32.const 65533) (i32.const 0x1234dead)))
+(assert_return (invoke $host "last_four") (i32.const 0x40dead10))
+(invoke $host "reset")
+(assert_return (invoke "store_bytes" (i32.const 65533) (i32.const 0x1234dead)))
+(assert_return (invoke $host "last_four") (i32.const 0x40dead10))
+(invoke $host "reset")
+(assert_return (invoke "pair" (i32.const 65534) (i32.const 0x1234dead)))
+(assert_return (invoke $host "last_four") (i32.const 0xdead2010))
+
+(invoke $host "reset")
+(assert_trap (invoke "store_word" (i32.const 65535) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0x40302010))
+(assert_trap (invoke "store_bytes" (i32.const 65535) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0xad302010))
+(invoke $host "reset")
+(assert_trap (invoke "pair" (i32.const 65535) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0xad302010))
+
+(invoke $host "reset")
+(assert_trap (invoke "store_word" (i32.const 65536) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0x40302010))
+(assert_trap (invoke "store_bytes" (i32.const 65536) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0x40302010))
+(assert_trap (invoke "pair" (i32.const 65536) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_trap (invoke "store_word" (i32.const -1) (i32.const 0x1234dead)) "out of bounds memory access")
+(assert_return (invoke $host "last_four") (i32.const 0x40302010))
