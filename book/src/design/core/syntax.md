@@ -139,11 +139,14 @@ definition  ::= name (":" annotation)? "=" expression ";"
               | "_" "=" expression ";"
               | "_" "(" annotation ")" "=" expression ";"
               | "&" "{" "..." "}" "=" expression ";"
+              | "&" "{" selection (";" selection)* ";"? "}" "=" expression ";"
+              | name "(" (key ("," key)*)? ")" "=" expression ";"
+selection   ::= name | key "=" (name | "_")
 ```
 
-At a body boundary, a name followed by a single `:` or the binding token `=` starts a definition. For an injected name, inspect the token after its matching closing brace. Recognize the discard, default registration, and wildcard by their complete left sides. Otherwise parse the final expression up to the end of the body. Delimiters inside parentheses, braces, or literals belong to their own construct. The lexer has already distinguished `=` from an identifier such as `==`. For example, `{ f x }` returns an application. To check and discard that application, write `{ _ = f x; }`. An extra semicolon after a bare result has no production.
+At a body boundary, a name followed by a single `:` or the binding token `=` starts a definition. For an injected name, inspect the token after its matching closing brace. Recognize discards, default registrations, and destructuring bindings by their complete left sides, including the `=` after a selector or constructor binder list. Otherwise parse the final expression up to the end of the body. Delimiters inside parentheses, braces, or literals belong to their own construct. The lexer has already distinguished `=` from an identifier such as `==`. For example, `{ f x }` returns an application. To check and discard that application, write `{ _ = f x; }`. An extra semicolon after a bare result has no production.
 
-At the start of a definition, `_ ({ T = Nat; T }) = 3;` registers a default at the type returned by the inner block. The `=` after the closing `)` introduces the default’s initializer. Quoting the initial underscore changes the parse. The definition `` `_` = 3; `` binds an ordinary name, and `` `_` (Nat) = 3; `` has no valid definition head. In a call, `f _ (T)` supplies a hole and a second argument. [Scope of the initializer](lexical-defaults.md#initializing-a-default-from-an-outer-scope)
+At the start of a definition, `_ ({ T = Nat; T }) = 3;` registers a default at the type returned by the inner block. The `=` after the closing `)` introduces the default’s initializer. Quoting the initial underscore changes the parse. The definition `` `_` = 3; `` binds an ordinary name, and `` `_` (Nat) = 3; `` parses as a constructor binding. It fails checking because the natural number has no constructor keyed by the text `_`. In a call, `f _ (T)` supplies a hole and a second argument. [Scope of the initializer](lexical-defaults.md#initializing-a-default-from-an-outer-scope)
 
 The [grouping grammar](function-expressions.md#checking-the-grouping-grammar) recognizes the wildcard as part of a definition. For example, `&{ ... } = .bundle; picked` opens the fields of `.bundle` before resolving `picked`. The three dots form one token. In `` &{ `...` = 7; } ``, the quoted name is an ordinary field key, so the expression constructs a one-field record. A standalone `&{ ... }` is incomplete. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
@@ -264,6 +267,35 @@ r = &{ &@ = `#@`; #@ = `&@`; };
 
 With `Nat` in scope, the unit returns 7, 9, and 11 respectively. The two definitions and the field labels put the markers in name positions. A longer symbolic run such as `&@@` is an ordinary identifier even at the start of an operand. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
 
+### Destructuring bindings
+
+A block or compile unit can bind selected fields of a structural or branded record. The field key goes on the left of each entry. A name on its own binds the field under that name.
+
+```sigmal
+&{ x; value = n; } = point;
+```
+
+This expands to a fresh local `tmp = point;`, then `x = tmp.x;` and `n = tmp.value;`. Check the right-hand side once. Resolve all selector keys in the scope before the binding introduces any names. Emit the projected bindings in written order. A dependent field keeps its type as projected from that same record, even when the selection omits a field its type mentions. Use an explicit local name for a nontext key, as in `&{ @{ key } = n; } = table;`. Shorthand requires a text key with a binding spelling. Bare `_` as a local target binds nothing. A quoted underscore binds the ordinary name.
+
+A selection contains at least one field. To open all immediate fields use the existing `&{ ... } = point;` form with the wildcard alone. An absent field or two bindings of the same local name fail checking. Selecting one field under two different names has the same copy, borrow, or move requirements as writing the two projections. When the right-hand side names an existing place, the usage checker keeps that place as the origin of each projection. Selecting an independently owned field can leave its siblings available through the original binding. A whole-record obligation still requires a checked split. When the right-hand side creates a fresh owner, its temporary keeps the unselected fields and their ordinary scope-exit obligations. [Opening records](../compile-units.md#bringing-record-fields-into-scope) · [Partial moves](../owned-fields.md)
+
+An enum constructor can bind its fields when the ordinary coverage checker establishes that it is the only possible constructor. Give the constructor key and its field binders in parentheses. A nullary binding uses empty parentheses, as in `Only() = v;`. The spelling `Only = v;` remains an ordinary name definition. The constructor key is looked up in the scrutinee’s family just as in a match. The brand and the family parameters are already supplied.
+
+```sigmal
+head = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = {
+    Cons(k, x, tail) = xs;
+    x
+};
+```
+
+The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons(k, x, tail) => x; }`. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found(n) = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap(row) = u;` to bind its structural payload when `u` has that branded struct type.
+
+Use the ordinary match’s branch refinements, ownership checks, and result-type rules. The selected arm must check at the given indices, its field count must agree, and every other constructor must be excluded by the existing coverage rules. Optimizing a known scrutinee to a constructor cannot discharge coverage by itself. A family with no constructors requires an empty match. No runtime failure case is generated for a binding. At a neutral scrutinee, its elaborated match can stay neutral. If the tail needs a dependent motive that ordinary checking cannot recover, write the match with its motive explicitly. Refinements and pattern-bound names stay inside the tail. The enclosing expression has the motive applied to the original scrutinee.
+
+At compile-unit level the tail comprises the remaining definitions and final expression, with the usual implicit unit result when the final expression is absent. The compile unit returns that value. Both bindings preserve the original source scope. A following definition cannot bind the same name again. A constructor binding between two lexical default registrations does not create an inner scope in which the second registration could shadow the first. [Binding constructor fields](matches.md#binding-constructor-fields) · [Coverage for indexed matches](type-system.md#coverage-for-indexed-matches)
+
+The [complete example](../../examples/destructuring-bindings.sigmal) opens a pair with `Wrap(fields) = pair;`, selects two fields, and passes them to indexed constructors. It returns 3, 7, and 0. `Reading Bool.True` admits only `On`, and `Reading Bool.False` admits only `Off`. The [checked coverage fixture](../../examples/DependentReductions.agda) exercises both eliminations. With the Boolean index left arbitrary, a reader with only the `On` arm fails coverage.
+
 ### Destructuring nominal values
 
 For a branded struct, an expected type or its public `Wrap` constructor determines which struct to construct. For a branded enum, qualify the constructor with its family. A match reads the constructor keys from its scrutinee’s type. This unit exercises both forms and converts a local enum to standard `Bool`. [Source fixture](../../examples/standard-identities.sigmal)
@@ -288,7 +320,7 @@ u : UserId = &{ value = 7; };
 readUser u
 ```
 
-The wildcard evaluates its right-hand side once and binds `value` to its field projection. In this example, the body could simply be `u.value`. To select a single field under another name, write `n = u.value;`. The [wildcard binding rules](../compile-units.md#bringing-record-fields-into-scope) also apply here. A nontext key requires an explicit projection such as `n = u.@{ key };`, and a field name that already has a binding in the same scope would make the wildcard fail. Given a separately branded `OrderId` with the same public field, a caller can also project its number. Passing an `OrderId` directly to `readUser` fails at the argument. An alias of `UserId` passes. Destructuring does not retag the input or introduce a name for its brand. A function over an arbitrary `T : $ { 0 }` needs an explicit interface to get a field out of `T`. For example, it can take `get : T -> Nat` and return `get x`. Each caller supplies the accessor for its own type. A compile unit can package both together. [Passing a nominal type through a record](../checked-interfaces.md#passing-a-nominal-type-through-a-record)
+The wildcard evaluates its right-hand side once and binds `value` to its field projection. In this example, the body could simply be `u.value`. To select a single field under another name, write `n = u.value;`. The [wildcard binding rules](../compile-units.md#bringing-record-fields-into-scope) also apply here. For a nontext key, write `n = u.@{ key };` or `&{ @{ key } = n; } = u;`. A field name already bound in the same scope makes the wildcard fail. Given a separately branded `OrderId` with the same public field, a caller can also project its number. Passing an `OrderId` directly to `readUser` fails at the argument. An alias of `UserId` passes. Destructuring does not retag the input or introduce a name for its brand. A function over an arbitrary `T : $ { 0 }` needs an explicit interface to get a field out of `T`. For example, it can take `get : T -> Nat` and return `get x`. Each caller supplies the accessor for its own type. A compile unit can package both together. [Passing a nominal type through a record](../checked-interfaces.md#passing-a-nominal-type-through-a-record)
 
 Dependent fields keep their types when opened. For `Package = &@{} { A : $ { 0 }; item : A; };` and `p : Package`, the body `{ &{ ... } = p; item }` has type `p.A`. The wildcard binds `A` to `p.A` and `item` to `p.item`. The extracted item can be returned at `Nat` only when the checker can establish the required type equality.
 

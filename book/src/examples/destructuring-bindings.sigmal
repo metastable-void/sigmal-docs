@@ -1,0 +1,15 @@
+Bool = .std.core.prelude.Bool;
+Nat = .std.core.prelude.Nat;
+
+Reading = \ (enabled : Bool) -> $ { 0 } = #@{} {
+    On : Nat -> Reading Bool.True;
+    Off : Reading Bool.False;
+};
+read = \ (r : Reading Bool.True) -> Nat = { On(n) = r; n };
+idle = \ (r : Reading Bool.False) -> Nat = { Off() = r; 0 };
+
+Pair = &@{} { left : Nat; right : Nat; };
+pair : Pair = &{ left = 3; right = 7; };
+Wrap(fields) = pair;
+&{ right = number; left; } = fields;
+&{ first = left; second = read (Reading.On number); empty = idle Reading.Off; }

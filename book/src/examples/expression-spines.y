@@ -5,17 +5,35 @@
 
 static char **tokens;
 static int next_token;
+static int pattern_prefix;
+static int starts_pattern(int index);
 static int yylex(void);
 static void yyerror(const char *message);
 static const char *key_name(int index);
 %}
 %token NAME ATOM ARROW ARM_ARROW WILDCARD NOMINAL_RECORD NOMINAL_INDUCTIVE
+%token BIND_PATTERN
 /* Shift the opener when it can complete one of these prefixes. */
 %nonassoc BARE_PREFIX
 %nonassoc '{' '('
 %start body
 %%
 body
+    : at_body_item item
+    ;
+at_body_item
+    : /* empty */ {
+          int index = yychar > 0 ? next_token - 1 : next_token;
+          if (starts_pattern(index)) {
+              if (yychar > 0) {
+                  next_token = index;
+                  yyclearin;
+              }
+              pattern_prefix = 1;
+          }
+      }
+    ;
+item
     : /* empty */
     | expression
     | definition body
@@ -26,7 +44,24 @@ definition
       expression ';' { printf("define %s\n", key_name($1)); }
     | '_' '=' expression ';' { puts("discard value"); }
     | underscore_group '=' expression ';' { puts("register default"); }
-    | '&' '{' WILDCARD '}' '=' expression ';' { puts("open fields"); }
+    | BIND_PATTERN '&' '{' WILDCARD '}' '=' expression ';' { puts("open fields"); }
+    | BIND_PATTERN '&' '{' selections end_field '}' '=' expression ';' { puts("bind selected fields"); }
+    | BIND_PATTERN key '(' binding_fields ')' '=' expression ';' {
+          printf("bind constructor %s\n", key_name($2));
+      }
+    ;
+selections
+    : selection
+    | selections ';' selection
+    ;
+selection
+    : named_key { printf("select %s\n", key_name($1)); }
+    | key '=' named_key { printf("select %s as %s\n", key_name($1), key_name($3)); }
+    | key '=' '_' { printf("discard selected %s\n", key_name($1)); }
+    ;
+binding_fields
+    : /* empty */
+    | parameters
     ;
 expression
     : spine
@@ -228,8 +263,46 @@ static const char *key_name(int index) {
     return strncmp(s, "n:", 2) == 0 ? s + 2 : s;
 }
 
+/* Look past a balanced group in the already classified token stream. */
+static int after_group(int start, const char *open, const char *close) {
+    int depth = 0;
+    for (int i = start; tokens[i]; ++i) {
+        if (strcmp(tokens[i], open) == 0)
+            ++depth;
+        else if (strcmp(tokens[i], close) == 0 && --depth == 0)
+            return i + 1;
+    }
+    return -1;
+}
+
+/* Only a block or unit item can start a destructuring definition. */
+static int starts_pattern(int i) {
+    const char *s = tokens[i];
+    if (!s || !tokens[i + 1])
+        return 0;
+    int next = i + 1;
+    if (strcmp(s, "&") == 0 && strcmp(tokens[next], "{") == 0) {
+        next = after_group(next, "{", "}");
+    } else {
+        if (strcmp(s, "@") == 0 && strcmp(tokens[next], "{") == 0)
+            next = after_group(next, "{", "}");
+        else if (strncmp(s, "n:", 2) != 0 && strcmp(s, "&@") != 0 &&
+                 strcmp(s, "#@") != 0 &&
+                 !(s[0] && !s[1] && strchr("#&$@", s[0])))
+            return 0;
+        if (next < 0 || !tokens[next] || strcmp(tokens[next], "(") != 0)
+            return 0;
+        next = after_group(next, "(", ")");
+    }
+    return next >= 0 && tokens[next] && strcmp(tokens[next], "=") == 0;
+}
+
 /* The caller supplies classified tokens, one per argument. */
 static int yylex(void) {
+    if (pattern_prefix) {
+        pattern_prefix = 0;
+        return BIND_PATTERN;
+    }
     const char *s = tokens[next_token];
     if (s == NULL)
         return 0;

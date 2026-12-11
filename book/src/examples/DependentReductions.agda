@@ -128,6 +128,22 @@ module StandardFlags where
   elim P f t False = f
   elim P f t True = t
 
+  data Reading : Bool → Set where
+    on : N → Reading FlagAt.True
+    off : Reading FlagAt.False
+
+  read : Reading FlagAt.True → N
+  read (on n) = n
+
+  idle : Reading FlagAt.False → N
+  idle off = 0
+
+  stored : ∀ n → read (on n) ≡ n
+  stored n = refl
+
+  empty-reading : idle off ≡ 0
+  empty-reading = refl
+
 data Vec (A : Set) : N → Set where
   nil  : Vec A zero
   cons : (n : N) → A → Vec A n → Vec A (succ n)
