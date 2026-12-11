@@ -119,6 +119,30 @@ Supply A from database rows and B from files in a different working directory. G
 
 For snapshot C change the body of `impl` to `0`. Now the same call must return zero. If the provider changes a required entry while materializing a pinned snapshot, the build must obtain the pinned contents or report the unavailable input. It may retry with a newly identified snapshot. It cannot label a mixture of revisions as the original snapshot. The [checksum export](ffi.md#exporting-a-checksum) exercises the same comparison with an explicit memory grant.
 
+### One snapshot from resolution through linking
+
+A build can read a compile unit long before the linker requests a foreign object. Once the request selects a snapshot, each stage uses that snapshot for its inputs. Consider this entry unit.
+
+```sigmal
+&{ ... } = .api;
+bias : U32 = .bias;
+\ (_ : Unit) -> M U32 = mapWord (\ (x : U32) -> U32 = add bias x) other
+```
+
+The fixture’s `.api` supplies the types in the example, unsigned word addition, and `other : M U32`, a description of a call to the foreign function `other()`. The `mapWord` operation applies its pure function to the returned word. The export adapter takes no foreign arguments, supplies the unit value, and executes the resulting description with the target handler. Both versions of the foreign object define the same symbol with the same 32-bit result ABI. [Foreign calls and handlers](ffi.md)
+
+Keep the entry source, API, target, and toolchain fixed. The resolver maps `.bias` to the logical unit `Bias`, whose source is `n : .api.U32 = 100; n` or `n : .api.U32 = 200; n`. Each snapshot also identifies the exact contents of the required linker input `member.o` for that target.
+
+| Snapshot | Value of `.bias` | Result of foreign `other()` | Exported `answer()` |
+| --- | ---: | ---: | ---: |
+| A | 100 | 7 | 107 |
+| B | 200 | 9 | 209 |
+| C | 100 | 9 | 109 |
+
+Start a request on A and emit its entry object. Now point the live resolver at B and replace the live `member.o`. A request started on B can finish while A is waiting. To finish A, the compiler needs the object A selected or an already verified result covering the same build inputs. If neither is available, report the unavailable input. A copy of B’s object under the right logical name cannot satisfy A. Restoring A’s object lets a retry reproduce A’s complete artifact, even while the live resolver points to B.
+
+C deliberately pairs A’s source with B’s object. Its result of 109 is correct for C and would be an error under A. A host can identify this pair in a build description even when it keeps its source rows and foreign objects in separate stores. Each input must match the request that selected it. [Replay with in-memory LLVM and LLD](embedded-backend-tests.md#switching-revisions-between-object-emission-and-linking)
+
 ### When both archives define the requested function
 
 Suppose `entry.o` exports `answer()` and calls `other()`. Two ordinary archives each contain one object defining `other`. The member in `first.a` returns 42, and the one in `second.a` returns 43. All three logical inputs and their contents stay fixed across the following links.

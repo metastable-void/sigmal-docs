@@ -48,6 +48,35 @@ wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
 
+### Switching revisions between object emission and linking
+
+Run `./adapter --snapshots` to build A, B, and C. The fixture starts with the resolved `U32` bias. LLVM emits the entry object before the fixture changes the live revision. LLD gets the foreign object only after the adapter verifies its bytes against the digest in the pending request. This fixture uses SHA-256. [Source units and expected results](compilation.md#one-snapshot-from-resolution-through-linking)
+
+B finishes first. The test gives it a cached copy of A’s member and a current copy of B’s. A then tries to finish with only B’s member available and reports `member.o` as unavailable for snapshot A. Supplying the saved copy of A’s member reproduces the baseline artifact byte for byte. The same replay succeeds with the live object row offline. The baseline bytes remain with the test caller for comparison.
+
+Use independent callers to check the result for each snapshot on both targets. Run these commands beside the adapter built above.
+
+```sh
+set -eu
+strace -f -o snapshots.log -e trace=%file,%desc,%process ./adapter --snapshots
+awk -f src/interval.awk snapshots.log
+for id in A B C; do
+    case "$id" in
+        A) expected=107 ;;
+        B) expected=209 ;;
+        C) expected=109 ;;
+    esac
+    cc -DEXPECTED_ANSWER="$expected" src/caller.c "./snapshot-$id.so" -o snapshot-call
+    ./snapshot-call
+    wasm2wat "snapshot-$id.wasm" -o snapshot.wast
+    printf '\n(assert_return (invoke "answer") (i32.const %s))\n' "$expected" >> snapshot.wast
+    wast2json snapshot.wast -o snapshot.json
+    spectest-interp snapshot.json
+done
+```
+
+The native and Wasm callers obtained 107, 209, and 109. Repeating with `--stable-rows` reproduced all six artifacts. As a control, selecting the foreign object by the live revision after code generation let A accept B’s object. The pending-request check caught the error even though LLD successfully resolved the symbol.
+
 ### Delivering a linked artifact to a C caller
 
 The adapter retains the first successful artifact and repeats the link with two limits. The first limits the buffer LLD may allocate for the artifact. The second is the capacity of a C caller’s destination. Let `S` be the size of the first artifact. The fixture measures it separately for each target.
@@ -58,7 +87,7 @@ The adapter retains the first successful artifact and repeats the link with two 
 | `S` | `S − 1` | The driver succeeds and commits once. The receiver gets one call offering all `S` bytes. It declines before copying, and the request returns a delivery error. |
 | `S` | `S` | The receiver accepts all `S` bytes in one call. Its buffer matches the first artifact byte for byte. |
 
-The test fills the destination with `A5` (hex) and checks every byte after refusal. Checking capacity before copying is a property of this C receiver. An object store defines what a failed write can leave behind. With the commands above, the Wasm artifact occupied 278 bytes and the ELF shared object 2,456 bytes. Both returned 42 when called.
+The test fills the destination with `A5` (hex) and checks every byte after refusal. Checking capacity before copying is a property of this C receiver. An object store defines what a failed write can leave behind. In the default run, the Wasm artifact occupied 278 bytes and the ELF shared object 2,456 bytes. Both returned 42 when called.
 
 A Wasm archive request tests why delivery must wait until the compiler has checked the provider’s status. LLD commits the module and returns success even though the provider could not establish whether a companion input exists. The C receiver gets zero calls. [Provider failure after private output](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 

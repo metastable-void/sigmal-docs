@@ -167,6 +167,8 @@ use _
 
 With `.seed = 7` the unit returns 7. With `.seed = 9` it returns 9. Interleaving those checks or running them in reverse order preserves both results. If a third root omits `.seed`, its check fails at that projection even after the first two succeed. The lexical registration belongs to this unit’s scope, and the root belongs to this check. A shared cache may reuse evidence for inputs that agree, including the type at `.nat`. Returning a previous value under the same path spelling alone would change the program’s result.
 
+A build may obtain its foreign objects from a separate provider. In reproducible mode, the snapshot covers both the resolved units and the object bytes supplied to the linker. [A resolver update between compilation stages](compilation.md#one-snapshot-from-resolution-through-linking)
+
 ### Bootstrapping key notation
 
 The front end can identify the three fields in `.std.core.TextSym` from their specified text-derived symbol values for `std`, `core`, and `TextSym`. These values are part of the contract between the resolver and the front end. Obtaining them does not recursively elaborate the source spelling of that path. The resolver can compare their [scalar sequences](core/symbols.md#text-derived-symbol-identity) directly.
