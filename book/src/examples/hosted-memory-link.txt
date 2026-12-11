@@ -6,6 +6,7 @@
 #include <llvm-c/IRReader.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/FileOutputBuffer.h>
@@ -49,14 +50,8 @@ static void require(bool condition, const char *message) {
 
 struct RowStore {
   const Inputs &rows;
-  Bytes slot;
-
-  explicit RowStore(const Inputs &rows) : rows(rows) {
-    size_t capacity = 0;
-    for (const auto &row : rows)
-      capacity = std::max(capacity, row.second.size());
-    slot.resize(capacity);
-  }
+  bool interruptMember = false;
+  std::array<uint8_t, 5> slot{};
 };
 
 enum class ListFault { none, probe, read };
@@ -105,19 +100,14 @@ static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
          file.isLittleEndian() && file.getBytesInAddress() == 8;
 }
 
-struct RowCopy {
-  const std::string &key;
-  std::optional<llvm::Align> alignment;
-  std::unique_ptr<llvm::WritableMemoryBuffer> buffer;
-};
-
-extern "C" int copyRow(void *context, const unsigned char *data, size_t length) {
-  auto &copy = *static_cast<RowCopy *>(context);
-  copy.buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(length, copy.key, copy.alignment);
-  if (!copy.buffer)
+extern "C" int appendChunk(void *context, const unsigned char *data, size_t length) {
+  auto &remaining = *static_cast<llvm::MutableArrayRef<char> *>(context);
+  if (length > remaining.size())
     return 1;
-  if (length)
-    std::memcpy(copy.buffer->getBufferStart(), data, length);
+  if (length) {
+    std::memcpy(remaining.data(), data, length);
+    remaining = remaining.drop_front(length);
+  }
   return 0;
 }
 
@@ -143,28 +133,39 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
   if (entry == store.rows.end())
     return std::make_error_code(std::errc::no_such_file_or_directory);
   const auto &bytes = entry->second;
-  const bool partial = isImportList && active->list->fault == ListFault::read;
+  const bool readFault = isImportList && active->list->fault == ListFault::read;
+  const bool interruptedObject = store.interruptMember && key == "member.o";
   size_t length = bytes.size();
-  if (partial) {
+  if (readFault) {
     auto lf = std::find(bytes.begin(), bytes.end(), '\n');
     require(lf != bytes.end(), "test list has no complete first line");
     length = static_cast<size_t>(lf - bytes.begin()) + 1;
-    require(length < bytes.size(), "test list has no second line");
+  } else if (interruptedObject) {
+    length = store.slot.size();
+    require(length < bytes.size(), "test object must span multiple chunks");
   }
-  RowCopy copy{key, alignment, {}};
-  int status = stableRows ? copyRow(&copy, bytes.data(), length)
-                          : read_fixture_row(store.slot.data(), store.slot.size(), bytes.data(),
-                                             length, &copy, copyRow);
-  if (status != 0)
+  auto buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(bytes.size(), key, alignment);
+  if (!buffer)
     return std::make_error_code(std::errc::not_enough_memory);
-  // With a scratch row, the provider has already overwritten the delivered bytes.
-  auto &buffer = copy.buffer;
-  if (partial) {
-    require(buffer->getMemBufferRef().getBuffer() == "hostValue\n", "wrong partial read");
-    active->list->diagnostic = "inputs.imports: provider failed after the first line";
+  llvm::MutableArrayRef<char> remaining(buffer->getBufferStart(), bytes.size());
+  int status = visit_fixture_input(stableRows ? nullptr : store.slot.data(), store.slot.size(),
+                                   bytes.data(), length, readFault || interruptedObject,
+                                   &remaining, appendChunk);
+  if (status != 0 || !remaining.empty()) {
+    if (readFault) {
+      size_t copied = bytes.size() - remaining.size();
+      require(llvm::StringRef(buffer->getBufferStart(), copied) == "hostValue\n",
+              "provider did not deliver the first line before failing");
+      active->list->diagnostic = "inputs.imports: provider failed after the first line";
+    } else if (isImportList) {
+      active->list->diagnostic = "inputs.imports: incomplete input";
+    }
     return std::make_error_code(std::errc::io_error);
   }
 
+  // Compare with the fixture's source row before the driver interprets the bytes.
+  require(bytes.empty() || std::memcmp(buffer->getBufferStart(), bytes.data(), bytes.size()) == 0,
+          "chunk delivery changed the input bytes");
   if (active->list && key == "inputs.a") {
     require(buffer->getMemBufferRef().getBuffer() == "!<arch>\n",
             "this build requires the test's empty archive");
@@ -307,12 +308,12 @@ static LinkResult finishLink(Request &request, int status, std::string diagnosti
 }
 
 static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<size_t> limit = {},
-                              fixture_destination *destination = nullptr) {
+                              fixture_destination *destination = nullptr, bool interruptMember = false) {
   const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
                         "-o", "result", "entry.o", "member.o", "extra.o"};
-  Request request{RowStore(objects), wasm, {}};
+  Request request{RowStore{objects, interruptMember}, wasm, {}};
   request.outputLimit = limit;
   std::string diagnostic;
   int status = runDriver(request, args, diagnostic);
@@ -375,6 +376,12 @@ static Bytes exercise(bool wasm) {
   Bytes emptyObject = emit(triple, "; no definitions\n", "extra");
   objects["extra.o"] = emptyObject;
   Bytes first = link(wasm, objects);
+  fixture_destination receiver{};
+  auto interrupted = linkObjects(wasm, objects, {}, &receiver, true);
+  std::string readError = "cannot open member.o: " + std::make_error_code(std::errc::io_error).message();
+  require(interrupted.driverStatus != 0 && llvm::StringRef(interrupted.diagnostic).contains(readError) &&
+              interrupted.artifact.empty() && receiver.calls == 0,
+          "object read failure did not reach the caller");
   checkDelivery(wasm, objects, first);
   objects.erase("member.o");
   link(wasm, objects, "cannot open member.o:");
@@ -410,7 +417,7 @@ static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault:
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
-  Request request{RowStore(inputs), true, {}};
+  Request request{RowStore{inputs}, true, {}};
   request.list = &list;
   std::string diagnostic;
   int status = runDriver(request, args, diagnostic);
@@ -495,13 +502,20 @@ static Bytes exerciseArchive() {
   require(failedQuery.driverStatus != 0 && failedQuery.artifact.empty() &&
               failedQuery.diagnostic == "inputs.imports: provider could not determine presence",
           "a driver error hid the unresolved provider query");
-  auto partial = linkArchive(store, ListFault::read);
-  require(partial.artifact.empty() &&
-              partial.diagnostic == "inputs.imports: provider failed after the first line",
-          "the partial list must not authorize an import");
+  auto expectReadFailure = [&store] {
+    fixture_destination receiver{};
+    auto failed = linkArchive(store, ListFault::read, &receiver);
+    require(receiver.calls == 0 && failed.artifact.empty() &&
+                failed.diagnostic == "inputs.imports: provider failed after the first line",
+            "failed input lookup delivered an artifact or lost the input diagnostic");
+  };
+  expectReadFailure();
   require(linkArchive(store).artifact == imported.artifact, "failed read affected retry");
   store["inputs.imports"] = Bytes(permission.begin(), permission.end());
-  require(!linkArchive(store).artifact.empty(), "a complete one-line list should suffice");
+  auto oneLine = linkArchive(store);
+  require(!oneLine.artifact.empty(), "a complete one-line list should suffice");
+  expectReadFailure();
+  require(linkArchive(store).artifact == oneLine.artifact, "failure after the last byte affected retry");
   const std::string unrelated = "unused\n";
   store["inputs.imports"] = Bytes(unrelated.begin(), unrelated.end());
   expectUndefined();
@@ -672,6 +686,8 @@ int receive_fixture_output(struct fixture_destination *, const unsigned char *, 
 typedef int (*row_reader)(void *, const unsigned char *, size_t);
 int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *row,
                      size_t length, void *context, row_reader read);
+int visit_fixture_input(unsigned char *slot, size_t capacity, const unsigned char *row,
+                        size_t offered, int final_status, void *context, row_reader read);
 
 #ifdef __cplusplus
 }
@@ -701,6 +717,25 @@ int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *
     if (length)
         memset(slot, 0xa5, length);
     return status;
+}
+
+int visit_fixture_input(unsigned char *slot, size_t capacity, const unsigned char *row,
+                        size_t offered, int final_status, void *context, row_reader read) {
+    if (!slot)
+        return read(context, row, offered) || final_status;
+    if (!capacity)
+        return 1;
+    do {
+        size_t length = offered < capacity ? offered : capacity;
+        if (read_fixture_row(slot, capacity, row, length, context, read))
+            return 1;
+        if (length)
+            row += length;
+        offered -= length;
+        if (offered && read(context, NULL, 0))
+            return 1;
+    } while (offered);
+    return final_status;
 }
 ;--- owned.c
 #include "row.h"

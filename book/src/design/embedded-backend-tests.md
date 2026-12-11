@@ -129,7 +129,7 @@ The caller retries with a working provider, compares the new module with the byt
 
 ### A C provider with one reusable input buffer
 
-The fixture's C provider uses one byte buffer for every row in a link request. It copies the requested row into that buffer and calls the adapter with the address and length. For a present empty row it calls the adapter with a null pointer and length zero. A missing row takes the lookup error path. The callback copies the bytes it needs into an LLVM buffer with the requested alignment. As soon as the callback returns, the provider fills the delivered range with `A5` (hex). LLD can keep reading its own copy while the provider reuses the slot for another object or an archive’s import list.
+The C provider uses one five-byte slot for every object and import list in a link request. It offers the chunks in order, overwrites each with `A5` (hex) as soon as the callback returns, and offers an empty chunk between consecutive chunks. A present empty row gets one empty offer. A missing row takes the lookup error path. The adapter copies each chunk into the remaining space in its aligned LLVM buffer. After a successful lookup, the fixture compares the assembled bytes with the original row before giving them to LLD.
 
 Use the same link requests with the rows held at stable addresses. Compare the complete artifacts from the two providers.
 
@@ -145,9 +145,9 @@ mkdir stable
 )
 ```
 
-All three files matched byte for byte. The native and Wasm callers both obtained 42 from `answer` with the reusable buffer. As a control, delaying the copy until after the provider overwrote its slot made the first object fail format validation. The slot stayed allocated throughout the control.
+All three files matched byte for byte. The native and Wasm callers both obtained 42 from `answer` with the reusable buffer. Interrupting a read of `member.o` after its first five bytes gave an input diagnostic naming the object on both targets. The artifact receiver got no call.
 
-The failed import-list read exercises a different boundary. The callback accepts the complete first line, `hostValue` followed by LF. The provider then reports failure before confirming the whole list. The adapter drops the copied prefix and returns the input diagnostic. A later complete read of those same ten bytes permits the import. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
+The one-line import list contains exactly ten bytes, `hostValue` followed by LF. The adapter receives two full slots with an empty offer between them. Failing the lookup after the second slot gives the same input diagnostic as failing at that point in a two-line list. A successful retry of the one-line list reproduces its original module byte for byte. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
 ### Borrowing a row in Rust
 
