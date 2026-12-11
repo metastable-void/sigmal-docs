@@ -109,7 +109,7 @@ choose = \ (b : Bool) -> Pick b = ^ b : Pick {
 choose Bool.True
 ```
 
-The first match returns a small type on each branch. The second match supplies `Pick` as its motive. Its `True` arm checks at `Nat` and its `False` arm at `Bool`. The final application reduces to `7 : Nat`. In the `False` arm, replacing `Bool.False` with `7` fails because a numeral cannot inhabit `Bool`. In the header, `Pick b` alone would be the result type at one input. The annotation calls for the family `Pick`.
+The first match returns a small type on each branch. The second match supplies `Pick` as its motive. Its `True` arm checks at `Nat` and its `False` arm at `Bool`. The final application reduces to `7 : Nat`. In the `False` arm, replacing `Bool.False` with `7` fails because a numeral cannot inhabit `Bool`. In the header, `Pick b` alone would be the result type at one input. The annotation calls for the family `Pick`. A library can take both the result family and its finite level as arguments. [Checking the generic match](kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller)
 
 For a non-dependent match, check the arms against a common result type in the enclosing scope. A known type expected of the match supplies that type, so in a function returning `U8` the arms `True => 0;` and `False => 255;` both check as bytes. When synthesizing a result, constraints from the arms must determine a common type without letting any arm-local variable escape. The [ordinary inference and numeral rules](lexical-defaults.md#numeric-literal-fallback) apply. Supplying an explicit motive expresses a result that varies with the scrutinee.
 

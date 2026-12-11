@@ -55,6 +55,41 @@ asLevel : Nat → Level
 asLevel zero = lzero
 asLevel (suc n) = lsuc (asLevel n)
 
+module OpenMotive where
+  caseAt : (u : Nat) (P : Bool → Set (asLevel u)) →
+           P false → P true → (b : Bool) → P b
+  caseAt u P onFalse onTrue false = onFalse
+  caseAt u P onFalse onTrue true  = onTrue
+
+  pick : (u : Nat) (A B : Set (asLevel u)) → Bool → Set (asLevel u)
+  pick u A B = caseAt (suc u) (λ _ → Set (asLevel u)) A B
+
+  select : (u : Nat) (A B : Set (asLevel u)) → A → B → (b : Bool) → pick u A B b
+  select u A B = caseAt u (pick u A B)
+
+  atFalse : ∀ u (A B : Set (asLevel u)) (x : A) (y : B) → select u A B x y false ≡ x
+  atFalse u A B x y = refl
+
+  atTrue : ∀ u (A B : Set (asLevel u)) (x : A) (y : B) → select u A B x y true ≡ y
+  atTrue u A B x y = refl
+
+  small-value : select 0 Nat Bool 7 true false ≡ 7
+  small-value = refl
+
+  small-type : select 1 Set Set Nat Bool true ≡ Bool
+  small-type = refl
+
+  open import DependentReductions using (Vec; nil; cons; module VectorElimination)
+
+  module OnVector (u : Nat) (P : (n : Nat) → Vec Bool n → Set (asLevel u))
+                  (base : P 0 nil)
+                  (step : (n : Nat) (x : Bool) (xs : Vec Bool n) →
+                          P n xs → P (suc n) (cons n x xs)) where
+    open VectorElimination Bool P base step using (elim)
+
+    singleton : elim 1 (cons 0 true nil) ≡ step 0 true nil base
+    singleton = refl
+
 -- Explicit crossing from level zero to one.
 data Lift01 (A : Set) : Set₁ where
   up01 : A → Lift01 A

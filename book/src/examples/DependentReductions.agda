@@ -2,7 +2,7 @@
 
 module DependentReductions where
 
-data _≡_ {A : Set} (x : A) : A → Set where
+data _≡_ {ℓ} {A : Set ℓ} (x : A) : A → Set ℓ where
   refl : x ≡ x
 
 module ClosedIdentity where
@@ -149,7 +149,7 @@ data Vec (A : Set) : N → Set where
   cons : (n : N) → A → Vec A n → Vec A (succ n)
 
 module VectorElimination
-  (A : Set) (P : (n : N) → Vec A n → Set)
+  {ℓ} (A : Set) (P : (n : N) → Vec A n → Set ℓ)
   (base : P zero nil)
   (step : (n : N) (x : A) (xs : Vec A n) →
           P n xs → P (succ n) (cons n x xs))

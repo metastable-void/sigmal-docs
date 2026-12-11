@@ -1,6 +1,6 @@
 # Constructors and recursors
 
-A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. They cover motives at any concrete finite level. [Inductive families](type-system.md#inductive-families-and-elimination)
+A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. The motive takes values in one finite universe, whose level may depend on an enclosing static parameter. [Inductive families](type-system.md#inductive-families-and-elimination)
 
 ## Core forms
 
@@ -337,6 +337,32 @@ choose b = elim D 0 [β] Pick       {True ↦ 7,   False ↦ Bool.False} [] b
 ```
 
 In the first line the motive returns `U 0`, which itself belongs to `U 1`. The branch expressions `Nat` and `Bool` each inhabit `U 0`. In the second line `Pick` returns a small type. At `False` that type reduces to `Bool`, so the `False` constructor checks there. At `True` it reduces to `Nat`, and `choose True` returns 7. With a bound variable `b`, the checked result type stays `Pick b`; neither branch is chosen by type inference.
+
+### Matching at a finite level supplied by the caller
+
+Suppose a library wants to choose between two values whose types may differ. The caller supplies the level `u` and a family `P` that gives the result type for each Boolean. Here `Bool` and `Nat` come from the standard prelude.
+
+```sigmal
+caseAt = \ (u : Nat) (P : Bool -> $ { u })
+           (onFalse : P Bool.False) (onTrue : P Bool.True) (b : Bool) -> P b =
+    ^ b : P { False => onFalse; True => onTrue; };
+
+Pick = \ (u : Nat) (A : $ { u }) (B : $ { u }) (b : Bool) -> $ { u } =
+    ^ b { False => A; True => B; };
+```
+
+In `caseAt`, the core form is `elim D u [β] P {False ↦ onFalse, True ↦ onTrue} [] b`. Check the level expression by the same static `Nat` rule as in `$ { u }`, in the enclosing context before introducing the motive’s index and scrutinee binders. Under those binders the expected result universe stays `U u`. Each branch checks at the type obtained by applying the motive to its constructor. Swapping the branches fails for an unknown `P`. At a known constructor the match reduces even while `u` is a parameter. [Forwarding a static level](kernel-records.md#forwarding-a-stored-level)
+
+In `Pick`, the branches return the types `A` and `B`. Their common type is `U u`, so the constant motive `λ _. U u` takes values in `U (S u)`. Recording `u` as this eliminator’s level would require `U u : U u` and fails. Both definitions use the same eliminator. At fixed `u`, their function types live at `S u`. Abstracting over `u : Nat` gives each full function type level ω.
+
+| Call | Result |
+| --- | --- |
+| `caseAt 0 (Pick 0 Nat Bool) 7 Bool.True Bool.False` | `7 : Nat` |
+| `caseAt 1 (Pick 1 ($ { 0 }) ($ { 0 })) Nat Bool Bool.True` | `Bool : $ { 0 }` |
+
+The result *type* may vary with the scrutinee inside the chosen universe. Suppose instead that `Q b : $ { level b }`, with `level Bool.True = 0` and `level Bool.False = 3`. Passing `Q` to `caseAt 0` fails even when the final argument is `Bool.True`. The motive has to check at level zero for a fresh Boolean.
+
+On replay, compare the levels of corresponding neutral eliminations by ordinary level conversion. Specialization substitutes throughout the elimination, including in the level expression, preserving outer binder references. For a [vector](indexed-elimination.md#vectors), the step receives `P k tail` and returns `P (S k) (Cons k x tail)`. Both live at the caller’s level even though the length changes. The [Agda fixture](../../examples/UniverseBounds.agda) checks that step on a singleton, both Boolean reductions at an open level, and the two concrete calls above. It maps each natural to an Agda level with `asLevel`. [Agda universe levels](https://agda.readthedocs.io/en/v2.8.0/language/universe-levels.html)
 
 ## Natural numbers
 
