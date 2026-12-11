@@ -58,3 +58,45 @@ Under a lambda or local binding, extend the correspondence with the new binder a
 The [checked translation](../examples/RetainedArguments.agda) returns a smaller term and a derivation for every successful translation. The proof follows the [evaluator](core/kernel-inductives.md#evaluating-closed-natural-number-programs) through application, local definitions, and every iteration of a recursor. Related closures carry corresponding bodies and captured environments. Applying them to related arguments yields related results. At `Nat`, related results are the same numeral. For inputs that agree with the choices in the table, evaluation before and after translation gives that numeral.
 
 This test is sufficient for removing slots in this fragment. For example, `{ ignored = u; x }` still mentions `u`, and the test declines to omit an unknown `u`. The evaluator returns `x` for every `u`. Once an optimizer removes the unused pure initializer, the translation can omit the slot. Checking type-dependent layouts, safe captures, observable cleanup, and storage limits remains part of the [entry contract](compilation.md#erasure-and-storage-at-an-entry-point).
+
+## Erasing a permit that still owes a return
+
+Suppose an owning scope receives a pair of independently owned permits. Each permit occupies zero payload bytes on this target. One belongs to the left issuer and the other to the right issuer. Each issuer expects one return. The body chooses which permit to move into its result. Here `p` is the pair, and `Kept` has one constructor for each permit type.
+
+```sigmal
+^ keepLeft {
+    True => Kept.Left p.left;
+    False => Kept.Right p.right;
+}
+```
+
+The scope’s explicit resource handler returns the remaining permit on normal exit, before delivering the result. The caller records a mark and then returns the permit it received. Both returns complete synchronously and succeed in this example. Checking the match constructs no issuer event. The events arise when the handler executes the computation. [Partial moves](owned-fields.md#moving-one-field-of-a-record) · [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
+
+| Choice | At producer exit | Caller’s next event | On releasing the result |
+| --- | --- | --- | --- |
+| Keep left | Return right | Mark | Return left |
+| Keep right | Return left | Mark | Return right |
+
+The lowered producer can omit the pair’s empty payloads from its internal call and return the selected side as a Boolean. Its consumer can then call the correct issuer. The checked transfer accounts for who owns each permit. If two results are live, each must retain its own choice or the consumer must be able to recover it. For example, keep left in the first call and right in the second. After the mark, releasing the results in their original order must return left and then right. Using the most recent choice for both would return right twice.
+
+A specialization that knows the side can call the issuer directly. Across a boundary that accepts either result, the implementation must preserve enough information to distinguish the two calls to the release operation. It can use a tag, a captured issuer, or a specialized continuation if the agreed calling convention permits it. The empty payload alone conveys no such information. [Zero-stride elements](buffers.md#elements-with-zero-storage-stride) · [Published ABI versions](ffi.md#published-abi-versions)
+
+The [Rust fixture](../examples/permit-erasure.rs) implements the owning pair and the lowered calls. A separately compiled [C caller](../examples/check-permit-erasure.c) supplies the issuer callbacks and their log. The caller passes a C Boolean for the side and lends a live, aligned `uint32_t` log exclusively for each call. It checks the two traces above and all four pairs of choices in both release orders. From a directory containing both files, run the native check as follows.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 permit-erasure.rs -o permits.o
+cc -std=c99 -O2 check-permit-erasure.c permits.o -o check-permits
+./check-permits
+```
+
+For bare wasm32, compile both objects for that target and export the same check.
+
+```sh
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 permit-erasure.rs -o permits.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c99 -O2 -c check-permit-erasure.c -o caller.o
+wasm-ld --no-entry --export=check_permits permits.o caller.o -o permits.wasm
+wasm-interp permits.wasm --run-all-exports
+```
+
+The native caller exited with zero and the Wasm export returned zero. As a control, pass the second result’s tag to both final calls in the C caller. Both targets then report 2 at the trace comparison.
