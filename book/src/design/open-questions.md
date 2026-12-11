@@ -107,6 +107,7 @@ The [specification gaps for implementers](implementation-gaps.md) include questi
 | 95 (settled) | [Which `=` starts the initializer when the annotation is a match with a lambda in its header?](core/matches.md#a-lambda-inside-the-header-of-an-annotated-definition) | The unfinished match consumes its header and arms. The lambda can have its own body, and the `=` after the complete annotation starts the initializer. |
 | 96 (settled) | [Which binding does a leading doc comment describe?](core/source-tokens.md#which-binding-a-doc-comment-describes) | It describes the following named definition, including when the comment starts on the previous definition’s line. |
 | 97 (settled) | [Can a later field constrain the type of an earlier initializer?](core/syntax.md#when-a-later-field-determines-an-earlier-fields-type) | Yes. Use the later call’s argument type and ordinary reduction, then emit well-scoped local bindings in written order. |
+| 98 (settled) | [May `&@ x` call a function named `&@`?](core/syntax.md#nominal-markers-in-operand-and-key-positions) | Quote `&@` or `#@` to call a binding with that name. At the start of an operand the bare markers introduce nominal types. After a dot they name fields. |
 
 ## Core and proof checking
 

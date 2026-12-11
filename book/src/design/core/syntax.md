@@ -243,9 +243,22 @@ Box = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
 Box
 ```
 
-Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The exact symbolic runs `&@` and `#@` introduce the forms when followed by their identity operand and brace body. A quoted marker can name an ordinary function, as in `` `&@` x ``. Whether an unquoted marker can also make this call when no type body follows remains open. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
+Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
 
 A producer whose entire source is `#@{} { Ready; }` returns a type directly. The omitted result of `Ready` refers to that family through its internal self binder. Given the producer at `.status`, a consumer can write `S = .status; ready : S = S.Ready; ready`. The constructor key is available through `S` even though the producer introduced no lexical type or constructor name.
+
+#### Nominal markers in operand and key positions
+
+At the start of any operand, the exact unquoted token `&@` or `#@` starts a nominal type and requires its identity and body. This also applies to arguments and match headers. Thus `&@ x` is incomplete even if the current scope binds a function named `&@`. Quote the name to call that function. After a dot, either token supplies the field key directly.
+
+```sigmal
+&@ = \ (x : Nat) -> Nat = x;
+#@ = \ (_ : Nat) -> Nat = 9;
+r = &{ &@ = `#@`; #@ = `&@`; };
+&{ direct = `&@` 7; first = r.&@ 7; second = r.#@ 11; }
+```
+
+With `Nat` in scope, the unit returns 7, 9, and 11 respectively. The two definitions and the field labels put the markers in name positions. A longer symbolic run such as `&@@` is an ordinary identifier even at the start of an operand. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
 
 ### Destructuring nominal values
 

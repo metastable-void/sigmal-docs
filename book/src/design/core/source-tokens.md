@@ -88,7 +88,7 @@ Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole
 
 The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The default formatter can add spaces while preserving the tokens.
 
-A nominal type uses the exact run `&@` or `#@`. In `&@ @{} {}`, whitespace separates the record marker from the explicit fresh identity. Joining those runs as `&@@` gives one ordinary identifier. The compact spelling `&@{} {}` ends the marker with a brace, so the lexer can recognize it directly. [Nominal type expressions](syntax.md#nominal-type-expressions)
+At the start of an operand the parser reserves the exact runs `&@` and `#@` for nominal types. After a dot, either run names a projected field. In `&@ @{} {}`, whitespace separates the record marker from the explicit fresh identity. Joining those runs as `&@@` gives one ordinary identifier. The compact spelling `&@{} {}` ends the marker with a brace, so the lexer can recognize it directly. [Nominal markers in operand and key positions](syntax.md#nominal-markers-in-operand-and-key-positions)
 
 After a dot, the parser expects a key. In `r.&{`, the tokens after `r` are `.`, `&`, and `{`. The projection takes `&` as its field name. An enclosing match can then take the brace for its arms. [Match headers](matches.md#where-a-match-header-ends)
 
