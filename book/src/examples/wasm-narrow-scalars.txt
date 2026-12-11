@@ -1,0 +1,48 @@
+//--- narrow.c
+#include <stdint.h>
+
+static const int8_t signed_bytes[] = { INT8_MIN, 0 };
+static const uint8_t unsigned_bytes[] = { UINT8_MAX, 0 };
+static const int16_t signed_shorts[] = { INT16_MIN, 0 };
+static const uint16_t unsigned_shorts[] = { UINT16_MAX, 0 };
+
+int8_t read_s8(unsigned i) { return signed_bytes[i & 1]; }
+uint8_t read_u8(unsigned i) { return unsigned_bytes[i & 1]; }
+int16_t read_s16(unsigned i) { return signed_shorts[i & 1]; }
+uint16_t read_u16(unsigned i) { return unsigned_shorts[i & 1]; }
+
+struct S8 { int8_t value; };
+
+int widen_member(struct S8 box) { return box.value; }
+
+extern int inspect(int8_t, uint8_t, int16_t, uint16_t);
+
+int send(unsigned i) {
+    return inspect(read_s8(i), read_u8(i), read_s16(i), read_u16(i));
+}
+
+//--- imports
+inspect
+//--- host.wast
+(module
+  (func (export "inspect")
+    (param $s8 i32) (param $u8 i32) (param $s16 i32) (param $u16 i32)
+    (result i32)
+    (i32.and
+      (i32.and
+        (i32.eq (local.get $s8) (i32.const -128))
+        (i32.eq (local.get $u8) (i32.const 255)))
+      (i32.and
+        (i32.eq (local.get $s16) (i32.const -32768))
+        (i32.eq (local.get $u16) (i32.const 65535))))))
+(register "env")
+
+//--- checks.wast
+(assert_return (invoke "send" (i32.const 0)) (i32.const 1))
+(assert_return (invoke "send" (i32.const 1)) (i32.const 0))
+(assert_return (invoke "read_s8" (i32.const 0)) (i32.const -128))
+(assert_return (invoke "read_u8" (i32.const 0)) (i32.const 255))
+(assert_return (invoke "read_s16" (i32.const 0)) (i32.const -32768))
+(assert_return (invoke "read_u16" (i32.const 0)) (i32.const 65535))
+(assert_return (invoke "widen_member" (i32.const 0x12345680)) (i32.const -128))
+(assert_return (invoke "widen_member" (i32.const 0xffffff7f)) (i32.const 127))

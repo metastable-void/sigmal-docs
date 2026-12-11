@@ -59,6 +59,35 @@ cc -std=c11 -O2 caller.c flags.o -o check-flags
 
 For bare Wasm, add `--target wasm32-unknown-unknown` to the Rust command and link the object with `wasm-ld --no-entry --export=decode_word flags.o -o flags.wasm`. Disassemble the module with `wasm-dis flags.wasm -o flags.wat`. Append `word-assertions.wast` to the module text and run the combined script with `wasm-shell`.
 
+### Narrow integers in wasm32 C calls
+
+A binding using version 1 of the wasm32 Basic C ABI must record the width and signedness of each integer parameter and result. For an individual 8- or 16-bit integer, the caller extends the argument to `i32`, and the callee extends the result to `i32`. Both use sign extension for a signed type and zero extension for an unsigned type. The following words show what a Wasm host must pass or can expect back. [WebAssembly Basic C ABI, scalar classification](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#classification-of-scalar-types)
+
+| C type | Example C value | Wasm `i32` (hex) |
+| --- | ---: | --- |
+| `int8_t` | −128 | `FFFFFF80` |
+| `uint8_t` | 255 | `000000FF` |
+| `int16_t` | −32768 | `FFFF8000` |
+| `uint16_t` | 65535 | `0000FFFF` |
+
+For example, an import taking `int8_t` and returning `int` has the same Wasm function type as one taking `uint8_t` and returning `int`. A host that checks only the Wasm type can instantiate either one. When the low byte is `80`, the signed binding supplies `FFFFFF80` and the unsigned binding supplies `00000080`. A C ABI receiver may rely on the sender's extension. To accept arbitrary host words safely, expose a [bare word entry](#passing-a-boolean-or-decoding-a-numeric-flag) and give it a decoding rule. For example, an entry that requires a canonical signed byte checks that sign-extending the low eight bits reproduces the entire input before constructing the value.
+
+A struct containing just one `int8_t` field and having the same size as that field also travels in one `i32`. Its upper 24 bits are unspecified. A function returning that field as C `int` must therefore produce −128 for `0x12345680` and 127 for `0xFFFFFF7F`. [WebAssembly Basic C ABI, aggregate classification](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#classification-of-aggregate-types)
+
+The [C and Wasm fixture](../examples/wasm-narrow-scalars.txt) checks both directions of the extension rule. A C caller sends four arguments to a hand-written Wasm function that compares all 32 bits of each. The host then checks the words returned by four C exports and passes two structs with nonzero upper bits to a fifth. To replay, split the fixture with `split-file wasm-narrow-scalars.txt inputs` and run these commands in `inputs`.
+
+```sh
+clang --target=wasm32-unknown-unknown -std=c11 -ffreestanding -O2 -c narrow.c -o narrow.o
+wasm-ld --no-entry --allow-undefined-file=imports --export=send \
+  --export=read_s8 --export=read_u8 --export=read_s16 --export=read_u16 \
+  --export=widen_member narrow.o -o narrow.wasm
+wasm-dis narrow.wasm -o narrow.wat
+cat host.wast narrow.wat checks.wast > run.wast
+wasm-shell run.wast
+```
+
+Clang 20.1.8 passed the checks at `-O0` and `-O2`. Changing only the first parameter in the C declaration of `inspect` to `uint8_t` still produced a module the host could instantiate. The first assertion then failed because the C caller sent 128 where the host expected −128.
+
 ## Binding a foreign import
 
 On targets with a C ABI, Sigmal can import and export ordinary C ABI functions whose signatures it can represent. The Sigmal caller describes the external name, target calling convention, argument and result representations, and any borrow or ownership conditions. If the caller requires a published ABI version, the import description states it. Omitting the version uses the target’s ordinary lookup for that name. A library with a matching ABI links unchanged, without a wrapper or Sigmal metadata.
