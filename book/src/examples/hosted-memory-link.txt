@@ -26,6 +26,9 @@
 LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
 
+// Only the fixture's private LLD archives bind their getenv references here.
+extern "C" char *sigmal_fixture_lld_getenv(const char *) { return nullptr; }
+
 using Bytes = std::vector<uint8_t>;
 using Inputs = std::map<std::string, Bytes>;
 
@@ -61,6 +64,12 @@ struct Request {
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
 static Request *active = nullptr;
+static bool checkCallerEnvironment = false;
+
+static bool callerSees(const char *key, const char *expected) {
+  const char *value = std::getenv(key);
+  return value && std::strcmp(value, expected) == 0;
+}
 
 static bool isTargetObject(llvm::MemoryBufferRef buffer, bool wasm) {
   auto object = llvm::object::ObjectFile::createObjectFile(buffer);
@@ -84,6 +93,10 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
 llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
 readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment) {
   require(active != nullptr, "object lookup outside a link request");
+  if (checkCallerEnvironment)
+    require(callerSees("LLD_VERSION", "sigmal-test-linker") &&
+                callerSees("LLD_REPRODUCE", "ambient.tar"),
+            "storage provider lost the caller's environment");
   auto key = name.str();
   const bool isImportList = active->list && key == "inputs.imports";
   if (isImportList) {
@@ -370,7 +383,10 @@ static void save(const char *name, const Bytes &bytes) {
   require(std::fclose(file) == 0, "cannot close returned artifact");
 }
 
-int main() {
+int main(int argc, char **argv) {
+  require(argc == 1 || (argc == 2 && std::strcmp(argv[1], "--check-caller") == 0),
+          "usage: adapter [--check-caller]");
+  checkCallerEnvironment = argc == 2;
   std::fputs("BEGIN COMPILATION\n", stderr);
   LLVMInitializeWebAssemblyTargetInfo();
   LLVMInitializeWebAssemblyTarget();

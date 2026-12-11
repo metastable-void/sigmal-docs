@@ -11,10 +11,14 @@ To run the fixture on x86-64 Linux, place the input bundle in an empty directory
 ```sh
 split-file hosted-memory-link.txt src
 lld_prefix=${LLD_PREFIX:-$(llvm-config --prefix)}
+mkdir lld
+for driver in Wasm ELF Common; do
+    llvm-objcopy --redefine-sym getenv=sigmal_fixture_lld_getenv \
+        "$lld_prefix/lib/liblld$driver.a" "lld/liblld$driver.a"
+done
 c++ $(llvm-config --cxxflags) -DNDEBUG -I"$lld_prefix/include" \
     src/adapter.cpp @src/wrap.rsp -o adapter -Wl,--start-group \
-    "$lld_prefix/lib/liblldWasm.a" "$lld_prefix/lib/liblldELF.a" \
-    "$lld_prefix/lib/liblldCommon.a" -Wl,--end-group \
+    lld/liblldWasm.a lld/liblldELF.a lld/liblldCommon.a -Wl,--end-group \
     $(llvm-config --ldflags --libs all --system-libs) -lz -lzstd
 ```
 
@@ -42,6 +46,29 @@ sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
 wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
+
+### Changing the host process environment
+
+In the private LLD archives, the build binds each direct reference to `getenv` to a function that returns a null pointer. The linker sees those settings as absent. The calling application, shared LLVM, and the C runtime keep their usual bindings. The following test covers two LLD settings.
+
+After the first run, repeat the same requests in a fresh directory. Give the process a linker version string and a destination for an archive of the inputs needed to replay the link. With `--check-caller`, the storage callback also reads both settings while LLD is running and checks that it still sees the caller’s values. Compare all three returned artifacts byte for byte and check that the linker created only the outputs the build requested.
+
+```sh
+mkdir changed
+(
+    set -eu
+    cd changed
+    LLD_VERSION=sigmal-test-linker LLD_REPRODUCE=ambient.tar \
+        strace -f -o calls.log -e trace=%file,%desc,%process ../adapter --check-caller
+    awk -f ../src/interval.awk calls.log
+    test ! -e ambient.tar
+    for artifact in returned.so returned.wasm imported.wasm; do
+        cmp "$artifact" "../$artifact"
+    done
+)
+```
+
+Linking the adapter with the original archives exposes two different failures. With only `LLD_VERSION` set, the native caller still obtained 42 and the trace check passed. The ELF `.comment` section contained `sigmal-test-linker`, so the complete shared objects differed. With only `LLD_REPRODUCE` set, the Wasm driver opened `ambient.tar` for writing during compilation. Comparing the returned bytes and tracing host accesses test separate promises. [ELF version string](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/SyntheticSections.cpp#L73-L83) · [Wasm archive option](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Driver.cpp#L835-L839) · [ELF archive option](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/Driver.cpp#L469-L473)
 
 ## Running the backends in a guest without a filesystem
 
