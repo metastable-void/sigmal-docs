@@ -56,6 +56,24 @@ For a concrete example, let a handle contain a grant and a Boolean mark. Reissui
 
 The [Agda fixture](../examples/IndexedTransfer.agda) replays the client with a typed accessor for each projection and a constructor function for the result. Its usage check follows the resulting typing derivation. It checks the successful transfers, the two uses of the spent owner, and the failed index conversion. It proves the counterexample for an operation that clears the mark and constructs an input for the one that sets it. It assumes the accessor and constructor contracts for this single grant. It leaves whole moves of intact packets outside the modeled fragment. General field layout and the validity of a provider's safe contract still require their own checks. [Safe interfaces](ownership.md#what-a-safe-interface-must-preserve)
 
+### Selecting the same field twice
+
+Suppose `q` is the packet above, with a copyable stamp and an independently owned handle. The same selection works on a branded packet with those field contracts. This block returns a stamp of type `Stamp q.handle`.
+
+```sigmal
+alias = .std.core.TextSym "stamp";
+{
+    &{ stamp = alias; @{ alias } = b; } = q;
+    alias
+}
+```
+
+Both selectors resolve before either destination name enters scope. Inside `@{ alias }`, `alias` denotes the outer symbol. After the binding it denotes the first copy of `q.stamp`, and `b` holds the second. The outer scope still owns `q.handle`.
+
+Now change `"stamp"` to `"handle"` and `stamp = alias` to `handle = alias`. The first projection transfers the handle to the local `alias`. The second would move the same grant again, so the block fails the usage check even though it returns only the first local. Selecting the handle once and returning it succeeds.
+
+The [Agda fixture](../examples/IndexedTransfer.agda) takes resolved keys and destination names for the two selections. It rejects a missing field or duplicate destination, emits the local bindings in written order, and checks them with the ordinary type and usage rules. The two copies check at the dependent stamp type. The double move passes ordinary typing and fails usage checking. In the pure core, substituting both local definitions reduces the result to the first projection. A checker that inspected only that result would accept the double move. [Selective binding expansion](core/syntax.md#destructuring-bindings)
+
 ### Cleanup after destructuring
 
 Suppose a scope owns a nominal record `p` with independently owned fields `left` and `right`. Its handler can close either handle. The body `{ &{ ... } = p; left }` transfers the left handle to the result. The wildcard also binds `right`. On normal exit the handler closes the right handle once, even though the body never mentions that name. The expanded field projections owe the same cleanup. If the record's contract requires closing the intact pair, this body fails the ownership check. A caller can use the pair's checked split if its interface supplies one.

@@ -7,7 +7,7 @@ open import FunctionConversion using (U)
 open import FunctionTyping using (Context; nil; param; local)
 open import FunctionNormalization using (module WithBudget; outcome; accepted)
 open import HandleTransfer using (Role; packet; copyField; moveField; saveFn; transferFn; checkWithBudget;
-                                 checked; transferred; unavailable; unsupported; illTyped)
+                                 checked; transferred; retained; unavailable; unsupported; illTyped)
 
 -- Oldest first: H, output packet type, input packet type, Stamp, pass.
 -- Ordinary repacking uses one packet type. An input carrying a stamp for the
@@ -85,6 +85,60 @@ stamp-for-returned-value = refl
 visible-identity : checkClient (client identityPass originalIndex) (body viaPass newOwner)
                  ≡ checked transferred
 visible-identity = refl
+
+module RepeatedSelection where
+  open import Agda.Builtin.Bool using (true; false)
+  open import FunctionConversion using (_⇒_; zeta; stay)
+  open import RecordFieldComparison using (Attempt; contains; keys; andThen; invalid; done)
+  open import RecordInitializers using (Written; start; add; entries; fromOuter; wrap)
+
+  stampType = App (var 5) direct
+  stampValue = App (var 1) (var 0)
+
+  -- Keys 0 and 1 select handle and stamp in the outer packet q.
+  -- Only destination names share the namespace checked for duplicate bindings.
+  select : Written → Nat → Nat → Attempt Written
+  select earlier k name with contains name (keys (entries 0 earlier))
+  ... | true = invalid
+  ... | false = byKey k
+    where
+      bind : Term → Term → Attempt Written
+      bind A v = done (add earlier name (ren (fromOuter earlier) A) (ren (fromOuter earlier) v))
+      byKey : Nat → Attempt Written
+      byKey 0 = bind (var 8) direct
+      byKey 1 = bind stampType stampValue
+      byKey _ = invalid
+
+  -- Select k as a and j as b, then return a.
+  two : Nat → Nat → Nat → Nat → Attempt Term
+  two k a j b = andThen (select start k a) λ first →
+    andThen (select first j b) λ both → done (wrap both (var 1))
+
+  check : Term → Attempt Term → Attempt HandleTransfer.Result
+  check T code = andThen code (λ t → done (checkWithBudget 3 ordinary roles 0 T t))
+
+  duplicate-name : two 0 2 1 2 ≡ invalid
+  duplicate-name = refl
+
+  missing-field : two 0 2 3 4 ≡ invalid
+  missing-field = refl
+
+  copy-twice : check stampType (two 1 2 1 3) ≡ done (checked retained)
+  copy-twice = refl
+
+  move-once : check (var 8) (two 0 2 1 3) ≡ done (checked transferred)
+  move-once = refl
+
+  move-types : andThen (two 0 2 0 3) (λ t → done (outcome (WithBudget.replay 3 ordinary (var 8) t)))
+             ≡ done accepted
+  move-types = refl
+
+  move-twice : check (var 8) (two 0 2 0 3) ≡ done (checked unavailable)
+  move-twice = refl
+
+  -- Substituting both locals leaves the first projection, for any such terms.
+  first-result : ∀ A p B q → Let A p (Let B q (var 1)) ⇒ p
+  first-result A p B q = zeta (stay p) (zeta (stay q) (stay (var 1)))
 
 module SuppliedStamp {H : Set} (Stamp : H → Set) (pass : H → H) where
   open import Agda.Builtin.Sigma using (Σ; _,_)
