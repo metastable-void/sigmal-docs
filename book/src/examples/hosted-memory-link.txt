@@ -73,6 +73,7 @@ struct Request {
   unsigned commits = 0;
   bool suppliedExtra = false;
   ImportList *list = nullptr;
+  std::optional<size_t> outputLimit;
 };
 
 // The fixture makes serial, single-threaded calls. Each call supplies its store.
@@ -213,6 +214,8 @@ openOutput(llvm::StringRef name, size_t size, unsigned)
 llvm::Expected<std::unique_ptr<llvm::FileOutputBuffer>>
 openOutput(llvm::StringRef name, size_t size, unsigned) {
   require(active && name == "result" && size > 0, "unexpected output request");
+  if (active->outputLimit && size > *active->outputLimit)
+    return llvm::createStringError(std::errc::file_too_large, "artifact exceeds output limit");
   return std::unique_ptr<llvm::FileOutputBuffer>(new Output(*active, size));
 }
 
@@ -276,27 +279,80 @@ static int runDriver(Request &request, llvm::ArrayRef<const char *> args,
   return result.retCode;
 }
 
-static Bytes link(bool wasm, const Inputs &objects, llvm::StringRef expectedError = {}) {
+struct LinkResult {
+  int driverStatus;
+  unsigned privateCommits;
+  std::string diagnostic;
+  Bytes artifact;
+};
+
+static LinkResult finishLink(Request &request, int status, std::string diagnostic,
+                             fixture_destination *destination) {
+  if (request.list && !request.list->diagnostic.empty())
+    return {status, request.commits, std::move(request.list->diagnostic), {}};
+  if (status != 0)
+    return {status, request.commits, std::move(diagnostic), {}};
+  require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
+  if (destination) {
+    int refused = receive_fixture_output(destination, request.artifact.data(),
+                                         request.artifact.size());
+    return {status, request.commits, refused ? "destination declined artifact" : "", {}};
+  }
+  return {status, request.commits, {}, std::move(request.artifact)};
+}
+
+static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<size_t> limit = {},
+                              fixture_destination *destination = nullptr) {
   const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
                         "-o", "result", "entry.o", "member.o", "extra.o"};
   Request request{RowStore(objects), wasm, {}};
-  std::string diagnostics;
-  int status = runDriver(request, args, diagnostics);
-  if (!expectedError.empty()) {
-    if (status == 0 || !llvm::StringRef(diagnostics).contains(expectedError)) {
-      std::fprintf(stderr, "expected link failure containing '%s'\n%s",
-                   expectedError.str().c_str(), diagnostics.c_str());
+  request.outputLimit = limit;
+  std::string diagnostic;
+  int status = runDriver(request, args, diagnostic);
+  if (status == 0)
+    require(request.suppliedExtra, "link skipped required extra.o");
+  return finishLink(request, status, std::move(diagnostic), destination);
+}
+
+static Bytes link(bool wasm, const Inputs &objects, llvm::StringRef expectedError = {}) {
+  auto result = linkObjects(wasm, objects);
+  if (expectedError.empty()) {
+    require(result.driverStatus == 0, result.diagnostic.c_str());
+  } else {
+    if (result.driverStatus == 0 || !llvm::StringRef(result.diagnostic).contains(expectedError)) {
+      std::fprintf(stderr, "expected link failure containing '%s'\n%s\n",
+                   expectedError.str().c_str(), result.diagnostic.c_str());
       std::exit(EXIT_FAILURE);
     }
-    require(request.commits == 0, "failed link committed output");
-    return {};
+    require(result.privateCommits == 0 && result.artifact.empty(), "bad input produced output");
   }
-  require(status == 0, diagnostics.c_str());
-  require(request.suppliedExtra, "link skipped required extra.o");
-  require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
-  return std::move(request.artifact);
+  return std::move(result.artifact);
+}
+
+static void checkDelivery(bool wasm, const Inputs &objects, const Bytes &first) {
+  const size_t size = first.size();
+  Bytes slot(size, 0xa5);
+  const Bytes untouched = slot;
+  fixture_destination destination{slot.data(), size, 0, 0};
+
+  auto limited = linkObjects(wasm, objects, size - 1, &destination);
+  require(limited.driverStatus != 0 && limited.privateCommits == 0 && limited.artifact.empty() &&
+              llvm::StringRef(limited.diagnostic).contains("artifact exceeds output limit") &&
+              destination.calls == 0, "output limit did not stop delivery");
+
+  destination.capacity = size - 1;
+  auto refused = linkObjects(wasm, objects, size, &destination);
+  require(refused.driverStatus == 0 && refused.privateCommits == 1 && refused.artifact.empty() &&
+              refused.diagnostic == "destination declined artifact" && destination.calls == 1 &&
+              destination.offered == size && slot == untouched, "unexpected delivery on refusal");
+
+  destination.capacity = size;
+  auto accepted = linkObjects(wasm, objects, size, &destination);
+  require(accepted.driverStatus == 0 && accepted.privateCommits == 1 && accepted.diagnostic.empty() &&
+              destination.calls == 2 && destination.offered == size && slot == first,
+          "retry did not deliver the complete artifact");
 }
 
 static Bytes exercise(bool wasm) {
@@ -311,6 +367,7 @@ static Bytes exercise(bool wasm) {
   Bytes emptyObject = emit(triple, "; no definitions\n", "extra");
   objects["extra.o"] = emptyObject;
   Bytes first = link(wasm, objects);
+  checkDelivery(wasm, objects, first);
   objects.erase("member.o");
   link(wasm, objects, "cannot open member.o:");
   objects["member.o"] = emit(triple, "define i32 @unrelated() { ret i32 43 }", "member");
@@ -340,14 +397,8 @@ static Bytes exercise(bool wasm) {
   return first;
 }
 
-struct ArchiveResult {
-  int driverStatus;
-  unsigned privateCommits;
-  std::string diagnostic;
-  Bytes artifact;
-};
-
-static ArchiveResult linkArchive(const Inputs &inputs, ListFault fault = ListFault::none) {
+static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault::none,
+                              fixture_destination *destination = nullptr) {
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
@@ -358,12 +409,7 @@ static ArchiveResult linkArchive(const Inputs &inputs, ListFault fault = ListFau
   require(list.probed, "driver skipped the archive companion probe");
   bool expectRead = inputs.count("inputs.imports") != 0 && fault != ListFault::probe;
   require(list.readAttempted == expectRead, "unexpected companion read behavior");
-  if (!list.diagnostic.empty())
-    return {status, request.commits, std::move(list.diagnostic), {}};
-  if (status != 0)
-    return {status, request.commits, std::move(diagnostic), {}};
-  require(request.commits == 1 && !request.artifact.empty(), "missing Wasm module");
-  return {status, request.commits, {}, std::move(request.artifact)};
+  return finishLink(request, status, std::move(diagnostic), destination);
 }
 
 static Bytes exerciseArchive() {
@@ -372,9 +418,10 @@ static Bytes exerciseArchive() {
   store["entry.o"] = emit(triple, "define i32 @answer() { ret i32 42 }", "entry");
   auto standalone = linkArchive(store);
   require(!standalone.artifact.empty(), "confirmed absence should allow this link");
-  auto unknown = linkArchive(store, ListFault::probe);
+  fixture_destination destination{};
+  auto unknown = linkArchive(store, ListFault::probe, &destination);
   require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
-              unknown.artifact.empty() &&
+              unknown.artifact.empty() && destination.calls == 0 &&
               unknown.diagnostic == "inputs.imports: provider could not determine presence",
           "a failed probe must withhold even a completed module");
   require(linkArchive(store).artifact == standalone.artifact, "failed probe affected retry");
@@ -457,6 +504,14 @@ int main(int argc, char **argv) {
 extern "C" {
 #endif
 
+struct fixture_destination {
+    unsigned char *bytes;
+    size_t capacity;
+    unsigned calls;
+    size_t offered;
+};
+int receive_fixture_output(struct fixture_destination *, const unsigned char *, size_t);
+
 typedef int (*row_reader)(void *, const unsigned char *, size_t);
 int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *row,
                      size_t length, void *context, row_reader read);
@@ -468,6 +523,16 @@ int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *
 ;--- row.c
 #include "row.h"
 #include <string.h>
+
+int receive_fixture_output(struct fixture_destination *dest, const unsigned char *bytes, size_t size) {
+    ++dest->calls;
+    dest->offered = size;
+    if (size > dest->capacity)
+        return 1;
+    if (size)
+        memcpy(dest->bytes, bytes, size);
+    return 0;
+}
 
 int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *row,
                      size_t length, void *context, row_reader read) {

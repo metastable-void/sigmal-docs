@@ -36,7 +36,7 @@ wast2json check.wast -o check.json
 spectest-interp check.json
 ```
 
-The native and bare Wasm callers both obtained 42. Supplying conflicting files named `member.o` and `inputs.imports` in the working directory preserved the diagnostics and all three returned artifacts. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. The fixture covers ordinary object inputs and one empty Wasm archive. The guest and output-delivery tests exercise other embedding requirements.
+The native and bare Wasm callers both obtained 42. Supplying conflicting files named `member.o` and `inputs.imports` in the working directory preserved the diagnostics and all three returned artifacts. The trace showed no filesystem access or child process during the measured interval. With the final-output adapter removed, LLD opened a temporary file during the first link and the trace check failed. The hosted runtime still used allocation, synchronization, and CPU-affinity queries. The fixture covers ordinary object inputs and one empty Wasm archive.
 
 The archive build returns `imported.wasm`. Use the same module under four different hosts. WABT rejects instantiation if `env.hostValue` is absent or takes an extra `i32` argument. With the required `() -> i32` signature, hosts that return 67 and 91 give those respective results when they call `answer()`. The permission list decides whether the linker may leave the import unresolved. The instance supplies the function that actually runs.
 
@@ -47,6 +47,20 @@ sed -e '/^LINKED_MODULE$/r imported.wat' -e '/^LINKED_MODULE$/d' \
 wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
+
+### Delivering a linked artifact to a C caller
+
+The adapter retains the first successful artifact and repeats the link with two limits. The first limits the buffer LLD may allocate for the artifact. The second is the capacity of a C caller’s destination. Let `S` be the size of the first artifact. The fixture measures it separately for each target.
+
+| LLD output limit | C capacity | Link and delivery |
+| --- | --- | --- |
+| `S − 1` | `S` | The driver reports an output-limit error. There is no private commit and the receiver gets zero calls. |
+| `S` | `S − 1` | The driver succeeds and commits once. The receiver gets one call offering all `S` bytes. It declines before copying, and the request returns a delivery error. |
+| `S` | `S` | The receiver accepts all `S` bytes in one call. Its buffer matches the first artifact byte for byte. |
+
+The test fills the destination with `A5` (hex) and checks every byte after refusal. Checking capacity before copying is a property of this C receiver. An object store defines what a failed write can leave behind. With the commands above, the Wasm artifact occupied 278 bytes and the ELF shared object 2,456 bytes. Both returned 42 when called.
+
+A Wasm archive request tests why delivery must wait until the compiler has checked the provider’s status. LLD commits the module and returns success even though the provider could not establish whether a companion input exists. The C receiver gets zero calls. [Provider failure after private output](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
 ### A C provider with one reusable input buffer
 
