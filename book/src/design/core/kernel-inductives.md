@@ -48,6 +48,20 @@ Box.Wrap Nat 7
 
 After unfolding `I`, one beta step changes `I A` to `A`. The whole header is uniform, so `Box.Wrap` takes the type parameter and then its payload. The [finite checker fixture](../../examples/FunctionNormalization.agda) checks this argument comparison under a bound type variable. With the identity body already available it reports an unfinished check at zero steps and establishes conversion at one step. In contrast, the closed `0` in the result of `Vec.Nil` cannot convert to the header’s rigid length variable, so that position begins the index telescope.
 
+### When a constructor field shadows a header parameter
+
+Resolve the implicit constructor result in the family header's scope. Carry those binder references under the constructor fields when building the full signature. In this example both the header parameter and the stored field are called `n`.
+
+```sigmal
+Stamp = \ (n : Nat) -> $ { 0 } = #@{} { Mark(n : Nat); };
+read = \ (s : Stamp 3) -> Nat = ^ s { Mark(k) => k; };
+read (Stamp.Mark 3 7)
+```
+
+Renaming the stored field gives the signature `Mark : \ (stored : Nat) -> Stamp n;`. The result uses the header parameter, so `Stamp.Mark 3 7` has type `Stamp 3` and `read` returns 7. Only the stored natural appears in the pattern. The anonymous brand travels with the family.
+
+Writing the explicit signature `Mark : \ (n : Nat) -> Stamp n;` changes that result. The written `n` resolves to the field. Now the family's source argument is an index, and `Stamp.Mark 7` has type `Stamp 7`. A caller requiring `Stamp 3` rejects it. Both signatures are well formed. The [scope fixture](../../examples/ConstructorScope.agda) checks the application with two independent naturals and distinguishes the two result types.
+
 ### Where the prefix ends
 
 Suppose a family has header `Tagged tag n`, with both arguments of type `Nat`, and a single constructor `Start : Tagged tag 0;`. The uniform prefix is `tag`. The constructor call `Tagged.Start 7` has type `Tagged 7 0`, and its match pattern is just `Start`. If the author declares the arguments in the opposite order and writes `Start : Tagged 0 tag;`, zero ends the prefix at the first position. The later `tag` is now an index and is unavailable in that constructor signature. To store it, write `Start : \ (k : Nat) -> Tagged 0 k;`. The pattern for this version is `Start(k)`.

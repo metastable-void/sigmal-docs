@@ -184,7 +184,7 @@ asNat = \ (b : Bool) -> Nat = ^ b {
 asNat
 ```
 
-Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
+Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make(x : Nat)(y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`. A match arm uses `=>` between its pattern and its result. An indexed match may omit an arm when its constructor is [impossible at the scrutinee’s indices](type-system.md#coverage-for-indexed-matches). With no explicit motive, a non-dependent match has one [common result type](type-system.md#checking-a-match-result).
 
 The [match grammar](matches.md#where-a-match-header-ends) specifies how to read a match used as another match’s scrutinee or motive.
 
@@ -203,6 +203,19 @@ Both spellings elaborate directly to the same branded family application with `(
 Supply an explicit identity when separately written expressions need to agree. For example, two units can import the same local key as `.keys.user` and each evaluate `&@ @{ .keys.user } { value : Nat; }`. Both then use the same key and the same payload type.
 
 For an explicit identity, the position uses the existing key grammar. Bare `UserId` supplies the text symbol for that spelling, as in a field label. Quoting a name supplies the same text-derived key. To supply a symbol value computed by an expression, write `@{ e }` in the identity position and normalize `e : Sym`. The operand has no binding scope, even inside the body. A recursive self-reference, when present, belongs to the enclosing inductive definition.
+
+A local binding can give these two identity spellings different meanings. The following unit assumes `Nat` in scope and returns 7.
+
+```sigmal
+Tag = @{};
+Named = &@ Tag { v : Nat; };
+Local = &@ @{ Tag } { v : Nat; };
+n : Named = &{ v = 7; };
+same : &@ @{ .std.core.TextSym "Tag" } { v : Nat; } = n;
+same.v
+```
+
+The identity of `Named` is the text key for `Tag`. The identity of `Local` is the symbol from the first line. Changing the annotation of `same` to `Local` fails conversion. Quoting `Tag` in the identity of `Named` preserves its text key.
 
 | Inputs at two uses | Type comparison |
 | --- | --- |
@@ -230,7 +243,9 @@ Box = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
 Box
 ```
 
-Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The exact symbolic runs `&@` and `#@` introduce the forms when followed by their identity operand and brace body. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
+Here the surrounding definition binds `Box`. The occurrence of `Box A` in the constructor result uses the inductive self-reference of that definition. The anonymous identity introduces no recursive binding. The exact symbolic runs `&@` and `#@` introduce the forms when followed by their identity operand and brace body. A quoted marker can name an ordinary function, as in `` `&@` x ``. Whether an unquoted marker can also make this call when no type body follows remains open. The [core expansion](kernel-inductives.md#nominal-type-expressions) returns a type value and installs no global registration.
+
+A producer whose entire source is `#@{} { Ready; }` returns a type directly. The omitted result of `Ready` refers to that family through its internal self binder. Given the producer at `.status`, a consumer can write `S = .status; ready : S = S.Ready; ready`. The constructor key is available through `S` even though the producer introduced no lexical type or constructor name.
 
 ### Destructuring nominal values
 

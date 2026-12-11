@@ -111,6 +111,18 @@ module Cases where
   both-in-scope : outcome (WithBudget.replay 0 header (U 0) (Pi atZero (ren suc atN))) ≡ accepted
   both-in-scope = refl
 
+  -- Mark has one stored natural. Its implicit result still refers to header n.
+  shorthand = Pi (var 4) (ren suc atN)
+  captured = Pi (var 4) (App (var 2) (var 0))
+  -- Under the constructor binding, supply the outer natural, distinct from header n.
+  call = App (var 0) (var 3)
+
+  stored-field : outcome (WithBudget.replay 0 (param header shorthand) (ren suc atN) call) ≡ accepted
+  stored-field = refl
+
+  captured-result : outcome (WithBudget.replay 0 (param header captured) (ren suc atN) call) ≡ rejected
+  captured-result = refl
+
   -- A value at the child index zero cannot pass at the header index n.
   child = param header atZero
   different-indices : outcome (WithBudget.replay 0 child (ren suc atN) (var 0)) ≡ rejected

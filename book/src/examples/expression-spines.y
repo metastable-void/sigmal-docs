@@ -9,7 +9,7 @@ static int yylex(void);
 static void yyerror(const char *message);
 static const char *key_name(int index);
 %}
-%token NAME ATOM ARROW ARM_ARROW WILDCARD
+%token NAME ATOM ARROW ARM_ARROW WILDCARD NOMINAL_RECORD NOMINAL_INDUCTIVE
 /* At operand start a following brace belongs to the unquoted sigil. */
 %nonassoc BARE_SIGIL
 %nonassoc '{'
@@ -73,24 +73,62 @@ atom
     | '{' { puts("begin block"); } body '}' { puts("block"); }
     ;
 closed_atom
-    : key { printf("name %s\n", key_name($1)); }
+    : ordinary_key { printf("name %s\n", key_name($1)); }
+    | site
     | ATOM { printf("atom %s\n", tokens[$1] + 2); }
     | '(' expression ')'
     | '$' '{' expression '}' { puts("universe"); }
     | record
+    | '#' constructor_body { printf("inductive %d\n", $2); }
+    | NOMINAL_RECORD identity record_type_body { printf("nominal record %d\n", $3); }
+    | NOMINAL_INDUCTIVE identity constructor_body { printf("nominal inductive %d\n", $3); }
     | match
     ;
 key
+    : ordinary_key
+    | NOMINAL_RECORD
+    | NOMINAL_INDUCTIVE
+    ;
+ordinary_key
     : NAME
+    | '#' %prec BARE_SIGIL
     | '&' %prec BARE_SIGIL
     | '$' %prec BARE_SIGIL
     | '@' %prec BARE_SIGIL
     | '@' '{' expression '}' { puts("computed key"); $$ = -1; }
     ;
+site
+    : '@' '{' '}' { puts("local symbol site"); }
+    ;
+identity
+    : key { printf("identity key %s\n", key_name($1)); }
+    | site
+    | '{' '}' { puts("local symbol site"); }
+    ;
 record
-    : '&' '{' '}' { puts("empty record"); }
+    : '&' record_type_body {
+          if ($2 == 0)
+              puts("empty record");
+          else
+              printf("record type %d\n", $2);
+      }
     | '&' '{' values end_field '}' { printf("record value %d\n", $3); }
-    | '&' '{' types end_field '}' { printf("record type %d\n", $3); }
+    ;
+record_type_body
+    : '{' '}' { $$ = 0; }
+    | '{' types end_field '}' { $$ = $2; }
+    ;
+constructor_body
+    : '{' constructors '}' { $$ = $2; }
+    ;
+constructors
+    : /* empty */ { $$ = 0; }
+    | constructors constructor ';' { $$ = $1 + 1; }
+    ;
+constructor
+    : key ':' expression { printf("constructor signature %s\n", key_name($1)); }
+    | key { printf("constructor %s 0\n", key_name($1)); }
+    | key binders { printf("constructor %s %d\n", key_name($1), $2); }
     ;
 values
     : value_field { $$ = 1; }
@@ -178,9 +216,13 @@ static int yylex(void) {
         return ARROW;
     if (strcmp(s, "=>") == 0)
         return ARM_ARROW;
+    if (strcmp(s, "&@") == 0)
+        return NOMINAL_RECORD;
+    if (strcmp(s, "#@") == 0)
+        return NOMINAL_INDUCTIVE;
     if (strcmp(s, "...") == 0)
         return WILDCARD;
-    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@", s[0]) != NULL)
+    if (s[0] != '\0' && s[1] == '\0' && strchr("\\().:=;{}&,^$@#", s[0]) != NULL)
         return (unsigned char)s[0];
     fprintf(stderr, "unknown fixture token: %s\n", s);
     exit(2);
