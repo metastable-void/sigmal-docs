@@ -6,7 +6,7 @@ This chapter tracks where two implementations could still disagree about a token
 
 | To implement | First dependency | A result we could check |
 | --- | --- | --- |
-| An independent core checker | [Core judgments, primitives, and universes](#k1-a-checkable-core) | [Replay a closed identity proof](core/kernel.md#replaying-a-closed-identity-proof) and reject the same witness at zero and its successor. |
+| An independent core checker | [Core judgments, primitives, and universes](#k1-a-checkable-core) | [Replay the closed identity proof](core/kernel.md#replaying-a-closed-identity-proof). Accept the witness when both endpoints reduce to zero. Reject it when the last endpoint is the successor of zero. |
 | Source elaboration | [Source grammar and elaboration](#source-text-and-elaboration), then [resolution](#u1-resolver-contract) | Two frontends produce equivalent checkable terms for the same source, including across compile units. |
 | The unsafe execution layer | [Target primitives and memory](#m1-machine-primitives-and-authority), plus [execution](#e1-running-a-description) | A model and a target handler agree on the result of a read through an overlapping view and the trace of two consuming reads. |
 | The safe libraries | [Ownership contracts](#o1-enforcing-safe-authority) and the lifetime of pending requests | A separately checked client cannot duplicate an exclusive action or free bytes while a device can still use them. |

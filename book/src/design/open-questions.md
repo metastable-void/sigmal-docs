@@ -1,10 +1,19 @@
 # Design decisions and open questions
 
-Each numbered decision links to the chapter that defines its rule. The sections after the table describe outstanding choices and examples a checker or backend can use to distinguish them.
-
-The [specification gaps for implementers](implementation-gaps.md) include questions that arise when two settled rules interact.
+The numbered decisions link to the chapters that define the rules. The sections below the history explain the examples behind those decisions.
 
 <a id="where-to-start"></a>
+
+## Questions still open
+
+| Topic | What the first profile settles | What remains open |
+| --- | --- | --- |
+| Universe levels | A record can store independent selectors `row : Nat` and `col : Nat` and a type at `$ { f row col }`. | Can a level depend on both `n : Nat` and `i : Fin n`, where the second selector’s type depends on the first? [Universe formation](implementation-gaps.md#k3-universe-formation) |
+| Proof exchange | A consumer checks the term at its claimed type with its transitive dependencies and the selected kernel profile. | How should producers encode that material so an independent checker can read it? [Proof replay](implementation-gaps.md#k10-trusted-code-and-proof-replay) |
+| Ownership | A checked interface can say that a function returns a shared view into either of two inputs. Both owners must stay live while the view can be used. | How should authors write usage contracts, and how should a producer encode them for a separately checked caller? [Safe interfaces](implementation-gaps.md#o1-enforcing-safe-authority) |
+| Foreign layouts | An explicit mapping describes ordinary C struct members, their offsets, and the target alignment. | How should a binding describe a packed struct or a bit-field? [Foreign bindings](implementation-gaps.md#f1-describing-a-binding) |
+
+The [implementation gaps](implementation-gaps.md) track the remaining cases by topic. For a first independent checker, start with the [closed identity proof](#what-should-be-verified-first).
 
 ## Decision history
 
@@ -228,8 +237,10 @@ The [unsigned EFI child](compilation.md#an-explicit-timestamp-in-a-firmware-imag
 
 ### What should be verified first?
 
-The concrete finite-universe fragment has a preservation proof and an executable checker for functions and local definitions. The checker can exhaust its reduction allowance. If normalization terminates on well-formed types, each input has a finite allowance at which the checker accepts or rejects it. Separate chapters specify record projection and elimination of directly positive inductive families. [Functions and local definitions](core/kernel.md#checking-raw-input) · [Termination premise](core/finite-normalization.md#typing-the-translation) · [Record rules](core/kernel-records.md) · [Constructors and recursors](core/kernel-inductives.md)
+The [closed identity unit](../examples/closed-identity.sigmal) gives a Rust implementer a small replay test. Derive the signatures of `Zero`, `Next`, and `Refl` from the resolved declarations of `Unary` and `Same`. The unit returns a reflexivity witness. Accept its claim that applying the transparent identity to `Unary.Zero` yields `Unary.Zero`. Keep the witness and change only the claim’s final endpoint to `Unary.Next Unary.Zero`. Replay must reject that claim. If the client sees only an opaque identity, the original claim also fails. If replay needs a transparent definition whose body is missing, report the unavailable dependency. The Agda fixture checks the transparent and opaque cases on resolved terms. Running the source through a Sigmal frontend and replaying its output in an independent checker remains to be done. [Replay judgments](core/kernel.md#replaying-a-closed-identity-proof) · [Agda replay fixture](../examples/ClosedIdentityReplay.agda)
 
-Independent replay should check the elaborated term and its transitive proof dependencies. For the combined kernel, higher-level formation rules and a complete proof of preservation and termination remain open. Verifying target lowering is a separate task. MetaRocq studies checking and erasure. CompCert specifies compiler correctness in terms of observable source and target behavior. [Kernel gaps](implementation-gaps.md#k1-a-checkable-core) · [MetaRocq](https://metarocq.github.io/coqcoqcorrect) · [CompCert’s verification scope](https://compcert.org/man/manual001.html)
+The finite dependent function and local-definition fragment has a preservation proof and a checker for raw input. When a bounded check finishes, its verdict persists at every larger allowance. Exhausting an allowance leaves the check unfinished. For each raw input, including an ill-typed one, some finite allowance suffices if well-typed terms in the target calculus are β-normalizing. The combined kernel still needs a proof of preservation and termination covering dependent records, inductive elimination, and inferred higher levels together. [Bounded checking](core/kernel.md#when-a-finite-allowance-settles-the-whole-check) · [Termination premise](core/finite-normalization.md#typing-the-translation) · [Kernel gaps](implementation-gaps.md#k1-a-checkable-core)
 
 The [two-byte option fixture](option-wire.md) connects a source-level proof to native and Wasm caller tests. The Agda value model proves the round trip and uniqueness of accepted encodings. Both target callers passed against a Rust implementation. Replaying the Sigmal producer through two resolver backends and running those callers against Sigmal-generated artifacts remain end-to-end tests for the reference compiler.
+
+MetaRocq studies checking and erasure. CompCert specifies compiler correctness in terms of observable source and target behavior. [MetaRocq](https://metarocq.github.io/coqcoqcorrect) · [CompCert’s verification scope](https://compcert.org/man/manual001.html)
