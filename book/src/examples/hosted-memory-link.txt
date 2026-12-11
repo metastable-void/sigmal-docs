@@ -7,6 +7,7 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
 #include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/FileOutputBuffer.h>
@@ -48,9 +49,20 @@ static void require(bool condition, const char *message) {
     fail(message);
 }
 
+using InputCallback = llvm::function_ref<bool(llvm::StringRef)>;
+using Receiver = llvm::function_ref<bool(llvm::ArrayRef<uint8_t>)>;
+
+struct CopyTo {
+  fixture_destination &slot;
+  bool operator()(llvm::ArrayRef<uint8_t> bytes) const {
+    return receive_fixture_output(&slot, bytes.data(), bytes.size()) == 0;
+  }
+};
+
 struct RowStore {
   const Inputs &rows;
   bool interruptMember = false;
+  InputCallback allowRead;
   std::array<uint8_t, 5> slot{};
 };
 
@@ -129,6 +141,8 @@ readInput(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> 
     active->list->readAttempted = true;
   }
   auto &store = active->store;
+  if (store.allowRead && !store.allowRead(key))
+    return std::make_error_code(std::errc::io_error);
   auto entry = store.rows.find(key);
   if (entry == store.rows.end())
     return std::make_error_code(std::errc::no_such_file_or_directory);
@@ -270,13 +284,16 @@ static Bytes emit(const char *triple, llvm::StringRef source, const char *label)
   return object;
 }
 
-static int runDriver(Request &request, llvm::ArrayRef<const char *> args,
-                     std::string &diagnostics) {
+static std::optional<int> runDriver(Request &request, llvm::ArrayRef<const char *> args,
+                                    std::string &diagnostics) {
+  if (active) {
+    diagnostics = "linker busy";
+    return std::nullopt;
+  }
   lld::DriverDef driver = request.wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
                                        : lld::DriverDef{lld::Gnu, lld::elf::link};
   std::string output;
   llvm::raw_string_ostream out(output), err(diagnostics);
-  require(active == nullptr, "overlapping link requests");
   active = &request;
   auto result = lld::lldMain(args, out, err, {driver});
   if (!result.canRunAgain)
@@ -286,37 +303,36 @@ static int runDriver(Request &request, llvm::ArrayRef<const char *> args,
 }
 
 struct LinkResult {
-  int driverStatus;
+  std::optional<int> driverStatus;
   unsigned privateCommits;
   std::string diagnostic;
   Bytes artifact;
 };
 
-static LinkResult finishLink(Request &request, int status, std::string diagnostic,
-                             fixture_destination *destination) {
+static LinkResult finishLink(Request &request, std::optional<int> status, std::string diagnostic,
+                             Receiver destination) {
   if (request.list && !request.list->diagnostic.empty())
     return {status, request.commits, std::move(request.list->diagnostic), {}};
-  if (status != 0)
+  if (!status || *status != 0)
     return {status, request.commits, std::move(diagnostic), {}};
   require(request.commits == 1 && !request.artifact.empty(), "missing final artifact");
   if (destination) {
-    int refused = receive_fixture_output(destination, request.artifact.data(),
-                                         request.artifact.size());
-    return {status, request.commits, refused ? "destination declined artifact" : "", {}};
+    bool accepted = destination(request.artifact);
+    return {status, request.commits, accepted ? "" : "destination declined artifact", {}};
   }
   return {status, request.commits, {}, std::move(request.artifact)};
 }
 
 static LinkResult linkObjects(bool wasm, const Inputs &objects, std::optional<size_t> limit = {},
-                              fixture_destination *destination = nullptr, bool interruptMember = false) {
+                              Receiver destination = {}, bool interruptMember = false, InputCallback allowRead = {}) {
   const char *args[] = {wasm ? "wasm-ld" : "ld.lld", "--threads=1",
                         wasm ? "--no-entry" : "-shared",
                         wasm ? "--export=answer" : "--no-undefined",
                         "-o", "result", "entry.o", "member.o", "extra.o"};
-  Request request{RowStore{objects, interruptMember}, wasm, {}};
+  Request request{RowStore{objects, interruptMember, allowRead}, wasm, {}};
   request.outputLimit = limit;
   std::string diagnostic;
-  int status = runDriver(request, args, diagnostic);
+  auto status = runDriver(request, args, diagnostic);
   if (status == 0)
     require(request.suppliedExtra, "link skipped required extra.o");
   return finishLink(request, status, std::move(diagnostic), destination);
@@ -343,19 +359,19 @@ static void checkDelivery(bool wasm, const Inputs &objects, const Bytes &first) 
   const Bytes untouched = slot;
   fixture_destination destination{slot.data(), size, 0, 0};
 
-  auto limited = linkObjects(wasm, objects, size - 1, &destination);
+  auto limited = linkObjects(wasm, objects, size - 1, CopyTo{destination});
   require(limited.driverStatus != 0 && limited.privateCommits == 0 && limited.artifact.empty() &&
               llvm::StringRef(limited.diagnostic).contains("artifact exceeds output limit") &&
               destination.calls == 0, "output limit did not stop delivery");
 
   destination.capacity = size - 1;
-  auto refused = linkObjects(wasm, objects, size, &destination);
+  auto refused = linkObjects(wasm, objects, size, CopyTo{destination});
   require(refused.driverStatus == 0 && refused.privateCommits == 1 && refused.artifact.empty() &&
               refused.diagnostic == "destination declined artifact" && destination.calls == 1 &&
               destination.offered == size && slot == untouched, "unexpected delivery on refusal");
 
   destination.capacity = size;
-  auto accepted = linkObjects(wasm, objects, size, &destination);
+  auto accepted = linkObjects(wasm, objects, size, CopyTo{destination});
   require(accepted.driverStatus == 0 && accepted.privateCommits == 1 && accepted.diagnostic.empty() &&
               destination.calls == 2 && destination.offered == size && slot == first,
           "retry did not deliver the complete artifact");
@@ -377,7 +393,7 @@ static Bytes exercise(bool wasm) {
   objects["extra.o"] = emptyObject;
   Bytes first = link(wasm, objects);
   fixture_destination receiver{};
-  auto interrupted = linkObjects(wasm, objects, {}, &receiver, true);
+  auto interrupted = linkObjects(wasm, objects, {}, CopyTo{receiver}, true);
   std::string readError = "cannot open member.o: " + std::make_error_code(std::errc::io_error).message();
   require(interrupted.driverStatus != 0 && llvm::StringRef(interrupted.diagnostic).contains(readError) &&
               interrupted.artifact.empty() && receiver.calls == 0,
@@ -413,14 +429,16 @@ static Bytes exercise(bool wasm) {
 }
 
 static LinkResult linkArchive(const Inputs &inputs, ListFault fault = ListFault::none,
-                              fixture_destination *destination = nullptr) {
+                              Receiver destination = {}) {
   const char *args[] = {"wasm-ld", "--threads=1", "--no-entry", "--export=answer",
                         "-o", "result", "entry.o", "inputs.a"};
   ImportList list{fault};
   Request request{RowStore{inputs}, true, {}};
   request.list = &list;
   std::string diagnostic;
-  int status = runDriver(request, args, diagnostic);
+  auto status = runDriver(request, args, diagnostic);
+  if (!status.has_value())
+    return finishLink(request, status, std::move(diagnostic), destination);
   require(list.probed, "driver skipped the archive companion probe");
   bool expectRead = inputs.count("inputs.imports") != 0 && fault != ListFault::probe;
   require(list.readAttempted == expectRead, "unexpected companion read behavior");
@@ -467,14 +485,14 @@ static Bytes exerciseArchive() {
   require(!standalone.artifact.empty(), "confirmed absence should allow this link");
   Bytes borrowed(standalone.artifact.size());
   fixture_destination baseline{borrowed.data(), borrowed.size(), 0, 0};
-  auto delivered = linkArchive(store, ListFault::none, &baseline);
+  auto delivered = linkArchive(store, ListFault::none, CopyTo{baseline});
   require(delivered.driverStatus == 0 && delivered.diagnostic.empty() && baseline.calls == 1 &&
               baseline.offered == borrowed.size() && borrowed == standalone.artifact,
           "borrowed callback did not receive the baseline module");
   require(check_owned_artifacts(&store, borrowed.data(), borrowed.size()) == 0,
           "C caller could not retain and release independently owned artifacts");
   fixture_destination destination{};
-  auto unknown = linkArchive(store, ListFault::probe, &destination);
+  auto unknown = linkArchive(store, ListFault::probe, CopyTo{destination});
   require(unknown.driverStatus == 0 && unknown.privateCommits == 1 &&
               unknown.artifact.empty() && destination.calls == 0 &&
               unknown.diagnostic == "inputs.imports: provider could not determine presence",
@@ -504,7 +522,7 @@ static Bytes exerciseArchive() {
           "a driver error hid the unresolved provider query");
   auto expectReadFailure = [&store] {
     fixture_destination receiver{};
-    auto failed = linkArchive(store, ListFault::read, &receiver);
+    auto failed = linkArchive(store, ListFault::read, CopyTo{receiver});
     require(receiver.calls == 0 && failed.artifact.empty() &&
                 failed.diagnostic == "inputs.imports: provider failed after the first line",
             "failed input lookup delivered an artifact or lost the input diagnostic");
@@ -610,6 +628,73 @@ static void exerciseSnapshots(bool wasm, std::map<std::string, Bytes> &artifacts
   }
 }
 
+// The nested request uses the same input keys in a different store.
+static void exerciseNested(std::map<std::string, Bytes> &artifacts) {
+  auto objectsFor = [](const char *triple, const char *member) {
+    return Inputs{{"entry.o", emitEntry(triple)}, {"member.o", emit(triple, member, "member")},
+                  {"extra.o", emit(triple, "; no definitions", "extra")}};
+  };
+  const Inputs outer = objectsFor("wasm32-unknown-unknown", "define i32 @other() { ret i32 42 }");
+  const Inputs inner = objectsFor("x86_64-unknown-linux-musl", "define i32 @other() { ret i32 41 }");
+  const Bytes wasm = link(true, outer);
+  const Bytes elf = link(false, inner);
+
+  const Inputs archive{{"inputs.a", emptyArchive},
+                       {"entry.o", emit("wasm32-unknown-unknown",
+                                        "define i32 @answer() { ret i32 41 }", "owned")}};
+  fixture_owner_pool pool{1};
+  Inputs missing = inner;
+  missing.erase("member.o");
+  unsigned attempts = 0, innerReads = 0, deliveries = 0;
+  auto countRead = [&](llvm::StringRef) { ++innerReads; return true; };
+  bool supplyMember = false;
+  auto provider = [&](llvm::StringRef key) {
+    if (key != "member.o")
+      return true;
+    ++attempts;
+    fixture_destination slot{};
+    auto nested = linkObjects(false, inner, {}, CopyTo{slot}, false, countRead);
+    require(!nested.driverStatus && nested.diagnostic == "linker busy" &&
+                nested.privateCommits == 0 && nested.artifact.empty() &&
+                innerReads == 0 && slot.calls == 0, "nested provider link did work");
+    fixture_artifact *handle = nullptr;
+    require(fixture_take_archive(&archive, &pool, 0, &handle) != 0 && !handle && pool.available == 1,
+            "busy link left an owned artifact or a reserved slot");
+    return supplyMember;
+  };
+  auto receive = [&](llvm::ArrayRef<uint8_t> bytes) {
+    ++deliveries;
+    require(bytes == llvm::ArrayRef<uint8_t>(wasm), "wrong outer offer");
+    auto failed = linkObjects(false, missing);
+    require(failed.driverStatus && *failed.driverStatus != 0 && failed.artifact.empty() &&
+                llvm::StringRef(failed.diagnostic).contains("cannot open member.o"),
+            "inner delivery link lost its input diagnostic");
+    auto nested = linkObjects(false, inner, {}, {}, false, countRead);
+    require(nested.driverStatus == 0 && nested.diagnostic.empty() && nested.artifact == elf &&
+                innerReads != 0, "nested delivery link did not use its store");
+    require(bytes == llvm::ArrayRef<uint8_t>(wasm), "nested link changed the borrowed artifact");
+    artifacts.emplace("inner.so", std::move(nested.artifact));
+    artifacts.emplace("outer.wasm", Bytes(bytes.begin(), bytes.end()));
+    return true;
+  };
+
+  auto denied = linkObjects(true, outer, {}, receive, false, provider);
+  require(denied.driverStatus && *denied.driverStatus != 0 &&
+              llvm::StringRef(denied.diagnostic).contains("cannot open member.o") &&
+              denied.artifact.empty() && attempts > 0 && deliveries == 0,
+          "outer input failure delivered an artifact or lost its diagnostic");
+  const unsigned refusedAttempts = attempts;
+  supplyMember = true;
+  auto accepted = linkObjects(true, outer, {}, receive, false, provider);
+  require(accepted.driverStatus == 0 && accepted.diagnostic.empty() && attempts > refusedAttempts &&
+              deliveries == 1, "handled busy result did not preserve the outer link");
+  fixture_artifact *handle = nullptr;
+  require(fixture_take_archive(&archive, &pool, 0, &handle) == 0 && handle && pool.available == 0,
+          "owned request did not recover after the outer link");
+  fixture_release(handle);
+  require(pool.available == 1, "owned retry did not return its slot");
+}
+
 static void save(const char *name, const Bytes &bytes) {
   auto file = std::fopen(name, "wb");
   require(file != nullptr, "cannot open returned artifact");
@@ -618,18 +703,20 @@ static void save(const char *name, const Bytes &bytes) {
 }
 
 int main(int argc, char **argv) {
-  enum { links, snapshots, objectsOnly } mode = links;
+  enum { links, snapshots, objectsOnly, nestedLinks } mode = links;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--check-caller") == 0)
       checkCallerEnvironment = true;
     else if (std::strcmp(argv[i], "--stable-rows") == 0)
       stableRows = true;
-    else if (std::strcmp(argv[i], "--snapshots") == 0 && mode != objectsOnly)
+    else if (std::strcmp(argv[i], "--snapshots") == 0 && (mode == links || mode == snapshots))
       mode = snapshots;
-    else if (std::strcmp(argv[i], "--objects") == 0 && mode != snapshots)
+    else if (std::strcmp(argv[i], "--objects") == 0 && (mode == links || mode == objectsOnly))
       mode = objectsOnly;
+    else if (std::strcmp(argv[i], "--nested") == 0 && (mode == links || mode == nestedLinks))
+      mode = nestedLinks;
     else
-      fail("usage: adapter [--check-caller] [--stable-rows] [--snapshots | --objects]");
+      fail("usage: adapter [--check-caller] [--stable-rows] [--snapshots | --objects | --nested]");
   }
   std::fputs("BEGIN COMPILATION\n", stderr);
   LLVMInitializeWebAssemblyTargetInfo();
@@ -644,6 +731,8 @@ int main(int argc, char **argv) {
   if (mode == objectsOnly) {
     artifacts.emplace("answer-wasm.o", emitEntry("wasm32-unknown-unknown"));
     artifacts.emplace("answer-elf.o", emitEntry("x86_64-unknown-linux-musl"));
+  } else if (mode == nestedLinks) {
+    exerciseNested(artifacts);
   } else if (mode == snapshots) {
     exerciseSnapshots(true, artifacts);
     exerciseSnapshots(false, artifacts);

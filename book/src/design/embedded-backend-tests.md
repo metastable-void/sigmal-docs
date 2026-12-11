@@ -121,6 +121,27 @@ The test fills the destination with `A5` (hex) and checks every byte after refus
 
 A Wasm archive request tests why delivery must wait until the compiler has checked the provider’s status. LLD commits the module and returns success even though the provider could not establish whether a companion input exists. The C receiver gets zero calls. [Provider failure after private output](compiler-library.md#when-the-provider-cannot-finish-a-lookup)
 
+### Linking from an input provider or an output receiver
+
+Run the hosted adapter with `--nested`. Its Wasm request and its ELF request use separate stores with the same three keys, `entry.o`, `member.o`, and `extra.o`. Wasm’s `member.o` defines `other` to return 42. ELF’s returns 41.
+
+During the Wasm lookup of `member.o`, the provider asks the adapter for an ELF link. The adapter reports `linker busy` without calling the inner provider or offering an artifact. An attempt to take an owned artifact also returns an empty output slot and leaves the handle pool available. On the first run the outer provider declines the lookup. Its caller receives a diagnostic naming `member.o` and no artifact. On the second run the provider supplies the row despite the busy result, and the Wasm link finishes.
+
+While borrowing the Wasm output, the receiver tries the ELF link with `member.o` missing, gets an input diagnostic, and retries with the complete ELF store. It checks the Wasm bytes before and after those calls against a separate link of the outer store. Once the outer request returns, the same owned request succeeds and releasing the handle returns its slot. The following commands call each result. [Callback timing and shared linker state](compiler-library.md#calling-the-linker-from-a-host-callback)
+
+```sh
+strace -f -o nested.log -e trace=%file,%desc,%process ./adapter --nested
+awk -f src/interval.awk nested.log
+wasm2wat outer.wasm -o outer.wat
+cat outer.wat src/answer.wast > outer.wast
+wast2json outer.wast -o outer.json
+spectest-interp outer.json
+cc -DEXPECTED_ANSWER=41 src/caller.c ./inner.so -o check-inner
+./check-inner
+```
+
+The callers obtained 42 and 41. Repeating with `--nested --stable-rows` produced the same two artifacts byte for byte. Keeping the backend reserved through delivery made the inner link report busy when it should have reached its provider and diagnosed the missing member.
+
 ### Keeping an artifact after the request
 
 The C caller in the [hosted fixture](../examples/hosted-memory-link.txt) reserves one handle slot and takes ownership of a Wasm module. While it holds that module, another request finds the pool full and returns an error before linking. The caller adds a slot and tries a request whose archive companion lookup fails. This time LLD finishes the module. The adapter discards it, returns the slot to the pool, and gives the caller a null handle. Both errors leave the first module readable.

@@ -146,6 +146,14 @@ If `canRunAgain` is false, LLD warns that memory may be corrupt and directs the 
 
 A kernel port must document what happens if the backend can no longer run or exhausts its heap. With the compiler and kernel in one address space, a fatal failure can also end the caller’s execution. A port that promises recovery must explain how the caller, its allocator, and any artifacts it still owns survive the failure.
 
+### Calling the linker from a host callback
+
+Consider a Wasm link whose storage provider tries to link an ELF image while looking up `member.o`. Both drivers in LLD 20.1.8 use the same current-link context. A second compiler instance linked to that copy of LLD still shares the context. Waiting for the Wasm call to finish would leave the only thread waiting for its own provider to return. [LLD’s current-link context](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/Common/CommonLinkerContext.cpp#L16-L46)
+
+The single-threaded hosted adapter returns a busy diagnostic directly to the nested caller before entering LLD. The inner provider and artifact receiver get zero calls. The outer provider can supply its row and let the Wasm link finish, or it can report that it could not finish the lookup. In the latter case, the Wasm request gets its own input diagnostic. A retry that needs this driver can run after the outer link releases it.
+
+Artifact delivery happens later. LLD has returned, the adapter has checked `canRunAgain` and the request owns the completed bytes. In this adapter the host can inspect the offered Wasm image, make another link request with its own storage, then read the same Wasm bytes before the callback returns. An error from the inner request belongs to its caller. For a port that emits diagnostics through callbacks, whether the backend is still active at the time of the callback matters too. The public Rust and C APIs have yet to settle which nested requests every port must accept. [Nested callback fixture](embedded-backend-tests.md#linking-from-an-input-provider-or-an-output-receiver)
+
 ### Taking ownership of an artifact
 
 For a request that produces an artifact, the C caller selects exactly one delivery mode before compilation starts. It can borrow the bytes in a callback or take an owned buffer. The Rust interface exposes the same choice. Selecting both modes or omitting the selection makes an artifact request invalid. A check-only request needs neither. Both modes use the same completed output and return identical bytes for the same reproducible build. The compiler finishes all input, backend, and delivery preparation that can fail before handing over the result.
