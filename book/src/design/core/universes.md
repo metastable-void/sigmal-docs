@@ -23,6 +23,8 @@ The last line returns `$ { 0 }`. The checker unfolds `count`, reduces `count two
 
 Finite universes are exact. A term whose type is `$ { i }` checks at an expected universe `$ { j }` when the checked level expressions convert. Two expressions that normalize to the same numeral meet that requirement. A generic caller can also [forward the same static expression](kernel-records.md#forwarding-a-stored-level) on both sides. Knowing only that `i < j` leaves the required conversion unproved. This rule applies to arguments, result annotations, fields, and lexical default lookup.
 
+For closed level expressions built from functions, local definitions, and nondependent recursion over standard naturals, comparing the two computed numerals decides conversion in that fragment. The same check works when the recursion builds a function and the level expression applies it. [Closed natural-number conversion](kernel-inductives.md#deciding-conversion-for-closed-natural-numbers)
+
 To use a small type at a higher finite level, explicitly construct its **lift**. For finite levels `i < j` and `A : $ { i }`, the lifted type lives in `$ { j }`. It has an introduction map from `A` and an elimination map back to `A`. Unwrapping a just-wrapped value computes to the original value. A one-constructor family declared in the destination universe can provide these operations in a library. The following names stand for a lift from level zero to level one and its operations.
 
 | Expression | Judgment |

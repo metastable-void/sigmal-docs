@@ -425,6 +425,16 @@ The proof associates a property with each type. At `Nat` the value is already a 
 
 One test binds three and doubles it by recursion, obtaining six. Another recurses three times to build a *function* that adds three, then applies it to two and obtains five. A predecessor test returns two for three and proves that returning three would contradict the evaluation rules. This proof establishes termination and determinism for the stated evaluation strategy. Checking conversion under dependent binders and proving termination for every kernel reduction sequence remain separate obligations.
 
+### Deciding conversion for closed natural numbers
+
+When two checked, closed `Nat` expressions use only the fragment above, the checker can evaluate each and compare the resulting numerals. Equal results give a conversion derivation. Unequal results rule out every typed derivation in the fragment, including one that uses the equations backwards or under a lambda. For example, doubling three by recursion converts to the successor of the result of applying `addThree` to two. It cannot convert to `addThree` applied to two, which gives five. The intermediate function `addThree` is itself built by recursion. [Checked conversion procedure](../../examples/NaturalConversion.agda)
+
+Two facts justify the comparison. First, each evaluation derives a conversion from the input to its result. To turn a closure back into a term, substitute its captured values for the free variables of its body, keeping its parameter bound. The β-step then gives the same term as substituting the argument and the captured values into the original body in one pass. The derivation for the body supplies the remaining steps. At a successor, the recursor equation supplies both the predecessor and the recursive result to the step.
+
+Second, different numerals cannot convert. Interpret `Nat` as the natural numbers, functions by application, and the recursor by iteration with the predecessor available at each step. Each typed equation preserves this interpretation. At a function type the proof relates outputs whenever the inputs are related. At `Nat` the relation is ordinary equality of numbers. Thus a conversion between the original terms would give an equality between their numerals. The proof uses this relation to distinguish numerals. Sigmal’s [conversion rules for functions](type-system.md#conversion-and-proofs) still apply. [Harper on natural numbers and higher-order primitive recursion](https://www.cambridge.org/core/books/abs/practical-foundations-for-programming-languages/system-t-of-higherorder-recursion/55B39640E68A73C94CF194C6180212C8)
+
+The procedure takes closed terms of the standard `Nat` type after checking. An opaque `h : Nat -> Nat` leaves `h 0` outside its domain. A checker comparing such open or opaque terms uses the [ordinary neutral-term rules](kernel.md#comparing-applications-of-an-assumed-function).
+
 ## Indexed families
 
 The [indexed elimination chapter](indexed-elimination.md) derives the kernel branches for matches whose coverage or result depends on an index.
