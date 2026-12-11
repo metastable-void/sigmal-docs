@@ -3,6 +3,7 @@
 module FieldSiteExchange where
 
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Unit using (⊤; tt)
 open import FunctionTerms using (List; []; _∷_; Nat; _≡_; refl; _∙_; cong; sym)
 open import FunctionConversion using (Empty)
@@ -11,18 +12,20 @@ open import FunctionNormalization using (absurd; natEq)
 
 -- Field labels have been resolved and checked for duplicates. A Path is
 -- relative to the enclosing declaration, whose logical identity is fixed.
-module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b)) where
-  data Path : Set where
-    root : Path
-    fieldOf : Path → K → Path
+data Path (K : Set) : Set where
+  root : Path K
+  fieldOf : Path K → K → Path K
 
+module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b)) where
   -- A local reference in the open template, or an already resolved outside value.
   data Ref : Set where
-    local : Path → Payload → Ref
+    local : Path K → Payload → Ref
+    wraps : Path K → Ref → Ref
     outside : External → Ref
 
   data Init : Set where
     fresh : Payload → Init
+    wrapAt : K → Init
     use : K → Init
 
   data Entry : Set where
@@ -35,8 +38,13 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
   ... | yes _ = just v
   ... | no _ = env x
 
-  resolve : Path → K → Init → Scope → Maybe Ref
+  wrapRef : Path K → Maybe Ref → Maybe Ref
+  wrapRef site (just v) = just (wraps site v)
+  wrapRef site nothing = nothing
+
+  resolve : Path K → K → Init → Scope → Maybe Ref
   resolve p k (fresh body) env = just (local (fieldOf p k) body)
+  resolve p k (wrapAt x) env = wrapRef (fieldOf p k) (env x)
   resolve p k (use x) env = env x
 
   data Observation : Set where
@@ -44,7 +52,7 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
     result : Maybe Ref → Observation
 
   -- A successful run gives the final scope. Query its declared keys for the record.
-  run : Path → Scope → List Entry → K → Observation
+  run : Path K → Scope → List Entry → K → Observation
   run p env [] x = result (env x)
   run p env ((k := i) ∷ rest) x with resolve p k i env
   ... | nothing = unbound
@@ -60,6 +68,7 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
 
   resolve-agrees : ∀ {e f} → e ≈ f → ∀ p k i → resolve p k i e ≡ resolve p k i f
   resolve-agrees agree p k (fresh body) = refl
+  resolve-agrees agree p k (wrapAt x) = cong (wrapRef (fieldOf p k)) (agree x)
   resolve-agrees agree p k (use x) = agree x
 
   run-agrees : ∀ {e f} → e ≈ f → ∀ p row x → run p e row x ≡ run p f row x
@@ -71,11 +80,15 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
 
   noRead : Init → K → Set
   noRead (fresh body) k = ⊤
+  noRead (wrapAt x) k = x ≡ k → Empty
   noRead (use x) k = x ≡ k → Empty
 
   unaffected : ∀ p k i other v env → noRead i other →
                resolve p k i (put other v env) ≡ resolve p k i env
   unaffected p k (fresh body) other v env independent = refl
+  unaffected p k (wrapAt x) other v env independent with same x other
+  ... | yes eq = absurd (independent eq)
+  ... | no _ = refl
   unaffected p k (use x) other v env independent with same x other
   ... | yes eq = absurd (independent eq)
   ... | no _ = refl
@@ -89,6 +102,18 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
   miss x k v env different with same x k
   ... | yes eq = absurd (different eq)
   ... | no _ = refl
+
+  snoc : List Entry → Entry → List Entry
+  snoc [] e = e ∷ []
+  snoc (a ∷ rest) e = a ∷ snoc rest e
+
+  append-fresh : ∀ p env row k body x → (x ≡ k → Empty) →
+    run p env (snoc row (k := fresh body)) x ≡ run p env row x
+  append-fresh p env [] k body x different =
+    cong result (miss x k (local (fieldOf p k) body) env different)
+  append-fresh p env ((l := i) ∷ rest) k body x different with resolve p l i env
+  ... | nothing = refl
+  ... | just v = append-fresh p (put l v env) rest k body x different
 
   commute : ∀ k l a b env → (k ≡ l → Empty) →
             put l b (put k a env) ≈ put k a (put l b env)
@@ -107,8 +132,14 @@ module Fields (K Payload External : Set) (same : (a b : K) → Decide (a ≡ b))
                            | unaffected p k i l b env independent-i ∙ first =
       run-agrees (commute k l a b env different) p rest x
 
+-- Each example initializer introduces at most one site. Its normalized
+-- payload is a closed shape or a fixed wrapper over a resolved type.
+data Key : Set where
+  at : Nat → Nat → Path Nat → Nat → Key
+  over : Nat → Nat → Path Nat → Key → Key
+
 module Cases where
-  open Fields Nat Nat Nat natEq
+  open Fields Nat Nat Key natEq
   empty : Scope
   empty _ = nothing
 
@@ -138,10 +169,12 @@ module Cases where
   rebound : List Entry
   rebound = (alias := use left) ∷ (left := fresh 0) ∷ []
 
-  earlier-outer : run root (put left (outside 7) empty) rebound alias ≡ result (just (outside 7))
+  outerKey = at 2 7 root 0
+
+  earlier-outer : run root (put left (outside outerKey) empty) rebound alias ≡ result (just (outside outerKey))
   earlier-outer = refl
 
-  later-inner : run root (put left (outside 7) empty)
+  later-inner : run root (put left (outside outerKey) empty)
                     ((left := fresh 0) ∷ (alias := use left) ∷ []) alias ≡
                 result (just (local (fieldOf root left) 0))
   later-inner = refl
@@ -149,54 +182,100 @@ module Cases where
   missing-outer : run root empty rebound alias ≡ unbound
   missing-outer = refl
 
--- The two readers agree on the logical unit, owner and three public keys.
--- For this schema we can materialize the normalized owner in key order.
 module Published where
-  open Fields Nat Nat Nat natEq
+  open Fields Nat Nat Key natEq
   open Cases
 
-  data Template : Set where
-    rowOf : Ref → Ref → Ref → Template
+  -- The enclosing declaration has the stable anchor 7 in each unit.
+  finish : Nat → Ref → Key
+  finish u (local site body) = at u 7 site body
+  finish u (wraps site dependency) = over u 7 site (finish u dependency)
+  finish u (outside key) = key
 
-  data Key : Set where
-    at : Nat → Nat → Template → Path → Key
-    inherited : Nat → Key
+  matches : Nat → Nat → Bool
+  matches x k with natEq x k
+  ... | yes _ = true
+  ... | no _ = false
 
-  finish : Template → Ref → Key
-  finish body (local site _) = at 3 7 body site
-  finish body (outside id) = inherited id
+  _or_ : Bool → Bool → Bool
+  true or b = true
+  false or b = b
 
-  data Layout : List Entry → Set where
-    lr : ∀ {i j a} → Layout ((left := i) ∷ (right := j) ∷ (alias := a) ∷ [])
-    rl : ∀ {i j a} → Layout ((right := j) ∷ (left := i) ∷ (alias := a) ∷ [])
+  declared : Nat → List Entry → Bool
+  declared x [] = false
+  declared x ((k := i) ∷ rest) = matches x k or declared x rest
 
-  data Column : Set where
-    first second forwardedKey : Column
+  publish : Nat → Bool → Observation → Maybe Key
+  publish u true (result (just v)) = just (finish u v)
+  publish _ _ _ = nothing
 
-  get : Column → Template → Ref
-  get first (rowOf l r a) = l
-  get second (rowOf l r a) = r
-  get forwardedKey (rowOf l r a) = a
+  project : Nat → Scope → List Entry → Nat → Maybe Key
+  project u env row x = publish u (declared x row) (run root env row x)
 
-  project : ∀ env row → Layout row → Column → Maybe Key
-  project env row layout x with run root env row left | run root env row right | run root env row alias
-  ... | result (just l) | result (just r) | result (just a) =
-    let body = rowOf l r a in just (finish body (get x body))
-  ... | _ | _ | _ = nothing
+  appended-keys : ∀ row k i x → (x ≡ k → Empty) →
+    declared x (snoc row (k := i)) ≡ declared x row
+  appended-keys [] k i x different with natEq x k
+  ... | yes eq = absurd (different eq)
+  ... | no _ = refl
+  appended-keys ((l := a) ∷ rest) k i x different =
+    cong (λ b → matches x l or b) (appended-keys rest k i x different)
 
-  same-published-key : ∀ x → project empty before lr x ≡ project empty after rl x
-  same-published-key x = refl
+  appended-export : ∀ u env row k body x → (x ≡ k → Empty) →
+    project u env (snoc row (k := fresh body)) x ≡ project u env row x
+  appended-export u env row k body x different
+    rewrite appended-keys row k (fresh body) x different | append-fresh root env row k body x different = refl
 
-  crossed-client : project empty before lr first ≡ project empty after rl second → Empty
+  fromA = project 3 empty
+
+  public-set : ∀ x → declared x before ≡ declared x after
+  public-set x with matches x left | matches x right
+  ... | true | true = refl
+  ... | true | false = refl
+  ... | false | b = refl
+
+  same-published-key : ∀ x → fromA before x ≡ fromA after x
+  same-published-key x rewrite public-set x | reordered x = refl
+
+  crossed-client : fromA before left ≡ fromA after right → Empty
   crossed-client ()
 
-  alias-keeps-key : project empty before lr first ≡ project empty after rl forwardedKey
+  alias-keeps-key : fromA before left ≡ fromA after alias
   alias-keeps-key = refl
 
-  changed-body : let changed = (left := fresh 1) ∷ (right := fresh 0) ∷ (alias := use left) ∷ []
-                 in project empty before lr first ≡ project empty changed lr first → Empty
+  edited = (left := fresh 0) ∷ (right := fresh 1) ∷ (alias := use left) ∷ []
+
+  independent-edit : fromA before left ≡ fromA edited left
+  independent-edit = refl
+
+  alias-after-edit : fromA before alias ≡ fromA edited alias
+  alias-after-edit = refl
+
+  changed-body : fromA before right ≡ fromA edited right → Empty
   changed-body ()
 
-  imported-alias : let row = (left := fresh 0) ∷ (right := fresh 0) ∷ (alias := use 4) ∷ []
-                   in project (put 4 (outside 19) empty) row lr forwardedKey ≡ just (inherited 19)
-  imported-alias = refl
+  -- A wrapper whose payload mentions right follows the resolved dependency.
+  dependent : Nat → List Entry
+  dependent n = (right := fresh n) ∷ (left := wrapAt right) ∷ []
+
+  changed-input : fromA (dependent 0) left ≡ fromA (dependent 1) left → Empty
+  changed-input ()
+
+  through-alias : ∀ n → fromA (dependent n) left ≡
+    fromA ((right := fresh n) ∷ (alias := use right) ∷ (left := wrapAt alias) ∷ []) left
+  through-alias n = refl
+
+  imported = at 2 7 (fieldOf root right) 0
+  mixed = (left := fresh 0) ∷ (alias := use 8) ∷ []
+  fromUnit = λ u key → project u (put 8 (outside key) empty) mixed
+
+  distinct-producers : ∀ key → fromUnit 3 key left ≡ fromUnit 4 key left → Empty
+  distinct-producers key ()
+
+  independent-import : ∀ u old new → fromUnit u old left ≡ fromUnit u new left
+  independent-import u old new = refl
+
+  forwarded-import : ∀ u → fromUnit u imported alias ≡ project 2 empty before right
+  forwarded-import u = refl
+
+  private-input : ∀ u key → fromUnit u key 8 ≡ nothing
+  private-input u key = refl
