@@ -49,11 +49,40 @@ wast2json import-calls.wast -o import-calls.json
 spectest-interp import-calls.json
 ```
 
+### Linking an object returned by the hosted fixture
+
+Run `./adapter --objects` with no foreign object provider. The fixture calls LLVM, returns a relocatable object for each target, and saves the returned buffers after the measurement interval. For each object, `llvm-nm` reports a definition of `answer` and an undefined reference to `other`. The object is ready for a separate link. [Compiler request results](compiler-library.md#choosing-which-result-to-request)
+
+```sh
+strace -f -o objects.log -e trace=%file,%desc,%process ./adapter --objects
+awk -f src/interval.awk objects.log
+llvm-nm answer-wasm.o answer-elf.o
+llvm-readobj --relocations answer-wasm.o answer-elf.o
+```
+
+Using the returned objects, build the two final artifacts in a separate process. This caller supplies the foreign definition from the fixture.
+
+```sh
+llc -mtriple=wasm32-unknown-unknown -relocation-model=pic -filetype=obj src/other.ll -o other-wasm.o
+wasm-ld --no-entry --export=answer answer-wasm.o other-wasm.o -o answer.wasm
+wasm2wat answer.wasm -o answer.wat
+cat answer.wat src/answer.wast > objects.wast
+wast2json objects.wast -o objects.json
+spectest-interp objects.json
+
+llc -mtriple=x86_64-unknown-linux-musl -relocation-model=pic -filetype=obj src/other.ll -o other-elf.o
+ld.lld -shared --no-undefined answer-elf.o other-elf.o -o answer.so
+cc src/caller.c ./answer.so -o check-answer
+./check-answer
+```
+
+The trace check passed, and both callers got 42. Omitting the object that defines `other` made each linker diagnose the unresolved symbol. Rebuilding only that object to return 41 made both callers observe 41 from the original `answer` objects. The link therefore cannot establish a proof about the value returned by a foreign implementation.
+
 ### Switching revisions between object emission and linking
 
 Run `./adapter --snapshots` to build A, B, and C. The fixture starts with the resolved `U32` bias. LLVM emits the entry object before the fixture changes the live revision. LLD gets the foreign object only after the adapter verifies its bytes against the digest in the pending request. This fixture uses SHA-256. [Source units and expected results](compilation.md#one-snapshot-from-resolution-through-linking)
 
-B finishes first. The test gives it a cached copy of A’s member and a current copy of B’s. A then tries to finish with only B’s member available and reports `member.o` as unavailable for snapshot A. Supplying the saved copy of A’s member reproduces the baseline artifact byte for byte. The same replay succeeds with the live object row offline. The baseline bytes remain with the test caller for comparison.
+B finishes first. The test gives it a cached copy of A’s member and a current copy of B’s. A then tries to finish with only B’s member available and reports `member.o` as unavailable for snapshot A. Supplying the saved copy of A’s member reproduces the baseline artifact byte for byte. The same replay succeeds with the live object row offline. C has A’s emission inputs and B’s foreign object. Linking C once with A’s retained entry object and once with a freshly emitted entry produces identical final bytes.
 
 Use independent callers to check the result for each snapshot on both targets. Run these commands beside the adapter built above.
 

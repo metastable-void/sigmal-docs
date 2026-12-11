@@ -360,11 +360,14 @@ static void checkDelivery(bool wasm, const Inputs &objects, const Bytes &first) 
           "retry did not deliver the complete artifact");
 }
 
+static Bytes emitEntry(const char *triple) {
+  return emit(triple, "declare i32 @other()\n"
+                      "define i32 @answer() { %x = call i32 @other() ret i32 %x }", "entry");
+}
+
 static Bytes exercise(bool wasm) {
   const char *triple = wasm ? "wasm32-unknown-unknown" : "x86_64-unknown-linux-musl";
-  Inputs objects;
-  objects["entry.o"] = emit(triple, "declare i32 @other()\n"
-                            "define i32 @answer() { %x = call i32 @other() ret i32 %x }", "entry");
+  Inputs objects{{"entry.o", emitEntry(triple)}};
   // The exclamation mark is outside the source range.
   llvm::StringRef source = "define i32 @other() { ret i32 42 }!";
   Bytes member = emit(triple, source.drop_back(), "member");
@@ -580,8 +583,13 @@ static void exerciseSnapshots(bool wasm, std::map<std::string, Bytes> &artifacts
   require(offline.id == "A" && offline.artifact == baseline.artifact, "offline replay changed A");
 
   row = &nine;
-  const auto mixed = finish(begin(c));
+  const auto rebuilt = begin(c);
+  require(rebuilt.entry == inFlight.entry, "unchanged emission inputs changed the object");
+  const auto mixed = finish(rebuilt);
   require(mixed.id == "C" && !mixed.artifact.empty(), "explicit C build failed");
+  const auto relinked = finish({c, inFlight.entry});
+  require(relinked.id == "C" && relinked.artifact == mixed.artifact,
+          "linking the retained object changed C's final bytes");
   for (const auto *result : {&recovered, &current, &mixed}) {
     std::string name = "snapshot-" + result->id + (wasm ? ".wasm" : ".so");
     artifacts.emplace(name, result->artifact);
@@ -596,16 +604,18 @@ static void save(const char *name, const Bytes &bytes) {
 }
 
 int main(int argc, char **argv) {
-  bool snapshots = false;
+  enum { links, snapshots, objectsOnly } mode = links;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--check-caller") == 0)
       checkCallerEnvironment = true;
     else if (std::strcmp(argv[i], "--stable-rows") == 0)
       stableRows = true;
-    else if (std::strcmp(argv[i], "--snapshots") == 0)
-      snapshots = true;
+    else if (std::strcmp(argv[i], "--snapshots") == 0 && mode != objectsOnly)
+      mode = snapshots;
+    else if (std::strcmp(argv[i], "--objects") == 0 && mode != snapshots)
+      mode = objectsOnly;
     else
-      fail("usage: adapter [--check-caller] [--stable-rows] [--snapshots]");
+      fail("usage: adapter [--check-caller] [--stable-rows] [--snapshots | --objects]");
   }
   std::fputs("BEGIN COMPILATION\n", stderr);
   LLVMInitializeWebAssemblyTargetInfo();
@@ -617,7 +627,10 @@ int main(int argc, char **argv) {
   LLVMInitializeX86TargetMC();
   LLVMInitializeX86AsmPrinter();
   std::map<std::string, Bytes> artifacts;
-  if (snapshots) {
+  if (mode == objectsOnly) {
+    artifacts.emplace("answer-wasm.o", emitEntry("wasm32-unknown-unknown"));
+    artifacts.emplace("answer-elf.o", emitEntry("x86_64-unknown-linux-musl"));
+  } else if (mode == snapshots) {
     exerciseSnapshots(true, artifacts);
     exerciseSnapshots(false, artifacts);
   } else {
@@ -742,6 +755,10 @@ int main(void) {
 }
 ;--- answer.wast
 (assert_return (invoke "answer") (i32.const 42))
+;--- other.ll
+define i32 @other() {
+  ret i32 42
+}
 ;--- import-calls.wast.in
 (module)
 (register "env")

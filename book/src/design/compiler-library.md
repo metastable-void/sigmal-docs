@@ -12,6 +12,20 @@ Consider a kernel that wants a bare Wasm module exporting `answer`. The Sigmal e
 
 The same request can use database rows, an object store, or files through caller-supplied providers. A memory-only host needs no temporary files, file descriptors, standard streams, or subprocesses at any step, including backend initialization and cleanup. If the selected target needs startup objects, archives, or a linker script, the build identifies them and the provider supplies them. An absent input produces a diagnostic naming the logical input. Searching a host SDK, working directory, or environment variable would make the result depend on inputs the caller never supplied. References inside supported formats use the same provider, including [external archive members](compilation.md#when-an-archive-refers-to-an-external-member). [Compile-unit resolution](compile-units.md#resolver) · [Build snapshots](compilation.md#comparing-build-inputs)
 
+### Choosing which result to request
+
+The Rust and C APIs let a caller choose a checked unit, a relocatable object, or a linked artifact. Each request needs the inputs for the result it promises.
+
+| Requested result | What a kernel host can expect |
+| --- | --- |
+| Checked unit | Given the unit, its kernel profile, and the dependencies needed to check it, obtain its checked value and type. A unit can return a proof or a type with no foreign representation. Checking a target-independent unit requires no code generator, linker, target ABI, or export description. |
+| Relocatable object | Supply the target, lowering inputs, and ABI bindings for the selected code. When compiling `answer`, LLVM emits a relocation for its call to `other`. The compiler needs the checked binding, external name, and signature of `other`. The host can supply the function body at a later link. |
+| Linked artifact | Supply the link plan and the inputs it requires. If the plan requires a definition of `other`, an object defining only `unrelated` leaves the call unresolved. A compatible definition returning 42 lets the caller invoke `answer()` and get 42. A definition returning 41 can satisfy the same linker reference. |
+
+For a check-only test, supply the [closed identity proof](core/kernel.md#replaying-a-closed-identity-proof) with code generation and linking unavailable. The original proof checks. Changing the claimed endpoint from zero to its successor gives a type error. A proof that uses [a target-sized word](checked-interfaces.md#replaying-a-proof-about-a-target-sized-word) also needs its producer’s resolved width and word operations. Those are inputs to checking even on a host with a different word width. A [conditional proof](core/index.md#checking-an-imported-declaration-again) keeps its assumptions when a later link resolves a foreign symbol.
+
+An object returned by a completed request can be an explicit input to a new link with its own snapshot. A request already building a final artifact must use its original pinned inputs or report which input is unavailable. Reproducible builds using both routes must agree byte for byte when the object bytes, logical identities, ordered link inputs, settings, and pinned toolchain agree. [One snapshot through linking](compilation.md#one-snapshot-from-resolution-through-linking) · [Testing object-only requests](embedded-backend-tests.md#linking-an-object-returned-by-the-hosted-fixture)
+
 ## What the host provides
 
 The freestanding build must support a synchronous call on one thread. The host supplies working memory and access to the requested inputs. Diagnostics return to the caller. A build can include only the target backends and linker drivers it needs, so an x86 kernel that only emits Wasm can omit native code generation. Document the host ABI, allocator and alignment requirements, and any Rust or C++ runtime support that must be linked into the image. The port must implement that support with the facilities available in the kernel. Measure the linked image size, peak working memory, and stack use for the kernel fixture before claiming that it fits a particular machine.
