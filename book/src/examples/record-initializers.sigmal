@@ -13,7 +13,20 @@ chooseNat = \ (_ : Nat) -> $ { 0 } = Nat;
 byByte : Packet = &{ item = identity 0 _ _; A = chooseByte item; copy = item; };
 byNat : Packet = &{ item = identity 0 _ _; A = chooseNat item; copy = item; };
 
+right = \ (T : $ { 0 }) (_x : T) (y : T) -> T = y;
+linked : Packet = &{ item = 7; copy = right _ item _; A = chooseByte copy; };
+
+paired : Packet = &{
+    item = { _ ($ { 0 }) = U8; identity 0 _ 7 };
+    copy = { _ ($ { 0 }) = Nat; identity 0 _ 7 };
+    A = identity 1 ($ { 0 }) _;
+};
+
 byte : U8 = checked.copy;
 count : Nat = inferred.copy;
 seven : U8 = selected.copy;
-&{ byte = byte; count = count; seven = seven; fromByte = byByte.copy; fromNat = byNat.copy; }
+&{
+    byte = byte; count = count; seven = seven;
+    fromByte = byByte.copy; fromNat = byNat.copy;
+    original = linked.item; second = linked.copy; carrier = paired.A;
+}

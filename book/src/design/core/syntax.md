@@ -336,6 +336,24 @@ In `byByte` and `byNat`, the first initializer is identical. To check `A = choos
 
 After solving the holes, check the record against `Packet`. If a selector accepts a byte but returns the type `Nat`, its argument checks and the record fails because `item` must have the type stored in `A`. The fixture derives the selector’s domain with the ordinary function checker, resolves the default at that type, and rechecks the emitted local definitions in written order. A transparent alias of `U8` gives the same byte once conversion completes. Exhausting the conversion budget leaves the check unfinished. [Agda fixture](../../examples/RecordInitializers.agda)
 
+### When several initializers share a type
+
+When a literal checks against a known record, match fields by key and instantiate the expected field types with the supplied values in the record type’s dependency order. A reference to an earlier initializer uses the same local binding at each occurrence. Propagate the resulting type equations through all the affected initializers before choosing defaults or assigning a numeral its fallback type. Use [ordinary call inference](lexical-defaults.md#nested-calls-and-expected-types) for applications. A solution found in a later scope must reduce to a term that checks in the scope of the hole it fills. An ordinary definition inside an initializer block still [finishes when it is bound](lexical-defaults.md#inference-at-a-local-definition).
+
+In `linked` above, `chooseByte copy` requires `copy : U8`. The type of `right` says its result and both value arguments have the same type. This fixes `T = U8`, so `item = 7` checks as a byte and the last hole in `right _ item _` takes the byte default, 17. The record stores 7 in `item` and 17 in `copy`. The checker must also verify that `chooseByte copy` reduces to `U8`, the type of both stored values.
+
+Removing the `: Packet` annotation changes the outcome. Each initializer now finishes in source order. The numeral gives `item` type `Nat`, the last argument of `right` takes the natural default, 37, and `chooseByte copy` fails. With the annotation restored, replacing 7 with 300 fails at the byte literal even though `right` eventually discards its first value argument.
+
+A field type can remain stuck until a value hole is filled. Suppose `chooseFlag : Bool -> $ { 0 }` returns `Bool` for `True` and `Nat` for `False`. Check `&{ item = Bool.True; copy = right _ item _; A = chooseFlag copy; }` against `Packet`. The arguments force `T = Bool`. If the default for `Bool` is `True`, the literal checks. With `False`, `copy` is false and the stored `A` reduces to `Nat`. The same two Boolean arguments still fit `right`, but the record fails. The checker must revisit the field-type equation after it fills the hole.
+
+The Agda fixture derives the shared type equation for any function of type `T -> T -> T` whose result is passed to a selector. It also checks the emitted local definitions for `linked`, with an ordinary byte parameter standing for the checked literal 7. [Record initializer proof](../../examples/RecordInitializers.agda)
+
+#### Which field supplies a shared default
+
+After ordinary constraints stop making progress, visit eligible `_` holes across the checked literal in written order. Look up the first eligible hole in its own lexical scope. Insert the selected reference and propagate constraints again before looking up another hole. A missing registration leaves that hole ineligible. An ambiguous lookup reports an error at the hole. The [ordinary numeric fallback](lexical-defaults.md#resolving-argument-holes) applies only after no hole can supply a default.
+
+In `paired`, both calls to `identity 0 _ 7` need the type stored in `A`. The initializer `identity 1 ($ { 0 }) _` returns its last argument, also a hole for that type. The first eligible hole is in `item`, whose block registers `U8`. The selected local reference unfolds to `U8`, which is in scope at the other two holes. Inference settles both without another lookup. Both sevens are bytes. Exchange the complete `item` and `copy` fields, keeping `A` last, and the first lookup uses the registration for `Nat` in `copy`. The result field `carrier` is then `Nat`. In either order, writing `A = U8;` fixes the shared type before any lookup. [Checked lookup in both orders](../../examples/RecordInitializers.agda)
+
 ### Inferring a record value's type
 
 When a literal has no expected record type, check its initializers in source order. Each new field has the type inferred for its initializer. Substitute the already bound field values into that type to express it in the enclosing context. Preserve dependencies on enclosing parameters, and introduce no dependency between public fields just because one initializer used another.

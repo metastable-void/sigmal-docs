@@ -103,7 +103,7 @@ The [scope lookup proof](../../examples/LexicalDefaults.agda) uses the finite ke
 
 ## Nested calls and expected types
 
-Parentheses in an argument group its expression. They do not commit its holes or numerals before a known parameter type from the surrounding call has been applied. Propagate ordinary constraints in both directions through the application tree before looking up an eligible default. Apply each lookup at the lexical position of its hole. The leftmost rule uses the source positions of the holes, and checking restarts after an insertion. A partial application has only the arguments actually supplied.
+Parentheses in an argument group its expression. They do not commit its holes or numerals before a known parameter type from the surrounding call has been applied. Propagate ordinary constraints in both directions through the application tree before looking up an eligible default. Apply each lookup at the lexical position of its hole. The leftmost rule uses the source positions of the holes, and checking restarts after an insertion. A partial application has only the arguments actually supplied. When an expected record type connects several initializers, this order extends across their holes. [Shared record defaults](syntax.md#which-field-supplies-a-shared-default)
 
 For example, assume the universe-generic `identity` above and the bindings below.
 
