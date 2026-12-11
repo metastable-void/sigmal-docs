@@ -1,0 +1,51 @@
+;--- counter.rs
+#![no_std]
+
+#[repr(C)]
+pub struct Counter {
+    low: u64,
+    high: u64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn advance_counter(counter: &mut Counter) -> u32 {
+    let value = (u128::from(counter.high) << 64) | u128::from(counter.low);
+    let Some(next) = value.checked_add(1) else {
+        return 1;
+    };
+    counter.low = next as u64;
+    counter.high = (next >> 64) as u64;
+    0
+}
+;--- caller.c
+#include <stdint.h>
+
+struct counter {
+    uint64_t low;
+    uint64_t high;
+};
+
+extern uint32_t advance_counter(struct counter *);
+
+static int agrees(uint64_t low, uint64_t high, uint32_t status,
+                  uint64_t next_low, uint64_t next_high) {
+    struct counter value = {low, high};
+    return advance_counter(&value) == status &&
+           value.low == next_low && value.high == next_high;
+}
+
+int check_counter(void) {
+    const uint64_t sign = UINT64_C(1) << 63;
+    if (!agrees(0, 0, 0, 1, 0)) return 1;
+    if (!agrees(UINT64_MAX, 0, 0, 0, 1)) return 2;
+    if (!agrees(UINT64_MAX, sign - 1, 0, 0, sign)) return 3;
+    if (!agrees(UINT64_MAX - 1, UINT64_MAX, 0, UINT64_MAX, UINT64_MAX)) return 4;
+    if (!agrees(UINT64_MAX, UINT64_MAX, 1, UINT64_MAX, UINT64_MAX)) return 5;
+    return 0;
+}
+
+#ifdef TEST_MAIN
+int main(void) {
+    return check_counter();
+}
+#endif

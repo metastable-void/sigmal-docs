@@ -113,6 +113,29 @@ wasm-shell bytes.wast
 
 Both targets passed at LLVM optimization levels zero and two with LLVM 20.1.8. With a deliberate change that narrowed the product to a signed byte before checking it, both runs failed on unsigned 1 × 128. The exact product fits in `U8`, but the changed code interpreted its bits as −128. These runs exercise LLVM output. A Sigmal compiler can run the same callers once it emits the two test exports.
 
+## Incrementing a 128-bit counter on wasm32
+
+A protocol counter can cover the unsigned range 0 through 2¹²⁸ − 1 on a target with 32-bit addresses. Its checked successor adds one or reports overflow. The [Rust and C fixture](../examples/wide-counter.txt) exercises this operation through LLVM on x86-64 and bare wasm32. The C caller supplies an exclusive, aligned pointer to two initialized `uint64_t` fields, low half first. The integer value is `high` × 2⁶⁴ + `low`. Rust uses the matching C layout and checks the addition at 128 bits. Wasm’s scalar integer types are `i32` and `i64`. [Rust C layout](https://doc.rust-lang.org/reference/type-layout.html#the-c-representation) · [Wasm number types](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#syntax-numtype)
+
+On success the adapter stores both halves of the result and returns zero. An input of 2⁶⁴ − 1 gives low half zero and high half one. Incrementing 2¹²⁷ − 1 also succeeds. At 2¹²⁸ − 1 the adapter returns one and preserves both input halves. The caller’s exclusive access covers the entire call. Updating a shared counter would need the [synchronization contract](machine-and-memory.md#sharing-an-atomic-counter) for that location.
+
+```sh
+split-file wide-counter.txt src
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 \
+    src/counter.rs -o counter.o
+cc -std=c99 -O2 -DTEST_MAIN src/caller.c counter.o -o check-counter
+./check-counter
+
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 -Ctarget-feature=+bulk-memory src/counter.rs -o counter-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c99 -O2 -mbulk-memory \
+    -c src/caller.c -o caller-wasm.o
+wasm-ld --no-entry --export=check_counter counter-wasm.o caller-wasm.o -o counter.wasm
+wasm-interp counter.wasm --run-all-exports
+```
+
+The C caller passed on both targets at optimization levels zero and two. The Wasm module returned `i32:0` without host imports. In the optimized module, the adapter takes an `i32` address, compares both `i64` halves before storing, and adds the low half’s carry to the high half. Keeping the old high half after a successful increment made both callers return 2 at the first carry.
+
 ## Checking a shared counter
 
 For the [counter request](machine-and-memory.md#sharing-an-atomic-counter), the LLVM fixture issues `atomicrmw add` with `monotonic` ordering and four-byte alignment. When the caller discards the result, the second export performs the same update and returns nothing. The x86-64 backend can emit a locked increment in that case. On a Wasm target with threads and shared linear memory, both exports can use `i32.atomic.rmw.add`. The stronger ordering of that Wasm instruction meets the counter’s contract. [LLVM atomic read-modify-write](https://releases.llvm.org/20.1.0/docs/LangRef.html#atomicrmw-instruction) · [WebAssembly atomic memory accesses](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md#atomic-memory-accesses)

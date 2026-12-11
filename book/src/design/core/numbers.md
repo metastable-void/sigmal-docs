@@ -62,6 +62,17 @@ Conversions between integer types are explicit. A value-preserving conversion us
 
 For example, `I8` ranges from −128 through 127 inclusive. Converting either endpoint from `Int` to `I8` yields `Ok`. Converting −129 or 128 yields `Err`. Converting −1 from `Int` to `Nat` or `U8` also yields `Err`. The caller handles these results by [ordinary matching](../errors.md#recoverable-errors).
 
+For positive source and destination widths *s* and *d*, the following tests decide whether a conversion preserves **every** source value. When a test fails, use the checked conversion and decide success from the actual input.
+
+| Source | Destination | Condition for exact widening |
+| --- | --- | --- |
+| Unsigned | Unsigned | *s* ≤ *d* |
+| Signed | Signed | *s* ≤ *d* |
+| Unsigned | Signed | *s* < *d* |
+| Signed | Unsigned | No positive width pair qualifies. Every signed source includes −1. |
+
+An unsigned source can reach 2<sup>*s*</sup> − 1, and a signed destination stops at 2<sup>*d*−1</sup> − 1. Thus an unsigned byte widens exactly to a signed 16-bit integer. At a signed destination of eight bits, 127 succeeds and 128 fails. In the reverse direction, increasing the unsigned destination to 16 bits still leaves −1 outside its range. These checks depend only on the source and destination carriers, even when both use the same register representation.
+
 ## Extracting a chosen number of bits
 
 For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
@@ -109,6 +120,8 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
 The [byte-arithmetic fixture](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
+
+A carry out of one part of a multiword representation need not exceed the type’s range. At unsigned width 128, adding one to 2⁶⁴ − 1 yields the integer 2⁶⁴ under all three policies. An unsigned sum overflows at this width when its carry leaves bit 127. A [checked counter on wasm32](../llvm-lowering.md#incrementing-a-128-bit-counter-on-wasm32) exercises both cases through a pair of 64-bit fields.
 
 ## Widening, narrowing, and saturating in one call
 
