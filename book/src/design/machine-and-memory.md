@@ -190,4 +190,4 @@ The pure core gives values immutable semantics. A backend needs representations 
 
 Dependent field types constrain which values can inhabit a record. They do not prescribe adjacent bytes, field offsets, or whether a type or proof needs a runtime representation. Address width, alignment, and externally visible layout belong to the [target ABI](ffi.md).
 
-The [checked split](#checked-ranges-and-disjoint-subregions) establishes disjointness for adjacent subregions. The [ownership layer](ownership.md) specifies transfers, borrows, and normal cleanup. Lifetime syntax, general disjointness evidence, and abort-time reclamation remain [open design questions](open-questions.md).
+The [checked split](#checked-ranges-and-disjoint-subregions) establishes disjointness for adjacent subregions. A caller can also supply [a proof for two exclusive loans](region-borrows.md#passing-a-proof-for-two-exclusive-loans) anywhere within one live byte grant. The [ownership layer](ownership.md) specifies transfers, borrows, and normal cleanup. Lifetime syntax and abort-time reclamation remain [open design questions](open-questions.md).

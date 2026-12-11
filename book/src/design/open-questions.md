@@ -160,7 +160,7 @@ Decision 60 requires [checked ownership information at each safe boundary](owner
 
 ### Range evidence, release, and pending work
 
-A [checked runtime split](machine-and-memory.md#checked-ranges-and-disjoint-subregions) can establish disjointness for adjacent ranges, including splits at the endpoints. A general interface for caller-provided disjointness evidence remains open.
+A [checked runtime split](machine-and-memory.md#checked-ranges-and-disjoint-subregions) establishes disjointness for adjacent ranges, including at the endpoints. For two arbitrary byte ranges in one live grant, an [ordinary proof record](region-borrows.md#passing-a-proof-for-two-exclusive-loans) carries containment and disjointness across compile units. The caller checks current access at the point of use.
 
 The [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) distinguish dropping an unstarted description from abandoning a pending device transfer. Decision 61 arranges [normal scope-exit cleanup](ownership.md#scope-exit-cleanup) for owned handles through an explicit handler. Decisions 62 and 63 give the handler responsibility for [cleanup order](ownership.md#cleanup-order-and-failure) and the resource API responsibility for reporting failures. Decision 91 requires a [separate cleanup owner or a checked teardown](ownership.md#reference-cycles-and-an-owed-close) when reference-counted ownership can form a cycle around an owed handle. Abort-time reclamation remains open.
 

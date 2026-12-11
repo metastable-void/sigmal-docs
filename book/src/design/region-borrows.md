@@ -30,6 +30,36 @@ For half-open ranges `[a,b)` and `[c,d)`, take `k = max(a,c)`. If `k < b` and `k
 
 The [Agda fixture](../examples/ByteRanges.agda) returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it.
 
+### Passing a proof for two exclusive loans
+
+A library can lend two byte ranges from one live exclusive RAM grant even when a gap separates them. Express the numerical obligations as an ordinary record. Here `Range` gives a start and a length in `Nat`. Its exclusive end is their exact sum. `Within a p` proves both endpoints of `a` fit in `p`, and `Common a b` carries a byte offset with evidence of membership in both ranges. Measure all three ranges from one origin where distinct offsets designate distinct storage bytes. If two views map to the same byte, translate them to that common coordinate before comparing offsets.
+
+```sigmal
+FitsPair = \ (p : Range) (a : Range) (b : Range) -> $ { 0 } = &{
+    leftFits : Within a p;
+    rightFits : Within b p;
+    apart : Common a b -> Empty;
+};
+Plan = \ (p : Range) -> $ { 0 } = &{
+    left : Range;
+    right : Range;
+    proof : FitsPair p left right;
+};
+```
+
+A unit can return a value of `Plan p`. Suppose a client has that value at `.requested` and a live exclusive grant `g` covering `p`. An ordinary library call can take the two ranges and their evidence.
+
+```sigmal
+q = .requested;
+lendPair g q.left q.right q.proof
+```
+
+The caller checks the proof at the actual ranges and checks the loans against its current permissions. The operation lends each range from `g`. While a child or its pending work can access those bytes, the parent must remain live and prevent conflicting accesses. The caller may use a disjoint part of the parent if the published contract permits it. A later allocation with the same bounds can reuse the arithmetic proof. Lending its bytes requires its own live grant. A child of the old allocation has no access to the new one. [Safe interfaces across compile units](ownership.md#ownership-at-a-compile-unit-boundary)
+
+For a parent covering `[2,10)`, the pair `[2,4)` and `[7,8)` fits. The pair `[4,4)` and `[3,6)` fits too. Moving the empty range to `[11,11)` loses its containment proof. For views based at 3 and 5, asking for one byte at local offsets 4 and 2 asks for byte 7 twice. Evidence about the two untranslated offsets cannot discharge that call. If the caller holds only a view, both endpoints of any reborrow must also fit within that view.
+
+A caller with unknown offsets can derive the proof for two smaller ranges from an existing plan. Compose each child's containment with its parent's containment. Any byte common to the children would then belong to both of the original ranges, contradicting the original `apart` field. A caller that learns its offsets at runtime can instead decide containment and overlap before lending either range. A failed test leaves the grant available under its prior permissions. The [Agda fixture](../examples/ByteRanges.agda) checks both ways of supplying the record and the boundary cases above.
+
 ## Reborrowing a range
 
 A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.

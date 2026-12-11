@@ -4,9 +4,10 @@ module ByteRanges where
 
 open import Agda.Builtin.Nat using (Nat; zero; suc)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Equality using (_≡_; refl)
 open import FunctionConversion using (Empty)
-open import FunctionChecking using (Decide; yes; no)
+open import FunctionChecking using (Decide; yes; no; incomplete)
 open import FunctionTyping using (maxN)
 open import ReplayBudget using (leftBound; rightBound)
 open import WellFounded using (_≤_; _<_; z≤; s≤; predecessors; reflexive; transitive)
@@ -112,3 +113,68 @@ endFits = subrange z≤ (reflexive 8)
 
 outsideEmpty : Within (span 9 0) (span 0 8) → Empty
 outsideEmpty (subrange _ fits) = pastItself 8 fits
+
+-- All three ranges use one origin. The record contains only arithmetic evidence.
+record FitsPair (parent left right : Range) : Set where
+  constructor fitsPair
+  pattern
+  field
+    leftFits : Within left parent
+    rightFits : Within right parent
+    apart : Common left right → Empty
+
+within? : (child parent : Range) → Decide (Within child parent)
+within? child parent with decide≤ (start parent) (start child) | decide≤ (end child) (end parent)
+... | yes lo | yes hi = yes (subrange lo hi)
+... | no miss | _ = no (λ p → miss (Within.begins p))
+... | yes _ | no miss = no (λ p → miss (Within.ends p))
+
+fitsPair? : (p a b : Range) → Decide (FitsPair p a b)
+fitsPair? p a b with within? a p | within? b p | findCommon a b
+... | no miss | _ | _ = no (λ pair → miss (FitsPair.leftFits pair))
+... | yes _ | no miss | _ = no (λ pair → miss (FitsPair.rightFits pair))
+... | yes _ | yes _ | yes common = no (λ pair → FitsPair.apart pair common)
+... | yes left | yes right | no apart = yes (fitsPair left right apart)
+
+-- A caller can prove the obligations for two smaller ranges even at unknown offsets.
+nested : ∀ {x a p} → Within x a → Within a p → Within x p
+nested (subrange ab ae) (subrange pb pe) = subrange (transitive pb ab) (transitive ae pe)
+
+narrowPair : ∀ {p a b x y} → FitsPair p a b → Within x a → Within y b → FitsPair p x y
+narrowPair (fitsPair left right apart) x y =
+  fitsPair (nested x left) (nested y right) (childrenApart x y apart)
+
+fits? : Range → Range → Range → Bool
+fits? p a b with fitsPair? p a b
+... | yes _ = true
+... | no _ = false
+... | incomplete ()
+
+-- A view's origin in the parent has already been established by the caller.
+fromView : Nat → Range → Range
+fromView base r = span (base + start r) (length r)
+
+parent = span 2 8
+firstView = fromView 3 (span 4 1)
+secondView = fromView 5 (span 2 1)
+
+relative-only : fits? parent (span 4 1) (span 2 1) ≡ true
+relative-only = refl
+
+same-storage-byte : fits? parent firstView secondView ≡ false
+same-storage-byte = refl
+
+gap : fits? parent (span 2 2) (span 7 1) ≡ true
+gap = refl
+
+empty-inside : fits? parent (span 4 0) (span 3 3) ≡ true
+empty-inside = refl
+
+empty-at-end : fits? parent (span 2 8) (span 10 0) ≡ true
+empty-at-end = refl
+
+empty-too-low : fits? parent (span 1 0) (span 7 1) ≡ false
+empty-too-low = refl
+
+empty-too-high : fits? parent (span 2 2) (span 11 0) ≡ false
+empty-too-high = refl
