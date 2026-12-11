@@ -256,7 +256,7 @@ In the tested wasm32 Clang build, `size_t` is `unsigned long` and `uint32_t` is 
 
 For this whole-record binding, check that every member and field participates exactly once. Compare the checked carrier and its selected representation for each key. If the description supplies offsets, size, or alignment, compare them with the derived facts. A claimed `tag` offset of 1 fits inside either struct and has the right byte alignment, but the C declaration places it at 0. Reordering the Sigmal fields preserves the mapping. Changing the C order to `count, flags, tag` puts `length` at 0 and changes the stride to 16 or 8 respectively. Only the mapped field bytes determine the Sigmal value.
 
-The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. Special layout attributes, bit-fields, unions, and nested aggregates need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
+The C fixture obtains offsets with `offsetof` and checks member types, `sizeof`, and `_Alignof` against the description. A second struct with members of widths 1, 2, 1, and 4 has offsets 0, 2, 4, and 8. Exchanging the keys of the two byte fields keeps all C offsets intact but fails the published mapping. A byte followed by a 64-bit unsigned field puts that field at offset 8 even on wasm32. The examples exercise per-member alignment and trailing padding. Special layout attributes, bit-fields, and unions need their own layout rules. A by-value call also needs [aggregate classification](#passing-records-by-value-on-x86-64-system-v). [C11 conformance fixture](../examples/check-record-layout.c)
 
 Run the native check on x86-64 Linux and the Wasm check with Clang, LLD, and WABT. The Wasm export returns zero. Selecting the other target’s word width makes each check return 1.
 
@@ -268,6 +268,27 @@ clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -DPROFILE_WORD
 wasm-ld --no-entry --export=check_layout layout.o -o layout.wasm
 wasm-interp layout.wasm --run-all-exports
 ```
+
+### An inline record inside another C struct
+
+Suppose a C caller lends two consecutive values of this type. `Row` has the layout above, with its C member `count` mapped to the Sigmal key `length`.
+
+```c
+struct Envelope { uint8_t tag; struct Row row; uint8_t last; };
+```
+
+Check an inline member’s layout before placing it in its parent. Use its alignment to place the member and advance by its **complete size**, including trailing padding. Repeat for any finite nesting of the supported structs. Resolve field keys within each record. For example, `e.tag` selects the outer byte, and `e.row.tag` selects a byte inside `Row`. The offset of `e.row.length` is the sum of the offsets of `row` in `Envelope` and `count` in `Row`. [WebAssembly C aggregate layout](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#data-representation) · [x86-64 System V data layout](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+| Byte position from the start of the two-element array | x86-64 LP64 | wasm32 |
+| --- | ---: | ---: |
+| First envelope’s `row` | 8 | 4 |
+| First envelope’s `last` | 32 | 16 |
+| Second envelope’s start | 40 | 20 |
+| Second envelope’s `row.length` | 56 | 28 |
+
+Putting `last` immediately after `row.flags` would place it at byte 26 or 14, inside the first row’s trailing padding. The fixture rejects both layouts. It also checks a different inner declaration with `flags` first and `tag` last. The replacement has the same size and alignment as the original row. Every outer member stays at its original offset. Checking the inner field mapping detects the change. To read at the computed offset, the caller’s grant must keep the second envelope live, aligned, and readable. [C layout fixture](../examples/check-record-layout.c)
+
+The binding retains the declared C member type and the checked Sigmal field type. For instance, a second C struct tag in the same scope can declare identical members and still designate a distinct type. On the Sigmal side, constructing a branded row uses the brand named by the checked interface. [C11 draft, §6.7.2.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=137) · [Nominal records](core/kernel-inductives.md#expansion-of-a-nominal-record)
 
 ### Passing records by value on x86-64 System V
 
