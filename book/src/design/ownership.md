@@ -114,6 +114,26 @@ The same rules apply when a [nominal record is destructured](core/syntax.md#dest
 
 A record can have a cleanup operation that expects both handles, or an invariant that a caller could break by moving one alone. Its published safe contract must identify that whole-record obligation. A consuming projection or wildcard expansion cannot bypass it. To offer a split, provide a checked operation that takes the intact owner, discharges or transfers its obligations, and returns the resulting owners with their own contracts. The consumer needs no knowledge of the record's storage layout. [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
 
+### When a stored field is indexed by a moved handle
+
+A device can return an owner together with a stamp that describes the handle it issued. Suppose `Packet` has fields `handle : H` and `stamp : Stamp handle`. The handle owns one grant and can move independently. The stamp is a stored, copyable value of fixed layout. Reading it requires neither a loan of the handle nor a call to the device. With these contracts, a client that owns `q : Packet` can return the following packet.
+
+```sigmal
+{
+    moved = q.handle;
+    saved : Stamp moved = q.stamp;
+    &{ handle = moved; stamp = saved; }
+}
+```
+
+The first binding transfers the grant to `moved`. The second reads the sibling field. Its declared type is `Stamp q.handle`. While comparing that type with `Stamp moved`, the kernel unfolds the local binding. This comparison issues no read through the old handle. The result takes the grant from `moved` and carries the stamp at the required index. If a different stamp representation needs to inspect the handle at runtime, its accessor must account for that access. [Dependent field projections](core/kernel-records.md#a-projection-with-a-dependent-result)
+
+Two small edits fail for different reasons. Writing `handle = q.handle` in the result still typechecks, but would move the same grant a second time. Returning the whole `q` immediately after the first binding would also require its missing field. Now keep the original result and change the first line to `moved = pass q.handle;`. Suppose `pass : H -> H` is opaque to the client and its safe interface transfers the same grant to its result. With an abstract `Stamp`, the checker cannot convert `Stamp q.handle` to `Stamp (pass q.handle)`. A transparent identity implementation makes the conversion succeed. The client can transport a stamp along a suitable checked equality. A producer that already has a stamp for the returned value can supply it in an input with fields `handle : H` and `stamp : Stamp (pass handle)`. This input has a different field type from the original packet. [Equality and transport](core/indexed-elimination.md#equality-and-empty-elimination)
+
+For a concrete example, let a handle contain a grant and a Boolean mark. Reissuing it keeps the grant and clears the mark. A stamp can certify that the mark is set. An owner who held this stamp before reissue cannot turn it into a certificate for the cleared mark. The old stamp also grants no right to use the old owner binding. Conversely, an operation that sets the mark can supply the new stamp even when the input handle was unmarked. Repacking then returns the marked handle with a valid stamp.
+
+The [Agda fixture](../examples/IndexedTransfer.agda) replays the client with a typed accessor for each projection and a constructor function for the result. Its usage check follows the resulting typing derivation. It checks the successful transfers, the two uses of the spent owner, and the failed index conversion. It proves the counterexample for an operation that clears the mark and constructs an input for the one that sets it. It assumes the accessor and constructor contracts for this single grant. It leaves whole moves of intact packets outside the modeled fragment. General field layout and the validity of a provider's safe contract still require their own checks. [Safe interfaces](#what-a-safe-interface-must-preserve)
+
 ### Cleanup after destructuring
 
 Suppose a scope owns a nominal record `p` with independently owned fields `left` and `right`. Its handler can close either handle. The body `{ &{ ... } = p; left }` transfers the left handle to the result. The wildcard also binds `right`. On normal exit the handler closes the right handle once, even though the body never mentions that name. The expanded field projections owe the same cleanup. If the record's contract requires closing the intact pair, this body fails the ownership check. A caller can use the pair's checked split if its interface supplies one.

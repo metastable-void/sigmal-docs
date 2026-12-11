@@ -17,6 +17,7 @@ context = param withPass (var 2)
 
 data Role : Set where
   handle copyable transferFn borrowFn saveFn savedClosure other : Role
+  packet moveField copyField : Role
 
 roleAt : List Role → Nat → Role
 roleAt [] i = other
@@ -37,6 +38,14 @@ borrow roles owner (var i) with roleAt roles i
 ... | handle = useHandle retained owner i
 ... | _ = unsupported
 borrow roles owner (node _ _) = unsupported
+
+-- A packet parameter has one independently owned field and a copyable field
+-- with no loan. Its accessors accept a direct reference to that parameter.
+atPacket : List Role → Term → (Nat → Usage) → Usage
+atPacket roles (var i) access with roleAt roles i
+... | packet = access i
+... | _ = unsupported
+atPacket _ (node _ _) _ = unsupported
 
 -- If the initializer moved the grant, it must leave this scope in the result.
 -- Exercising cleanup of an owner left behind requires a larger fragment.
@@ -61,6 +70,7 @@ invoke _ _ _ = unsupported
 usage : ∀ {Γ t T} → List Role → Nat → Γ ⊢ t ∶ T → Usage
 usage roles owner (variable′ {i = i} _) with roleAt roles i
 ... | handle = useHandle transferred owner i
+... | packet = useHandle unsupported owner i
 ... | savedClosure = useHandle captured owner i
 ... | copyable = retained
 ... | _ = unsupported
@@ -69,6 +79,8 @@ usage roles owner (apply′ {f = var i} {a = a} f x) with roleAt roles i
 ... | saveFn = enclose (usage roles owner x)
 ... | savedClosure = invoke roles (useHandle captured owner i) a
 ... | borrowFn = borrow roles owner a
+... | moveField = atPacket roles a (useHandle transferred owner)
+... | copyField = atPacket roles a (λ _ → retained)
 ... | _ = unsupported
 usage roles owner (apply′ {f = node _ _} {a = a} f x) = invoke roles (usage roles owner f) a
 usage roles owner (let′ a x t) with usage roles owner x
@@ -89,11 +101,14 @@ data Result : Set where
   checked : Usage → Result
   illTyped outOfSteps : Result
 
-checkAt : Context → List Role → Nat → Term → Term → Result
-checkAt Γ roles owner T t with WithBudget.replay 2 Γ T t
+checkWithBudget : Nat → Context → List Role → Nat → Term → Term → Result
+checkWithBudget k Γ roles owner T t with WithBudget.replay k Γ T t
 ... | yes interface = checked (usage roles owner (Check.Interface.resultTerm interface))
 ... | no _ = illTyped
 ... | incomplete _ = outOfSteps
+
+checkAt : Context → List Role → Nat → Term → Term → Result
+checkAt = checkWithBudget 2
 
 check : Term → Result
 check = checkAt context (handle ∷ transferFn ∷ borrowFn ∷ other ∷ other ∷ []) 0 (var 3)
