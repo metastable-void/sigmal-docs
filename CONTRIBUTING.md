@@ -25,7 +25,6 @@ Both the main agent and its subagents should use scripts to route routine work a
 
 Prefer a smaller model for delegated work. In Codex, use `gpt-6.2-terra` when available, or a comparable lightweight model. Choose a more capable model when a difficult task needs it. Give each subagent a bounded scope and a concrete result to check.
 
-For difficult tasks, question your own reasoning and ask a coding agent from another provider for an independent review. Give it the assumptions and ask where the proposed solution could fail. Check both your conclusion and the reviewer’s against the specification, a primary source, or a test.
-**Do this often**.
+Consult Claude Code before settling any important or difficult decision. Give it the assumptions and ask where the proposal could fail. If Claude Code is your main agent, also ask a coding agent from another provider for an independent review. Check the conclusions against the specification, a primary source, or a test.
 
 When writing English, use any available natural-language writing skills to make the prose read naturally and explain the technical details clearly.
