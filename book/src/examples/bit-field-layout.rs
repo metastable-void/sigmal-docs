@@ -1,6 +1,6 @@
 //! Derives bit-field placement for x86-64 System V and the wasm32 Basic C ABI,
 //! then prints a C file that compares each derived placement with the compiler's.
-//! Usage: bit-field-layout [struct-count] [packed|big|packed-big|ms] > check-bit-fields.c
+//! Usage: bit-field-layout [struct-count] [packed|big|packed-big|ms|packed-ms] > check-bit-fields.c
 //! `packed` declares every struct with `__attribute__((packed))`. `big` counts each
 //! bit from the high bit of byte 0, as a big-endian compiler fills a storage unit.
 
@@ -54,7 +54,9 @@ fn layout(members: &[Member], packed: bool) -> Layout {
 
 /// The Microsoft rule, used on Windows x64. A field joins the open storage unit only
 /// when its declared type has the unit's size and the field fits in the bits left.
-fn layout_ms(members: &[Member]) -> Layout {
+fn layout_ms(members: &[Member], packed: bool) -> Layout {
+    // A packed struct keeps the size of each unit and gives it alignment one.
+    let unit_align = |bytes: u64| if packed { 1 } else { bytes };
     let (mut bit, mut align, mut places) = (0, 1, Vec::new());
     let mut unit: Option<(u64, u64)> = None; // the open unit's size in bytes and its end bit
     for &m in members {
@@ -62,29 +64,29 @@ fn layout_ms(members: &[Member]) -> Layout {
         match m {
             Member::Field { bytes, width, .. } if width > 0 => {
                 if !matches!(open, Some((size, end)) if size == bytes && bit + width <= end) {
-                    bit = round_up(open.map_or(bit, |u| u.1), 8 * bytes);
+                    bit = round_up(open.map_or(bit, |u| u.1), 8 * unit_align(bytes));
                     unit = Some((bytes, bit + 8 * bytes));
                 }
                 places.push((bit, width));
                 bit += width;
-                align = align.max(bytes);
+                align = align.max(unit_align(bytes));
             }
             // A zero width after an open unit closes it and aligns the next member and
             // the struct to the zero-width field's type. Anywhere else it does nothing.
             Member::Field { bytes, .. } => {
                 if let Some((_, end)) = open {
-                    bit = round_up(end, 8 * bytes);
-                    align = align.max(bytes);
+                    bit = round_up(end, 8 * unit_align(bytes));
+                    align = align.max(unit_align(bytes));
                 }
                 unit = None;
                 places.push((bit, 0));
             }
             Member::Ordinary { bytes } => {
-                bit = round_up(open.map_or(bit, |u| u.1), 8 * bytes);
+                bit = round_up(open.map_or(bit, |u| u.1), 8 * unit_align(bytes));
                 unit = None;
                 places.push((bit, 8 * bytes));
                 bit += 8 * bytes;
-                align = align.max(bytes);
+                align = align.max(unit_align(bytes));
             }
         }
     }
@@ -135,7 +137,7 @@ fn main() {
                 }
             })
             .collect();
-        let l = if mode == "ms" { layout_ms(&members) } else { layout(&members, packed) };
+        let l = if mode.contains("ms") { layout_ms(&members, packed) } else { layout(&members, packed) };
         println!("struct {}S{s} {{", if packed { "__attribute__((packed)) " } else { "" });
         for (i, m) in members.iter().enumerate() {
             match *m {
@@ -148,7 +150,7 @@ fn main() {
         }
         println!("}};");
         // GCC gives a struct without storage no bytes, so only a Windows target checks its size.
-        let empty = mode == "ms" && l.places.iter().all(|p| p.1 == 0);
+        let empty = mode.contains("ms") && l.places.iter().all(|p| p.1 == 0);
         if empty {
             println!("#ifdef _WIN32");
         }

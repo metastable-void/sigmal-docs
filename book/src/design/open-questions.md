@@ -149,6 +149,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 128 (settled) | [How does a record cross a Wasm boundary by value?](ffi.md#serializing-a-binding-description) | A record that holds one scalar is passed as that scalar. Any other record is passed by address, and such a result uses a leading address parameter. |
 | 129 (settled) | [How does a serialized binding describe variable arguments and a callback?](ffi.md#serializing-a-binding-description) | An ellipsis marker precedes the promoted arguments of one call. A callback carries the signature of its function. Generated callers agree with C implementations of both. |
 | 130 (settled) | [Which forms describe `long double`, complex, and vector members?](ffi-layout.md#wide-floats-complex-numbers-and-vectors) | `long double` is binary64, binary128, or the x87 form, by target. A complex number and a vector are arrays. Clang evaluates the checks for thirteen and eleven targets. |
+| 131 (settled) | [How are bit-fields placed in a packed struct on Windows?](ffi-layout.md#bit-fields-on-big-endian-targets-and-windows-x64) | By the Microsoft rule with every alignment set to one. Units keep the size of their type. Clang evaluates 600 structs for both Windows targets. |
 
 ## Core and proof checking
 

@@ -247,6 +247,8 @@ On x86-64 System V, `low` and `wide` share byte 0, `next` is byte 1, and the str
 
 With the arguments `big`, `packed-big`, and `ms`, the generator derives the layout of its 600 structs from these rules. The [target script](../examples/check-layout-targets.sh) lets Clang 20 evaluate each check, as it does for [serialized layouts](#checking-a-big-endian-description). The big-endian checks reduce to zero for PowerPC64, s390x, and MIPS64. The unpacked and packed checks reduce to zero for macOS. The Microsoft check reduces to zero for both Windows targets. GCC 15 and Clang 20 also apply the Microsoft rule on x86-64 Linux under `-mms-bitfields`, and both programs run the 600 checks and return zero. GCC gives a struct without storage no bytes, so only a Windows target checks that size. A rule that ignores the type size of the open unit fails 145 structs under Clang for Windows x64, and one that omits the zero-width alignment fails 14. No Windows, macOS, or big-endian machine ran these checks, and MSVC did not compile them.
 
+A packed struct on Windows keeps the Microsoft rule with one change: every unit and every ordinary member has alignment one. A unit still has the whole size of its declared type, and a field still joins the open unit only when its type has that size. With the argument `packed-ms` the generator applies this rule. The check reduces to zero for both Windows targets, whether the struct carries `__attribute__((packed))` or follows `#pragma pack(push, 1)`. The packed rule of the other targets fails 455 of the 600 structs there, and the unpacked Microsoft rule fails 557. On x86-64 Linux, GCC 15 under `-mms-bitfields` agrees when the pragma packs the structs, and that program runs and returns zero. With the attribute, GCC fails 108 structs and Clang 19, so a binding takes this rule for a Windows target only.
+
 ### Bit-fields in a packed struct
 
 GNU C’s `__attribute__((packed))` on a struct changes two of the placement rules on both profiles. [GCC type attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html)
@@ -274,7 +276,7 @@ cc -std=c11 -O1 -DNATIVE_CALLER check-packed-fields.c -o check-packed-fields
 ./check-packed-fields
 ```
 
-GCC 15 and Clang 20 accept every static assertion on x86-64, and both programs return zero. Clang accepts the file for wasm32, where the export returns zero. Three changed rules fail under GCC. Ignoring a zero width fails 131 structs. Keeping the boundary rule of an unpacked struct fails 205. Aligning ordinary members to their size fails 154. A packed struct on Windows x64 is outside these profiles.
+GCC 15 and Clang 20 accept every static assertion on x86-64, and both programs return zero. Clang accepts the file for wasm32, where the export returns zero. Three changed rules fail under GCC. Ignoring a zero width fails 131 structs. Keeping the boundary rule of an unpacked struct fails 205. Aligning ordinary members to their size fails 154. A packed struct on Windows follows [another rule](#bit-fields-on-big-endian-targets-and-windows-x64).
 
 ### Padding bits beside a bit-field
 

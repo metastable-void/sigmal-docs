@@ -92,10 +92,14 @@ packed-big powerpc64-unknown-linux-gnu
 packed-big s390x-unknown-linux-gnu
 ms x86_64-pc-windows-msvc
 ms aarch64-pc-windows-msvc
+packed-ms x86_64-pc-windows-msvc
+packed-ms aarch64-pc-windows-msvc
 TARGETS
 [ "$(fold_fields plain powerpc64-unknown-linux-gnu)" != 0 ]
 [ "$(fold_fields plain x86_64-pc-windows-msvc)" != 0 ]
 [ "$(fold_fields ms x86_64-unknown-linux-gnu)" != 0 ]
+[ "$(fold_fields packed x86_64-pc-windows-msvc)" != 0 ]
+[ "$(fold_fields ms x86_64-pc-windows-msvc)" = 0 ]
 
 # GCC and Clang apply the Microsoft rule on this host under -mms-bitfields, so that check runs.
 ./bit-field-layout 600 ms > fields.c
@@ -103,4 +107,8 @@ for compiler in gcc clang; do
     "$compiler" -std=c11 -O1 -mms-bitfields -DNATIVE_CALLER fields.c -o fields
     ./fields
 done
+# GCC applies the packed Microsoft rule under a packing pragma. The attribute gives it another layout.
+{ printf '%s\n' '#pragma pack(push, 1)'; ./bit-field-layout 600 packed-ms | sed 's/__attribute__((packed)) //'; } > fields.c
+gcc -std=c11 -O1 -mms-bitfields -DNATIVE_CALLER fields.c -o fields
+./fields
 printf '%s\n' 'Clang folds the layout check to zero for thirteen targets and the bit-field check for seven.'
