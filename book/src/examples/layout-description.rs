@@ -15,8 +15,8 @@ fn uint(item: &Item) -> Checked<u64> {
 }
 
 /// A leaf member: its C path, signedness, first bit in the object, width in bits,
-/// and whether it is a bit-field.
-type Leaf = (String, bool, u64, u64, bool);
+/// and its form: 0 integer, 1 bit-field, 4 pointer, 5 floating point.
+type Leaf = (String, bool, u64, u64, u64);
 
 /// Validates `[kind, size, align, members]` and lists its leaves.
 fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
@@ -51,14 +51,18 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked
 fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
     match list(item)? {
         [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
-            leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, false));
+            leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, 0));
+            Ok(*bytes)
+        }
+        [Uint(form @ (4 | 5)), Uint(bytes @ (4 | 8))] => {
+            leaves.push((path.into(), *form == 5, base * 8, bytes * 8, *form));
             Ok(*bytes)
         }
         [Uint(1), Uint(span), Uint(first), Uint(width), Uint(signed @ (0 | 1))] => {
             if *width == 0 || first + width > span * 8 {
                 return Err("bit-field leaves its span".into());
             }
-            leaves.push((path.into(), *signed == 1, base * 8 + first, *width, true));
+            leaves.push((path.into(), *signed == 1, base * 8 + first, *width, 1));
             Ok(*span)
         }
         [Uint(2), Uint(count), Uint(stride), element] => {
@@ -116,8 +120,8 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
     );
     let mut body = String::new();
     for (i, leaf) in layout.leaves.iter().enumerate() {
-        let (path, signed, first, width, bit_field) = leaf;
-        if !bit_field {
+        let (path, signed, first, width, form) = leaf;
+        if *form != 1 {
             c += &format!(
                 "_Static_assert(offsetof({ty}, {path}) == {} && sizeof((({ty} *)0)->{path}) == {}, \"{path}\");\n",
                 first / 8, width / 8
@@ -125,12 +129,18 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
         }
         // Other members stay zero. Padding bits may hold anything, so mask them away.
         let named = if layout.union { mask(&[leaf]) } else { mask(&layout.leaves.iter().collect::<Vec<_>>()) };
+        // An integer or pointer of all ones sets every bit. A float of -1 sets some of them.
+        let (store, test, expect) = match form {
+            4 => ("(void *)(uintptr_t)-1", "!= 0", "field[i]"),
+            5 => ("-1", "< 0", "(p[i] & field[i])"),
+            _ => ("-1", if *signed { "< 0" } else { "> 0" }, "field[i]"),
+        };
         body += &format!(
             "    {{\n        static {ty} v;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
-             const unsigned char *p = (const unsigned char *)&v;\n        v.{path} = -1;\n        \
-             if (!(v.{path} {} 0)) return {};\n        \
-             for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != field[i]) return {};\n    }}\n",
-            table(named), table(mask(&[leaf])), if *signed { '<' } else { '>' }, n * 1000 + i * 2 + 1, n * 1000 + i * 2 + 2
+             const unsigned char *p = (const unsigned char *)&v;\n        v.{path} = {store};\n        \
+             if (!(v.{path} {test})) return {};\n        \
+             for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != {expect}) return {};\n    }}\n",
+            table(named), table(mask(&[leaf])), n * 1000 + i * 2 + 1, n * 1000 + i * 2 + 2
         );
     }
     c + &format!("static int check{n}(void) {{\n{body}    return 0;\n}}\n")
@@ -150,7 +160,8 @@ struct Header { uint8_t tag; uint32_t len; };\n\
 struct Sparse { unsigned int kind : 3; unsigned int : 4; unsigned int code : 9; unsigned char guard; };\n\
 struct Flags { signed int delta : 5; unsigned int on : 1; };\n\
 struct Wide { signed char c; unsigned long n; int16_t pair[3]; struct Header h; };\n\
-union Cell { uint32_t word; uint8_t bytes[4]; };\n";
+union Cell { uint32_t word; uint8_t bytes[4]; };\n\
+struct Node { const char *name; double weight; float scale; struct Node *next; };\n";
 
 /// The serialized layouts of the declared types on one target.
 fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
@@ -170,6 +181,12 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
             ("h", 2 * long + 8, Array(vec![Uint(3), header()])),
         ])),
         ("union Cell", make(1, 4, 4, vec![("word", 0, int(4, 0)), ("bytes", 0, Array(vec![Uint(2), Uint(4), Uint(1), int(1, 0)]))])),
+        ("struct Node", make(0, 16 + 2 * long, 8, vec![
+            ("name", 0, Array(vec![Uint(4), Uint(long)])),
+            ("weight", 8, Array(vec![Uint(5), Uint(8)])),
+            ("scale", 16, Array(vec![Uint(5), Uint(4)])),
+            ("next", 16 + long, Array(vec![Uint(4), Uint(long)])),
+        ])),
     ];
     records.into_iter().map(|(ty, top)| {
         let mut bytes = Vec::new();

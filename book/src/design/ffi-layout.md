@@ -422,9 +422,11 @@ representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [1, span: uint, first: uint, width: uint, signed: 0 / 1]
                / [2, count: uint, stride: uint, representation]
                / [3, record]
+               / [4, bytes: 4 / 8]
+               / [5, bytes: 4 / 8]
 ```
 
-`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
+`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Form 4 is a data pointer and form 5 an IEEE 754 binary floating-point number, each of the given size. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
 
 A reader rejects a description that cannot describe an object.
 
@@ -433,7 +435,7 @@ A reader rejects a description that cannot describe an object.
 - Member keys are distinct within a record.
 - The members of a struct occupy disjoint bits. Two bit-fields can share a byte. The members of a union may overlap.
 
-The [Rust fixture](../examples/layout-description.rs) serializes five C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back.
+The [Rust fixture](../examples/layout-description.rs) serializes six C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. `struct Node` holds two pointers, a `double`, and a `float`. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back. A pointer member receives an all-ones address. A floating-point member receives −1, and the check requires only that no other member changes.
 
 ```sh
 rustc --edition=2021 --test layout-description.rs -o check-layout && ./check-layout
@@ -447,6 +449,6 @@ wasm-ld --no-entry --export=check_layouts wasm.o -o layouts.wasm
 wasm-interp layouts.wasm --run-all-exports
 ```
 
-GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails seven static assertions, all in `struct Wide`. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects ten malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
+GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails ten static assertions, in `struct Wide` and `struct Node`. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects ten malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
 
-Version 1 describes integer scalars, bit-fields, arrays, and inline records. Pointers, floating-point members, a flexible array member, and a volatile member need later forms. The run-time check covers little-endian targets.
+Version 1 describes integer, pointer, and floating-point scalars, bit-fields, arrays, and inline records. A function pointer, a flexible array member, a `long double`, and a volatile member need later forms. The run-time check covers little-endian targets.
