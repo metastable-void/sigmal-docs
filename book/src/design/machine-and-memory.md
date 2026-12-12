@@ -201,6 +201,12 @@ A [C fixture](../examples/native-integer-contract.c) writes these operations for
 
 The range test for a truncation needs care at 64 bits. A value is in range when it lies above the least integer minus one. In binary64 that bound rounds to −2⁶³ itself, which is in range, so a strict comparison alone refuses it. The fixture first compared strictly and failed that case. It now also accepts a value that is at least the least integer.
 
+### The same floating-point contract on a native target
+
+On a native target, floating-point arithmetic, comparison, and conversion between formats are the IEEE 754 operations, which the C operators give when the build meets two conditions. Each operation rounds to its own type, so `FLT_EVAL_METHOD` is 0. The build also enables no option that assumes away NaNs, infinities, or signed zeros. Three operations need code in the lowering. Minimum and maximum return a NaN for a NaN operand and order −0 below +0. Rounding to nearest ties to even and keeps the sign of a zero result.
+
+A [C fixture](../examples/native-float-contract.c) asserts the evaluation method and writes those three operations without a math library. GCC 15 and Clang 20 build it on x86-64 Linux at `-O0` and `-O2` with the undefined-behavior sanitizer, and its fourteen checks return zero. Under `-ffast-math` both compilers produce a program that fails. Clang evaluates the checks to zero for seven further targets. For 32-bit x86 the default build has evaluation method 2 and fails the assertion, and the build with `-msse2` passes, so that profile requires SSE2 arithmetic. No program ran on those targets. The sign and payload of a NaN result stay unspecified, as they do in Wasm.
+
 ### The atomic instructions of wasm32
 
 An atomic load, store, read-modify-write, or compare-exchange traps in two cases: its address is not a multiple of the access size, or the access leaves the memory. Otherwise it is total. A read-modify-write returns the value it replaced and wraps at the width. A compare-exchange returns the old value and stores only when that value equals the expected one. A narrow form changes its own bytes and returns the old value zero-extended. A one-byte access has no alignment to violate.

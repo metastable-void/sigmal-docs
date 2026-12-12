@@ -164,6 +164,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 143 (settled) | [Which integer contract does a native target have?](machine-and-memory.md#the-same-integer-contract-on-a-native-target) | That of wasm32. The lowering masks shift counts and tests divisors, the signed overflow case, and truncation range. A sanitizer run and eight folded targets confirm it. |
 | 144 (settled) | [How does a caller check a byte range it knows only by name?](ownership.md#writing-and-publishing-a-usage-contract) | As overlapping every other range of that owner, unless the caller holds a proof that the two ranges share no byte. |
 | 145 (settled) | [How does a usage check treat a closure that captures an owner?](ownership.md#writing-and-publishing-a-usage-contract) | Forming it lends each borrowed owner until the closure is released and takes each moved one. The closure then has a contract like any function. |
+| 146 (settled) | [Which floating-point contract does a native target have?](machine-and-memory.md#the-same-floating-point-contract-on-a-native-target) | IEEE 754 with evaluation method 0 and no fast-math option, plus lowered minimum, maximum, and nearest. 32-bit x86 needs SSE2 arithmetic. |
 
 ## Core and proof checking
 
