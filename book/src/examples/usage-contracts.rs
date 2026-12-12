@@ -519,6 +519,8 @@ mod tests {
         caller.close_over("f", &body, inspect.clone()).unwrap();
         assert_eq!(caller.call(&inspect, &["log"], "r").unwrap_err(), "log is borrowed by f");
         caller.call(&inspect, &["count"], "r").unwrap();
+        // The capture covers the whole owner, so a write to one byte range of it is refused too.
+        assert_eq!(caller.call(&contract(&bytes(Exclusive), &[]), &["log", "0", "1"], "w").unwrap_err(), "log is borrowed by f");
         caller.call(&contract(&[Use::Move], &[]), &["shape"], "x").unwrap();
         caller.call(&twice, &["f", "h"], "r").unwrap();
         // Two shared readers can coexist. A third closure that writes cannot join them.
