@@ -1,6 +1,7 @@
 //! Serializes record layouts and turns the decoded bytes into a C check.
 //! Test with `rustc --edition=2021 --test layout-description.rs -o check-layout`.
-//! As a program, `layout-description x86_64|wasm32|ppc64|win64 [shifted]` prints a C file.
+//! As a program, `layout-description TARGET [shifted]` prints a C file. TARGET is x86_64,
+//! wasm32, ppc64, win64, or aarch64, arm64-macos, or s390x, which differ in `long double`.
 //! `shifted` moves one bit-field by a bit, which only the run-time check can see.
 // shortcut: a union is checked at the top level only, and the big-endian check is
 // folded by Clang rather than run; add nested-union masks and an emulator when needed.
@@ -63,6 +64,16 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, bi
         }
         [Uint(form @ (4 | 5 | 7)), Uint(bytes @ (4 | 8))] => {
             leaves.push((path.into(), *form == 5, base * 8, bytes * 8, *form, 0));
+            Ok(*bytes)
+        }
+        // IEEE 754 binary128.
+        [Uint(5), Uint(16)] => {
+            leaves.push((path.into(), true, base * 8, 128, 5, 0));
+            Ok(16)
+        }
+        // The x87 extended format: ten bytes of value, then padding up to `bytes`.
+        [Uint(10), Uint(bytes @ (12 | 16))] if !big => {
+            leaves.push((path.into(), true, base * 8, 80, 10, *bytes));
             Ok(*bytes)
         }
         [Uint(1), Uint(span), Uint(first), Uint(width), Uint(signed @ (0 | 1))] => {
@@ -149,15 +160,30 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
         if *form != 1 {
             c += &format!(
                 "_Static_assert(offsetof({ty}, {path}) == {} && sizeof((({ty} *)0)->{path}) == {}, \"{path}\");\n",
-                first / 8, width / 8
+                first / 8, if *form == 10 { *stride } else { width / 8 }
             );
+        }
+        // The sign and exponent bytes of -1 tell the floating-point formats apart.
+        let mut format = String::new();
+        if matches!(form, 5 | 10) {
+            let (at, bytes) = (first / 8, width / 8);
+            let want: &[u8] = match (form, bytes) {
+                (10, _) => &[0xbf, 0xff, 0x80],
+                (_, 4) => &[0xbf, 0x80],
+                (_, 8) => &[0xbf, 0xf0],
+                _ => &[0xbf, 0xff],
+            };
+            for (k, byte) in want.iter().enumerate() {
+                let index = if layout.big { at + k as u64 } else { at + bytes - 1 - k as u64 };
+                format += &format!("if (p[{index}] != 0x{byte:02x}) return {};\n        ", n * 1000 + i * 2 + 2);
+            }
         }
         // Other members stay zero. Padding bits may hold anything, so mask them away.
         let named = if layout.union { mask(&[leaf]) } else { mask(&layout.leaves.iter().collect::<Vec<_>>()) };
         // An integer or pointer of all ones sets every bit. A float of -1 sets some of them.
         let (store, test, expect) = match form {
             4 => ("(void *)(uintptr_t)-1", "!= 0", "field[i]"),
-            5 => ("-1", "< 0", "(p[i] & field[i])"),
+            5 | 10 => ("-1", "< 0", "(p[i] & field[i])"),
             _ => ("-1", if *signed { "< 0" } else { "> 0" }, "field[i]"),
         };
         // A function pointer of unknown type is filled through its bytes.
@@ -169,7 +195,7 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
         body += &format!(
             "    {{\n        {ty} v;\n        for (unsigned i = 0; i < sizeof v; i++) ((unsigned char *)&v)[i] = 0;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
              const unsigned char *p = (const unsigned char *)&v;\n        {store};\n        \
-             if (!(v.{path} {test})) return {};\n        \
+             if (!(v.{path} {test})) return {};\n        {format}\
              for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != {expect}) return {};\n    }}\n",
             table(named), table(mask(&[leaf])), n * 1000 + i * 2 + 1, n * 1000 + i * 2 + 2
         );
@@ -195,10 +221,21 @@ union Cell { uint32_t word; uint8_t bytes[4]; };\n\
 struct Node { const char *name; double weight; float scale; struct Node *next; };\n\
 struct Reg { volatile uint32_t ready : 1; volatile uint32_t mode : 3; volatile uint32_t count : 12; uint8_t tail; };\n\
 struct Frame { size_t used; uint8_t tag; uint8_t data[]; };\n\
-struct Ops { int (*open)(const char *); void (*close)(int); };\n";
+struct Ops { int (*open)(const char *); void (*close)(int); };\n\
+struct Precise { signed char tag; long double wide; };\n";
 
 /// The serialized layouts of the declared types on one target.
-fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
+fn layouts(name: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
+    // `long double` splits targets that agree on every other type here: its form and alignment.
+    let (target, wide, wide_align) = match name {
+        "x86_64" => (name, Array(vec![Uint(10), Uint(16)]), 16),
+        "aarch64" => ("x86_64", Array(vec![Uint(5), Uint(16)]), 16),
+        "arm64-macos" => ("x86_64", Array(vec![Uint(5), Uint(8)]), 8),
+        "win64" => (name, Array(vec![Uint(5), Uint(8)]), 8),
+        "s390x" => ("ppc64", Array(vec![Uint(5), Uint(16)]), 8),
+        _ => (name, Array(vec![Uint(5), Uint(16)]), 16),
+    };
+    let wide_bytes = if wide_align == 8 && name != "s390x" { 8 } else { 16 };
     // `long` is four bytes on wasm32 and on Windows x64. A pointer is four bytes on wasm32 only.
     let long = if matches!(target, "wasm32" | "win64") { 4 } else { 8 };
     let word = if target == "wasm32" { 4 } else { 8 };
@@ -246,10 +283,11 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
             ("scale", 16, Array(vec![Uint(5), Uint(4)])),
             ("next", 16 + word, Array(vec![Uint(4), Uint(word)])),
         ])),
+        ("struct Precise", make(0, wide_align + wide_bytes, wide_align, vec![("tag", 0, int(1, 1)), ("wide", wide_align, wide)])),
     ];
     records.into_iter().map(|(ty, top)| {
         let mut bytes = Vec::new();
-        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text(target.into()), Uint(u64::from(big)), top]), &mut bytes);
+        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text(name.into()), Uint(u64::from(big)), top]), &mut bytes);
         (ty, bytes)
     }).collect()
 }
@@ -294,6 +332,23 @@ mod tests {
         assert_eq!(paths, ["c", "n", "pair[0]", "pair[1]", "pair[2]", "h.tag", "h.len"]);
         assert_eq!((wide.size, wide.align, wide.leaves[6].2), (32, 8, 28 * 8));
         assert_eq!(layouts("x86_64", false)[0].1.len(), 49);
+    }
+
+    #[test]
+    fn wide_floats_complex_numbers_and_vectors() {
+        // The x87 format names ten of its sixteen bytes, and only on a little-endian target.
+        let precise = read(&layouts("x86_64", false)[9].1).unwrap();
+        assert_eq!((precise.size, precise.leaves[1].3, precise.leaves[1].5), (32, 80, 16));
+        assert_eq!(read(&layouts("s390x", false)[9].1).unwrap().size, 24);
+        assert!(check(make(0, 16, 16, vec![("x", 0, Array(vec![Uint(10), Uint(10)]))])).is_err());
+        // `struct Wave` of complex-vector-layout.c: a complex double and four floats.
+        let float = |bytes| Array(vec![Uint(5), Uint(bytes)]);
+        let wave = check(make(0, 48, 16, vec![
+            ("tag", 0, int(1, 1)),
+            ("z", 8, Array(vec![Uint(2), Uint(2), Uint(8), float(8)])),
+            ("v", 32, Array(vec![Uint(2), Uint(4), Uint(4), float(4)])),
+        ])).unwrap();
+        assert_eq!(wave.leaves.len(), 7);
     }
 
     #[test]

@@ -28,15 +28,15 @@ done <<'TARGETS'
 x86_64 x86_64-unknown-linux-gnu
 x86_64 x86_64-unknown-freebsd
 x86_64 x86_64-apple-darwin
-x86_64 arm64-apple-macos
-x86_64 aarch64-unknown-linux-gnu
-x86_64 riscv64-unknown-linux-gnu
+arm64-macos arm64-apple-macos
+aarch64 aarch64-unknown-linux-gnu
+aarch64 riscv64-unknown-linux-gnu
 wasm32 wasm32-unknown-unknown
 win64 x86_64-pc-windows-msvc
 win64 aarch64-pc-windows-msvc
 ppc64 powerpc64-unknown-linux-gnu
 ppc64 mips64-unknown-linux-gnuabi64
-ppc64 s390x-unknown-linux-gnu
+s390x s390x-unknown-linux-gnu
 ppc64 aarch64_be-unknown-linux-gnu
 TARGETS
 
@@ -44,6 +44,31 @@ TARGETS
 [ "$(fold x86_64 x86_64-pc-windows-msvc)" != 0 ]
 [ "$(fold win64 x86_64-unknown-linux-gnu)" != 0 ]
 [ "$(fold x86_64 powerpc64-unknown-linux-gnu)" = 2002 ]
+
+# `long double` alone separates these descriptions.
+[ "$(fold x86_64 aarch64-unknown-linux-gnu)" = 10004 ]
+[ "$(fold aarch64 x86_64-unknown-linux-gnu)" = 10004 ]
+[ -z "$(fold arm64-macos x86_64-apple-darwin)" ]
+[ -z "$(fold ppc64 s390x-unknown-linux-gnu)" ]
+
+# A complex member as an array of two, and a 16-byte vector as an array at its alignment.
+wave() {
+    clang --target="$1" -ffreestanding -std=c11 -O3 -DV_ALIGN="$2" -S -emit-llvm \
+        "$examples/complex-vector-layout.c" -o wave.ll 2>/dev/null || return 0
+    sed -n '/@check_wave()/{n;s/^ *ret i32 //p;}' wave.ll
+}
+for target in x86_64-unknown-linux-gnu x86_64-apple-darwin arm64-apple-macos aarch64-unknown-linux-gnu \
+    riscv64-unknown-linux-gnu wasm32-unknown-unknown x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
+    powerpc64-unknown-linux-gnu aarch64_be-unknown-linux-gnu; do
+    [ "$(wave "$target" 16)" = 0 ] || { printf 'failed: vector on %s\n' "$target" >&2; exit 1; }
+    [ -z "$(wave "$target" 8)" ]
+done
+[ "$(wave s390x-unknown-linux-gnu 8)" = 0 ]
+[ -z "$(wave s390x-unknown-linux-gnu 16)" ]
+for compiler in gcc clang; do
+    "$compiler" -std=c11 -O1 -DV_ALIGN=16 -DNATIVE_CALLER "$examples/complex-vector-layout.c" -o wave
+    ./wave
+done
 
 # The bit-field placement rules, on 600 generated structs for each mode.
 rustc --edition=2024 -Dwarnings "$examples/bit-field-layout.rs" -o bit-field-layout
