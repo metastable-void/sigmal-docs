@@ -379,3 +379,45 @@ For an ordinary, unpacked C struct on the x86-64 System V LP64 target, the call 
 An LLVM adapter can express `capture` with a `void` IR return, an `sret` pointer for the result, and a `byval` pointer for the stack argument. The caller and definition must agree on the ABI-affecting attributes and alignment. Splitting `s` into independent `double` and integer parameters would take `s.value` in `xmm0` and move `scale` to `xmm1`. A C caller using this declaration puts `scale` in `xmm0`. The target backend implements the machine-level return in `rax`. These rules apply to this C ABI. A bare Wasm export needs its own external signature. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes)
 
 The conformance caller checks both layouts, then calls both functions. Its `bump` provider adds the bias to the value and increments the count. Its `capture` provider copies the value and scale and adds `10000*a + 1000*b + 100*c + 10*d + e` to the count, using unsigned 64-bit arithmetic. A count above 2³² detects truncation, and the five decimal place values distinguish the integer argument positions. The caller exits zero when both records contain the expected fields. [Complete C11 caller](../examples/check-aggregates.c)
+
+## Serializing a layout
+
+A binding can hand a layout to another tool as one byte string. The description gives the facts a handler needs to place each access. It carries no C declaration, so a reader needs no C parser and no knowledge of the target’s layout algorithm. The bytes use the [deterministic CBOR subset of the proof package](checked-interfaces.md#a-portable-proof-package).
+
+```cddl
+layout = ["sigmal-layout", 1, target: tstr, order: 0 / 1, record]
+record = [kind: 0 / 1, size: uint, align: uint, [* member]]
+member = [key: tstr, offset: uint, representation]
+
+representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
+               / [1, span: uint, first: uint, width: uint, signed: 0 / 1]
+               / [2, count: uint, stride: uint, representation]
+               / [3, record]
+```
+
+`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
+
+A reader rejects a description that cannot describe an object.
+
+- The alignment is a power of two and divides the size.
+- Every member ends inside its record. An array element fits its stride. A bit-field stays inside its span and has a positive width.
+- Member keys are distinct within a record.
+- The members of a struct occupy disjoint bits. Two bit-fields can share a byte. The members of a union may overlap.
+
+The [Rust fixture](../examples/layout-description.rs) serializes five C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back.
+
+```sh
+rustc --edition=2021 --test layout-description.rs -o check-layout && ./check-layout
+rustc --edition=2021 layout-description.rs -o layout-description
+./layout-description x86_64 > native.c
+cc -std=c11 -O2 -Wall -Wextra -Werror -DNATIVE_CALLER native.c -o check-native && ./check-native
+
+./layout-description wasm32 > wasm.c
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -Wall -Wextra -Werror -c wasm.c -o wasm.o
+wasm-ld --no-entry --export=check_layouts wasm.o -o layouts.wasm
+wasm-interp layouts.wasm --run-all-exports
+```
+
+GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails seven static assertions, all in `struct Wide`. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects ten malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
+
+Version 1 describes integer scalars, bit-fields, arrays, and inline records. Pointers, floating-point members, a flexible array member, and a volatile member need later forms. The run-time check covers little-endian targets.

@@ -1,0 +1,244 @@
+//! Serializes record layouts and turns the decoded bytes into a C check.
+//! Test with `rustc --edition=2021 --test layout-description.rs -o check-layout`.
+//! As a program, `layout-description x86_64|wasm32 [shifted]` prints a C file.
+//! `shifted` moves one bit-field by a bit, which only the run-time check can see.
+// shortcut: the C check handles little-endian targets and a union at the top
+// level only; add byte-order and nested-union masks with the first such target.
+
+include!("cbor-items.rs");
+
+fn uint(item: &Item) -> Checked<u64> {
+    match item {
+        Uint(n) => Ok(*n),
+        _ => Err("unsigned integer expected".into()),
+    }
+}
+
+/// A leaf member: its C path, signedness, first bit in the object, width in bits,
+/// and whether it is a bit-field.
+type Leaf = (String, bool, u64, u64, bool);
+
+/// Validates `[kind, size, align, members]` and lists its leaves.
+fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
+    let [Uint(kind @ (0 | 1)), Uint(size), Uint(align), members] = list(item)? else {
+        return Err("record expected".into());
+    };
+    if !align.is_power_of_two() || size % align != 0 {
+        return Err("size is not a multiple of a power-of-two alignment".into());
+    }
+    let (mut keys, first) = (Vec::new(), leaves.len());
+    for member in list(members)? {
+        let [Text(key), Uint(offset), rep] = list(member)? else { return Err("member expected".into()) };
+        if keys.contains(&key) {
+            return Err("duplicate member key".into());
+        }
+        keys.push(key);
+        let before = leaves.len();
+        let end = offset + representation(rep, base + offset, &format!("{path}{key}"), leaves)?;
+        if end > *size {
+            return Err(format!("member {key} ends past its record"));
+        }
+        // Struct members occupy disjoint bits. Union members may share them.
+        let (earlier, new) = leaves[first..].split_at(before - first);
+        if *kind == 0 && new.iter().any(|n| earlier.iter().any(|e| n.2 < e.2 + e.3 && e.2 < n.2 + n.3)) {
+            return Err(format!("member {key} overlaps an earlier member"));
+        }
+    }
+    Ok(*size)
+}
+
+/// Returns the size in bytes that the representation occupies from its offset.
+fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
+    match list(item)? {
+        [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
+            leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, false));
+            Ok(*bytes)
+        }
+        [Uint(1), Uint(span), Uint(first), Uint(width), Uint(signed @ (0 | 1))] => {
+            if *width == 0 || first + width > span * 8 {
+                return Err("bit-field leaves its span".into());
+            }
+            leaves.push((path.into(), *signed == 1, base * 8 + first, *width, true));
+            Ok(*span)
+        }
+        [Uint(2), Uint(count), Uint(stride), element] => {
+            for i in 0..*count {
+                let size = representation(element, base + i * stride, &format!("{path}[{i}]"), leaves)?;
+                if size > *stride {
+                    return Err("array element exceeds its stride".into());
+                }
+            }
+            Ok(count * stride)
+        }
+        [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves),
+        _ => Err("unknown representation".into()),
+    }
+}
+
+struct Layout {
+    target: String,
+    union: bool,
+    size: u64,
+    align: u64,
+    leaves: Vec<Leaf>,
+}
+
+fn read(bytes: &[u8]) -> Checked<Layout> {
+    let package = decode(bytes)?;
+    let [Text(magic), Uint(1), Text(target), Uint(order @ (0 | 1)), top] = list(&package)? else {
+        return Err("layout header expected".into());
+    };
+    if magic != "sigmal-layout" {
+        return Err("layout header expected".into());
+    }
+    if *order != 0 {
+        return Err("big-endian layouts are not checked here".into());
+    }
+    let mut leaves = Vec::new();
+    let size = record(top, 0, "", &mut leaves)?;
+    let fields = list(top)?;
+    Ok(Layout { target: target.clone(), union: fields[0] == Uint(1), size, align: uint(&fields[2])?, leaves })
+}
+
+/// Prints static assertions and one run-time check for a C type with this layout.
+fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
+    let mask = |leaves: &[&Leaf]| -> Vec<u8> {
+        let mut bytes = vec![0u8; layout.size as usize];
+        for bit in leaves.iter().flat_map(|l| l.2..l.2 + l.3) {
+            bytes[(bit / 8) as usize] |= 1 << (bit % 8);
+        }
+        bytes
+    };
+    let table = |bytes: Vec<u8>| bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
+    let mut c = format!(
+        "_Static_assert(sizeof({ty}) == {} && _Alignof({ty}) == {}, \"{ty}\");\n",
+        layout.size, layout.align
+    );
+    let mut body = String::new();
+    for (i, leaf) in layout.leaves.iter().enumerate() {
+        let (path, signed, first, width, bit_field) = leaf;
+        if !bit_field {
+            c += &format!(
+                "_Static_assert(offsetof({ty}, {path}) == {} && sizeof((({ty} *)0)->{path}) == {}, \"{path}\");\n",
+                first / 8, width / 8
+            );
+        }
+        // Other members stay zero. Padding bits may hold anything, so mask them away.
+        let named = if layout.union { mask(&[leaf]) } else { mask(&layout.leaves.iter().collect::<Vec<_>>()) };
+        body += &format!(
+            "    {{\n        static {ty} v;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
+             const unsigned char *p = (const unsigned char *)&v;\n        v.{path} = -1;\n        \
+             if (!(v.{path} {} 0)) return {};\n        \
+             for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != field[i]) return {};\n    }}\n",
+            table(named), table(mask(&[leaf])), if *signed { '<' } else { '>' }, n * 1000 + i * 2 + 1, n * 1000 + i * 2 + 2
+        );
+    }
+    c + &format!("static int check{n}(void) {{\n{body}    return 0;\n}}\n")
+}
+
+fn int(bytes: u64, signed: u64) -> Item {
+    Array(vec![Uint(0), Uint(bytes), Uint(signed)])
+}
+
+fn make(kind: u64, size: u64, align: u64, members: Vec<(&str, u64, Item)>) -> Item {
+    let members = members.into_iter().map(|(k, o, r)| Array(vec![Text(k.into()), Uint(o), r])).collect();
+    Array(vec![Uint(kind), Uint(size), Uint(align), Array(members)])
+}
+
+const DECLARATIONS: &str = "#include <stddef.h>\n#include <stdint.h>\n\
+struct Header { uint8_t tag; uint32_t len; };\n\
+struct Sparse { unsigned int kind : 3; unsigned int : 4; unsigned int code : 9; unsigned char guard; };\n\
+struct Flags { signed int delta : 5; unsigned int on : 1; };\n\
+struct Wide { signed char c; unsigned long n; int16_t pair[3]; struct Header h; };\n\
+union Cell { uint32_t word; uint8_t bytes[4]; };\n";
+
+/// The serialized layouts of the declared types on one target.
+fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let long = if target == "wasm32" { 4 } else { 8 };
+    let bits = |first, width, signed| Array(vec![Uint(1), Uint(2), Uint(first), Uint(width), Uint(signed)]);
+    let header = || make(0, 8, 4, vec![("tag", 0, int(1, 0)), ("len", 4, int(4, 0))]);
+    let code = if shifted { 6 } else { 7 };
+    let records = vec![
+        ("struct Header", header()),
+        ("struct Sparse", make(0, 4, 4, vec![("kind", 0, bits(0, 3, 0)), ("code", 0, bits(code, 9, 0)), ("guard", 2, int(1, 0))])),
+        ("struct Flags", make(0, 4, 4, vec![("delta", 0, Array(vec![Uint(1), Uint(1), Uint(0), Uint(5), Uint(1)])),
+                                            ("on", 0, Array(vec![Uint(1), Uint(1), Uint(5), Uint(1), Uint(0)]))])),
+        ("struct Wide", make(0, 2 * long + 16, long, vec![
+            ("c", 0, int(1, 1)),
+            ("n", long, int(long, 0)),
+            ("pair", 2 * long, Array(vec![Uint(2), Uint(3), Uint(2), int(2, 1)])),
+            ("h", 2 * long + 8, Array(vec![Uint(3), header()])),
+        ])),
+        ("union Cell", make(1, 4, 4, vec![("word", 0, int(4, 0)), ("bytes", 0, Array(vec![Uint(2), Uint(4), Uint(1), int(1, 0)]))])),
+    ];
+    records.into_iter().map(|(ty, top)| {
+        let mut bytes = Vec::new();
+        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text(target.into()), Uint(0), top]), &mut bytes);
+        (ty, bytes)
+    }).collect()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let target = args.get(1).map_or("x86_64", |t| t.as_str());
+    let mut c = String::from(DECLARATIONS);
+    let serialized = layouts(target, args.get(2).is_some_and(|a| a == "shifted"));
+    for (n, (ty, bytes)) in serialized.iter().enumerate() {
+        let layout = read(bytes).unwrap();
+        assert_eq!(layout.target, target);
+        c += &to_c(ty, n + 1, &layout);
+    }
+    let calls: String = (1..=serialized.len()).map(|n| format!("    if ((r = check{n}())) return r;\n")).collect();
+    c += &format!("int check_layouts(void) {{\n    int r;\n{calls}    return 0;\n}}\n");
+    println!("{c}#ifdef NATIVE_CALLER\nint main(void) {{ return check_layouts() != 0; }}\n#endif");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(top: Item) -> Checked<Layout> {
+        let mut bytes = Vec::new();
+        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text("x86_64".into()), Uint(0), top]), &mut bytes);
+        read(&bytes)
+    }
+
+    #[test]
+    fn the_declared_layouts_decode_to_their_leaves() {
+        for target in ["x86_64", "wasm32"] {
+            for (ty, bytes) in layouts(target, false) {
+                let mut again = Vec::new();
+                encode(&decode(&bytes).unwrap(), &mut again);
+                assert_eq!(again, bytes, "{ty}");
+                read(&bytes).unwrap();
+            }
+        }
+        let wide = read(&layouts("x86_64", false)[3].1).unwrap();
+        let paths: Vec<&str> = wide.leaves.iter().map(|l| l.0.as_str()).collect();
+        assert_eq!(paths, ["c", "n", "pair[0]", "pair[1]", "pair[2]", "h.tag", "h.len"]);
+        assert_eq!((wide.size, wide.align, wide.leaves[6].2), (32, 8, 28 * 8));
+        assert_eq!(layouts("x86_64", false)[0].1.len(), 49);
+    }
+
+    #[test]
+    fn malformed_layouts() {
+        let byte = |key, offset| (key, offset, int(1, 0));
+        for (top, message) in [
+            (make(0, 8, 4, vec![("tag", 0, int(4, 0)), ("len", 2, int(4, 0))]), "overlaps"),
+            (make(0, 8, 4, vec![("len", 6, int(4, 0))]), "ends past"),
+            (make(0, 6, 4, vec![byte("tag", 0)]), "multiple"),
+            (make(0, 6, 3, vec![byte("tag", 0)]), "multiple"),
+            (make(0, 4, 4, vec![byte("tag", 0), byte("tag", 1)]), "duplicate"),
+            (make(0, 4, 4, vec![("f", 0, Array(vec![Uint(1), Uint(1), Uint(5), Uint(4), Uint(0)]))]), "span"),
+            (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(1), Uint(1), Uint(0), Uint(5), Uint(0)])),
+                                ("b", 0, Array(vec![Uint(1), Uint(1), Uint(4), Uint(2), Uint(0)]))]), "overlaps"),
+            (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(2), Uint(2), Uint(1), int(2, 0)]))]), "stride"),
+            (make(0, 4, 4, vec![("a", 0, int(3, 0))]), "unknown representation"),
+            (make(2, 4, 4, vec![]), "record expected"),
+        ] {
+            assert!(check(top).err().expect(message).contains(message), "{message}");
+        }
+        // The same two members are a valid union.
+        check(make(1, 8, 4, vec![("tag", 0, int(4, 0)), ("len", 2, int(4, 0))])).unwrap();
+    }
+}
