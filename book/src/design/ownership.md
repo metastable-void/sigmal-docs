@@ -145,8 +145,10 @@ Use = #{ Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
 Until = #{ Release; Completion; };
 Loan = &{ from : Nat; access : Access; until : Until; };
 Outcome = &{ retains : List Loan; keeps : List Nat; };
+Callback = &{ parameter : Nat; supplies : List Use; repeats : Bool; };
 Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
-    Publish(uses : List Use)(success : Outcome)(failure : Outcome);
+    Publish(uses : List Use)(success : Outcome)(failure : Outcome)
+           (callbacks : List Callback);
 };
 ```
 
@@ -155,6 +157,8 @@ Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
 A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. A caller that knows both numbers compares the range with its live loans. Two loans on one owner conflict only if they share a byte and one of them is exclusive. An empty range shares no byte. A caller that cannot evaluate the numbers needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or treats the range as the whole argument. A retained loan covers the extent its parameter borrows.
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
+
+`callbacks` describes each parameter that is a function. `supplies` says how the callee passes each argument when it runs the function, and `repeats` says whether it may run it more than once. At a call, the caller looks up the contract of the function it passes. That function may need no more than the callee supplies. A moved argument satisfies a function that moves or borrows it. A borrowed argument satisfies a function that borrows it with the same or weaker access. A function that retains a loan fails, and so does a once-only function where the callee may repeat. This is the check that rejects [`consume` as the callback of `twice`](#a-callback-with-the-right-type-and-the-wrong-permissions).
 
 A producer attaches a contract with the existing [default registration](core/lexical-defaults.md#lexical-defaults). No new syntax is involved.
 
@@ -166,7 +170,8 @@ _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
         &{ retains = List.Cons Loan
                &{ from = 0; access = Access.Exclusive; until = Until.Release; } (List.Nil Loan);
            keeps = List.Nil Nat; }
-        &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        &{ retains = List.Nil Loan; keeps = List.Nil Nat; }
+        (List.Nil Callback);
 ```
 
 The kernel checks this declaration like any other registration. The ownership checker gives it three further meanings.
@@ -177,11 +182,13 @@ The kernel checks this declaration like any other registration. The ownership ch
 
 A value of type `Contract u A f` therefore grants no authority by itself. Anyone can construct one. Only the registration checked against the body, or a [trusted boundary](#what-a-safe-interface-must-preserve) for a body the checker cannot see, makes it the contract of `f`.
 
-The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Five malformed contracts fail before publication.
+The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Six malformed contracts fail before publication.
 
 Two further tests cover ranges and pending work. While a view holds byte 1 of a buffer, writes to bytes 5 and 2 through 4 pass, and so does a write of zero bytes at offset 1. Writes to any range that includes byte 1 fail, as do a whole-buffer write, a move of the buffer, and a write whose offset the caller cannot evaluate. A started write of bytes 0 through 3 blocks a write to byte 3 and allows one to byte 4. After its handle is dropped, the write to byte 3 still fails until the operation completes. A start that fails retains nothing. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
-A contract for a function-typed parameter needs a further field. So does a range that a result narrows, such as a view of the bytes a read filled. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
+A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward.
+
+A callback entry cannot yet let its function retain a loan. A result also cannot narrow the range it borrowed, as a view of the bytes a read filled would. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
 ### Re-exporting an owner or a shared view
 

@@ -44,11 +44,29 @@ struct Outcome {
     keeps: Vec<usize>,  // moved parameters that stay with the caller on this path
 }
 
+/// What the callee does with a function it receives as a parameter.
+#[derive(Clone, Debug, PartialEq)]
+struct Callback {
+    parameter: usize,
+    supplies: Vec<Use>, // how the callee passes each argument of the callback
+    repeats: bool,      // whether the callee may run it more than once
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Contract {
     uses: Vec<Use>,
     success: Outcome,
     failure: Outcome,
+    callbacks: Vec<Callback>,
+}
+
+/// Whether a function that needs `needed` can receive an argument passed as `supplied`.
+fn supports(supplied: Use, needed: Use) -> bool {
+    match (supplied, needed) {
+        (_, Use::Static) | (Use::Move, Use::Move | Use::Borrow(..)) | (Use::Copy, Use::Copy) => true,
+        (Use::Borrow(have, _), Use::Borrow(want, _)) => want <= have,
+        _ => false,
+    }
 }
 
 /// A producer checks this before it publishes a contract.
@@ -58,6 +76,11 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
             if c.uses.get(*start) != Some(&Use::Copy) || c.uses.get(*length) != Some(&Use::Copy) {
                 return Err("a byte range needs two copied number parameters");
             }
+        }
+    }
+    for callback in &c.callbacks {
+        if !matches!(c.uses.get(callback.parameter), Some(Use::Borrow(..) | Use::Move)) {
+            return Err("a callback names a parameter the call neither borrows nor moves");
         }
     }
     for outcome in [&c.success, &c.failure] {
@@ -95,6 +118,8 @@ struct Caller {
     moved: BTreeMap<&'static str, bool>,
     copyable: Vec<&'static str>,
     loans: Vec<Held>,
+    /// The published contract of each function value, and whether it can run only once.
+    functions: BTreeMap<&'static str, (Contract, bool)>,
 }
 
 impl Caller {
@@ -138,6 +163,24 @@ impl Caller {
             }
             _ => Ok(None),
         };
+        // shortcut: a callback that retains a loan is refused; add result loans to
+        // `Callback` when a contract needs to pass one on.
+        for callback in &c.callbacks {
+            let name = args[callback.parameter];
+            let (actual, once) = self.functions.get(name).ok_or(format!("{name} has no contract"))?;
+            if actual.uses.len() != callback.supplies.len() {
+                return Err(format!("{name} takes another number of arguments"));
+            }
+            if actual.uses.iter().zip(&callback.supplies).any(|(needed, supplied)| !supports(*supplied, *needed)) {
+                return Err(format!("{name} needs more than the call supplies"));
+            }
+            if !actual.success.retains.is_empty() || !actual.failure.retains.is_empty() {
+                return Err(format!("{name} retains a loan"));
+            }
+            if callback.repeats && *once {
+                return Err(format!("{name} can run only once"));
+            }
+        }
         let mut during = self.clone();
         // Check the arguments in order. A loan made for the call lasts until it returns.
         for (arg, usage) in args.iter().zip(&c.uses) {
@@ -213,7 +256,45 @@ mod tests {
 
     fn contract(uses: &[Use], retains: &[(usize, Access)]) -> Contract {
         let retains = retains.iter().map(|&(from, access)| Loan { from, access, until: Until::Release }).collect();
-        Contract { uses: uses.to_vec(), success: Outcome { retains, keeps: vec![] }, failure: Outcome::default() }
+        Contract { uses: uses.to_vec(), success: Outcome { retains, keeps: vec![] }, failure: Outcome::default(), callbacks: vec![] }
+    }
+
+    #[test]
+    fn a_callback_must_support_every_use_its_parameter_permits() {
+        // `twice f h` borrows `f`, keeps `h`, and runs `f` on a shared borrow of `h` two times.
+        let mut twice = contract(&[borrow(Shared), borrow(Shared)], &[]);
+        twice.callbacks.push(Callback { parameter: 0, supplies: vec![borrow(Shared)], repeats: true });
+        well_formed(&twice).unwrap();
+        let mut once = twice.clone();
+        once.callbacks[0].repeats = false;
+        let mut hand_over = contract(&[borrow(Shared), Use::Move], &[]);
+        hand_over.callbacks.push(Callback { parameter: 0, supplies: vec![Use::Move], repeats: false });
+        let mut caller = owner(&["h", "inspect", "consume", "stash", "fire", "pair"]);
+        caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), false));
+        caller.functions.insert("consume", (contract(&[Use::Move], &[]), false));
+        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), false));
+        caller.functions.insert("fire", (contract(&[borrow(Shared)], &[]), true));
+        caller.functions.insert("pair", (contract(&[borrow(Shared), borrow(Shared)], &[]), false));
+        let (after, _) = caller.call(&twice, &["inspect", "h"], "r").unwrap();
+        after.call(&twice, &["inspect", "h"], "again").unwrap();
+        for (function, message) in [
+            ("consume", "consume needs more than the call supplies"),
+            ("stash", "stash retains a loan"),
+            ("fire", "fire can run only once"),
+            ("pair", "pair takes another number of arguments"),
+            ("h", "h has no contract"),
+        ] {
+            assert_eq!(caller.call(&twice, &[function, "h"], "r").unwrap_err(), message);
+        }
+        caller.call(&once, &["fire", "h"], "r").unwrap();
+        // A callee that moves the handle into its callback accepts both kinds of function.
+        for function in ["inspect", "consume"] {
+            let (after, _) = caller.call(&hand_over, &[function, "h"], "r").unwrap();
+            assert_eq!(after.call(&twice, &["inspect", "h"], "x").unwrap_err(), "h was moved");
+        }
+        let mut stray = contract(&[Use::Static], &[]);
+        stray.callbacks.push(Callback { parameter: 0, supplies: vec![], repeats: false });
+        assert!(well_formed(&stray).unwrap_err().contains("callback"));
     }
 
     fn owner(names: &[&'static str]) -> Caller {
