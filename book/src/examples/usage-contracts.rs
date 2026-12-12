@@ -1,6 +1,6 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: straight-line callers and whole-value loans only; byte ranges,
+// shortcut: straight-line callers with literal byte ranges only; symbolic ranges,
 // branches, and closures follow the chapter's rules without a model here.
 use std::collections::BTreeMap;
 
@@ -11,22 +11,36 @@ enum Access {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+enum Extent {
+    Whole,
+    /// The parameters whose arguments give the first byte and the byte count.
+    Bytes { start: usize, length: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Use {
     Static, // mentioned in types only
     Copy,
-    Borrow(Access),
+    Borrow(Access, Extent),
     Move,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Until {
+    Release,    // the caller releases the result
+    Completion, // the operation completes or confirms its cancellation
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Loan {
     from: usize, // parameter position, counted from zero
     access: Access,
+    until: Until,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Outcome {
-    retains: Vec<Loan>, // loans the result holds until it is released
+    retains: Vec<Loan>, // loans that outlive the call, over the extent their parameter borrows
     keeps: Vec<usize>,  // moved parameters that stay with the caller on this path
 }
 
@@ -39,11 +53,18 @@ struct Contract {
 
 /// A producer checks this before it publishes a contract.
 fn well_formed(c: &Contract) -> Result<(), &'static str> {
+    for usage in &c.uses {
+        if let Use::Borrow(_, Extent::Bytes { start, length }) = usage {
+            if c.uses.get(*start) != Some(&Use::Copy) || c.uses.get(*length) != Some(&Use::Copy) {
+                return Err("a byte range needs two copied number parameters");
+            }
+        }
+    }
     for outcome in [&c.success, &c.failure] {
         for loan in &outcome.retains {
             match c.uses.get(loan.from) {
-                Some(Use::Borrow(access)) if loan.access <= *access => {}
-                Some(Use::Borrow(_)) => return Err("a result retains more access than its parameter borrows"),
+                Some(Use::Borrow(access, _)) if loan.access <= *access => {}
+                Some(Use::Borrow(..)) => return Err("a result retains more access than its parameter borrows"),
                 Some(_) => return Err("a result retains a parameter that the call does not borrow"),
                 None => return Err("a loan names a missing parameter"),
             }
@@ -57,11 +78,23 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A live loan in the caller. `bytes` is a half-open range, or `None` for the whole owner.
+#[derive(Clone, Debug)]
+struct Held {
+    owner: &'static str,
+    holder: &'static str,
+    access: Access,
+    bytes: Option<(u64, u64)>,
+    until: Until,
+}
+
+const EXECUTOR: &str = "a pending operation";
+
 #[derive(Clone, Debug, Default)]
 struct Caller {
     moved: BTreeMap<&'static str, bool>,
     copyable: Vec<&'static str>,
-    loans: Vec<(&'static str, &'static str, Access)>, // owner, holder, access
+    loans: Vec<Held>,
 }
 
 impl Caller {
@@ -77,66 +110,95 @@ impl Caller {
         }
     }
 
-    /// Requires that no live loan on `owner` conflicts with a new access.
-    fn free(&self, owner: &str, wanted: Access) -> Result<(), String> {
-        match self.loans.iter().find(|l| l.0 == owner && (wanted == Access::Exclusive || l.2 == Access::Exclusive)) {
-            Some((_, holder, _)) => Err(format!("{owner} is borrowed by {holder}")),
+    /// Requires that no live loan on `owner` conflicts with a new access to `bytes`.
+    fn free(&self, owner: &str, wanted: Access, bytes: Option<(u64, u64)>) -> Result<(), String> {
+        let shares_a_byte = |held: Option<(u64, u64)>| match (held, bytes) {
+            (Some(a), Some(b)) => a.0.max(b.0) < a.1.min(b.1),
+            _ => true,
+        };
+        let conflict = |l: &&Held| {
+            l.owner == owner && (wanted == Access::Exclusive || l.access == Access::Exclusive) && shares_a_byte(l.bytes)
+        };
+        match self.loans.iter().find(conflict) {
+            Some(l) => Err(format!("{owner} is borrowed by {}", l.holder)),
             None => Ok(()),
         }
     }
 
     /// Checks one call and returns the caller's state on success and on failure.
+    /// A numeral argument is a number known at the call.
     fn call(&self, c: &Contract, args: &[&'static str], result: &'static str) -> Result<(Caller, Caller), String> {
         assert_eq!(c.uses.len(), args.len());
+        let number = |i: usize| args[i].parse::<u64>().map_err(|_| format!("{} is not a known number", args[i]));
+        let extent = |usage: &Use| match usage {
+            Use::Borrow(_, Extent::Bytes { start, length }) => {
+                let (start, length) = (number(*start)?, number(*length)?);
+                let end = start.checked_add(length).ok_or("a byte range wraps")?;
+                Ok::<_, String>(Some((start, end)))
+            }
+            _ => Ok(None),
+        };
         let mut during = self.clone();
         // Check the arguments in order. A loan made for the call lasts until it returns.
         for (arg, usage) in args.iter().zip(&c.uses) {
+            if arg.parse::<u64>().is_ok() {
+                continue;
+            }
             match usage {
                 Use::Static => continue,
                 Use::Copy if !self.copyable.contains(arg) => return Err(format!("{arg} is not copyable")),
-                Use::Copy => during.free(arg, Access::Shared)?,
-                Use::Borrow(access) => {
-                    during.free(arg, *access)?;
-                    during.loans.push((*arg, "the call", *access));
+                Use::Copy => during.free(arg, Access::Shared, None)?,
+                Use::Borrow(access, _) => {
+                    let bytes = extent(usage)?;
+                    during.free(arg, *access, bytes)?;
+                    during.loans.push(Held { owner: arg, holder: "the call", access: *access, bytes, until: Until::Release });
                 }
-                Use::Move => during.free(arg, Access::Exclusive)?,
+                Use::Move => during.free(arg, Access::Exclusive, None)?,
             }
             during.live(arg)?;
             if *usage == Use::Move {
                 during.moved.insert(*arg, true);
             }
         }
-        during.loans.retain(|l| l.1 != "the call");
-        let after = |outcome: &Outcome| {
+        during.loans.retain(|l| l.holder != "the call");
+        let after = |outcome: &Outcome| -> Result<Caller, String> {
             let mut state = during.clone();
             state.own(result);
             for loan in &outcome.retains {
-                state.loans.push((args[loan.from], result, loan.access));
+                let bytes = extent(&c.uses[loan.from])?;
+                state.loans.push(Held { owner: args[loan.from], holder: result, access: loan.access, bytes, until: loan.until });
             }
             for kept in &outcome.keeps {
                 state.moved.insert(args[*kept], false);
             }
-            state
+            Ok(state)
         };
-        Ok((after(&c.success), after(&c.failure)))
+        Ok((after(&c.success)?, after(&c.failure)?))
     }
 
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
-        self.free(from, Access::Exclusive)?;
+        self.free(from, Access::Exclusive, None)?;
         self.moved.insert(from, true);
         self.own(to);
-        self.loans.iter_mut().filter(|l| l.1 == from).for_each(|l| l.1 = to);
+        self.loans.iter_mut().filter(|l| l.holder == from).for_each(|l| l.holder = to);
         Ok(())
     }
 
+    /// Dropping a handle ends its release loans. The executor keeps the others.
     fn release(&mut self, name: &'static str) -> Result<(), String> {
         self.live(name)?;
-        self.free(name, Access::Exclusive)?;
+        self.free(name, Access::Exclusive, None)?;
         self.moved.insert(name, true);
-        self.loans.retain(|l| l.1 != name);
+        self.loans.retain(|l| l.holder != name || l.until == Until::Completion);
+        self.loans.iter_mut().filter(|l| l.holder == name).for_each(|l| l.holder = EXECUTOR);
         Ok(())
+    }
+
+    /// The operation completed, or its cancellation was confirmed.
+    fn complete(&mut self, holder: &str) {
+        self.loans.retain(|l| l.holder != holder || l.until != Until::Completion);
     }
 }
 
@@ -145,8 +207,12 @@ mod tests {
     use super::*;
     use Access::{Exclusive, Shared};
 
+    fn borrow(access: Access) -> Use {
+        Use::Borrow(access, Extent::Whole)
+    }
+
     fn contract(uses: &[Use], retains: &[(usize, Access)]) -> Contract {
-        let retains = retains.iter().map(|&(from, access)| Loan { from, access }).collect();
+        let retains = retains.iter().map(|&(from, access)| Loan { from, access, until: Until::Release }).collect();
         Contract { uses: uses.to_vec(), success: Outcome { retains, keeps: vec![] }, failure: Outcome::default() }
     }
 
@@ -158,8 +224,8 @@ mod tests {
 
     #[test]
     fn a_deferred_write_keeps_its_exclusive_loan() {
-        let defer_write = contract(&[Use::Borrow(Exclusive)], &[(0, Exclusive)]);
-        let write = contract(&[Use::Borrow(Exclusive)], &[]);
+        let defer_write = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        let write = contract(&[borrow(Exclusive)], &[]);
         well_formed(&defer_write).unwrap();
         let (mut caller, _) = owner(&["byte"]).call(&defer_write, &["byte"], "action").unwrap();
         assert_eq!(caller.call(&write, &["byte"], "done").unwrap_err(), "byte is borrowed by action");
@@ -176,8 +242,8 @@ mod tests {
     #[test]
     fn a_view_with_one_or_two_possible_sources() {
         let consume = contract(&[Use::Move], &[]);
-        let read = contract(&[Use::Borrow(Shared)], &[]);
-        let either = contract(&[Use::Borrow(Shared), Use::Borrow(Shared)], &[(0, Shared), (1, Shared)]);
+        let read = contract(&[borrow(Shared)], &[]);
+        let either = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared), (1, Shared)]);
         let (mut caller, _) = owner(&["a", "b"]).call(&either, &["a", "b"], "view").unwrap();
         caller.call(&read, &["a"], "x").unwrap();
         for source in ["a", "b"] {
@@ -186,7 +252,7 @@ mod tests {
         caller.release("view").unwrap();
         caller.call(&consume, &["b"], "gone").unwrap();
         // A contract that names the first source leaves the second free at once.
-        let first = contract(&[Use::Borrow(Shared), Use::Borrow(Shared)], &[(0, Shared)]);
+        let first = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared)]);
         let (caller, _) = owner(&["a", "b"]).call(&first, &["a", "b"], "view").unwrap();
         caller.call(&consume, &["b"], "gone").unwrap();
         assert_eq!(caller.call(&consume, &["a"], "gone").unwrap_err(), "a is borrowed by view");
@@ -199,9 +265,9 @@ mod tests {
         assert_eq!(caller.call(&consume, &["h"], "again").unwrap_err(), "h was moved");
         // A type-level mention of the moved handle costs no access.
         caller.call(&contract(&[Use::Static], &[]), &["h"], "stamp").unwrap();
-        let both = contract(&[Use::Move, Use::Borrow(Shared)], &[]);
+        let both = contract(&[Use::Move, borrow(Shared)], &[]);
         assert_eq!(owner(&["h"]).call(&both, &["h", "h"], "r").unwrap_err(), "h was moved");
-        let pair = contract(&[Use::Borrow(Exclusive), Use::Borrow(Shared)], &[]);
+        let pair = contract(&[borrow(Exclusive), borrow(Shared)], &[]);
         assert_eq!(owner(&["h"]).call(&pair, &["h", "h"], "r").unwrap_err(), "h is borrowed by the call");
         let twice = contract(&[Use::Copy, Use::Copy], &[]);
         assert_eq!(owner(&["h"]).call(&twice, &["h", "h"], "r").unwrap_err(), "h is not copyable");
@@ -222,17 +288,65 @@ mod tests {
         failed.call(&consume, &["buffer"], "x").unwrap();
     }
 
+    fn bytes(access: Access) -> [Use; 3] {
+        [Use::Borrow(access, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Copy]
+    }
+
+    #[test]
+    fn a_view_of_some_bytes_leaves_the_others_writable() {
+        let view = contract(&bytes(Shared), &[(0, Shared)]);
+        let write = contract(&bytes(Exclusive), &[]);
+        well_formed(&view).unwrap();
+        let (mut caller, _) = owner(&["a"]).call(&view, &["a", "1", "1"], "v").unwrap();
+        caller.call(&write, &["a", "5", "1"], "w").unwrap();
+        caller.call(&write, &["a", "2", "3"], "w").unwrap();
+        caller.call(&write, &["a", "1", "0"], "w").unwrap(); // an empty range shares no byte
+        caller.call(&view, &["a", "0", "8"], "second").unwrap();
+        for range in [["a", "1", "1"], ["a", "0", "2"], ["a", "0", "8"]] {
+            assert_eq!(caller.call(&write, &range, "w").unwrap_err(), "a is borrowed by v");
+        }
+        // A whole-value write or a move conflicts whichever byte it finally touches.
+        let whole = contract(&[borrow(Exclusive)], &[]);
+        assert_eq!(caller.call(&whole, &["a"], "w").unwrap_err(), "a is borrowed by v");
+        assert_eq!(caller.rename("a", "b").unwrap_err(), "a is borrowed by v");
+        assert_eq!(caller.call(&write, &["a", "n", "1"], "w").unwrap_err(), "n is not a known number");
+        caller.release("v").unwrap();
+        caller.call(&write, &["a", "1", "1"], "w").unwrap();
+        let unbound = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Static], &[]);
+        assert!(well_formed(&unbound).unwrap_err().contains("byte range"));
+    }
+
+    #[test]
+    fn a_started_write_holds_its_bytes_until_completion() {
+        let mut start = contract(&bytes(Exclusive), &[]);
+        start.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion });
+        let write = contract(&bytes(Exclusive), &[]);
+        let (mut caller, failed) = owner(&["a"]).call(&start, &["a", "0", "4"], "pending").unwrap();
+        // A start that fails retains nothing.
+        failed.call(&write, &["a", "0", "4"], "w").unwrap();
+        assert_eq!(caller.call(&write, &["a", "3", "1"], "w").unwrap_err(), "a is borrowed by pending");
+        caller.call(&write, &["a", "4", "1"], "w").unwrap();
+        // Dropping the handle leaves the loan with the executor.
+        let mut dropped = caller.clone();
+        dropped.release("pending").unwrap();
+        assert_eq!(dropped.call(&write, &["a", "3", "1"], "w").unwrap_err(), "a is borrowed by a pending operation");
+        dropped.complete(EXECUTOR);
+        dropped.call(&write, &["a", "3", "1"], "w").unwrap();
+        caller.complete("pending");
+        caller.call(&write, &["a", "3", "1"], "w").unwrap();
+    }
+
     #[test]
     fn contracts_a_producer_cannot_publish() {
         let cases = [
             (contract(&[Use::Move], &[(0, Shared)]), "does not borrow"),
-            (contract(&[Use::Borrow(Shared)], &[(0, Exclusive)]), "more access"),
-            (contract(&[Use::Borrow(Shared)], &[(1, Shared)]), "missing parameter"),
+            (contract(&[borrow(Shared)], &[(0, Exclusive)]), "more access"),
+            (contract(&[borrow(Shared)], &[(1, Shared)]), "missing parameter"),
         ];
         for (c, message) in cases {
             assert!(well_formed(&c).unwrap_err().contains(message));
         }
-        let mut keeps = contract(&[Use::Borrow(Shared)], &[]);
+        let mut keeps = contract(&[borrow(Shared)], &[]);
         keeps.failure.keeps.push(0);
         assert!(well_formed(&keeps).unwrap_err().contains("does not move"));
     }

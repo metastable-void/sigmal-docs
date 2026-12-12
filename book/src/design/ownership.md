@@ -140,15 +140,21 @@ A usage contract is an ordinary value. The standard ownership library declares i
 
 ```sigmal
 Access = #{ Shared; Exclusive; };
-Use = #{ Static; Copy; Borrow(access : Access); Move; };
-Loan = &{ from : Nat; access : Access; };
+Extent = #{ Whole; Bytes(start : Nat)(length : Nat); };
+Use = #{ Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
+Until = #{ Release; Completion; };
+Loan = &{ from : Nat; access : Access; until : Until; };
 Outcome = &{ retains : List Loan; keeps : List Nat; };
 Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
     Publish(uses : List Use)(success : Outcome)(failure : Outcome);
 };
 ```
 
-`uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A retained loan lasts until the caller releases the result. A borrow that no outcome retains ends when the call returns. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
+`uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A borrow that no outcome retains ends when the call returns.
+
+A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. A caller that knows both numbers compares the range with its live loans. Two loans on one owner conflict only if they share a byte and one of them is exclusive. An empty range shares no byte. A caller that cannot evaluate the numbers needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or treats the range as the whole argument. A retained loan covers the extent its parameter borrows.
+
+`until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
 A producer attaches a contract with the existing [default registration](core/lexical-defaults.md#lexical-defaults). No new syntax is involved.
 
@@ -156,23 +162,26 @@ A producer attaches a contract with the existing [default registration](core/lex
 deferWrite = \ (target : ByteRef) -> WriteAction = …;
 _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
     Contract.Publish 0 (ByteRef -> WriteAction) deferWrite
-        (List.Cons Use (Use.Borrow Access.Exclusive) (List.Nil Use))
-        &{ retains = List.Cons Loan &{ from = 0; access = Access.Exclusive; } (List.Nil Loan);
+        (List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use))
+        &{ retains = List.Cons Loan
+               &{ from = 0; access = Access.Exclusive; until = Until.Release; } (List.Nil Loan);
            keeps = List.Nil Nat; }
         &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
 ```
 
 The kernel checks this declaration like any other registration. The ownership checker gives it three further meanings.
 
-- At the registration it checks the body of the function against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves.
+- At the registration it checks the body of the function against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves. A byte range names two copied parameters.
 - A unit that returns the function publishes the registered value in its checked interface, as a closed term of type `Contract u A f` in the same encoding as any other checked value.
 - A call finds the contract by the identity of the function’s declaration. The importing unit writes nothing. A registration for a function defined elsewhere must convert to the published contract. A function with no contract accepts no noncopyable argument from safe code.
 
 A value of type `Contract u A f` therefore grants no authority by itself. Anyone can construct one. Only the registration checked against the body, or a [trusted boundary](#what-a-safe-interface-must-preserve) for a body the checker cannot see, makes it the contract of `f`.
 
-The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Four malformed contracts fail before publication. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
+The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Five malformed contracts fail before publication.
 
-Contracts for function-typed parameters, byte ranges inside an argument, and operations that end at completion or confirmed cancellation need further fields. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
+Two further tests cover ranges and pending work. While a view holds byte 1 of a buffer, writes to bytes 5 and 2 through 4 pass, and so does a write of zero bytes at offset 1. Writes to any range that includes byte 1 fail, as do a whole-buffer write, a move of the buffer, and a write whose offset the caller cannot evaluate. A started write of bytes 0 through 3 blocks a write to byte 3 and allows one to byte 4. After its handle is dropped, the write to byte 3 still fails until the operation completes. A start that fails retains nothing. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
+
+A contract for a function-typed parameter needs a further field. So does a range that a result narrows, such as a view of the bytes a read filled. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
 ### Re-exporting an owner or a shared view
 
