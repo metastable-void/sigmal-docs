@@ -3,8 +3,8 @@
 //! `binding-description native [swapped]` prints a C caller that declares the
 //! export from the description alone. `binding-description wasm FILE [wide]`
 //! compares the description with the text `wasm-objdump -x` printed into FILE.
-// shortcut: integer and data-pointer parameters with one grant per pointer;
-// add records by value and callbacks when a binding fixture needs them.
+// shortcut: a callback takes fixed scalar parameters, and its context and call
+// times stay in the usage contract; add fields when a binding must carry them.
 
 include!("cbor-items.rs");
 
@@ -33,6 +33,16 @@ fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
         // named after them; add nested records and the Wasm lowering with their rules.
         [Uint(3), record] if !wasm => format!("struct {}", by_value(record)?.0),
         [Uint(3), _] if wasm => single(rep)?.map_or("i32".to_string(), |scalar| scalar.0),
+        [Uint(9)] if !wasm => "...".to_string(),
+        // A callback is a code address on the native target and a table index in Wasm.
+        [Uint(7), Uint(bytes @ (4 | 8)), takes, gives] if (*bytes == 4) == wasm => {
+            let takes = list(takes)?.iter().map(|p| scalar(p, wasm)).collect::<Checked<Vec<_>>>()?;
+            let gives = scalar(gives, wasm)?;
+            if takes.iter().any(|t| t == "...") {
+                return Err("a callback takes fixed parameters here".into());
+            }
+            if wasm { "i32".to_string() } else { format!("{gives} (*)({})", if takes.is_empty() { "void".into() } else { takes.join(", ") }) }
+        }
         _ => return Err("representation outside the target's calling convention".into()),
     })
 }
@@ -102,9 +112,20 @@ fn read(bytes: &[u8]) -> Checked<Binding> {
         return Err("version expected".into());
     }
     let parameters = list(parameters)?.to_vec();
-    for rep in parameters.iter().chain([result]) {
+    // After the ellipsis every argument has the type the default promotions give it.
+    let ellipsis = parameters.iter().position(|p| *p == Array(vec![Uint(9)]));
+    for (i, rep) in parameters.iter().enumerate() {
+        match ellipsis {
+            Some(0) => return Err("a fixed parameter precedes the variable arguments".into()),
+            Some(e) if i == e => continue,
+            Some(e) if i > e && !matches!(list(rep)?, [Uint(0), Uint(4 | 8), _] | [Uint(5), Uint(8)] | [Uint(4), ..]) => {
+                return Err("a variable argument has a promoted type".into());
+            }
+            _ => {}
+        }
         scalar(rep, wasm)?;
     }
+    scalar(result, wasm)?;
     let mut memories = Vec::new();
     for grant in list(grants)? {
         // memory, start parameter, length parameter, bytes per unit, access, lifetime, empty-range rule
@@ -178,16 +199,29 @@ fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
                 }
                 value
             }
+            ([Uint(9)], _) => continue,
+            // The callback adds one to its first argument.
+            ([Uint(7), _, takes, gives], _) => {
+                let takes = list(takes)?.iter().map(|p| scalar(p, false)).collect::<Checked<Vec<_>>>()?;
+                let named: Vec<String> = takes.iter().enumerate().map(|(i, t)| format!("{t} a{i}")).collect();
+                let (n, gives) = (arguments.len(), scalar(gives, false)?);
+                let (named, value) = if named.is_empty() { ("void".to_string(), "1") } else { (named.join(", "), "a0 + 1") };
+                declarations += &format!("static {gives} cb{n}({named}) {{ return ({gives})({value}); }}\n");
+                format!("cb{n}")
+            }
             (_, "double") => "1.5".into(),
             (_, "float") => "2.0f".into(),
             (_, t) if t.ends_with('*') => "data".into(),
-            _ => "sizeof data".into(),
+            // The cast matters after an ellipsis, where no prototype converts the value.
+            (_, t) => format!("({t})sizeof data"),
         });
     }
+    // The prototype ends at the ellipsis.
+    let prototype = &types[..types.iter().position(|t| t == "...").map_or(types.len(), |e| e + 1)];
     Ok(format!(
         "#include <stddef.h>\n#include <stdint.h>\n{declarations}extern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
          int main(void) {{ (void)data; return {}({}) != {expected}; }}",
-        scalar(&b.result, false)?, b.name, types.join(", "), b.name, arguments.join(", ")
+        scalar(&b.result, false)?, b.name, prototype.join(", "), b.name, arguments.join(", ")
     ))
 }
 
@@ -206,7 +240,12 @@ fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     let signature = find(format!("- func[{function}] sig=")).and_then(|l| after(&l, "sig="));
     let signature = signature.and_then(|r| r.split(' ').next().map(str::to_string)).ok_or("function without a type")?;
     let found = find(format!("- type[{signature}] ")).and_then(|l| after(&l, "] ")).ok_or("missing type")?;
-    let parameters = b.parameters.iter().map(|p| scalar(p, true)).collect::<Checked<Vec<_>>>()?;
+    // The variable arguments travel in a buffer, and the callee receives its address.
+    let fixed = b.parameters.iter().take_while(|p| **p != Array(vec![Uint(9)]));
+    let mut parameters = fixed.map(|p| scalar(p, true)).collect::<Checked<Vec<_>>>()?;
+    if parameters.len() < b.parameters.len() {
+        parameters.push("i32".to_string());
+    }
     // A record result that is no lone scalar returns through a leading address parameter.
     let wanted = if matches!(list(&b.result)?, [Uint(3), ..]) && single(&b.result)?.is_none() {
         format!("({}) -> nil", [vec!["i32".to_string()], parameters].concat().join(", "))
@@ -283,6 +322,33 @@ fn wasm_record(name: &str, variant: &str) -> Checked<Vec<u8>> {
     Ok(bytes)
 }
 
+/// `tally` takes variable arguments and `apply` takes a callback. `fixed` drops the
+/// ellipsis, and `double` gives the callback a floating-point parameter.
+fn extra(name: &str, wasm: bool, variant: &str) -> Vec<u8> {
+    let text = |s: &str| Text(s.into());
+    let signed = Array(vec![Uint(0), Uint(4), Uint(1)]);
+    let float = |bytes| Array(vec![Uint(5), Uint(bytes)]);
+    let (mut parameters, result) = if name == "tally" {
+        (vec![float(4), signed.clone(), Array(vec![Uint(9)]), signed.clone(), float(8)], signed)
+    } else {
+        let argument = if variant == "double" { float(8) } else { int(4) };
+        (vec![Array(vec![Uint(7), Uint(if wasm { 4 } else { 8 }), Array(vec![argument]), int(4)]), int(4)], int(4))
+    };
+    if variant == "fixed" {
+        parameters.remove(2);
+    }
+    let export = name == "apply" && wasm;
+    let (target, convention) = if wasm { ("wasm32-unknown-unknown", "wasm") } else { ("x86_64-unknown-linux-gnu", "sysv") };
+    let module = if wasm && !export { vec![text("env")] } else { vec![] };
+    let binding = Array(vec![
+        text("sigmal-binding"), Uint(1), Uint(!export as u64), text("foreignExtra"), text(target), text(convention), text(name),
+        Array(module), Array(vec![]), Array(parameters), result, Array(vec![]), text("extraEffect"),
+    ]);
+    let mut bytes = Vec::new();
+    encode(&binding, &mut bytes);
+    bytes
+}
+
 /// An import of `double scale(double, float)`. `single` claims a `float` result.
 fn scale(wasm: bool, variant: &str) -> Vec<u8> {
     let text = |s: &str| Text(s.into());
@@ -309,6 +375,15 @@ fn main() {
         "native-scale" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), "3.0").unwrap()),
         "native-area" => println!("{}", c_caller(&read(&by_value_import("area", variant(2))).unwrap(), "13.5").unwrap()),
         "native-total" => println!("{}", c_caller(&read(&by_value_import("total", "")).unwrap(), "9").unwrap()),
+        "native-tally" => println!("{}", c_caller(&read(&extra("tally", false, "")).unwrap(), "2333").unwrap()),
+        "native-apply" => println!("{}", c_caller(&read(&extra("apply", false, variant(2))).unwrap(), "8").unwrap()),
+        "wasm-extra" => {
+            let binding = read(&extra(variant(3), true, variant(4))).unwrap();
+            if let Err(message) = check_wasm(&binding, &std::fs::read_to_string(variant(2)).unwrap()) {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
         "wasm-record" => {
             let binding = read(&wasm_record(variant(3), variant(4)).unwrap()).unwrap();
             if let Err(message) = check_wasm(&binding, &std::fs::read_to_string(variant(2)).unwrap()) {
@@ -367,6 +442,34 @@ mod tests {
         encode(to, &mut b);
         let at = package.windows(a.len()).position(|w| w == a).unwrap();
         read(&[&package[..at], &b[..], &package[at + a.len()..]].concat())
+    }
+
+    #[test]
+    fn variable_arguments_and_callbacks() {
+        let caller = c_caller(&read(&extra("tally", false, "")).unwrap(), "2333").unwrap();
+        assert!(caller.contains("extern int32_t tally(float, int32_t, ...);"), "{caller}");
+        let caller = c_caller(&read(&extra("apply", false, "")).unwrap(), "8").unwrap();
+        assert!(caller.contains("extern uint32_t apply(uint32_t (*)(uint32_t), uint32_t);"), "{caller}");
+        let (ellipsis, float) = (Array(vec![Uint(9)]), |bytes| Array(vec![Uint(5), Uint(bytes)]));
+        for (from, to, message) in [
+            (float(8), float(4), "promoted type"),
+            (float(8), ellipsis.clone(), "promoted type"),
+            (float(4), ellipsis, "fixed parameter precedes"),
+        ] {
+            let (mut a, mut b, package) = (Vec::new(), Vec::new(), extra("tally", false, ""));
+            encode(&from, &mut a);
+            encode(&to, &mut b);
+            let at = package.windows(a.len()).position(|w| w == a).unwrap();
+            let error = read(&[&package[..at], &b[..], &package[at + a.len()..]].concat()).err().expect(message);
+            assert!(error.contains(message), "{message}: {error}");
+        }
+        // A native code address has eight bytes, and a Wasm table index four.
+        assert!(read(&extra("apply", true, "")).is_ok());
+        let narrow = extra("apply", true, "");
+        let mut wide = narrow.clone();
+        let at = wide.windows(2).position(|w| w == [7, 4]).unwrap();
+        wide[at + 1] = 8;
+        assert!(read(&wide).err().unwrap().contains("calling convention"));
     }
 
     #[test]

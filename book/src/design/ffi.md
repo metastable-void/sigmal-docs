@@ -220,6 +220,8 @@ representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [4, bytes: 4 / 8, const: 0 / 1, representation]
                / [3, record]
                / [5, bytes: 4 / 8]
+               / [7, bytes: 4 / 8, [* representation], result: representation]
+               / [9]
 
 grant = [memory, start: uint, length: uint, unit: uint,
          access: 0 / 1, lifetime: 0 / 1, empty: 0 / 1]
@@ -238,7 +240,11 @@ Form 3 passes a record by value, with the record form of a [layout description](
 
 At a Wasm boundary the wasm32 C convention lowers a record in one of two ways. A record that holds one scalar and nothing else is passed as that scalar. That covers a struct with one member, a struct that wraps such a struct, and an array of one element, provided the record has the size of its scalar. Every other record is passed as the `i32` address of a copy the caller owns. A function whose result is such a record takes that address as a leading parameter and returns nothing. The script compiles eight C functions with Clang 20 and compares each export type with its binding. `one`, `nest`, and `arr1` take `f64`, `f64`, and `f32`. `two` and `size` take an address. `al` takes a `double` aligned to 16 bytes, so its record has 16 bytes and travels by address. `rone` returns `f64`, and `rsize` has type `(i32, i32) -> nil`. A description of `al` without its padding predicts `f64` and fails. Clang also passes a one-member union and a struct of one bit-field as a scalar, which the fixture does not yet describe. [Basic C ABI for WebAssembly](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md)
 
-Version 1 covers integer, floating-point, and data-pointer parameters and records by value. Callbacks and variable argument lists need later forms.
+Form 9 is the ellipsis of a [variable argument list](#calling-a-c-function-with-a-variable-argument-list). It follows at least one fixed parameter, and the representations after it are the arguments of this one call, each with the type the default promotions give it: an integer of four or eight bytes, a `double`, or a pointer. A reader rejects a `float` or a second ellipsis there. The script generates a caller for `int32_t tally(float, int32_t, ...)` with one `int32_t` and one `double` after the ellipsis. Its prototype ends at the ellipsis, and it casts each trailing argument to the described type. The C implementation reads them with `va_arg` and returns the expected 2333. In Wasm the trailing arguments travel in a buffer whose address is the last parameter, so the import has type `(f32, i32, i32) -> i32`. A binding without the ellipsis predicts four value parameters and fails. On x86-64 no runtime control separates the orders of the trailing arguments, because an integer and a `double` use different registers either way.
+
+Form 7 is a [callback](#callbacks-and-captured-values): a code address of eight bytes on the native target, or a table index of four bytes in Wasm, with the parameters and result of the function it names. The generated caller for `uint32_t apply(uint32_t (*)(uint32_t), uint32_t)` defines a callback that adds one, and the C implementation doubles what the callback returns, so the caller receives 8 for 3. A description that gives the callback a `double` parameter reads a register the implementation never set, and its caller gets another result. The Wasm export has type `(i32, i32) -> i32`, which cannot show the signature of the callback. The context a callback receives and the times it may run stay in the [usage contract](ownership.md#writing-and-publishing-a-usage-contract) of the endpoint.
+
+Version 1 covers integer, floating-point, and data-pointer parameters, records by value, callbacks with fixed scalar parameters, and variable argument lists.
 
 ### Checking a scalar export before emission
 

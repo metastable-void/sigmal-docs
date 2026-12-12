@@ -78,4 +78,45 @@ for name in one nest arr1 two size al rone rsize; do
     ./binding-description wasm-record wasm-records.txt "$name"
 done
 if ./binding-description wasm-record wasm-records.txt al unpadded 2>/dev/null; then exit 1; fi
+
+# Variable arguments and a callback, against one C implementation of each.
+cat > extra.c <<'C'
+#include <stdarg.h>
+#include <stdint.h>
+int32_t tally(float fixed, int32_t count, ...) {
+    va_list args;
+    va_start(args, count);
+    int32_t i = va_arg(args, int32_t);
+    double d = va_arg(args, double);
+    va_end(args);
+    return (int32_t)(fixed * 1000 + count * 100 + i * 10 + d * 2);
+}
+uint32_t apply(uint32_t (*map)(uint32_t), uint32_t x) { return map(x) * 2; }
+C
+"${CC:-cc}" -std=c11 -O2 -c extra.c -o extra.o
+for name in tally apply; do
+    ./binding-description "native-$name" > "$name.c"
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -c "$name.c" -o "$name.o"
+    "${CC:-cc}" "$name.o" extra.o -o "$name"
+    "./$name"
+done
+# A callback described with a double parameter reads a register the callee never set.
+./binding-description native-apply double > apply-double.c
+"${CC:-cc}" -std=c11 -O2 -c apply-double.c -o apply-double.o
+"${CC:-cc}" apply-double.o extra.o -o apply-double
+if ./apply-double; then exit 1; fi
+
+# In Wasm the variable arguments become one address, and a callback is a table index.
+cat > wasm-extra.c <<'C'
+#include <stdint.h>
+int32_t tally(float fixed, int32_t count, ...);
+int32_t use(void) { return tally(2.0f, 3, 3, 1.5); }
+uint32_t apply(uint32_t (*map)(uint32_t), uint32_t x) { return map(x) * 2; }
+C
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O1 -c wasm-extra.c -o wasm-extra.o
+wasm-ld --no-entry --export=use --export=apply --allow-undefined wasm-extra.o -o wasm-extra.wasm
+wasm-objdump -x wasm-extra.wasm > wasm-extra.txt
+./binding-description wasm-extra wasm-extra.txt tally
+./binding-description wasm-extra wasm-extra.txt apply
+if ./binding-description wasm-extra wasm-extra.txt tally fixed 2>/dev/null; then exit 1; fi
 printf '%s\n' 'The native caller and the Wasm import agree with the binding.'
