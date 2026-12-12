@@ -176,6 +176,21 @@ The line comment after `a = 1;` and the doc block both describe the outer `b`. T
 
 In `a = 1 ::[[ before the semicolon ]]:: ; b = 2;`, the next token after the doc block is `;`. The leading comments for `b` start after that semicolon. A closing brace or the end of a compile unit likewise ends the search for a following binding. Documentation tools still retain each comment’s text and location.
 
+The same rule attaches a doc comment to a keyed entry of a record type, a record literal, or an inductive body. The comment describes the following field or constructor when only whitespace or other comments separate it from the first token of the entry’s key.
+
+```sigmal
+Shape = \ (A : $ { 0 }) -> $ { 0 } = #{
+    ::[[ No extent. ]]::
+    Empty;
+    ::: One corner and a size.
+    Box(corner : Point)(size : A);
+};
+```
+
+Here `Empty` and `Box` each receive one comment. Nothing else takes documentation. A doc comment before a match arm, a wildcard `...`, a discard, a default registration, a destructuring binding, or a final expression describes no item. Tools still retain its text and location. To document a compile unit’s result, bind it to a name and return that name.
+
+The [Rust fixture](../../examples/doc-attachment.rs) reads the two-binding unit and a longer unit containing this `Shape` with the shared comment scanner. It lists the two `b` bindings with their comments in order and gets the same lists after moving the first comment onto its own line. In the longer unit it attaches comments to a definition, a field of a record type, two constructors, a nominal record’s `Wrap` field, a literal’s field, and a local definition inside a match arm. Four further comments, before an arm, a closing brace, a discard, and the final expression, attach to nothing. Run `rustc --edition=2021 --test doc-attachment.rs -o check-docs` and `./check-docs` from a copy of the fixture and its two neighbors, `comment-scanner.rs` and `binding-docs.sigmal`.
+
 A formatter may move the first `:::` onto its own line after `a = 1;`. Formatting must preserve the binding each comment describes and the order of comments on that binding. Compare the two lists for `b` before and after formatting. Comparing the unit’s value alone would miss a misplaced comment.
 
 ## Default formatter
