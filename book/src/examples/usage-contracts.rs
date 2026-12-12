@@ -433,7 +433,7 @@ mod tests {
     fn ranges_known_only_by_name() {
         let mut begin = contract(&bytes(Exclusive), &[]);
         begin.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
-        let mut caller = owner(&["a"]);
+        let mut caller = owner(&["a", "i", "n", "j", "m"]);
         caller.copyable.extend(["i", "n", "j", "m"]);
         let (mut first, _) = caller.call(&begin, &["a", "i", "n"], "p").unwrap();
         // Without a proof, a second named range may share a byte with the first.
