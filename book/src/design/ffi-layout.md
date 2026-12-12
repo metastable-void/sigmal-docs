@@ -176,6 +176,53 @@ rustc --edition=2024 --test adapter.rs -o decode-ppc
 ./decode-ppc
 ```
 
+### Placing bit-fields in storage units
+
+On x86-64 System V and the wasm32 Basic C ABI, derive each field’s first bit from its declaration. Count bits from the least significant bit of the struct’s first byte, so bit `8k + j` is bit `j` of byte `k`. The rule covers declared types of 8, 16, 32, and 64 bits, signed or unsigned, with default layout options. Call the bit count of a field’s declared type its unit. Keep a running position that starts at zero.
+
+- An ordinary member rounds the position up to its alignment, starts there, and advances by its size.
+- A field of width zero rounds the position up to a multiple of its unit and occupies nothing.
+- A field of positive width starts at the position when its first and last bits lie in the same unit, counting units from bit zero. Otherwise it starts at the next multiple of its unit. The position then advances by the width.
+
+Only an ordinary member or a named field raises the struct’s alignment to that of its declared type. The size rounds the final position up to that alignment. A field can therefore cross a boundary of a narrower type while it stays inside one unit of its own. [x86-64 System V bit-fields](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+```c
+struct Crossing {
+    uint32_t a : 30;
+    uint64_t wide : 30;
+    uint16_t b : 10;
+    uint32_t c : 20;
+    uint8_t : 0;
+    uint8_t d : 3;
+    int8_t e : 3;
+};
+```
+
+| Field | `a` | `wide` | `b` | `c` | `d` | `e` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First bit | 0 | 30 | 64 | 74 | 96 | 99 |
+| Width | 30 | 30 | 10 | 20 | 3 | 3 |
+
+`wide` occupies bits 30 through 59, across the 32-bit boundary and inside the first 64-bit unit. `b` would cover bits 60 through 69 and cross a 16-bit boundary, so it starts at 64. The zero-width field moves `d` from bit 94 to the byte boundary at 96. The struct has alignment 8 and size 16. An adapter that reads `wide` needs bytes 3 through 7. Any contiguous span inside the grant that covers a field’s bits can serve the access.
+
+A signed field holds a two’s-complement value in its bits. For width `w`, its values run from −2ʷ⁻¹ through 2ʷ⁻¹ − 1, and the field’s highest bit alone encodes the least value. With byte 12 equal to `28` in hexadecimal, `d` reads 0 and `e` reads −3. A binding states the signedness of each field. C leaves the signedness of a field declared with plain `int` to the implementation, so the binding takes it from the target profile’s layout options. [C11 draft, §6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=132)
+
+The [Rust generator](../examples/bit-field-layout.rs) implements the three placement rules. It draws 600 structs of one to seven members from a fixed sequence, mixing ordinary members, named fields, unnamed fields, and zero widths. For each struct it prints the C declaration, a static assertion of the derived size and alignment, and one check per named member. Storing −1 in a zeroed struct must set exactly the derived bits. For a signed field, the top bit alone must read as the least value, and storing that value must write that bit alone. Run these commands in a scratch directory containing the generator.
+
+```sh
+rustc --edition=2024 bit-field-layout.rs -o bit-field-layout
+./bit-field-layout > check-bit-fields.c
+cc -std=c11 -O2 -Wall -Wextra -Werror -DNATIVE_CALLER check-bit-fields.c -o check-bits
+./check-bits
+
+clang --target=wasm32-unknown-unknown -ffreestanding -fno-builtin -std=c11 -O2 \
+    -Wall -Wextra -Werror -c check-bit-fields.c -o bits-wasm.o
+wasm-ld --no-entry --export=check_bit_fields bits-wasm.o -o bit-fields.wasm
+wasm-interp bit-fields.wasm --run-all-exports
+```
+
+GCC 15.2.0 and Clang 20.1.8 both returned zero on x86-64 Linux, and the Wasm export returned zero. Two changed rules fail the size assertions. Letting a field cross its own unit boundary breaks 57 of the 600 structs. Counting unnamed fields toward the struct’s alignment breaks 70. Padding bits inside an accessed span, volatile fields, packed bit-fields, and other targets remain open.
+
 ## An inline record inside another C struct
 
 Suppose a C caller lends two consecutive values of this type. `Row` has the layout above, with its C member `count` mapped to the Sigmal key `length`.
