@@ -143,7 +143,7 @@ Access = #{ Shared; Exclusive; };
 Extent = #{ Whole; Bytes(start : Nat)(length : Nat); };
 Use = #{ Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
 Until = #{ Release; Completion; };
-Loan = &{ from : Nat; access : Access; until : Until; };
+Loan = &{ from : Nat; access : Access; until : Until; narrowed : Option Extent; };
 Outcome = &{ retains : List Loan; keeps : List Nat; };
 Callback = &{ parameter : Nat; supplies : List Use; repeats : Bool; };
 Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
@@ -154,7 +154,7 @@ Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
 
 `uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A borrow that no outcome retains ends when the call returns.
 
-A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. A caller that knows both numbers compares the range with its live loans. Two loans on one owner conflict only if they share a byte and one of them is exclusive. An empty range shares no byte. A caller that cannot evaluate the numbers needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or treats the range as the whole argument. A retained loan covers the extent its parameter borrows.
+A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. A caller that knows both numbers compares the range with its live loans. Two loans on one owner conflict only if they share a byte and one of them is exclusive. An empty range shares no byte. A caller that cannot evaluate the numbers needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or treats the range as the whole argument. A retained loan covers the extent its parameter borrows, unless `narrowed` gives a range inside it. The producer proves that the narrowed range lies inside the borrowed one. A read that borrows eight bytes exclusively can then return a shared view of the two it filled, and the caller may write the other six while the view lives.
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
@@ -168,7 +168,8 @@ _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
     Contract.Publish 0 (ByteRef -> WriteAction) deferWrite
         (List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use))
         &{ retains = List.Cons Loan
-               &{ from = 0; access = Access.Exclusive; until = Until.Release; } (List.Nil Loan);
+               &{ from = 0; access = Access.Exclusive; until = Until.Release;
+                  narrowed = Option.None Extent; } (List.Nil Loan);
            keeps = List.Nil Nat; }
         &{ retains = List.Nil Loan; keeps = List.Nil Nat; }
         (List.Nil Callback);
@@ -186,9 +187,9 @@ The [Rust model](../examples/usage-contracts.rs) checks straight-line callers ag
 
 Two further tests cover ranges and pending work. While a view holds byte 1 of a buffer, writes to bytes 5 and 2 through 4 pass, and so does a write of zero bytes at offset 1. Writes to any range that includes byte 1 fail, as do a whole-buffer write, a move of the buffer, and a write whose offset the caller cannot evaluate. A started write of bytes 0 through 3 blocks a write to byte 3 and allows one to byte 4. After its handle is dropped, the write to byte 3 still fails until the operation completes. A start that fails retains nothing. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
-A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward.
+A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward. A further test fills up to eight bytes and keeps a shared view of the first two. A write to the other six passes and a write to byte 1 fails until the view is released. A kept range of nine bytes is rejected, and a kept range of zero bytes holds nothing.
 
-A callback entry cannot yet let its function retain a loan. A result also cannot narrow the range it borrowed, as a view of the bytes a read filled would. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
+A callback entry cannot yet let its function retain a loan. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
 ### Re-exporting an owner or a shared view
 

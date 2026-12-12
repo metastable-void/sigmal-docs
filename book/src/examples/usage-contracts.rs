@@ -36,6 +36,7 @@ struct Loan {
     from: usize, // parameter position, counted from zero
     access: Access,
     until: Until,
+    narrowed: Option<Extent>, // a range inside the borrowed one, or `None` for all of it
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,6 +86,11 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
     }
     for outcome in [&c.success, &c.failure] {
         for loan in &outcome.retains {
+            if let Some(Extent::Bytes { start, length }) = loan.narrowed {
+                if c.uses.get(start) != Some(&Use::Copy) || c.uses.get(length) != Some(&Use::Copy) {
+                    return Err("a byte range needs two copied number parameters");
+                }
+            }
             match c.uses.get(loan.from) {
                 Some(Use::Borrow(access, _)) if loan.access <= *access => {}
                 Some(Use::Borrow(..)) => return Err("a result retains more access than its parameter borrows"),
@@ -208,7 +214,20 @@ impl Caller {
             let mut state = during.clone();
             state.own(result);
             for loan in &outcome.retains {
-                let bytes = extent(&c.uses[loan.from])?;
+                let borrowed = extent(&c.uses[loan.from])?;
+                let bytes = match loan.narrowed {
+                    None => borrowed,
+                    Some(inner) => {
+                        // The producer proved containment. A caller that knows both ranges confirms it.
+                        let inner = extent(&Use::Borrow(loan.access, inner))?;
+                        if let (Some(i), Some(b)) = (inner, borrowed) {
+                            if i.0 < i.1 && (i.0 < b.0 || i.1 > b.1) {
+                                return Err("a result retains bytes the call did not borrow".into());
+                            }
+                        }
+                        inner
+                    }
+                };
                 state.loans.push(Held { owner: args[loan.from], holder: result, access: loan.access, bytes, until: loan.until });
             }
             for kept in &outcome.keeps {
@@ -255,7 +274,7 @@ mod tests {
     }
 
     fn contract(uses: &[Use], retains: &[(usize, Access)]) -> Contract {
-        let retains = retains.iter().map(|&(from, access)| Loan { from, access, until: Until::Release }).collect();
+        let retains = retains.iter().map(|&(from, access)| Loan { from, access, until: Until::Release, narrowed: None }).collect();
         Contract { uses: uses.to_vec(), success: Outcome { retains, keeps: vec![] }, failure: Outcome::default(), callbacks: vec![] }
     }
 
@@ -398,9 +417,32 @@ mod tests {
     }
 
     #[test]
+    fn a_result_keeps_a_prefix_of_the_bytes_it_borrowed() {
+        // `fill buffer start capacity kept` writes up to `capacity` bytes and returns a view of `kept`.
+        let narrowed = Some(Extent::Bytes { start: 1, length: 3 });
+        let mut fill = contract(&[Use::Borrow(Exclusive, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Copy, Use::Copy], &[]);
+        fill.success.retains.push(Loan { from: 0, access: Shared, until: Until::Release, narrowed });
+        well_formed(&fill).unwrap();
+        let write = contract(&bytes(Exclusive), &[]);
+        let (mut caller, failed) = owner(&["a"]).call(&fill, &["a", "0", "8", "2"], "view").unwrap();
+        caller.call(&write, &["a", "2", "6"], "w").unwrap();
+        assert_eq!(caller.call(&write, &["a", "1", "1"], "w").unwrap_err(), "a is borrowed by view");
+        failed.call(&write, &["a", "0", "8"], "w").unwrap();
+        caller.release("view").unwrap();
+        caller.call(&write, &["a", "0", "8"], "w").unwrap();
+        // The kept range must lie inside the borrowed one. An empty kept range holds nothing.
+        let outside = owner(&["a"]).call(&fill, &["a", "0", "8", "9"], "view").unwrap_err();
+        assert_eq!(outside, "a result retains bytes the call did not borrow");
+        let (empty, _) = owner(&["a"]).call(&fill, &["a", "0", "8", "0"], "view").unwrap();
+        empty.call(&write, &["a", "0", "8"], "w").unwrap();
+        fill.uses[3] = Use::Static;
+        assert!(well_formed(&fill).unwrap_err().contains("byte range"));
+    }
+
+    #[test]
     fn a_started_write_holds_its_bytes_until_completion() {
         let mut start = contract(&bytes(Exclusive), &[]);
-        start.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion });
+        start.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
         let write = contract(&bytes(Exclusive), &[]);
         let (mut caller, failed) = owner(&["a"]).call(&start, &["a", "0", "4"], "pending").unwrap();
         // A start that fails retains nothing.
