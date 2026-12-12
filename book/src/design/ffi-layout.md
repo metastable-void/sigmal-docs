@@ -223,6 +223,30 @@ wasm-interp bit-fields.wasm --run-all-exports
 
 GCC 15.2.0 and Clang 20.1.8 both returned zero on x86-64 Linux, and the Wasm export returned zero. Two changed rules fail the size assertions. Letting a field cross its own unit boundary breaks 57 of the 600 structs. Counting unnamed fields toward the struct’s alignment breaks 70. Volatile fields, packed bit-fields, and other targets remain open.
 
+### Bit-fields on big-endian targets and Windows x64
+
+On a big-endian target the unpacked and packed rules stay as written, with every bit counted from the high bit of the struct’s first byte. A field of width *w* placed at bit *b* occupies the *w* bits from there toward the low end, and a signed field has its sign at bit *b*.
+
+Windows x64 and Windows on AArch64 use the Microsoft rule, which keeps a current storage unit.
+
+- A field of positive width joins the open unit when its declared type has the unit’s size and the field fits in the bits left. Otherwise it closes that unit and opens a new one of its own type, aligned to that type.
+- An ordinary member closes the open unit and starts after the whole unit.
+- A zero-width field after an open unit closes it and aligns the next member, and the struct, to the zero-width field’s type. A zero-width field anywhere else has no effect.
+- Every field of positive width contributes its type’s alignment to the struct, whether or not it has a name.
+- In C, a struct whose members are all zero-width fields has four bytes and alignment one. A binding has nothing to map in it.
+
+```c
+struct Mixed {
+    uint8_t low : 4;
+    uint32_t wide : 4;
+    uint8_t next;
+};
+```
+
+On x86-64 System V, `low` and `wide` share byte 0, `next` is byte 1, and the struct has four bytes. Under the Microsoft rule `low` has a one-byte unit, `wide` opens a four-byte unit at byte 4, `next` is byte 8, and the struct has twelve bytes.
+
+With the arguments `big`, `packed-big`, and `ms`, the generator derives the layout of its 600 structs from these rules. The [target script](../examples/check-layout-targets.sh) lets Clang 20 evaluate each check, as it does for [serialized layouts](#checking-a-big-endian-description). The big-endian checks reduce to zero for PowerPC64, s390x, and MIPS64. The unpacked and packed checks reduce to zero for macOS. The Microsoft check reduces to zero for both Windows targets. GCC 15 and Clang 20 also apply the Microsoft rule on x86-64 Linux under `-mms-bitfields`, and both programs run the 600 checks and return zero. GCC gives a struct without storage no bytes, so only a Windows target checks that size. A rule that ignores the type size of the open unit fails 145 structs under Clang for Windows x64, and one that omits the zero-width alignment fails 14. No Windows, macOS, or big-endian machine ran these checks, and MSVC did not compile them.
+
 ### Bit-fields in a packed struct
 
 GNU C’s `__attribute__((packed))` on a struct changes two of the placement rules on both profiles. [GCC type attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html)
@@ -250,7 +274,7 @@ cc -std=c11 -O1 -DNATIVE_CALLER check-packed-fields.c -o check-packed-fields
 ./check-packed-fields
 ```
 
-GCC 15 and Clang 20 accept every static assertion on x86-64, and both programs return zero. Clang accepts the file for wasm32, where the export returns zero. Three changed rules fail under GCC. Ignoring a zero width fails 131 structs. Keeping the boundary rule of an unpacked struct fails 205. Aligning ordinary members to their size fails 154. The Windows x64 layout of a packed struct is outside these profiles.
+GCC 15 and Clang 20 accept every static assertion on x86-64, and both programs return zero. Clang accepts the file for wasm32, where the export returns zero. Three changed rules fail under GCC. Ignoring a zero width fails 131 structs. Keeping the boundary rule of an unpacked struct fails 205. Aligning ordinary members to their size fails 154. A packed struct on Windows x64 is outside these profiles.
 
 ### Padding bits beside a bit-field
 

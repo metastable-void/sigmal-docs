@@ -44,4 +44,38 @@ TARGETS
 [ "$(fold x86_64 x86_64-pc-windows-msvc)" != 0 ]
 [ "$(fold win64 x86_64-unknown-linux-gnu)" != 0 ]
 [ "$(fold x86_64 powerpc64-unknown-linux-gnu)" = 2002 ]
-printf '%s\n' 'Clang folds the layout check to zero for thirteen targets.'
+
+# The bit-field placement rules, on 600 generated structs for each mode.
+rustc --edition=2024 -Dwarnings "$examples/bit-field-layout.rs" -o bit-field-layout
+fold_fields() {
+    ./bit-field-layout 600 "$1" > fields.c
+    clang --target="$2" -ffreestanding -std=c11 -O3 \
+        -mllvm -unroll-threshold=100000 -mllvm -unroll-full-max-count=128 \
+        -mllvm -unroll-max-iteration-count-to-analyze=128 -S -emit-llvm fields.c -o fields.ll 2>/dev/null || return 0
+    sed -n '/@check_bit_fields()/{n;s/^ *ret i32 //p;}' fields.ll
+}
+while read -r mode target; do
+    [ "$(fold_fields "$mode" "$target")" = 0 ] || { printf 'failed: %s fields on %s\n' "$mode" "$target" >&2; exit 1; }
+done <<'TARGETS'
+plain x86_64-apple-darwin
+plain arm64-apple-macos
+packed arm64-apple-macos
+big powerpc64-unknown-linux-gnu
+big s390x-unknown-linux-gnu
+big mips64-unknown-linux-gnuabi64
+packed-big powerpc64-unknown-linux-gnu
+packed-big s390x-unknown-linux-gnu
+ms x86_64-pc-windows-msvc
+ms aarch64-pc-windows-msvc
+TARGETS
+[ "$(fold_fields plain powerpc64-unknown-linux-gnu)" != 0 ]
+[ "$(fold_fields plain x86_64-pc-windows-msvc)" != 0 ]
+[ "$(fold_fields ms x86_64-unknown-linux-gnu)" != 0 ]
+
+# GCC and Clang apply the Microsoft rule on this host under -mms-bitfields, so that check runs.
+./bit-field-layout 600 ms > fields.c
+for compiler in gcc clang; do
+    "$compiler" -std=c11 -O1 -mms-bitfields -DNATIVE_CALLER fields.c -o fields
+    ./fields
+done
+printf '%s\n' 'Clang folds the layout check to zero for thirteen targets and the bit-field check for seven.'

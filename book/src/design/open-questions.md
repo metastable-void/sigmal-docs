@@ -143,6 +143,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 122 (settled) | [How does a proof package abbreviate a natural number?](checked-interfaces.md#a-numeral-in-a-package) | As a numeral that names the zero and successor constructors and a count. It means the expansion and adds no trusted rule. |
 | 123 (settled) | [How does a layout description number the bits of a big-endian group?](ffi-layout.md#checking-a-big-endian-description) | From the least significant bit of the span read in the target’s byte order. Clang folds the generated check to zero for four big-endian targets. |
 | 124 (settled) | [Which layout does a bit-field group get on Windows x64?](ffi-layout.md#checking-other-targets-through-the-compiler) | The whole size of its declared type, so the next member starts after it. `long` has four bytes. Clang folds the Windows description to zero for two Windows targets. |
+| 125 (settled) | [Where do bit-fields go on a big-endian target and under the Microsoft rule?](ffi-layout.md#bit-fields-on-big-endian-targets-and-windows-x64) | Big-endian targets keep both rules with bits counted from the high end. The Microsoft rule shares a unit only between fields whose types have one size. GCC and Clang run it under `-mms-bitfields`. |
 
 ## Core and proof checking
 

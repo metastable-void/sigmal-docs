@@ -1,7 +1,8 @@
 //! Derives bit-field placement for x86-64 System V and the wasm32 Basic C ABI,
 //! then prints a C file that compares each derived placement with the compiler's.
-//! Usage: bit-field-layout [struct-count] [packed] > check-bit-fields.c
-//! `packed` declares every struct with `__attribute__((packed))`.
+//! Usage: bit-field-layout [struct-count] [packed|big|packed-big|ms] > check-bit-fields.c
+//! `packed` declares every struct with `__attribute__((packed))`. `big` counts each
+//! bit from the high bit of byte 0, as a big-endian compiler fills a storage unit.
 
 /// One member in declaration order. `bytes` is the size of the declared type.
 #[derive(Clone, Copy)]
@@ -51,10 +52,51 @@ fn layout(members: &[Member], packed: bool) -> Layout {
     Layout { places, size: round_up(bit, 8 * align) / 8, align }
 }
 
-fn mask(size: u64, first: u64, count: u64) -> String {
+/// The Microsoft rule, used on Windows x64. A field joins the open storage unit only
+/// when its declared type has the unit's size and the field fits in the bits left.
+fn layout_ms(members: &[Member]) -> Layout {
+    let (mut bit, mut align, mut places) = (0, 1, Vec::new());
+    let mut unit: Option<(u64, u64)> = None; // the open unit's size in bytes and its end bit
+    for &m in members {
+        let open = unit;
+        match m {
+            Member::Field { bytes, width, .. } if width > 0 => {
+                if !matches!(open, Some((size, end)) if size == bytes && bit + width <= end) {
+                    bit = round_up(open.map_or(bit, |u| u.1), 8 * bytes);
+                    unit = Some((bytes, bit + 8 * bytes));
+                }
+                places.push((bit, width));
+                bit += width;
+                align = align.max(bytes);
+            }
+            // A zero width after an open unit closes it and aligns the next member and
+            // the struct to the zero-width field's type. Anywhere else it does nothing.
+            Member::Field { bytes, .. } => {
+                if let Some((_, end)) = open {
+                    bit = round_up(end, 8 * bytes);
+                    align = align.max(bytes);
+                }
+                unit = None;
+                places.push((bit, 0));
+            }
+            Member::Ordinary { bytes } => {
+                bit = round_up(open.map_or(bit, |u| u.1), 8 * bytes);
+                unit = None;
+                places.push((bit, 8 * bytes));
+                bit += 8 * bytes;
+                align = align.max(bytes);
+            }
+        }
+    }
+    // In C, a struct with no storage still has four bytes under this rule.
+    let size = round_up(unit.map_or(bit, |u| u.1), 8 * align) / 8;
+    Layout { places, size: if size == 0 { 4 } else { size }, align }
+}
+
+fn mask(size: u64, first: u64, count: u64, big: bool) -> String {
     let mut bytes = vec![0u8; size as usize];
     for b in first..first + count {
-        bytes[(b / 8) as usize] |= 1 << (b % 8);
+        bytes[(b / 8) as usize] |= if big { 0x80 >> (b % 8) } else { 1 << (b % 8) };
     }
     bytes.iter().map(|b| format!("{b},")).collect()
 }
@@ -65,7 +107,8 @@ fn c_type(bytes: u64, signed: bool) -> String {
 
 fn main() {
     let count: u64 = std::env::args().nth(1).map_or(600, |n| n.parse().unwrap());
-    let packed = std::env::args().nth(2).is_some_and(|a| a == "packed");
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    let (packed, big) = (mode.contains("packed"), mode.contains("big"));
     let mut state = 0x5167_6d61_6c00_0001u64;
     let mut next = |bound: u64| {
         // Knuth's MMIX generator. The high bits select the value.
@@ -92,7 +135,7 @@ fn main() {
                 }
             })
             .collect();
-        let l = layout(&members, packed);
+        let l = if mode == "ms" { layout_ms(&members) } else { layout(&members, packed) };
         println!("struct {}S{s} {{", if packed { "__attribute__((packed)) " } else { "" });
         for (i, m) in members.iter().enumerate() {
             match *m {
@@ -104,7 +147,15 @@ fn main() {
             }
         }
         println!("}};");
+        // GCC gives a struct without storage no bytes, so only a Windows target checks its size.
+        let empty = mode == "ms" && l.places.iter().all(|p| p.1 == 0);
+        if empty {
+            println!("#ifdef _WIN32");
+        }
         println!("_Static_assert(sizeof(struct S{s}) == {} && _Alignof(struct S{s}) == {}, \"S{s}\");", l.size, l.align);
+        if empty {
+            println!("#endif");
+        }
         // One function per struct keeps each optimizer input small.
         let mut body = format!("static int check{s}(void)\n{{\n    struct S{s} v; (void)&v;\n");
         for (i, m) in members.iter().enumerate() {
@@ -116,7 +167,7 @@ fn main() {
             if !named {
                 continue;
             }
-            let ones = mask(l.size, first, bits);
+            let ones = mask(l.size, first, bits, big);
             // Storing -1 sets every bit of the member and leaves its neighbors zero.
             body += &format!(
                 "      {{ static const unsigned char e[] = {{{ones}}}; zero(&v, sizeof v); v.m{i} = -1;\n        if (!same(&v, e, sizeof v)) return {};",
@@ -124,7 +175,7 @@ fn main() {
             );
             if signed {
                 // The top bit alone is the least value of a signed field.
-                let top = mask(l.size, first + bits - 1, 1);
+                let top = mask(l.size, if big { first } else { first + bits - 1 }, 1, big);
                 let least = format!("(-INT64_C({}) - 1)", (1u64 << (bits - 1)) - 1);
                 body += &format!(
                     "\n        static const unsigned char t[] = {{{top}}}; copy(&v, t, sizeof v);\n        if (v.m{i} != {least}) return {};\n        zero(&v, sizeof v); v.m{i} = {least};\n        if (!same(&v, t, sizeof v)) return {};",
