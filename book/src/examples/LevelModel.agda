@@ -1,0 +1,94 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+-- An experiment for an unsettled proposal: levels as the ordinals below ω + ω,
+-- and the three table rules for a supremum over a natural-number binder.
+module LevelModel where
+
+open import Agda.Builtin.Nat using (Nat; zero; suc; _+_)
+open import Agda.Builtin.Equality using (_≡_; refl)
+
+data ⊥ : Set where
+
+data _≤_ : Nat → Nat → Set where
+  z≤ : ∀ {n} → zero ≤ n
+  s≤ : ∀ {m n} → m ≤ n → suc m ≤ suc n
+
+≤-refl : ∀ n → n ≤ n
+≤-refl zero = z≤
+≤-refl (suc n) = s≤ (≤-refl n)
+
+data Lv : Set where
+  fin : Nat → Lv
+  omega+ : Nat → Lv
+
+next : Lv → Lv
+next (fin n) = fin (suc n)
+next (omega+ k) = omega+ (suc k)
+
+data _⊑_ : Lv → Lv → Set where
+  fin-fin : ∀ {m n} → m ≤ n → fin m ⊑ fin n
+  fin-omega : ∀ {m k} → fin m ⊑ omega+ k
+  omega-omega : ∀ {j k} → j ≤ k → omega+ j ⊑ omega+ k
+
+-- `b` bounds the pointwise finite levels of `f`, and lies below every other bound.
+Bound : (Nat → Nat) → Lv → Set
+Bound f b = ∀ n → fin (f n) ⊑ b
+
+record Supremum (f : Nat → Nat) (b : Lv) : Set where
+  constructor supremum
+  field
+    bounds : Bound f b
+    least : ∀ c → Bound f c → b ⊑ c
+
+-- Row 1: a level that ignores the binder is its own supremum, because Nat is inhabited.
+constant : ∀ k → Supremum (λ _ → k) (fin k)
+constant k = supremum (λ _ → fin-fin (≤-refl k)) (λ c bound → bound zero)
+
+-- Row 2: the binder plus a fixed number of successors has supremum ω.
+exceeds : ∀ c m → suc (m + c) ≤ m → ⊥
+exceeds c (suc m) (s≤ p) = exceeds c m p
+
+unbounded : ∀ c → Supremum (λ n → n + c) (omega+ zero)
+unbounded c = supremum (λ _ → fin-omega) least
+  where
+  least : ∀ b → Bound (λ n → n + c) b → omega+ zero ⊑ b
+  least (omega+ k) _ = omega-omega z≤
+  least (fin m) bound with bound (suc m)
+  ... | fin-fin p with exceeds c m p
+  ...   | ()
+
+-- A supremum is unique, so a checker that reports one cannot be contradicted by another.
+≤-antisym : ∀ {m n} → m ≤ n → n ≤ m → m ≡ n
+≤-antisym z≤ z≤ = refl
+≤-antisym (s≤ p) (s≤ q) with ≤-antisym p q
+... | refl = refl
+
+⊑-antisym : ∀ {a b} → a ⊑ b → b ⊑ a → a ≡ b
+⊑-antisym (fin-fin p) (fin-fin q) with ≤-antisym p q
+... | refl = refl
+⊑-antisym (omega-omega p) (omega-omega q) with ≤-antisym p q
+... | refl = refl
+
+unique : ∀ {f a b} → Supremum f a → Supremum f b → a ≡ b
+unique p q = ⊑-antisym (Supremum.least p _ (Supremum.bounds q)) (Supremum.least q _ (Supremum.bounds p))
+
+-- Successor does not move inside a supremum: sup (n. S n) is ω, and S (sup (n. n)) is ω + 1.
+inside : Supremum (λ n → n + 1) (omega+ zero)
+inside = unbounded 1
+
+outside : next (omega+ zero) ≡ omega+ 1
+outside = refl
+
+differ : omega+ 1 ⊑ omega+ zero → ⊥
+differ (omega-omega ())
+
+-- The fixed maximum of a finite level and its successor.
+max : Nat → Nat → Nat
+max zero n = n
+max (suc m) zero = suc m
+max (suc m) (suc n) = suc (max m n)
+
+max-successor : ∀ k → max k (suc k) ≡ suc k
+max-successor zero = refl
+max-successor (suc k) with max k (suc k) | max-successor k
+... | _ | refl = refl

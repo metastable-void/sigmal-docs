@@ -15,6 +15,36 @@ The numbered decisions link to the chapters that define the rules. The sections 
 
 The [implementation gaps](implementation-gaps.md) track the remaining cases by topic. For a first independent checker, start with the [closed identity proof](#what-should-be-verified-first).
 
+## Proposals awaiting review
+
+The proposals below change no rule. Each records an experiment and the answer it suggests, written without the second reviewer this project requires for a kernel decision. Until a review accepts one, the profile keeps the rules stated in the chapters, and a checker rejects the forms a proposal would admit.
+
+### A family whose universe follows a number
+
+A program may want `Stored n` to hold a type of level `n` and so to live at level `n + 1`. The [formation rule](core/kernel-inductives.md#checking-a-directly-recursive-declaration) fixes one finite result level for a family. The proposal has three parts.
+
+- A result universe may mention a uniform parameter of the family and no index. Each instance then has one fixed level, and the storage bound is checked with the parameter as a variable.
+- A family whose constructors need different levels at different numbers is written as a [match that computes its type](core/kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller) over one family per case.
+- A constructor that stores a type of every finite level puts its family at ω. Such a family would be the first declared type at ω, where the profile now has products only.
+
+The [experiment](../examples/IndexedLevelProposal.agda) checks all three forms in Agda 2.8.0. Agda refuses the alternative: with the number as an index it reports that the sort of a family cannot depend on its indices, and with a fixed small universe it reports that the constructor does not fit. A review should ask whether the third part is needed at all, since it requires ω in the surface language, and what a recursor into a motive at ω may return.
+
+### What the level language means
+
+The [level rules](core/universes.md#checking-a-symbolic-product-level) use finite levels, ω, its successors, and `supNat`. The proposal reads a level as an ordinal below ω + ω and `supNat(n. L)` as the least upper bound of the finite levels `L`.
+
+The [model](../examples/LevelModel.agda) defines that order and proves the first two rows of the table: a level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. This shows the table reports true bounds. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes it names exist, and the third row keeps a level symbolic exactly because no such proof decides it. A level ranging over another binder domain has no reading here.
+
+### Marking a binder as erased
+
+The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) keep every value a run-time result depends on, and the checker infers which those are. The proposal adds a mark on a binder that asks for erasure. A marked variable may appear in types and in arguments to other marked binders. Any other use is an error at the binder, where inference would silently keep the value.
+
+The [experiment](../examples/ErasureProposal.agda) uses Agda’s `@0` for the mark. A vector with an erased length still has a typed `head`, and its run-time length is computed from its cells. A membership witness stays, because it decides the position returned, while the member and the list that type it are erased. Changing `length` to return the erased index fails. The experiment shows the mark can be checked. It does not show that the lowered program computes the same result, which needs the [argument translation](argument-erasure.md#checking-which-arguments-a-residual-function-needs) extended from natural arguments to these cases. A review should also weigh the cost of a second kind of binder against leaving erasure to inference.
+
+### The primitives of the first profile
+
+No proposal is offered. The profile still needs its complete list of primitives with the equations for each, and no experiment in this book selects that list.
+
 ## Decision history
 
 | ID | Question | Adopted rule |
