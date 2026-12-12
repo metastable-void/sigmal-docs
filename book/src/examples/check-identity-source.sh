@@ -34,6 +34,10 @@ cmp with-doc.term linked.term
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/x/value/g' "$source_unit" > renamed.sigmal
 sed 's/) Unary.Zero =$/) (Unary.Next Unary.Zero) =/' "$source_unit" > endpoint.sigmal
 sed 's/Unary\.Zero/(Unary.Next Unary.Zero)/g' "$source_unit" > successor.sigmal
+# A package that writes each endpoint as the numeral 1 reads as this successor unit.
+./proof-package --one --agda > one.term
+./read-identity < successor.sigmal > successor.term
+cmp one.term successor.term
 sed 's/Refl/Fixed/g' "$source_unit" > key.sigmal
 sed 's/Refl : Same A x x;/Refl : Same A x y;/' "$source_unit" > family.sigmal
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/= x;/= Unary.Zero;/' "$source_unit" > shadow.sigmal

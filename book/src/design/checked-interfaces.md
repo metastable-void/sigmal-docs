@@ -400,6 +400,7 @@ term = [0, uint]              ; variable, counted from the nearest binder
      / [15, uint, uint, key]  ; constructor of that family
      / [16, uint, uint]       ; definition of an import: import, position
      / [17, uint, uint, uint, [* term], term, [* [key, term]], [* term], term]
+     / [18, term, term, uint] ; numeral: zero, successor, count
 
 key = [0, tstr] / [1, uint] / [2, bstr] / [3, uint]
 ```
@@ -432,4 +433,10 @@ The result is a package with no imports, which the reader checks as before. Beca
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A library that makes `identity` opaque is itself well formed. The client rejects it under its own digest, and also when a resolver returns it for the old digest. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails.
 
-Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key above 2⁶⁴ − 1, and a compact literal need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
+### A numeral in a package
+
+Form 18 abbreviates a count of successor applications to a zero. It names both constructors, so it adds no trusted rule. A checker may expand `[18, z, s, n]` to `s` applied *n* times to `z` and check that term, or keep the numeral compact when its typing and comparisons agree with the expansion. A numeral whose two terms are not constructor references is rejected. [Literal replay](core/kernel-literals.md#replaying-a-payload)
+
+The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. The Agda replay text of that package equals the source reader’s output on the unit with `Unary.Next Unary.Zero` written out, and the script compares them. The numeral 0 gives the text of the original package. A numeral of 2⁶⁴ − 1 takes eight bytes more than the numeral 3, and this reader reports incomplete replay because it does not expand that far.
+
+Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key or numeral above 2⁶⁴ − 1, and the other [compact literals](core/kernel-literals.md#replaying-a-payload) need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.

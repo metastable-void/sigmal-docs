@@ -88,6 +88,11 @@ impl<'a> Scope<'a> {
                 Ok(())
             }
             [Uint(9), record, k] => key(k).and_then(|_| self.term(record)),
+            // A numeral applies one constructor to another a counted number of times.
+            [Uint(18), zero, successor, Uint(_)] => match (list(zero)?, list(successor)?) {
+                ([Uint(11), ..], [Uint(11), ..]) => self.term(zero).and_then(|()| self.term(successor)),
+                _ => Err("a numeral names two constructors".into()),
+            },
             [Uint(10), Uint(n)] => self.family(n).map(|_| ()),
             [Uint(11), Uint(n), k] => {
                 let family = self.families.get(self.family(n)?).ok_or("constructors are not declared yet")?;
@@ -243,6 +248,7 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
         [Uint(7), fields] => node(7, vec![entries(fields)?]),
         [Uint(8), ty, fields] => node(8, vec![go(ty)?, entries(fields)?]),
         [Uint(9), record, k] => node(9, vec![go(record)?, k.clone()]),
+        [Uint(18), zero, successor, n] => node(18, vec![go(zero)?, go(successor)?, n.clone()]),
         [Uint(10), Uint(n)] => node(10, vec![family(own, n)?]),
         [Uint(11), Uint(n), k] => node(11, vec![family(own, n)?, k.clone()]),
         [Uint(12), Uint(n), rest @ ..] => eliminator(family(own, n)?, rest)?,
@@ -321,6 +327,26 @@ fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec
     Ok(out)
 }
 
+/// The closed identity package with the numeral `n` in place of each `Zero` endpoint.
+fn numeral_identity(n: u64) -> Vec<u8> {
+    fn replace(item: &Item, from: &Item, to: &Item) -> Item {
+        match item {
+            _ if item == from => to.clone(),
+            Array(items) => Array(items.iter().map(|i| replace(i, from, to)).collect()),
+            _ => item.clone(),
+        }
+    }
+    let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+    let constructor = |name: &str| node(11, vec![Uint(0), Array(vec![Uint(0), Text(name.into())])]);
+    let numeral = node(18, vec![constructor("Zero"), constructor("Next"), Uint(n)]);
+    for part in &mut package[6..8] {
+        *part = replace(part, &constructor("Zero"), &numeral);
+    }
+    let mut bytes = Vec::new();
+    encode(&Array(package), &mut bytes);
+    bytes
+}
+
 /// The closed identity proof as a library package and a client that imports it.
 fn split_identity() -> (Vec<u8>, Vec<u8>) {
     let Array(mut library) = decode(&closed_identity()).unwrap() else { unreachable!() };
@@ -388,6 +414,11 @@ fn to_agda(p: &Package) -> Checked<String> {
             [Uint(2), Uint(l)] => format!("(U {l})"),
             [Uint(5), f, a] => format!("(App {} {})", term(f, slots, locals)?, term(a, slots, locals)?),
             [Uint(1 | 10 | 11), ..] => global(t)?,
+            [Uint(18), zero, successor, Uint(n)] if *n <= 65536 => {
+                let successor = term(successor, slots, locals)?;
+                (0..*n).try_fold(term(zero, slots, locals)?, |inner, _| Ok::<_, String>(format!("(App {successor} {inner})")))?
+            }
+            [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
             _ => return Err("form without a replay spelling".into()),
         })
     }
@@ -438,6 +469,9 @@ fn main() {
         // Start from the client package and fetch its import by digest.
         let (base, client) = split_identity();
         bytes = link(&client, &|digest| (sha256(&base)[..] == digest[..]).then(|| base.clone())).unwrap();
+    }
+    if std::env::args().any(|a| a == "--one") {
+        bytes = numeral_identity(1);
     }
     if std::env::args().any(|a| a == "--agda") {
         println!("{}", to_agda(&read(&bytes).unwrap()).unwrap());
@@ -507,6 +541,22 @@ mod tests {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");
         }
+    }
+
+    #[test]
+    fn numerals() {
+        let whole = to_agda(&read(&closed_identity()).unwrap()).unwrap();
+        assert_eq!(to_agda(&read(&numeral_identity(0)).unwrap()).unwrap(), whole);
+        let three = to_agda(&read(&numeral_identity(3)).unwrap()).unwrap();
+        assert!(three.ends_with("(App (var 3) (App (var 3) (App (var 3) (var 4))))) (var 0)))"), "{three}");
+        // A large numeral stays small in the package. This reader does not expand it.
+        let large = numeral_identity(u64::MAX);
+        assert_eq!(large.len(), numeral_identity(3).len() + 3 * 8);
+        assert!(to_agda(&read(&large).unwrap()).unwrap_err().contains("incomplete"));
+        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let unary = node(10, vec![Uint(0)]);
+        package[7] = node(18, vec![unary.clone(), unary, Uint(1)]);
+        assert!(read(&bytes(&Array(package))).unwrap_err().contains("two constructors"));
     }
 
     #[test]
