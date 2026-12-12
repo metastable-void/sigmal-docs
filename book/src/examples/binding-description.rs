@@ -28,6 +28,9 @@ fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
         [Uint(4), Uint(8), Uint(constant @ (0 | 1)), pointee] if !wasm => {
             format!("{}{} *", if *constant == 1 { "const " } else { "" }, scalar(pointee, false)?)
         }
+        // A binary128 parameter is two 64-bit halves, low half first.
+        [Uint(5), Uint(16)] if wasm => "i64, i64".to_string(),
+        [Uint(10), Uint(16)] if !wasm => "long double".to_string(),
         [Uint(5), Uint(bytes @ (4 | 8))] if wasm => format!("f{}", bytes * 8),
         [Uint(5), Uint(bytes @ (4 | 8))] => (if *bytes == 4 { "float" } else { "double" }).to_string(),
         // shortcut: a record by value holds integer and floating-point members and is
@@ -215,6 +218,7 @@ fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
                 declarations += &format!("static {gives} cb{n}({named}) {{ return ({gives})({value}); }}\n");
                 format!("cb{n}")
             }
+            (_, "long double") => "1.5L".into(),
             (_, "double") => "1.5".into(),
             (_, "float") => "2.0f".into(),
             (_, t) if t.ends_with('*') => "data".into(),
@@ -254,8 +258,8 @@ fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     if parameters.len() < b.parameters.len() {
         parameters.push("i32".to_string());
     }
-    // A record result that is no lone scalar returns through a leading address parameter.
-    let wanted = if matches!(list(&b.result)?, [Uint(3), ..]) && single(&b.result)?.is_none() {
+    // A record result that is no lone scalar, or a binary128 result, returns through a leading address parameter.
+    let wanted = if matches!(list(&b.result)?, [Uint(3), ..] | [Uint(5), Uint(16)]) && single(&b.result)?.is_none() {
         format!("({}) -> nil", [vec!["i32".to_string()], parameters].concat().join(", "))
     } else {
         format!("({}) -> {}", parameters.join(", "), scalar(&b.result, true)?)
@@ -277,16 +281,28 @@ fn by_value_import(name: &str, variant: &str) -> Vec<u8> {
     let text = |s: &str| Text(s.into());
     let member = |key: &str, offset: u64, rep: Item| Array(vec![text(key), Uint(offset), rep]);
     let float = Array(vec![Uint(5), Uint(8)]);
-    let (mut members, size, align, result) = if name == "area" {
-        (vec![member("width", 0, int(4)), member("height", 4, int(4)), member("scale", 8, float.clone())], 16, 8, float)
-    } else {
-        (vec![member("a", 0, int(8)), member("b", 8, int(8)), member("c", 16, int(8))], 24, 8, int(8))
+    let pair = |bytes: u64| {
+        let part = || Array(vec![Uint(5), Uint(bytes)]);
+        vec![member("re", 0, part()), member("im", bytes, part())]
     };
+    let (mut members, mut size, mut align, result) = match name {
+        "area" => (vec![member("width", 0, int(4)), member("height", 4, int(4)), member("scale", 8, float.clone())], 16, 8, float),
+        // A complex number crosses as the record of its real and imaginary parts.
+        "sum2" => (pair(8), 16, 8, float),
+        "sumf" => (pair(4), 8, 4, Array(vec![Uint(5), Uint(4)])),
+        "widen" => (vec![], 0, 1, float),
+        _ => (vec![member("a", 0, int(8)), member("b", 8, int(8)), member("c", 16, int(8))], 24, 8, int(8)),
+    };
+    if variant == "doubled" {
+        (members, size, align) = (pair(8), 16, 8);
+    }
     if variant == "retyped" {
         // The record keeps its offsets and its register classes. Only the bits of `height` change.
         members[1] = member("height", 4, Array(vec![Uint(5), Uint(4)]));
     }
     let record = Array(vec![Uint(3), Array(vec![Uint(0), Uint(size), Uint(align), Array(members)])]);
+    // The x87 `long double` is a scalar parameter of its own form.
+    let record = if name == "widen" { Array(vec![Uint(10), Uint(16)]) } else { record };
     let binding = Array(vec![
         text("sigmal-binding"), Uint(1), Uint(1), text("foreignRecord"), text("x86_64-unknown-linux-gnu"), text("sysv"), text(name),
         Array(vec![]), Array(vec![]), Array(vec![record]), result, Array(vec![]), text("recordEffect"),
@@ -319,6 +335,10 @@ fn wasm_record(name: &str, variant: &str) -> Checked<Vec<u8>> {
         "al" => (record(if variant == "unpadded" { 8 } else { 16 }, 16, vec![float(8)]), float(8)),
         "rone" => (float(8), one),
         "rsize" => (int(4), size),
+        "cd" => (Array(vec![Uint(3), Array(vec![Uint(0), Uint(16), Uint(8), Array(vec![
+            Array(vec![text("re"), Uint(0), float(8)]), Array(vec![text("im"), Uint(8), float(8)]),
+        ])])]), float(8)),
+        "ld" => (float(16), float(16)),
         _ => return Err("unknown record export".into()),
     };
     let binding = Array(vec![
@@ -385,6 +405,7 @@ fn main() {
         "native-scale-version" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), variant(3)).unwrap()),
         "native-area" => println!("{}", c_caller(&read(&by_value_import("area", variant(2))).unwrap(), "13.5").unwrap()),
         "native-total" => println!("{}", c_caller(&read(&by_value_import("total", "")).unwrap(), "9").unwrap()),
+        "native-by-value" => println!("{}", c_caller(&read(&by_value_import(variant(2), variant(4))).unwrap(), variant(3)).unwrap()),
         "native-tally" => println!("{}", c_caller(&read(&extra("tally", false, "")).unwrap(), "2333").unwrap()),
         "native-apply" => println!("{}", c_caller(&read(&extra("apply", false, variant(2))).unwrap(), "8").unwrap()),
         "wasm-extra" => {

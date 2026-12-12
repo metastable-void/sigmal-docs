@@ -88,6 +88,8 @@ struct Arr1 { float f[1]; };
 struct Two { uint32_t a, b; };
 struct Size { uint32_t w, h; double s; };
 struct Al { _Alignas(16) double d; };
+long double ld(long double x) { return x; }
+double cd(_Complex double z) { return __real__ z + __imag__ z; }
 double one(struct One v) { return v.d; }
 double nest(struct Nest v) { return v.o.d; }
 float arr1(struct Arr1 v) { return v.f[0]; }
@@ -100,10 +102,33 @@ C
 clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O1 -c wasm-records.c -o wasm-records.o
 wasm-ld --no-entry --export-all wasm-records.o -o wasm-records.wasm
 wasm-objdump -x wasm-records.wasm > wasm-records.txt
-for name in one nest arr1 two size al rone rsize; do
+for name in one nest arr1 two size al rone rsize cd ld; do
     ./binding-description wasm-record wasm-records.txt "$name"
 done
 if ./binding-description wasm-record wasm-records.txt al unpadded 2>/dev/null; then exit 1; fi
+
+# A complex number as the record of its two parts, and an x87 long double.
+cat > wide.c <<'C'
+double sum2(_Complex double z) { return __real__ z + __imag__ z; }
+float sumf(_Complex float z) { return __real__ z + __imag__ z; }
+double widen(long double x) { return (double)(x * 2); }
+C
+"${CC:-cc}" -std=gnu11 -O2 -c wide.c -o wide.o
+while read -r name expected; do
+    ./binding-description native-by-value "$name" "$expected" > "$name.c"
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -c "$name.c" -o "$name.o"
+    "${CC:-cc}" "$name.o" wide.o -o "$name"
+    "./$name"
+done <<'WIDE'
+sum2 3.0
+sumf 4.0
+widen 3.0
+WIDE
+# Two doubles in place of the two floats arrive in other registers.
+./binding-description native-by-value sumf 4.0 doubled > doubled.c
+"${CC:-cc}" -std=c11 -O2 -c doubled.c -o doubled.o
+"${CC:-cc}" doubled.o wide.o -o doubled
+if ./doubled; then exit 1; fi
 
 # Variable arguments and a callback, against one C implementation of each.
 cat > extra.c <<'C'
