@@ -1,7 +1,7 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: straight-line callers with literal byte ranges only; symbolic ranges,
-// branches, and closures follow the chapter's rules without a model here.
+// shortcut: callers with literal byte ranges only; symbolic ranges, loops,
+// and closures follow the chapter's rules without a model here.
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -276,6 +276,19 @@ impl Caller {
         Ok((after(&c.success)?, after(&c.failure)?))
     }
 
+    /// The state where two branches meet. A binding is usable only if both paths left it
+    /// usable, a name bound on one path alone leaves scope, and the loans of both paths stay.
+    fn join(&self, other: &Caller) -> Caller {
+        let mut state = self.clone();
+        state.moved.retain(|name, _| other.moved.contains_key(name));
+        for (name, moved) in &mut state.moved {
+            *moved |= other.moved[name];
+        }
+        state.loans.extend(other.loans.iter().cloned());
+        state.loans.retain(|l| l.holder == EXECUTOR || state.moved.contains_key(l.holder));
+        state
+    }
+
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
@@ -342,6 +355,36 @@ mod tests {
         assert!(well_formed(&unsourced).unwrap_err().contains("does not keep"));
         unsourced.callbacks[0].from = vec![];
         assert!(well_formed(&unsourced).unwrap_err().contains("one source"));
+    }
+
+    #[test]
+    fn branches_meet() {
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let consume = contract(&[Use::Move], &[]);
+        let start = owner(&["a", "b"]);
+        // One arm views `a` and the other views `b`. After the join the view holds both.
+        let (left, _) = start.call(&view, &["a"], "v").unwrap();
+        let (right, _) = start.call(&view, &["b"], "v").unwrap();
+        let mut met = left.join(&right);
+        for name in ["a", "b"] {
+            assert_eq!(met.call(&consume, &[name], "x").unwrap_err(), format!("{name} is borrowed by v"));
+        }
+        met.release("v").unwrap();
+        met.call(&consume, &["a"], "x").unwrap();
+        // A move on one path leaves the binding unusable after the join.
+        let (moved, _) = start.call(&consume, &["a"], "x").unwrap();
+        let met = moved.join(&start);
+        assert_eq!(met.call(&view, &["a"], "v").unwrap_err(), "a was moved");
+        met.call(&view, &["b"], "v").unwrap();
+        // A view bound in one arm alone ends with that arm.
+        let (local, _) = start.call(&view, &["a"], "inner").unwrap();
+        local.join(&start).call(&consume, &["a"], "x").unwrap();
+        // The two outcomes of a fallible call are two paths: only the failure kept the buffer.
+        let mut reserve = contract(&[Use::Move], &[]);
+        reserve.failure.keeps = vec![0];
+        let (ok, failed) = start.call(&reserve, &["a"], "r").unwrap();
+        failed.call(&consume, &["a"], "x").unwrap();
+        assert_eq!(ok.join(&failed).call(&consume, &["a"], "x").unwrap_err(), "a was moved");
     }
 
     #[test]
