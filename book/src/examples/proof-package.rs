@@ -20,6 +20,8 @@ struct Scope<'a> {
 fn key(item: &Item) -> Checked<&Item> {
     match list(item)? {
         [Uint(0), Text(_)] | [Uint(1), Uint(_)] | [Uint(2), Bytes(_)] | [Uint(3), Uint(_)] => Ok(item),
+        // A natural-number symbol above 2^64 - 1: its big-endian bytes without a leading zero.
+        [Uint(1), Bytes(b)] if b.len() > 8 && b[0] != 0 => Ok(item),
         _ => Err("malformed key".into()),
     }
 }
@@ -711,6 +713,15 @@ mod tests {
         for (c, p) in &rejected {
             assert!(with(c, p).is_err(), "{c:?} {p:?} was accepted");
         }
+    }
+
+    #[test]
+    fn a_large_natural_number_key() {
+        let natural = |b: Vec<u8>| Array(vec![Uint(1), Bytes(b)]);
+        assert!(key(&natural(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])).is_ok());
+        assert!(key(&natural(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])).is_err());
+        assert!(key(&natural(vec![1; 8])).is_err());
+        assert!(key(&Array(vec![Uint(1), Uint(u64::MAX)])).is_ok());
     }
 
     #[test]

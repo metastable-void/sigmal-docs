@@ -404,10 +404,10 @@ term = [0, uint]              ; variable, counted from the nearest binder
      / literal                ; compact literal, form 19
      / [20, term]             ; universe whose level is a term
 
-key = [0, tstr] / [1, uint] / [2, bstr] / [3, uint]
+key = [0, tstr] / [1, uint / bstr] / [2, bstr] / [3, uint]
 ```
 
-Form 12 is an eliminator, and form 17 an eliminator for a family of an import. After the family, the fields are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A definition with one item is opaque. A second item gives its transparent body.
+Form 12 is an eliminator, and form 17 an eliminator for a family of an import. After the family, the fields are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A natural-number symbol above 2⁶⁴ − 1 is the byte string of its big-endian digits, at least nine bytes with a nonzero first byte, as in a [literal](#a-compact-literal-in-a-package). A definition with one item is opaque. A second item gives its transparent body.
 
 A reader checks scopes while it decodes, before any typing rule runs.
 
@@ -473,4 +473,4 @@ The fixture puts thirteen literals in the place of the identity proof’s eviden
 
 A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The Agda replay model has finite levels only, so replay of such a package reports that it is incomplete. Level ω is inferred and has no written form.
 
-Version 1 covers the closed terms of the first profile. A natural-number key above 2⁶⁴ − 1 needs a later form. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
+Version 1 covers the closed terms of the first profile. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
