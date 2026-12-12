@@ -1,0 +1,90 @@
+//--- adapter.rs
+#![no_std]
+
+use core::ffi::c_void;
+
+const SHIFT: u32 = 7;
+const MAX_CODE: u32 = 511;
+
+/// # Safety
+/// The caller lends two readable bytes that have each been written at least once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn read_sparse_code(sparse: *const c_void) -> u32 {
+    let word = u32::from(u16::from_le_bytes(unsafe { sparse.cast::<[u8; 2]>().read() }));
+    (word >> SHIFT) & MAX_CODE
+}
+
+/// # Safety
+/// The caller grants exclusive access to the same two bytes through this update.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn try_set_sparse_code(sparse: *mut c_void, value: u32) -> i32 {
+    if value > MAX_CODE {
+        return 0;
+    }
+    let group = sparse.cast::<[u8; 2]>();
+    let old = u32::from(u16::from_le_bytes(unsafe { group.read() }));
+    // Bits 3 through 6 are padding. This adapter writes back what it read there.
+    let updated = (old & !(MAX_CODE << SHIFT)) | (value << SHIFT);
+    unsafe { group.write((updated as u16).to_le_bytes()) };
+    1
+}
+//--- caller.c
+#include <stddef.h>
+#include <stdint.h>
+
+struct Sparse {
+    unsigned int kind : 3;
+    unsigned int : 4;
+    unsigned int code : 9;
+    unsigned char guard;
+};
+
+union Cell {
+    uint8_t bytes[6];
+    uint32_t word;
+    struct { uint16_t low; uint64_t wide; } pair;
+};
+
+_Static_assert(offsetof(struct Sparse, guard) == 2 && sizeof(struct Sparse) == 4
+    && _Alignof(struct Sparse) == 4, "Sparse layout");
+_Static_assert(sizeof(union Cell) == 16 && _Alignof(union Cell) == 8
+    && offsetof(union Cell, bytes) == 0 && offsetof(union Cell, word) == 0
+    && offsetof(union Cell, pair) == 0 && offsetof(union Cell, pair.wide) == 8, "Cell layout");
+_Static_assert(sizeof(union { uint8_t bytes[6]; uint32_t word; }) == 8, "rounded size");
+
+extern uint32_t read_sparse_code(const void *sparse);
+extern int32_t try_set_sparse_code(void *sparse, uint32_t value);
+
+int check_padding(void)
+{
+    const unsigned char fills[] = {0x00, 0xff, 0xa5};
+    for (unsigned f = 0; f < sizeof fills; ++f) {
+        for (unsigned code = 0; code < 512; ++code) {
+            struct Sparse s;
+            unsigned char *raw = (unsigned char *)&s;
+            /* Give every byte a value, including the padding bits and the last byte. */
+            for (unsigned i = 0; i < sizeof s; ++i)
+                raw[i] = fills[f];
+            unsigned kind = code & 7;
+            s.kind = kind;
+            s.code = code;
+            s.guard = (unsigned char)(code ^ 0x5a);
+            if (read_sparse_code(&s) != code)
+                return 1;
+            unsigned char guard = raw[2], last = raw[3];
+            unsigned other = 511u - code;
+            if (try_set_sparse_code(&s, other) != 1 || s.code != other || s.kind != kind)
+                return 2;
+            if (try_set_sparse_code(&s, 512) != 0 || s.code != other)
+                return 3;
+            /* Bytes outside the two-byte grant keep their values. */
+            if (raw[2] != guard || raw[3] != last || s.guard != guard)
+                return 4;
+        }
+    }
+    return 0;
+}
+
+#ifdef NATIVE_CALLER
+int main(void) { return check_padding(); }
+#endif

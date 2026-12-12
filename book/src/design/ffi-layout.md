@@ -221,7 +221,60 @@ wasm-ld --no-entry --export=check_bit_fields bits-wasm.o -o bit-fields.wasm
 wasm-interp bit-fields.wasm --run-all-exports
 ```
 
-GCC 15.2.0 and Clang 20.1.8 both returned zero on x86-64 Linux, and the Wasm export returned zero. Two changed rules fail the size assertions. Letting a field cross its own unit boundary breaks 57 of the 600 structs. Counting unnamed fields toward the struct’s alignment breaks 70. Padding bits inside an accessed span, volatile fields, packed bit-fields, and other targets remain open.
+GCC 15.2.0 and Clang 20.1.8 both returned zero on x86-64 Linux, and the Wasm export returned zero. Two changed rules fail the size assertions. Letting a field cross its own unit boundary breaks 57 of the 600 structs. Counting unnamed fields toward the struct’s alignment breaks 70. Volatile fields, packed bit-fields, and other targets remain open.
+
+### Padding bits beside a bit-field
+
+A group’s byte span can contain bits that belong to no field. An unnamed field of positive width leaves such bits, and so does a span that ends past the last field.
+
+```c
+struct Sparse {
+    unsigned int kind : 3;
+    unsigned int : 4;
+    unsigned int code : 9;
+    unsigned char guard;
+};
+```
+
+`kind` occupies bits 0 through 2 and `code` bits 7 through 15. Bits 3 through 6 are padding inside the two-byte group. `guard` is byte 2, and byte 3 is trailing padding. Three rules cover the padding bits.
+
+- A lender must have written every byte of the span at least once, with any value. C leaves the padding bits unspecified after a store to a member, so the bytes need no particular contents. [C11 draft, §6.2.6.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=62)
+- A read masks the padding bits away. Its result depends only on the bits of the selected field.
+- A write may store any value in the padding bits of the span. It preserves every bit of the other fields and touches no byte outside the span.
+
+The first rule lets a handler load the span as an ordinary integer. A target profile whose load freezes uninitialized bits can drop that requirement for its own handler. The trailing byte lies outside the group, so a handler with a two-byte grant never accesses it.
+
+The [C caller and Rust adapter](../examples/padded-bit-fields.txt) fill the struct with `00`, `ff`, or `a5` before C stores the three members. For all 512 codes under each fill, the adapter reads the code C stored, and C reads back the code the adapter stores. `kind`, `guard`, and byte 3 keep their values. Split the fixture with `split-file padded-bit-fields.txt parts` and run these commands in `parts`.
+
+```sh
+rustc --edition=2024 --crate-type=lib --emit=obj -Cpanic=abort -Copt-level=2 adapter.rs -o adapter.o
+cc -std=c11 -O2 -Wall -Wextra -Werror -DNATIVE_CALLER caller.c adapter.o -o check-padding
+./check-padding
+
+rustc --edition=2024 --target=wasm32-unknown-unknown --crate-type=lib --emit=obj \
+    -Cpanic=abort -Copt-level=2 adapter.rs -o adapter-wasm.o
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O2 -c caller.c -o caller-wasm.o
+wasm-ld --no-entry --export=check_padding caller-wasm.o adapter-wasm.o -o padding.wasm
+wasm-interp padding.wasm --run-all-exports
+```
+
+The native process and the Wasm export both returned zero. An adapter with shift 3 in place of 7 mixes padding into its result and fails. An adapter that loads and stores four bytes changes byte 3 and fails the caller’s last check.
+
+### Borrowing a C union
+
+Every member of a C union starts at offset zero. The union takes the strictest alignment among its members, and its size is the largest member size rounded up to that alignment. The same fixture declares this union.
+
+```c
+union Cell {
+    uint8_t bytes[6];
+    uint32_t word;
+    struct { uint16_t low; uint64_t wide; } pair;
+};
+```
+
+On both profiles `Cell` has size 16 and alignment 8, and `pair.wide` starts at byte 8. A union of only the first two members has size 8, because six bytes round up to the word’s alignment. The fixture checks these facts with static assertions on each target.
+
+A binding lists each alternative with its own layout at offset zero. The union’s bytes do not record which member was stored last. An interface that reads an alternative therefore takes the selection from its caller or from a tag stored beside the union, as the [tagged-value decoder](ffi.md#encoding-constructor-values-at-a-foreign-boundary) does. A read needs a grant over that alternative’s bytes only, and every byte it reads must have been written. The adapter validates any representation with excluded bit patterns before returning a Sigmal value. A store to one alternative leaves the union’s remaining bytes unspecified, so a later read of a wider alternative needs those bytes written first.
 
 ## An inline record inside another C struct
 
