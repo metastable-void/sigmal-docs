@@ -193,6 +193,14 @@ wast2json wasm-integer-inventory.wast -o inventory.json
 spectest-interp inventory.json
 ```
 
+### The same integer contract on a native target
+
+A native profile gives each integer operation the result or refusal that the wasm32 instruction has. Machine code and LLVM leave some of these cases undefined, so the lowering supplies them: it reduces a shift or rotation count modulo the width, tests a divisor for zero, tests signed division for the least value over −1, and tests a truncation for NaN and range before converting. The remainder in that overflow case is 0, with no refusal.
+
+A [C fixture](../examples/native-integer-contract.c) writes these operations for 32 and 64 bits using unsigned arithmetic only. GCC 15 and Clang 20 build it on x86-64 Linux with the undefined-behavior sanitizer set to abort, and it runs its sixteen checks at each width and returns zero. Removing the zero-divisor test makes the sanitizer stop the program. Clang evaluates the checks to zero for eight further targets, among them Windows x64, arm64 macOS, PowerPC64, s390x, and 32-bit x86. No program ran there.
+
+The range test for a truncation needs care at 64 bits. A value is in range when it lies above the least integer minus one. In binary64 that bound rounds to −2⁶³ itself, which is in range, so a strict comparison alone refuses it. The fixture first compared strictly and failed that case. It now also accepts a value that is at least the least integer.
+
 ### The atomic instructions of wasm32
 
 An atomic load, store, read-modify-write, or compare-exchange traps in two cases: its address is not a multiple of the access size, or the access leaves the memory. Otherwise it is total. A read-modify-write returns the value it replaced and wraps at the width. A compare-exchange returns the old value and stores only when that value equals the expected one. A narrow form changes its own bytes and returns the old value zero-extended. A one-byte access has no alignment to violate.

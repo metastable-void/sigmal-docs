@@ -161,6 +161,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 140 (settled) | [Which wasm32 integer instructions need an error path?](machine-and-memory.md#the-integer-instructions-of-wasm32) | Sixteen of 82: the four divisions and remainders and the four trapping truncations at each width. An interpreter passes 123 assertions. |
 | 141 (settled) | [Which usage state holds around a loop?](ownership.md#writing-and-publishing-a-usage-contract) | The first join of the entry state with the state after the body that the body leaves unchanged. The body must check in that state. |
 | 142 (settled) | [When does a wasm32 atomic access trap?](machine-and-memory.md#the-atomic-instructions-of-wasm32) | On an address that is unaligned for the access size or outside the memory. An interpreter passes 24 assertions. Wait and notify are untested. |
+| 143 (settled) | [Which integer contract does a native target have?](machine-and-memory.md#the-same-integer-contract-on-a-native-target) | That of wasm32. The lowering masks shift counts and tests divisors, the signed overflow case, and truncation range. A sanitizer run and eight folded targets confirm it. |
 
 ## Core and proof checking
 
