@@ -98,6 +98,19 @@ The call’s result belongs to the inner block. With a synchronous, infallible c
 
 The [Rust fixture](../examples/selected-owner.rs) gives both noncopyable handles the same close recorder and checks its trace inside the block, just after exit, and after the caller releases the result. In the call case, projecting straight from an unnamed Rust temporary closes the sibling at the end of the statement. The fixture keeps the call result in a block local so cleanup occurs at the specified exit. Run `rustc --edition=2024 --test selected-owner.rs -o check-selected` and `./check-selected` from a copy of the fixture.
 
+#### Selecting a field without naming it
+
+A bare `_` target emits no projection. Suppose the outer scope owns `p` and an inner block names neither field.
+
+```sigmal
+_ = { &{ left = _; } = p; };
+passPair p
+```
+
+The inner block checks that `p` has a `left` field and moves nothing. No close is due when it returns, and the outer scope can still pass the intact pair to `passPair`. Changing the key to `middle` fails because the field is absent. With `passPair p` on the right-hand side, the temporary owns both handles, and the handler closes both when the block exits. A constructor pattern differs. `Two(h, _)` consumes the matched value, so its unnamed field still owes a close.
+
+The Rust fixture checks both cases with the pattern `Pair { left: _, .. }`. After the block that selects from `p`, the close trace is empty and `pass_pair(p)` still compiles. After the block that selects from the call result, the trace holds both closes.
+
 The same accounting applies inside a constructor arm. For example, let an owned nominal family have constructors `One` and `Two` carrying one and two independent handles. In a computation with the same close handler, the match can return the first handle on either path.
 
 ```sigmal

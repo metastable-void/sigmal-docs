@@ -122,6 +122,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 101 (settled) | [Which standard types have nominal identities?](compile-units.md#identity-of-standard-structs-and-enums) | Each distinct standard struct or enum, including `Bool` and dictionary types, has its own brand. Aliases preserve it. Records grouping exports stay structural. |
 | 102 (settled) | [Which destructuring patterns may bind locals?](core/syntax.md#destructuring-bindings) | Select record fields by key, or bind the fields of the sole possible constructor using the ordinary match coverage rules. |
 | 103 (settled) | [May a shared view keep its source private?](ownership.md#a-shared-view-with-either-of-two-sources) | Its contract may name two possible inputs. The producer justifies the source on each return, and the caller keeps both possible owners live while the view can be used. |
+| 104 (settled) | [Does `&{ left = _; } = p;` move `p.left`?](owned-fields.md#selecting-a-field-without-naming-it) | No. A bare `_` target checks that the field exists and emits no projection. The field stays with its owner. |
 
 ## Core and proof checking
 

@@ -67,3 +67,31 @@ fn selecting_from_a_call_leaves_the_sibling_in_the_inner_scope() {
     drop(left);
     assert_eq!(closed.borrow().as_slice(), ["right", "left"]);
 }
+
+#[test]
+fn an_unnamed_selection_from_an_outer_place_moves_nothing() {
+    let closed = CloseLog::default();
+    let p = pair(&closed);
+    {
+        let Pair { left: _, .. } = p;
+    }
+
+    assert!(closed.borrow().is_empty());
+    let whole = pass_pair(p);
+    assert!(closed.borrow().is_empty());
+    drop(whole);
+    assert_eq!(closed.borrow().as_slice(), ["left", "right"]);
+}
+
+#[test]
+fn an_unnamed_selection_from_a_call_leaves_both_fields_in_the_inner_scope() {
+    let closed = CloseLog::default();
+    let p = pair(&closed);
+    {
+        let owner = pass_pair(p);
+        let Pair { left: _, .. } = owner;
+        assert!(closed.borrow().is_empty());
+    }
+
+    assert_eq!(closed.borrow().as_slice(), ["left", "right"]);
+}
