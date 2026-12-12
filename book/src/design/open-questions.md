@@ -158,6 +158,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 137 (settled) | [How does a binding return a complex number or a `long double`?](ffi.md#serializing-a-binding-description) | With the forms of the parameters. Generated callers on x86-64 read the results of three C functions. |
 | 138 (settled) | [Does the package reader agree with the checked literal expansions?](checked-interfaces.md#a-compact-literal-in-a-package) | On thirteen payloads Agda derives the reader’s verdict from the validators of the literal fixtures. Integers, wide words, and bit patterns are not compared. |
 | 139 (settled) | [What state does a caller hold where two branches meet?](ownership.md#writing-and-publishing-a-usage-contract) | A binding is usable only if both paths left it usable. Loans of both paths stay, and a name bound on one path leaves scope with its loans. |
+| 140 (settled) | [Which wasm32 integer instructions need an error path?](machine-and-memory.md#the-integer-instructions-of-wasm32) | Sixteen of 82: the four divisions and remainders and the four trapping truncations at each width. An interpreter passes 123 assertions. |
 
 ## Core and proof checking
 

@@ -168,6 +168,29 @@ For a nonzero divisor, compute the mathematical quotient by truncating toward ze
 
 The same target's `i32.shl` accepts any pair of word bit patterns. Read the count as unsigned, reduce it modulo 32, and keep the low 32 bits of the shifted value. Shifting 1 by counts 31, 32, and 33 gives `0x80000000`, 1, and 2. Count `0xffffffff` also shifts by 31. This operation has a total pure model at `U32 -> U32 -> U32`. Each interface above refers to a named machine operation. An ordinary binding determines the meaning of a source identifier such as `/`. [Wasm shift left](https://www.w3.org/TR/2024/CR-wasm-core-2-20241217/#op-ishl) · [LLVM lowering and tests](llvm-lowering.md#checking-wasm-integer-operations-through-llvm)
 
+### The integer instructions of wasm32
+
+The wasm32 profile exposes 82 integer instructions: 39 for each of `i32` and `i64`, and four conversions between the two widths. Sixteen of them can trap, and a Sigmal operation lowered to one of those needs a proof that rules the case out or an error path for it.
+
+| Instructions | Can trap | When |
+| --- | --- | --- |
+| `add`, `sub`, `mul`, `and`, `or`, `xor` | No | Arithmetic wraps at the width. |
+| `shl`, `shr_s`, `shr_u`, `rotl`, `rotr` | No | The count is taken modulo the width. |
+| `div_s` | Yes | A zero divisor, or the least value divided by −1. |
+| `div_u`, `rem_s`, `rem_u` | Yes | A zero divisor. The least value has remainder 0 by −1. |
+| `clz`, `ctz`, `popcnt`, `extend8_s`, `extend16_s`, `i64.extend32_s` | No | Counting zero bits of 0 gives the width. |
+| `eqz` and the ten comparisons | No | The result is the `i32` 0 or 1. |
+| `trunc_f32_s`, `trunc_f32_u`, `trunc_f64_s`, `trunc_f64_u` | Yes | NaN, or a value whose truncation is out of range. |
+| The four `trunc_sat` forms | No | NaN gives 0, and other values clamp to the range. |
+| `i32.wrap_i64`, `i64.extend_i32_s`, `i64.extend_i32_u` | No | |
+
+The [inventory script](../examples/wasm-integer-inventory.wast) exports one function for each instruction and states 123 assertions: a boundary case for every instruction and each trap named above. `spectest-interp` from WABT passes all of them, and it fails the script when the expected result of a shift by the width is changed. The sign-extension and saturating instructions come from two proposals that the profile includes. Loads, stores, and memory growth have [their own contracts](#raw-memory-access), and floating-point arithmetic never traps. [WebAssembly numeric instructions](https://webassembly.github.io/spec/core/exec/numerics.html)
+
+```sh
+wast2json wasm-integer-inventory.wast -o inventory.json
+spectest-interp inventory.json
+```
+
 ### Sharing an atomic counter
 
 A machine library can lend two callers access to one initialized, four-byte-aligned `U32` counter in shared RAM. Each grant permits an atomic increment and keeps the storage live. The library can expose a request of type `M U32`. Constructing that request leaves the counter untouched. Each time a handler executes it, one indivisible operation reads the old word, adds one modulo 2³², and returns the old word. Discarding the result still advances the counter.
