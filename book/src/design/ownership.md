@@ -130,9 +130,49 @@ The producer checks the body with the permissions promised for its parameters. M
 
 The consumer instantiates these obligations at the actual arguments, checks for conflicts with its own live grants, and records the moves and borrows justified by the call. Re-exporting a function preserves the obligations. Wrapping it in another function requires checking the wrapper against its own published contract. A matching core function type alone cannot justify a call involving a noncopyable resource. A raw or host implementation exposed to safe clients needs an explicit trusted boundary for any execution guarantees that the checker cannot establish. Such a boundary contributes no evidence to a pure proof.
 
-For example, suppose one unit exports `deferWrite`, which borrows one byte exclusively and returns an unstarted reusable write action. Its checked result contract retains the input borrow. A second unit obtains the action and moves it into `next`. An attempt to overwrite the byte through the original owner now fails at the caller, even if the producer's source is unavailable. If `next` is released unused, with no other retained access, the caller regains access. If a write has started, the [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) also apply. Checking the producer from source and replaying its safe interface must give the same call-site judgments. The wire encoding and source notation for usage contracts remain open.
+For example, suppose one unit exports `deferWrite`, which borrows one byte exclusively and returns an unstarted reusable write action. Its checked result contract retains the input borrow. A second unit obtains the action and moves it into `next`. An attempt to overwrite the byte through the original owner now fails at the caller, even if the producer's source is unavailable. If `next` is released unused, with no other retained access, the caller regains access. If a write has started, the [pending-operation rules](region-borrows.md#when-a-pending-operation-releases-a-borrow) also apply. Checking the producer from source and replaying its safe interface must give the same call-site judgments. A producer writes each contract as an [ordinary value registered for its function](#writing-and-publishing-a-usage-contract).
 
 A safe caller also needs the provenance of an operation that reaches raw memory. For instance, a foreign function may accept a pointer and length and promise to stop using the bytes when it returns. A safe wrapper can borrow the indicated storage for the call if its trusted foreign contract gives that guarantee. If the foreign function retains the pointer, the wrapper must retain the grant for the longer lifetime. Giving the raw function a new lexical name, packing it into a dictionary, or importing it through another unit cannot shorten that lifetime. An ordinary address integer or a public record with matching fields supplies no grant. [Foreign bindings](ffi.md#logical-binding-description)
+
+### Writing and publishing a usage contract
+
+A usage contract is an ordinary value. The standard ownership library declares its type as an inductive family indexed by the function it describes, so contracts for two functions have different types.
+
+```sigmal
+Access = #{ Shared; Exclusive; };
+Use = #{ Static; Copy; Borrow(access : Access); Move; };
+Loan = &{ from : Nat; access : Access; };
+Outcome = &{ retains : List Loan; keeps : List Nat; };
+Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
+    Publish(uses : List Use)(success : Outcome)(failure : Outcome);
+};
+```
+
+`uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A retained loan lasts until the caller releases the result. A borrow that no outcome retains ends when the call returns. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
+
+A producer attaches a contract with the existing [default registration](core/lexical-defaults.md#lexical-defaults). No new syntax is involved.
+
+```sigmal
+deferWrite = \ (target : ByteRef) -> WriteAction = …;
+_ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
+    Contract.Publish 0 (ByteRef -> WriteAction) deferWrite
+        (List.Cons Use (Use.Borrow Access.Exclusive) (List.Nil Use))
+        &{ retains = List.Cons Loan &{ from = 0; access = Access.Exclusive; } (List.Nil Loan);
+           keeps = List.Nil Nat; }
+        &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+```
+
+The kernel checks this declaration like any other registration. The ownership checker gives it three further meanings.
+
+- At the registration it checks the body of the function against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves.
+- A unit that returns the function publishes the registered value in its checked interface, as a closed term of type `Contract u A f` in the same encoding as any other checked value.
+- A call finds the contract by the identity of the function’s declaration. The importing unit writes nothing. A registration for a function defined elsewhere must convert to the published contract. A function with no contract accepts no noncopyable argument from safe code.
+
+A value of type `Contract u A f` therefore grants no authority by itself. Anyone can construct one. Only the registration checked against the body, or a [trusted boundary](#what-a-safe-interface-must-preserve) for a body the checker cannot see, makes it the contract of `f`.
+
+The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Four malformed contracts fail before publication. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
+
+Contracts for function-typed parameters, byte ranges inside an argument, and operations that end at completion or confirmed cancellation need further fields. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
 ### Re-exporting an owner or a shared view
 
