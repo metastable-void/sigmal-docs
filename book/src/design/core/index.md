@@ -137,6 +137,12 @@ For example, suppose a test profile supplies two opaque types, `First` and `Seco
 
 Comparing two stuck applications of `F : Nat -> $ { 0 }` uses the same head and argument rule. It supplies no theorem that every function of this type is injective. For instance, a checked function that always returns `Nat` gives convertible results at zero and one while the inputs remain distinct. [Conversion and proofs](type-system.md#conversion-and-proofs)
 
+### The primitive signature of the first profile
+
+The first profile trusts no opaque constant and adds no reduction rule for a primitive. A closed proof may use the eight carriers a [compact literal](../checked-interfaces.md#a-portable-proof-package) can name: `Nat`, the signed integers, the rationals, a word of a given width and signedness, `Text`, `ByteString`, `CString`, and a float of a given width. It may also use `Bool`, `Unit`, and equality. Each is an ordinary family or record, and a checker replays it from its declaration as the [literal rules](kernel-literals.md#replaying-a-payload) require. A float carrier holds its bits. Its arithmetic belongs to the target, outside the kernel.
+
+Every Agda fixture in this book selects `--safe`, which forbids a postulate. The literal fixtures define each carrier from natural numbers, Booleans, and lists, and the [package check](../checked-interfaces.md#a-portable-proof-package) compares thirteen literals with those definitions. The examples therefore need no trusted constant. The declarations do not yet exist as Sigmal source. A fast path for a compressed numeral or a word would be a new trusted rule with its own proof, and this profile has none.
+
 ## Checking an imported declaration again
 
 A checker replaying a proof needs the claim, the core term offered as evidence, and the declarations on which either depends. For each reference, it must be able to recover the checked type and the definitions or trusted reduction rules that conversion uses. The input also identifies the kernel rules used for checking. The resolver can supply these inputs separately or as one package. Their logical contents determine the judgment.

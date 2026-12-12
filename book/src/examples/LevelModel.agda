@@ -1,6 +1,6 @@
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 
--- An experiment for an unsettled proposal: levels as the ordinals below ω + ω,
+-- The meaning of a universe level: levels as the ordinals below ω + ω,
 -- and the three table rules for a supremum over a natural-number binder.
 module LevelModel where
 

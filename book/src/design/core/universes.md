@@ -107,6 +107,12 @@ A product with domain level ω and a pointwise finite codomain level has level �
 
 Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
 
+### What a level denotes
+
+A level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by finitely many successors. `supNat(n. L)` denotes the least upper bound of the finite levels `L`. The rules above compute with levels, and this reading says what their results mean.
+
+A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic because no such proof decides it. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
+
 ### A symbolic bound over a finite enumeration
 
 Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.
