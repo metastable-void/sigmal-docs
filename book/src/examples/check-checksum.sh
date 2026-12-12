@@ -1,0 +1,126 @@
+#!/bin/sh
+set -eu
+
+examples=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-checksum.XXXXXXXX")
+trap 'rm -rf "$work"' 0
+trap 'exit 1' HUP INT TERM
+lld=${LLD:-$(rustc --print target-libdir)/../bin/rust-lld}
+cd "$work"
+
+rustc --edition=2021 -Dwarnings --test "$examples/read-checksum.rs" -o check-source
+./check-source
+rustc --edition=2021 -Dwarnings "$examples/read-checksum.rs" -o translate
+cp "$examples/checksum.sigmal" sum.sigmal
+sed 's/wrapAdd acc (widen byte)/wrapAdd (wrapAdd acc acc) (widen byte)/; s/step 0 input/step 1 input/' sum.sigmal > twice.sigmal
+if cmp -s sum.sigmal twice.sigmal; then exit 1; fi
+
+# Inspect the pending action and run it twice with an instrumented reader.
+# This reader uses a logical key as its base. The foreign entry uses an address.
+./translate < sum.sigmal > instrumented.rs
+cat >> instrumented.rs <<'RUST'
+#[test]
+fn run_in_order() {
+    let data = [17u8, 42, 255];
+    let pending = make(Bytes { base: "packet", len: data.len() });
+    let mut reads = 0;
+    for _ in 0..2 {
+        let result = pending.run(|p, i| {
+            assert_eq!(*p, "packet");
+            assert_eq!(i, reads % 3);
+            reads += 1;
+            data[i]
+        });
+        assert_eq!(result, 314);
+    }
+    assert_eq!(reads, 6);
+    assert_eq!(make(Bytes { base: (), len: 0 }).run(|_, _| panic!()), 0);
+}
+RUST
+rustc --edition=2021 -Dwarnings --test instrumented.rs -o instrumented
+./instrumented
+
+# The native grant can be large enough for the original sum to wrap.
+cat > wrap.c <<'C'
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+extern uint32_t checksum(const uint8_t *, size_t);
+static uint8_t data[UINT32_MAX / UINT8_MAX + 1];
+
+int main(void) {
+    memset(data, UINT8_MAX, sizeof data);
+    return checksum(data, sizeof data - 1) != UINT32_MAX
+        || checksum(data, sizeof data) != 254;
+}
+C
+
+# Independent expected answers for acc := 2*acc + byte (modulo 2^32).
+# With seed 1, the exact result for 32 bytes of 255 is 2^32 + 255*(2^32-1).
+sed 's/!= 314/!= 415/; s/!= 297/!= 343/; s/!= 0;/!= 1;/; /return checksum/i\
+    uint8_t ff[32];\
+    for (size_t i = 0; i < sizeof ff; ++i) ff[i] = 255;\
+    if (checksum(ff, sizeof ff) != UINT32_C(0xffffff01)) return 1;
+' "$examples/check-checksum.c" > twice.c
+sed 's/i32.const 314/i32.const 415/; s/i32.const 297/i32.const 343/; s/(i32.const 0))$/(i32.const 1))/' \
+    "$examples/check-checksum.wast" > twice.wast
+cat >> twice.wast <<'WAST'
+(module (import "subject" "memory" (memory 1 1))
+  (data (i32.const 32768) "\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff\ff"))
+(assert_return (invoke $caller "call" (i32.const 32768) (i32.const 32)) (i32.const 0xffffff01))
+WAST
+
+build() (
+    dir=$1
+    unit=$2
+    mkdir "$dir"
+    cd "$dir"
+    "$work/translate" < "$work/$unit.sigmal" > unit.rs
+    object() {
+        rustc --crate-name subject --edition=2021 --crate-type=lib --emit=obj \
+            --remap-path-prefix "$PWD=/sigmal" --target "$1" -C opt-level=2 \
+            -C panic=abort -C overflow-checks=yes "$2" unit.rs -o "$3"
+    }
+    object x86_64-unknown-linux-gnu -Crelocation-model=pic elf.o
+    "$lld" -flavor gnu -shared --no-undefined --build-id=sha1 elf.o -o libsubject.so
+    readelf -Wd --dyn-syms libsubject.so > elf.txt
+    if grep -q '(NEEDED)' elf.txt; then exit 1; fi
+    awk '$1 ~ /^[1-9][0-9]*:$/ {
+        if ($4 == "FUNC" && $5 == "GLOBAL" && $7 != "UND" && $8 == "checksum") ok++;
+        else exit 1
+    } END { if (ok != 1) exit 1 }' elf.txt
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "$3" ./libsubject.so -o caller
+    ./caller
+    if [ "$unit" = sum ]; then
+        "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$work/wrap.c" ./libsubject.so -o wrap
+        ./wrap
+    fi
+
+    object wasm32-unknown-unknown -Crelocation-model=static wasm.o
+    "$lld" -flavor wasm --no-entry --export=checksum --export-memory -z stack-size=16384 \
+        --initial-memory=65536 --max-memory=65536 wasm.o -o subject.wasm
+    wasm-objdump -x subject.wasm > wasm.txt
+    if grep -Eq '^(Import|Start)(\[|:)' wasm.txt; then exit 1; fi
+    grep -Fx 'Memory[1]:' wasm.txt >/dev/null
+    grep -F 'pages: initial=1 max=1' wasm.txt >/dev/null
+    grep -Fx 'Export[2]:' wasm.txt >/dev/null
+    # Pass the linked bytes to the test runner, including all custom sections.
+    {
+        printf '(module binary "'
+        od -A n -v -t x1 subject.wasm | awk '{for(i=1;i<=NF;i++) printf "\\%s", $i}'
+        printf '")\n'
+        cat "$4"
+    } > call.wast
+    wast2json call.wast -o call.json
+    cmp subject.wasm call.0.wasm
+    spectest-interp call.json
+)
+
+for dir in first second; do
+    build "$dir" sum "$examples/check-checksum.c" "$examples/check-checksum.wast"
+done
+cmp first/libsubject.so second/libsubject.so
+cmp first/subject.wasm second/subject.wasm
+build changed twice "$work/twice.c" "$work/twice.wast"
+printf '%s\n' 'Source, both linked targets, and the order and overflow controls passed.'

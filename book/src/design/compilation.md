@@ -96,15 +96,7 @@ After instantiation, write bytes 17, 42, and 255 at offsets 32768 through 32770.
 A WebAssembly test script can make the three calls without an OS import. Place these commands immediately after instantiating the linked module under test. The caller imports that instance's memory and initializes the three bytes in its granted range. The three assertions call the actual exported function through the caller's re-export. [WebAssembly linking tests](https://github.com/WebAssembly/spec/blob/main/test/core/linking.wast)
 
 ```wast
-(register "subject")
-(module $caller
-  (import "subject" "memory" (memory 1 1))
-  (import "subject" "checksum" (func $sum (param i32 i32) (result i32)))
-  (data (i32.const 32768) "\11\2a\ff")
-  (export "call" (func $sum)))
-(assert_return (invoke $caller "call" (i32.const 32768) (i32.const 3)) (i32.const 314))
-(assert_return (invoke $caller "call" (i32.const 32769) (i32.const 2)) (i32.const 297))
-(assert_return (invoke $caller "call" (i32.const 65536) (i32.const 0)) (i32.const 0))
+{{#include ../examples/check-checksum.wast}}
 ```
 
 The page limit and split belong to this example's build inputs. A larger stack requires a different contract or code that fits this one. Another module can import its memory, support growth, or receive a different exchange range.
@@ -256,18 +248,19 @@ For the native fixture, emit position-independent x86-64 code through LLVM and l
 Inspect the linked object for the x86-64 machine type, shared-object type, defined public function, and absence of required external definitions or `DT_NEEDED` dependencies. Then link this ordinary caller against the library. It returns zero on success. The empty call must work without dereferencing or doing arithmetic on a null pointer.
 
 ```c
-#include <stddef.h>
-#include <stdint.h>
-
-extern uint32_t checksum(const uint8_t *data, size_t len);
-
-int main(void)
-{
-    const uint8_t data[] = {17, 42, 255};
-    return checksum(data, sizeof data) != 314
-        || checksum(data + 1, 2) != 297
-        || checksum(NULL, 0) != 0;
-}
+{{#include ../examples/check-checksum.c}}
 ```
 
 The bare Wasm caller supplies the same three logical inputs through the [exchange buffer](#a-memory-contract-for-the-checksum-fixture). The two targets must agree on those results. Reproducibility compares the two builds of *each* target independently.
+
+#### Running the checksum from Sigmal source
+
+Run `sh book/src/examples/check-checksum.sh` from the repository root on an x86-64 Linux host with a C compiler, `readelf`, WABT, and Rust with the `wasm32-unknown-unknown` target. The script uses Rust’s bundled LLD or the linker named by `LLD`. It reads the Sigmal unit printed in the FFI chapter. [Checksum source](../examples/checksum.sigmal)
+
+The fixture reader opens the seven fields supplied by `.checksumInputs` and checks the step and export against their declared types. For example, replacing `(widen byte)` with `widen byte` passes the function `widen` where `wrapAdd` needs a `U32`. Changing the export’s result annotation to `U32` also fails. The reader diagnoses both changes before handing any code to the backend. It accepts a consistent renaming of the local step and its parameters. [Source reader](../examples/read-checksum.rs)
+
+Applying the checked export constructs a fold containing the step, seed, and input. The handler supplies the byte reader when it runs that fold. One test lends three bytes under a logical key and runs the same description twice. Each run requests offsets 0, 1, and 2 in order and returns 314. The native and Wasm adapters use the same handler with the caller’s address. Each adapter returns the seed on an empty grant. [Fold handler](../examples/checksum-handler.rs)
+
+The script translates the two checked bodies to Rust, emits relocatable objects through LLVM, and links them with LLD. It runs the ordinary C and Wasm callers against two builds in separate directories. With rustc 1.100.0 and LLVM/LLD 23.1.5, the complete linked bytes matched for each target, and both builds returned 314, 297, and 0. A native caller also passed 16,843,009 bytes of value 255 and obtained `0xffffffff`. One more such byte gave 254. The Wasm fixture’s 32,768-byte exchange buffer is too small to exercise that wrap with the original sum. [Replay script](../examples/check-checksum.sh)
+
+A second source unit changes the step body to `wrapAdd (wrapAdd acc acc) (widen byte)`. It also changes the seed to one. The empty slice now yields 1, and the bytes 17, 42, 255 yield 415. Reading them backward would give 1129. On both targets, 32 bytes of value 255 give `0xffffff01`, the low 32 bits of `2³² + 255 × (2³² − 1)`. These cases check both the selected source operation and the traversal order. The reader accepts the two annotated lambdas used here, word names, decimal whole numbers, field projection, and applications of the supplied operations. Running this example through the general reference frontend and the embedded LLVM/LLD library remains an integration test. [Embedded backends](embedded-backend-tests.md)

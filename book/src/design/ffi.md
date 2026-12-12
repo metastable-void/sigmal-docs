@@ -231,14 +231,12 @@ The Agda fixture takes the two word types, unsigned zero, and equality and refle
 This compile unit returns a function that sums the bytes of a borrowed slice modulo 2³².
 
 ```sigmal
-&{ ... } = .checksumInputs;
-step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
-\ (input : Bytes) -> M U32 = bytes.foldLeft step 0 input
+{{#include ../examples/checksum.sigmal}}
 ```
 
 For this fixture the resolver supplies exactly seven fields in `.checksumInputs`. `U8` and `U32` are the standard unsigned types. `Bytes` is a shared slice of `U8`, and `M` is the result constructor of the selected memory handler. `widen : U8 -> U32` is exact. `wrapAdd : U32 -> U32 -> U32` adds modulo 2³². The `bytes` dictionary supplies the [ordered fold](collections.md#ordered-folds) with type `(U32 -> U8 -> U32) -> U32 -> Bytes -> M U32`. Here `Bytes` names the borrowed parameter. To pass bytes from a `ByteString` literal, the caller must supply a slice whose storage stays readable for the call. A target can implement them without an allocator.
 
-Both builds select that returned function and give the adapter the external name `checksum`. The adapter lends the caller's region as `input`, runs the resulting computation with the memory handler, and returns the 32-bit result after the borrow ends. The seed is zero at the fold's accumulator type `U32`. An empty slice reaches the result without calling `step`.
+Both builds select that returned function and give the adapter the external name `checksum`. The adapter lends the caller's region as `input`, runs the resulting computation with the memory handler, and returns the 32-bit result after the borrow ends. The seed is zero at the fold's accumulator type `U32`. An empty slice reaches the result without calling `step`. The [source-to-artifact test](compilation.md#running-the-checksum-from-sigmal-source) runs this unit and a second step whose result depends on the order of the bytes.
 
 | Target | Caller-visible signature | Buffer contract |
 | --- | --- | --- |

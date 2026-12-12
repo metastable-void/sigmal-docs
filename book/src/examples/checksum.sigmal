@@ -1,0 +1,3 @@
+&{ ... } = .checksumInputs;
+step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+\ (input : Bytes) -> M U32 = bytes.foldLeft step 0 input
