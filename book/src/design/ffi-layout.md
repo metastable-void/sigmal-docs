@@ -289,6 +289,31 @@ wasm-interp padding.wasm --run-all-exports
 
 The native process and the Wasm export both returned zero. An adapter with shift 3 in place of 7 mixes padding into its result and fails. An adapter that loads and stores four bytes changes byte 3 and fails the caller’s last check.
 
+### A volatile bit-field
+
+C does not fix how many bytes an access to a volatile bit-field touches, and the two tested compilers differ.
+
+```c
+struct Reg {
+    volatile uint32_t ready : 1;
+    volatile uint32_t mode : 3;
+    volatile uint32_t count : 12;
+    uint8_t tail;
+};
+```
+
+The three fields share a two-byte group, and `tail` is byte 2. On x86-64 at `-O2`, Clang 20 reads `mode` with a two-byte load. GCC 15 reads it with a four-byte load, which also reads `tail` and the padding byte. Both compilers write `mode` with a two-byte load followed by a two-byte store. Compile the [source](../examples/volatile-bit-fields.c) with `cc -O2 -S volatile-bit-fields.c -o -` under each compiler and compare the instructions that address `(%rdi)`.
+
+A Sigmal handler therefore takes the access width from the binding. For a volatile bit-field it performs exactly these accesses.
+
+- A read is one load of the group’s span.
+- A write is one load of the span followed by one store of the span.
+- No access touches a byte outside the span.
+
+A write is a read followed by a write of every field in the group. A binding may mark a bit-field volatile only when the device tolerates that. A register with a field that clears on read, or one that acts on a rewritten value, needs a whole-word scalar and explicit masks in Sigmal code. A C caller compiled by GCC may read more bytes than the Sigmal handler, so the device contract must also cover the C side’s wider read.
+
+The [serialized description](#serializing-a-layout) wraps a volatile scalar in form 6. The wrapper leaves placement unchanged.
+
 ### Borrowing a C union
 
 Every member of a C union starts at offset zero. The union takes the strictest alignment among its members, and its size is the largest member size rounded up to that alignment. The same fixture declares this union.
@@ -424,9 +449,10 @@ representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [3, record]
                / [4, bytes: 4 / 8]
                / [5, bytes: 4 / 8]
+               / [6, representation]
 ```
 
-`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Form 4 is a data pointer and form 5 an IEEE 754 binary floating-point number, each of the given size. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
+`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Form 4 is a data pointer and form 5 an IEEE 754 binary floating-point number, each of the given size. Form 6 marks a [volatile](#a-volatile-bit-field) integer, bit-field, pointer, or floating-point member. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
 
 A reader rejects a description that cannot describe an object.
 
@@ -435,7 +461,7 @@ A reader rejects a description that cannot describe an object.
 - Member keys are distinct within a record.
 - The members of a struct occupy disjoint bits. Two bit-fields can share a byte. The members of a union may overlap.
 
-The [Rust fixture](../examples/layout-description.rs) serializes six C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. `struct Node` holds two pointers, a `double`, and a `float`. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back. A pointer member receives an all-ones address. A floating-point member receives −1, and the check requires only that no other member changes.
+The [Rust fixture](../examples/layout-description.rs) serializes seven C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. `struct Node` holds two pointers, a `double`, and a `float`. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back. A pointer member receives an all-ones address. A floating-point member receives −1, and the check requires only that no other member changes.
 
 ```sh
 rustc --edition=2021 --test layout-description.rs -o check-layout && ./check-layout
@@ -449,6 +475,6 @@ wasm-ld --no-entry --export=check_layouts wasm.o -o layouts.wasm
 wasm-interp layouts.wasm --run-all-exports
 ```
 
-GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails ten static assertions, in `struct Wide` and `struct Node`. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects ten malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
+GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails ten static assertions, in `struct Wide` and `struct Node`. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects eleven malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
 
-Version 1 describes integer, pointer, and floating-point scalars, bit-fields, arrays, and inline records. A function pointer, a flexible array member, a `long double`, and a volatile member need later forms. The run-time check covers little-endian targets.
+Version 1 describes integer, pointer, and floating-point scalars, bit-fields, arrays, and inline records. A function pointer, a flexible array member, and a `long double` need later forms. The run-time check covers little-endian targets.

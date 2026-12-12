@@ -75,6 +75,8 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) ->
             Ok(count * stride)
         }
         [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves),
+        // A volatile scalar keeps the placement of the scalar it wraps.
+        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, path, leaves),
         _ => Err("unknown representation".into()),
     }
 }
@@ -161,7 +163,8 @@ struct Sparse { unsigned int kind : 3; unsigned int : 4; unsigned int code : 9; 
 struct Flags { signed int delta : 5; unsigned int on : 1; };\n\
 struct Wide { signed char c; unsigned long n; int16_t pair[3]; struct Header h; };\n\
 union Cell { uint32_t word; uint8_t bytes[4]; };\n\
-struct Node { const char *name; double weight; float scale; struct Node *next; };\n";
+struct Node { const char *name; double weight; float scale; struct Node *next; };\n\
+struct Reg { volatile uint32_t ready : 1; volatile uint32_t mode : 3; volatile uint32_t count : 12; uint8_t tail; };\n";
 
 /// The serialized layouts of the declared types on one target.
 fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
@@ -181,6 +184,12 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
             ("h", 2 * long + 8, Array(vec![Uint(3), header()])),
         ])),
         ("union Cell", make(1, 4, 4, vec![("word", 0, int(4, 0)), ("bytes", 0, Array(vec![Uint(2), Uint(4), Uint(1), int(1, 0)]))])),
+        ("struct Reg", make(0, 4, 4, vec![
+            ("ready", 0, Array(vec![Uint(6), bits(0, 1, 0)])),
+            ("mode", 0, Array(vec![Uint(6), bits(1, 3, 0)])),
+            ("count", 0, Array(vec![Uint(6), bits(4, 12, 0)])),
+            ("tail", 2, int(1, 0)),
+        ])),
         ("struct Node", make(0, 16 + 2 * long, 8, vec![
             ("name", 0, Array(vec![Uint(4), Uint(long)])),
             ("weight", 8, Array(vec![Uint(5), Uint(8)])),
@@ -251,6 +260,7 @@ mod tests {
                                 ("b", 0, Array(vec![Uint(1), Uint(1), Uint(4), Uint(2), Uint(0)]))]), "overlaps"),
             (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(2), Uint(2), Uint(1), int(2, 0)]))]), "stride"),
             (make(0, 4, 4, vec![("a", 0, int(3, 0))]), "unknown representation"),
+            (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(6), Array(vec![Uint(2), Uint(2), Uint(1), int(1, 0)])]))]), "unknown representation"),
             (make(2, 4, 4, vec![]), "record expected"),
         ] {
             assert!(check(top).err().expect(message).contains(message), "{message}");
