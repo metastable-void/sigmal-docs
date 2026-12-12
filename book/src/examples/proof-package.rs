@@ -114,6 +114,7 @@ impl<'a> Scope<'a> {
     }
 }
 
+#[derive(Debug)]
 struct Package {
     families: Vec<Vec<Item>>,
     definitions: Vec<Vec<Item>>,
@@ -123,11 +124,14 @@ struct Package {
 
 fn read(bytes: &[u8]) -> Checked<Package> {
     let package = decode(bytes)?;
-    let [Text(magic), Uint(1), Text(_profile), families, definitions, claim, evidence] = list(&package)? else {
+    let [Text(magic), Uint(1), Text(_profile), imports, families, definitions, claim, evidence] = list(&package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
         return Err("package header expected".into());
+    }
+    if !list(imports)?.is_empty() {
+        return Err("link the imports first".into());
     }
     let mut seen: Vec<Vec<Item>> = Vec::new();
     for family in list(families)? {
@@ -162,6 +166,183 @@ fn node(form: u64, fields: Vec<Item>) -> Item {
     Array([vec![Uint(form)], fields].concat())
 }
 
+fn sha256(input: &[u8]) -> [u8; 32] {
+    // FIPS 180-4. The constants are the fractional parts of cube and square roots of primes.
+    let primes = (2u32..).filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0));
+    let k: Vec<u32> = primes.clone().take(64).map(|p| ((p as f64).cbrt().fract() * 4294967296.0) as u32).collect();
+    let mut h: Vec<u32> = primes.take(8).map(|p| ((p as f64).sqrt().fract() * 4294967296.0) as u32).collect();
+    let mut message = input.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&(input.len() as u64 * 8).to_be_bytes());
+    for block in message.chunks(64) {
+        let mut w: Vec<u32> = block.chunks(4).map(|b| u32::from_be_bytes(b.try_into().unwrap())).collect();
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w.push(w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1));
+        }
+        let mut v = h.clone();
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let t1 = v[7].wrapping_add(s1).wrapping_add((v[4] & v[5]) ^ (!v[4] & v[6])).wrapping_add(k[i]).wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let t2 = s0.wrapping_add((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+            v.rotate_right(1);
+            (v[0], v[4]) = (t1.wrapping_add(t2), v[4].wrapping_add(t1));
+        }
+        h.iter_mut().zip(v).for_each(|(h, v)| *h = h.wrapping_add(v));
+    }
+    let mut out = [0; 32];
+    out.chunks_mut(4).zip(h).for_each(|(o, h)| o.copy_from_slice(&h.to_be_bytes()));
+    out
+}
+
+/// Where one placed package's own families and definitions start, and how many it has.
+#[derive(Clone, Copy)]
+struct Base {
+    family: u64,
+    definition: u64,
+    families: u64,
+    definitions: u64,
+}
+
+#[derive(Default)]
+struct Linked {
+    families: Vec<Item>,
+    definitions: Vec<Item>,
+    placed: Vec<([u8; 32], Base)>,
+    profile: String,
+}
+
+/// Rewrites a term's own and imported references to positions in the linked lists.
+fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
+    let go = |t: &Item| relink(t, own, imports);
+    let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
+    let entries = |items: &Item| -> Checked<Item> {
+        let entry = |e: &Item| match list(e)? {
+            [k, t] => Ok(Array(vec![k.clone(), go(t)?])),
+            _ => Err("keyed entry expected".to_string()),
+        };
+        Ok(Array(list(items)?.iter().map(entry).collect::<Checked<_>>()?))
+    };
+    let import = |i: &u64| imports.get(*i as usize).copied().ok_or("import reference out of scope".to_string());
+    let family = |b: Base, n: &u64| if *n < b.families { Ok(Uint(b.family + n)) } else { Err("family reference out of scope".to_string()) };
+    let eliminator = |f: Item, rest: &[Item]| -> Checked<Item> {
+        let [level, parameters, motive, branches, indices, scrutinee] = rest else { return Err("eliminator expected".into()) };
+        Ok(node(12, vec![f, level.clone(), each(parameters)?, go(motive)?, entries(branches)?, each(indices)?, go(scrutinee)?]))
+    };
+    Ok(match list(t)? {
+        [Uint(0 | 2 | 13), _] => t.clone(),
+        [Uint(1), Uint(n)] if *n < own.definitions => node(1, vec![Uint(own.definition + n)]),
+        [Uint(16), Uint(i), Uint(n)] if *n < import(i)?.definitions => node(1, vec![Uint(import(i)?.definition + n)]),
+        [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),
+        [Uint(form @ (3 | 4 | 5 | 6)), rest @ ..] => node(*form, rest.iter().map(go).collect::<Checked<_>>()?),
+        [Uint(7), fields] => node(7, vec![entries(fields)?]),
+        [Uint(8), ty, fields] => node(8, vec![go(ty)?, entries(fields)?]),
+        [Uint(9), record, k] => node(9, vec![go(record)?, k.clone()]),
+        [Uint(10), Uint(n)] => node(10, vec![family(own, n)?]),
+        [Uint(11), Uint(n), k] => node(11, vec![family(own, n)?, k.clone()]),
+        [Uint(12), Uint(n), rest @ ..] => eliminator(family(own, n)?, rest)?,
+        [Uint(14), Uint(i), Uint(n)] => node(10, vec![family(import(i)?, n)?]),
+        [Uint(15), Uint(i), Uint(n), k] => node(11, vec![family(import(i)?, n)?, k.clone()]),
+        [Uint(17), Uint(i), Uint(n), rest @ ..] => eliminator(family(import(i)?, n)?, rest)?,
+        _ => return Err("unknown term form".into()),
+    })
+}
+
+impl Linked {
+    /// Places a package after its imports, once for each digest, and returns
+    /// its base with its relinked claim and evidence.
+    fn place(&mut self, bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<(Base, Item, Item)> {
+        let package = decode(bytes)?;
+        let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(&package)? else {
+            return Err("package header expected".into());
+        };
+        if magic != "sigmal-proof" {
+            return Err("package header expected".into());
+        }
+        if self.profile.is_empty() {
+            self.profile = profile.clone();
+        }
+        if *profile != self.profile {
+            return Err("an import names another kernel profile".into());
+        }
+        let mut bases = Vec::new();
+        for digest in list(imports)? {
+            let Bytes(digest) = digest else { return Err("import digest expected".into()) };
+            let found = self.placed.iter().find(|p| p.0[..] == digest[..]).map(|p| p.1);
+            bases.push(match found {
+                Some(base) => base,
+                None => {
+                    let imported = resolve(digest).filter(|b| sha256(b)[..] == digest[..]);
+                    self.place(&imported.ok_or("an import is missing, so replay is incomplete")?, resolve)?.0
+                }
+            });
+        }
+        let (families, definitions) = (list(families)?, list(definitions)?);
+        let own = Base {
+            family: self.families.len() as u64,
+            definition: self.definitions.len() as u64,
+            families: families.len() as u64,
+            definitions: definitions.len() as u64,
+        };
+        let go = |t: &Item| relink(t, own, &bases);
+        let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
+        for family in families {
+            let [parameters, result, constructors] = list(family)? else { return Err("family expected".into()) };
+            let mut relinked = Vec::new();
+            for constructor in list(constructors)? {
+                let [k, fields, result] = list(constructor)? else { return Err("constructor expected".into()) };
+                relinked.push(Array(vec![k.clone(), each(fields)?, go(result)?]));
+            }
+            self.families.push(Array(vec![each(parameters)?, go(result)?, Array(relinked)]));
+        }
+        for definition in definitions {
+            self.definitions.push(each(definition)?);
+        }
+        self.placed.push((sha256(bytes), own));
+        Ok((own, go(claim)?, go(evidence)?))
+    }
+}
+
+/// Joins a package and its transitive imports into one package without imports.
+fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec<u8>> {
+    let mut linked = Linked::default();
+    let (_, claim, evidence) = linked.place(bytes, resolve)?;
+    let package = Array(vec![
+        Text("sigmal-proof".into()), Uint(1), Text(linked.profile), Array(vec![]),
+        Array(linked.families), Array(linked.definitions), claim, evidence,
+    ]);
+    let mut out = Vec::new();
+    encode(&package, &mut out);
+    Ok(out)
+}
+
+/// The closed identity proof as a library package and a client that imports it.
+fn split_identity() -> (Vec<u8>, Vec<u8>) {
+    let Array(mut library) = decode(&closed_identity()).unwrap() else { unreachable!() };
+    // The library proves only that the first universe has a type.
+    (library[6], library[7]) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
+    let mut base = Vec::new();
+    encode(&Array(library), &mut base);
+    let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
+    let app = |f: Item, args: Vec<Item>| args.into_iter().fold(f, |f, a| node(5, vec![f, a]));
+    let (unary, zero) = (node(14, vec![Uint(0), Uint(0)]), node(15, vec![Uint(0), Uint(0), text("Zero")]));
+    let applied = app(node(16, vec![Uint(0), Uint(0)]), vec![unary.clone(), zero.clone()]);
+    let claim = app(node(14, vec![Uint(0), Uint(1)]), vec![unary.clone(), applied, zero.clone()]);
+    let evidence = app(node(15, vec![Uint(0), Uint(1), text("Refl")]), vec![unary, zero]);
+    let package = Array(vec![
+        Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(vec![Bytes(sha256(&base).to_vec())]),
+        Array(vec![]), Array(vec![]), claim, evidence,
+    ]);
+    let mut client = Vec::new();
+    encode(&package, &mut client);
+    (base, client)
+}
+
 /// The package for `closed-identity.sigmal`.
 fn closed_identity() -> Vec<u8> {
     let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
@@ -185,7 +366,7 @@ fn closed_identity() -> Vec<u8> {
     let claim = app(same, vec![unary.clone(), app(identity, vec![unary.clone(), zero.clone()]), zero.clone()]);
     let evidence = app(node(11, vec![Uint(1), text("Refl")]), vec![unary, zero]);
     let package = Array(vec![
-        Text("sigmal-proof".into()), Uint(1), Text("first".into()),
+        Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(vec![]),
         Array(families), Array(definitions), claim, evidence,
     ]);
     let mut bytes = Vec::new();
@@ -252,7 +433,12 @@ fn to_agda(p: &Package) -> Checked<String> {
 }
 
 fn main() {
-    let bytes = closed_identity();
+    let mut bytes = closed_identity();
+    if std::env::args().any(|a| a == "--linked") {
+        // Start from the client package and fetch its import by digest.
+        let (base, client) = split_identity();
+        bytes = link(&client, &|digest| (sha256(&base)[..] == digest[..]).then(|| base.clone())).unwrap();
+    }
     if std::env::args().any(|a| a == "--agda") {
         println!("{}", to_agda(&read(&bytes).unwrap()).unwrap());
     } else {
@@ -275,7 +461,7 @@ mod tests {
         let package = closed_identity();
         let value = decode(&package).unwrap();
         assert_eq!(bytes(&value), package);
-        assert_eq!(package.len(), 194);
+        assert_eq!(package.len(), 195);
         for n in [0, 23, 24, 255, 256, 65535, 65536, u64::from(u32::MAX), 1 << 32, u64::MAX] {
             assert_eq!(decode(&bytes(&Uint(n))), Ok(Uint(n)));
         }
@@ -324,6 +510,57 @@ mod tests {
     }
 
     #[test]
+    fn linking_by_digest() {
+        let hex = |d: [u8; 32]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let (base, client) = split_identity();
+        let store = |packages: Vec<Vec<u8>>| move |digest: &[u8]| packages.iter().find(|p| sha256(p)[..] == digest[..]).cloned();
+        assert!(read(&client).unwrap_err().contains("link the imports"));
+        // The linked client replays as the same term as the single package.
+        let linked = link(&client, &store(vec![base.clone()])).unwrap();
+        let whole = to_agda(&read(&closed_identity()).unwrap()).unwrap();
+        assert_eq!(to_agda(&read(&linked).unwrap()).unwrap(), whole);
+        assert!(link(&client, &store(vec![])).unwrap_err().contains("replay is incomplete"));
+        // A library that makes identity opaque has another digest.
+        let changed: Vec<u8> = {
+            let Array(mut p) = decode(&base).unwrap() else { unreachable!() };
+            let Array(defs) = &mut p[5] else { unreachable!() };
+            defs[0] = Array(vec![list(&defs[0]).unwrap()[0].clone()]);
+            bytes(&Array(p))
+        };
+        assert!(read(&changed).is_ok());
+        assert!(link(&client, &store(vec![changed.clone()])).unwrap_err().contains("replay is incomplete"));
+        assert!(link(&client, &|_| Some(changed.clone())).unwrap_err().contains("replay is incomplete"));
+        // Two packages that import the library share one copy of its families.
+        let importing = |imports: Vec<&Vec<u8>>, claim: Item, evidence: Item| {
+            let digests = imports.iter().map(|p| Bytes(sha256(p).to_vec())).collect();
+            bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(digests),
+                              Array(vec![]), Array(vec![]), claim, evidence]))
+        };
+        let (kind, small) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
+        let unary = |i| node(14, vec![Uint(i), Uint(0)]);
+        let left = importing(vec![&base], small.clone(), unary(0));
+        let top = importing(vec![&left, &client, &base], small.clone(), unary(2));
+        let all = store(vec![base.clone(), client.clone(), left.clone()]);
+        let diamond = read(&link(&top, &all).unwrap()).unwrap();
+        assert_eq!((diamond.families.len(), diamond.definitions.len()), (2, 1));
+        assert_eq!(diamond.evidence, node(10, vec![Uint(0)]));
+        // An import supplies its own declarations only.
+        for (claim, evidence, message) in [
+            (small.clone(), unary(0), "family reference out of scope"),
+            (small.clone(), unary(3), "import reference out of scope"),
+            (small.clone(), node(16, vec![Uint(2), Uint(1)]), "definition reference out of scope"),
+        ] {
+            let package = importing(vec![&left, &client, &base], claim, evidence);
+            assert!(link(&package, &all).unwrap_err().contains(message), "{message}");
+        }
+        let other = bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("second".into()), Array(vec![]),
+                                      Array(vec![]), Array(vec![]), kind.clone(), small.clone()]));
+        let mixed = importing(vec![&other], kind, small);
+        assert!(link(&mixed, &store(vec![other.clone()])).unwrap_err().contains("another kernel profile"));
+    }
+
+    #[test]
     fn records_and_eliminators() {
         let families = closed_identity();
         let Array(mut package) = decode(&families).unwrap() else { unreachable!() };
@@ -331,7 +568,7 @@ mod tests {
         let (var, unary) = (|i| node(0, vec![Uint(i)]), node(10, vec![Uint(0)]));
         let entries = |items: Vec<(&str, Item)>| Array(items.into_iter().map(|(k, t)| Array(vec![text(k), t])).collect());
         let mut check = |claim: Item, evidence: Item| {
-            (package[5], package[6]) = (claim, evidence);
+            (package[6], package[7]) = (claim, evidence);
             read(&bytes(&Array(package.clone()))).map(|_| ())
         };
         // A later field type can name an earlier field.

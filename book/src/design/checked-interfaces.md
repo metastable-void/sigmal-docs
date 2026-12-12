@@ -375,8 +375,9 @@ A producer can hand a closed claim and its evidence to an independent checker as
 The bytes are deterministically encoded CBOR. Every integer and length uses its shortest head. Lengths are definite. The package uses unsigned integers, byte strings, text strings, and arrays only. A decoder rejects any other encoding of the same data, so equal packages have equal bytes. [Deterministic CBOR, RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) · [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html)
 
 ```cddl
-package = ["sigmal-proof", 1, profile: tstr,
+package = ["sigmal-proof", 1, profile: tstr, [* import],
            [* family], [* definition], claim: term, evidence: term]
+import = bstr .size 32
 family = [parameters: [* term], result: term, [* constructor]]
 constructor = [key, fields: [* term], result: term]
 definition = [type: term] / [type: term, body: term]
@@ -395,11 +396,15 @@ term = [0, uint]              ; variable, counted from the nearest binder
      / [11, uint, key]        ; constructor of that family
      / [12, uint, uint, [* term], term, [* [key, term]], [* term], term]
      / [13, uint]             ; local symbol site
+     / [14, uint, uint]       ; family of an import: import, position
+     / [15, uint, uint, key]  ; constructor of that family
+     / [16, uint, uint]       ; definition of an import: import, position
+     / [17, uint, uint, uint, [* term], term, [* [key, term]], [* term], term]
 
 key = [0, tstr] / [1, uint] / [2, bstr] / [3, uint]
 ```
 
-Form 12 is an eliminator. Its fields are the family, the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A definition with one item is opaque. A second item gives its transparent body.
+Form 12 is an eliminator, and form 17 an eliminator for a family of an import. After the family, the fields are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A definition with one item is opaque. A second item gives its transparent body.
 
 A reader checks scopes while it decodes, before any typing rule runs.
 
@@ -408,8 +413,23 @@ A reader checks scopes while it decodes, before any typing rule runs.
 - A definition can refer to every family and to earlier definitions. The claim and evidence are closed over the whole package.
 - Record keys, constructor keys, and branch keys are distinct within their list. An eliminator has exactly one branch for each constructor key of its family.
 
-The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 194 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. Its script now makes this comparison before running Agda.
+The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 195 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. Its script now makes this comparison before running Agda.
 
 The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
-Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key above 2⁶⁴ − 1, a compact literal, and a reference to a declaration in another package need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
+### Importing another package
+
+An import is the SHA-256 digest of the imported package’s bytes. Forms 14 through 17 name a family, constructor, definition, or eliminated family of an import by the import’s position in the list and the declaration’s position in that package. An import supplies the declarations it lists itself. To use a declaration of a transitive dependency, a package imports that dependency directly. The claim and evidence of an import supply nothing. [SHA-256, FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
+
+A checker links before it checks scopes and types.
+
+1. Fetch each import by its digest and hash the received bytes. Missing bytes or a different hash leave replay incomplete.
+2. Place each package after its imports, once for each digest. Two paths to one digest reach the same families, so a nominal type keeps one identity.
+3. Require the profile named by every placed package to equal the profile of the package being checked.
+4. Rewrite each own and imported reference to its position in the joined lists. Reject an import position or declaration position past the end of its list.
+
+The result is a package with no imports, which the reader checks as before. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 1 and cannot replay its evidence against the changed definition.
+
+The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A library that makes `identity` opaque is itself well formed. The client rejects it under its own digest, and also when a resolver returns it for the old digest. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails.
+
+Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key above 2⁶⁴ − 1, and a compact literal need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.

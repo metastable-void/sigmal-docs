@@ -26,6 +26,9 @@ rustc --edition=2021 -Dwarnings --test "$examples/proof-package.rs" -o check-pac
 rustc --edition=2021 -Dwarnings "$examples/proof-package.rs" -o proof-package
 ./proof-package --agda > package.term
 cmp with-doc.term package.term
+# A client package that imports the library by digest links to the same term.
+./proof-package --linked --agda > linked.term
+cmp with-doc.term linked.term
 
 # Keep the consumer's claim fixed while changing the producer.
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/x/value/g' "$source_unit" > renamed.sigmal
