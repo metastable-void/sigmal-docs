@@ -112,6 +112,9 @@ cat > wide.c <<'C'
 double sum2(_Complex double z) { return __real__ z + __imag__ z; }
 float sumf(_Complex float z) { return __real__ z + __imag__ z; }
 double widen(long double x) { return (double)(x * 2); }
+_Complex double pair2(double a) { return __builtin_complex(a, a + 1); }
+_Complex float pairf(float a) { return __builtin_complex(a, a + 1); }
+long double grow(long double x) { return x * 2; }
 C
 "${CC:-cc}" -std=gnu11 -O2 -c wide.c -o wide.o
 while read -r name expected; do
@@ -123,9 +126,16 @@ done <<'WIDE'
 sum2 3.0
 sumf 4.0
 widen 3.0
+pair2 1.5,2.5
+pairf 2.0f,3.0f
+grow 3.0L
 WIDE
 # Two doubles in place of the two floats arrive in other registers.
 ./binding-description native-by-value sumf 4.0 doubled > doubled.c
+"${CC:-cc}" -std=c11 -O2 -c doubled.c -o doubled.o
+"${CC:-cc}" doubled.o wide.o -o doubled
+if ./doubled; then exit 1; fi
+./binding-description native-by-value pairf 2.0,3.0 doubled > doubled.c
 "${CC:-cc}" -std=c11 -O2 -c doubled.c -o doubled.o
 "${CC:-cc}" doubled.o wide.o -o doubled
 if ./doubled; then exit 1; fi

@@ -155,6 +155,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 134 (settled) | [How does a package carry a symbolic level?](checked-interfaces.md#a-level-that-is-a-term) | As a universe form whose level is a term in scope. A literal level keeps the finite form. Replay of it is not modeled. |
 | 135 (settled) | [Which fields describe a callback that takes a function, and a loan the callee releases?](ownership.md#writing-and-publishing-a-usage-contract) | A callback entry lists the functions the callee supplies with their contracts, and says whether a retained loan is refused, kept by the result, or released before return. |
 | 136 (settled) | [How do a `long double` and a complex number cross by value?](ffi.md#serializing-a-binding-description) | A complex number crosses as the record of its two parts. The x87 form passes in memory, and binary128 in Wasm as two `i64` values. A vector stays outside version 1. |
+| 137 (settled) | [How does a binding return a complex number or a `long double`?](ffi.md#serializing-a-binding-description) | With the forms of the parameters. Generated callers on x86-64 read the results of three C functions. |
 
 ## Core and proof checking
 

@@ -230,10 +230,23 @@ fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
     let symver = b.version.as_ref().map_or(String::new(), |v| format!("__asm__(\".symver {0},{0}@{v}\");\n", b.name));
     // The prototype ends at the ellipsis.
     let prototype = &types[..types.iter().position(|t| t == "...").map_or(types.len(), |e| e + 1)];
+    let call = format!("{}({})", b.name, arguments.join(", "));
+    // A record result is compared member by member with the comma-separated values.
+    let test = match list(&b.result)? {
+        [Uint(3), record] => {
+            let (name, declaration, _) = by_value(record)?;
+            if !declarations.contains(&declaration) {
+                declarations += &declaration;
+            }
+            let same: Vec<String> = expected.split(',').enumerate().map(|(i, v)| format!("r.m{i} == {v}")).collect();
+            format!("struct {name} r = {call}; return !({});", same.join(" && "))
+        }
+        _ => format!("return {call} != {expected};"),
+    };
     Ok(format!(
         "#include <stddef.h>\n#include <stdint.h>\n{declarations}{symver}extern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
-         int main(void) {{ (void)data; return {}({}) != {expected}; }}",
-        scalar(&b.result, false)?, b.name, prototype.join(", "), b.name, arguments.join(", ")
+         int main(void) {{ (void)data; {test} }}",
+        scalar(&b.result, false)?, b.name, prototype.join(", ")
     ))
 }
 
@@ -288,8 +301,8 @@ fn by_value_import(name: &str, variant: &str) -> Vec<u8> {
     let (mut members, mut size, mut align, result) = match name {
         "area" => (vec![member("width", 0, int(4)), member("height", 4, int(4)), member("scale", 8, float.clone())], 16, 8, float),
         // A complex number crosses as the record of its real and imaginary parts.
-        "sum2" => (pair(8), 16, 8, float),
-        "sumf" => (pair(4), 8, 4, Array(vec![Uint(5), Uint(4)])),
+        "sum2" | "pair2" => (pair(8), 16, 8, float),
+        "sumf" | "pairf" => (pair(4), 8, 4, Array(vec![Uint(5), Uint(4)])),
         "widen" => (vec![], 0, 1, float),
         _ => (vec![member("a", 0, int(8)), member("b", 8, int(8)), member("c", 16, int(8))], 24, 8, int(8)),
     };
@@ -302,7 +315,14 @@ fn by_value_import(name: &str, variant: &str) -> Vec<u8> {
     }
     let record = Array(vec![Uint(3), Array(vec![Uint(0), Uint(size), Uint(align), Array(members)])]);
     // The x87 `long double` is a scalar parameter of its own form.
-    let record = if name == "widen" { Array(vec![Uint(10), Uint(16)]) } else { record };
+    let x87 = || Array(vec![Uint(10), Uint(16)]);
+    // `pair2` and `pairf` return the complex number, and `grow` returns the `long double`.
+    let (record, result) = match name {
+        "widen" => (x87(), result),
+        "grow" => (x87(), x87()),
+        "pair2" | "pairf" => (result, record),
+        _ => (record, result),
+    };
     let binding = Array(vec![
         text("sigmal-binding"), Uint(1), Uint(1), text("foreignRecord"), text("x86_64-unknown-linux-gnu"), text("sysv"), text(name),
         Array(vec![]), Array(vec![]), Array(vec![record]), result, Array(vec![]), text("recordEffect"),
