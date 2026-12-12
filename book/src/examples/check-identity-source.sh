@@ -30,6 +30,16 @@ cmp with-doc.term package.term
 ./proof-package --linked --agda > linked.term
 cmp with-doc.term linked.term
 
+# The Agda literal fixtures give the verdict this reader gave on thirteen package literals.
+./proof-package --literal-checks > PackageLiterals.agda
+agda --no-libraries -Werror PackageLiterals.agda
+sed -e 's/^module PackageLiterals/module FlippedLiterals/' -e '/^case5 : /s/true$/false/' PackageLiterals.agda > FlippedLiterals.agda
+if cmp -s PackageLiterals.agda FlippedLiterals.agda || agda --no-libraries -Werror FlippedLiterals.agda >/dev/null 2>&1; then
+    printf 'A changed literal verdict still checked\n' >&2
+    exit 1
+fi
+rm FlippedLiterals.agda
+
 # Keep the consumer's claim fixed while changing the producer.
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/x/value/g' "$source_unit" > renamed.sigmal
 sed 's/) Unary.Zero =$/) (Unary.Next Unary.Zero) =/' "$source_unit" > endpoint.sigmal

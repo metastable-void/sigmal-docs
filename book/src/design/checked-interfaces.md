@@ -467,7 +467,7 @@ A natural number above 2⁶⁴ − 1 is the byte string of its big-endian digits
 - A C string ends in its only zero byte. `FF 00` and `00` pass. The empty string and `41 00 42 00` fail.
 - A floating-point payload has exactly four or eight bytes, and every pattern is a value.
 
-The fixture puts thirteen literals in the place of the identity proof’s evidence and reads each package. It rejects fourteen others, among them a natural number written as bytes that fits an unsigned integer. This reader does not reduce a rational beyond 64 bits. The Agda replay model has no carriers, so replay of a package with a literal reports that it is incomplete. No fixture yet checks a literal’s expansion against its carrier type.
+The fixture puts thirteen literals in the place of the identity proof’s evidence and reads each package. It rejects fourteen others, among them a natural number written as bytes that fits an unsigned integer. This reader does not reduce a rational beyond 64 bits. The fixture also prints an Agda module that asks the [literal fixtures](core/kernel-literals.md#replaying-a-payload) about thirteen of these payloads: the rational, eight-bit unsigned, text, byte-string, and C-string cases. Each line states the verdict the package reader gave, and Agda checks it against the validator that builds the expansion. The [identity script](../examples/check-identity-source.sh) runs that module and confirms that one changed verdict fails. The other carriers have no such comparison. The term replay of the identity proof has no carriers, so it reports a package with a literal as incomplete.
 
 ### A level that is a term
 

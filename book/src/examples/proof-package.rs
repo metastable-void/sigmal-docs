@@ -517,6 +517,85 @@ fn to_agda(p: &Package) -> Checked<String> {
     Ok(format!("reading ({declarations}[]) {lets}(Let {claim} {evidence} (var 0)){close}"))
 }
 
+/// Literals a reader accepts, then literals it rejects.
+fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
+    let carrier = |parts: &[u64]| Array(parts.iter().map(|p| Uint(*p)).collect());
+    let int = |case: u64, n: u64| Array(vec![Uint(case), Uint(n)]);
+    let rat = |case: u64, p: u64, q: u64| Array(vec![int(case, p), Uint(q)]);
+    let float = Bytes(vec![0x7f, 0xc0, 0, 1]); // a NaN with a payload is a value
+    let accepted = [
+        (carrier(&[0]), Uint(4)),
+        (carrier(&[0]), Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])), // 2^64
+        (carrier(&[1]), int(1, 0)),                              // -1
+        (carrier(&[2]), rat(0, 0, 1)),                           // zero has denominator 1
+        (carrier(&[2]), rat(1, 2, 4)),                           // -3/4
+        (carrier(&[3, 8, 0]), Uint(255)),
+        (carrier(&[3, 8, 1]), int(1, 127)), // -128
+        (carrier(&[3, 64, 0]), Uint(u64::MAX)),
+        (carrier(&[4]), Text("\u{feff}é".into())),
+        (carrier(&[5]), Bytes(vec![0x5c, 0x6e, 0])),
+        (carrier(&[6]), Bytes(vec![0xff, 0])),
+        (carrier(&[6]), Bytes(vec![0])),
+        (carrier(&[7, 32]), float.clone()),
+    ];
+    let rejected = [
+        (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])), // a leading zero
+        (carrier(&[0]), Bytes(vec![1; 8])),                       // fits an unsigned integer
+        (carrier(&[2]), rat(0, 2, 4)),
+        (carrier(&[2]), rat(0, 0, 2)),
+        (carrier(&[2]), rat(0, 1, 0)),
+        (carrier(&[3, 8, 0]), Uint(256)),
+        (carrier(&[3, 8, 1]), int(0, 128)),
+        (carrier(&[3, 8, 1]), int(1, 128)),
+        (carrier(&[3, 24, 0]), Uint(1)),
+        (carrier(&[5]), Text("bytes".into())),
+        (carrier(&[6]), Bytes(vec![])),
+        (carrier(&[6]), Bytes(vec![0x41, 0, 0x42, 0])),
+        (carrier(&[7, 64]), float),
+        (carrier(&[8]), Uint(0)),
+    ];
+    (accepted.to_vec(), rejected.to_vec())
+}
+
+/// An Agda module that asks the literal fixtures for the verdict this reader gave.
+/// Carriers without an Agda validator are left out.
+fn literal_checks() -> String {
+    let nats = |b: &[u8]| b.iter().map(|b| format!("{b} ∷ ")).collect::<String>() + "[]";
+    let check = |carrier: &Item, payload: &Item| -> Option<String> {
+        Some(match (list(carrier).ok()?, payload) {
+            ([Uint(2)], Array(pair)) => match &pair[..] {
+                [p, Uint(q)] => match list(p).ok()? {
+                    [Uint(case), Uint(n)] => format!("isJust (R.decode (R.{} {n}) {q})", if *case == 0 { "nonnegative" } else { "negative" }),
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            ([Uint(3), Uint(8), Uint(0)], Uint(n)) => format!("isJust (I.within 256 {n})"),
+            ([Uint(4)], Text(t)) => format!("isJust (S.Text.replay ({}[]))", t.chars().map(|c| format!("{} ∷ ", c as u32)).collect::<String>()),
+            ([Uint(5)], Bytes(b)) => format!("isJust (S.Bytes.replay ({}))", nats(b)),
+            ([Uint(6)], Bytes(b)) => format!("cstring ({})", nats(b)),
+            _ => return None,
+        })
+    };
+    let mut module = String::from(
+        "{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}\n\nmodule PackageLiterals where\n\n\
+         open import Agda.Builtin.Bool using (Bool; true; false)\nopen import Agda.Builtin.Equality using (_≡_; refl)\n\
+         open import Agda.Builtin.List using (List; []; _∷_)\nopen import Agda.Builtin.Maybe using (Maybe; just; nothing)\n\
+         open import Agda.Builtin.Nat using (Nat)\nimport RationalLiteral as R\nimport IntegerConversions as I\n\
+         import SequenceLiterals as S\nimport CStringLiteral as C\n\n\
+         isJust : ∀ {A : Set} → Maybe A → Bool\nisJust (just _) = true\nisJust nothing = false\n\n\
+         cstring : List Nat → Bool\ncstring ns with S.Bytes.replay ns\n... | nothing = false\n... | just bytes = isJust (C.replay bytes)\n",
+    );
+    let (accepted, rejected) = literal_cases();
+    for (n, (carrier, payload)) in accepted.iter().chain(&rejected).enumerate() {
+        if let Some(expression) = check(carrier, payload) {
+            let verdict = literal(carrier, payload).is_ok();
+            module += &format!("\ncase{n} : {expression} ≡ {verdict}\ncase{n} = refl\n");
+        }
+    }
+    module
+}
+
 fn main() {
     let mut bytes = closed_identity();
     if std::env::args().any(|a| a == "--linked") {
@@ -526,6 +605,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--one") {
         bytes = numeral_identity(1);
+    }
+    if std::env::args().any(|a| a == "--literal-checks") {
+        return print!("{}", literal_checks());
     }
     if std::env::args().any(|a| a == "--agda") {
         println!("{}", to_agda(&read(&bytes).unwrap()).unwrap());
@@ -615,41 +697,7 @@ mod tests {
 
     #[test]
     fn compact_literals() {
-        let carrier = |parts: &[u64]| Array(parts.iter().map(|p| Uint(*p)).collect());
-        let int = |case: u64, n: u64| Array(vec![Uint(case), Uint(n)]);
-        let rat = |case: u64, p: u64, q: u64| Array(vec![int(case, p), Uint(q)]);
-        let float = Bytes(vec![0x7f, 0xc0, 0, 1]); // a NaN with a payload is a value
-        let accepted = [
-            (carrier(&[0]), Uint(4)),
-            (carrier(&[0]), Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])), // 2^64
-            (carrier(&[1]), int(1, 0)),                              // -1
-            (carrier(&[2]), rat(0, 0, 1)),                           // zero has denominator 1
-            (carrier(&[2]), rat(1, 2, 4)),                           // -3/4
-            (carrier(&[3, 8, 0]), Uint(255)),
-            (carrier(&[3, 8, 1]), int(1, 127)), // -128
-            (carrier(&[3, 64, 0]), Uint(u64::MAX)),
-            (carrier(&[4]), Text("\u{feff}é".into())),
-            (carrier(&[5]), Bytes(vec![0x5c, 0x6e, 0])),
-            (carrier(&[6]), Bytes(vec![0xff, 0])),
-            (carrier(&[6]), Bytes(vec![0])),
-            (carrier(&[7, 32]), float.clone()),
-        ];
-        let rejected = [
-            (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])), // a leading zero
-            (carrier(&[0]), Bytes(vec![1; 8])),                       // fits an unsigned integer
-            (carrier(&[2]), rat(0, 2, 4)),
-            (carrier(&[2]), rat(0, 0, 2)),
-            (carrier(&[2]), rat(0, 1, 0)),
-            (carrier(&[3, 8, 0]), Uint(256)),
-            (carrier(&[3, 8, 1]), int(0, 128)),
-            (carrier(&[3, 8, 1]), int(1, 128)),
-            (carrier(&[3, 24, 0]), Uint(1)),
-            (carrier(&[5]), Text("bytes".into())),
-            (carrier(&[6]), Bytes(vec![])),
-            (carrier(&[6]), Bytes(vec![0x41, 0, 0x42, 0])),
-            (carrier(&[7, 64]), float),
-            (carrier(&[8]), Uint(0)),
-        ];
+        let (accepted, rejected) = literal_cases();
         // The literal stands where the evidence was. Reading validates it and checks nothing else.
         let with = |c: &Item, p: &Item| {
             let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
