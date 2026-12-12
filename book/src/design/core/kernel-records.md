@@ -111,7 +111,31 @@ Every `i : Fin n` determines the two counts. Decoding them recovers the pair of 
 
 Dropping an index that disappears from a level expression can change the numerical bound. Suppose `f n i` ignores `i`, returning 5 at length zero and 0 at every positive length. Every valid position gives field level 1. Ranging over all natural lengths would also admit zero and give a maximum of 6. The fixture checks both conclusions. The independent-selector rule can drop an unused selector because each of its domains is inhabited. For `Fin n`, that premise fails at zero.
 
-This representation has public fields `before` and `after`. An interface that promises fields `n : Nat` and `i : Fin n` has a different record type. If `f n i` reduces to `n`, the field `Cell : $ { n }` contributes ω by the existing unary bound. The type `Fin n` lives at level zero. When the normalized level needs the position as well as its length, checking that direct field declaration still requires a rule for selectors with dependent domains. [Open universe question](../open-questions.md#where-to-start)
+This representation has public fields `before` and `after`. An interface that promises fields `n : Nat` and `i : Fin n` has a different record type. If `f n i` reduces to `n`, the field `Cell : $ { n }` contributes ω by the existing unary bound. The type `Fin n` lives at level zero. When the normalized level needs the position as well as its length, the [telescope rule](#declaring-the-length-and-position-directly) checks the direct declaration.
+
+#### Declaring the length and position directly
+
+A field’s level can mention a selector whose type depends on an earlier selector.
+
+```sigmal
+&{
+    n : Nat;
+    i : Fin n;
+    Cell : $ { f n i };
+    cell : Cell;
+}
+```
+
+Close the level over a telescope. Start from the selectors the normalized level mentions. Add every earlier field that the type of an included selector mentions, and keep them in declaration order. Here the telescope is `(n : Nat) (i : Fin n)`. The field contributes the joint bound of `S (f n i)` over every instance of that telescope. The checker keeps the bound symbolic and never enumerates instances.
+
+Two side conditions keep the bound exact.
+
+- Drop a binder that the level no longer mentions only when its domain is inhabited at every instance of the earlier binders. `Nat`, a nonempty enumeration, and `Fin (S n)` qualify. `Fin n` does not, because length zero has no position. The example above with 5 at length zero shows the difference.
+- Compare two bounds by matching their binders with a bijection that keeps every binder after the binders its domain mentions. Then compare domains and bodies by conversion. Independent binders can still exchange places.
+
+At length two, let `f` return 1 at the first position and 0 at the second, as `pick` does below. The record with `i` at the first position takes `Cell = $ { 0 }` and `cell = Nat`. At the second position it takes `Cell = Nat` and `cell = 7`. Supplying `$ { 0 }` as `Cell` at the second position fails, because that position requires level zero.
+
+This record and the two-count record carry the same payloads. The [Agda fixture](../../examples/TelescopeBounds.agda) declares the direct record at level ω and converts in both directions. From two counts it reads the length and position by reduction. From a direct record it computes the counts and moves the payload along the proved round trip. Both closed examples convert and keep their items. The fixture also proves that a bound over `(n : Nat) (i : Fin (S n))` with an unused position equals the bound over `n` alone.
 
 #### Storing the level with the position
 
