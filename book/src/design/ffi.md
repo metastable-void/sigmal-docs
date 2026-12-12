@@ -218,6 +218,7 @@ binding = ["sigmal-binding", 1, direction: 0 / 1, endpoint: tstr,
 
 representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [4, bytes: 4 / 8, const: 0 / 1, representation]
+               / [3, record]
                / [5, bytes: 4 / 8]
 
 grant = [memory, start: uint, length: uint, unit: uint,
@@ -233,7 +234,9 @@ The [Rust fixture](../examples/binding-description.rs) serializes the native and
 
 A [second script](../examples/check-scale-binding.sh) checks an import of `double scale(double, float)`. The caller generated from the native binding passes 1.5 and 2 to a C implementation and receives 3. A Wasm module that calls `scale` declares the import `env.scale` with type `(f64, f32) -> f64`, which the fixture compares with the binding. A binding that claims a `float` result fails both checks.
 
-Version 1 covers integer, floating-point, and data-pointer parameters. Records passed by value, callbacks, and variable argument lists need later forms.
+Form 3 passes a record by value, with the record form of a [layout description](ffi-layout.md#serializing-a-layout). The same script checks two imports on x86-64 System V. `area` takes a 16-byte record of two `uint32_t` and a `double`, which travels in [one integer and one vector register](ffi-layout.md#passing-records-by-value-on-x86-64-system-v). `total` takes a 24-byte record of three `uint64_t`, which travels in memory. For each, the fixture prints a struct declaration from the description, asserts its size, alignment, and offsets, and calls a C implementation that declares its own struct. The callers receive 13.5 and 9. A description that declares the second member as a `float` passes other bits in the same register, and its caller gets another result. Exchanging the `double` with the two integers is no control, because both orders use the same two registers. A Wasm binding rejects form 3 until the profile states how a record is lowered there.
+
+Version 1 covers integer, floating-point, and data-pointer parameters and records by value on the native profile. Callbacks, variable argument lists, and records by value in Wasm need later forms.
 
 ### Checking a scalar export before emission
 

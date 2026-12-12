@@ -29,8 +29,34 @@ fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
         }
         [Uint(5), Uint(bytes @ (4 | 8))] if wasm => format!("f{}", bytes * 8),
         [Uint(5), Uint(bytes @ (4 | 8))] => (if *bytes == 4 { "float" } else { "double" }).to_string(),
+        // shortcut: a record by value holds integer and floating-point members and is
+        // named after them; add nested records and the Wasm lowering with their rules.
+        [Uint(3), record] if !wasm => format!("struct {}", by_value(record)?.0),
         _ => return Err("representation outside the target's calling convention".into()),
     })
+}
+
+/// The C name, declaration with layout assertions, and a sample value of a record passed by value.
+fn by_value(record: &Item) -> Checked<(String, String, String)> {
+    let [Uint(0), Uint(size), Uint(align), members] = list(record)? else {
+        return Err("a struct is expected by value".into());
+    };
+    let (mut name, mut fields, mut asserts, mut values) = (String::from("R"), String::new(), String::new(), Vec::new());
+    for (i, member) in list(members)?.iter().enumerate() {
+        let [Text(_), Uint(offset), rep @ Array(form)] = list(member)? else { return Err("member expected".into()) };
+        if !matches!(form[..], [Uint(0 | 5), ..]) {
+            return Err("a record by value holds integers and floating-point numbers here".into());
+        }
+        let ty = scalar(rep, false)?;
+        name += &format!("_{}", ty.trim_end_matches("_t"));
+        fields += &format!(" {ty} m{i};");
+        asserts += &format!(" && offsetof(struct NAME, m{i}) == {offset}");
+        values.push(match ty.as_str() { "double" => "1.5", "float" => "2.0f", _ => "3" });
+    }
+    let declaration = format!(
+        "struct NAME {{{fields} }};\n_Static_assert(sizeof(struct NAME) == {size} && _Alignof(struct NAME) == {align}{asserts}, \"NAME\");\n"
+    );
+    Ok((name.clone(), declaration.replace("NAME", &name), format!("(struct {name}){{{}}}", values.join(", "))))
 }
 
 fn read(bytes: &[u8]) -> Checked<Binding> {
@@ -117,14 +143,24 @@ fn checksum(wasm: bool, variant: &str) -> Vec<u8> {
 /// A C caller for the export. The prototype comes from the description.
 fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
     let types = b.parameters.iter().map(|p| scalar(p, false)).collect::<Checked<Vec<_>>>()?;
-    let arguments: Vec<&str> = types.iter().map(|t| match t.as_str() {
-        "double" => "1.5",
-        "float" => "2.0f",
-        t if t.ends_with('*') => "data",
-        _ => "sizeof data",
-    }).collect();
+    let (mut declarations, mut arguments) = (String::new(), Vec::new());
+    for (parameter, ty) in b.parameters.iter().zip(&types) {
+        arguments.push(match (list(parameter)?, ty.as_str()) {
+            ([Uint(3), record], _) => {
+                let (_, declaration, value) = by_value(record)?;
+                if !declarations.contains(&declaration) {
+                    declarations += &declaration;
+                }
+                value
+            }
+            (_, "double") => "1.5".into(),
+            (_, "float") => "2.0f".into(),
+            (_, t) if t.ends_with('*') => "data".into(),
+            _ => "sizeof data".into(),
+        });
+    }
     Ok(format!(
-        "#include <stdint.h>\nextern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
+        "#include <stddef.h>\n#include <stdint.h>\n{declarations}extern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
          int main(void) {{ (void)data; return {}({}) != {expected}; }}",
         scalar(&b.result, false)?, b.name, types.join(", "), b.name, arguments.join(", ")
     ))
@@ -158,6 +194,31 @@ fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     Ok(())
 }
 
+/// Imports that take a record by value: `area` in registers, `total` in memory.
+/// `retyped` declares the second member as a `float` of the same size.
+fn by_value_import(name: &str, variant: &str) -> Vec<u8> {
+    let text = |s: &str| Text(s.into());
+    let member = |key: &str, offset: u64, rep: Item| Array(vec![text(key), Uint(offset), rep]);
+    let float = Array(vec![Uint(5), Uint(8)]);
+    let (mut members, size, align, result) = if name == "area" {
+        (vec![member("width", 0, int(4)), member("height", 4, int(4)), member("scale", 8, float.clone())], 16, 8, float)
+    } else {
+        (vec![member("a", 0, int(8)), member("b", 8, int(8)), member("c", 16, int(8))], 24, 8, int(8))
+    };
+    if variant == "retyped" {
+        // The record keeps its offsets and its register classes. Only the bits of `height` change.
+        members[1] = member("height", 4, Array(vec![Uint(5), Uint(4)]));
+    }
+    let record = Array(vec![Uint(3), Array(vec![Uint(0), Uint(size), Uint(align), Array(members)])]);
+    let binding = Array(vec![
+        text("sigmal-binding"), Uint(1), Uint(1), text("foreignRecord"), text("x86_64-unknown-linux-gnu"), text("sysv"), text(name),
+        Array(vec![]), Array(vec![]), Array(vec![record]), result, Array(vec![]), text("recordEffect"),
+    ]);
+    let mut bytes = Vec::new();
+    encode(&binding, &mut bytes);
+    bytes
+}
+
 /// An import of `double scale(double, float)`. `single` claims a `float` result.
 fn scale(wasm: bool, variant: &str) -> Vec<u8> {
     let text = |s: &str| Text(s.into());
@@ -182,6 +243,8 @@ fn main() {
     let variant = |i: usize| args.get(i).map_or("", |a| a.as_str());
     match variant(1) {
         "native-scale" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), "3.0").unwrap()),
+        "native-area" => println!("{}", c_caller(&read(&by_value_import("area", variant(2))).unwrap(), "13.5").unwrap()),
+        "native-total" => println!("{}", c_caller(&read(&by_value_import("total", "")).unwrap(), "9").unwrap()),
         "wasm-scale" => {
             let binding = read(&scale(true, variant(3))).unwrap();
             assert!(!binding.export);
