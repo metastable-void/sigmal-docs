@@ -15,8 +15,9 @@ fn uint(item: &Item) -> Checked<u64> {
 }
 
 /// A leaf member: its C path, signedness, first bit in the object, width in bits,
-/// and its form: 0 integer, 1 bit-field, 4 pointer, 5 floating point.
-type Leaf = (String, bool, u64, u64, u64);
+/// its form (0 integer, 1 bit-field, 4 pointer, 5 floating point, 7 function pointer,
+/// 8 flexible array), and the stride of a flexible array.
+type Leaf = (String, bool, u64, u64, u64, u64);
 
 /// Validates `[kind, size, align, members]` and lists its leaves.
 fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
@@ -34,6 +35,12 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked
         }
         keys.push(key);
         let before = leaves.len();
+        if leaves[first..].iter().any(|l| l.4 == 8) {
+            return Err("a member follows the flexible array".into());
+        }
+        if matches!(list(rep)?, [Uint(8), ..]) && (*kind == 1 || !path.is_empty()) {
+            return Err("a flexible array ends a top-level struct".into());
+        }
         let end = offset + representation(rep, base + offset, &format!("{path}{key}"), leaves)?;
         if end > *size {
             return Err(format!("member {key} ends past its record"));
@@ -51,18 +58,18 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked
 fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
     match list(item)? {
         [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
-            leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, 0));
+            leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, 0, 0));
             Ok(*bytes)
         }
-        [Uint(form @ (4 | 5)), Uint(bytes @ (4 | 8))] => {
-            leaves.push((path.into(), *form == 5, base * 8, bytes * 8, *form));
+        [Uint(form @ (4 | 5 | 7)), Uint(bytes @ (4 | 8))] => {
+            leaves.push((path.into(), *form == 5, base * 8, bytes * 8, *form, 0));
             Ok(*bytes)
         }
         [Uint(1), Uint(span), Uint(first), Uint(width), Uint(signed @ (0 | 1))] => {
             if *width == 0 || first + width > span * 8 {
                 return Err("bit-field leaves its span".into());
             }
-            leaves.push((path.into(), *signed == 1, base * 8 + first, *width, 1));
+            leaves.push((path.into(), *signed == 1, base * 8 + first, *width, 1, 0));
             Ok(*span)
         }
         [Uint(2), Uint(count), Uint(stride), element] => {
@@ -75,6 +82,14 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) ->
             Ok(count * stride)
         }
         [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves),
+        // A flexible array adds no bytes to its record. Its elements are checked alone.
+        [Uint(8), Uint(stride), element] => {
+            if representation(element, 0, "", &mut Vec::new())? > *stride {
+                return Err("array element exceeds its stride".into());
+            }
+            leaves.push((path.into(), false, base * 8, 0, 8, *stride));
+            Ok(0)
+        }
         // A volatile scalar keeps the placement of the scalar it wraps.
         [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, path, leaves),
         _ => Err("unknown representation".into()),
@@ -122,7 +137,14 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
     );
     let mut body = String::new();
     for (i, leaf) in layout.leaves.iter().enumerate() {
-        let (path, signed, first, width, form) = leaf;
+        let (path, signed, first, width, form, stride) = leaf;
+        if *form == 8 {
+            c += &format!(
+                "_Static_assert(offsetof({ty}, {path}) == {} && sizeof((({ty} *)0)->{path}[0]) == {stride}, \"{path}\");\n",
+                first / 8
+            );
+            continue;
+        }
         if *form != 1 {
             c += &format!(
                 "_Static_assert(offsetof({ty}, {path}) == {} && sizeof((({ty} *)0)->{path}) == {}, \"{path}\");\n",
@@ -137,9 +159,15 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
             5 => ("-1", "< 0", "(p[i] & field[i])"),
             _ => ("-1", if *signed { "< 0" } else { "> 0" }, "field[i]"),
         };
+        // A function pointer of unknown type is filled through its bytes.
+        let store = match form {
+            7 => format!("for (unsigned i = 0; i < sizeof v.{path}; i++) ((unsigned char *)&v.{path})[i] = 0xff"),
+            _ => format!("v.{path} = {store}"),
+        };
+        let test = if *form == 7 { "!= 0" } else { test };
         body += &format!(
             "    {{\n        static {ty} v;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
-             const unsigned char *p = (const unsigned char *)&v;\n        v.{path} = {store};\n        \
+             const unsigned char *p = (const unsigned char *)&v;\n        {store};\n        \
              if (!(v.{path} {test})) return {};\n        \
              for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != {expect}) return {};\n    }}\n",
             table(named), table(mask(&[leaf])), n * 1000 + i * 2 + 1, n * 1000 + i * 2 + 2
@@ -164,7 +192,9 @@ struct Flags { signed int delta : 5; unsigned int on : 1; };\n\
 struct Wide { signed char c; unsigned long n; int16_t pair[3]; struct Header h; };\n\
 union Cell { uint32_t word; uint8_t bytes[4]; };\n\
 struct Node { const char *name; double weight; float scale; struct Node *next; };\n\
-struct Reg { volatile uint32_t ready : 1; volatile uint32_t mode : 3; volatile uint32_t count : 12; uint8_t tail; };\n";
+struct Reg { volatile uint32_t ready : 1; volatile uint32_t mode : 3; volatile uint32_t count : 12; uint8_t tail; };\n\
+struct Frame { size_t used; uint8_t tag; uint8_t data[]; };\n\
+struct Ops { int (*open)(const char *); void (*close)(int); };\n";
 
 /// The serialized layouts of the declared types on one target.
 fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
@@ -184,6 +214,15 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
             ("h", 2 * long + 8, Array(vec![Uint(3), header()])),
         ])),
         ("union Cell", make(1, 4, 4, vec![("word", 0, int(4, 0)), ("bytes", 0, Array(vec![Uint(2), Uint(4), Uint(1), int(1, 0)]))])),
+        ("struct Frame", make(0, 2 * long, long, vec![
+            ("used", 0, int(long, 0)),
+            ("tag", long, int(1, 0)),
+            ("data", long + 1, Array(vec![Uint(8), Uint(1), int(1, 0)])),
+        ])),
+        ("struct Ops", make(0, 2 * long, long, vec![
+            ("open", 0, Array(vec![Uint(7), Uint(long)])),
+            ("close", long, Array(vec![Uint(7), Uint(long)])),
+        ])),
         ("struct Reg", make(0, 4, 4, vec![
             ("ready", 0, Array(vec![Uint(6), bits(0, 1, 0)])),
             ("mode", 0, Array(vec![Uint(6), bits(1, 3, 0)])),
@@ -260,6 +299,10 @@ mod tests {
                                 ("b", 0, Array(vec![Uint(1), Uint(1), Uint(4), Uint(2), Uint(0)]))]), "overlaps"),
             (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(2), Uint(2), Uint(1), int(2, 0)]))]), "stride"),
             (make(0, 4, 4, vec![("a", 0, int(3, 0))]), "unknown representation"),
+            (make(0, 4, 4, vec![("d", 1, Array(vec![Uint(8), Uint(1), int(1, 0)])), byte("tag", 0)]), "follows the flexible"),
+            (make(1, 4, 4, vec![("d", 1, Array(vec![Uint(8), Uint(1), int(1, 0)]))]), "top-level struct"),
+            (make(0, 4, 4, vec![("w", 0, int(4, 0)), ("d", 2, Array(vec![Uint(8), Uint(1), int(1, 0)]))]), "overlaps"),
+            (make(0, 4, 4, vec![("d", 0, Array(vec![Uint(8), Uint(1), int(2, 0)]))]), "stride"),
             (make(0, 4, 4, vec![("a", 0, Array(vec![Uint(6), Array(vec![Uint(2), Uint(2), Uint(1), int(1, 0)])]))]), "unknown representation"),
             (make(2, 4, 4, vec![]), "record expected"),
         ] {
