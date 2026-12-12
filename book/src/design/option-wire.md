@@ -42,3 +42,15 @@ cc -std=c11 -O2 check-option-wire.c codec.o -o check-wire
 For bare Wasm, compile the Rust file with `--target wasm32-unknown-unknown` and the C file with a freestanding wasm32 C compiler. Link both objects with `wasm-ld --no-entry --export=check_option_wire`. Calling that export must return zero. The C caller uses its own two-byte arrays in the instance’s linear memory.
 
 To check a Sigmal backend, run the same callers against exports built from the checked producer and an adapter with these grants. The Agda proof concerns the pure functions. The native and Wasm tests exercise concrete pointer, length, and result representations.
+
+## Running the callers from the Sigmal source
+
+Run `sh book/src/examples/check-option-source.sh` from the repository root on an x86-64 Linux host with a C compiler, a wasm32-capable Clang, WABT, and Rust with the `wasm32-unknown-unknown` target. The script reads the unit printed above. [Replay script](../examples/check-option-source.sh)
+
+The [fixture reader](../examples/read-option-codec.rs) evaluates each definition with a fresh variable for every parameter. A match on a constructor selects its arm. A match on a variable stays stuck and keeps its evaluated arms. In `roundTrip`, the reader refines `x` to each constructor, applies `Law`, and requires both sides of the resulting equality to reduce to the value named by the arm’s `Eq.Refl`. At `Some(b)` both sides reach `ok (some b)` with `b` still a variable.
+
+Seven changed units fail in the reader. Encoding `Some` with tag 2 and returning `ok none` from the last successful arm of `decode` both break the `Some` arm. So does a proof arm that claims `ok none`. A `None` arm that proves a different equality fails, as do a match without its `None` arm, a motive over a scrutinee that is not a variable, and a projection of an undeclared field. With the `--opaque` flag, `sameByte` never reduces, and the `None` arm fails because the tag comparison stays stuck.
+
+The reader translates the normal forms of `encode` and `decode` to Rust and appends the adapter with the two C signatures above. With rustc 1.100.0, the C caller returned zero on x86-64 Linux and through the bare Wasm export, whose module has no imports. The script then changes the first `False => invalid;` to `False => ok none;`. The reader accepts this unit, because every encoded value still round-trips. Both callers return 1 at the pair `00 01`. The round-trip proof alone does not make the decoder reject extra encodings.
+
+The reader covers the forms this unit uses: annotated lambdas, records and projections, constructors of four known families, and matches with one binder. It has no general type checker. The fixed result types in the adapter let rustc check the translated bodies. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
