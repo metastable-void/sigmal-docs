@@ -20,6 +20,13 @@ sed '/^::: /d' "$source_unit" > plain-proof.sigmal
 ./read-identity < plain-proof.sigmal > plain.term
 cmp with-doc.term plain.term
 
+# The portable package for this unit decodes to the same term, which Agda replays below.
+rustc --edition=2021 -Dwarnings --test "$examples/proof-package.rs" -o check-package
+./check-package
+rustc --edition=2021 -Dwarnings "$examples/proof-package.rs" -o proof-package
+./proof-package --agda > package.term
+cmp with-doc.term package.term
+
 # Keep the consumer's claim fixed while changing the producer.
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/x/value/g' "$source_unit" > renamed.sigmal
 sed 's/) Unary.Zero =$/) (Unary.Next Unary.Zero) =/' "$source_unit" > endpoint.sigmal

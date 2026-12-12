@@ -367,3 +367,49 @@ At 32 bits, `x` is the largest word and `y` reduces to zero. The proof checks. A
 A consumer on a 64-bit host can replay the original 32-bit proof. Its interface must identify the producer’s carrier and operation, including the width on which they depend. If the consumer can recover those inputs, it checks the proof at the original type. To use its value at the wider word type requires a conversion. Zero-extending the original `y` gives a 64-bit zero. Zero-extending `x` and then incrementing it gives 4,294,967,296. Executing a compiled call at either width also requires backend support for the chosen representation.
 
 The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bits as the payload. It proves that increasing the width by adding high zero bits preserves the represented natural number. It also checks that a successful increment adds exactly one and that carry past the last bit occurs precisely on the all-ones vector. In this fixture a packed payload supplies one bit per position. Its decoder rejects a 32-bit sequence supplied as a complete 64-bit payload. [Interface literal rules](core/kernel-literals.md#replaying-a-payload)
+
+## A portable proof package
+
+A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. It names the kernel profile and carries no source text, names of binders, or host code.
+
+The bytes are deterministically encoded CBOR. Every integer and length uses its shortest head. Lengths are definite. The package uses unsigned integers, byte strings, text strings, and arrays only. A decoder rejects any other encoding of the same data, so equal packages have equal bytes. [Deterministic CBOR, RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) · [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html)
+
+```cddl
+package = ["sigmal-proof", 1, profile: tstr,
+           [* family], [* definition], claim: term, evidence: term]
+family = [parameters: [* term], result: term, [* constructor]]
+constructor = [key, fields: [* term], result: term]
+definition = [type: term] / [type: term, body: term]
+
+term = [0, uint]              ; variable, counted from the nearest binder
+     / [1, uint]              ; definition, by position in the package
+     / [2, uint]              ; universe at a finite level
+     / [3, term, term]        ; product: domain, codomain under one binder
+     / [4, term, term]        ; lambda: domain, body under one binder
+     / [5, term, term]        ; application
+     / [6, term, term, term]  ; let: type, value, body under one binder
+     / [7, [* [key, term]]]   ; record type
+     / [8, term, [* [key, term]]] ; record value with its type
+     / [9, term, key]         ; projection
+     / [10, uint]             ; family, by position in the package
+     / [11, uint, key]        ; constructor of that family
+     / [12, uint, uint, [* term], term, [* [key, term]], [* term], term]
+     / [13, uint]             ; local symbol site
+
+key = [0, tstr] / [1, uint] / [2, bstr] / [3, uint]
+```
+
+Form 12 is an eliminator. Its fields are the family, the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A definition with one item is opaque. A second item gives its transparent body.
+
+A reader checks scopes while it decodes, before any typing rule runs.
+
+- Each entry of a telescope is in scope for the entries after it. A family’s constructor types see its parameters. A record field type sees the earlier fields.
+- A family’s header can name earlier families. Its constructor types can also name the family itself. A constructor reference needs a family whose constructors are already declared.
+- A definition can refer to every family and to earlier definitions. The claim and evidence are closed over the whole package.
+- Record keys, constructor keys, and branch keys are distinct within their list. An eliminator has exactly one branch for each constructor key of its family.
+
+The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 194 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. Its script now makes this comparison before running Agda.
+
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+
+Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key above 2⁶⁴ − 1, a compact literal, and a reference to a declaration in another package need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
