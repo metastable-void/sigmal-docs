@@ -67,7 +67,7 @@ wasm-interp packed.wasm --run-all-exports
 
 ## Packing or aligning one member
 
-For a borrowed C struct, derive placement from each member’s declaration. The rules below cover addressable 8-, 16-, 32-, and 64-bit unsigned members on x86-64 System V LP64 and wasm32 Basic C ABI, with default struct layout options and nonatomic, nonvolatile accesses. A packing pragma or a typedef that changes alignment requires layout facts for that case.
+For a borrowed C struct, derive placement from each member’s declaration. The rules below cover addressable 8-, 16-, 32-, and 64-bit unsigned members on x86-64 System V LP64 and wasm32 Basic C ABI, with default struct layout options and nonatomic, nonvolatile accesses. A [packing pragma](#a-packing-pragma-around-member-requests) adds one more step. A typedef that changes alignment requires layout facts for that case.
 
 - Start with the member’s ordinary target alignment. A C `_Alignas(0)` has no effect. Each nonzero request must be valid for a member on this target. Use the strictest such request and reject it if it would weaken the ordinary alignment. [WG14 alignment rules, §6.7.5](https://open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=145) · [C17 correction for member declarations](https://www.open-std.org/jtc1/sc22/wg14/issues/c11c17/issue0444.html)
 - With GNU member attributes, `packed` alone places the member on a byte boundary. A supported numeric `aligned(N)` alone uses the greater of `N` and the member’s natural alignment. With both `packed` and `aligned(N)` on the member, use the supported power-of-two alignment `N`. For a four-byte word, `packed, aligned(2)` permits placement at offset 2. Writing `_Alignas(2)` alone on the same word fails the C alignment constraint on these targets. [GNU member attributes](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Common-Variable-Attributes.html)
@@ -96,6 +96,37 @@ All four declarations have size 32 and alignment 16 on the tested targets. The c
 The fixture’s `copy_count` copies `small` into `count` in one array element. Its raw entry checks the base alignment and requires `index < extent / 32` before calculating the byte offset. A successful call also requires a live array in one allocation, initialized source bytes, and permission to write the destination. Rust reads the packed word by value and writes the destination at its natural alignment. In the two-byte-aligned variant, offset 2 in a 16-byte-aligned row always misses a four-byte boundary. With `-DCHECK_PACKED_POINTER -Werror=address-of-packed-member`, GCC and Clang reject the fixture function that returns `&row->small` as a `uint32_t *`. The two Rust adapters emit a four-byte LLVM load with `align 1` and a four-byte store with `align 4`. Neither accesses padding.
 
 A base eight bytes past a 16-byte boundary fails the whole-row check even though it could support a four-byte store. A 63-byte grant cannot supply row 1, and an index whose stride multiplication would wrap to zero fails before multiplication. The [packed-struct replay](#reading-and-passing-a-packed-scalar-struct) exercises these cases on both targets.
+
+### A packing pragma around member requests
+
+A binding records the `#pragma pack` value in effect at the struct’s declaration together with each member’s own requests. On the same two profiles, derive a member’s placement alignment in two steps.
+
+1. Combine the member’s requests. Take the greatest of its C `_Alignas` values and GNU `aligned` values. Without `packed`, also include the natural alignment. With `packed` and no request, use 1.
+2. With `#pragma pack(N)` in effect, use the smaller of `N` and the result of step 1.
+
+The struct’s alignment is the strictest placement alignment among its members. Its size rounds up to that alignment.
+
+Each row below declares `uint8_t tag`, then `word`, then `uint16_t flags`. The cells give the offset of `word`, the offset of `flags`, and the struct’s size.
+
+| Declaration of the four-byte `word` | No pragma | `pack(1)` | `pack(2)` | `pack(4)` |
+| --- | --- | --- | --- | --- |
+| `uint32_t word` | 4, 8, 12 | 1, 5, 7 | 2, 6, 8 | 4, 8, 12 |
+| `_Alignas(8)` or GNU `aligned(8)` | 8, 12, 16 | 1, 5, 7 | 2, 6, 8 | 4, 8, 12 |
+| GNU `packed` | 1, 6, 8 | 1, 5, 7 | 1, 6, 8 | 1, 6, 8 |
+| GNU `packed, aligned(2)` | 2, 6, 8 | 1, 5, 7 | 2, 6, 8 | 2, 6, 8 |
+| `_Alignas(8)` with GNU `packed, aligned(2)` | 8, 12, 16 | 1, 5, 7 | 2, 6, 8 | 4, 8, 12 |
+
+The pragma differs from the GNU `packed` attribute on the whole struct. In the [member table above](#packing-or-aligning-one-member), the packed struct keeps `count` at offset 16 under `_Alignas(16)`. Under `pack(1)` the same request places `word` at offset 1. Two requests on one member combine by maximum, so `_Alignas(8)` with `aligned(2)` places `word` at 8 and `aligned(2)` alone leaves it at 4. After `#pragma pack(pop)`, a later struct uses step 1 alone. [GCC structure-layout pragmas](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Structure-Layout-Pragmas.html)
+
+The [C fixture](../examples/pragma-pack.c) states every cell, and ten more layouts, as static assertions. GCC 15.2.0 and Clang 20.1.8 accept all of them for x86-64 Linux, and Clang accepts them for wasm32. Run these commands from a copy of the fixture.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -fsyntax-only pragma-pack.c
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -Wall -Wextra -Werror \
+    -fsyntax-only pragma-pack.c
+```
+
+Step 2 belongs to these two profiles. With `--target=x86_64-pc-windows-msvc`, Clang rejects ten of the assertions. Under that ABI an explicit alignment request survives the pragma, so `_Alignas(8)` under `pack(2)` still places `word` at offset 8. A binding for that target needs its own rule. [Microsoft `pack` pragma](https://learn.microsoft.com/en-us/cpp/preprocessor/pack)
 
 ## Borrowing a C record with unsigned bit-fields
 
