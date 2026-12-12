@@ -160,6 +160,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 139 (settled) | [What state does a caller hold where two branches meet?](ownership.md#writing-and-publishing-a-usage-contract) | A binding is usable only if both paths left it usable. Loans of both paths stay, and a name bound on one path leaves scope with its loans. |
 | 140 (settled) | [Which wasm32 integer instructions need an error path?](machine-and-memory.md#the-integer-instructions-of-wasm32) | Sixteen of 82: the four divisions and remainders and the four trapping truncations at each width. An interpreter passes 123 assertions. |
 | 141 (settled) | [Which usage state holds around a loop?](ownership.md#writing-and-publishing-a-usage-contract) | The first join of the entry state with the state after the body that the body leaves unchanged. The body must check in that state. |
+| 142 (settled) | [When does a wasm32 atomic access trap?](machine-and-memory.md#the-atomic-instructions-of-wasm32) | On an address that is unaligned for the access size or outside the memory. An interpreter passes 24 assertions. Wait and notify are untested. |
 
 ## Core and proof checking
 

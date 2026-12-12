@@ -193,6 +193,17 @@ wast2json wasm-integer-inventory.wast -o inventory.json
 spectest-interp inventory.json
 ```
 
+### The atomic instructions of wasm32
+
+An atomic load, store, read-modify-write, or compare-exchange traps in two cases: its address is not a multiple of the access size, or the access leaves the memory. Otherwise it is total. A read-modify-write returns the value it replaced and wraps at the width. A compare-exchange returns the old value and stores only when that value equals the expected one. A narrow form changes its own bytes and returns the old value zero-extended. A one-byte access has no alignment to violate.
+
+The [atomic script](../examples/wasm-atomic-inventory.wast) exercises `i32` and `i64` forms and one 8-bit form on a shared memory page. `spectest-interp` passes its 24 assertions with the threads proposal enabled. Two limits of that interpreter apply. It reports an unaligned address and an address past the memory with one message, so the script confirms both traps without telling them apart. It also does not implement `memory.atomic.wait32` or `memory.atomic.notify`, and their results come from the proposal text alone: a wait returns 0 when woken, 1 when the expected value differs, and 2 on a timeout, and it traps on an unshared memory. A trap message is checked against the script for the integer instructions, where the interpreter’s wording matches. [Threads proposal](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md)
+
+```sh
+wast2json --enable-threads wasm-atomic-inventory.wast -o atomics.json
+spectest-interp --enable-threads atomics.json
+```
+
 ### Sharing an atomic counter
 
 A machine library can lend two callers access to one initialized, four-byte-aligned `U32` counter in shared RAM. Each grant permits an atomic increment and keeps the storage live. The library can expose a request of type `M U32`. Constructing that request leaves the counter untouched. Each time a handler executes it, one indivisible operation reads the old word, adds one modulo 2³², and returns the old word. Discarding the result still advances the counter.
