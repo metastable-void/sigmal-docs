@@ -480,4 +480,20 @@ wasm-interp layouts.wasm --run-all-exports
 
 GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The Wasm export returns zero. Compiling the x86-64 file for wasm32 fails 17 static assertions, in the four types that hold a `long`, a `size_t`, or a pointer. With the argument `shifted`, the description places `code` at bit 6 in place of bit 7. That description is well formed and passes every static assertion, and the run-time check returns a nonzero result on both targets. The reader rejects fifteen malformed descriptions. They include two overlapping scalars, two overlapping bit-fields, a member past the end of its record, a size the alignment does not divide, and a repeated key. The two overlapping scalars are accepted as a union.
 
-Version 1 describes integer, pointer, and floating-point scalars, bit-fields, arrays, and inline records. A `long double`, a complex number, and a vector type need later forms. The run-time check covers little-endian targets.
+### Checking a big-endian description
+
+Bit `first` of a group counts from the least significant bit of the span read as one integer in the target’s byte order. On a little-endian target bit 0 is the low bit of the first byte. On a big-endian target it is the low bit of the last byte. A big-endian C compiler fills a group from its high bit, so the same declaration gets mirrored positions. In `struct Sparse`, `kind` is bits 0 through 2 of the two-byte span on x86-64 and bits 13 through 15 on 64-bit PowerPC. `code` is bits 7 through 15 on x86-64 and bits 0 through 8 on PowerPC.
+
+This host runs no big-endian code, so the fixture lets Clang evaluate the check. With the argument `ppc64` it prints the big-endian descriptions of the same nine types. Clang compiles the file for a big-endian target with every loop unrolled and prints the function it has left.
+
+```sh
+./layout-description ppc64 > be.c
+clang --target=powerpc64-unknown-linux-gnu -ffreestanding -std=c11 -O3 -Dvolatile= \
+    -mllvm -unroll-threshold=100000 -mllvm -unroll-full-max-count=128 \
+    -mllvm -unroll-max-iteration-count-to-analyze=128 -S -emit-llvm be.c -o be.ll
+grep -A1 '@check_layouts()' be.ll
+```
+
+Clang 20 reduces `check_layouts` to `ret i32 0` for `powerpc64-unknown-linux-gnu`, `mips64-unknown-linux-gnuabi64`, `s390x-unknown-linux-gnu`, and `aarch64_be-unknown-linux-gnu`. `-Dvolatile=` removes the qualifier, which changes no placement and lets the stores fold. The shifted description reduces to `ret i32 2004` on each target, and the x86-64 description reduces to `ret i32 2002` on PowerPC, where `kind` lies at the other end of its group. The result shows what Clang computes for these targets. No big-endian machine or second compiler ran the check.
+
+Version 1 describes integer, pointer, and floating-point scalars, bit-fields, arrays, and inline records. A `long double`, a complex number, and a vector type need later forms.

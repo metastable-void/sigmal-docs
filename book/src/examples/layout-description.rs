@@ -1,9 +1,9 @@
 //! Serializes record layouts and turns the decoded bytes into a C check.
 //! Test with `rustc --edition=2021 --test layout-description.rs -o check-layout`.
-//! As a program, `layout-description x86_64|wasm32 [shifted]` prints a C file.
+//! As a program, `layout-description x86_64|wasm32|ppc64 [shifted]` prints a C file.
 //! `shifted` moves one bit-field by a bit, which only the run-time check can see.
-// shortcut: the C check handles little-endian targets and a union at the top
-// level only; add byte-order and nested-union masks with the first such target.
+// shortcut: a union is checked at the top level only, and the big-endian check is
+// folded by Clang rather than run; add nested-union masks and an emulator when needed.
 
 include!("cbor-items.rs");
 
@@ -20,7 +20,7 @@ fn uint(item: &Item) -> Checked<u64> {
 type Leaf = (String, bool, u64, u64, u64, u64);
 
 /// Validates `[kind, size, align, members]` and lists its leaves.
-fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
+fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool) -> Checked<u64> {
     let [Uint(kind @ (0 | 1)), Uint(size), Uint(align), members] = list(item)? else {
         return Err("record expected".into());
     };
@@ -41,7 +41,7 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked
         if matches!(list(rep)?, [Uint(8), ..]) && (*kind == 1 || !path.is_empty()) {
             return Err("a flexible array ends a top-level struct".into());
         }
-        let end = offset + representation(rep, base + offset, &format!("{path}{key}"), leaves)?;
+        let end = offset + representation(rep, base + offset, &format!("{path}{key}"), leaves, big)?;
         if end > *size {
             return Err(format!("member {key} ends past its record"));
         }
@@ -55,7 +55,7 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked
 }
 
 /// Returns the size in bytes that the representation occupies from its offset.
-fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) -> Checked<u64> {
+fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool) -> Checked<u64> {
     match list(item)? {
         [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
             leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, 0, 0));
@@ -69,35 +69,39 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>) ->
             if *width == 0 || first + width > span * 8 {
                 return Err("bit-field leaves its span".into());
             }
+            // Count object bits from the low bit of byte 0, or on a big-endian target from
+            // the high bit of byte 0. Either way a field is one contiguous run.
+            let first = if big { span * 8 - first - width } else { *first };
             leaves.push((path.into(), *signed == 1, base * 8 + first, *width, 1, 0));
             Ok(*span)
         }
         [Uint(2), Uint(count), Uint(stride), element] => {
             for i in 0..*count {
-                let size = representation(element, base + i * stride, &format!("{path}[{i}]"), leaves)?;
+                let size = representation(element, base + i * stride, &format!("{path}[{i}]"), leaves, big)?;
                 if size > *stride {
                     return Err("array element exceeds its stride".into());
                 }
             }
             Ok(count * stride)
         }
-        [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves),
+        [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves, big),
         // A flexible array adds no bytes to its record. Its elements are checked alone.
         [Uint(8), Uint(stride), element] => {
-            if representation(element, 0, "", &mut Vec::new())? > *stride {
+            if representation(element, 0, "", &mut Vec::new(), big)? > *stride {
                 return Err("array element exceeds its stride".into());
             }
             leaves.push((path.into(), false, base * 8, 0, 8, *stride));
             Ok(0)
         }
         // A volatile scalar keeps the placement of the scalar it wraps.
-        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, path, leaves),
+        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, path, leaves, big),
         _ => Err("unknown representation".into()),
     }
 }
 
 struct Layout {
     target: String,
+    big: bool,
     union: bool,
     size: u64,
     align: u64,
@@ -112,13 +116,10 @@ fn read(bytes: &[u8]) -> Checked<Layout> {
     if magic != "sigmal-layout" {
         return Err("layout header expected".into());
     }
-    if *order != 0 {
-        return Err("big-endian layouts are not checked here".into());
-    }
     let mut leaves = Vec::new();
-    let size = record(top, 0, "", &mut leaves)?;
+    let size = record(top, 0, "", &mut leaves, *order == 1)?;
     let fields = list(top)?;
-    Ok(Layout { target: target.clone(), union: fields[0] == Uint(1), size, align: uint(&fields[2])?, leaves })
+    Ok(Layout { target: target.clone(), big: *order == 1, union: fields[0] == Uint(1), size, align: uint(&fields[2])?, leaves })
 }
 
 /// Prints static assertions and one run-time check for a C type with this layout.
@@ -126,7 +127,7 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
     let mask = |leaves: &[&Leaf]| -> Vec<u8> {
         let mut bytes = vec![0u8; layout.size as usize];
         for bit in leaves.iter().flat_map(|l| l.2..l.2 + l.3) {
-            bytes[(bit / 8) as usize] |= 1 << (bit % 8);
+            bytes[(bit / 8) as usize] |= if layout.big { 0x80 >> (bit % 8) } else { 1 << (bit % 8) };
         }
         bytes
     };
@@ -166,7 +167,7 @@ fn to_c(ty: &str, n: usize, layout: &Layout) -> String {
         };
         let test = if *form == 7 { "!= 0" } else { test };
         body += &format!(
-            "    {{\n        static {ty} v;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
+            "    {{\n        {ty} v;\n        for (unsigned i = 0; i < sizeof v; i++) ((unsigned char *)&v)[i] = 0;\n        static const unsigned char named[] = {{ {} }}, field[] = {{ {} }};\n        \
              const unsigned char *p = (const unsigned char *)&v;\n        {store};\n        \
              if (!(v.{path} {test})) return {};\n        \
              for (unsigned i = 0; i < sizeof v; i++) if ((p[i] & named[i]) != {expect}) return {};\n    }}\n",
@@ -199,14 +200,20 @@ struct Ops { int (*open)(const char *); void (*close)(int); };\n";
 /// The serialized layouts of the declared types on one target.
 fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
     let long = if target == "wasm32" { 4 } else { 8 };
-    let bits = |first, width, signed| Array(vec![Uint(1), Uint(2), Uint(first), Uint(width), Uint(signed)]);
+    // Fields are written with their little-endian first bit. A big-endian compiler
+    // fills each group from its high bit, which mirrors the position in the span.
+    let big = target == "ppc64";
+    let field = |span: u64, first: u64, width: u64, signed: u64| {
+        Array(vec![Uint(1), Uint(span), Uint(if big { span * 8 - first - width } else { first }), Uint(width), Uint(signed)])
+    };
+    let bits = |first, width, signed| field(2, first, width, signed);
     let header = || make(0, 8, 4, vec![("tag", 0, int(1, 0)), ("len", 4, int(4, 0))]);
     let code = if shifted { 6 } else { 7 };
     let records = vec![
         ("struct Header", header()),
         ("struct Sparse", make(0, 4, 4, vec![("kind", 0, bits(0, 3, 0)), ("code", 0, bits(code, 9, 0)), ("guard", 2, int(1, 0))])),
-        ("struct Flags", make(0, 4, 4, vec![("delta", 0, Array(vec![Uint(1), Uint(1), Uint(0), Uint(5), Uint(1)])),
-                                            ("on", 0, Array(vec![Uint(1), Uint(1), Uint(5), Uint(1), Uint(0)]))])),
+        ("struct Flags", make(0, 4, 4, vec![("delta", 0, field(1, 0, 5, 1)),
+                                            ("on", 0, field(1, 5, 1, 0))])),
         ("struct Wide", make(0, 2 * long + 16, long, vec![
             ("c", 0, int(1, 1)),
             ("n", long, int(long, 0)),
@@ -238,7 +245,7 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
     ];
     records.into_iter().map(|(ty, top)| {
         let mut bytes = Vec::new();
-        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text(target.into()), Uint(0), top]), &mut bytes);
+        encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text(target.into()), Uint(u64::from(big)), top]), &mut bytes);
         (ty, bytes)
     }).collect()
 }
