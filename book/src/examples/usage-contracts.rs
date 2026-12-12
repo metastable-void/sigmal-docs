@@ -1,7 +1,7 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
 // shortcut: a named range conflicts unless the caller lists a disjointness fact;
-// deriving such facts and closures follow the chapter's rules without a model here.
+// deriving such facts and inferring capture modes follow the chapter's rules without a model.
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -326,6 +326,30 @@ impl Caller {
         }
     }
 
+    /// Forms a closure. It holds a loan on each owner it borrows until it is released,
+    /// takes each owner it moves, and has `contract` for its own parameters.
+    fn capture(&mut self, name: &'static str, captures: &[(&'static str, Use)], contract: Contract, once: bool) -> Result<(), String> {
+        for (owner, usage) in captures {
+            self.live(owner)?;
+            match usage {
+                Use::Static => {}
+                Use::Copy if !self.copyable.contains(owner) => return Err(format!("{owner} is not copyable")),
+                Use::Copy => self.free(owner, Access::Shared, None)?,
+                Use::Borrow(access, _) => {
+                    self.free(owner, *access, None)?;
+                    self.loans.push(Held { owner, holder: name, access: *access, bytes: None, until: Until::Release });
+                }
+                Use::Move => {
+                    self.free(owner, Access::Exclusive, None)?;
+                    self.moved.insert(owner, true);
+                }
+            }
+        }
+        self.own(name);
+        self.functions.insert(name, (contract, once));
+        Ok(())
+    }
+
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
@@ -333,6 +357,9 @@ impl Caller {
         self.moved.insert(from, true);
         self.own(to);
         self.loans.iter_mut().filter(|l| l.holder == from).for_each(|l| l.holder = to);
+        if let Some(function) = self.functions.remove(from) {
+            self.functions.insert(to, function);
+        }
         Ok(())
     }
 
@@ -427,6 +454,32 @@ mod tests {
             Ok(state)
         }).unwrap();
         assert_eq!(reading.call(&consume, &["a"], "x").unwrap_err(), "a is borrowed by a pending operation");
+    }
+
+    #[test]
+    fn a_closure_holds_what_it_captures() {
+        // `twice f h` runs `f` two times on a shared borrow of `h`.
+        let mut twice = contract(&[borrow(Shared), borrow(Shared)], &[]);
+        twice.callbacks.push(Callback { parameter: 0, supplies: vec![borrow(Shared)], repeats: true, from: vec![Some(1)], retains: Retains::Never, functions: vec![] });
+        let consume = contract(&[Use::Move], &[]);
+        let inspect = contract(&[borrow(Shared)], &[]);
+        let mut caller = owner(&["log", "h", "key"]);
+        // A closure that borrows `log` keeps it lent while the closure lives, also under a new name.
+        caller.capture("f", &[("log", borrow(Exclusive))], inspect.clone(), false).unwrap();
+        assert_eq!(caller.call(&inspect, &["log"], "r").unwrap_err(), "log is borrowed by f");
+        assert_eq!(caller.capture("g", &[("log", borrow(Shared))], inspect.clone(), false).unwrap_err(), "log is borrowed by f");
+        caller.call(&twice, &["f", "h"], "r").unwrap();
+        caller.rename("f", "saved").unwrap();
+        assert_eq!(caller.call(&consume, &["log"], "x").unwrap_err(), "log is borrowed by saved");
+        caller.call(&twice, &["saved", "h"], "r").unwrap();
+        caller.release("saved").unwrap();
+        caller.call(&consume, &["log"], "x").unwrap();
+        // A closure that takes `key` leaves the old binding unusable. One that gives the key
+        // away when it runs can run only once.
+        caller.capture("spend", &[("key", Use::Move)], inspect.clone(), true).unwrap();
+        assert_eq!(caller.call(&inspect, &["key"], "r").unwrap_err(), "key was moved");
+        assert_eq!(caller.call(&twice, &["spend", "h"], "r").unwrap_err(), "spend can run only once");
+        assert_eq!(caller.capture("late", &[("key", borrow(Shared))], inspect, false).unwrap_err(), "key was moved");
     }
 
     #[test]
