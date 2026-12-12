@@ -1,7 +1,7 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
 // shortcut: a named range conflicts unless the caller lists a disjointness fact;
-// deriving such facts and inferring capture modes follow the chapter's rules without a model.
+// deriving such facts and collecting the uses of a body follow the chapter's rules without a model.
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -350,6 +350,31 @@ impl Caller {
         Ok(())
     }
 
+    /// Forms a closure from the uses its body makes of outer bindings. Each binding is
+    /// captured in the strongest mode any use needs, and nothing outside the body changes
+    /// that mode. A body that moves a capture out can run only once.
+    fn close_over(&mut self, name: &'static str, body: &[(&'static str, Use)], contract: Contract) -> Result<(), String> {
+        let rank = |usage: &Use| match usage {
+            Use::Static => 0,
+            Use::Copy => 1,
+            Use::Borrow(Access::Shared, _) => 2,
+            Use::Borrow(Access::Exclusive, _) => 3,
+            Use::Move => 4,
+        };
+        let mut captures: Vec<(&'static str, Use)> = Vec::new();
+        for (owner, usage) in body {
+            // A use of a copyable binding copies it, whatever the body then does with the copy.
+            let usage = if self.copyable.contains(owner) && rank(usage) > 0 { Use::Copy } else { usage.clone() };
+            match captures.iter_mut().find(|c| c.0 == *owner) {
+                Some(c) if rank(&c.1) < rank(&usage) => c.1 = usage,
+                Some(_) => {}
+                None => captures.push((owner, usage)),
+            }
+        }
+        let once = captures.iter().any(|c| c.1 == Use::Move);
+        self.capture(name, &captures, contract, once)
+    }
+
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
@@ -480,6 +505,31 @@ mod tests {
         assert_eq!(caller.call(&inspect, &["key"], "r").unwrap_err(), "key was moved");
         assert_eq!(caller.call(&twice, &["spend", "h"], "r").unwrap_err(), "spend can run only once");
         assert_eq!(caller.capture("late", &[("key", borrow(Shared))], inspect, false).unwrap_err(), "key was moved");
+    }
+
+    #[test]
+    fn a_body_decides_how_each_binding_is_captured() {
+        let mut twice = contract(&[borrow(Shared), borrow(Shared)], &[]);
+        twice.callbacks.push(Callback { parameter: 0, supplies: vec![borrow(Shared)], repeats: true, from: vec![Some(1)], retains: Retains::Never, functions: vec![] });
+        let inspect = contract(&[borrow(Shared)], &[]);
+        let mut caller = owner(&["log", "key", "count", "shape", "h"]);
+        caller.copyable.push("count");
+        // One read and one write of `log` need an exclusive borrow. `shape` appears in a type only.
+        let body = [("log", borrow(Shared)), ("log", borrow(Exclusive)), ("count", Use::Move), ("shape", Use::Static)];
+        caller.close_over("f", &body, inspect.clone()).unwrap();
+        assert_eq!(caller.call(&inspect, &["log"], "r").unwrap_err(), "log is borrowed by f");
+        caller.call(&inspect, &["count"], "r").unwrap();
+        caller.call(&contract(&[Use::Move], &[]), &["shape"], "x").unwrap();
+        caller.call(&twice, &["f", "h"], "r").unwrap();
+        // Two shared readers can coexist. A third closure that writes cannot join them.
+        let mut readers = owner(&["log"]);
+        readers.close_over("a", &[("log", borrow(Shared))], inspect.clone()).unwrap();
+        readers.close_over("b", &[("log", borrow(Shared))], inspect.clone()).unwrap();
+        assert_eq!(readers.close_over("c", &[("log", borrow(Exclusive))], inspect.clone()).unwrap_err(), "log is borrowed by a");
+        // A body that gives `key` away takes it, even if it also reads it, and runs once.
+        caller.close_over("spend", &[("key", borrow(Shared)), ("key", Use::Move)], inspect.clone()).unwrap();
+        assert_eq!(caller.call(&inspect, &["key"], "r").unwrap_err(), "key was moved");
+        assert_eq!(caller.call(&twice, &["spend", "h"], "r").unwrap_err(), "spend can run only once");
     }
 
     #[test]
