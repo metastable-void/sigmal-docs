@@ -25,6 +25,32 @@ printf '%s\n' 'extern double scale(double, float);' \
 "${CC:-cc}" single.o scale.o -o single
 if ./single; then exit 1; fi
 
+# A symbol version. The library defines scale@V1 and the default scale@@V2, which adds one.
+# shortcut: this part needs an ELF linker that reads a version script; skip it elsewhere.
+cat > versions.c <<'C'
+double scale_v1(double value, float factor) { return value * factor; }
+double scale_v2(double value, float factor) { return value * factor + 1; }
+__asm__(".symver scale_v1,scale@V1");
+__asm__(".symver scale_v2,scale@@V2");
+C
+printf '%s\n' 'V1 { global: scale; local: *; };' 'V2 { global: scale; } V1;' > versions.map
+"${CC:-cc}" -std=c11 -O2 -fPIC -shared versions.c -Wl,--version-script=versions.map -o libversions.so
+while read -r version expected; do
+    ./binding-description native-scale-version "$version" "$expected" > versioned.c
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror versioned.c -L. -lversions -Wl,-rpath,"$work" -o versioned
+    ./versioned
+done <<'VERSIONS'
+V1 3.0
+V2 4.0
+unversioned 4.0
+VERSIONS
+# The caller bound to V1 does not accept the result of V2, and no V3 exists to link.
+./binding-description native-scale-version V1 4.0 > versioned.c
+"${CC:-cc}" -std=c11 -O2 versioned.c -L. -lversions -Wl,-rpath,"$work" -o versioned
+if ./versioned; then exit 1; fi
+./binding-description native-scale-version V3 3.0 > versioned.c
+if "${CC:-cc}" -std=c11 -O2 versioned.c -L. -lversions -o versioned 2>/dev/null; then exit 1; fi
+
 # Records by value. The 16-byte record travels in registers and the 24-byte record in memory.
 cat > records.c <<'C'
 #include <stdint.h>

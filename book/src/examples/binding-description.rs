@@ -13,6 +13,7 @@ struct Binding {
     target: String,
     name: String,
     module: Option<String>, // the import module of a Wasm import
+    version: Option<String>, // the symbol version an ELF import requires
     parameters: Vec<Item>,
     result: Item,
     memories: Vec<Option<String>>, // per grant: a named linear memory, or the pointer argument
@@ -108,9 +109,14 @@ fn read(bytes: &[u8]) -> Checked<Binding> {
     if !matches!((list(import_module)?, wasm, direction), ([], _, _) | ([Text(_)], true, 1)) {
         return Err("only a Wasm import names an import module".into());
     }
-    if !matches!(list(version)?, [] | [Text(_)]) {
-        return Err("version expected".into());
-    }
+    // shortcut: ELF targets are told by their system name; add a target table with more targets.
+    let elf = !wasm && (target.contains("linux") || target.contains("freebsd"));
+    let version = match list(version)? {
+        [] => None,
+        [Text(version)] if elf && !version.is_empty() => Some(version.clone()),
+        [Text(_)] => return Err("only an ELF target binds a symbol version".into()),
+        _ => return Err("version expected".into()),
+    };
     let parameters = list(parameters)?.to_vec();
     // After the ellipsis every argument has the type the default promotions give it.
     let ellipsis = parameters.iter().position(|p| *p == Array(vec![Uint(9)]));
@@ -154,7 +160,7 @@ fn read(bytes: &[u8]) -> Checked<Binding> {
         [Text(module)] => Some(module.clone()),
         _ => None,
     };
-    Ok(Binding { export: *direction == 0, target: target.clone(), name: name.clone(), module, parameters, result: result.clone(), memories })
+    Ok(Binding { export: *direction == 0, target: target.clone(), name: name.clone(), module, version, parameters, result: result.clone(), memories })
 }
 
 fn int(bytes: u64) -> Item {
@@ -216,10 +222,12 @@ fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
             (_, t) => format!("({t})sizeof data"),
         });
     }
+    // An ELF assembler binds the reference to one version of the symbol.
+    let symver = b.version.as_ref().map_or(String::new(), |v| format!("__asm__(\".symver {0},{0}@{v}\");\n", b.name));
     // The prototype ends at the ellipsis.
     let prototype = &types[..types.iter().position(|t| t == "...").map_or(types.len(), |e| e + 1)];
     Ok(format!(
-        "#include <stddef.h>\n#include <stdint.h>\n{declarations}extern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
+        "#include <stddef.h>\n#include <stdint.h>\n{declarations}{symver}extern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
          int main(void) {{ (void)data; return {}({}) != {expected}; }}",
         scalar(&b.result, false)?, b.name, prototype.join(", "), b.name, arguments.join(", ")
     ))
@@ -358,9 +366,10 @@ fn scale(wasm: bool, variant: &str) -> Vec<u8> {
     } else {
         ("x86_64-unknown-linux-gnu", "sysv", vec![])
     };
+    let version = if variant.starts_with('V') { vec![text(variant)] } else { vec![] };
     let binding = Array(vec![
         text("sigmal-binding"), Uint(1), Uint(1), text("foreignScale"), text(target), text(convention), text("scale"),
-        Array(module), Array(vec![]), Array(vec![float(8), float(4)]), float(if variant == "single" { 4 } else { 8 }),
+        Array(module), Array(version), Array(vec![float(8), float(4)]), float(if variant == "single" { 4 } else { 8 }),
         Array(vec![]), text("scaleEffect"),
     ]);
     let mut bytes = Vec::new();
@@ -373,6 +382,7 @@ fn main() {
     let variant = |i: usize| args.get(i).map_or("", |a| a.as_str());
     match variant(1) {
         "native-scale" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), "3.0").unwrap()),
+        "native-scale-version" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), variant(3)).unwrap()),
         "native-area" => println!("{}", c_caller(&read(&by_value_import("area", variant(2))).unwrap(), "13.5").unwrap()),
         "native-total" => println!("{}", c_caller(&read(&by_value_import("total", "")).unwrap(), "9").unwrap()),
         "native-tally" => println!("{}", c_caller(&read(&extra("tally", false, "")).unwrap(), "2333").unwrap()),
@@ -442,6 +452,17 @@ mod tests {
         encode(to, &mut b);
         let at = package.windows(a.len()).position(|w| w == a).unwrap();
         read(&[&package[..at], &b[..], &package[at + a.len()..]].concat())
+    }
+
+    #[test]
+    fn a_symbol_version_needs_an_elf_target() {
+        let caller = c_caller(&read(&scale(false, "V1")).unwrap(), "3.0").unwrap();
+        assert!(caller.contains("__asm__(\".symver scale,scale@V1\");\nextern double scale(double, float);"), "{caller}");
+        assert!(read(&scale(true, "V1")).err().unwrap().contains("only an ELF target"));
+        // An empty module list and version list are the bytes 80 80. An empty version is 81 60.
+        let package = scale(false, "");
+        let at = package.windows(2).position(|w| w == [0x80, 0x80]).unwrap();
+        assert!(read(&[&package[..=at], &[0x81, 0x60][..], &package[at + 2..]].concat()).is_err());
     }
 
     #[test]
