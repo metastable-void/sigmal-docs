@@ -145,7 +145,8 @@ Use = #{ Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
 Until = #{ Release; Completion; };
 Loan = &{ from : Nat; access : Access; until : Until; narrowed : Option Extent; };
 Outcome = &{ retains : List Loan; keeps : List Nat; };
-Callback = &{ parameter : Nat; supplies : List Use; repeats : Bool; };
+Callback = &{ parameter : Nat; supplies : List Use; from : List (Option Nat);
+             repeats : Bool; retains : Bool; };
 Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
     Publish(uses : List Use)(success : Outcome)(failure : Outcome)
            (callbacks : List Callback);
@@ -158,7 +159,7 @@ A borrow covers the whole argument or a byte range inside it. `Bytes` names two 
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
-`callbacks` describes each parameter that is a function. `supplies` says how the callee passes each argument when it runs the function, and `repeats` says whether it may run it more than once. At a call, the caller looks up the contract of the function it passes. That function may need no more than the callee supplies. A moved argument satisfies a function that moves or borrows it. A borrowed argument satisfies a function that borrows it with the same or weaker access. A function that retains a loan fails, and so does a once-only function where the callee may repeat. This is the check that rejects [`consume` as the callback of `twice`](#a-callback-with-the-right-type-and-the-wrong-permissions).
+`callbacks` describes each parameter that is a function. `supplies` says how the callee passes each argument when it runs the function, and `repeats` says whether it may run it more than once. At a call, the caller looks up the contract of the function it passes. That function may need no more than the callee supplies. A moved argument satisfies a function that moves or borrows it. A borrowed argument satisfies a function that borrows it with the same or weaker access. A once-only function fails where the callee may repeat. A function that retains a loan fails unless the entry sets `retains`. In that case `from` names, for each argument, the parameter of the callee it comes from, and both outcomes of the callee must keep a loan on that parameter with at least the supplied access. The caller then sees the loan on the callee’s result, whichever function it passed. This is the check that rejects [`consume` as the callback of `twice`](#a-callback-with-the-right-type-and-the-wrong-permissions).
 
 A producer attaches a contract with the existing [default registration](core/lexical-defaults.md#lexical-defaults). No new syntax is involved.
 
@@ -187,7 +188,7 @@ The [Rust model](../examples/usage-contracts.rs) checks straight-line callers ag
 
 Two further tests cover ranges and pending work. While a view holds byte 1 of a buffer, writes to bytes 5 and 2 through 4 pass, and so does a write of zero bytes at offset 1. Writes to any range that includes byte 1 fail, as do a whole-buffer write, a move of the buffer, and a write whose offset the caller cannot evaluate. A started write of bytes 0 through 3 blocks a write to byte 3 and allows one to byte 4. After its handle is dropped, the write to byte 3 still fails until the operation completes. A start that fails retains nothing. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
-A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward. A further test fills up to eight bytes and keeps a shared view of the first two. A write to the other six passes and a write to byte 1 fails until the view is released. A kept range of nine bytes is rejected, and a kept range of zero bytes holds nothing.
+A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward. A further test fills up to eight bytes and keeps a shared view of the first two. A write to the other six passes and a write to byte 1 fails until the view is released. A kept range of nine bytes is rejected, and a kept range of zero bytes holds nothing. In the last test, `keep` runs its callback once and returns what the callback returned. Passing `stash` or `inspect` leaves the handle borrowed by the result until its release. A contract that lets the callback retain a loan and drops it on failure is malformed.
 
 A callback entry cannot yet let its function retain a loan. Closures still take their contracts from the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure).
 
