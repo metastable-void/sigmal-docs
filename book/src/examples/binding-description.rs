@@ -12,6 +12,7 @@ struct Binding {
     export: bool,
     target: String,
     name: String,
+    module: Option<String>, // the import module of a Wasm import
     parameters: Vec<Item>,
     result: Item,
     memories: Vec<Option<String>>, // per grant: a named linear memory, or the pointer argument
@@ -26,6 +27,8 @@ fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
         [Uint(4), Uint(8), Uint(constant @ (0 | 1)), pointee] if !wasm => {
             format!("{}{} *", if *constant == 1 { "const " } else { "" }, scalar(pointee, false)?)
         }
+        [Uint(5), Uint(bytes @ (4 | 8))] if wasm => format!("f{}", bytes * 8),
+        [Uint(5), Uint(bytes @ (4 | 8))] => (if *bytes == 4 { "float" } else { "double" }).to_string(),
         _ => return Err("representation outside the target's calling convention".into()),
     })
 }
@@ -75,7 +78,11 @@ fn read(bytes: &[u8]) -> Checked<Binding> {
             return Err("a pointer parameter has no grant".into());
         }
     }
-    Ok(Binding { export: *direction == 0, target: target.clone(), name: name.clone(), parameters, result: result.clone(), memories })
+    let module = match list(import_module)? {
+        [Text(module)] => Some(module.clone()),
+        _ => None,
+    };
+    Ok(Binding { export: *direction == 0, target: target.clone(), name: name.clone(), module, parameters, result: result.clone(), memories })
 }
 
 fn int(bytes: u64) -> Item {
@@ -108,12 +115,17 @@ fn checksum(wasm: bool, variant: &str) -> Vec<u8> {
 }
 
 /// A C caller for the export. The prototype comes from the description.
-fn c_caller(b: &Binding) -> Checked<String> {
+fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
     let types = b.parameters.iter().map(|p| scalar(p, false)).collect::<Checked<Vec<_>>>()?;
-    let arguments: Vec<&str> = types.iter().map(|t| if t.ends_with('*') { "data" } else { "sizeof data" }).collect();
+    let arguments: Vec<&str> = types.iter().map(|t| match t.as_str() {
+        "double" => "1.5",
+        "float" => "2.0f",
+        t if t.ends_with('*') => "data",
+        _ => "sizeof data",
+    }).collect();
     Ok(format!(
         "#include <stdint.h>\nextern {} {}({});\nstatic const uint8_t data[] = {{17, 42, 255}};\n\
-         int main(void) {{ return {}({}) != 314; }}",
+         int main(void) {{ (void)data; return {}({}) != {expected}; }}",
         scalar(&b.result, false)?, b.name, types.join(", "), b.name, arguments.join(", ")
     ))
 }
@@ -122,9 +134,14 @@ fn c_caller(b: &Binding) -> Checked<String> {
 fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     let after = |line: &str, key: &str| line.split_once(key).map(|(_, rest)| rest.to_string());
     let find = |prefix: String| dump.lines().map(str::trim).find(|l| l.starts_with(&prefix)).map(str::to_string);
-    let export = dump.lines().find(|l| l.contains("- func[") && l.ends_with(&format!("-> \"{}\"", b.name)));
+    // An import line ends with its module and field. An export line ends with its quoted name.
+    let suffix = match &b.module {
+        Some(module) => format!("<- {module}.{}", b.name),
+        None => format!("-> \"{}\"", b.name),
+    };
+    let export = dump.lines().find(|l| l.contains("- func[") && l.ends_with(&suffix));
     let function = export.and_then(|l| after(l, "func[")).and_then(|r| r.split(']').next().map(str::to_string));
-    let function = function.ok_or(format!("no function export named {}", b.name))?;
+    let function = function.ok_or(format!("no function named {} at this boundary", b.name))?;
     let signature = find(format!("- func[{function}] sig=")).and_then(|l| after(&l, "sig="));
     let signature = signature.and_then(|r| r.split(' ').next().map(str::to_string)).ok_or("function without a type")?;
     let found = find(format!("- type[{signature}] ")).and_then(|l| after(&l, "] ")).ok_or("missing type")?;
@@ -141,11 +158,39 @@ fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     Ok(())
 }
 
+/// An import of `double scale(double, float)`. `single` claims a `float` result.
+fn scale(wasm: bool, variant: &str) -> Vec<u8> {
+    let text = |s: &str| Text(s.into());
+    let float = |bytes| Array(vec![Uint(5), Uint(bytes)]);
+    let (target, convention, module) = if wasm {
+        ("wasm32-unknown-unknown", "wasm", vec![text("env")])
+    } else {
+        ("x86_64-unknown-linux-gnu", "sysv", vec![])
+    };
+    let binding = Array(vec![
+        text("sigmal-binding"), Uint(1), Uint(1), text("foreignScale"), text(target), text(convention), text("scale"),
+        Array(module), Array(vec![]), Array(vec![float(8), float(4)]), float(if variant == "single" { 4 } else { 8 }),
+        Array(vec![]), text("scaleEffect"),
+    ]);
+    let mut bytes = Vec::new();
+    encode(&binding, &mut bytes);
+    bytes
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let variant = |i: usize| args.get(i).map_or("", |a| a.as_str());
     match variant(1) {
-        "native" => println!("{}", c_caller(&read(&checksum(false, variant(2))).unwrap()).unwrap()),
+        "native-scale" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), "3.0").unwrap()),
+        "wasm-scale" => {
+            let binding = read(&scale(true, variant(3))).unwrap();
+            assert!(!binding.export);
+            if let Err(message) = check_wasm(&binding, &std::fs::read_to_string(variant(2)).unwrap()) {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
+        "native" => println!("{}", c_caller(&read(&checksum(false, variant(2))).unwrap(), "314").unwrap()),
         "wasm" => {
             let binding = read(&checksum(true, variant(3))).unwrap();
             assert!(binding.export && binding.target.starts_with("wasm32"));
@@ -172,7 +217,7 @@ mod tests {
             assert_eq!(read(&bytes).unwrap().memories.len(), 1);
         }
         assert_eq!(checksum(false, "").len(), 101);
-        let caller = c_caller(&read(&checksum(false, "")).unwrap()).unwrap();
+        let caller = c_caller(&read(&checksum(false, "")).unwrap(), "314").unwrap();
         assert!(caller.contains("extern uint32_t checksum(const uint8_t *, uint64_t);"), "{caller}");
         let dump = " - type[0] (i32, i32) -> i32\n - func[0] sig=0 <checksum>\n - memory[0] -> \"memory\"\n - func[0] <checksum> -> \"checksum\"\n";
         check_wasm(&read(&checksum(true, "")).unwrap(), dump).unwrap();

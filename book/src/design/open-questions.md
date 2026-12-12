@@ -138,6 +138,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 117 (settled) | [How does a proof package refer to declarations in another package?](checked-interfaces.md#importing-another-package) | It lists the SHA-256 digest of each import and names a declaration by import and position. A checker links the packages, placing each digest once, before it checks them. |
 | 118 (settled) | [How wide is an access to a volatile bit-field?](ffi-layout.md#a-volatile-bit-field) | As wide as the group’s span in the binding. A read is one load and a write is one load and one store. GCC and Clang choose different widths for the same C read. |
 | 119 (settled) | [How does a usage contract describe a function parameter?](ownership.md#writing-and-publishing-a-usage-contract) | A callback entry says how the callee passes each argument and whether it may run the function again. The function passed may need no more than that. |
+| 120 (settled) | [How does a serialized binding carry a floating-point parameter?](ffi.md#serializing-a-binding-description) | As form 5 with its size in bytes. It maps to `float` or `double` in C and to `f32` or `f64` in Wasm. |
 
 ## Core and proof checking
 

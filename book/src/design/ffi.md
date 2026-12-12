@@ -218,19 +218,22 @@ binding = ["sigmal-binding", 1, direction: 0 / 1, endpoint: tstr,
 
 representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [4, bytes: 4 / 8, const: 0 / 1, representation]
+               / [5, bytes: 4 / 8]
 
 grant = [memory, start: uint, length: uint, unit: uint,
          access: 0 / 1, lifetime: 0 / 1, empty: 0 / 1]
 memory = [0] / [1, tstr]
 ```
 
-`direction` is 0 for an export and 1 for an import. `endpoint` and `handler` name checked declarations of the unit. Form 0 is an integer and form 4 a pointer to the given representation, with the numbering of a [layout description](ffi-layout.md#serializing-a-layout). A grant names its start and length parameters by position and counts `unit` bytes per element. Memory `[0]` is the storage the start pointer addresses. `[1, name]` is a Wasm linear memory with that export name, and the start parameter is then an integer offset. `access` is 0 to read and 1 to write. `lifetime` is 0 when access ends on return and 1 when the callee retains it. `empty` is 1 when a zero length permits any start value the convention can pass.
+`direction` is 0 for an export and 1 for an import. `endpoint` and `handler` name checked declarations of the unit. Form 0 is an integer, form 4 a pointer to the given representation, and form 5 an IEEE 754 binary floating-point number, with the numbering of a [layout description](ffi-layout.md#serializing-a-layout). A grant names its start and length parameters by position and counts `unit` bytes per element. Memory `[0]` is the storage the start pointer addresses. `[1, name]` is a Wasm linear memory with that export name, and the start parameter is then an integer offset. `access` is 0 to read and 1 to write. `lifetime` is 0 when access ends on return and 1 when the callee retains it. `empty` is 1 when a zero length permits any start value the convention can pass.
 
-A reader rejects a binding whose grant names a missing parameter, whose length parameter is a pointer, or whose memory form disagrees with the start parameter. Every pointer parameter needs a grant. A Wasm signature holds 32-bit and 64-bit integers only. Only a Wasm import names an import module.
+A reader rejects a binding whose grant names a missing parameter, whose length parameter is a pointer, or whose memory form disagrees with the start parameter. Every pointer parameter needs a grant. A Wasm signature holds 32-bit and 64-bit integers and floating-point numbers only. Only a Wasm import names an import module.
 
 The [Rust fixture](../examples/binding-description.rs) serializes the native and Wasm checksum exports. The native binding takes 101 bytes. The [checksum script](../examples/check-checksum.sh) uses the decoded bytes against both linked artifacts. For the shared library, the fixture prints a C caller whose prototype comes from the description. That caller links, runs, and receives 314 for the bytes 17, 42, and 255. For the Wasm module, the fixture finds the export named in the binding in the output of `wasm-objdump -x` and compares its type with `(i32, i32) -> i32`. It also requires a memory export named `memory`. Two changed descriptions fail. A native binding with its two parameters exchanged produces a caller that crashes. A Wasm binding with a 64-bit result disagrees with the module’s type. The reader rejects nine malformed bindings.
 
-Version 1 covers integer and data-pointer parameters. Records passed by value, callbacks, variable argument lists, and floating-point parameters need later forms.
+A [second script](../examples/check-scale-binding.sh) checks an import of `double scale(double, float)`. The caller generated from the native binding passes 1.5 and 2 to a C implementation and receives 3. A Wasm module that calls `scale` declares the import `env.scale` with type `(f64, f32) -> f64`, which the fixture compares with the binding. A binding that claims a `float` result fails both checks.
+
+Version 1 covers integer, floating-point, and data-pointer parameters. Records passed by value, callbacks, and variable argument lists need later forms.
 
 ### Checking a scalar export before emission
 
