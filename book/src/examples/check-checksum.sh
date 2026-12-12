@@ -11,6 +11,9 @@ cd "$work"
 rustc --edition=2021 -Dwarnings --test "$examples/read-checksum.rs" -o check-source
 ./check-source
 rustc --edition=2021 -Dwarnings "$examples/read-checksum.rs" -o translate
+rustc --edition=2021 -Dwarnings --test "$examples/binding-description.rs" -o check-binding
+./check-binding
+rustc --edition=2021 -Dwarnings "$examples/binding-description.rs" -o binding-description
 cp "$examples/checksum.sigmal" sum.sigmal
 sed 's/wrapAdd acc (widen byte)/wrapAdd (wrapAdd acc acc) (widen byte)/; s/step 0 input/step 1 input/' sum.sigmal > twice.sigmal
 if cmp -s sum.sigmal twice.sigmal; then exit 1; fi
@@ -92,6 +95,15 @@ build() (
     } END { if (ok != 1) exit 1 }' elf.txt
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "$3" ./libsubject.so -o caller
     ./caller
+    # A caller declared from the serialized binding alone links and gets the same sum.
+    if [ "$unit" = sum ]; then
+        "$work/binding-description" native > described.c
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror described.c ./libsubject.so -o described
+        ./described
+        "$work/binding-description" native swapped > swapped.c
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror swapped.c ./libsubject.so -o swapped
+        if (./swapped) 2>/dev/null; then exit 1; fi
+    fi
     if [ "$unit" = sum ]; then
         "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$work/wrap.c" ./libsubject.so -o wrap
         ./wrap
@@ -105,6 +117,8 @@ build() (
     grep -Fx 'Memory[1]:' wasm.txt >/dev/null
     grep -F 'pages: initial=1 max=1' wasm.txt >/dev/null
     grep -Fx 'Export[2]:' wasm.txt >/dev/null
+    "$work/binding-description" wasm wasm.txt
+    if "$work/binding-description" wasm wasm.txt wide 2>/dev/null; then exit 1; fi
     # Pass the linked bytes to the test runner, including all custom sections.
     {
         printf '(module binary "'

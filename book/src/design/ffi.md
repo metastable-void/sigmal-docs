@@ -205,6 +205,33 @@ Here are three instances. `sum` denotes the checked adapter for the checksum fun
 
 Resolve the endpoint and check its static arguments before comparing the ABI signature. Check that each grant refers to arguments and a memory present in that binding. Reject a missing selector, incompatible argument or result representation, or two competing definitions of the same external export in the same target namespace. For example, selecting a proof of a byte-range property where the descriptor requires a function returning a 32-bit word fails before linking. A valid unversioned native import still requires its author to match the foreign implementation's actual signature and memory contract.
 
+### Serializing a binding description
+
+A producer can pass one binding to a linker driver or a generator as a byte string. The form follows the table above, in the [deterministic CBOR subset of the proof package](checked-interfaces.md#a-portable-proof-package).
+
+```cddl
+binding = ["sigmal-binding", 1, direction: 0 / 1, endpoint: tstr,
+           target: tstr, convention: tstr, name: tstr,
+           import-module: [? tstr], version: [? tstr],
+           [* representation], result: representation,
+           [* grant], handler: tstr]
+
+representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
+               / [4, bytes: 4 / 8, const: 0 / 1, representation]
+
+grant = [memory, start: uint, length: uint, unit: uint,
+         access: 0 / 1, lifetime: 0 / 1, empty: 0 / 1]
+memory = [0] / [1, tstr]
+```
+
+`direction` is 0 for an export and 1 for an import. `endpoint` and `handler` name checked declarations of the unit. Form 0 is an integer and form 4 a pointer to the given representation, with the numbering of a [layout description](ffi-layout.md#serializing-a-layout). A grant names its start and length parameters by position and counts `unit` bytes per element. Memory `[0]` is the storage the start pointer addresses. `[1, name]` is a Wasm linear memory with that export name, and the start parameter is then an integer offset. `access` is 0 to read and 1 to write. `lifetime` is 0 when access ends on return and 1 when the callee retains it. `empty` is 1 when a zero length permits any start value the convention can pass.
+
+A reader rejects a binding whose grant names a missing parameter, whose length parameter is a pointer, or whose memory form disagrees with the start parameter. Every pointer parameter needs a grant. A Wasm signature holds 32-bit and 64-bit integers only. Only a Wasm import names an import module.
+
+The [Rust fixture](../examples/binding-description.rs) serializes the native and Wasm checksum exports. The native binding takes 101 bytes. The [checksum script](../examples/check-checksum.sh) uses the decoded bytes against both linked artifacts. For the shared library, the fixture prints a C caller whose prototype comes from the description. That caller links, runs, and receives 314 for the bytes 17, 42, and 255. For the Wasm module, the fixture finds the export named in the binding in the output of `wasm-objdump -x` and compares its type with `(i32, i32) -> i32`. It also requires a memory export named `memory`. Two changed descriptions fail. A native binding with its two parameters exchanged produces a caller that crashes. A Wasm binding with a 64-bit result disagrees with the module’s type. The reader rejects nine malformed bindings.
+
+Version 1 covers integer and data-pointer parameters. Records passed by value, callbacks, variable argument lists, and floating-point parameters need later forms.
+
 ### Checking a scalar export before emission
 
 Suppose a bare wasm32 build requests a function with Sigmal type `U32 -> U32`. Both words cross the boundary as `i32` with unsigned interpretation. The producer below receives the checked `U32` and equality family `Eq` from `.exportInputs`. The build selects a field from the returned record and supplies any static arguments. [Producer source](../examples/scalar-exports.sigmal)
@@ -298,4 +325,4 @@ When a caller requires a version, its [foreign import description](#binding-a-fo
 
 A published calling contract also protects an existing caller's use of the function. Changing a calling convention, strengthening a precondition, or weakening a promised lifetime guarantee can break a caller even when all the scalar widths stay the same. For example, a provider that used to finish reading a borrowed buffer before returning cannot start retaining its pointer under the old contract. To keep offering that version, use an adapter that meets the original lifetime guarantee. Otherwise publish the incompatible contract under a distinguishable version.
 
-The serialized syntax for binding and layout descriptions and the version-binding mechanisms supported on each target remain open.
+A [binding description](#serializing-a-binding-description) and a [layout description](ffi-layout.md#serializing-a-layout) have serialized forms. The version-binding mechanisms supported on each target remain open.

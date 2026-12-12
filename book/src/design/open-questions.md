@@ -134,6 +134,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 113 (settled) | [How does a binding hand a record layout to another tool?](ffi-layout.md#serializing-a-layout) | As a version 1 description in the deterministic CBOR subset. It lists each member with its offset and representation. A reader rejects a description whose struct members overlap or leave the record. |
 | 114 (settled) | [Where does a bit-field go in a struct declared with `__attribute__((packed))`?](ffi-layout.md#bit-fields-in-a-packed-struct) | At the next free bit, across any type boundary. A zero width still aligns the next member to its declared type. The struct has alignment one. |
 | 115 (settled) | [How does a usage contract borrow part of an argument or lend to a pending operation?](ownership.md#writing-and-publishing-a-usage-contract) | A borrow names two copied parameters for its first byte and byte count. A retained loan ends at release or at completion. |
+| 116 (settled) | [How does a producer serialize a foreign binding?](ffi.md#serializing-a-binding-description) | As a version 1 description in the deterministic CBOR subset. It lists the endpoint, target, external name, signature, grants, and handler. Every pointer parameter needs a grant. |
 
 ## Core and proof checking
 
@@ -181,7 +182,7 @@ Decision 15 settles tokenization for runs of [ordinary symbol characters](core/s
 
 Decision 4 gives a deferred action that captures a mutable borrow a [movable, reusable handle](region-borrows.md#moving-and-running-a-borrowed-action). Each run borrows the handle exclusively. The same copy restriction applies through closures, records, and generic functions.
 
-Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Decision 80 places this information on the ordinary typing judgment. Its source notation remains open. A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+Decision 60 requires [checked ownership information at each safe boundary](ownership.md#ownership-at-a-compile-unit-boundary). Decision 80 places this information on the ordinary typing judgment. Decisions 112 and 115 write it as a [contract value registered beside the function](ownership.md#writing-and-publishing-a-usage-contract). A generic function that puts its argument into two fields needs a copyable argument, including when called from a separately checked unit. Rust’s mutable closures and Idris 2’s usage annotations illustrate ways to express such constraints. [Rust mutable closures](https://doc.rust-lang.org/std/ops/trait.FnMut.html) · [Idris 2 multiplicities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
 
 **Rust cross-check.** The Rust type checker accepted two successive calls to a moved closure that increments a byte. It also accepted copying a closure that shares a read borrow. A generic helper requiring `Copy` rejected a tuple containing the mutable closure (`E0277`), using the original binding after moving it failed (`E0382`), and keeping two futures that mutably borrow the same closure failed (`E0499`). Dropping the backing vector while a closure could still read it failed (`E0505`).
 
@@ -221,7 +222,7 @@ A shared counter gives each completed atomic increment the previous value of tha
 
 ### Foreign calls and layout
 
-Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-foreign-export) for explicitly represented scalars and borrowed buffers. The [logical binding description](ffi.md#logical-binding-description) gives the fields and three instances. Its serialization remains open.
+Decision 5 adopts a [build-supplied export description](ffi.md#selecting-a-foreign-export) for explicitly represented scalars and borrowed buffers. The [logical binding description](ffi.md#logical-binding-description) gives the fields and three instances. Decision 116 gives its [serialized form](ffi.md#serializing-a-binding-description).
 
 The [checksum example](ffi.md#exporting-a-checksum) was exercised with a Rust implementation compiled for a native C caller and a bare wasm32 caller. Both returned `314` for all three bytes, `297` for the last two, and `0` for empty input. The native caller passed a null pointer for the empty input. The Wasm caller passed the end offset of the exported memory. These runs checked the calling conventions independently of a Sigmal compiler.
 
