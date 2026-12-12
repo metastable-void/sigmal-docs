@@ -24,6 +24,51 @@ fn key(item: &Item) -> Checked<&Item> {
     }
 }
 
+/// Validates the payload of a compact literal against its carrier.
+/// The profile owns the expansion, so a literal refers to nothing in the package.
+// shortcut: a rational beyond 64 bits is not reduced here; add big-number gcd with a fixture.
+fn literal(carrier: &Item, payload: &Item) -> Checked<()> {
+    // A natural number: an unsigned integer, or above 2^64 - 1 its big-endian bytes without a leading zero.
+    let natural = |n: &Item| match n {
+        Uint(_) => true,
+        Bytes(b) => b.len() > 8 && b[0] != 0,
+        _ => false,
+    };
+    // `[0, n]` is n and `[1, n]` is -(n + 1). The magnitude is given when it fits 65 bits.
+    let integer = |i: &Item| -> Checked<Option<u128>> {
+        match list(i)? {
+            [Uint(case @ (0 | 1)), Uint(n)] => Ok(Some(u128::from(*n) + u128::from(*case))),
+            [Uint(0 | 1), n] if natural(n) => Ok(None),
+            _ => Err("integer payload expected".into()),
+        }
+    };
+    let valid = match (list(carrier)?, payload) {
+        ([Uint(0)], n) => natural(n),
+        ([Uint(1)], i) => integer(i).is_ok(),
+        ([Uint(2)], Array(pair)) => match &pair[..] {
+            [p, Uint(q)] if *q > 0 => {
+                let Some(p) = integer(p)? else { return Err("this reader does not reduce so large a rational".into()) };
+                let (mut a, mut b) = (p, u128::from(*q));
+                while b != 0 {
+                    (a, b) = (b, a % b);
+                }
+                a == 1
+            }
+            _ => false,
+        },
+        ([Uint(3), Uint(bits @ (8 | 16 | 32 | 64)), Uint(0)], Uint(n)) => *bits == 64 || *n >> bits == 0,
+        ([Uint(3), Uint(bits @ (8 | 16 | 32 | 64)), Uint(1)], i) => match list(i)? {
+            [Uint(0 | 1), Uint(n)] => *n >> (bits - 1) == 0,
+            _ => false,
+        },
+        ([Uint(4)], Text(_)) | ([Uint(5)], Bytes(_)) => true,
+        ([Uint(6)], Bytes(b)) => b.last() == Some(&0) && !b[..b.len() - 1].contains(&0),
+        ([Uint(7), Uint(bits @ (32 | 64))], Bytes(b)) => b.len() as u64 * 8 == *bits,
+        _ => false,
+    };
+    if valid { Ok(()) } else { Err("the literal payload does not fit its carrier".into()) }
+}
+
 fn keyed<'a>(entries: &'a Item) -> Checked<Vec<(&'a Item, &'a [Item])>> {
     let mut out: Vec<(&Item, &[Item])> = Vec::new();
     for entry in list(entries)? {
@@ -65,6 +110,12 @@ impl<'a> Scope<'a> {
             [Uint(1), Uint(n)] if *n < self.definitions => Ok(()),
             [Uint(1), Uint(_)] => Err("definition reference out of scope".into()),
             [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => Ok(()),
+            [Uint(19), carrier, payload] => literal(carrier, payload),
+            // A level that is a term. A literal level has its one encoding in form 2.
+            [Uint(20), level] => match list(level)? {
+                [Uint(19), ..] => Err("a finite level uses form 2".into()),
+                _ => self.term(level),
+            },
             [Uint(3 | 4), domain, body] => self.term(domain).and_then(|()| self.under(1).term(body)),
             [Uint(5), f, a] => self.term(f).and_then(|()| self.term(a)),
             [Uint(6), ty, value, body] => {
@@ -241,10 +292,11 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
     };
     Ok(match list(t)? {
         [Uint(0 | 2 | 13), _] => t.clone(),
+        [Uint(19), ..] => t.clone(),
         [Uint(1), Uint(n)] if *n < own.definitions => node(1, vec![Uint(own.definition + n)]),
         [Uint(16), Uint(i), Uint(n)] if *n < import(i)?.definitions => node(1, vec![Uint(import(i)?.definition + n)]),
         [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),
-        [Uint(form @ (3 | 4 | 5 | 6)), rest @ ..] => node(*form, rest.iter().map(go).collect::<Checked<_>>()?),
+        [Uint(form @ (3 | 4 | 5 | 6 | 20)), rest @ ..] => node(*form, rest.iter().map(go).collect::<Checked<_>>()?),
         [Uint(7), fields] => node(7, vec![entries(fields)?]),
         [Uint(8), ty, fields] => node(8, vec![go(ty)?, entries(fields)?]),
         [Uint(9), record, k] => node(9, vec![go(record)?, k.clone()]),
@@ -419,6 +471,8 @@ fn to_agda(p: &Package) -> Checked<String> {
                 (0..*n).try_fold(term(zero, slots, locals)?, |inner, _| Ok::<_, String>(format!("(App {successor} {inner})")))?
             }
             [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
+            [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
+            [Uint(20), ..] => return Err("the replay model has finite levels only, so replay is incomplete".into()),
             _ => return Err("form without a replay spelling".into()),
         })
     }
@@ -557,6 +611,76 @@ mod tests {
         let unary = node(10, vec![Uint(0)]);
         package[7] = node(18, vec![unary.clone(), unary, Uint(1)]);
         assert!(read(&bytes(&Array(package))).unwrap_err().contains("two constructors"));
+    }
+
+    #[test]
+    fn compact_literals() {
+        let carrier = |parts: &[u64]| Array(parts.iter().map(|p| Uint(*p)).collect());
+        let int = |case: u64, n: u64| Array(vec![Uint(case), Uint(n)]);
+        let rat = |case: u64, p: u64, q: u64| Array(vec![int(case, p), Uint(q)]);
+        let float = Bytes(vec![0x7f, 0xc0, 0, 1]); // a NaN with a payload is a value
+        let accepted = [
+            (carrier(&[0]), Uint(4)),
+            (carrier(&[0]), Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])), // 2^64
+            (carrier(&[1]), int(1, 0)),                              // -1
+            (carrier(&[2]), rat(0, 0, 1)),                           // zero has denominator 1
+            (carrier(&[2]), rat(1, 2, 4)),                           // -3/4
+            (carrier(&[3, 8, 0]), Uint(255)),
+            (carrier(&[3, 8, 1]), int(1, 127)), // -128
+            (carrier(&[3, 64, 0]), Uint(u64::MAX)),
+            (carrier(&[4]), Text("\u{feff}é".into())),
+            (carrier(&[5]), Bytes(vec![0x5c, 0x6e, 0])),
+            (carrier(&[6]), Bytes(vec![0xff, 0])),
+            (carrier(&[6]), Bytes(vec![0])),
+            (carrier(&[7, 32]), float.clone()),
+        ];
+        let rejected = [
+            (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])), // a leading zero
+            (carrier(&[0]), Bytes(vec![1; 8])),                       // fits an unsigned integer
+            (carrier(&[2]), rat(0, 2, 4)),
+            (carrier(&[2]), rat(0, 0, 2)),
+            (carrier(&[2]), rat(0, 1, 0)),
+            (carrier(&[3, 8, 0]), Uint(256)),
+            (carrier(&[3, 8, 1]), int(0, 128)),
+            (carrier(&[3, 8, 1]), int(1, 128)),
+            (carrier(&[3, 24, 0]), Uint(1)),
+            (carrier(&[5]), Text("bytes".into())),
+            (carrier(&[6]), Bytes(vec![])),
+            (carrier(&[6]), Bytes(vec![0x41, 0, 0x42, 0])),
+            (carrier(&[7, 64]), float),
+            (carrier(&[8]), Uint(0)),
+        ];
+        // The literal stands where the evidence was. Reading validates it and checks nothing else.
+        let with = |c: &Item, p: &Item| {
+            let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+            package[7] = node(19, vec![c.clone(), p.clone()]);
+            read(&bytes(&Array(package)))
+        };
+        for (c, p) in &accepted {
+            let package = with(c, p).unwrap_or_else(|e| panic!("{c:?} {p:?}: {e}"));
+            assert!(to_agda(&package).unwrap_err().contains("incomplete"));
+        }
+        for (c, p) in &rejected {
+            assert!(with(c, p).is_err(), "{c:?} {p:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn a_level_that_is_a_term() {
+        let with = |evidence: Item| {
+            let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+            package[7] = evidence;
+            read(&bytes(&Array(package)))
+        };
+        let (unary, bound) = (node(10, vec![Uint(0)]), node(20, vec![node(0, vec![Uint(0)])]));
+        // Under a binder the level may name it. The replay model stops at finite levels.
+        assert!(with(node(4, vec![unary, bound.clone()])).is_ok());
+        let zero = node(11, vec![Uint(0), Array(vec![Uint(0), Text("Zero".into())])]);
+        let closed = with(node(20, vec![zero])).unwrap();
+        assert!(to_agda(&closed).unwrap_err().contains("finite levels only"));
+        assert!(with(bound).unwrap_err().contains("variable out of scope"));
+        let one = node(19, vec![Array(vec![Uint(0)]), Uint(1)]);
+        assert!(with(node(20, vec![one])).unwrap_err().contains("form 2"));
     }
 
     #[test]

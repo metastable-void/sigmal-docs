@@ -401,6 +401,8 @@ term = [0, uint]              ; variable, counted from the nearest binder
      / [16, uint, uint]       ; definition of an import: import, position
      / [17, uint, uint, uint, [* term], term, [* [key, term]], [* term], term]
      / [18, term, term, uint] ; numeral: zero, successor, count
+     / literal                ; compact literal, form 19
+     / [20, term]             ; universe whose level is a term
 
 key = [0, tstr] / [1, uint] / [2, bstr] / [3, uint]
 ```
@@ -439,4 +441,36 @@ Form 18 abbreviates a count of successor applications to a zero. It names both c
 
 The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. The Agda replay text of that package equals the source reader’s output on the unit with `Unary.Next Unary.Zero` written out, and the script compares them. The numeral 0 gives the text of the original package. A numeral of 2⁶⁴ − 1 takes eight bytes more than the numeral 3, and this reader reports incomplete replay because it does not expand that far.
 
-Version 1 covers the closed terms of the first profile’s finite levels. A symbolic level, a natural-number key or numeral above 2⁶⁴ − 1, and the other [compact literals](core/kernel-literals.md#replaying-a-payload) need later forms. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
+### A compact literal in a package
+
+Form 19 carries a [compact literal](core/kernel-literals.md#replaying-a-payload) as a carrier and a payload. Unlike a numeral it names no constructors. The package’s profile gives each carrier its expansion, and a checker that lacks the profile’s rule for a carrier rejects the package.
+
+```cddl
+literal = [19, carrier, payload]
+carrier = [0]                                 ; Nat: natural
+        / [1]                                 ; Int: integer
+        / [2]                                 ; Rat: [integer, denominator: uint]
+        / [3, bits: 8 / 16 / 32 / 64, signed: 0 / 1]  ; uint, or integer if signed
+        / [4]                                 ; Text: tstr
+        / [5]                                 ; ByteString: bstr
+        / [6]                                 ; CString: bstr
+        / [7, bits: 32 / 64]                  ; bit pattern: bstr, high byte first
+natural = uint / bstr
+integer = [negative: 0 / 1, natural]
+```
+
+A natural number above 2⁶⁴ − 1 is the byte string of its big-endian digits, at least nine bytes with a nonzero first byte, so each number keeps one encoding. The integer `[0, n]` is *n* and `[1, n]` is −(*n* + 1). A reader validates the payload when it reads the term, whether or not anything uses the literal.
+
+- A rational has a positive denominator that shares no factor with the numerator. Zero is `[[0, 0], 1]`.
+- A fixed-width integer lies in the range of its width. For eight signed bits, `[1, 127]` is −128, and `[0, 128]` and `[1, 128]` are rejected.
+- CBOR text is UTF-8, which has no surrogate and no value above U+10FFFF. A leading U+FEFF is data.
+- A C string ends in its only zero byte. `FF 00` and `00` pass. The empty string and `41 00 42 00` fail.
+- A floating-point payload has exactly four or eight bytes, and every pattern is a value.
+
+The fixture puts thirteen literals in the place of the identity proof’s evidence and reads each package. It rejects fourteen others, among them a natural number written as bytes that fits an unsigned integer. This reader does not reduce a rational beyond 64 bits. The Agda replay model has no carriers, so replay of a package with a literal reports that it is incomplete. No fixture yet checks a literal’s expansion against its carrier type.
+
+### A level that is a term
+
+A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The Agda replay model has finite levels only, so replay of such a package reports that it is incomplete. Level ω is inferred and has no written form.
+
+Version 1 covers the closed terms of the first profile. A natural-number key above 2⁶⁴ − 1 needs a later form. Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
