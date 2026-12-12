@@ -33,7 +33,7 @@ The [experiment](../examples/IndexedLevelProposal.agda) checks all three forms i
 
 The [level rules](core/universes.md#checking-a-symbolic-product-level) use finite levels, ω, its successors, and `supNat`. The proposal reads a level as an ordinal below ω + ω and `supNat(n. L)` as the least upper bound of the finite levels `L`.
 
-The [model](../examples/LevelModel.agda) defines that order and proves the first two rows of the table: a level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. This shows the table reports true bounds. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes it names exist, and the third row keeps a level symbolic exactly because no such proof decides it. A level ranging over another binder domain has no reading here.
+The [model](../examples/LevelModel.agda) defines that order and proves the first two rows of the table: a level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. This shows the table reports true bounds. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes it names exist, and the third row keeps a level symbolic exactly because no such proof decides it. A level ranging over another binder domain has no reading here. The [replay model](checked-interfaces.md#a-portable-proof-package) for a package likewise has finite levels only, so a package whose level is a term still replays as incomplete until the kernel model gains level terms.
 
 ### Marking a binder as erased
 
@@ -43,7 +43,9 @@ The [experiment](../examples/ErasureProposal.agda) uses Agda’s `@0` for the ma
 
 ### The primitives of the first profile
 
-No proposal is offered. The profile still needs its complete list of primitives with the equations for each, and no experiment in this book selects that list.
+The profile must list every declaration a closed proof may use and justify each one. The proposal is that the list holds no opaque constant. It holds the eight carriers a [compact literal](checked-interfaces.md#a-portable-proof-package) can name, which are `Nat`, the signed integers, the rationals, a word of a given width and signedness, `Text`, `ByteString`, `CString`, and a float of a given width, together with `Bool`, `Unit`, and equality. Each is an ordinary family or record that a checker can replay from its declaration, as the [literal rules](core/kernel-literals.md#replaying-a-payload) already require. A float carrier holds its bits. Its arithmetic belongs to the target, outside the kernel.
+
+The evidence is the fixtures themselves. Every Agda fixture in this book selects `--safe`, which forbids a postulate, and none contains one. The literal fixtures define each carrier from natural numbers, Booleans, and lists, and the [package check](checked-interfaces.md#a-portable-proof-package) compares thirteen literals with those definitions. This shows the examples need no trusted constant. It does not give the declarations in Sigmal source, and it proves nothing new about termination or type preservation, since no reduction rule is added. A review should ask whether a compressed numeral or a word needs a trusted fast path, which would add a rule with its own proof obligation.
 
 ## Decision history
 
