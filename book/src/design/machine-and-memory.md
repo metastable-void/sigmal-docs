@@ -218,6 +218,12 @@ wast2json --enable-threads wasm-atomic-inventory.wast -o atomics.json
 spectest-interp --enable-threads atomics.json
 ```
 
+### The same atomic contract on a native target
+
+A native atomic operation returns what the wasm32 instruction returns, with two obligations on the lowering. A misaligned atomic access is undefined on a native target, where Wasm traps, so the lowering tests the address or carries a proof of its alignment. The target must also provide the access width without a lock, since a lock hidden in a runtime library is no atomic access to another program that shares the memory.
+
+A [C fixture](../examples/native-atomic-contract.c) asserts lock-free 8-bit, 32-bit, and 64-bit accesses and checks the results of each read-modify-write, of a failed and a successful compare-exchange, and of the alignment test. GCC 15 and Clang 20 build it on x86-64 Linux with the undefined-behavior sanitizer, and it returns zero. It runs in one thread, so it checks results and says nothing about ordering between threads. Clang accepts the assertions for Windows x64, arm64 macOS, AArch64, RISC-V 64, PowerPC64, s390x, 32-bit x86, ARMv7, and wasm32. For 32-bit RISC-V the 64-bit assertion fails, and for ARMv6-M all of them fail. A profile for such a target offers the narrower widths or none.
+
 ### Sharing an atomic counter
 
 A machine library can lend two callers access to one initialized, four-byte-aligned `U32` counter in shared RAM. Each grant permits an atomic increment and keeps the storage live. The library can expose a request of type `M U32`. Constructing that request leaves the counter untouched. Each time a handler executes it, one indivisible operation reads the old word, adds one modulo 2³², and returns the old word. Discarding the result still advances the counter.

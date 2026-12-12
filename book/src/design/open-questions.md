@@ -165,6 +165,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 144 (settled) | [How does a caller check a byte range it knows only by name?](ownership.md#writing-and-publishing-a-usage-contract) | As overlapping every other range of that owner, unless the caller holds a proof that the two ranges share no byte. |
 | 145 (settled) | [How does a usage check treat a closure that captures an owner?](ownership.md#writing-and-publishing-a-usage-contract) | Forming it lends each borrowed owner until the closure is released and takes each moved one. The closure then has a contract like any function. |
 | 146 (settled) | [Which floating-point contract does a native target have?](machine-and-memory.md#the-same-floating-point-contract-on-a-native-target) | IEEE 754 with evaluation method 0 and no fast-math option, plus lowered minimum, maximum, and nearest. 32-bit x86 needs SSE2 arithmetic. |
+| 147 (settled) | [Which atomic contract does a native target have?](machine-and-memory.md#the-same-atomic-contract-on-a-native-target) | The wasm32 results, with an alignment test in the lowering and lock-free access widths. 32-bit RISC-V lacks the 64-bit width and ARMv6-M lacks all three. |
 
 ## Core and proof checking
 
