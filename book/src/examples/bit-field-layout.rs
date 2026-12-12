@@ -1,6 +1,7 @@
 //! Derives bit-field placement for x86-64 System V and the wasm32 Basic C ABI,
 //! then prints a C file that compares each derived placement with the compiler's.
-//! Usage: bit-field-layout [struct-count] > check-bit-fields.c
+//! Usage: bit-field-layout [struct-count] [packed] > check-bit-fields.c
+//! `packed` declares every struct with `__attribute__((packed))`.
 
 /// One member in declaration order. `bytes` is the size of the declared type.
 #[derive(Clone, Copy)]
@@ -21,27 +22,28 @@ fn round_up(n: u64, unit: u64) -> u64 {
 }
 
 /// The rule under test. On both profiles each of these types is aligned to its size.
-fn layout(members: &[Member]) -> Layout {
+fn layout(members: &[Member], packed: bool) -> Layout {
     let (mut bit, mut align, mut places) = (0, 1, Vec::new());
     for &m in members {
         match m {
             Member::Ordinary { bytes } => {
-                bit = round_up(bit, 8 * bytes);
+                bit = round_up(bit, if packed { 8 } else { 8 * bytes });
                 places.push((bit, 8 * bytes));
                 bit += 8 * bytes;
-                align = align.max(bytes);
+                align = if packed { 1 } else { align.max(bytes) };
             }
             Member::Field { bytes, width, named, .. } => {
                 let unit = 8 * bytes;
                 // A zero width ends the current unit. A field that would cross
                 // a boundary of its declared type starts at that boundary.
-                if width == 0 || bit / unit != (bit + width - 1) / unit {
+                // A packed struct keeps the first rule and drops the second.
+                if width == 0 || !packed && bit / unit != (bit + width - 1) / unit {
                     bit = round_up(bit, unit);
                 }
                 places.push((bit, width));
                 bit += width;
-                if named {
-                    align = align.max(bytes);
+                if named && !packed {
+                    align = if packed { 1 } else { align.max(bytes) };
                 }
             }
         }
@@ -63,6 +65,7 @@ fn c_type(bytes: u64, signed: bool) -> String {
 
 fn main() {
     let count: u64 = std::env::args().nth(1).map_or(600, |n| n.parse().unwrap());
+    let packed = std::env::args().nth(2).is_some_and(|a| a == "packed");
     let mut state = 0x5167_6d61_6c00_0001u64;
     let mut next = |bound: u64| {
         // Knuth's MMIX generator. The high bits select the value.
@@ -89,8 +92,8 @@ fn main() {
                 }
             })
             .collect();
-        let l = layout(&members);
-        println!("struct S{s} {{");
+        let l = layout(&members, packed);
+        println!("struct {}S{s} {{", if packed { "__attribute__((packed)) " } else { "" });
         for (i, m) in members.iter().enumerate() {
             match *m {
                 Member::Ordinary { bytes } => println!("    {} m{i};", c_type(bytes, false)),

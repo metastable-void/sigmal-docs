@@ -223,6 +223,35 @@ wasm-interp bit-fields.wasm --run-all-exports
 
 GCC 15.2.0 and Clang 20.1.8 both returned zero on x86-64 Linux, and the Wasm export returned zero. Two changed rules fail the size assertions. Letting a field cross its own unit boundary breaks 57 of the 600 structs. Counting unnamed fields toward the struct’s alignment breaks 70. Volatile fields, packed bit-fields, and other targets remain open.
 
+### Bit-fields in a packed struct
+
+GNU C’s `__attribute__((packed))` on a struct changes two of the placement rules on both profiles. [GCC type attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html)
+
+- A field starts at the next free bit, even when it then crosses a boundary of its declared type. An ordinary member starts at the next free byte.
+- A zero-width field still moves the next member to a boundary of its declared type, counted from the start of the struct.
+- The struct has alignment one. Its size is the number of bytes that hold the last occupied bit.
+
+```c
+struct __attribute__((packed)) Tight {
+    uint8_t tag : 5;
+    uint32_t len : 30;
+    uint16_t : 0;
+    uint8_t last;
+};
+```
+
+`tag` occupies bits 0 through 4 and `len` bits 5 through 34, across the 32-bit boundary. The zero-width field moves `last` from byte 5 to byte 6, the next multiple of two. The size is seven bytes. A handler reads `len` from the five bytes that hold it. The [serialized description](#serializing-a-layout) records such a field with offset 0, a five-byte span, first bit 5, and width 30.
+
+With the argument `packed`, the generator declares each of its 600 structs with the attribute and derives the layout from these rules.
+
+```sh
+./bit-field-layout 600 packed > check-packed-fields.c
+cc -std=c11 -O1 -DNATIVE_CALLER check-packed-fields.c -o check-packed-fields
+./check-packed-fields
+```
+
+GCC 15 and Clang 20 accept every static assertion on x86-64, and both programs return zero. Clang accepts the file for wasm32, where the export returns zero. Three changed rules fail under GCC. Ignoring a zero width fails 131 structs. Keeping the boundary rule of an unpacked struct fails 205. Aligning ordinary members to their size fails 154. The Windows x64 layout of a packed struct is outside these profiles.
+
 ### Padding bits beside a bit-field
 
 A group’s byte span can contain bits that belong to no field. An unnamed field of positive width leaves such bits, and so does a span that ends past the last field.
