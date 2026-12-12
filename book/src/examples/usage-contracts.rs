@@ -1,7 +1,7 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: callers with literal byte ranges only; symbolic ranges
-// and closures follow the chapter's rules without a model here.
+// shortcut: a named range conflicts unless the caller lists a disjointness fact;
+// deriving such facts and closures follow the chapter's rules without a model here.
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -158,13 +158,21 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A live loan in the caller. `bytes` is a half-open range, or `None` for the whole owner.
+/// A byte range of an owner: half-open bounds known at the call, or the names of the
+/// start and length arguments when the caller knows them only as variables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Range {
+    Known(u64, u64),
+    Named(&'static str, &'static str),
+}
+
+/// A live loan in the caller. `bytes` is `None` for the whole owner.
 #[derive(Clone, Debug, PartialEq)]
 struct Held {
     owner: &'static str,
     holder: &'static str,
     access: Access,
-    bytes: Option<(u64, u64)>,
+    bytes: Option<Range>,
     until: Until,
 }
 
@@ -175,6 +183,8 @@ struct Caller {
     moved: BTreeMap<&'static str, bool>,
     copyable: Vec<&'static str>,
     loans: Vec<Held>,
+    /// Pairs of ranges the caller has proved to share no byte.
+    disjoint: Vec<(Range, Range)>,
     /// The published contract of each function value, and whether it can run only once.
     functions: BTreeMap<&'static str, (Contract, bool)>,
 }
@@ -193,9 +203,11 @@ impl Caller {
     }
 
     /// Requires that no live loan on `owner` conflicts with a new access to `bytes`.
-    fn free(&self, owner: &str, wanted: Access, bytes: Option<(u64, u64)>) -> Result<(), String> {
-        let shares_a_byte = |held: Option<(u64, u64)>| match (held, bytes) {
-            (Some(a), Some(b)) => a.0.max(b.0) < a.1.min(b.1),
+    fn free(&self, owner: &str, wanted: Access, bytes: Option<Range>) -> Result<(), String> {
+        let shares_a_byte = |held: Option<Range>| match (held, bytes) {
+            (Some(Range::Known(a, b)), Some(Range::Known(c, d))) => a.max(c) < b.min(d),
+            // Two ranges that are not both known conflict unless the caller proved them apart.
+            (Some(a), Some(b)) => !self.disjoint.iter().any(|p| *p == (a, b) || *p == (b, a)),
             _ => true,
         };
         let conflict = |l: &&Held| {
@@ -211,12 +223,15 @@ impl Caller {
     /// A numeral argument is a number known at the call.
     fn call(&self, c: &Contract, args: &[&'static str], result: &'static str) -> Result<(Caller, Caller), String> {
         assert_eq!(c.uses.len(), args.len());
-        let number = |i: usize| args[i].parse::<u64>().map_err(|_| format!("{} is not a known number", args[i]));
+        let number = |i: usize| args[i].parse::<u64>().ok();
         let extent = |usage: &Use| match usage {
             Use::Borrow(_, Extent::Bytes { start, length }) => {
-                let (start, length) = (number(*start)?, number(*length)?);
+                let (Some(first), Some(count)) = (number(*start), number(*length)) else {
+                    return Ok(Some(Range::Named(args[*start], args[*length])));
+                };
+                let (start, length) = (first, count);
                 let end = start.checked_add(length).ok_or("a byte range wraps")?;
-                Ok::<_, String>(Some((start, end)))
+                Ok::<_, String>(Some(Range::Known(start, end)))
             }
             _ => Ok(None),
         };
@@ -258,8 +273,8 @@ impl Caller {
                     Some(inner) => {
                         // The producer proved containment. A caller that knows both ranges confirms it.
                         let inner = extent(&Use::Borrow(loan.access, inner))?;
-                        if let (Some(i), Some(b)) = (inner, borrowed) {
-                            if i.0 < i.1 && (i.0 < b.0 || i.1 > b.1) {
+                        if let (Some(Range::Known(i0, i1)), Some(Range::Known(b0, b1))) = (inner, borrowed) {
+                            if i0 < i1 && (i0 < b0 || i1 > b1) {
                                 return Err("a result retains bytes the call did not borrow".into());
                             }
                         }
@@ -412,6 +427,26 @@ mod tests {
             Ok(state)
         }).unwrap();
         assert_eq!(reading.call(&consume, &["a"], "x").unwrap_err(), "a is borrowed by a pending operation");
+    }
+
+    #[test]
+    fn ranges_known_only_by_name() {
+        let mut begin = contract(&bytes(Exclusive), &[]);
+        begin.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
+        let mut caller = owner(&["a"]);
+        caller.copyable.extend(["i", "n", "j", "m"]);
+        let (mut first, _) = caller.call(&begin, &["a", "i", "n"], "p").unwrap();
+        // Without a proof, a second named range may share a byte with the first.
+        assert_eq!(first.call(&begin, &["a", "j", "m"], "q").unwrap_err(), "a is borrowed by p");
+        assert_eq!(first.call(&begin, &["a", "0", "1"], "q").unwrap_err(), "a is borrowed by p");
+        // The proof names the two ranges, in either order.
+        first.disjoint.push((Range::Named("j", "m"), Range::Named("i", "n")));
+        let (both, _) = first.call(&begin, &["a", "j", "m"], "q").unwrap();
+        // It says nothing about a third range or about the whole owner.
+        assert_eq!(both.call(&begin, &["a", "i", "m"], "r").unwrap_err(), "a is borrowed by p");
+        assert_eq!(both.call(&contract(&[Use::Move], &[]), &["a"], "x").unwrap_err(), "a is borrowed by p");
+        // A range is never apart from itself.
+        assert_eq!(both.call(&begin, &["a", "i", "n"], "r").unwrap_err(), "a is borrowed by p");
     }
 
     #[test]
@@ -627,7 +662,9 @@ mod tests {
         let whole = contract(&[borrow(Exclusive)], &[]);
         assert_eq!(caller.call(&whole, &["a"], "w").unwrap_err(), "a is borrowed by v");
         assert_eq!(caller.rename("a", "b").unwrap_err(), "a is borrowed by v");
-        assert_eq!(caller.call(&write, &["a", "n", "1"], "w").unwrap_err(), "n is not a known number");
+        // A range known only by name conflicts until the caller proves it apart.
+        caller.copyable.push("n");
+        assert_eq!(caller.call(&write, &["a", "n", "1"], "w").unwrap_err(), "a is borrowed by v");
         caller.release("v").unwrap();
         caller.call(&write, &["a", "1", "1"], "w").unwrap();
         let unbound = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Static], &[]);
