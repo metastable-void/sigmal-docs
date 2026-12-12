@@ -142,6 +142,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 121 (settled) | [Can a result keep less than the range its call borrowed?](ownership.md#writing-and-publishing-a-usage-contract) | Yes. A retained loan may name a narrowed range, and the producer proves it lies inside the borrowed one. |
 | 122 (settled) | [How does a proof package abbreviate a natural number?](checked-interfaces.md#a-numeral-in-a-package) | As a numeral that names the zero and successor constructors and a count. It means the expansion and adds no trusted rule. |
 | 123 (settled) | [How does a layout description number the bits of a big-endian group?](ffi-layout.md#checking-a-big-endian-description) | From the least significant bit of the span read in the target’s byte order. Clang folds the generated check to zero for four big-endian targets. |
+| 124 (settled) | [Which layout does a bit-field group get on Windows x64?](ffi-layout.md#checking-other-targets-through-the-compiler) | The whole size of its declared type, so the next member starts after it. `long` has four bytes. Clang folds the Windows description to zero for two Windows targets. |
 
 ## Core and proof checking
 

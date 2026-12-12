@@ -1,6 +1,6 @@
 //! Serializes record layouts and turns the decoded bytes into a C check.
 //! Test with `rustc --edition=2021 --test layout-description.rs -o check-layout`.
-//! As a program, `layout-description x86_64|wasm32|ppc64 [shifted]` prints a C file.
+//! As a program, `layout-description x86_64|wasm32|ppc64|win64 [shifted]` prints a C file.
 //! `shifted` moves one bit-field by a bit, which only the run-time check can see.
 // shortcut: a union is checked at the top level only, and the big-endian check is
 // folded by Clang rather than run; add nested-union masks and an emulator when needed.
@@ -199,7 +199,11 @@ struct Ops { int (*open)(const char *); void (*close)(int); };\n";
 
 /// The serialized layouts of the declared types on one target.
 fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
-    let long = if target == "wasm32" { 4 } else { 8 };
+    // `long` is four bytes on wasm32 and on Windows x64. A pointer is four bytes on wasm32 only.
+    let long = if matches!(target, "wasm32" | "win64") { 4 } else { 8 };
+    let word = if target == "wasm32" { 4 } else { 8 };
+    // The Microsoft layout gives a bit-field group the whole size of its declared type.
+    let after = if target == "win64" { 4 } else { 2 };
     // Fields are written with their little-endian first bit. A big-endian compiler
     // fills each group from its high bit, which mirrors the position in the span.
     let big = target == "ppc64";
@@ -211,7 +215,7 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
     let code = if shifted { 6 } else { 7 };
     let records = vec![
         ("struct Header", header()),
-        ("struct Sparse", make(0, 4, 4, vec![("kind", 0, bits(0, 3, 0)), ("code", 0, bits(code, 9, 0)), ("guard", 2, int(1, 0))])),
+        ("struct Sparse", make(0, 2 * after, 4, vec![("kind", 0, bits(0, 3, 0)), ("code", 0, bits(code, 9, 0)), ("guard", after, int(1, 0))])),
         ("struct Flags", make(0, 4, 4, vec![("delta", 0, field(1, 0, 5, 1)),
                                             ("on", 0, field(1, 5, 1, 0))])),
         ("struct Wide", make(0, 2 * long + 16, long, vec![
@@ -221,26 +225,26 @@ fn layouts(target: &str, shifted: bool) -> Vec<(&'static str, Vec<u8>)> {
             ("h", 2 * long + 8, Array(vec![Uint(3), header()])),
         ])),
         ("union Cell", make(1, 4, 4, vec![("word", 0, int(4, 0)), ("bytes", 0, Array(vec![Uint(2), Uint(4), Uint(1), int(1, 0)]))])),
-        ("struct Frame", make(0, 2 * long, long, vec![
-            ("used", 0, int(long, 0)),
-            ("tag", long, int(1, 0)),
-            ("data", long + 1, Array(vec![Uint(8), Uint(1), int(1, 0)])),
+        ("struct Frame", make(0, 2 * word, word, vec![
+            ("used", 0, int(word, 0)),
+            ("tag", word, int(1, 0)),
+            ("data", word + 1, Array(vec![Uint(8), Uint(1), int(1, 0)])),
         ])),
-        ("struct Ops", make(0, 2 * long, long, vec![
-            ("open", 0, Array(vec![Uint(7), Uint(long)])),
-            ("close", long, Array(vec![Uint(7), Uint(long)])),
+        ("struct Ops", make(0, 2 * word, word, vec![
+            ("open", 0, Array(vec![Uint(7), Uint(word)])),
+            ("close", word, Array(vec![Uint(7), Uint(word)])),
         ])),
-        ("struct Reg", make(0, 4, 4, vec![
+        ("struct Reg", make(0, 2 * after, 4, vec![
             ("ready", 0, Array(vec![Uint(6), bits(0, 1, 0)])),
             ("mode", 0, Array(vec![Uint(6), bits(1, 3, 0)])),
             ("count", 0, Array(vec![Uint(6), bits(4, 12, 0)])),
-            ("tail", 2, int(1, 0)),
+            ("tail", after, int(1, 0)),
         ])),
-        ("struct Node", make(0, 16 + 2 * long, 8, vec![
-            ("name", 0, Array(vec![Uint(4), Uint(long)])),
+        ("struct Node", make(0, 16 + 2 * word, 8, vec![
+            ("name", 0, Array(vec![Uint(4), Uint(word)])),
             ("weight", 8, Array(vec![Uint(5), Uint(8)])),
             ("scale", 16, Array(vec![Uint(5), Uint(4)])),
-            ("next", 16 + long, Array(vec![Uint(4), Uint(long)])),
+            ("next", 16 + word, Array(vec![Uint(4), Uint(word)])),
         ])),
     ];
     records.into_iter().map(|(ty, top)| {
