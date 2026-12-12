@@ -1,6 +1,6 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: callers with literal byte ranges only; symbolic ranges, loops,
+// shortcut: callers with literal byte ranges only; symbolic ranges
 // and closures follow the chapter's rules without a model here.
 use std::collections::BTreeMap;
 
@@ -159,7 +159,7 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 }
 
 /// A live loan in the caller. `bytes` is a half-open range, or `None` for the whole owner.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Held {
     owner: &'static str,
     holder: &'static str,
@@ -289,6 +289,28 @@ impl Caller {
         state
     }
 
+    /// Checks a loop that may run any number of times. `body` takes the state at the top
+    /// of one iteration to the state at its end. The result holds before every iteration
+    /// and after the loop: it is the first joined state that the body leaves unchanged.
+    fn repeat(&self, body: impl Fn(&Caller) -> Result<Caller, String>) -> Result<Caller, String> {
+        let mut entry = self.clone();
+        loop {
+            let mut next = entry.join(&body(&entry)?);
+            let mut distinct: Vec<Held> = Vec::new();
+            for loan in next.loans.drain(..) {
+                if !distinct.contains(&loan) {
+                    distinct.push(loan);
+                }
+            }
+            next.loans = distinct;
+            // Bindings only become unusable and loans only accumulate, so this ends.
+            if next.moved == entry.moved && next.loans == entry.loans {
+                return Ok(next);
+            }
+            entry = next;
+        }
+    }
+
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
@@ -355,6 +377,41 @@ mod tests {
         assert!(well_formed(&unsourced).unwrap_err().contains("does not keep"));
         unsourced.callbacks[0].from = vec![];
         assert!(well_formed(&unsourced).unwrap_err().contains("one source"));
+    }
+
+    #[test]
+    fn a_loop_holds_its_state_before_every_iteration() {
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let consume = contract(&[Use::Move], &[]);
+        let start = owner(&["a"]);
+        // A view taken and released inside the body leaves the owner free after the loop.
+        let after = start.repeat(|top| {
+            let (mut state, _) = top.call(&view, &["a"], "v")?;
+            state.release("v")?;
+            Ok(state)
+        }).unwrap();
+        after.call(&consume, &["a"], "x").unwrap();
+        // A body that moves the owner cannot run a second time.
+        let moved = start.repeat(|top| Ok(top.call(&consume, &["a"], "x")?.0));
+        assert_eq!(moved.unwrap_err(), "a was moved");
+        // Each iteration starts a write on the same bytes, so the second start meets the first loan.
+        let mut begin = contract(&bytes(Exclusive), &[]);
+        begin.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
+        let started = start.repeat(|top| {
+            let (mut state, _) = top.call(&begin, &["a", "0", "4"], "pending")?;
+            state.release("pending")?;
+            Ok(state)
+        });
+        assert_eq!(started.unwrap_err(), "a is borrowed by a pending operation");
+        // Shared reads left with the executor accumulate without conflict, and the owner stays lent.
+        let mut read = contract(&bytes(Shared), &[]);
+        read.success.retains.push(Loan { from: 0, access: Shared, until: Until::Completion, narrowed: None });
+        let reading = start.repeat(|top| {
+            let (mut state, _) = top.call(&read, &["a", "0", "4"], "pending")?;
+            state.release("pending")?;
+            Ok(state)
+        }).unwrap();
+        assert_eq!(reading.call(&consume, &["a"], "x").unwrap_err(), "a is borrowed by a pending operation");
     }
 
     #[test]
