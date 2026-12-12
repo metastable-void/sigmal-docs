@@ -146,6 +146,7 @@ The [implementation gaps](implementation-gaps.md) track the remaining cases by t
 | 125 (settled) | [Where do bit-fields go on a big-endian target and under the Microsoft rule?](ffi-layout.md#bit-fields-on-big-endian-targets-and-windows-x64) | Big-endian targets keep both rules with bits counted from the high end. The Microsoft rule shares a unit only between fields whose types have one size. GCC and Clang run it under `-mms-bitfields`. |
 | 126 (settled) | [Can a callback retain a loan on an argument its callee supplies?](ownership.md#writing-and-publishing-a-usage-contract) | Only where the callback entry sets `retains`. Both outcomes of the callee then keep a loan on the source parameter, so the caller sees it on the result. |
 | 127 (settled) | [How does a serialized binding pass a record by value?](ffi.md#serializing-a-binding-description) | As form 3 with the record of a layout description. On x86-64 System V a generated caller agrees with a C implementation for a record in registers and one in memory. |
+| 128 (settled) | [How does a record cross a Wasm boundary by value?](ffi.md#serializing-a-binding-description) | A record that holds one scalar is passed as that scalar. Any other record is passed by address, and such a result uses a leading address parameter. |
 
 ## Core and proof checking
 

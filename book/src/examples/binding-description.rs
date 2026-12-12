@@ -32,7 +32,32 @@ fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
         // shortcut: a record by value holds integer and floating-point members and is
         // named after them; add nested records and the Wasm lowering with their rules.
         [Uint(3), record] if !wasm => format!("struct {}", by_value(record)?.0),
+        [Uint(3), _] if wasm => single(rep)?.map_or("i32".to_string(), |scalar| scalar.0),
         _ => return Err("representation outside the target's calling convention".into()),
+    })
+}
+
+/// The Wasm value type and size of a record that holds one scalar and nothing else.
+/// Such a record is passed as that scalar. Every other record is passed by address.
+fn single(rep: &Item) -> Checked<Option<(String, u64)>> {
+    Ok(match list(rep)? {
+        [Uint(0), Uint(bytes @ (4 | 8)), _] => Some((format!("i{}", bytes * 8), *bytes)),
+        [Uint(5), Uint(bytes @ (4 | 8))] => Some((format!("f{}", bytes * 8), *bytes)),
+        [Uint(2), Uint(1), _, element] => single(element)?,
+        [Uint(3), record] => {
+            let [Uint(0 | 1), Uint(size), _, members] = list(record)? else { return Err("record expected".into()) };
+            match list(members)? {
+                [member] => match list(member)? {
+                    // An over-aligned member leaves padding, so the record is larger than its scalar.
+                    [Text(_), Uint(0), rep] => single(rep)?.filter(|scalar| scalar.1 == *size),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        // shortcut: narrow integers and bit-fields are refused; add them with a fixture.
+        [Uint(0 | 1), ..] => return Err("this member is not lowered here".into()),
+        _ => None,
     })
 }
 
@@ -182,7 +207,12 @@ fn check_wasm(b: &Binding, dump: &str) -> Checked<()> {
     let signature = signature.and_then(|r| r.split(' ').next().map(str::to_string)).ok_or("function without a type")?;
     let found = find(format!("- type[{signature}] ")).and_then(|l| after(&l, "] ")).ok_or("missing type")?;
     let parameters = b.parameters.iter().map(|p| scalar(p, true)).collect::<Checked<Vec<_>>>()?;
-    let wanted = format!("({}) -> {}", parameters.join(", "), scalar(&b.result, true)?);
+    // A record result that is no lone scalar returns through a leading address parameter.
+    let wanted = if matches!(list(&b.result)?, [Uint(3), ..]) && single(&b.result)?.is_none() {
+        format!("({}) -> nil", [vec!["i32".to_string()], parameters].concat().join(", "))
+    } else {
+        format!("({}) -> {}", parameters.join(", "), scalar(&b.result, true)?)
+    };
     if found != wanted {
         return Err(format!("{} has type {found}, and the binding says {wanted}", b.name));
     }
@@ -219,6 +249,40 @@ fn by_value_import(name: &str, variant: &str) -> Vec<u8> {
     bytes
 }
 
+/// Wasm exports that take or return a record. `unpadded` describes the over-aligned
+/// record of `al` without its padding.
+fn wasm_record(name: &str, variant: &str) -> Checked<Vec<u8>> {
+    let text = |s: &str| Text(s.into());
+    let float = |bytes| Array(vec![Uint(5), Uint(bytes)]);
+    let record = |size: u64, align: u64, members: Vec<Item>| {
+        let members = members.into_iter().enumerate().map(|(i, rep)| {
+            let offset = if i == 2 { 8 } else { 4 * i as u64 };
+            Array(vec![text(&format!("m{i}")), Uint(offset), rep])
+        });
+        Array(vec![Uint(3), Array(vec![Uint(0), Uint(size), Uint(align), Array(members.collect())])])
+    };
+    let one = record(8, 8, vec![float(8)]);
+    let size = record(16, 8, vec![int(4), int(4), float(8)]);
+    let (parameter, result) = match name {
+        "one" => (one, float(8)),
+        "nest" => (record(8, 8, vec![one]), float(8)),
+        "arr1" => (record(4, 4, vec![Array(vec![Uint(2), Uint(1), Uint(4), float(4)])]), float(4)),
+        "two" => (record(8, 4, vec![int(4), int(4)]), int(4)),
+        "size" => (size, float(8)),
+        "al" => (record(if variant == "unpadded" { 8 } else { 16 }, 16, vec![float(8)]), float(8)),
+        "rone" => (float(8), one),
+        "rsize" => (int(4), size),
+        _ => return Err("unknown record export".into()),
+    };
+    let binding = Array(vec![
+        text("sigmal-binding"), Uint(1), Uint(0), text("recordExport"), text("wasm32-unknown-unknown"), text("wasm"), text(name),
+        Array(vec![]), Array(vec![]), Array(vec![parameter]), result, Array(vec![]), text("recordHandler"),
+    ]);
+    let mut bytes = Vec::new();
+    encode(&binding, &mut bytes);
+    Ok(bytes)
+}
+
 /// An import of `double scale(double, float)`. `single` claims a `float` result.
 fn scale(wasm: bool, variant: &str) -> Vec<u8> {
     let text = |s: &str| Text(s.into());
@@ -245,6 +309,13 @@ fn main() {
         "native-scale" => println!("{}", c_caller(&read(&scale(false, variant(2))).unwrap(), "3.0").unwrap()),
         "native-area" => println!("{}", c_caller(&read(&by_value_import("area", variant(2))).unwrap(), "13.5").unwrap()),
         "native-total" => println!("{}", c_caller(&read(&by_value_import("total", "")).unwrap(), "9").unwrap()),
+        "wasm-record" => {
+            let binding = read(&wasm_record(variant(3), variant(4)).unwrap()).unwrap();
+            if let Err(message) = check_wasm(&binding, &std::fs::read_to_string(variant(2)).unwrap()) {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
         "wasm-scale" => {
             let binding = read(&scale(true, variant(3))).unwrap();
             assert!(!binding.export);

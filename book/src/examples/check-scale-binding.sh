@@ -51,4 +51,31 @@ wasm-ld --no-entry --export=twice --allow-undefined user.o -o user.wasm
 wasm-objdump -x user.wasm > user.txt
 ./binding-description wasm-scale user.txt
 if ./binding-description wasm-scale user.txt single 2>/dev/null; then exit 1; fi
+
+# Records at a Wasm boundary. A record that holds one scalar is passed as that scalar.
+# Any other record is passed by address, and a record result uses a leading address.
+cat > wasm-records.c <<'C'
+#include <stdint.h>
+struct One { double d; };
+struct Nest { struct One o; };
+struct Arr1 { float f[1]; };
+struct Two { uint32_t a, b; };
+struct Size { uint32_t w, h; double s; };
+struct Al { _Alignas(16) double d; };
+double one(struct One v) { return v.d; }
+double nest(struct Nest v) { return v.o.d; }
+float arr1(struct Arr1 v) { return v.f[0]; }
+uint32_t two(struct Two v) { return v.a + v.b; }
+double size(struct Size v) { return v.w * v.h * v.s; }
+double al(struct Al v) { return v.d; }
+struct One rone(double d) { struct One v = {d}; return v; }
+struct Size rsize(uint32_t a) { struct Size v = {a, a, 1.0}; return v; }
+C
+clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -O1 -c wasm-records.c -o wasm-records.o
+wasm-ld --no-entry --export-all wasm-records.o -o wasm-records.wasm
+wasm-objdump -x wasm-records.wasm > wasm-records.txt
+for name in one nest arr1 two size al rone rsize; do
+    ./binding-description wasm-record wasm-records.txt "$name"
+done
+if ./binding-description wasm-record wasm-records.txt al unpadded 2>/dev/null; then exit 1; fi
 printf '%s\n' 'The native caller and the Wasm import agree with the binding.'
