@@ -109,7 +109,7 @@ The example assumes the symbol carrier and the [resolved brand for `Nat`](core/k
 | An unused local claiming `Eq Nat 0 1` by reflexivity, followed by a valid witness at zero | Reject the local before reducing the initializer. |
 | `p` under the binders `n : Nat` and `p : Eq Nat 0 n` | Return the bound variable at its original type. |
 
-These checks start with resolved declarations and terms. A [two-field example](core/kernel-records.md#checking-a-function-that-projects-one-field) distinguishes a proof about a field from a proof about a separate parameter. The [linked function example](#a-package-with-a-function-premise) separately exercises the byte format and import resolution.
+These checks start with resolved declarations and terms. A [two-field example](core/kernel-records.md#checking-a-function-that-projects-one-field) distinguishes a proof about a field from a proof about a separate parameter. The [linked record example](#a-package-with-a-record-premise) exercises the byte format and import resolution.
 
 ## Checking a separately supplied value
 
@@ -494,6 +494,34 @@ Three client packages import that producer by digest. In each client the evidenc
 | `Unary.Zero` | A constant function returning `Same.Refl Unary Unary.Zero` | The application proves `P Unary.Zero`. |
 | `Unary.Next Unary.Zero` | The same function | The argument fails type checking. Its result proves `P Unary.Zero`. |
 | `Unary.Next Unary.Zero` | Only the signature `Unary -> P (Unary.Next Unary.Zero)` | The packages link, but the fixture stops at the [missing body](#when-a-library-omits-a-definitions-body). |
+
+### A package with a record premise
+
+Keep the two structural families and `P n` from the [function example](#a-package-with-a-function-premise). This time the imported definition takes its proof in a record.
+
+```sigmal
+fromFacts = \ (n : Unary) (facts : &{ zero : P n; }) -> P n = facts.zero;
+fromFacts
+```
+
+The producer writes the record type in form 7 and the projection in form 9. The consumer names the imported function in form 16 and supplies a record literal in form 8. The [Rust reader](../examples/proof-records.rs) links the two packages, checks scopes and assigns one slot per distinct tagged key across the joined terms. In the package, a field type sees the earlier fields. Each initializer sees only the enclosing scope. The elaborator has already translated [references to earlier initializers](core/syntax.md#scope-of-record-initializers) into local bindings.
+
+The [replay script](../examples/check-identity-source.sh) requires the expected `Unary` and `Same` declarations. It sends the declared type, the lambda annotations, the selected key, the arguments and the claim to the [projection check](core/kernel-records.md#checking-a-function-that-projects-one-field). No host implementation runs.
+
+| Input | Outcome |
+| --- | --- |
+| `Unary.Zero` and `&{ zero = Same.Refl Unary Unary.Zero; }` | The returned proof checks at `P Unary.Zero`. |
+| The successor of zero with the same initializer | The literal requires a proof at one. Reflexivity at zero fails. |
+| The valid call at zero with the claim changed to `P (Unary.Next Unary.Zero)` | The result fails to match the claim. |
+| The projection selects `Zero` | There is no such field in the declared type. |
+| The lambda annotation alone calls the field `other` | The two record types differ. |
+| The literal supplies a byte key containing `zero`, or an extra field | The keys fail the literal check. |
+| The literal repeats a key | The Rust scope checker rejects the duplicate. |
+| The field refers to a client declaration of `P (Unary.Next Unary.Zero)` with no body | The packages link. The [missing body](#when-a-library-omits-a-definitions-body) leaves the premise undischarged. |
+
+A second producer takes `n : Unary` and `r : &{ a : Unary; zero : P a; }`. It returns `r.a`. The consumer lists `zero` first and supplies reflexivity at zero. With `a = Unary.Zero` the call checks. With `a = Unary.Next Unary.Zero` the unused proof fails. If the producer returns `r.zero` and promises `P n`, its definition fails even when the caller happens to pass zero for both `n` and `a`. The definition has to work for every `n`.
+
+This fixture handles a projection as the function body. It reports incomplete replay for a body returning the whole record or for an initializer it cannot translate, even in an unselected field. The [branded natural-number example](#forwarding-a-premise-through-a-record) checks the standard carrier separately under its profile assumptions.
 
 ### A numeral in a package
 

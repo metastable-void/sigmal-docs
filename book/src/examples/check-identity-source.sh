@@ -209,6 +209,49 @@ cat >> SourceRun.agda <<'AGDA'
   one = App (var 2) (var 3)
   atOne : request oneUse refl (atEndpoints (var 1) (var 4) (var 3) one) ≡ ready rejected
   atOne = refl
+
+module RecordCases where
+  import RecordProjectionReplay as R
+  import FamilyConstructors as F
+  open import RecordFieldComparison using (Field; labelled; Attempt; done)
+  import RecordFieldComparison as Rows
+
+  use : (ds : List Declaration) → ds ≡ expectedDeclarations zeroFirst →
+        R.Selector → Term → List Field → List Field → Term → Result (Attempt Bool)
+  use ds refl fn n row entries claim = contextAfter 2 nil ds F.>>= λ Γ →
+    ready (R.call 2 Γ fn n row entries claim)
+AGDA
+./proof-package --record-checks >> SourceRun.agda
+cat >> SourceRun.agda <<'AGDA'
+  supplied : valid ≡ ready (done true)
+  supplied = refl
+
+  at-one : falseProof ≡ ready Rows.invalid
+  at-one = refl
+
+  different-name : wrongKey ≡ ready Rows.invalid
+  different-name = refl
+
+  changed-row : wrongAnnotation ≡ ready (done false)
+  changed-row = refl
+
+  not-text : byteKey ≡ ready Rows.invalid
+  not-text = refl
+
+  too-many-fields : extraField ≡ ready Rows.invalid
+  too-many-fields = refl
+
+  changed-claim : changedClaim ≡ ready (done false)
+  changed-claim = refl
+
+  by-key : reversed ≡ ready (done true)
+  by-key = refl
+
+  check-both : unusedProof ≡ ready Rows.invalid
+  check-both = refl
+
+  check-generically : wrongEndpoint ≡ ready Rows.invalid
+  check-generically = refl
 AGDA
 
 printf '\nmodule ImplicitResult where\n' >> SourceRun.agda

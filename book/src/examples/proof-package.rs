@@ -532,7 +532,7 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
         [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
         [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
         [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
-        _ => return Err("form without a replay spelling".into()),
+        _ => return Err("form without a replay spelling, so replay is incomplete".into()),
     })
 }
 
@@ -568,19 +568,19 @@ fn successor_level(i: u8) -> Checked<String> {
 
 const MISSING_BODY: &str = "opaque definition supplies no evidence for closed replay under first";
 
-/// Prints the package as the term text that the Agda replay fixture reads.
-fn to_agda(p: &Package) -> Checked<String> {
+fn telescope(binders: &[Item], result: &Item, slots: &[Item], locals: u64) -> Checked<String> {
+    Ok(match binders {
+        [] => format!("(result {})", agda_term(result, slots, locals)?),
+        [first, rest @ ..] => format!("(bind {} {})", agda_term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
+    })
+}
+
+fn agda_families(p: &Package) -> Checked<(String, Vec<Item>)> {
     if p.profile != "first" {
         return Err("unknown kernel profile, so replay is incomplete".into());
     }
     // Global slots in declaration order: each family, then its constructors, then the definitions.
     let mut slots: Vec<Item> = Vec::new();
-    fn telescope(binders: &[Item], result: &Item, slots: &[Item], locals: u64) -> Checked<String> {
-        Ok(match binders {
-            [] => format!("(result {})", agda_term(result, slots, locals)?),
-            [first, rest @ ..] => format!("(bind {} {})", agda_term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
-        })
-    }
     let mut declarations = String::new();
     for (n, family) in p.families.iter().enumerate() {
         let binders = list(&family[0])?;
@@ -597,6 +597,12 @@ fn to_agda(p: &Package) -> Checked<String> {
         }
         declarations += &format!("(decl {header} ({constructors}[])) ∷ ");
     }
+    Ok((declarations, slots))
+}
+
+/// Prints the package as the term text that the Agda replay fixture reads.
+fn to_agda(p: &Package) -> Checked<String> {
+    let (declarations, mut slots) = agda_families(p)?;
     let (mut lets, mut close) = (String::new(), String::new());
     for (n, definition) in p.definitions.iter().enumerate() {
         let [ty, body] = &definition[..] else { return Err(MISSING_BODY.into()) };
@@ -795,7 +801,13 @@ fn premise_clients(producer: &[u8]) {
     }
 }
 
+#[path = "proof-records.rs"]
+mod records;
+
 fn main() {
+    if std::env::args().any(|a| a == "--record-checks") {
+        return records::checks();
+    }
     let mut bytes = closed_identity();
     if std::env::args().any(|a| a == "--linked") {
         // Start from the client package and fetch its import by digest.
