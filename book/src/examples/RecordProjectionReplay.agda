@@ -254,46 +254,53 @@ module OpenPositions where
   wrong-child = refl
 
   module Generated where
-    open import FunctionTyping using (Valid; _⊢_∶_)
-    open import FunctionChecking using (Typed; module ReplayEvidence)
+    open import FunctionTyping using (Valid; _⊢_∶_; typeFormed; convert; local)
+    open import FunctionChecking using (Typed; yes; no; module ReplayEvidence)
     open ReplayEvidence using (checked)
-    open import FunctionConversion using (both)
+    open import FunctionNormalization using (answer; complete; exhausted)
     import FunctionChildren as H
-    import PositiveFields as P
 
-    -- A missing route or a shape outside this fragment produces no hypothesis.
-    build : ∀ {Δ T M rec f F} → Valid Δ → Δ ⊢ rec ∶ H.Rec T M → Δ ⊢ f ∶ F →
-            P.Report → Maybe (Σ Term (Typed Δ))
-    build {T = T} {M} {rec} {f} {F} g u v (P.valid (just r)) with H.read T F r
-    ... | just (h , both refl c) = just (H.hypTerm h M rec f , H.hypType h M f ,
-                                         H.correct {M = M} c g u v)
-    ... | nothing = nothing
-    build _ _ _ _ = nothing
+    -- The fixture takes a parameter context. No local can stand for the family.
+    parameters : Context → Bool
+    parameters nil = true
+    parameters (param Δ _) = parameters Δ
+    parameters (local _ _ _) = false
+
+    build : ∀ {Δ i M rec f F} → Nat → Valid Δ → Δ ⊢ rec ∶ H.Rec (var i) M → Δ ⊢ f ∶ F →
+            Attempt (Maybe (Σ Term (Typed Δ)))
+    build {i = i} {M} {rec} {f} k g u v with WithBudget.service k g (typeFormed g v)
+    ... | exhausted _ = pending
+    ... | complete (answer F p _ eq) with H.classify i F
+    ...   | no _ = invalid
+    ...   | yes (H.ordinary _) = done nothing
+    ...   | yes (H.recursive {h = h} c _) =
+      done (just (H.hypTerm h M rec f , H.hypType h M f ,
+                  H.correct {M = M} c g u (convert v p eq)))
 
     -- The field is newest. The recursor, motive and tree occupy consecutive slots.
-    checkField : Context → Nat → P.Shape → Term → Attempt (Maybe Bool)
-    checkField Δ i shape wanted =
+    checkField : Nat → Context → Nat → Term → Attempt (Maybe Bool)
+    checkField k Δ i wanted with parameters Δ
+    ... | false = invalid
+    ... | true =
       let T = var (suc (suc i))
           M = var (suc i)
-      in andThen (decision (WithBudget.replay 0 Δ (H.Rec T M) (var i))) λ { (checked g _ r) →
-         andThen (decision (WithBudget.infer 0 g (var 0))) λ { (_ , p) →
-         verify (build {M = M} g r p (P.classify shape)) } }
+      in andThen (decision (WithBudget.replay k Δ (H.Rec T M) (var i))) λ { (checked g _ r) →
+         andThen (decision (WithBudget.infer k g (var 0))) λ { (_ , p) →
+         andThen (build {M = M} k g r p) verify } }
       where
         verify : Maybe (Σ Term (Typed Δ)) → Attempt (Maybe Bool)
         verify nothing = done nothing
         verify (just (t , A , _)) =
-          andThen (acceptsType 0 Δ A wanted and typed 0 Δ wanted t) λ b → done (just b)
+          andThen (acceptsType k Δ A wanted and typed k Δ wanted t) λ b → done (just b)
 
-    straight : checkField (param calls (var 2)) 1 P.recursive
-               (App (var 2) (var 0)) ≡ done (just true)
+    directGoal = App (var 2) (var 0)
+    straight : checkField 0 (param calls (var 2)) 1 directGoal ≡ done (just true)
     straight = refl
 
-    one = P.pi P.ordinary P.recursive
-    selected-position : checkField Γ 3 one (Pi domain (atChild 0)) ≡ done (just true)
+    selected-position : checkField 0 Γ 3 (Pi domain (atChild 0)) ≡ done (just true)
     selected-position = refl
 
     -- (s : Shape) → P s → T
-    twice = P.pi P.ordinary one
     pair = param calls (Pi (var 4) (Pi (App (var 4) (var 0)) (var 4)))
     applied : Nat → Nat → Term
     applied x y = App (App (var 2) (var x)) (var y)
@@ -301,18 +308,15 @@ module OpenPositions where
     goal t = App (var 4) t
     pairGoal = Pi (var 5) (Pi (App (var 5) (var 0)) (goal (applied 1 0)))
 
-    dependent-arguments : checkField pair 1 twice pairGoal ≡ done (just true)
+    dependent-arguments : checkField 0 pair 1 pairGoal ≡ done (just true)
     dependent-arguments = refl
-
-    too-short : checkField pair 1 one pairGoal ≡ done nothing
-    too-short = refl
 
     -- With two arguments of the same type, both orders select a tree.
     square = param calls (Pi (var 4) (Pi (var 5) (var 4)))
     squareGoal : Term → Term
     squareGoal t = Pi (var 5) (Pi (var 6) (goal t))
 
-    in-order : checkField square 1 twice (squareGoal (applied 1 0)) ≡ done (just true)
+    in-order : checkField 0 square 1 (squareGoal (applied 1 0)) ≡ done (just true)
     in-order = refl
 
     swapped = applied 0 1
@@ -324,3 +328,36 @@ module OpenPositions where
 
     wrong-order : typed 0 square (squareGoal (applied 1 0)) reversedCall ≡ invalid
     wrong-order = refl
+
+    -- Expose the field type before deciding whether it contains a child.
+    appliedType : Nat → Term → Attempt (Maybe Bool)
+    appliedType k body = checkField k (param calls (App (Lam (U 0) (U 0) body) (var 2))) 1 directGoal
+
+    unfinished : appliedType 0 (var 0) ≡ pending
+    unfinished = refl
+
+    exposed : appliedType 1 (var 0) ≡ done (just true)
+    exposed = refl
+
+    discarded : appliedType 1 (var 5) ≡ done nothing
+    discarded = refl
+
+    independent : checkField 0 (param calls (Pi (var 4) (App (var 4) (var 0)))) 1 directGoal
+                  ≡ done nothing
+    independent = refl
+
+    negative : appliedType 1 (Pi (var 0) (var 1)) ≡ invalid
+    negative = refl
+
+    -- (T → Shape) → T and G T are both well-formed field types.
+    double = Pi (Pi (var 2) (var 5)) (var 3)
+    family = param calls (Pi (U 0) (U 0))
+    nested = App (var 0) (var 3)
+    formed : (typed 0 calls (U 0) double and typed 0 family (U 0) nested) ≡ done true
+    formed = refl
+
+    double-negative : checkField 0 (param calls double) 1 directGoal ≡ invalid
+    double-negative = refl
+
+    nested-family : checkField 0 (param family nested) 2 directGoal ≡ invalid
+    nested-family = refl

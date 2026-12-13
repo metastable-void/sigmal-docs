@@ -2,32 +2,79 @@
 
 module FunctionChildren where
 
-open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms
 open import FunctionTyping using (Context; param; Valid; param✓; _⊢_∶_; variable′; hereP; apply′;
                                  lambda; product; typeFormed; Formed; productParts; atLevel;
                                  renameTyped; weakenP)
-open import FunctionConversion using (Both; both; U)
-open import FunctionChecking using (yes; no)
+open import FunctionConversion using (Both; both; U; Empty)
+open import FunctionChecking using (Decide; yes; no)
 open import FunctionNormalization using (termEq)
-open import Agda.Builtin.Sigma using (Σ; _,_)
+open import ConstructorScope using (Preimage; remove; under-skip; skip; suc-injective; varIndex;
+                                   firstField; laterFields; nodeFields)
+open import Agda.Builtin.Unit using (⊤; tt)
+open import Agda.Builtin.Sigma using (_,_)
 open import FunctionBinders using (Header; bind; signature; subHeader) renaming (result to endAt)
 open import LocalDefinitions using (dropRaised; expandShift)
 import PositiveFields as P
 
--- Consume a route from the positivity check, after fixing the uniform parameters.
+-- After fixing the parameters, a child has a path of zero or more applications.
 data Child (T : Term) : P.Route → Header → Set where
   direct : Child T P.child (endAt T)
   under : ∀ {A r h} → Child (ren suc T) r h → Child T (P.argument r) (bind A h)
 
-read : ∀ T F r → Maybe (Σ Header (λ h → Both (signature h ≡ F) (Child T r h)))
-read T F P.child with termEq T F
-... | yes refl = just (_ , both refl direct)
-... | no _ = nothing
-read T (Pi A B) (P.argument r) with read (ren suc T) B r
-... | just (h , both refl c) = just (bind A h , both refl (under c))
-... | nothing = nothing
-read _ _ _ = nothing
+-- Domains may depend on earlier arguments, but none may mention T.
+Clean : Nat → Header → Set
+Clean i (endAt _) = ⊤
+Clean i (bind A h) = Both (Preimage i A) (Clean (suc i) h)
+
+data Admitted (i : Nat) : Term → Set where
+  ordinary : ∀ {F} → Preimage i F → Admitted i F
+  recursive : ∀ {r h} → Child (var i) r h → Clean i h → Admitted i (signature h)
+
+-- A recursive field cannot also be classified as ordinary.
+miss : ∀ i j → skip i j ≡ i → Empty
+miss zero j ()
+miss (suc i) zero ()
+miss (suc i) (suc j) eq = miss i j (suc-injective eq)
+
+needs-self : ∀ {i r h} → Child (var i) r h → Preimage i (signature h) → Empty
+needs-self {i} direct p with varIndex {k = i} p
+... | j , eq = miss i j eq
+needs-self {i} (under c) p =
+  needs-self c (firstField {k = i} (laterFields {k = i} (nodeFields {k = i} p)))
+
+parts : ∀ {i F A B} → Admitted i F → F ≡ Pi A B →
+        Both (Preimage i A) (Admitted (suc i) B)
+parts {i} (ordinary (Pi a b , refl)) refl =
+  both (a , refl) (ordinary (b , sym (under-skip inner i b)))
+parts (recursive direct _) ()
+parts (recursive (under c) (both p q)) refl = both p (recursive c q)
+
+other : ∀ i F → (∀ A B → F ≡ Pi A B → Empty) → Decide (Admitted i F)
+other i F notPi with termEq (var i) F
+... | yes refl = yes (recursive direct tt)
+... | no ne with remove i F
+...   | yes p = yes (ordinary p)
+...   | no missing = no (refute refl)
+  where
+    refute : ∀ {G} → F ≡ G → Admitted i G → Empty
+    refute refl (ordinary p) = missing p
+    refute e (recursive direct _) = ne (sym e)
+    refute e (recursive (under _) _) = notPi _ _ e
+
+-- The route and the absence witnesses both come from the normalized type.
+classify : ∀ i F → Decide (Admitted i F)
+classify i (Pi A B) with P.checkBoth (remove i A) (classify (suc i) B)
+... | no bad = no λ x → bad (parts x refl)
+... | yes (both p (recursive c q)) = yes (recursive (under c) (both p q))
+... | yes (both (A′ , a) (ordinary (B′ , b))) =
+  yes (ordinary (Pi A′ B′ , cong₂ Pi a (under-skip inner i B′ ∙ b)))
+classify i F@(var _) = other i F λ _ _ ()
+classify i F@(node (universe _) _) = other i F λ _ _ ()
+classify i F@(node (constant _) _) = other i F λ _ _ ()
+classify i F@(node lam _) = other i F λ _ _ ()
+classify i F@(node app _) = other i F λ _ _ ()
+classify i F@(node def _) = other i F λ _ _ ()
 
 call : Term → Term
 call f = App (ren suc f) (var 0)

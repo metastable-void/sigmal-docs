@@ -452,6 +452,22 @@ A stuck application also needs its arguments checked. Suppose a parameter `F` ta
 
 The check admits `Vec A k` as a direct tail and the frame field `k : X -> Free Op A` as a function selecting a child. The result indices of constructors are checked separately from the field shapes. For example, `Vec A (S k)` is the result of `Cons`, while its child has type `Vec A k`.
 
+#### Finding children in a checked field type
+
+Take a family without indices and fix its uniform parameters. Write `T` for the resulting type. A checker can determine which arguments select a child directly from the field type. Trusting a producer’s list of arguments would let it describe both `Shape → T` and `T → T` as “apply once.” The second declaration violates strict positivity.
+
+The [finite replay](../../examples/RecordProjectionReplay.agda) keeps `T` as a fresh parameter. It normalizes the checked field type and uses conversion to check the field at that normal form. For example, take `Shape` independent of `T`.
+
+| Field type before reduction | After one step | Result |
+| --- | --- | --- |
+| `(λ X → X) T` | `T` | One direct child |
+| `(λ X → Shape) T` | `Shape` | No hypothesis |
+| `(λ X → (X → X)) T` | `T → T` | Invalid domain |
+
+With no reduction steps available, the first check stays unfinished. For each product the [decision procedure](../../examples/FunctionChildren.agda) proves that the whole domain can be written without the variable `T`, then checks the codomain under the binder. The final result must either omit `T` too or be exactly `T`. These cases are disjoint. Both `(T → Shape) → T` and `G T` for an unknown type constructor `G` fail, even though both can be well-formed types.
+
+The fixture binds only parameters and works at fixed finite universe levels. The declaration checker must still verify the uniform arguments and identify the family binder. Field types containing structural records or indexed children need the corresponding rules above.
+
 ### Generating the branch hypotheses
 
 Pass the constructor's original field arguments to its branch in telescope order. Then, in the same order, pass one induction hypothesis per field containing any recursive children. For a direct child `v : D params i`, its hypothesis has type `P i v`. For a function-valued field `f`, abstract over its argument and derive the hypothesis for `f x`. For a record field, project its recursive components from the actual record value, substituting its earlier projections in dependent types. If precisely one component contributes a hypothesis, pass that hypothesis directly. If several contribute, pass a record of hypotheses keyed by those components. This keeps independent record fields reorderable. A field containing no children adds no hypothesis.
@@ -470,9 +486,9 @@ When the recursor `rec : (t : T) → M t` reduces at that constructor, the branc
 
 The [Agda proof](../../examples/FunctionChildren.agda) covers any number of arguments, including a direct child with none. It proves that the hypothesis type forms, that the generated term checks at this type, and that substituting earlier fields before generation gives the same type and term as substituting afterwards. The proof uses the [finite function rules](kernel.md#kernel-terms-for-functions-and-local-definitions) with a valid surrounding context.
 
-The [replay examples](../../examples/RecordProjectionReplay.agda) use a path from the [field-shape checker](#recursive-children-inside-nested-fields) and read one product from the checked field type per argument. That path must end at the fixed family application. Even if both arguments have the same type, reversing them can change the result. The checker accepts `λ x y → rec (f y x)` at a type ending in `M (f y x)` and rejects it at a type ending in `M (f x y)` for an unknown motive.
+The checker [derives the argument list](#finding-children-in-a-checked-field-type) from the normalized field type. Even if both arguments have the same type, reversing them can change the result. The [replay](../../examples/RecordProjectionReplay.agda) accepts `λ x y → rec (f y x)` at a type ending in `M (f y x)` and rejects it at a type ending in `M (f x y)` for an unknown motive.
 
-This proof takes the checked shape and exposed field type as inputs. It assumes the same recursor at every child. Checking positivity, justifying recursion and handling paths through record fields are separate steps.
+The typing proof assumes the same recursor at every child. The checker tests positivity at the declaration while the family binder is still rigid. The substitution proof carries the generated type and term into the new context. Justifying structural recursion and handling paths through record fields are separate steps.
 
 ### Recursive children inside nested fields
 
