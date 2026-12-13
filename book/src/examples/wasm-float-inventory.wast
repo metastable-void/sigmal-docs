@@ -54,13 +54,20 @@
   (func (export "i32.reinterpret_f32") (param f32) (result i32) (i32.reinterpret_f32 (local.get 0)))
   (func (export "i64.reinterpret_f64") (param f64) (result i64) (i64.reinterpret_f64 (local.get 0)))
   (func (export "f32.reinterpret_i32") (param i32) (result f32) (f32.reinterpret_i32 (local.get 0)))
-  (func (export "f64.reinterpret_i64") (param i64) (result f64) (f64.reinterpret_i64 (local.get 0))))
-;; f32: an invalid operation gives a NaN and a division by zero gives an infinity.
+  (func (export "f64.reinterpret_i64") (param i64) (result f64) (f64.reinterpret_i64 (local.get 0)))
+  (func (export "separate") (param $d f64) (result f64)
+    (f64.sub (f64.mul (f64.add (f64.const 1) (local.get $d))
+                      (f64.sub (f64.const 1) (local.get $d)))
+             (f64.const 1))))
+;; f32 division distinguishes a nonzero dividend from zero.
 (assert_return (invoke "f32.add" (f32.const inf) (f32.const -inf)) (f32.const nan:canonical))
 (assert_return (invoke "f32.sub" (f32.const inf) (f32.const inf)) (f32.const nan:canonical))
 (assert_return (invoke "f32.mul" (f32.const 0) (f32.const inf)) (f32.const nan:canonical))
 (assert_return (invoke "f32.div" (f32.const 1) (f32.const 0)) (f32.const inf))
 (assert_return (invoke "f32.div" (f32.const -1) (f32.const 0)) (f32.const -inf))
+(assert_return (invoke "f32.div" (f32.const 1) (f32.const -0)) (f32.const -inf))
+(assert_return (invoke "f32.div" (f32.const -1) (f32.const -0)) (f32.const inf))
+(assert_return (invoke "f32.div" (f32.const 0) (f32.const -0)) (f32.const nan:canonical))
 (assert_return (invoke "f32.div" (f32.const 0) (f32.const 0)) (f32.const nan:canonical))
 (assert_return (invoke "f32.sqrt" (f32.const -1)) (f32.const nan:canonical))
 (assert_return (invoke "f32.sqrt" (f32.const -0)) (f32.const -0))
@@ -69,6 +76,10 @@
 (assert_return (invoke "f32.max" (f32.const -0) (f32.const 0)) (f32.const 0))
 (assert_return (invoke "f32.min" (f32.const 1) (f32.const nan)) (f32.const nan:canonical))
 (assert_return (invoke "f32.max" (f32.const nan) (f32.const 1)) (f32.const nan:canonical))
+;; These arithmetic operations must quiet a signaling NaN.
+(assert_return (invoke "f32.nearest" (f32.const nan:0x200001)) (f32.const nan:arithmetic))
+(assert_return (invoke "f32.min" (f32.const nan:0x200001) (f32.const 1)) (f32.const nan:arithmetic))
+(assert_return (invoke "f32.max" (f32.const nan:0x200001) (f32.const 1)) (f32.const nan:arithmetic))
 ;; Rounding to an integer ties to even and keeps the sign of zero.
 (assert_return (invoke "f32.nearest" (f32.const 2.5)) (f32.const 2))
 (assert_return (invoke "f32.nearest" (f32.const 3.5)) (f32.const 4))
@@ -77,7 +88,10 @@
 (assert_return (invoke "f32.floor" (f32.const -0.5)) (f32.const -1))
 (assert_return (invoke "f32.trunc" (f32.const -1.5)) (f32.const -1))
 (assert_return (invoke "f32.trunc" (f32.const inf)) (f32.const inf))
-;; Sign operations act on the sign bit alone, also of a NaN.
+;; Sign operations preserve the payload even for a signaling NaN.
+(assert_return (invoke "f32.abs" (f32.const -nan:0x200001)) (f32.const nan:0x200001))
+(assert_return (invoke "f32.neg" (f32.const nan:0x200001)) (f32.const -nan:0x200001))
+(assert_return (invoke "f32.copysign" (f32.const nan:0x200001) (f32.const -0)) (f32.const -nan:0x200001))
 (assert_return (invoke "f32.abs" (f32.const -inf)) (f32.const inf))
 (assert_return (invoke "f32.neg" (f32.const 0)) (f32.const -0))
 (assert_return (invoke "f32.copysign" (f32.const 1) (f32.const -0)) (f32.const -1))
@@ -94,12 +108,15 @@
 (assert_return (invoke "f32.convert_i32_u" (i32.const -1)) (f32.const 4294967296))
 (assert_return (invoke "f32.convert_i64_s" (i64.const 0x8000000000000000)) (f32.const -9223372036854775808))
 (assert_return (invoke "f32.convert_i64_u" (i64.const -1)) (f32.const 18446744073709551616))
-;; f64: an invalid operation gives a NaN and a division by zero gives an infinity.
+;; f64 division distinguishes a nonzero dividend from zero.
 (assert_return (invoke "f64.add" (f64.const inf) (f64.const -inf)) (f64.const nan:canonical))
 (assert_return (invoke "f64.sub" (f64.const inf) (f64.const inf)) (f64.const nan:canonical))
 (assert_return (invoke "f64.mul" (f64.const 0) (f64.const inf)) (f64.const nan:canonical))
 (assert_return (invoke "f64.div" (f64.const 1) (f64.const 0)) (f64.const inf))
 (assert_return (invoke "f64.div" (f64.const -1) (f64.const 0)) (f64.const -inf))
+(assert_return (invoke "f64.div" (f64.const 1) (f64.const -0)) (f64.const -inf))
+(assert_return (invoke "f64.div" (f64.const -1) (f64.const -0)) (f64.const inf))
+(assert_return (invoke "f64.div" (f64.const 0) (f64.const -0)) (f64.const nan:canonical))
 (assert_return (invoke "f64.div" (f64.const 0) (f64.const 0)) (f64.const nan:canonical))
 (assert_return (invoke "f64.sqrt" (f64.const -1)) (f64.const nan:canonical))
 (assert_return (invoke "f64.sqrt" (f64.const -0)) (f64.const -0))
@@ -108,6 +125,10 @@
 (assert_return (invoke "f64.max" (f64.const -0) (f64.const 0)) (f64.const 0))
 (assert_return (invoke "f64.min" (f64.const 1) (f64.const nan)) (f64.const nan:canonical))
 (assert_return (invoke "f64.max" (f64.const nan) (f64.const 1)) (f64.const nan:canonical))
+;; These arithmetic operations must quiet a signaling NaN.
+(assert_return (invoke "f64.nearest" (f64.const nan:0x4000000000001)) (f64.const nan:arithmetic))
+(assert_return (invoke "f64.min" (f64.const nan:0x4000000000001) (f64.const 1)) (f64.const nan:arithmetic))
+(assert_return (invoke "f64.max" (f64.const nan:0x4000000000001) (f64.const 1)) (f64.const nan:arithmetic))
 ;; Rounding to an integer ties to even and keeps the sign of zero.
 (assert_return (invoke "f64.nearest" (f64.const 2.5)) (f64.const 2))
 (assert_return (invoke "f64.nearest" (f64.const 3.5)) (f64.const 4))
@@ -116,7 +137,10 @@
 (assert_return (invoke "f64.floor" (f64.const -0.5)) (f64.const -1))
 (assert_return (invoke "f64.trunc" (f64.const -1.5)) (f64.const -1))
 (assert_return (invoke "f64.trunc" (f64.const inf)) (f64.const inf))
-;; Sign operations act on the sign bit alone, also of a NaN.
+;; Sign operations preserve the payload even for a signaling NaN.
+(assert_return (invoke "f64.abs" (f64.const -nan:0x4000000000001)) (f64.const nan:0x4000000000001))
+(assert_return (invoke "f64.neg" (f64.const nan:0x4000000000001)) (f64.const -nan:0x4000000000001))
+(assert_return (invoke "f64.copysign" (f64.const nan:0x4000000000001) (f64.const -0)) (f64.const -nan:0x4000000000001))
 (assert_return (invoke "f64.abs" (f64.const -inf)) (f64.const inf))
 (assert_return (invoke "f64.neg" (f64.const 0)) (f64.const -0))
 (assert_return (invoke "f64.copysign" (f64.const 1) (f64.const -0)) (f64.const -1))
@@ -142,3 +166,6 @@
 (assert_return (invoke "f32.reinterpret_i32" (i32.const 0x7fa00001)) (f32.const nan:0x200001))
 (assert_return (invoke "i64.reinterpret_f64" (f64.const -0)) (i64.const 0x8000000000000000))
 (assert_return (invoke "f64.reinterpret_i64" (i64.const 0x7ff0000000000000)) (f64.const inf))
+
+;; The product rounds to one before subtraction.
+(assert_return (invoke "separate" (f64.const 0x1p-27)) (f64.const 0))

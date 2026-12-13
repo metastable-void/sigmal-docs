@@ -184,13 +184,26 @@ The wasm32 profile exposes 82 integer instructions: 39 for each of `i32` and `i6
 | The four `trunc_sat` forms | No | NaN gives 0, and other values clamp to the range. |
 | `i32.wrap_i64`, `i64.extend_i32_s`, `i64.extend_i32_u` | No | |
 
-The [inventory script](../examples/wasm-integer-inventory.wast) exports one function for each instruction and states 123 assertions: a boundary case for every instruction and each trap named above. `spectest-interp` from WABT passes all of them, and it fails the script when the expected result of a shift by the width is changed. The sign-extension and saturating instructions come from two proposals that the profile includes. Loads, stores, and memory growth have [their own contracts](#raw-memory-access).
-
-None of the 54 floating-point instructions traps. An invalid operation returns a NaN, a division by zero returns an infinity, and a narrowing conversion that overflows returns an infinity. A [second script](../examples/wasm-float-inventory.wast) exports each of them and passes 75 assertions at such operands, among them the order of the two zeros under `min` and `max`, ties to even under `nearest`, and the bits of a NaN across `reinterpret`. Converting the unsigned `i32` 4,294,967,295 gives that value as `f64` and 4,294,967,296 as `f32`. The instructions return a NaN with an unspecified sign, and with one of several payloads when an operand is a NaN, so an operation whose result must be reproducible fixes the bits itself. [WebAssembly numeric instructions](https://webassembly.github.io/spec/core/exec/numerics.html)
+The [inventory script](../examples/wasm-integer-inventory.wast) exports one function for each instruction and checks the boundary cases and traps in 122 assertions. `spectest-interp` from WABT passes all of them, and it fails the script when the expected result of a shift by the width is changed. The sign-extension and saturating instructions come from two proposals that the profile includes. Loads, stores, and memory growth have [their own contracts](#raw-memory-access).
 
 ```sh
 wast2json wasm-integer-inventory.wast -o inventory.json
 spectest-interp inventory.json
+```
+
+### The floating-point instructions of wasm32
+
+None of the 54 instructions in the [floating-point inventory](../examples/wasm-float-inventory.wast) traps. Dividing zero by zero gives a NaN for either sign of each zero. Dividing a finite nonzero number by zero gives an infinity, negative exactly when the signs differ. Narrowing from `f64` to `f32` rounds to nearest with ties to even and gives a signed infinity on overflow. Converting the unsigned `i32` 4,294,967,295 gives that value as `f64` and 4,294,967,296 as `f32`. [WebAssembly numeric instructions](https://webassembly.github.io/spec/core/exec/numerics.html#op-fdiv)
+
+A NaN result from arithmetic has the canonical payload if every NaN input was canonical, including when there were no NaN inputs. Otherwise the result must have the quiet bit set and may have the canonical payload. The script checks these cases with `nan:canonical` and `nan:arithmetic`, respectively. Both allow either sign. WebAssembly’s deterministic profile requires a positive canonical NaN for these arithmetic results. A [pure addition dictionary](core/numbers.md#a-pure-addition-dictionary-for-binary32) that promises reproducible bits must choose a specific result. [WebAssembly NaN results](https://webassembly.github.io/spec/core/exec/numerics.html#aux-nans)
+
+For example, `0x7fa00001` encodes a signaling NaN in binary32. Applying `nearest`, `min` or `max` to it must produce a quiet NaN. Applying `neg` gives exactly `0xffa00001`. The sign operations `abs`, `neg` and `copysign` preserve every other bit, and `reinterpret` preserves all bits. [WebAssembly rounding](https://webassembly.github.io/spec/core/exec/numerics.html#op-fnearest) · [Passing bit patterns through LLVM](llvm-lowering.md#passing-floating-point-bit-patterns)
+
+WABT 1.0.36 and Wasmtime 48.0.11 pass all 93 assertions. WABT also counts the module itself as one test.
+
+```sh
+wast2json wasm-float-inventory.wast -o floats.json
+spectest-interp floats.json
 ```
 
 ### The same integer contract on a native target
@@ -203,15 +216,25 @@ The range test for a truncation needs care at 64 bits. A value is in range when 
 
 ### The same floating-point contract on a native target
 
-On a native target, floating-point arithmetic, comparison, and conversion between formats are the IEEE 754 operations, which the C operators give when the build meets two conditions. Each operation rounds to its own type, so `FLT_EVAL_METHOD` is 0. The build also enables no option that assumes away NaNs, infinities, or signed zeros. Three operations need code in the lowering. Minimum and maximum return a NaN for a NaN operand and order −0 below +0. Rounding to nearest ties to even and keeps the sign of a zero result.
+A native implementation must round each operation separately to its declared format. For example, with `d = 2⁻²⁷`, the exact product in `(1 + d) × (1 − d) − 1` is 1 − 2⁻⁵⁴. That is halfway between 1 and the preceding binary64 value. The ties-to-even rule rounds the product to 1, so the subtraction gives zero. Fusing the multiplication and subtraction gives −2⁻⁵⁴.
 
-A [C fixture](../examples/native-float-contract.c) asserts the evaluation method and writes those three operations without a math library. GCC 15 and Clang 20 build it on x86-64 Linux at `-O0` and `-O2` with the undefined-behavior sanitizer, and its fourteen checks return zero. Under `-ffast-math` both compilers produce a program that fails. Clang evaluates the checks to zero for seven further targets. For 32-bit x86 the default build has evaluation method 2 and fails the assertion, and the build with `-msse2` passes, so that profile requires SSE2 arithmetic. No program ran on those targets. The sign and payload of a NaN result stay unspecified, as they do in Wasm.
+The [C fixture](../examples/native-float-contract.c) assumes IEEE binary32 and binary64, with bit 51 as the binary64 quiet bit. It requires [nearest-even rounding, gradual underflow, masked traps and unobservable status flags](llvm-lowering.md#adding-binary32-with-a-specified-nan-result). It checks `FLT_EVAL_METHOD == 0` to exclude excess precision. The build must also disable contraction and fast math.
+
+The fixture implements binary64 `min`, `max` and `nearest` without a math library. Each helper returns `0x7ff8000000000000` for any NaN input. This is one result Wasm permits. Returning a signaling NaN unchanged from `nearest` fails check 16. Minimum orders −0 below +0, maximum prefers +0, and rounding to an integer preserves the sign of a zero result.
+
+```sh
+cc -std=c11 -O2 -DNATIVE_CALLER -ffp-contract=off \
+   -fsanitize=undefined -fno-sanitize-recover=all native-float-contract.c -o check-floats
+./check-floats
+```
+
+GCC 15 and Clang 20 pass all 18 checks on x86-64 Linux at `-O0` and `-O2`, with constants and with inputs read from volatile storage. At `-O2`, both fail with `-ffast-math`. Enabling `-mfma -ffp-contract=fast` instead fails check 18, the product above. Clang also folds the constant checks to zero for eight other targets. On 32-bit x86 the default evaluation method is 2 and fails the assertion. The build with `-msse2` passes. No program ran on the eight targets.
 
 ### The atomic instructions of wasm32
 
 An atomic load, store, read-modify-write, or compare-exchange traps in two cases: its address is not a multiple of the access size, or the access leaves the memory. Otherwise it is total. A read-modify-write returns the value it replaced and wraps at the width. A compare-exchange returns the old value and stores only when that value equals the expected one. A narrow form changes its own bytes and returns the old value zero-extended. A one-byte access has no alignment to violate.
 
-The [atomic script](../examples/wasm-atomic-inventory.wast) exercises `i32` and `i64` forms and one 8-bit form on a shared memory page. WABT 1.0.36 passes its 24 assertions with threads enabled. Its interpreter reports an unaligned address and an address past the memory with the same message. The script checks that both accesses trap. Wasmtime 48.0.11 also passes the script and distinguishes the two messages.
+The [atomic script](../examples/wasm-atomic-inventory.wast) exercises `i32` and `i64` forms and one 8-bit form on a shared memory page. WABT 1.0.36 passes its 23 assertions with threads enabled. Its interpreter reports an unaligned address and an address past the memory with the same message. The script checks that both accesses trap. Wasmtime 48.0.11 also passes the script and distinguishes the two messages.
 
 ```sh
 wast2json --enable-threads wasm-atomic-inventory.wast -o atomics.json
