@@ -923,6 +923,9 @@ finite_client() {
     sed 's/^/  /' generated.term >> LevelReplay.agda
 }
 finite_client Full "$client"
+if [ "${1-}" = --wasm ]; then
+    sh "$examples/check-freestanding-reader.sh" "$PWD/generated.term"
+fi
 finite_client Prefix prefix.sigmal
 finite_client Annotated annotated.sigmal
 finite_client Lowered lowered.sigmal

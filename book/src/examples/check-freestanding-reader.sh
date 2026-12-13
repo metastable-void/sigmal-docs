@@ -10,19 +10,31 @@ cd "$work"
 rustc --edition=2021 -Dwarnings "$examples/read-identity.rs" -o hosted
 ./hosted < "$examples/closed-identity.sigmal" > expected.txt
 
+# A combined replay supplies the exact translation inserted into LevelReplay.agda.
+if [ "$#" -eq 0 ]; then
+    rustc --edition=2021 -Dwarnings "$examples/read-levels.rs" -o levels
+    ./levels --finite "$examples/level-identity.sigmal" "$examples/level-api.sigmal" \
+        "$examples/level-client.sigmal" > levels.txt
+    set -- "$PWD/levels.txt"
+fi
+
 build_reader() {
-    rustc --edition=2021 -Dwarnings --cfg identity_reader_no_std --crate-name sigmal_reader \
-        --crate-type=rlib --target "$1" -C opt-level=s -C panic=abort \
-        "$examples/read-identity.rs" -o "$2"
+    rustc --edition=2021 -Dwarnings --cfg identity_reader_no_std --crate-name "$1" \
+        --crate-type=rlib --target "$3" -C opt-level=s -C panic=abort \
+        "$examples/$2.rs" -o "lib$1-$3.rlib"
 }
-build_reader x86_64-unknown-none libreader_x86.rlib
-build_reader wasm32-unknown-unknown libsigmal_reader.rlib
+for target in x86_64-unknown-none wasm32-unknown-unknown; do
+    build_reader sigmal_reader read-identity "$target"
+    build_reader levels read-levels "$target"
+done
 
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -std=c11 -Oz -ffreestanding \
     -Wall -Wextra -Werror -c "$examples/check-reader-location.c" -o caller.o
-SIGMAL_READER_ORACLE="$PWD/expected.txt" rustc --edition=2021 -Dwarnings \
+SIGMAL_READER_ORACLE="$PWD/expected.txt" SIGMAL_LEVEL_ORACLE="$1" \
+    rustc --edition=2021 -Dwarnings \
     --target wasm32-unknown-unknown --crate-type=cdylib -C opt-level=s -C panic=abort \
-    --extern sigmal_reader=libsigmal_reader.rlib -C link-arg=caller.o \
+    --extern sigmal_reader=libsigmal_reader-wasm32-unknown-unknown.rlib \
+    --extern levels=liblevels-wasm32-unknown-unknown.rlib -C link-arg=caller.o \
     "$examples/check-freestanding-reader.rs" -o reader.wasm
 
 wasm-objdump -h reader.wasm > sections
@@ -50,4 +62,11 @@ check 1 1 1
 # Changed first byte in the expected term.
 check 0 2 1
 check 1 2 1
-printf '%s\n' 'Bare Wasm reader passed both interfaces and their negative controls.'
+
+# All five resolver requests share one instance.
+actual=$(wasm-interp reader.wasm --run-export=check_units)
+if [ "$actual" != 'check_units() => i32:0' ]; then
+    printf '%s\n' "$actual" >&2
+    exit 1
+fi
+printf '%s\n' 'Bare Wasm passed the Rust and C proof tests and the three-unit resolver tests.'

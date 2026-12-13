@@ -48,7 +48,9 @@ Now give the consumer a parameter `api` with the same record type and replace `.
 
 ### Reading the three units from source
 
-The [Rust reader](../examples/read-levels.rs) starts with the consumer. It requests each root key on first use and reads each unit in a fresh scope. The [test script](../examples/check-identity-source.sh) translates the three units to Agda and compares `number`, `Selected` and `again` with the independently written [client](../examples/UniverseBounds.agda). Run it from the repository root with the [proof reader’s prerequisites](core/kernel.md#reading-the-proof-from-sigmal-source).
+The [Rust reader](../examples/read-levels.rs) starts with the consumer. It requests each root key on first use and reads each unit in a fresh scope. The command-line driver loads the three sources before it calls the reader. A [bare Wasm caller](embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host) supplies them from memory and checks the lookup sequence on each call.
+
+The [test script](../examples/check-identity-source.sh) translates the three units to Agda and compares `number`, `Selected` and `again` with the independently written [client](../examples/UniverseBounds.agda). Run it from the repository root with the [proof reader’s prerequisites](core/kernel.md#reading-the-proof-from-sigmal-source).
 
 ```sh
 sh book/src/examples/check-identity-source.sh

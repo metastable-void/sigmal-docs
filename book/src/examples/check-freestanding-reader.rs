@@ -94,3 +94,44 @@ pub extern "C" fn check_reader(api: u32, change: u32) -> i32 {
         _ => -1,
     }
 }
+
+#[no_mangle]
+pub extern "C" fn check_units() -> i32 {
+    use levels::Input;
+
+    let id = include_str!("level-identity.sigmal");
+    let api = include_str!("level-api.sigmal");
+    let client = include_str!("level-client.sigmal");
+    let expected = include_str!(env!("SIGMAL_LEVEL_ORACLE"));
+
+    // Only the producer changes. The last call must resolve all three keys again.
+    for (i, source) in [Some(id), None, Some(".api.id"), Some("missing"), Some(id)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut keys = ["std", "api", "id"].into_iter();
+        let root = |key: &str| {
+            assert_eq!(keys.next(), Some(key));
+            match key {
+                "std" => Some(Input::Standard),
+                "api" => Some(Input::Source(api)),
+                "id" => source.map(Input::Source),
+                _ => None,
+            }
+        };
+        let result = levels::read(root, client, false);
+        assert!(keys.next().is_none());
+        let ok = match (i, result) {
+            (0 | 4, Ok(unit)) => unit.finite(None).unwrap() == expected,
+            // The missing producer points at the second id in &{ id = .id; }.
+            (1, Err(e)) => e.unit.as_deref() == Some("api") && e.range == (9..11),
+            (2, Err(e)) => e.unit.as_deref() == Some("id") && e.range == (1..4),
+            (3, Err(e)) => e.unit.as_deref() == Some("id") && e.range == (0..7),
+            _ => false,
+        };
+        if !ok {
+            return 1 + i as i32;
+        }
+    }
+    0
+}

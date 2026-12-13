@@ -4,7 +4,7 @@ A hosted process can check which inputs LLVM and LLD obtain from the provider. A
 
 ## Reading Sigmal source in a bare Wasm host
 
-A small Rust reader accepts the closed identity proof as a byte slice and returns its declarations and term in Agda notation. The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
+The first of two small Rust readers accepts the closed identity proof as a byte slice and returns its declarations and term in Agda notation. The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
 
 Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
 
@@ -12,7 +12,17 @@ Run the script from the repository root with the Rust targets `wasm32-unknown-un
 sh book/src/examples/check-freestanding-reader.sh
 ```
 
-The script cross-compiles the reader library for bare x86-64 and executes the Wasm build. It checks that the module has no imports, then reads the program through the Rust interface and the C callback. Each must return the same bytes as the hosted reader, reject invalid UTF-8, and detect a changed byte in the expected term. The C caller also checks diagnostic spans against a saved source revision. It [reads four prefixes of a single row](compiler-library.md#reading-exactly-the-supplied-bytes) in the same instance and recovers from two consecutive encoding errors. It verifies that a zero byte in a comment leaves the rest of the source visible. Both pointer forms of a present empty source must produce one result each. A separate Agda replay checks the resulting proof against the consumer’s claim. Running the full path from Sigmal source through LLVM and LLD in one freestanding host remains an acceptance test for the reference implementation. [Proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) · [Compiler acceptance test](compiler-library.md#acceptance-test)
+The script cross-compiles both reader libraries for bare x86-64 and executes the Wasm build. It checks that the module has no imports, then reads the closed proof through the Rust interface and the C callback. Each must return the same bytes as the hosted reader, reject invalid UTF-8, and detect a changed byte in the expected term. The C caller also checks diagnostic spans against a saved source revision. It [reads four prefixes of a single row](compiler-library.md#reading-exactly-the-supplied-bytes) in the same instance and recovers from two consecutive encoding errors. It verifies that a zero byte in a comment leaves the rest of the source visible. Both pointer forms of a present empty source must produce one result each.
+
+The [three-unit example](compile-units.md#reading-the-three-units-from-source) uses the Rust interface. The Wasm caller keeps the consumer and wrapper fixed and changes the producer in a table of decoded strings. On every call the reader asks for `std`, `api`, and `id` once each, in that order. One instance handles five calls. The original producer succeeds. Removing it, making it import `.api` again, and supplying an unbound name each fail at the [expected source and byte range](compiler-library.md#locating-a-diagnostic-in-source). Restoring the producer gives the original translation. The arena retains all five calls’ allocations until the instance exits.
+
+The standalone test compares the finite translation byte for byte with the hosted reader’s output. To check those same bytes with Agda, install the [proof replay prerequisites](core/kernel.md#reading-the-proof-from-sigmal-source) as well and run the combined test.
+
+```sh
+sh book/src/examples/check-identity-source.sh --wasm
+```
+
+The script uses the same generated text for the Wasm comparison and the body of `Full` in `LevelReplay.agda`. Agda checks the result on the development host. Running the [full compiler](compiler-library.md#acceptance-test) from Sigmal source through LLVM and LLD in one freestanding host remains open.
 
 ## What the backend tests cover
 

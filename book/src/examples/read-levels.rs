@@ -1,16 +1,25 @@
 //! Read three identity units for Agda and for Sigmal’s finite function checker.
 // shortcut: one prelude carrier and one identity field, extend for a second field or contract.
+#![cfg_attr(identity_reader_no_std, no_std)]
 extern crate alloc;
 #[path = "comment-scanner.rs"]
 mod comments;
 #[path = "reader-tokens.rs"]
 mod reader_tokens;
 
-use reader_tokens::{tokens, Checked, Diagnostic, Parser, Token};
-use std::collections::BTreeMap;
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
+use reader_tokens::{tokens, Checked, Parser, Token};
+
+#[derive(Debug)]
+pub struct SourceError {
+    /// The key in this request’s table, or None for the client.
+    pub unit: Option<String>,
+    pub range: core::ops::Range<usize>,
+    pub message: String,
+}
 
 #[derive(Clone, Copy)]
-enum Input<'a> {
+pub enum Input<'a> {
     Source(&'a str),
     Parameter,
     Standard,
@@ -27,8 +36,8 @@ enum Expr {
 
 use Expr::*;
 
-impl std::fmt::Display for Expr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Expr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Name(v) => f.write_str(v),
             Field(v) => write!(f, "(API.id {v})"),
@@ -45,14 +54,15 @@ enum Decl {
     Let(String, Option<Expr>, Expr),
 }
 
-struct Resolved {
+pub struct Resolved {
     decls: Vec<Decl>,
     returned: Expr,
+    #[cfg(not(identity_reader_no_std))]
     scope: Scope,
 }
 
 impl Resolved {
-    fn native(&self) -> String {
+    pub fn native(&self) -> String {
         let mut code = String::new();
         for decl in &self.decls {
             match decl {
@@ -152,7 +162,7 @@ impl Expr {
 }
 
 impl Resolved {
-    fn finite(&self, proposal: Option<u8>) -> Result<String, String> {
+    pub fn finite(&self, proposal: Option<u8>) -> Result<String, String> {
         let [Decl::Lambda(id, binders, result, body), Decl::Record(api, Name(field)), lets @ ..] =
             self.decls.as_slice()
         else {
@@ -202,6 +212,7 @@ type Scope = BTreeMap<String, Value>;
 
 struct Reader<F> {
     root: F,
+    error_unit: Option<String>,
     units: BTreeMap<String, Option<Value>>,
     next: usize,
     decls: Vec<Decl>,
@@ -224,6 +235,8 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         self.units.insert(key.text.into(), None);
         let value = match source {
             Input::Source(s) => self.unit(s, &mut Scope::new()).map_err(|mut e| {
+                // The innermost source owns the span, including a failed lookup in that source.
+                self.error_unit.get_or_insert_with(|| key.text.into());
                 e.message = format!(".{}: {}", key.text, e.message);
                 e
             })?,
@@ -378,22 +391,36 @@ fn parameter() -> Value {
     Value::Record("id".into(), "given".into())
 }
 
-fn read<'a>(
+/// Each call selects sources from one pinned table and starts with an empty cache.
+pub fn read<'a>(
     root: impl FnMut(&str) -> Option<Input<'a>>,
     client: &str,
     local_api: bool,
-) -> Checked<Resolved> {
-    let mut reader = Reader { root, units: BTreeMap::new(), next: 0, decls: Vec::new() };
+) -> Result<Resolved, SourceError> {
+    let mut reader = Reader {
+        root, error_unit: None, units: BTreeMap::new(), next: 0, decls: Vec::new(),
+    };
     let mut scope = Scope::new();
     if local_api {
         scope.insert("api".into(), parameter());
     }
-    let Value::Term(v) = reader.unit(client, &mut scope)? else {
-        return Err(Diagnostic { range: 0..client.len(), message: "expected a result at Nat".into() });
+    let value = reader.unit(client, &mut scope).map_err(|e| SourceError {
+        unit: reader.error_unit, range: e.range, message: e.message,
+    })?;
+    let Value::Term(v) = value else {
+        return Err(SourceError {
+            unit: None, range: 0..client.len(), message: "expected a result at Nat".into(),
+        });
     };
-    Ok(Resolved { decls: reader.decls, returned: v, scope })
+    Ok(Resolved {
+        decls: reader.decls,
+        returned: v,
+        #[cfg(not(identity_reader_no_std))]
+        scope,
+    })
 }
 
+#[cfg(not(identity_reader_no_std))]
 fn main() -> Result<(), String> {
     let load = |path: &str| std::fs::read_to_string(path).map_err(|e| e.to_string());
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -419,8 +446,10 @@ fn main() -> Result<(), String> {
         "api" if !local => Some(inputs.as_ref().map_or(Input::Parameter, |(_, s)| Input::Source(s))),
         _ => None,
     };
-    let resolved =
-        read(root, &load(client)?, local).map_err(|e| format!("bytes {:?}: {}", e.range, e.message))?;
+    let resolved = read(root, &load(client)?, local).map_err(|e| {
+        let source = e.unit.as_deref().unwrap_or("client");
+        format!("{source} bytes {:?}: {}", e.range, e.message)
+    })?;
     if finite {
         print!("{}", resolved.finite(proposal)?);
         return Ok(());
@@ -450,7 +479,7 @@ mod tests {
     const API: &str = include_str!("level-api.sigmal");
     const CLIENT: &str = include_str!("level-client.sigmal");
 
-    fn run(id: &str, api: Input<'_>, client: &str, local: bool) -> (Vec<String>, Checked<Resolved>) {
+    fn run(id: &str, api: Input<'_>, client: &str, local: bool) -> (Vec<String>, Result<Resolved, SourceError>) {
         let mut log = Vec::new();
         let result = read(
             |k| {
@@ -466,6 +495,19 @@ mod tests {
             local,
         );
         (log, result)
+    }
+
+    #[test]
+    fn the_same_span_can_belong_to_three_sources() {
+        for (id, api, client, unit) in [
+            (ID, API, "missing", None),
+            (ID, "missing", CLIENT, Some("api")),
+            ("missing", API, CLIENT, Some("id")),
+        ] {
+            let error = run(id, Input::Source(api), client, false).1.err().unwrap();
+            assert_eq!(error.unit.as_deref(), unit);
+            assert_eq!(error.range, 0..7);
+        }
     }
 
     #[test]
