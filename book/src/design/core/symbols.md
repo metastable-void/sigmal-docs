@@ -68,7 +68,17 @@ Sequence : (U 0)    E : Sequence    C : Count -> Sequence -> Sequence
 
 The first family lets the checker express 83 as 83 applications of `S` to `Z`. Call that term `n`. The second gives `C n E` the type `Sequence`. Reading this sequence back as text must recover the key used for `S`. A sequence containing 0xD800 also has type `Sequence`, but fails the scalar check.
 
-The proof covers every finite list of counts. It constructs a well-typed term for the list and shows that reading it through the model’s text constructor agrees with checking the original text key, including on invalid input. The example also checks that reordering the constructors preserves `S Z`. Swapping their keys alone changes the family. Repeating a key makes the declaration invalid.
+These declarations give the same context with any table of local sites. The checker can read all four text keys before it has such a table. Reordering the constructors preserves `S Z`. Swapping their keys alone changes the family. Repeating a key makes the declaration invalid.
+
+Now suppose another declaration uses a local key for its successor. The fixture tries to resolve the reference before comparing the two families. If the site is unavailable, the comparison stays unfinished. Once the reference resolves, the local key differs from the text key `S` regardless of which site it denotes.
+
+#### Reading a payload under later bindings
+
+Number the slots from zero, starting with the nearest binding. In the context just built they are `C, E, Sequence, S, Z, Count`. After one more binding, slot 1 means `C` and slot 2 means `E`. A reader that still treats slot 1 as the empty sequence would accept the constructor `C` as empty text.
+
+The [reader](../../examples/FirstLabels.agda) works on constructor forms after normalization. It first removes as many bindings as the checker has added since the two declarations. If the term still refers to one of those bindings, the reader cannot recover a closed payload. For example, under `x : Count`, the term `C x E` needs a value for `x`. The proof shows that removing the extra bindings recovers any original term and that putting them back reconstructs every input the reader accepts.
+
+The same sequence can supply text or bytes. Write `C 256 E` for the sequence whose only count is 256. Reading it as text gives U+0100. Reading it as bytes fails because an octet can hold at most 255. For every finite sequence, the proof checks that reading its constructor term gives the same result as validating the counts directly. Conversely, re-encoding an accepted text or byte sequence recovers the entire constructor term, including the positions of its references.
 
 These two families illustrate one possible dependency order. The [first kernel profile](index.md#the-primitive-signature-of-the-first-profile) still needs checked definitions of `Sym` and `TextSym`, including an account of how a local key refers to a verified site. The proof uses the model above for the public text constructor.
 
