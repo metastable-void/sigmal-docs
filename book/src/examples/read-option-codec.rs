@@ -47,7 +47,7 @@ enum Value {
     Family(&'static str, Vec<Value>),
     Ctor(&'static str, &'static str, Vec<Value>),
     Record(bool, Vec<(String, Value)>),
-    Closure(Rc<Lambda>, Env, Vec<Value>),
+    Closure(Rc<Lambda>, Env, usize), // captured bindings and index of the next parameter
     SameByte(WireInputs, Vec<Value>),
     Proj(Box<Value>, String),
     Match(Box<Value>, Vec<(&'static str, Vec<String>, Value)>),
@@ -206,7 +206,7 @@ impl<'a> Parser<'a> {
 struct Machine {
     keep_arms: bool,
     fresh: u32,
-    types: Vec<(String, Value)>, // the declared type of each neutral parameter
+    types: Env, // types of fresh parameters and pattern variables
     records: BTreeSet<Vec<String>>,
 }
 
@@ -218,6 +218,16 @@ fn family_of(arms: &[(impl AsRef<str>, Vec<String>, impl Sized)]) -> Option<&'st
     })
 }
 
+fn match_params(s: &Value, scope: &mut Env, head: &str, n: usize) -> Run<Vec<Value>> {
+    let Value::Family(f, params) = runtime_type(s, scope)? else { return Err("expected an enum".into()) };
+    if head != f || n != params.len() { return Err(format!("arms do not match {f}")); }
+    Ok(params)
+}
+
+fn bind_fields(scope: &mut Env, names: &[String], fields: &[usize], params: &[Value]) {
+    scope.extend(names.iter().cloned().zip(fields.iter().map(|&i| params[i].clone())));
+}
+
 // A successful round trip can leave entire error branches untested.
 fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
     use Value::*;
@@ -227,7 +237,7 @@ fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
         Neutral(n) => scope.iter().rev().find(|(x, _)| x == n).map(|p| p.1.clone())
             .ok_or_else(|| format!("unknown runtime variable {n}")),
         Num(_) => Ok(byte()),
-        SameByte(WireInputs::Transparent, args) if args.len() == 2 => {
+        SameByte(_, args) if args.len() == 2 => {
             for x in args {
                 if !agrees(&runtime_type(x, scope)?, &byte()) {
                     return Err("sameByte needs two bytes".into());
@@ -255,7 +265,7 @@ fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
                 return Err(format!("wrong arity for {f}.{c}"));
             }
             let (params, values) = args.split_at(*n);
-            if !params.iter().all(runtime_carrier) { return Err(format!("invalid type argument to {f}.{c}")); }
+            if !params.iter().all(|t| runtime_carrier(t, scope)) { return Err(format!("invalid type argument to {f}.{c}")); }
             for (field, &i) in values.iter().zip(*fields) {
                 if !agrees(&runtime_type(field, scope)?, &params[i]) {
                     return Err(format!("wrong field type for {f}.{c}"));
@@ -264,16 +274,13 @@ fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
             Ok(Family(f, params.to_vec()))
         }
         Match(s, arms) => {
-            let Family(f, params) = runtime_type(s, scope)? else { return Err("expected an enum".into()) };
-            let (name, n, cases) = family_of(arms).ok_or("arms do not cover one family")?;
-            if *name != f || *n != params.len() { return Err(format!("arms do not match {f}")); }
+            let (f, n, cases) = family_of(arms).ok_or("arms do not cover one family")?;
+            let params = match_params(s, scope, f, *n)?;
             let mut result = None;
             for (key, binders, body) in arms {
                 let (_, fields) = cases.iter().find(|a| a.0 == *key).ok_or("unknown constructor")?;
                 let base = scope.len();
-                for (b, &i) in binders.iter().zip(*fields) {
-                    scope.push((b.clone(), params[i].clone()));
-                }
+                bind_fields(scope, binders, fields, &params);
                 let arm = runtime_type(body, scope);
                 scope.truncate(base);
                 let ty = arm?;
@@ -288,39 +295,54 @@ fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
     }
 }
 
-fn runtime_carrier(v: &Value) -> bool {
+fn runtime_carrier(v: &Value, scope: &Env) -> bool {
     match v {
-        Value::Neutral(n) => matches!(n.as_str(), "U8" | "Unit"),
+        Value::Neutral(n) => matches!(n.as_str(), "U8" | "Unit")
+            || scope.iter().any(|(x, ty)| x == n && matches!(ty, Value::Universe)),
         Value::Family(f, args) => FAMILIES.iter().any(|a| a.0 == *f && a.0 != "Eq" && a.1 == args.len())
-            && args.iter().all(runtime_carrier),
-        Value::Record(true, fields) => fields.iter().all(|(_, t)| runtime_carrier(t)),
+            && args.iter().all(|t| runtime_carrier(t, scope)),
+        Value::Record(true, fields) => fields.iter().all(|(_, t)| runtime_carrier(t, scope)),
         _ => false,
     }
 }
 
 fn unary(f: &Value) -> Run<(&Lambda, &Env)> {
-    let Value::Closure(lambda, env, args) = f else { return Err("expected an exported function".into()) };
-    if lambda.params.len() != 1 || !args.is_empty() {
+    let Value::Closure(lambda, env, next) = f else { return Err("expected an exported function".into()) };
+    if lambda.params.len() != 1 || *next != 0 {
         return Err("expected a one-argument definition".into());
     }
     Ok((lambda, env))
 }
 
 impl Machine {
-    fn neutral(&mut self, name: &str) -> Value {
+    fn fresh_name(&mut self, name: &str) -> String {
         self.fresh += 1;
-        Value::Neutral(format!("{name}_{}", self.fresh))
+        format!("{name}_{}", self.fresh)
+    }
+
+    fn check_value(&mut self, v: &Value, expected: &Value, role: &str) -> Run<()> {
+        // The fixture checks runtime data here and the exported proof in check_round_trip.
+        if matches!(expected, Value::Universe | Value::Family("Eq", _)) { return Ok(()); }
+        if !agrees(&runtime_type(v, &mut self.types)?, expected) {
+            return Err(format!("wrong {role} type"));
+        }
+        Ok(())
     }
 
     fn apply(&mut self, f: Value, a: Value) -> Run<Value> {
         Ok(match f {
-            Value::Closure(lambda, mut env, mut args) => {
-                args.push(a);
-                if args.len() < lambda.params.len() {
-                    return Ok(Value::Closure(lambda, env, args));
+            Value::Closure(lambda, mut env, next) => {
+                let (name, domain) = lambda.params.get(next).ok_or("expected a function parameter")?;
+                let ty = self.eval_mode(domain, &env, false)?;
+                self.check_value(&a, &ty, "argument")?;
+                env.push((name.clone(), a));
+                if next + 1 < lambda.params.len() {
+                    return Ok(Value::Closure(lambda, env, next + 1));
                 }
-                env.extend(lambda.params.iter().map(|p| p.0.clone()).zip(args));
-                self.eval(&lambda.body, &env)?
+                let result = self.eval(&lambda.body, &env)?;
+                let ty = self.eval_mode(&lambda.result, &env, false)?;
+                self.check_value(&result, &ty, "result")?;
+                result
             }
             Value::Family(name, mut args) => {
                 args.push(a);
@@ -363,14 +385,14 @@ impl Machine {
                     Value::Ctor(family, _, args) =>
                         FAMILIES.iter().any(|a| a.0 == *family && args.len() >= a.1),
                     Value::Family(..) => false,
-                    Value::Closure(l, _, args) =>
-                        !matches!(l.params.get(args.len()), Some((_, Expr::Universe))),
+                    Value::Closure(l, _, next) =>
+                        !matches!(l.params.get(*next), Some((_, Expr::Universe))),
                     _ => true,
                 };
                 let a = self.eval_mode(a, env, keep)?;
                 self.apply(f, a)?
             }
-            Expr::Lam(lambda) => Value::Closure(lambda.clone(), env.clone(), vec![]),
+            Expr::Lam(lambda) => Value::Closure(lambda.clone(), env.clone(), 0),
             Expr::Record(is_type, fields) => {
                 // Each field is in scope for the initializers after it.
                 let (mut scope, mut out) = (env.clone(), Vec::new());
@@ -394,7 +416,6 @@ impl Machine {
                     let ctor = family.2.iter().find(|c| c.0 == key).ok_or(format!("{name} has no constructor {key}"))?;
                     Value::Ctor(family.0, ctor.0, vec![])
                 }
-                Value::Neutral(n) if self.keep_arms => Value::Proj(Box::new(Value::Neutral(n)), key.clone()),
                 Value::Neutral(n) => {
                     let declared = self.types.iter().find(|t| t.0 == n);
                     let Some((_, Value::Record(true, fields))) = declared else { return Err(format!("{n} is not a record")) };
@@ -421,23 +442,23 @@ impl Machine {
                     scope.extend(arm.1.iter().cloned().zip(args[*params..].iter().cloned()));
                     return self.eval(&arm.2, &scope);
                 }
+                if motive.is_some() && !matches!(value, Value::Neutral(_)) {
+                    return Err("a motive needs a variable scrutinee".into());
+                }
+                let params = match_params(&value, &mut self.types, head, *params)?;
                 let mut stuck = Vec::new();
                 for (ctor, binders, body) in arms {
-                    let ctor = cases.iter().find(|c| c.0 == ctor).ok_or("unknown constructor")?.0;
-                    let fresh: Vec<Value> = binders.iter().map(|b| self.neutral(b)).collect();
+                    let &(ctor, fields) = cases.iter().find(|c| c.0 == ctor).ok_or("unknown constructor")?;
+                    let names: Vec<_> = binders.iter().map(|b| self.fresh_name(b)).collect();
+                    let fresh = names.iter().cloned().map(Value::Neutral);
                     let mut scope = env.clone();
-                    scope.extend(binders.iter().cloned().zip(fresh.iter().cloned()));
+                    scope.extend(binders.iter().cloned().zip(fresh.clone()));
+                    let base = self.types.len();
+                    bind_fields(&mut self.types, &names, fields, &params);
                     let result = self.eval(body, &scope)?;
                     if let Some(motive) = motive {
                         // Refine the scrutinee to this constructor and check the arm at its claim.
-                        let Value::Neutral(var) = &value else { return Err("a motive needs a variable scrutinee".into()) };
-                        let Some((_, Value::Family(declared, targs))) = self.types.iter().find(|t| t.0 == *var).cloned() else {
-                            return Err(format!("{var} has no declared family"));
-                        };
-                        if declared != *head {
-                            return Err(format!("arms do not match family {declared}"));
-                        }
-                        let mut args = targs;
+                        let mut args = params.clone();
                         args.extend(fresh);
                         let motive = self.eval(motive, env)?;
                         let claim = self.apply(motive, Value::Ctor(head, ctor, args))?;
@@ -448,9 +469,9 @@ impl Machine {
                             return Err(format!("arm {ctor} does not prove its claim"));
                         }
                     } else {
-                        let names = fresh.iter().map(|v| match v { Value::Neutral(n) => n.clone(), _ => unreachable!() }).collect();
                         stuck.push((ctor, names, result));
                     }
+                    self.types.truncate(base);
                 }
                 if motive.is_some() { Value::StuckProof } else { Value::Match(Box::new(value), stuck) }
             }
@@ -462,12 +483,15 @@ impl Machine {
         let (mut scope, mut params) = (env.clone(), Vec::new());
         for (name, annotation) in &lambda.params {
             let ty = self.eval(annotation, &scope)?;
-            let Value::Neutral(fresh) = self.neutral(name) else { unreachable!() };
+            let fresh = self.fresh_name(name);
             self.types.push((fresh.clone(), ty.clone()));
             scope.push((name.clone(), Value::Neutral(fresh.clone())));
             params.push((fresh, ty));
         }
-        Ok((params, self.eval(&lambda.result, &scope)?, self.eval_mode(&lambda.body, &scope, keep_arms)?))
+        let ty = self.eval(&lambda.result, &scope)?;
+        let body = self.eval_mode(&lambda.body, &scope, keep_arms)?;
+        self.check_value(&body, &ty, "result")?;
+        Ok((params, ty, body))
     }
 
     // Check the adapter's claim independently of the source's choice of Law.
@@ -484,10 +508,14 @@ impl Machine {
         if **subject != Expr::Var(name.clone()) {
             return Err("roundTrip must match its argument".into());
         }
+        let x = self.fresh_name("x");
+        let b = self.fresh_name("b");
+        self.types.push((x.clone(), input.clone()));
+        self.types.push((b.clone(), byte.clone()));
         for x in [
-            self.neutral("x"),
+            Value::Neutral(x),
             Value::Ctor("Option", "None", vec![byte.clone()]),
-            Value::Ctor("Option", "Some", vec![byte.clone(), self.neutral("b")]),
+            Value::Ctor("Option", "Some", vec![byte.clone(), Value::Neutral(b)]),
         ] {
             let mut scope = env.clone();
             scope.push((name.clone(), x.clone()));
@@ -645,12 +673,10 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     for keep_arms in [false, true] {
         for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
             let (lambda, env) = unary(f)?;
-            let (mut params, annotation, body) = m.open(lambda, env, keep_arms).map_err(|e| format!("{key}: {e}"))?;
+            let (params, annotation, body) = m.open(lambda, env, keep_arms).map_err(|e| format!("{key}: {e}"))?;
             if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
                 return Err(format!("wrong {key} signature"));
             }
-            let actual = runtime_type(&body, &mut params).map_err(|e| format!("{key}: {e}"))?;
-            if !agrees(&actual, result) { return Err(format!("wrong {key} result")); }
             if keep_arms { continue; }
             let name = &params[0].0;
             code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
@@ -770,7 +796,7 @@ Law =";
             params: vec![("x".into(), Expr::Var("U8".into()))],
             result: Expr::Var("U8".into()),
             body: Expr::Var("x".into()),
-        }), vec![], vec![]);
+        }), vec![], 0);
         for v in [id, Value::SameByte(WireInputs::Transparent, vec![Value::Num(1)]), Value::StuckProof] {
             assert!(!agrees(&v, &v));
         }
@@ -920,7 +946,52 @@ Law =";
     None => 0; Some(_b) => unit;
 };
 encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
-        assert!(translate(&helper, false).unwrap_err().contains("encode"));
+        assert!(translate(&helper, false).unwrap_err().contains("pick: inconsistent result types in Option match"));
+    }
+
+    #[test]
+    fn check_discarded_arguments_in_their_scope() {
+        let helper = |params: &str, call: &str| {
+            let src = SOURCE.replacen("encode =", &format!("zero = \\ {params} -> U8 = 0;\nencode ="), 1)
+                            .replacen("payload = 0;", &format!("payload = {call};"), 1);
+            translate(&src, false)
+        };
+        for (params, call) in [
+            ("(a : U8)", "zero unit"),
+            ("(a : Option)", "zero unit"),
+            ("(A : $ { 0 }) (a : A)", "zero U8 unit"),
+            ("(a : U8) (b : Unit)", "zero unit unit"),
+            ("(a : Unit)", "^ (some 3) { None => 0; Some(b) => zero b; }"),
+        ] {
+            let error = helper(params, call).unwrap_err();
+            assert!(error.contains("encode") && error.contains("argument"), "{call}: {error}");
+        }
+        let good = "^ (some 3) { None => 0; Some(b) => zero U8 b; }";
+        assert!(helper("(A : $ { 0 }) (a : A)", good).is_ok());
+    }
+
+    #[test]
+    fn a_generic_helper_can_take_a_pattern_variable() {
+        let helper = r"wrap = \ (A : $ { 0 }) (a : A) -> Option A = Option.Some A a;
+encode =";
+        let src = SOURCE.replacen("encode =", helper, 1).replacen("payload = b;",
+            "payload = ^ (wrap U8 b) { None => 0; Some(b) => b; };", 1);
+        assert!(translate(&src, false).is_ok());
+        let bad = src.replace("wrap U8 b", "wrap U8 unit");
+        assert_eq!(translate(&bad, false).unwrap_err(), "encode: wrong argument type");
+    }
+
+    #[test]
+    fn check_calls_before_binding_their_results() {
+        for (signature, call, problem) in [
+            ("(a : U8) -> U8", "zero unit", "saved: wrong argument type"),
+            ("(a : U8) (b : Unit) -> U8", "zero unit", "saved: wrong argument type"),
+            ("(a : U8) -> Unit", "zero 3", "zero: wrong result type"),
+        ] {
+            let helper = format!("zero = \\ {signature} = 0;\nsaved = {call};\nencode =");
+            let error = changed("encode =", &helper).unwrap_err();
+            assert_eq!(error, problem, "{signature}");
+        }
     }
 
     #[test]
