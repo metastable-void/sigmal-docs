@@ -464,6 +464,20 @@ Two derivations for the same term in a valid context still give convertible type
 
 The [raw replay](../../examples/NestedReplay.agda) checks the forwarding function above without a supplied typing derivation. It needs no reductions to compare the two domains. A second test puts the argument inside another record. The outer declaration expects `package : R` and `item : package.X`. The literal supplies `package` at `S` and lists `item` first. The checker verifies `package` first, then checks `item` at the type stored in `package.X`.
 
+#### Why convertible types have the same level
+
+Compare the two versions of `extract`, one with domain `R` and one with domain `S`. They convert even though their annotations differ. Must their **types** also convert?
+
+Yes. In the finite function and record fragment, suppose `t : A` and `u : B` in the same valid context. If `t` and `u` convert, [so do `A` and `B`](../../examples/ConvertibleLevels.agda). In particular, if `A : U i` and `B : U j` and the two types convert, then **`i = j`**. This follows because distinct finite universes never convert.
+
+A conversion witness already supplies two finite reduction paths after expansion of local definitions. [Preservation](#reduction-inside-a-term) gives each endpoint its original expanded type. The endpoints can still contain redexes. The proof uses the agreement of their [representations](#comparing-nested-declarations-by-key) up to entry order, so it needs no assumption that reduction always finishes.
+
+The proof follows the [parts of the first representation](../../examples/CodeParts.agda). Under a binder, [each side keeps its own context](../../examples/RelatedContexts.agda). Corresponding variables have convertible types and expand to convertible terms. For example, two local definitions can give the same variable the values `R` and `S`. The bodies can refer to that variable even if neither local definition has reduced.
+
+For a record, first check each complete declaration in its own dependency order. Only then introduce a fresh receiver of that declaration’s type on each side. This gives both receivers all three keys even though their first fields differ. At `map`, both field types now read `r.X -> r.Y`. Each is already a smaller part of its declaration’s representation, so the proof applies recursively. Since every key occurs on both sides, [the maxima of the field levels agree](../../examples/TableLevels.agda).
+
+The [examples](../../examples/LevelAgreement.agda) check the two functions, two unreduced local definitions and a pair of records with just one key. In the last pair, one field holds an empty record and the other holds a type in `U 0`. Their record types live in `U 0` and `U 1` respectively, which alone rules out conversion.
+
 #### Reduction at the head of a term
 
 The [substitution proof](../../examples/NestedTransport.agda) covers supplying an argument and discharging a local definition. In both cases, expanding after substitution gives the same term as expanding first and then substituting the expanded argument. When an initializer changes, the two results may differ by reductions or exchanges of literal entries. The proof checks this condition at each variable and shows that it survives crossing an assumption or a local definition. The terms substituted into an expanded expression must have [checked representations](../../examples/CheckedCodes.agda).
