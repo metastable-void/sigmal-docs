@@ -9,9 +9,9 @@ open import FunctionConversion using (U)
 open import FunctionTyping using (Context; nil; param)
 open import RecordKeyReplay using (Entry) renaming (fieldAt to at)
 open import NominalWrapperReplay using (acceptsType; _and_)
-open import RecordFieldComparison using (Attempt; done; pending; invalid)
-open import ClosedSymbols using (Input; local; module Compare)
-open import FunctionChecking using (Decide)
+open import RecordFieldComparison using (Attempt; done; pending; invalid; andThen)
+open import ClosedSymbols using (Input; Key; local; text; bytes; replay; module Compare)
+open import FunctionChecking using (Decide; yes; no)
 open import FunctionNormalization using (natEq)
 open import RationalLiteral using (Signed; nonnegative; negative; Rational; rational; decode)
 
@@ -32,27 +32,64 @@ zeroType = Pi (var 1) (App (var 1) (var 0))
 succType = Pi (var 1) (Pi (App (var 1) (var 0)) (App (var 2) (var 1)))
 intCase  = Pi (var 2) (Pi (var 2) (App (var 2) (var 1)))
 
--- The four distinguished keys have already been compared with the profile.
--- An arbitrary other key cannot match any of them.
-data Key : Set where zeroK succK nonnegK negativeK otherK : Key
+-- A role is relative to one profile family. Recover it from the resolved key.
+data Role : Set where zeroK succK nonnegK negativeK otherK : Role
 
-checkPair : Nat → Carrier → Context → Entry Key → Entry Key → Attempt Bool
+checkPair : Nat → Carrier → Context → Entry Role → Entry Role → Attempt Bool
 checkPair fuel natural Γ (at zeroK a) (at succK b) = acceptsType fuel Γ a zeroType and acceptsType fuel Γ b succType
 checkPair fuel natural Γ (at succK a) (at zeroK b) = acceptsType fuel Γ a succType and acceptsType fuel Γ b zeroType
 checkPair fuel signed Γ (at nonnegK a) (at negativeK b) = acceptsType fuel Γ a intCase and acceptsType fuel Γ b intCase
 checkPair fuel signed Γ (at negativeK a) (at nonnegK b) = acceptsType fuel Γ a intCase and acceptsType fuel Γ b intCase
 checkPair _ _ _ _ _ = done false
 
--- After checking the family, compare its applied brand with the profile's site.
--- One uniform parameter is required. A single index has the same kind.
+record Names (Site : Set) : Set where
+  constructor names
+  field
+    left right : Input Site
+
 module FromInterface {Site Ref : Set} (same : (x y : Site) → Decide (x ≡ y))
-                     (standard : Carrier → Site) (resolve : Ref → Attempt Site) where
-  matches : Nat → Carrier → Input Ref → Nat → Term → List (Entry Key) → Attempt Bool
-  matches fuel c brand 1 actual (a ∷ b ∷ []) =
-    Compare.compareInputs same done resolve (local (standard c)) brand and
+                     (standard : Carrier → Site) (keys : Carrier → Names Site)
+                     (resolve : Ref → Attempt Site) where
+  module K = Compare same
+
+  -- Match exactly one key. A profile that assigns both roles to one key fails too.
+  classify : Carrier → Key Site → Key Site → Key Site → Role
+  classify c l r k with K.equal k l | K.equal k r
+  classify natural l r k | yes _ | no _ = zeroK
+  classify natural l r k | no _ | yes _ = succK
+  classify signed l r k | yes _ | no _ = nonnegK
+  classify signed l r k | no _ | yes _ = negativeK
+  ... | _ | _ = otherK
+
+  role : Carrier → Input Ref → Attempt Role
+  role c raw =
+    andThen (replay done (Names.left (keys c))) λ l →
+    andThen (replay done (Names.right (keys c))) λ r →
+    andThen (replay resolve raw) λ k → done (classify c l r k)
+
+  -- One uniform parameter is required. A single index has the same kind.
+  matches : Nat → Carrier → Input Ref → Nat → Term → List (Entry (Input Ref)) → Attempt Bool
+  matches fuel c brand 1 actual (at i a ∷ at j b ∷ []) =
+    K.compareInputs done resolve (local (standard c)) brand and
     acceptsType fuel (outer c) actual (kind c) and
-    checkPair fuel c (param (outer c) actual) a b
+    (andThen (role c i) λ x → andThen (role c j) λ y →
+      checkPair fuel c (param (outer c) actual) (at x a) (at y b))
   matches _ _ _ _ _ _ = done false
+
+  -- Successful recognition always recovers the profile's own site.
+  recognized : ∀ fuel c brand n actual rows → matches fuel c brand n actual rows ≡ done true →
+               replay resolve brand ≡ done (local (standard c))
+  recognized fuel c brand 1 actual (at i a ∷ at j b ∷ []) p with replay resolve brand | p
+  ... | invalid | ()
+  ... | pending | ()
+  ... | done k | q with K.equal (local (standard c)) k | q
+  ...   | yes refl | _ = refl
+  ...   | no _ | ()
+  recognized fuel c brand 0 actual rows ()
+  recognized fuel c brand (suc (suc n)) actual rows ()
+  recognized fuel c brand 1 actual [] ()
+  recognized fuel c brand 1 actual (at _ _ ∷ []) ()
+  recognized fuel c brand 1 actual (at _ _ ∷ at _ _ ∷ _ ∷ _) ()
 
 -- Slots 1 and 2 re-export the same site. Slot 0 refers to a fresh copy.
 site : Carrier → Nat
@@ -67,15 +104,33 @@ load 3 = pending
 load 4 = done 11
 load _ = invalid
 
-open FromInterface natEq site load
+-- These spellings belong to the example profile.
+open import Agda.Builtin.String using (String; primStringToList)
+open import Agda.Builtin.Char using (primCharToNat)
+open import FamilyConstructors using (mapList)
+
+spell : String → Input Nat
+spell s = text (mapList primCharToNat (primStringToList s))
+
+profile : Carrier → Names Nat
+profile natural = names (spell "Zero") (spell "S")
+profile signed = names (spell "Nonnegative") (spell "NegativeStep")
+
+open FromInterface natEq site profile load
 naturals integers fresh : Input Nat
 naturals = local 1
 integers = local 4
 fresh = local 0
 
-natRows intRows : List (Entry Key)
-natRows = at zeroK zeroType ∷ at succK succType ∷ []
-intRows = at negativeK intCase ∷ at nonnegK intCase ∷ []
+-- Private table order in this producer.
+data Ref : Set where first second : Ref
+entry : Ref → Input Nat
+entry first = spell "NegativeStep"
+entry second = spell "Nonnegative"
+
+natRows intRows : List (Entry (Input Nat))
+natRows = at (spell "Zero") zeroType ∷ at (spell "S") succType ∷ []
+intRows = at (entry first) intCase ∷ at (entry second) intCase ∷ []
 
 accept-nat : matches 0 natural naturals 1 (kind natural) natRows ≡ done true
 accept-nat = refl
@@ -96,12 +151,35 @@ past-end : candidate (local 5) ≡ invalid
 past-end = refl
 
 reordered : matches 0 natural naturals 1 (kind natural)
-  (at succK succType ∷ at zeroK zeroType ∷ []) ≡ done true
+  (at (spell "S") succType ∷ at (spell "Zero") zeroType ∷ []) ≡ done true
 reordered = refl
 
 renamed : matches 0 natural naturals 1 (kind natural)
-  (at zeroK zeroType ∷ at otherK succType ∷ []) ≡ done false
+  (at (spell "Zero") zeroType ∷ at (spell "Succ") succType ∷ []) ≡ done false
 renamed = refl
+
+text-brand : candidate (spell "Nat") ≡ done false
+text-brand = refl
+
+same-byte : matches 0 natural naturals 1 (kind natural)
+  (at (spell "Zero") zeroType ∷ at (bytes (83 ∷ [])) succType ∷ []) ≡ done false
+same-byte = refl
+
+duplicate : matches 0 signed integers 1 (kind signed)
+  (at (spell "Nonnegative") intCase ∷ at (spell "Nonnegative") intCase ∷ []) ≡ done false
+duplicate = refl
+
+wrong-carrier : matches 0 natural naturals 1 (kind natural)
+  (at (spell "Nonnegative") zeroType ∷ at (spell "NegativeStep") succType ∷ []) ≡ done false
+wrong-carrier = refl
+
+ambiguous-profile : FromInterface.role natEq site (λ _ → names (spell "S") (spell "S"))
+  load natural (spell "S") ≡ done otherK
+ambiguous-profile = refl
+
+pending-key : matches 0 natural naturals 1 (kind natural)
+  (at (spell "Zero") zeroType ∷ at (local 3) succType ∷ []) ≡ pending
+pending-key = refl
 
 accept-int : matches 0 signed integers 1 (kind signed) intRows ≡ done true
 accept-int = refl
@@ -113,7 +191,7 @@ brand-as-index : matches 0 signed integers 0 (kind signed) intRows ≡ done fals
 brand-as-index = refl
 
 wrong-successor : matches 0 natural naturals 1 (kind natural)
-  (at succK zeroType ∷ at zeroK succType ∷ []) ≡ done false
+  (at (spell "S") zeroType ∷ at (spell "Zero") succType ∷ []) ≡ done false
 wrong-successor = refl
 
 -- Here the signed constructor stores Sym rather than the profile's Nat.
@@ -121,14 +199,14 @@ wrongPayload : Term
 wrongPayload = Pi (var 2) (Pi (var 3) (App (var 2) (var 1)))
 
 wrong-payload : matches 0 signed integers 1 (kind signed)
-  (at negativeK wrongPayload ∷ at nonnegK intCase ∷ []) ≡ done false
+  (at (spell "NegativeStep") wrongPayload ∷ at (spell "Nonnegative") intCase ∷ []) ≡ done false
 wrong-payload = refl
 
 -- The alias has the same type signature after its let reduces.
 alias : Term
 alias = Let (U 1) (U 0) (ren suc intCase)
 
-openAlias = at nonnegK alias ∷ at negativeK intCase ∷ []
+openAlias = at (spell "Nonnegative") alias ∷ at (spell "NegativeStep") intCase ∷ []
 
 needs-reduction : matches 0 signed integers 1 (kind signed) openAlias ≡ pending
 needs-reduction = refl
@@ -137,14 +215,14 @@ alias-checks : matches 1 signed integers 1 (kind signed) openAlias ≡ done true
 alias-checks = refl
 
 -- Recover a constructor in the standard carrier after validating the family.
-applyKey : Key → Nat → Maybe Signed
+applyKey : Role → Nat → Maybe Signed
 applyKey nonnegK n = just (nonnegative n)
 applyKey negativeK n = just (negative n)
 applyKey _ _ = nothing
 
 -- A producer may serialize ordinary constructor references in its own order.
 -- These arguments describe that producer; the reference meaning is fixed above.
-module Across {Ref : Set} (resolve : Ref → Key) (positiveRef negativeRef : Ref) where
+module Across {Ref : Set} (resolve : Ref → Role) (positiveRef negativeRef : Ref) where
   observe : Signed → Maybe Signed
   observe (nonnegative n) = applyKey (resolve positiveRef) n
   observe (negative n) = applyKey (resolve negativeRef) n
@@ -175,10 +253,13 @@ module Across {Ref : Set} (resolve : Ref → Key) (positiveRef negativeRef : Ref
   from-zero-and-minus-one p q =
     all-values (nonnegative-key (resolve positiveRef) p) (negative-key (resolve negativeRef) q)
 
-data Ref : Set where first second : Ref
-keyAt : Ref → Key
+keyAt : Ref → Role
 keyAt first = negativeK
 keyAt second = nonnegK
+
+resolved : ∀ r → role signed (entry r) ≡ done (keyAt r)
+resolved first = refl
+resolved second = refl
 
 module Correct = Across keyAt second first
 module Exchanged = Across keyAt first second

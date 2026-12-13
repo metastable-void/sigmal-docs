@@ -45,7 +45,9 @@ Replacing the whole client by `$ { .numbers.other }` fails at the level operand.
 
 An independent checker can compare the resolved declarations under the assumption `Sym : U 0`. It needs the profile’s resolved natural-number site, distinct constructor keys, and evidence for the candidate’s site references. For a fixed brand parameter `b`, check the keyed signatures `Zero : D b` and `S : D b -> D b`. Exchanging their declaration order preserves the family. Replacing the key `S` with `Succ`, or assigning the successor signature to `Zero`, fails even with the expected brand.
 
-The [Agda fixture](../../examples/IntegerProfile.agda) takes a decision procedure that provides evidence for equality or inequality of resolved sites. It starts after ordinary family checking and key resolution. Its example assigns the standard site the label 7. The labels stand for resolved identities within this test.
+The [Agda fixture](../../examples/IntegerProfile.agda) starts after ordinary family checking. It reads the candidate’s constructor keys and the profile’s keys with the same [closed-key checker](symbols.md#replaying-a-closed-symbol-key). Each candidate key must match exactly one role in this family, and both roles must occur. A byte key containing 0x53 fails where the profile expects the text key `S`. A table assigning both roles to `S` cannot identify either role.
+
+The fixture takes a procedure for deciding equality of resolved sites. It proves that whenever recognition succeeds, the candidate’s brand resolves to the profile’s designated local key. A text key such as `TextSym "Nat"` cannot stand in for that site. The numbers in this example label resolved identities only within the test.
 
 | Candidate’s slot | Evidence | Result for the same family |
 | --- | --- | --- |
@@ -54,7 +56,7 @@ The [Agda fixture](../../examples/IntegerProfile.agda) takes a decision procedur
 | 3 | Evidence is unavailable | Leave the check unfinished |
 | 5 | Outside the table | Reject the malformed reference |
 
-This checks a declaration relative to its dependencies. It leaves [verification of the symbol carrier itself](index.md#the-primitive-signature-of-the-first-profile) open.
+If no local reference can be resolved, no candidate can pass. For example, the [version 1 package](../checked-interfaces.md#importing-another-package) alone supplies no site evidence. Checking a declaration relative to its dependencies leaves [verification of the symbol carrier itself](index.md#the-primitive-signature-of-the-first-profile) open.
 
 ## Checking rules
 
