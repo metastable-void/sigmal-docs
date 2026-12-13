@@ -93,6 +93,24 @@ A consumer can pass the premise on explicitly. The following unit returns a theo
 
 The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition. A [package with a function premise](#a-package-with-a-function-premise) shows the check at two different arguments.
 
+### Forwarding a premise through a record
+
+When the consumer calls `.fromFacts n`, substitute its argument for the producer’s parameter in the type of the field `zero`. The supplied record must have exactly that key, and its initializer must check at `Eq Nat 0 n`. Projecting `zero` returns the caller’s witness `p`. The caller still has to bind `p` or supply a checked term for it.
+
+The [Agda proof](../examples/RecordPremise.agda) covers a single field of any well-formed type. Given a checked literal, it identifies the initializer supplied for that key and derives its type after substitution. Packing a witness into the literal and then selecting the field returns that very term. This matters when [two proofs of the same proposition](core/type-system.md#two-proofs-of-membership-in-one-list) have different observable results.
+
+The example assumes the symbol carrier and the [resolved brand for `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). It checks the natural-number and equality declarations, then exercises [literal projection](core/kernel-records.md#checking-a-literal-before-projecting-from-it) with a resolved key for `zero`.
+
+| Supplied field | Expected result |
+| --- | --- |
+| `Eq.Refl Nat 0` at `n = 0` | Return that witness. |
+| The same initializer at `n = 1` | Reject the initializer. Its second endpoint is zero. |
+| A reference with no checked binding | Reject the reference. A host signature supplies no evidence. |
+| An unused local claiming `Eq Nat 0 1` by reflexivity, followed by a valid witness at zero | Reject the local before reducing the initializer. |
+| `p` under the binders `n : Nat` and `p : Eq Nat 0 n` | Return the bound variable at its original type. |
+
+These checks start with resolved declarations and terms. The [linked function example](#a-package-with-a-function-premise) separately exercises the byte format and import resolution.
+
 ## Checking a separately supplied value
 
 A consumer checking the same logical unit revision, resolved inputs, and profile must obtain the same type, conversion judgments, and usable constructors whether the resolver supplies source or checked core. A checked interface identifies the unit's result and type, and carries or references the declarations needed by the consumer. What must travel depends on the use.
