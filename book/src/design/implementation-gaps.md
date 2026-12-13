@@ -153,7 +153,7 @@ For [inductive families](core/type-system.md#inductive-families-and-elimination)
 
 - The [storage check for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more) derives and decides bounds under one unknown natural number. A [shared expression with recursion](core/kernel-inductives.md#when-a-stored-types-level-uses-recursion) can stay neutral in both levels. Accepted comparisons survive substitution.
 - For a [level chosen by two flags](core/kernel-inductives.md#a-level-chosen-by-two-flags), the recursive tail must pass both parameters in order. The storage comparison checks the shared expression, the reversed flag order and the tail length. Equal maxima over all pairs do not suffice.
-- The [tree example](core/kernel-inductives.md#storing-an-element-or-a-type) checks references to earlier type fields and counts the domain of a function returning a child.
+- The [tree example](core/kernel-inductives.md#storing-an-element-or-a-type) checks references to earlier type fields and counts the domain of a function returning a child. When [one argument determines the type of the next](core/kernel-inductives.md#a-child-selected-by-a-type-and-a-value), each domain contributes to the field’s level. The function’s local binders go out of scope before the next constructor field.
 
 ### K8. Recursors and termination
 

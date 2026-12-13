@@ -414,8 +414,8 @@ module TwoFlags where
   normalized-swap : fields 2 (raise expression) (App (App flip left) right) ≡ invalid
   normalized-swap = refl
 
--- Self stands for a checked application with the unchanged parameters.
--- A domain here cannot itself contain a recursive occurrence.
+-- Self assumes the parameter check under all the function binders.
+-- Domains are nonrecursive, and their levels can depend only on the outer u.
 module TreeFields where
   data Plain : Set where
     nat : Plain
@@ -424,8 +424,7 @@ module TreeFields where
 
   data Field : Set where
     ordinary : Plain → Field
-    child : Field
-    children : Plain → Field
+    children : List Plain → Field
 
   -- The nearest binder has index zero. Only a binder declared at a sort names a type.
   lookup : List Field → Nat → Result Height
@@ -438,15 +437,33 @@ module TreeFields where
   levelOf Γ (sort h) = ready (next h)
   levelOf Γ (ref i) = lookup Γ i
 
-  boundedAt : Height → Height → Result Height
+  boundedAt : ∀ e h → Result (∀ n → max (value h n) (value e n) ≡ value e n)
   boundedAt e h with bound? h e
-  ... | yes _ = ready h
+  ... | yes p = ready p
   ... | no _ = invalid
 
+  addDomain : Nat → Result Nat → Result Nat
+  addDomain h tail = tail >>= λ i → ready (max h i)
+
+  -- The last codomain is the recursive child, at the family's level.
+  productLevel : Height → List Field → List Plain → Nat → Result Nat
+  productLevel e Γ [] n = ready (value e n)
+  productLevel e Γ (a ∷ ds) n = levelOf Γ a >>= λ h →
+    addDomain (value h n) (productLevel e (ordinary a ∷ Γ) ds n)
+
+  domains : ∀ e Γ ds → Result (∀ n → productLevel e Γ ds n ≡ ready (value e n))
+  domains e Γ [] = ready (λ n → refl)
+  domains e Γ (a ∷ ds) with levelOf Γ a
+  ... | invalid = invalid
+  ... | unavailable = unavailable
+  ... | unfinished = unfinished
+  ... | ready h = boundedAt e h >>= λ p →
+    domains e (ordinary a ∷ Γ) ds >>= λ rest → ready λ n →
+      cong (addDomain (value h n)) (rest n) ∙ cong ready (p n)
+
   within : Height → List Field → Field → Result Height
-  within e Γ (ordinary a) = levelOf Γ a >>= boundedAt e
-  within e Γ child = ready e
-  within e Γ (children a) = levelOf Γ a >>= boundedAt e >>= λ _ → ready e
+  within e Γ (ordinary a) = levelOf Γ a >>= λ h → boundedAt e h >>= λ _ → ready h
+  within e Γ (children ds) = domains e Γ ds >>= λ _ → ready e
 
   levelsIn : Height → List Field → List Field → Result (List Height)
   levelsIn e Γ [] = ready []
@@ -459,11 +476,11 @@ module TreeFields where
   leaf : levelsIn uniform params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
   leaf = refl
 
-  fork : levelsIn uniform params (child ∷ children (ref 1) ∷ []) ≡
+  fork : levelsIn uniform params (children [] ∷ children (ref 1 ∷ []) ∷ []) ≡
          ready (uniform ∷ uniform ∷ [])
   fork = refl
 
-  wide = child ∷ children (sort uniform) ∷ []
+  wide = children [] ∷ children (sort uniform ∷ []) ∷ []
 
   too-wide : levelsIn uniform params wide ≡ invalid
   too-wide = refl
@@ -472,7 +489,7 @@ module TreeFields where
   raised = refl
 
   -- With only u uniform, the constructor stores B : U u, x : B and a branch B → Self.
-  pack = ordinary (sort uniform) ∷ ordinary (ref 0) ∷ children (ref 1) ∷ []
+  pack = ordinary (sort uniform) ∷ ordinary (ref 0) ∷ children (ref 1 ∷ []) ∷ []
 
   stored : levelsIn (next uniform) (ordinary nat ∷ []) pack ≡
            ready (next uniform ∷ uniform ∷ next uniform ∷ [])
@@ -484,8 +501,57 @@ module TreeFields where
   separated : levelsIn (next (next uniform)) params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
   separated = refl
 
-  value-as-type : levelsIn uniform params (ordinary (ref 0) ∷ children (ref 0) ∷ []) ≡ invalid
+  value-as-type : levelsIn uniform params (ordinary (ref 0) ∷ children (ref 0 ∷ []) ∷ []) ≡ invalid
   value-as-type = refl
 
-  outside : levelsIn uniform params (children (ref 2) ∷ []) ≡ invalid
+  outside : levelsIn uniform params (children (ref 2 ∷ []) ∷ []) ≡ invalid
   outside = refl
+
+  -- (B : U u) → (x : B) → Self, with just u in the parameter context.
+  byType = children (sort uniform ∷ ref 0 ∷ [])
+  onlyU = ordinary nat ∷ []
+
+  dependent : levelsIn (next uniform) onlyU (byType ∷ []) ≡ ready (next uniform ∷ [])
+  dependent = refl
+
+  wide-domain : levelsIn uniform onlyU (byType ∷ []) ≡ invalid
+  wide-domain = refl
+
+  -- A third domain can use B at index one, but x at index zero is a value.
+  third : Nat → Field
+  third i = children (sort uniform ∷ ref 0 ∷ ref i ∷ [])
+
+  earlier-type : within (next uniform) onlyU (third 1) ≡ ready (next uniform)
+  earlier-type = refl
+
+  value-as-domain : within (next uniform) onlyU (third 0) ≡ invalid
+  value-as-domain = refl
+
+  later = children (nat ∷ sort uniform ∷ [])
+
+  late-level : within uniform onlyU later ≡ invalid
+  late-level = refl
+
+  late-level-raised : within (next uniform) onlyU later ≡ ready (next uniform)
+  late-level-raised = refl
+
+  shifted : within uniform params (children (nat ∷ ref 1 ∷ [])) ≡ ready uniform
+  shifted = refl
+
+  unshifted : within uniform params (children (nat ∷ ref 0 ∷ [])) ≡ invalid
+  unshifted = refl
+
+  -- After the field, index one again names A. The inner B is out of scope.
+  outer-type : levelsIn (next uniform) params (byType ∷ ordinary (ref 1) ∷ []) ≡
+               ready (next uniform ∷ uniform ∷ [])
+  outer-type = refl
+
+  escaped-domain : levelsIn (next uniform) onlyU (byType ∷ ordinary (ref 2) ∷ []) ≡ invalid
+  escaped-domain = refl
+
+  field-as-type : levelsIn (next uniform) params (byType ∷ ordinary (ref 0) ∷ []) ≡ invalid
+  field-as-type = refl
+
+  -- For (v : Nat) → (B : U v) → Self, take v equal to the proposed finite bound.
+  local-level : ∀ e → (∀ v → max (suc v) e ≡ e) → Empty
+  local-level e fits = tooHigh (fromMax {suc e} (fits e)) refl

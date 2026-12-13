@@ -323,6 +323,26 @@ Now consider a family with only `u` as a parameter. A constructor stores three f
 
 The [level checker](../../examples/UniformFieldLevels.agda) looks up each type reference among the parameters and preceding fields. In `choose`, the nearest binder is `x`. The domain must refer past it to `B`. A reference to `x` or beyond the context fails. This part of the fixture starts with normalized levels and assumes that each child already applies the family to its unchanged parameters.
 
+#### A child selected by a type and a value
+
+In `ChoiceTree`, one argument of the child function gives the type of its next argument. Here `S` denotes natural-number successor.
+
+```sigmal
+ChoiceTree = \ (u : Nat) -> $ { S u } = #{
+    Leaf;
+    Branch : (\ (B : $ { u }) (x : B) -> ChoiceTree u) -> ChoiceTree u;
+};
+ChoiceTree.Branch 0 (\ (B : $ { 0 }) (x : B) -> ChoiceTree 0 = ChoiceTree.Leaf 0)
+```
+
+The `Branch` constructor stores one function. Check its result under both binders. The recursive occurrence must still use the outer `u`. Replacing the function type with `(v : Nat) -> ChoiceTree v` would change the parameter. After the function type ends, neither `B` nor `x` is in scope for the constructor’s next field.
+
+The field needs level `max(S u, max(u, S u))`. The first domain is a universe, the second is an element type in that universe, and the final child lives at `S u`. The [level rules](universes.md#checking-a-symbolic-product-level) give `S u` while `u` is still open. Lowering the family level to `u` fails at the first domain. A domain that exceeds the bound later in the function type causes the same failure.
+
+For a sequence of domains whose levels depend only on the uniform parameter, the [fixture](../../examples/UniformFieldLevels.agda) checks each level against the family level and extends the local scope before checking the next domain. It assumes the recursive application has passed the [parameter check](#replaying-the-recorded-split) under those binders. On success it returns the family level for the field. Its proof shows that the nested maximum equals that level at every assignment. The checker still uses its fixed level rules for conversion.
+
+A domain level that depends on an earlier function argument needs a separate check. For example, `(v : Nat) -> (B : $ { v }) -> ChoiceTree u` cannot fit any finite result level `e` fixed by the family parameters. Take `v = e`. The second domain alone needs `S e`. The fixture proves this counterexample for every finite `e` in `local-level`. Its field grammar covers only the preceding case where the levels are independent of the local arguments.
+
 ### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
