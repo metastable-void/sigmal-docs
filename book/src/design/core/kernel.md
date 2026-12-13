@@ -56,6 +56,8 @@ The fixture takes a procedure for deciding equality of resolved sites. It proves
 | 3 | Evidence is unavailable | Leave the check unfinished |
 | 5 | Outside the table | Reject the malformed reference |
 
+A second [fixture](../../examples/SiteBindings.agda) derives the lookup from an ordered value whose origins the checker already knows. When [two declarations share a numbering](symbols.md#when-two-declarations-share-a-numbering), a successful check shows that every consistent reading of the value gives the brand slot the same complete origin. This also rules out using the slot for a fresh local symbol in the same table.
+
 If no local reference can be resolved, no candidate can pass. For example, the [version 1 package](../checked-interfaces.md#importing-another-package) alone supplies no site evidence. Checking a declaration relative to its dependencies leaves [verification of the symbol carrier itself](index.md#the-primitive-signature-of-the-first-profile) open.
 
 ## Checking rules

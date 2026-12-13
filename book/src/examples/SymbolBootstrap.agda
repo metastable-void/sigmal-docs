@@ -183,26 +183,29 @@ module Routes (Slot : Set) where
   same shared second = no λ ()
   same shared shared = yes refl
 
-  sameTree : (s t : Value Anchor) → Decide (s ≡ t)
-  sameTree (brand a) (brand b) with same a b
-  ... | yes refl = yes refl
-  ... | no diff = no λ { refl → diff refl }
-  sameTree (pair a b) (pair x y) with sameTree a x | sameTree b y
-  ... | yes refl | yes refl = yes refl
-  ... | no diff | _ = no λ { refl → diff refl }
-  ... | yes _ | no diff = no λ { refl → diff refl }
-  sameTree (brand _) (pair _ _) = no λ ()
-  sameTree (pair _ _) (brand _) = no λ ()
+  -- Compare binders within one owner or completed origins across owners.
+  module CompareTrees {K : Set} (equal : (x y : K) → Decide (x ≡ y)) where
+    sameTree : (s t : Value K) → Decide (s ≡ t)
+    sameTree (brand a) (brand b) with equal a b
+    ... | yes refl = yes refl
+    ... | no diff = no λ { refl → diff refl }
+    sameTree (pair a b) (pair x y) with sameTree a x | sameTree b y
+    ... | yes refl | yes refl = yes refl
+    ... | no diff | _ = no λ { refl → diff refl }
+    ... | yes _ | no diff = no λ { refl → diff refl }
+    sameTree (brand _) (pair _ _) = no λ ()
+    sameTree (pair _ _) (brand _) = no λ ()
 
-  -- Compare within the pinned owner, before filling in its completed origins.
-  verify : (src : Value Anchor) (table : Table) (v : Value Slot) →
-           Judgment Slot (read (load src table) v ≡ done src)
-  verify src table v with read (load src table) v
-  ... | invalid = no λ ()
-  ... | stopped r = incomplete r
-  ... | done a with sameTree a src
-  ...   | yes p = yes (cong done p)
-  ...   | no diff = no λ q → diff (doneValue q)
+    verify : (src : Value K) (table : Table) (v : Value Slot) →
+             Judgment Slot (read (load src table) v ≡ done src)
+    verify src table v with read (load src table) v
+    ... | invalid = no λ ()
+    ... | stopped r = incomplete r
+    ... | done a with sameTree a src
+    ...   | yes p = yes (cong done p)
+    ...   | no diff = no λ q → diff (doneValue q)
+
+  open CompareTrees same public
 
   -- Decoding under the same table commutes with completing every producer key.
   module Transport (src : Value Anchor) (table : Table) (f : Anchor → Origin) where

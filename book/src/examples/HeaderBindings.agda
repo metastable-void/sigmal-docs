@@ -4,7 +4,8 @@ module HeaderBindings where
 
 open import Agda.Builtin.Bool using (true; false)
 open import FunctionTerms
-open import FunctionConversion using (U)
+open import FunctionConversion using (U; Both; both)
+open import FunctionChecking using (Decide)
 open import FunctionTyping using (Context; param; Assigns; underP; substitute; _⊢_∶_)
 open import FunctionBinders using (Header; signature; result; bind)
 open import FunctionNormalization using (natEq; termEq)
@@ -18,7 +19,6 @@ import InterfaceSubstitution as Transfer
 import RecordFieldComparison as Attempt
 import IntegerProfile as P
 open Declarations (Input Nat)
-module Roles = P.FromInterface natEq P.site P.profile P.load
 
 -- Form 20 under Nat, Zero, S, u, len. Expand in those coordinates first.
 data Fragment : Set where
@@ -83,22 +83,42 @@ install Δ role = order role >>= λ xs →
     order _ = invalid
 
 -- Resolution supplies the family applied to this brand reference.
-module Import (brand : Input Nat) where
-  check : Header → Input Nat → Input Nat → Callables → Result Bindings
-  check h k l (family n (a ∷ b ∷ [])) =
-    require (Roles.matches 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ [])) >>= λ where
-      false → invalid
-      true → require (Roles.role P.natural k) >>= install Δ
+module WithSites {Site : Set} (same : (x y : Site) → Decide (x ≡ y))
+                 (target : P.Carrier → Site) (load : Nat → Attempt.Attempt Site)
+                 (brand : Input Nat) where
+  module Roles = P.FromInterface same target P.profile load
+
+  -- Keep the brand equality with the assignment that used it.
+  Certified = Both Bindings (ClosedSymbols.replay load brand ≡ Attempt.done (local (target P.natural)))
+
+  check : Header → Input Nat → Input Nat → Callables → Result Certified
+  check h k l (family n (a ∷ b ∷ []))
+    with Roles.matches 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ []) in ok
+  ... | Attempt.invalid = invalid
+  ... | Attempt.stopped _ = unfinished
+  ... | Attempt.done false = invalid
+  ... | Attempt.done true = require (Roles.role P.natural k) >>= install Δ >>= λ bindings′ →
+    ready (both bindings′ (Roles.recognized 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ []) ok))
     where
       self = param (P.outer P.natural) (signature h)
       Δ = param (param (param self a) (ren suc b)) (var 3)
   check _ _ _ _ = invalid
 
-  resolve : Declaration → Result Bindings
-  resolve (coreDecl h n (keyed k a ∷ keyed l b ∷ [])) =
+  certify : Declaration → Result Certified
+  certify (coreDecl h n (keyed k a ∷ keyed l b ∷ [])) =
     replayCore 0 (P.outer P.natural) h n (a ∷ b ∷ []) >>= check h k l
-  resolve (coreDecl _ _ _) = invalid
-  resolve (decl _ _) = unavailable
+  certify (coreDecl _ _ _) = invalid
+  certify (decl _ _) = unavailable
+
+  resolve : Declaration → Result Bindings
+  resolve d = certify d >>= λ { (both b _) → ready b }
+
+  confirmed : ∀ d {b} → resolve d ≡ ready b → Certified
+  confirmed d accepted with certify d | accepted
+  ... | invalid | ()
+  ... | unfinished | ()
+  ... | unavailable | ()
+  ... | ready cert | _ = cert
 
   -- Storage compares levels in the original context. The second check
   -- normalizes with the actual family and constructors in scope.
@@ -109,6 +129,7 @@ module Import (brand : Input Nat) where
   inFamily declaration fuel t = resolve declaration >>= λ b →
     normal fuel (Bindings.header b) (Bindings.move b 4) (sub (Bindings.move b) (expand z (var 2) t))
 
+module Import = WithSites natEq P.site P.load
 open Import public using (resolve; inHeader; inFamily)
 
 zeroCase = result (App (var 1) (var 0))

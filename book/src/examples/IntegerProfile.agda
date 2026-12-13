@@ -109,10 +109,10 @@ open import Agda.Builtin.String using (String; primStringToList)
 open import Agda.Builtin.Char using (primCharToNat)
 open import FamilyConstructors using (mapList)
 
-spell : String → Input Nat
+spell : ∀ {A} → String → Input A
 spell s = text (mapList primCharToNat (primStringToList s))
 
-profile : Carrier → Names Nat
+profile : ∀ {A} → Carrier → Names A
 profile natural = names (spell "Zero") (spell "S")
 profile signed = names (spell "Nonnegative") (spell "NegativeStep")
 
@@ -206,6 +206,7 @@ wrong-payload = refl
 alias : Term
 alias = Let (U 1) (U 0) (ren suc intCase)
 
+openAlias : List (Entry (Input Nat))
 openAlias = at (spell "Nonnegative") alias ∷ at (spell "NegativeStep") intCase ∷ []
 
 needs-reduction : matches 0 signed integers 1 (kind signed) openAlias ≡ pending

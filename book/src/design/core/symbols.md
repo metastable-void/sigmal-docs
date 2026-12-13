@@ -154,6 +154,26 @@ The experiment assumes the checker already knows which positions correspond. Con
 
 A re-export still needs the original producer’s identity. Checking the correspondence establishes neither the origin of the template nor the validity of a client’s proof.
 
+#### When two declarations share a numbering
+
+Two units can each give slot 0 to a different local symbol. Suppose a third unit returns both symbols in an ordered pair. If it uses one private table for that pair, it must give the two symbols different slots. Conversely, the same slot can occur twice when both paths re-export the same introduction.
+
+For example, let `A` be the site the profile designates for `Nat`. Let `B` come from an identical declaration in another logical unit. The checker has independently established the origins at both positions. Each origin includes the unit, the owner, its normalized template, and the binder in that template.
+
+| Expected origins | Encoded pair | Slot used as the brand of `Nat` | Result |
+| --- | --- | --- | --- |
+| `(A, B)` | `(0, 1)` | 0 | Accept |
+| `(A, B)` | `(1, 0)` | 1 | Accept after renumbering |
+| `(A, B)` | `(1, 0)` | 0 | Reject. The slot refers to `B`. |
+| `(A, B)` | `(0, 0)` | 0 | Reject. No single table can account for both positions. |
+| `(A, A)` | `(0, 0)` | 0 | Accept the re-export |
+
+The [Agda fixture](../../examples/SiteBindings.agda) checks the whole pair before using a slot in the [natural-number family](kernel.md#recognizing-an-imported-natural-number-type). If a supplied table explains only the first position and the second lookup is still pending, the check stays unfinished. If the table also assigns slot 2 to `A`, the pair `(0, 1)` supplies no evidence for using slot 2. Retrying that same comparison cannot establish its meaning.
+
+For any ordered tree in this model, successful recognition proves that the table accounts for the entire value and that the brand slot occurs in it. Every table that explains the value maps that slot to the designated site. The family must still pass its own checks. Exchanging the keys of zero and successor fails even with the right brand.
+
+The checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
+
 ### Exchanging fields that introduce nominal types
 
 Within a record value, locate an introduction by its enclosing declaration, the field’s resolved public key, and the site within that initializer. In nested records the path includes each enclosing field key, so a site in `left.T` differs from one in `right.T`. Two introductions within a single initializer still have separate sites. Resolve the fields in source order before comparing owners. If exchanging independent fields preserves their resolved initializers and dependencies, each brand stays with its key. To justify a longer move by adjacent exchanges, check that condition at each field crossed. [Scope of record initializers](syntax.md#scope-of-record-initializers)
