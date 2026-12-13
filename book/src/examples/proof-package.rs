@@ -924,6 +924,7 @@ fn main() {
         // The family arrives before the split. Under k, u is slot 2 and len is slot 1.
         let e = || app(2, var(1));
         let discard = |x| node(6, vec![var(5), x, var(3)]);
+        let bind_a = |level, body| node(6, vec![node(2, vec![Uint(level)]), var(0), var(body)]);
         for (name, family) in [
             ("tele", tele(e(), var(2), var(3))),
             ("teleZero", tele(e(), var(4), var(3))),
@@ -933,7 +934,12 @@ fn main() {
             ("teleReset", tele(e(), var(2), var(5))),
             ("teleNext", tele(e(), var(2), app(4, var(3)))),
             ("teleReduce", tele(e(), var(2), node(6, vec![var(6), var(2), var(4)]))),
-            ("teleA", tele(e(), var(4), node(6, vec![node(2, vec![Uint(0)]), var(0), var(4)]))),
+            ("teleA", tele(e(), var(4), bind_a(0, 4))),
+            ("teleLetA", tele(e(), node(6, vec![var(5), var(1), var(5)]), bind_a(0, 4))),
+            ("teleReturnLen", tele(e(), var(4), bind_a(0, 3))),
+            ("teleLargeA", tele(app(2, e()), app(3, var(4)), bind_a(1, 4))),
+            ("teleMisreadA", tele(app(2, e()), app(3, var(4)), bind_a(0, 4))),
+            ("teleOpenA", tele(e(), var(2), bind_a(0, 4))),
             ("teleNotNat", tele(e(), var(5), var(3))),
             ("teleHigh", tele(e(), app(3, var(2)), var(3))),
             ("teleDrop", tele(e(), discard(var(1)), var(3))),

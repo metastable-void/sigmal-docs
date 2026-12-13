@@ -525,8 +525,27 @@ cat >> SourceRun.agda <<'AGDA'
   tailNeedsStep : H.Tele.split 0 teleReduce ≡ FamilyConstructors.unfinished
   tailNeedsStep = refl
 
-  needsCarrierScope : H.Tele.replay 0 teleA ≡ FamilyConstructors.unavailable
-  needsCarrierScope = refl
+  usesA : H.Tele.replay 1 teleA ≡ H.Tele.replay 0 teleZero
+  usesA = refl
+
+  needsBindingStep : H.Tele.replay 0 teleA ≡ FamilyConstructors.unfinished
+  needsBindingStep = refl
+
+  reducedLevel : H.Tele.replay 1 teleLetA ≡ H.Tele.replay 0 teleZero
+  reducedLevel = refl
+
+  lengthUnderA : H.Tele.split 1 teleReturnLen ≡ ready 0
+  lengthUnderA = refl
+
+  usesLargeA : L.levels (H.Tele.replay 1 teleLargeA) ≡
+               ready (L.next (L.next L.uniform) ∷ L.next L.bottom ∷ [])
+  usesLargeA = refl
+
+  wrongUniverse : H.Tele.replay 1 teleMisreadA ≡ invalid
+  wrongUniverse = refl
+
+  openCarrier : H.Tele.replay 1 teleOpenA ≡ FamilyConstructors.unavailable
+  openCarrier = refl
 
   typeAsLevel : H.Tele.replay 0 teleNotNat ≡ invalid
   typeAsLevel = refl

@@ -127,6 +127,8 @@ wrong-tag = refl
 -- The reader checks End, More's result, the type of k and the index of the tail.
 module Tele where
   open import Agda.Builtin.Maybe using (just; nothing)
+  open import Agda.Builtin.Sigma using (Σ; _,_; fst)
+  open import FunctionChecking using (yes; no)
   open import ConstructorScope using (smaller)
   open import FamilyConstructors using (fromMaybe)
   import UniformFieldLevels as L
@@ -137,25 +139,47 @@ module Tele where
 
   fields = param (param shared (var 3)) (var 4)
 
-  -- Both results pass u, and End fixes the length to Zero. Only the tail
-  -- can shorten the prefix further. The finite model cannot bind A : U t.
+  -- Both results pass u and End fixes the length to Zero. Only the tail
+  -- can shorten the prefix. Slot 2 names u without A and slot 3 names it under A.
+  prefix : Nat → Term → Result Nat
+  prefix slot (var i) with natEq slot i
+  ... | yes _ = ready 1
+  ... | no _ = ready 0
+  prefix _ _ = ready 0
+
+  tail : Nat → L.Height → Term → Result Nat
+  tail fuel h p with smaller 0 p
+  ... | just a = normal fuel fields (var 5) a >>= prefix 2
+  ... | nothing with L.origin h
+  ...   | L.fixed _ = normal fuel (param fields (U (L.value h 0))) (var 6) p >>= prefix 3
+  -- An open carrier level leaves even the typing of p unresolved here.
+  ...   | L.varying _ = unavailable
+
+  -- Read t once. Use that height both to bind A and to check storage.
+  inspect : Nat → Source → Result (Σ Nat (λ _ → L.Height))
+  inspect fuel (source e t p) =
+    normal fuel fields (var 5) t >>= λ v →
+    fromMaybe (smaller 1 v) >>= λ carrier →
+    L.underNat fuel carrier >>= λ h →
+    tail fuel h p >>= λ n → ready (n , h)
+
   split : Nat → Source → Result Nat
-  split fuel (source e t p) with smaller 0 p
-  ... | nothing = unavailable
-  ... | just a = normal fuel fields (var 5) a >>= prefix
-    where
-    prefix : Term → Result Nat
-    prefix (var 2) = ready 1
-    prefix _ = ready 0
+  split fuel raw = inspect fuel raw >>= λ result → ready (fst result)
 
   -- With no parameters End's own result still names the removed u.
   replay : Nat → Source → Result L.Checked
-  replay fuel raw@(source e t p) = split fuel raw >>= form
-    where
-    form : Nat → Result L.Checked
-    form 1 =
-      L.underNat fuel e >>= λ result →
-      normal fuel fields (var 5) t >>= λ v →
-      fromMaybe (smaller 1 v) >>= λ carrier →
-      L.underNat fuel carrier >>= L.storeType result
-    form _ = invalid
+  replay fuel raw@(source e t p) = inspect fuel raw >>= λ where
+    (1 , h) → L.underNat fuel e >>= λ level → L.storeType level h
+    _ → invalid
+
+  wrongDomain : tail 1 (L.next L.bottom) (App (Lam (U 0) (var 7) (var 4)) (var 0)) ≡ invalid
+  wrongDomain = refl
+
+  -- The identity at A can be passed to a function that ignores it and returns u.
+  viaIdentity = App (Lam (Pi (var 0) (var 1)) (var 7) (var 4)) (Lam (var 0) (var 1) (var 0))
+
+  fixedCarrier : tail 1 (L.next L.bottom) viaIdentity ≡ ready 1
+  fixedCarrier = refl
+
+  openCarrier : tail 1 L.uniform viaIdentity ≡ unavailable
+  openCarrier = refl

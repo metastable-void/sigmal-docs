@@ -651,7 +651,13 @@ Both constructor results pass `u` unchanged. Since `End` fixes the length to zer
 
 With `u` uniform, the checker removes `len` from the normalized carrier level while keeping `k` in scope. In that position, slots 2, 1 and 0 mean `u`, `len` and `k`. For `e = S u`, setting `t = u` passes. The choice `t = len` fails when removing the index. Choosing `t = k` survives removal but fails the [storage bound](core/kernel-inductives.md#checking-the-storage-bound-for-more). A local definition can discard `len` only after its initializer checks. With no reduction step available the check remains unfinished.
 
-The [test](../examples/check-identity-source.sh) compares the three positions in the table with the decoded terms and checks the result against the earlier fragment test. The reader leaves other signature shapes outside this fixture. The finite checker also reports `unavailable` if `p` mentions `A` before reduction. For example, with `t = Z`, binding `x : $ { 0 } = A;` and returning `u` would preserve the parameter, but the fixture cannot check that local definition in the context of `A : $ { t }`.
+The [test](../examples/check-identity-source.sh) compares the three positions in the table with the decoded terms and checks the result against the earlier fragment test. The reader leaves other signature shapes outside this fixture.
+
+The tail’s first argument can itself use the stored type. For example, take `p = { x : $ { 0 } = A; u }` with `A : $ { Z }`. Under `A`, slot 3 names `u`. The local binding moves `u` to slot 4. The encoded argument is `[6, [2, 0], [0, 0], [0, 4]]`. Checking the initializer and reducing the binding gives back `u`, so the prefix still has one parameter. Changing the last `[0, 4]` to `[0, 3]` returns `len` and ends the prefix.
+
+Raise the declared level to `S (S u)` and the stored type’s level to `S Z`. The field now fits, but the same initializer fails. The local annotation must change to `$ { 1 }`. The checker uses the same normalized level of `A` for this binding and for the storage comparison.
+
+When the tail omits `A`, the fixture can remove its slot and check the argument even at an open level. When the tail uses `A`, the finite checker needs a numeral for its level. Otherwise it reports `unavailable` and leaves the argument’s typing unresolved. The [Agda example](../examples/HeaderBindings.agda) passes the identity function on `A` to a function that ignores it and returns `u`. This works at any finite level in Sigmal. The fixture checks it at level one and leaves it unresolved at `u`.
 
 #### A compact natural number inside a level
 
