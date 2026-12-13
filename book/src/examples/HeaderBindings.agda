@@ -7,7 +7,7 @@ open import FunctionTerms
 open import FunctionConversion using (U)
 open import FunctionTyping using (Context; param; Assigns; underP; substitute; _⊢_∶_)
 open import FunctionBinders using (Header; signature; result; bind)
-open import FunctionNormalization using (natEq)
+open import FunctionNormalization using (natEq; termEq)
 open import FamilyComparison using (module Declarations)
 open import FamilyConstructors using (Result; ready; invalid; unfinished; unavailable; _>>=_;
                                       replayCore; family; Callables)
@@ -128,33 +128,63 @@ wrong-tag = refl
 module Tele where
   open import Agda.Builtin.Maybe using (just; nothing)
   open import Agda.Builtin.Sigma using (Σ; _,_; fst)
-  open import FunctionChecking using (yes; no)
+  open import FunctionChecking using (yes; no; LetParts; letParts)
   open import ConstructorScope using (smaller)
   open import FamilyConstructors using (fromMaybe)
+  open import FunctionConversion using (Empty; universeInjective)
+  open import FunctionTyping using (hereP; variable′; unique)
+  open import LocalDefinitions using (expanded)
   import UniformFieldLevels as L
   import CarrierReplay as R
 
   -- Raw binder order after Nat, Zero, S is (u,len), then k, then A.
+  data Argument : Set where
+    plain : Term → Argument
+    letAt : (level body : Term) → Argument
+
   data Source : Set where
-    source : (level carrier child : Term) → Source
+    source : (level carrier : Term) (child : Argument) → Source
 
   fields = param (param shared (var 3)) (var 4)
 
-  -- Both results pass u and End fixes the length to Zero. Only the tail
-  -- can shorten the prefix. Slot 2 names u without A and slot 3 names it under A.
-  prefix : Nat → Term → Result Nat
-  prefix slot (var i) with natEq slot i
+  -- At u = i + 1 a varying height exceeds any fixed annotation i.
+  fixedMismatch : ∀ {h Γ i t T} → L.Fits L.uniform h →
+                  param Γ (U (L.value h (suc i))) ⊢ Let (U i) (var 0) t ∶ T → Empty
+  fixedMismatch {i = i} bound p =
+    L.tooHigh (bound (suc i))
+      (universeInjective (expanded (unique (variable′ hereP) (LetParts.value (letParts p)))))
+
+  -- Keep the slots of u and S at 3 and 4, even when we can omit A during checking.
+  underA : Nat → L.Height → Term → Result Term
+  underA fuel h p with smaller 0 p
+  ... | just a = normal fuel fields (var 5) a >>= λ v → ready (ren suc v)
+  ... | nothing with L.origin h
+  ...   | L.fixed _ = normal fuel (param fields (U (L.value h 0))) (var 6) p
+  ...   | L.varying _ with p
+  ...     | Let (U _) (var 0) _ = invalid
+  ...     | a = R.replay (L.value h 0) fuel fields (var 6) a >>= λ proof →
+                ready (R.Uniform.value proof)
+
+  -- Both results pass u and End fixes the length to Zero.
+  prefix : Term → Result Nat
+  prefix p with termEq p (var 3)
   ... | yes _ = ready 1
   ... | no _ = ready 0
-  prefix _ _ = ready 0
 
   tail : Nat → L.Height → Term → Result Nat
-  tail fuel h p with smaller 0 p
-  ... | just a = normal fuel fields (var 5) a >>= prefix 2
-  ... | nothing with L.origin h
-  ...   | L.fixed _ = normal fuel (param fields (U (L.value h 0))) (var 6) p >>= prefix 3
-  ...   | L.varying _ = R.replay (L.value h 0) fuel fields (var 6) p >>= λ proof →
-                        prefix 3 (R.Uniform.value proof)
+  tail fuel h p = underA fuel h p >>= prefix
+
+  annotated : Nat → L.Height → Term → Term → Result Nat
+  annotated fuel h body s with termEq s (L.encode 4 (var 3) h)
+  ... | no _ = invalid
+  ... | yes _ with L.origin h
+  ...   | L.fixed _ = tail fuel h (R.bind body (L.value h 0))
+  ...   | L.varying _ = R.replayAlias (L.value h 0) fuel fields (var 7) body >>= λ proof →
+                        prefix (R.Uniform.value proof)
+
+  argument : Nat → L.Height → Argument → Result Nat
+  argument fuel h (plain p) = tail fuel h p
+  argument fuel h (letAt s body) = underA fuel h s >>= annotated fuel h body
 
   -- Read t once. Use that height both to bind A and to check storage.
   inspect : Nat → Source → Result (Σ Nat (λ _ → L.Height))
@@ -162,7 +192,7 @@ module Tele where
     normal fuel fields (var 5) t >>= λ v →
     fromMaybe (smaller 1 v) >>= λ carrier →
     L.underNat fuel carrier >>= λ h →
-    tail fuel h p >>= λ n → ready (n , h)
+    argument fuel h p >>= λ n → ready (n , h)
 
   split : Nat → Source → Result Nat
   split fuel raw = inspect fuel raw >>= λ result → ready (fst result)
@@ -188,7 +218,7 @@ module Tele where
   acceptsZero : tail 1 L.bottom (Let (U 0) (var 0) (var 4)) ≡ ready 1
   acceptsZero = refl
 
-  needsZero : tail 1 L.uniform (Let (U 0) (var 0) (var 4)) ≡ unavailable
+  needsZero : tail 1 L.uniform (Let (U 0) (var 0) (var 4)) ≡ invalid
   needsZero = refl
 
   productNeedsZero : tail 1 L.uniform (Let (U 0) (Pi (var 0) (var 1)) (var 4)) ≡ unavailable

@@ -3,9 +3,9 @@
 module CarrierReplay where
 
 open import FunctionTerms
-open import FunctionConversion using (U)
+open import FunctionConversion using (U; equal)
 open import FunctionTyping
-open import LocalDefinitions using (In; assume; define)
+open import LocalDefinitions using (In; assume; define; raw; trans; reverse)
 open import FamilyConstructors using (Result; ready; unavailable; unfinished; _>>=_)
 open Formed
 
@@ -17,14 +17,19 @@ private variable
   A B v t T : Term
   i j : Nat
 
--- Vary only the universe of a type parameter. Bindings above it keep their syntax.
+alias : Context → Contexts
+alias Γ n = local (param Γ (U n)) (U n) (var 0)
+
+-- Vary the level of the carrier and, if present, its transparent alias.
 data Change : Context → Contexts → Set where
   carrier : Change (param Γ (U i)) (λ n → param Γ (U n))
+  aliased : Change (alias Γ i) (alias Γ)
   underParam : Change Γ Δ → Change (param Γ A) (λ n → param (Δ n) A)
   underLocal : Change Γ Δ → Change (local Γ A v) (λ n → local (Δ n) A v)
 
 unchanged : Change Γ Δ → ∀ n → env (Δ n) ≡ env Γ
 unchanged carrier n = refl
+unchanged aliased n = refl
 unchanged (underParam c) n = cong assume (unchanged c n)
 unchanged (underLocal {v = v} c) n = cong (λ e → define e v) (unchanged c n)
 
@@ -46,6 +51,9 @@ forms (sort p) = p
 slot : Change Γ Δ → Lookup Γ i T → Rebuilt Δ (var i) T
 slot carrier hereP = sort (λ n → atLevel n (variable′ hereP))
 slot carrier (skipP p) = fixed (λ _ → variable′ (skipP p))
+slot aliased hereD = sort (λ n → atLevel n (variable′ hereD))
+slot aliased (skipD hereP) = sort (λ n → atLevel n (variable′ (skipD hereP)))
+slot aliased (skipD (skipP p)) = fixed (λ _ → variable′ (skipD (skipP p)))
 slot (underParam c) hereP = fixed (λ _ → variable′ hereP)
 slot (underParam c) (skipP p) with slot c p
 ... | fixed q = fixed (λ n → renameTyped weakenP (q n))
@@ -106,28 +114,48 @@ open import FunctionChecking using (module ReplayEvidence; yes; no; incomplete)
 open import FunctionNormalization using (module WithBudget; bounded; NormalAt; Finished; complete; exhausted)
 open ReplayEvidence.Interface using (contextOK; resultTerm)
 
-record Uniform (Γ : Context) (T t : Term) : Set where
+record Uniform (Γ : Context) (T : Term) (t : Nat → Term) : Set where
   constructor uniform
   field
     valid : ∀ n → Valid (param Γ (U n))
-    typing : ∀ n → param Γ (U n) ⊢ t ∶ T
+    typing : ∀ n → param Γ (U n) ⊢ t n ∶ T
     value : Term
     typedValue : ∀ n → param Γ (U n) ⊢ value ∶ T
-    agrees : In (assume (env Γ)) t value
+    agrees : ∀ n → In (assume (env Γ)) (t n) value
     finished : Finished (assume (env Γ)) value
 
--- One finite check supplies a candidate derivation. It cannot decide the open case.
-replay : (seed fuel : Nat) → (Γ : Context) (T t : Term) → Result (Uniform Γ T t)
-replay seed fuel Γ T t with WithBudget.replay fuel (param Γ (U seed)) T t
-... | no _ = unavailable
-... | incomplete _ = unfinished
-... | yes proof with contextOK proof
-...   | param✓ g _ = rebuild carrier (resultTerm proof) >>= exact >>= finish
-  where
-  finish : Fixed (λ n → param Γ (U n)) t T → Result (Uniform Γ T t)
-  finish q with bounded fuel (contextOK proof) (resultTerm proof)
+private
+  finish : ∀ {Γ T} (seed fuel : Nat) (t : Nat → Term) → Valid Γ →
+           (∀ n → param Γ (U n) ⊢ t n ∶ T) →
+           (∀ n → In (assume (env Γ)) (t n) (t seed)) →
+           Result (Uniform Γ T t)
+  finish seed fuel t g q eq with bounded fuel (param✓ g (universe′ seed)) (q seed)
   ... | exhausted _ = unfinished
   ... | complete a =
     rebuild carrier (NormalAt.proof a) >>= exact >>= λ v →
     ready (uniform (λ n → param✓ g (universe′ n)) q (NormalAt.value a) v
-                   (NormalAt.agrees a) (NormalAt.normalForm a))
+                   (λ n → trans (eq n) (NormalAt.agrees a)) (NormalAt.normalForm a))
+
+-- One finite check supplies a candidate derivation. It cannot decide the open case.
+replay : (seed fuel : Nat) → (Γ : Context) (T t : Term) → Result (Uniform Γ T (λ _ → t))
+replay seed fuel Γ T t with WithBudget.replay fuel (param Γ (U seed)) T t
+... | no _ = unavailable
+... | incomplete _ = unfinished
+... | yes proof with contextOK proof
+...   | param✓ g _ = rebuild carrier (resultTerm proof) >>= exact >>= λ q →
+                      finish seed fuel (λ _ → t) g q (λ _ → raw equal)
+
+-- Both lets reduce to the same substitution, whatever the level of the alias.
+bind : Term → Nat → Term
+bind t n = Let (U n) (var 0) t
+
+replayAlias : (seed fuel : Nat) → (Γ : Context) (T t : Term) →
+              Result (Uniform Γ (T [ var 0 ]) (bind t))
+replayAlias seed fuel Γ T t with WithBudget.replay fuel (alias Γ seed) T t
+... | no _ = unavailable
+... | incomplete _ = unfinished
+... | yes proof with contextOK proof
+...   | local✓ (param✓ g _) _ _ =
+  rebuild aliased (resultTerm proof) >>= exact >>= λ q →
+  finish seed fuel (bind t) g (λ n → let′ (universe′ n) (variable′ hereP) (q n))
+         (λ n → trans (asEquation letR) (reverse (asEquation letR)))

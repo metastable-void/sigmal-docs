@@ -669,9 +669,29 @@ The encoding is `[6, [3, [0, 0], [0, 1]], [4, [0, 0], [0, 0]], [0, 4]]`. The rea
 
 The [Agda proof](../examples/CarrierReplay.agda) uses the finite checker to get a candidate derivation at the level computed for `u = 0`. The variable `u` in the argument stays abstract. The proof then rebuilds the typing of the argument and its normal form for every finite level of `A`. Changing that level preserves the local definitions. One conversion proof therefore relates the argument to that normal form at every level.
 
-Forming `A -> A` only requires a universe for each occurrence of `A`. Its level can vary. Checking an initializer against a specified universe requires that exact level. For example, `{ x : $ { 0 } = A; u }` passes the first check at zero alone. The fixture reports `unavailable` when it cannot rebuild the proof, and `unfinished` when it runs out of reduction steps. Neither result certifies the declaration.
+Forming `A -> A` only requires a universe for each occurrence of `A`. Its level can vary. Checking an initializer against a specified universe requires that exact level. If the general reconstruction fails, the fixture reports `unavailable`. If reduction runs out of steps, it reports `unfinished`. Neither result certifies the declaration.
 
-This [family fragment](../examples/HeaderBindings.agda) varies the level of `A` independently of the term `u`. It covers arguments that work at every level without using an equation between the two. The finite checker still cannot express that equation in its context.
+#### Naming the stored type at its own level
+
+Suppose the tail uses a local name for `A`. With `A : $ { u }`, the following block still returns `u`. The function type uses `X`, while the lambda binds its argument at `A`.
+
+```sigmal
+{
+    X : $ { u } = A;
+    id : X -> X = \ (x : A) -> X = x;
+    u
+}
+```
+
+In the [family reader](../examples/proof-package.rs), the outer binding has the form `[6, [20, s], [0, 0], body]`. Here `s` is `[0, 3]` for `u`. Only the body sees `X`. There `A` moves to slot 1 and `u` to slot 4. The binding of `id` moves `u` once more, to slot 5.
+
+The [checker](../examples/HeaderBindings.agda) checks `s : Nat` under `A`, normalizes it and compares it with the stored level in that same scope. A local definition that reduces to `u` works. Writing `S u` fails. With `A : $ { S u }` and family level `S (S u)`, the same annotation `S u` works.
+
+A fixed annotation `$ { i }` fails for `A : $ { u }` even when the body ignores `X`. Take `u = i + 1`. The initializer would have to inhabit two different universes. The [tests](../examples/check-identity-source.sh) check this failure for zero written both as `[2, 0]` and as `[20, [0, 5]]`, where slot 5 names the zero constructor. Both encodings pass with `A : $ { 0 }`.
+
+After matching the levels, the [proof](../examples/CarrierReplay.agda) checks the body with `X = A` in scope. It assigns both types the same arbitrary finite level. This lets conversion unfold `X` while checking `id`. Only then does the checker reduce the outer binding. Changing the block’s result to `len` still ends the uniform prefix.
+
+The proof varies the universe annotations together and keeps the term `u` abstract. It covers this use of a shared level. General replay of terms containing several dependent universe expressions remains open.
 
 #### A compact natural number inside a level
 

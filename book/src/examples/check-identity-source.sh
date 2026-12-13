@@ -492,7 +492,7 @@ cat >> SourceRun.agda <<'AGDA'
   validTele : L.levels (H.Tele.replay 0 tele) ≡ ready (L.next L.uniform ∷ L.uniform ∷ [])
   validTele = refl
 
-  fixedPositions : teleZero ≡ H.Tele.source (App (var 2) (var 1)) (var 4) (var 3)
+  fixedPositions : teleZero ≡ H.Tele.source (App (var 2) (var 1)) (var 4) (H.Tele.plain (var 3))
   fixedPositions = refl
 
   oneParameter : H.Tele.split 0 teleZero ≡ ready 1
@@ -544,8 +544,49 @@ cat >> SourceRun.agda <<'AGDA'
   wrongUniverse : H.Tele.replay 1 teleMisreadA ≡ invalid
   wrongUniverse = refl
 
-  openCarrier : H.Tele.replay 1 teleOpenA ≡ FamilyConstructors.unavailable
+  openCarrier : H.Tele.replay 1 teleOpenA ≡ invalid
   openCarrier = refl
+
+  writtenLevel : teleAlias ≡ H.Tele.source (App (var 2) (var 1)) (var 2)
+                              (H.Tele.letAt (var 3) (var 4))
+  writtenLevel = refl
+
+  levelAlias : H.Tele.replay 1 teleAlias ≡ H.Tele.replay 0 tele
+  levelAlias = refl
+
+  aliasNeedsStep : H.Tele.replay 0 teleAlias ≡ FamilyConstructors.unfinished
+  aliasNeedsStep = refl
+
+  useAlias : H.Tele.replay 2 teleAliasId ≡ H.Tele.replay 0 tele
+  useAlias = refl
+
+  ignoredBadId : H.Tele.replay 2 teleAliasBadId ≡ FamilyConstructors.unavailable
+  ignoredBadId = refl
+
+  sameFixed : H.Tele.replay 1 teleAliasFixed ≡ H.Tele.replay 1 teleA
+  sameFixed = refl
+
+  sameFixedBudget : H.Tele.replay 0 teleAliasFixed ≡ H.Tele.replay 0 teleA
+  sameFixedBudget = refl
+
+  sameSuccessor : L.levels (H.Tele.replay 1 teleAliasHigh) ≡
+                  ready (L.next (L.next L.uniform) ∷ L.next L.uniform ∷ [])
+  sameSuccessor = refl
+
+  successorIsNotNat : H.Tele.replay 1 teleAliasBad ≡ invalid
+  successorIsNotNat = refl
+
+  anotherIndex : H.Tele.split 1 teleAliasLen ≡ ready 0
+  anotherIndex = refl
+
+  coincidesAtZero : H.Tele.replay 1 teleAliasZero ≡ H.Tele.replay 1 teleOpenA
+  coincidesAtZero = refl
+
+  noLift : H.Tele.replay 1 teleAliasNext ≡ invalid
+  noLift = refl
+
+  reducedAnnotation : H.Tele.replay 1 teleAliasLet ≡ H.Tele.replay 0 tele
+  reducedAnnotation = refl
 
   idAtAnyLevel : H.Tele.replay 1 teleId ≡ H.Tele.replay 0 tele
   idAtAnyLevel = refl
