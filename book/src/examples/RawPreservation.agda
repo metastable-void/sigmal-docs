@@ -9,36 +9,46 @@ open import RawConversion records
 open import RawDefinitions records
 open import RawTyping records
 open import RawProjection records using (preserves; disjoint)
+open import RawExchange records using (Converts; follows; Across; Pairs; node′; _∥_; unchanged; unchanged-fields)
+                                renaming (nil to end′)
+import RawExchange records as X
 open Assigns
 open Formed
 
--- A reduction can happen in a type annotation, or beneath a binder that unfolds.
-mutual
-  data Reduce (Γ : Env) : Term → Term → Set where
-    fromBody : ∀ {i v} → Body Γ i v → Reduce Γ (var i) v
-    betaR : ∀ {A B t a} → Reduce Γ (App (Lam A B t) a) (t [ a ])
-    letR : ∀ {A v t} → Reduce Γ (Let A v t) (t [ v ])
-    piDomain : ∀ {A C B} → Reduce Γ A C → Reduce Γ (Pi A B) (Pi C B)
-    piResult : ∀ {A B D} → Reduce (assume Γ) B D → Reduce Γ (Pi A B) (Pi A D)
-    lamDomain : ∀ {A C B t} → Reduce Γ A C → Reduce Γ (Lam A B t) (Lam C B t)
-    lamResult : ∀ {A B D t} → Reduce (assume Γ) B D → Reduce Γ (Lam A B t) (Lam A D t)
-    lamBody : ∀ {A B t u} → Reduce (assume Γ) t u → Reduce Γ (Lam A B t) (Lam A B u)
-    function : ∀ {f g a} → Reduce Γ f g → Reduce Γ (App f a) (App g a)
-    operand : ∀ {f a b} → Reduce Γ a b → Reduce Γ (App f a) (App f b)
-    letType : ∀ {A C v t} → Reduce Γ A C → Reduce Γ (Let A v t) (Let C v t)
-    letValue : ∀ {A v w t} → Reduce Γ v w → Reduce Γ (Let A v t) (Let A w t)
-    insideLet : ∀ {A v t u} → Reduce (define Γ v) t u → Reduce Γ (Let A v t) (Let A v u)
-    projectR : ∀ {e h k ks T xs} (p : Select k ks) →
-               Reduce Γ (Get e k (Rec h ks T xs)) (pick p xs)
-    receiverR : ∀ {e k r s} → Reduce Γ r s → Reduce Γ (Get e k r) (Get e k s)
-    annotationR : ∀ {e ks T U xs} → Reduce Γ T U → Reduce Γ (Rec e ks T xs) (Rec e ks U xs)
-    entryR : ∀ {e ks T xs ys} → Change Γ ks xs ys → Reduce Γ (Rec e ks T xs) (Rec e ks T ys)
-    columnR : ∀ {e k A B C} → Reduce Γ A C → Reduce Γ (RCons e k A B) (RCons e k C B)
-    tailR : ∀ {e k A B D} → Reduce (assume Γ) B D → Reduce Γ (RCons e k A B) (RCons e k A D)
+-- Both relations reach the same positions. Only contractions count as reductions.
+data Action : Set where contract rearrange : Action
 
-  data Change (Γ : Env) : (ks : List Nat) → Fields (slots ks) → Fields (slots ks) → Set where
-    atEntry : ∀ {k ks x y xs} → Reduce Γ x y → Change Γ (k ∷ ks) (x ▹ xs) (y ▹ xs)
-    pastEntry : ∀ {k ks x xs ys} → Change Γ ks xs ys → Change Γ (k ∷ ks) (x ▹ xs) (x ▹ ys)
+mutual
+  data Move (Γ : Env) : Action → Term → Term → Set where
+    fromBody : ∀ {i v} → Body Γ i v → Move Γ contract (var i) v
+    betaR : ∀ {A B t a} → Move Γ contract (App (Lam A B t) a) (t [ a ])
+    letR : ∀ {A v t} → Move Γ contract (Let A v t) (t [ v ])
+    piDomain : ∀ {A C B d} → Move Γ d A C → Move Γ d (Pi A B) (Pi C B)
+    piResult : ∀ {A B D d} → Move (assume Γ) d B D → Move Γ d (Pi A B) (Pi A D)
+    lamDomain : ∀ {A C B t d} → Move Γ d A C → Move Γ d (Lam A B t) (Lam C B t)
+    lamResult : ∀ {A B D t d} → Move (assume Γ) d B D → Move Γ d (Lam A B t) (Lam A D t)
+    lamBody : ∀ {A B t u d} → Move (assume Γ) d t u → Move Γ d (Lam A B t) (Lam A B u)
+    function : ∀ {f g a d} → Move Γ d f g → Move Γ d (App f a) (App g a)
+    operand : ∀ {f a b d} → Move Γ d a b → Move Γ d (App f a) (App f b)
+    letType : ∀ {A C v t d} → Move Γ d A C → Move Γ d (Let A v t) (Let C v t)
+    letValue : ∀ {A v w t d} → Move Γ d v w → Move Γ d (Let A v t) (Let A w t)
+    insideLet : ∀ {A v t u d} → Move (define Γ v) d t u → Move Γ d (Let A v t) (Let A v u)
+    projectR : ∀ {e h k ks T xs} (p : Select k ks) →
+               Move Γ contract (Get e k (Rec h ks T xs)) (pick p xs)
+    swapR : ∀ {e js ks T xs} (s : X.Swap js ks) →
+            Move Γ rearrange (Rec e js T xs) (Rec e ks T (X.swap s xs))
+    receiverR : ∀ {e k r s d} → Move Γ d r s → Move Γ d (Get e k r) (Get e k s)
+    annotationR : ∀ {e ks T U xs d} → Move Γ d T U → Move Γ d (Rec e ks T xs) (Rec e ks U xs)
+    entryR : ∀ {e ks T xs ys d} → Change Γ d ks xs ys → Move Γ d (Rec e ks T xs) (Rec e ks T ys)
+    columnR : ∀ {e k A B C d} → Move Γ d A C → Move Γ d (RCons e k A B) (RCons e k C B)
+    tailR : ∀ {e k A B D d} → Move (assume Γ) d B D → Move Γ d (RCons e k A B) (RCons e k A D)
+
+  data Change (Γ : Env) (d : Action) : (ks : List Nat) → Fields (slots ks) → Fields (slots ks) → Set where
+    atEntry : ∀ {k ks x y xs} → Move Γ d x y → Change Γ d (k ∷ ks) (x ▹ xs) (y ▹ xs)
+    pastEntry : ∀ {k ks x xs ys} → Change Γ d ks xs ys → Change Γ d (k ∷ ks) (x ▹ xs) (x ▹ ys)
+
+Reduce : Env → Term → Term → Set
+Reduce Γ = Move Γ contract
 
 instantiateEq : ∀ {Γ a b} (t : Term) → In Γ a b → In Γ (t [ a ]) (t [ b ])
 instantiateEq {Γ} {a} {b} t p = instances (single a) (single b) t same
@@ -48,16 +58,19 @@ instantiateEq {Γ} {a} {b} t p = instances (single a) (single b) t same
     same (suc i) = raw equal
 
 appEq : ∀ {Γ f g a b} → In Γ f g → In Γ a b → In Γ (App f a) (App g b)
-appEq {Γ} {f} {g} {a} {b} p q = fromExpanded (chain
-  (mapConversion (λ h → App h (sub (expand Γ) a)) (λ r → keep (r ▸ stay _ ▸ done)) (expanded p))
-  (mapConversion (App (sub (expand Γ) g)) (λ r → keep (stay _ ▸ r ▸ done)) (expanded q)))
+appEq {Γ} {f} {g} {a} {b} p q = fromFull (follows
+  (mapBoth (λ h → App h (sub (expand Γ) a))
+    (λ r → keep (r ▸ stay _ ▸ done)) (λ r → node′ (r ∥ unchanged _ ∥ end′)) (fullExpansion p))
+  (mapBoth (App (sub (expand Γ) g))
+    (λ r → keep (stay _ ▸ r ▸ done)) (λ r → node′ (unchanged _ ∥ r ∥ end′)) (fullExpansion q)))
 
 getEq : ∀ {Γ e k r s} → In Γ r s → In Γ (Get e k r) (Get e k s)
-getEq {e = e} {k} p = fromExpanded
-  (mapConversion (Get e k) (λ r → keep (r ▸ done)) (expanded p))
+getEq {e = e} {k} p = fromFull
+  (mapBoth (Get e k)
+    (λ r → keep (r ▸ done)) (λ r → node′ (r ∥ end′)) (fullExpansion p))
 
 mutual
-  asEquation : ∀ {Γ t u} → Reduce Γ t u → In Γ t u
+  asEquation : ∀ {Γ t u d} → Move Γ d t u → In Γ t u
   asEquation (fromBody p) = unfold p
   asEquation betaR = raw (step (beta (stay _) (stay _)))
   asEquation letR = raw (step (zeta (stay _) (stay _)))
@@ -73,27 +86,30 @@ mutual
     (trans (instantiateEq t (asEquation p)) (reverse (asEquation letR)))
   asEquation (insideLet p) = letBody (asEquation p)
   asEquation (projectR p) = raw (step (projectβ p (stayFields _)))
+  asEquation (swapR s) = direct (X.swaps (X.exchange s (unchanged _) (unchanged-fields _)))
   asEquation (receiverR p) = getEq (asEquation p)
-  asEquation {Γ} (annotationR {e} {ks} {xs = xs} p) = fromExpanded
-    (mapConversion (λ X → Rec e ks X (subFields (expand Γ) xs))
-      (λ r → keep (r ▸ stayFields _)) (expanded (asEquation p)))
-  asEquation {Γ} (entryR {e} {ks} {T} p) = fromExpanded
-    (entriesEq p (Rec e ks (sub (expand Γ) T)) (λ r → keep (stay _ ▸ r)))
-  asEquation {Γ} (columnR {e} {k} {B = B} p) = fromExpanded
-    (mapConversion (λ X → RCons e k X (sub (expand (assume Γ)) B))
-      (λ r → keep (r ▸ stay _ ▸ done)) (expanded (asEquation p)))
-  asEquation {Γ} (tailR {e} {k} {A} p) = fromExpanded
-    (mapConversion (RCons e k (sub (expand Γ) A))
-      (λ r → keep (stay _ ▸ r ▸ done)) (expanded (asEquation p)))
+  asEquation {Γ = Γ} (annotationR {e} {ks} {xs = xs} p) = fromFull
+    (mapBoth (λ X → Rec e ks X (subFields (expand Γ) xs))
+      (λ r → keep (r ▸ stayFields _)) (λ r → node′ (r ∥ unchanged-fields _)) (fullExpansion (asEquation p)))
+  asEquation {Γ = Γ} (entryR {e} {ks} {T} p) = fromFull
+    (entriesEq p (Rec e ks (sub (expand Γ) T)) (λ r → keep (stay _ ▸ r))
+                 (λ r → node′ (unchanged _ ∥ r)))
+  asEquation {Γ = Γ} (columnR {e} {k} {B = B} p) = fromFull
+    (mapBoth (λ X → RCons e k X (sub (expand (assume Γ)) B))
+      (λ r → keep (r ▸ stay _ ▸ done)) (λ r → node′ (r ∥ unchanged _ ∥ end′)) (fullExpansion (asEquation p)))
+  asEquation {Γ = Γ} (tailR {e} {k} {A} p) = fromFull
+    (mapBoth (RCons e k (sub (expand Γ) A))
+      (λ r → keep (stay _ ▸ r ▸ done)) (λ r → node′ (unchanged _ ∥ r ∥ end′)) (fullExpansion (asEquation p)))
 
-  entriesEq : ∀ {Γ ks xs ys} → Change Γ ks xs ys →
+  entriesEq : ∀ {Γ ks xs ys d} → Change Γ d ks xs ys →
               (wrap : Fields (slots ks) → Term) → (∀ {us vs} → us ⇒ᶠ vs → wrap us ⇒ wrap vs) →
-              wrap (subFields (expand Γ) xs) ≈ wrap (subFields (expand Γ) ys)
-  entriesEq {Γ} (atEntry {xs = xs} p) wrap lift =
-    mapConversion (λ v → wrap (v ▹ subFields (expand Γ) xs))
-      (λ q → lift (q ▸ stayFields _)) (expanded (asEquation p))
-  entriesEq {Γ} (pastEntry {x = x} p) wrap lift =
-    entriesEq p (λ xs → wrap (sub (expand Γ) x ▹ xs)) (λ q → lift (stay _ ▸ q))
+              (∀ {us vs} → Pairs us vs → Across (wrap us) (wrap vs)) →
+              Converts (wrap (subFields (expand Γ) xs)) (wrap (subFields (expand Γ) ys))
+  entriesEq {Γ = Γ} (atEntry {xs = xs} p) wrap lift pair =
+    mapBoth (λ v → wrap (v ▹ subFields (expand Γ) xs))
+      (λ q → lift (q ▸ stayFields _)) (λ q → pair (q ∥ unchanged-fields _)) (fullExpansion (asEquation p))
+  entriesEq {Γ = Γ} (pastEntry {x = x} p) wrap lift pair =
+    entriesEq p (λ xs → wrap (sub (expand Γ) x ▹ xs)) (λ q → lift (stay _ ▸ q)) (λ q → pair (unchanged _ ∥ q))
 
 -- Retype under the same variables when their types or defining equations change.
 recontext : ∀ {Γ Δ t T} → (∀ {i A} → Lookup Γ i A → Δ ⊢ var i ∶ A) →
@@ -133,6 +149,18 @@ lookupValue (param✓ g a) hereP ()
 lookupValue (local✓ g a x) hereD newest = renameTyped weakenD x
 lookupValue (param✓ g a) (skipP p) (pastVar q) = renameTyped weakenP (lookupValue g p q)
 lookupValue (local✓ g a x) (skipD p) (pastDef q) = renameTyped weakenD (lookupValue g p q)
+
+-- Move a resolved initializer together with its key. Every later type sees
+-- exactly the same term when the declaration specializes its tail.
+exchangeEntries : ∀ {e Γ js ks xs R} (s : X.Swap js ks) → Entries e Γ js xs R →
+                  Entries e Γ ks (X.swap s xs) R
+exchangeEntries s complete = complete
+exchangeEntries {e} {Γ} {ks = ks} {xs} s (value {k} {A} {B} p x rest) =
+  insert (X.move s p) x (exchangeEntries s rest) (X.same s p xs)
+  where
+    insert : (q : Select k ks) → ∀ {v} → Γ ⊢ v ∶ A → Entries e Γ ks (X.swap s xs) (B [ v ]) →
+             pick q (X.swap s xs) ≡ v → Entries e Γ ks (X.swap s xs) (RCons e k A B)
+    insert q y ys refl = value q y ys
 
 -- When an initializer changes, its successors see a convertible row.
 retarget : ∀ {e h Γ js xs R S ks i} → Entries e Γ js xs R → Row h Γ ks S i →
@@ -175,16 +203,16 @@ changeRow {Γ = Γ} {A} {C} {B} a eq b with subRow mapping b
 
 data MaybeStep (Γ : Env) : Term → Term → Set where
   same : ∀ {x} → MaybeStep Γ x x
-  changed : ∀ {x y} → Reduce Γ x y → MaybeStep Γ x y
+  changed : ∀ {x y d} → Move Γ d x y → MaybeStep Γ x y
 
-atKey : ∀ {Γ ks xs ys k} (p : Select k ks) → Change Γ ks xs ys → MaybeStep Γ (pick p xs) (pick p ys)
+atKey : ∀ {Γ ks xs ys k d} (p : Select k ks) → Change Γ d ks xs ys → MaybeStep Γ (pick p xs) (pick p ys)
 atKey (first _ _) (atEntry p) = changed p
 atKey (first _ _) (pastEntry _) = same
 atKey (skip _ _) (atEntry _) = same
 atKey (skip _ k) (pastEntry p) = atKey k p
 
 mutual
-  preserve : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → Reduce (env Γ) t u → Γ ⊢ u ∶ T
+  preserve : ∀ {Γ t u T d} → Valid Γ → Γ ⊢ t ∶ T → Move (env Γ) d t u → Γ ⊢ u ∶ T
   preserve g (convert t b eq) p = convert (preserve g t p) b eq
   preserve g (variable′ x) (fromBody p) = lookupValue g x p
   preserve g (product a b) (piDomain p) = product (preserve g a p) (changeParam a (asEquation p) b)
@@ -215,19 +243,21 @@ mutual
             t (reverse (asEquation p))
   preserve g (literal′ h t eq c xs) (entryR p) =
     literal′ h t eq c (preserveEntries g h xs p)
+  preserve g (literal′ h t eq c xs) (swapR s) =
+    literal′ h t eq (λ a → X.absent s (c a)) (exchangeEntries s xs)
   preserve g (get′ h r f) (projectR k) = preserves (get′ h r f) k
   preserve g (get′ h r f) (receiverR p)
     with follow f h (get′ h (preserve g r p)) (raw equal) (asEquation p)
   ... | _ , both f′ types = convert (get′ h (preserve g r p) f′)
     (formation (fieldFormed h (get′ h r) f)) (reverse types)
 
-  preserveRow : ∀ {e Γ ks R S i} → Valid Γ → Row e Γ ks R i → Reduce (env Γ) R S → Row e Γ ks S i
+  preserveRow : ∀ {e Γ ks R S i d} → Valid Γ → Row e Γ ks R i → Move (env Γ) d R S → Row e Γ ks S i
   preserveRow g (column n a b) (columnR p) =
     column n (preserve g a p) (changeRow a (asEquation p) b)
   preserveRow g (column n a b) (tailR p) = column n a (preserveRow (param✓ g a) b p)
 
-  preserveEntries : ∀ {e h Γ js xs ys ks R i} → Valid Γ → Row h Γ ks R i → Entries e Γ js xs R →
-                    Change (env Γ) js xs ys → Entries e Γ js ys R
+  preserveEntries : ∀ {e h Γ js xs ys ks R i d} → Valid Γ → Row h Γ ks R i → Entries e Γ js xs R →
+                    Change (env Γ) d js xs ys → Entries e Γ js ys R
   preserveEntries g emptyRow complete p = complete
   preserveEntries g (column n a b) (value {B = B} k x rest) p
     with update g x (atKey k p)
@@ -262,7 +292,7 @@ mutual
   liftOne (inside {literal _ ks} (here p)) = annotationR (liftOne p)
   liftOne (inside {literal _ ks} (later p)) = entryR (liftEntry ks p)
 
-  liftEntry : ∀ {Γ} ks {xs ys : Fields (slots ks)} → OneField xs ys → Change Γ ks xs ys
+  liftEntry : ∀ {Γ} ks {xs ys : Fields (slots ks)} → OneField xs ys → Change Γ contract ks xs ys
   liftEntry [] ()
   liftEntry (_ ∷ ks) (here p) = atEntry (liftOne p)
   liftEntry (_ ∷ ks) (later p) = pastEntry (liftEntry ks p)

@@ -531,7 +531,7 @@ Suppose two terms differ by exchanges and one takes a parallel reduction step. T
 - **Projection.** The selected key occurs exactly once. Its new position still points to the corresponding initializer.
 - **Substitution.** A function can use its argument several times, even in an annotation under another binder. The proof allows the same exchange in every copy. It retains the annotation and compares its contents.
 
-Repeat this argument along both reduction paths. Together with [confluence at fixed order](#how-projection-interacts-with-function-reduction), it gives an exact criterion for raw conversion with exchange. Each term can reduce forward to a result that agrees with the other result up to exchanges. Conversely, two such paths and the exchanges between their endpoints give a conversion.
+Repeat this argument along both reduction paths. Together with [confluence at fixed order](#how-projection-interacts-with-function-reduction), it gives an [exact criterion for raw conversion with exchange](../../examples/RawExchange.agda). Each term can reduce forward to a result that agrees with the other result up to exchanges. Conversely, two such paths and the exchanges between their endpoints give a conversion.
 
 It follows that convertible literals have convertible annotations. For every key occurring exactly once on one side, that key occurs exactly once on the other side and the two initializers convert. This holds in both directions. A free variable still cannot convert to a literal. For two record-free terms the exchanges have no effect, so β and `let` still suffice. [Product injectivity](kernel.md#what-conversion-of-two-products-tells-the-checker) also survives exchanges inside the domain and codomain. The proof supplies no termination bound for finding the two paths.
 
@@ -632,4 +632,17 @@ The [preservation proof](../../examples/RawPreservation.agda) follows the declar
 
 Reducing the receiver from `s` to `r` gives the projection type `r.Carrier`. Conversion recovers the original type `s.Carrier`. The proof also covers steps in the literal annotation and in either part of a record type. When a field type changes, the rest of the declaration checks under the new assumption because the old and new field types convert.
 
-The proof fixes the declaration order and compares terms at fixed literal order. The [exchange theorem](#comparing-literals-in-different-orders) treats permutations separately. The executable function checker still uses the function-only rules.
+### Exchanging entries in a typed term
+
+The [typing proof](../../examples/TypedExchange.agda) lets a caller exchange resolved entries anywhere in a checked term. The term keeps its original type. For example, move `Carrier` past `transform` in `r` and call the result `r′`.
+
+```text
+ r.item : r.Carrier
+r′.item : r.Carrier
+```
+
+At the literal, each key still selects the same initializer. The proof uses that fact twice. The initializer checks at the same field type, and substituting it into the remaining declaration gives exactly the same tail. At the projection, the new result type `r′.Carrier` converts to `r.Carrier`. The example also exchanges entries in a local initializer and in a lambda’s result annotation, where the entry for `item` refers to the lambda’s argument.
+
+The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
+
+This proof keeps record declarations in a fixed order. [Exchanging independent declarations](#exchanging-independent-fields) changes binder positions and needs a separate argument. The executable function checker still uses the function-only rules.

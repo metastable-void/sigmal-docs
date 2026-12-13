@@ -12,7 +12,8 @@ open import RawTyping false public hiding (Covers; Field; head; next; renameFiel
                                           renameRow; renameEntries; subRow; subEntries; fieldFormed;
                                           absentField; uniqueField; uniqueLevel)
 open import RawPreservation false public hiding
-  (projectR; receiverR; annotationR; entryR; columnR; tailR; Change; atEntry; pastEntry; getEq;
+  (Action; contract; rearrange; Move; swapR; exchangeEntries;
+   projectR; receiverR; annotationR; entryR; columnR; tailR; Change; atEntry; pastEntry; getEq;
    entriesEq; retarget; follow; changeRow; MaybeStep; same; changed; atKey;
    preserveRow; preserveEntries; update; liftEntry)
 

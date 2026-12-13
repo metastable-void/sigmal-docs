@@ -8,15 +8,16 @@ open import RawTerms records
 open import RawConversion records
 open import RawDefinitions records
 open import RawTyping records
+open import RawExchange records using (meet-up-to-order; via; fixedEnd)
 
 nilSteps : ∀ {e t} → Steps (RNil e) t → t ≡ RNil e
 nilSteps stop = refl
 nilSteps (keep done then ps) = nilSteps ps
 
 disjoint : ∀ {Γ e h k A B} → In Γ (RNil e) (RCons h k A B) → Empty
-disjoint p with commonReduct (expanded p)
-... | meet _ a b with nilSteps a | consSteps b
-...   | () | parts _ _
+disjoint p with meet-up-to-order (fullExpansion p)
+... | via a h b rewrite nilSteps a | fixedEnd h with consSteps b
+...   | ()
 
 -- The initializer and the projection can specialize different convertible tails.
 advance : ∀ {Γ e h js xs k B D} T (p : Select k js) → In (assume Γ) B D →

@@ -5,6 +5,10 @@ module RawDefinitions (records : Bool) where
 
 open import RawTerms records
 open import RawConversion records
+import RawExchange records as X
+open import RawExchange records using
+  (Converts; reduces; backwards; follows; swaps; Across; Pairs; node′; nil; _∥_; unchanged;
+   unchanged-fields; renamed; products; meet-up-to-order; via; columns; fixedUniverse)
 
 mapConversion : (wrap : Term → Term) →
   (∀ {t u} → t ⇒ u → wrap t ⇒ wrap u) → ∀ {t u} → t ≈ u → wrap t ≈ wrap u
@@ -22,26 +26,44 @@ subConv σ = mapConversion (sub σ) (subStep σ σ (λ i → stay (σ i)))
 equality : ∀ {t u} → t ≡ u → t ≈ u
 equality refl = equal
 
-liftConv : (d : Scope) (σ τ : Sub) → (∀ i → σ i ≈ τ i) →
-           ∀ i → liftS d σ i ≈ liftS d τ i
+-- Substitution and each enclosing term form respect reduction and entry exchange.
+mapBoth : (wrap : Term → Term) → (∀ {t u} → t ⇒ u → wrap t ⇒ wrap u) →
+          (∀ {t u} → Across t u → Across (wrap t) (wrap u)) →
+          ∀ {t u} → Converts t u → Converts (wrap t) (wrap u)
+mapBoth f r s (reduces p) = reduces (mapConversion f r p)
+mapBoth f r s (swaps p) = swaps (s p)
+mapBoth f r s (backwards p) = backwards (mapBoth f r s p)
+mapBoth f r s (follows p q) = follows (mapBoth f r s p) (mapBoth f r s q)
+
+renameAll : (ρ : Ren) → ∀ {t u} → Converts t u → Converts (ren ρ t) (ren ρ u)
+renameAll ρ = mapBoth (ren ρ) (renStep ρ) (renamed ρ)
+
+substAll : (σ : Sub) → ∀ {t u} → Converts t u → Converts (sub σ t) (sub σ u)
+substAll σ = mapBoth (sub σ) (subStep σ σ (λ i → stay (σ i)))
+  (X.Map.term terms X.Related (λ h i → h i) X.under {x = σ} {σ} (λ i → unchanged (σ i)))
+
+liftConv : (d : Scope) (σ τ : Sub) → (∀ i → Converts (σ i) (τ i)) →
+           ∀ i → Converts (liftS d σ i) (liftS d τ i)
 liftConv outer σ τ law = law
-liftConv inner σ τ law zero = equal
-liftConv inner σ τ law (suc i) = renConv suc (law i)
+liftConv inner σ τ law zero = reduces equal
+liftConv inner σ τ law (suc i) = renameAll suc (law i)
 
 mutual
-  atVariables : (σ τ : Sub) → (∀ i → σ i ≈ τ i) → (t : Term) → sub σ t ≈ sub τ t
+  atVariables : (σ τ : Sub) → (∀ i → Converts (σ i) (τ i)) → (t : Term) → Converts (sub σ t) (sub τ t)
   atVariables σ τ law (var i) = law i
-  atVariables σ τ law (node f ts) = atFields σ τ law ts (node f) keep
+  atVariables σ τ law (node f ts) = atFields σ τ law ts (node f) keep node′
 
-  atFields : (σ τ : Sub) → (∀ i → σ i ≈ τ i) → ∀ {ds} (ts : Fields ds) →
+  atFields : (σ τ : Sub) → (∀ i → Converts (σ i) (τ i)) → ∀ {ds} (ts : Fields ds) →
     (wrap : Fields ds → Term) → (∀ {us vs} → us ⇒ᶠ vs → wrap us ⇒ wrap vs) →
-    wrap (subFields σ ts) ≈ wrap (subFields τ ts)
-  atFields σ τ law end wrap lift = equal
-  atFields σ τ law (_▹_ {d} t ts) wrap lift =
-    chain (mapConversion (λ x → wrap (x ▹ subFields σ ts)) (λ p → lift (p ▸ stayFields _))
-                         (atVariables (liftS d σ) (liftS d τ) (liftConv d σ τ law) t))
-          (atFields σ τ law ts (λ xs → wrap (sub (liftS d τ) t ▹ xs))
-                               (λ ps → lift (stay _ ▸ ps)))
+    (∀ {us vs} → Pairs us vs → Across (wrap us) (wrap vs)) →
+    Converts (wrap (subFields σ ts)) (wrap (subFields τ ts))
+  atFields σ τ law end wrap lift pair = reduces equal
+  atFields σ τ law (_▹_ {d} t ts) wrap lift pair =
+    follows (mapBoth (λ x → wrap (x ▹ subFields σ ts)) (λ p → lift (p ▸ stayFields _))
+                       (λ p → pair (p ∥ unchanged-fields _))
+                       (atVariables (liftS d σ) (liftS d τ) (liftConv d σ τ law) t))
+            (atFields σ τ law ts (λ xs → wrap (sub (liftS d τ) t ▹ xs))
+                      (λ ps → lift (stay _ ▸ ps)) (λ ps → pair (unchanged _ ∥ ps)))
 
 -- A definition refers to the preceding entries. Types are irrelevant to raw expansion.
 data Env : Set where
@@ -75,24 +97,27 @@ unfolds (pastVar {Γ} {i} {v} p) = cong (ren suc) (unfolds p) ∙
 unfolds (pastDef {Γ} {i} {v} {w} p) = cong (ren suc) (unfolds p) ∙
   sym (expandShift (expand Γ) (expand (define Γ w)) (λ j → refl) v)
 
--- Generate equations from beta, let and one-step lookup of actual definitions.
+-- Add one-step lookup of actual definitions to raw conversion with exchange.
 -- The instances rule closes them under capture-avoiding substitution into any term.
 data In (Γ : Env) : Term → Term → Set where
-  raw : ∀ {t u} → t ≈ u → In Γ t u
+  direct : ∀ {t u} → Converts t u → In Γ t u
   unfold : ∀ {i v} → Body Γ i v → In Γ (var i) v
   reverse : ∀ {t u} → In Γ t u → In Γ u t
   trans : ∀ {t u v} → In Γ t u → In Γ u v → In Γ t v
   instances : (σ τ : Sub) (t : Term) → (∀ i → In Γ (σ i) (τ i)) →
               In Γ (sub σ t) (sub τ t)
 
-expanded : ∀ {Γ t u} → In Γ t u → sub (expand Γ) t ≈ sub (expand Γ) u
-expanded {Γ} (raw p) = subConv (expand Γ) p
-expanded (unfold p) = equality (unfolds p)
-expanded (reverse p) = back (expanded p)
-expanded (trans p q) = chain (expanded p) (expanded q)
-expanded {Γ} (instances σ τ t law) = chain (equality (fuse σ))
-  (chain (atVariables (composed σ) (composed τ) (λ i → expanded (law i)) t)
-         (back (equality (fuse τ))))
+raw : ∀ {Γ t u} → t ≈ u → In Γ t u
+raw p = direct (reduces p)
+
+fullExpansion : ∀ {Γ t u} → In Γ t u → Converts (sub (expand Γ) t) (sub (expand Γ) u)
+fullExpansion {Γ} (direct p) = substAll (expand Γ) p
+fullExpansion (unfold p) = reduces (equality (unfolds p))
+fullExpansion (reverse p) = backwards (fullExpansion p)
+fullExpansion (trans p q) = follows (fullExpansion p) (fullExpansion q)
+fullExpansion {Γ} (instances σ τ t law) = follows (reduces (equality (fuse σ)))
+  (follows (atVariables (composed σ) (composed τ) (λ i → fullExpansion (law i)) t)
+           (backwards (reduces (equality (fuse τ)))))
   where
     composed : Sub → Sub
     composed θ i = sub (expand Γ) (θ i)
@@ -105,7 +130,7 @@ Respects Γ Δ σ = ∀ {i v} → Body Γ i v → In Δ (σ i) (sub σ v)
 
 substIn : ∀ {Γ Δ t u} (ρ : Sub) → Respects Γ Δ ρ →
           In Γ t u → In Δ (sub ρ t) (sub ρ u)
-substIn ρ lookup (raw p) = raw (subConv ρ p)
+substIn ρ lookup (direct p) = direct (substAll ρ p)
 substIn ρ lookup (unfold p) = lookup p
 substIn ρ lookup (reverse p) = reverse (substIn ρ lookup p)
 substIn ρ lookup (trans p q) = trans (substIn ρ lookup p) (substIn ρ lookup q)
@@ -149,25 +174,27 @@ variableExpansion (define Γ v) (suc i) =
 termExpansion : ∀ Γ t → In Γ t (sub (expand Γ) t)
 termExpansion Γ = fromVariables (expand Γ) (variableExpansion Γ)
 
-fromExpanded : ∀ {Γ t u} → sub (expand Γ) t ≈ sub (expand Γ) u → In Γ t u
-fromExpanded {Γ} {t} {u} p = trans (termExpansion Γ t)
-                                   (trans (raw p) (reverse (termExpansion Γ u)))
+fromFull : ∀ {Γ t u} → Converts (sub (expand Γ) t) (sub (expand Γ) u) → In Γ t u
+fromFull {Γ} {t} {u} p = trans (termExpansion Γ t)
+                               (trans (direct p) (reverse (termExpansion Γ u)))
 
 localPiInjective : ∀ {Γ A B C D} → In Γ (Pi A B) (Pi C D) →
                    Both (In Γ A C) (In (assume Γ) B D)
-localPiInjective {Γ} p with piInjective (expanded p)
-... | both domains codomains = both (fromExpanded domains) (fromExpanded {Γ = assume Γ} codomains)
+localPiInjective {Γ} p with products (fullExpansion p)
+... | both domains codomains = both (fromFull domains) (fromFull {Γ = assume Γ} codomains)
 
 -- A let body can use the equality for the binder it introduces.
 dropRaised : ∀ a t → sub (single a) (ren suc t) ≡ t
 dropRaised a t = subRen (single a) suc var (λ i → refl) t ∙ subId var (λ i → refl) t
 
 localPi : ∀ {Γ A B C D} → In Γ A C → In (assume Γ) B D → In Γ (Pi A B) (Pi C D)
-localPi {Γ} {A} {B} {C} p q = fromExpanded
-  (chain (mapConversion (λ x → Pi x (sub (expand (assume Γ)) B))
-                        (λ r → keep (r ▸ stay _ ▸ done)) (expanded p))
-         (mapConversion (Pi (sub (expand Γ) C))
-                        (λ r → keep (stay _ ▸ r ▸ done)) (expanded q)))
+localPi {Γ} {A} {B} {C} p q = fromFull
+  (follows (mapBoth (λ x → Pi x (sub (expand (assume Γ)) B))
+      (λ r → keep (r ▸ stay _ ▸ done))
+      (λ r → node′ (r ∥ unchanged _ ∥ nil)) (fullExpansion p))
+         (mapBoth (Pi (sub (expand Γ) C))
+      (λ r → keep (stay _ ▸ r ▸ done))
+      (λ r → node′ (unchanged _ ∥ r ∥ nil)) (fullExpansion q)))
 
 -- In A : U 0, T = A → A, Alias = T, the domain still refers to the outer A.
 aliases : Env
@@ -177,7 +204,9 @@ aliasResult : In aliases (var 0) (Pi (var 2) (var 3))
 aliasResult = termExpansion aliases (var 0)
 
 rigidVariable : In (assume empty) (var zero) (U zero) → Empty
-rigidVariable p = universeIsNotNeutral (variableHead zero) (back (expanded p))
+rigidVariable p with meet-up-to-order (backwards (fullExpansion p))
+... | via a h b rewrite universeSteps a | fixedUniverse h =
+  universeIsNotNeutral (variableHead zero) (back (fromSteps b))
 
 -- Crossing a fresh assumption is free. Crossing a definition substitutes into its initializer.
 underAssumption : ∀ {Γ Δ} (σ : Sub) → Respects Γ Δ σ →
@@ -213,9 +242,9 @@ expandDischarged Γ v t = cong (ren suc) (subSub (expand Γ) (single v) rhs (λ 
     atIndex (suc i) = refl
 
 restoreDefinition : ∀ {Γ v t u} → In Γ (t [ v ]) (u [ v ]) → In (define Γ v) t u
-restoreDefinition {Γ} {v} {t} {u} p = fromExpanded
-  (chain (back (equality (expandDischarged Γ v t)))
-         (chain (renConv suc (expanded p)) (equality (expandDischarged Γ v u))))
+restoreDefinition {Γ} {v} {t} {u} p = fromFull
+  (follows (reduces (back (equality (expandDischarged Γ v t))))
+           (follows (renameAll suc (fullExpansion p)) (reduces (equality (expandDischarged Γ v u)))))
 
 letBody : ∀ {Γ A v t u} → In (define Γ v) t u → In Γ (Let A v t) (Let A v u)
 letBody {v = v} p = trans (raw (step (zeta (stay v) (stay _))))
@@ -223,13 +252,16 @@ letBody {v = v} p = trans (raw (step (zeta (stay v) (stay _))))
 
 localLam : ∀ {Γ A B t C D u} → In Γ A C → In (assume Γ) B D → In (assume Γ) t u →
            In Γ (Lam A B t) (Lam C D u)
-localLam {Γ} {A} {B} {t} {C} {D} p q r = fromExpanded
-  (chain (mapConversion (λ x → Lam x (insideTerm B) (insideTerm t))
-                        (λ z → keep (z ▸ stay _ ▸ stay _ ▸ done)) (expanded p))
-   (chain (mapConversion (λ x → Lam (sub (expand Γ) C) x (insideTerm t))
-                         (λ z → keep (stay _ ▸ z ▸ stay _ ▸ done)) (expanded q))
-          (mapConversion (Lam (sub (expand Γ) C) (insideTerm D))
-                         (λ z → keep (stay _ ▸ stay _ ▸ z ▸ done)) (expanded r))))
+localLam {Γ} {A} {B} {t} {C} {D} p q r = fromFull
+  (follows (mapBoth (λ x → Lam x (insideTerm B) (insideTerm t))
+      (λ z → keep (z ▸ stay _ ▸ stay _ ▸ done))
+      (λ z → node′ (z ∥ unchanged _ ∥ unchanged _ ∥ nil)) (fullExpansion p))
+   (follows (mapBoth (λ x → Lam (sub (expand Γ) C) x (insideTerm t))
+      (λ z → keep (stay _ ▸ z ▸ stay _ ▸ done))
+      (λ z → node′ (unchanged _ ∥ z ∥ unchanged _ ∥ nil)) (fullExpansion q))
+          (mapBoth (Lam (sub (expand Γ) C) (insideTerm D))
+      (λ z → keep (stay _ ▸ stay _ ▸ z ▸ done))
+      (λ z → node′ (unchanged _ ∥ unchanged _ ∥ z ∥ nil)) (fullExpansion r))))
   where
     insideTerm = sub (expand (assume Γ))
 
@@ -244,8 +276,8 @@ consSteps (keep (p ▸ q ▸ done) then ps) with consSteps ps
 
 splitRow : ∀ {Γ e h k j A B C D} → In Γ (RCons e k A B) (RCons h j C D) →
         Both (k ≡ j) (Both (In Γ A C) (In (assume Γ) B D))
-splitRow {Γ} p with commonReduct (expanded p)
-... | meet _ a b with consSteps a | consSteps b
-...   | parts a b | parts c d = both refl
-  (both (fromExpanded (chain (fromSteps a) (back (fromSteps c))))
-        (fromExpanded {Γ = assume Γ} (chain (fromSteps b) (back (fromSteps d)))))
+splitRow {Γ} p with meet-up-to-order (fullExpansion p)
+... | via a h b with consSteps a | consSteps b
+...   | parts l m | parts r n with columns h
+...     | both k (both x y) = both k
+  (both (fromFull (X.sufficient (via l x r))) (fromFull {Γ = assume Γ} (X.sufficient (via m y n))))

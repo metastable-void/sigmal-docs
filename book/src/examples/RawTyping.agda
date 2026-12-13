@@ -4,8 +4,9 @@ open import Agda.Builtin.Bool using (Bool)
 module RawTyping (records : Bool) where
 
 open import RawTerms records
-open import RawConversion records using (U; Both; both; equal; universeInjective; Empty; Absent; miss; Select; pick; pickWalk)
+open import RawConversion records using (U; Both; both; equal; Empty; Absent; miss; Select; pick; pickWalk)
 open import RawDefinitions records
+open import RawExchange records using (levels)
 
 data Context : Set where
   nil : Context
@@ -325,7 +326,7 @@ mutual
   unique (variable′ p) (variable′ q) = raw (equality (lookupUnique p q))
   unique (universe′ _) (universe′ _) = raw equal
   unique (product a b) (product c d)
-    with universeInjective (expanded (unique a c)) | universeInjective (expanded (unique b d))
+    with levels (fullExpansion (unique a c)) | levels (fullExpansion (unique b d))
   ... | refl | refl = raw equal
   unique (lambda _ _ _) (lambda _ _ _) = raw equal
   unique (apply′ {a = a} f _) (apply′ g _) with localPiInjective (unique f g)
@@ -339,4 +340,4 @@ mutual
   uniqueLevel : ∀ {e h Γ ks js R i j} → Row e Γ ks R i → Row h Γ js R j → i ≡ j
   uniqueLevel emptyRow emptyRow = refl
   uniqueLevel (column _ a b) (column _ c d) =
-    cong₂ maxN (universeInjective (expanded (unique a c))) (uniqueLevel b d)
+    cong₂ maxN (levels (fullExpansion (unique a c))) (uniqueLevel b d)
