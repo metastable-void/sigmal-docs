@@ -489,6 +489,63 @@ cat >> SourceRun.agda <<'AGDA'
   storage : (H.readAt 1 inValue FamilyConstructors.>>= λ e → L.check 1 e L.u L.u) ≡ invalid
   storage = refl
 
+  validTele : L.levels (H.Tele.replay 0 tele) ≡ ready (L.next L.uniform ∷ L.uniform ∷ [])
+  validTele = refl
+
+  fixedPositions : teleZero ≡ H.Tele.source (App (var 2) (var 1)) (var 4) (var 3)
+  fixedPositions = refl
+
+  oneParameter : H.Tele.split 0 teleZero ≡ ready 1
+  oneParameter = refl
+
+  zeroCarrier : H.Tele.replay 0 teleZero ≡ L.check 0 atParameter L.z L.u
+  zeroCarrier = refl
+
+  escapedLength : H.Tele.replay 0 teleLen ≡ invalid
+  escapedLength = refl
+
+  varyingLevel : H.Tele.replay 0 teleLocal ≡ invalid
+  varyingLevel = refl
+
+  kEndsPrefix : H.Tele.split 0 teleTail ≡ ready 0
+  kEndsPrefix = refl
+
+  zeroEndsPrefix : H.Tele.split 0 teleReset ≡ ready 0
+  zeroEndsPrefix = refl
+
+  nextEndsPrefix : H.Tele.split 0 teleNext ≡ ready 0
+  nextEndsPrefix = refl
+
+  changedTail : H.Tele.replay 0 teleTail ≡ invalid
+  changedTail = refl
+
+  transparentTail : H.Tele.replay 1 teleReduce ≡ H.Tele.replay 0 tele
+  transparentTail = refl
+
+  tailNeedsStep : H.Tele.split 0 teleReduce ≡ FamilyConstructors.unfinished
+  tailNeedsStep = refl
+
+  needsCarrierScope : H.Tele.replay 0 teleA ≡ FamilyConstructors.unavailable
+  needsCarrierScope = refl
+
+  typeAsLevel : H.Tele.replay 0 teleNotNat ≡ invalid
+  typeAsLevel = refl
+
+  higherField : H.Tele.replay 0 teleHigh ≡ invalid
+  higherField = refl
+
+  dropLength : H.Tele.replay 1 teleDrop ≡ H.Tele.replay 0 tele
+  dropLength = refl
+
+  needsStep : H.Tele.replay 0 teleDrop ≡ FamilyConstructors.unfinished
+  needsStep = refl
+
+  badArgument : H.Tele.replay 1 teleWrong ≡ invalid
+  badArgument = refl
+
+  fixedResult : H.Tele.replay 0 teleSmall ≡ invalid
+  fixedResult = refl
+
   fresh : H.readAt 0 inValue ≡ invalid
   fresh = refl
 

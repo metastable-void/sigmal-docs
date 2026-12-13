@@ -111,6 +111,19 @@ impl<'a> Scope<'a> {
         Ok(self.under(items.len() as u64))
     }
 
+    fn declaration(self, family: &Item) -> Checked<()> {
+        let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
+        // The header sees earlier families. Constructor types also see this family.
+        let inner = self.telescope(binders)?;
+        inner.term(result)?;
+        let own = Scope { visible: self.visible + 1, ..inner };
+        for (_, rest) in keyed(constructors)? {
+            let [fields, result] = rest else { return Err("constructor expected".into()) };
+            own.telescope(fields)?.term(result)?;
+        }
+        Ok(())
+    }
+
     fn term(self, t: &Item) -> Checked<()> {
         match list(t)? {
             [Uint(0), Uint(i)] if *i < self.locals => Ok(()),
@@ -203,17 +216,9 @@ fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
     }
     let mut seen: Vec<Vec<Item>> = Vec::new();
     for family in list(families)? {
-        let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
-        // The header sees earlier families. Constructor types also see this family.
         let header = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
-        let inner = header.telescope(binders)?;
-        inner.term(result)?;
-        let own = Scope { visible: seen.len() + 1, ..inner };
-        for (_, rest) in keyed(constructors)? {
-            let [fields, result] = rest else { return Err("constructor expected".into()) };
-            own.telescope(fields)?.term(result)?;
-        }
-        seen.push(vec![binders.clone(), result.clone(), constructors.clone()]);
+        header.declaration(family)?;
+        seen.push(list(family)?.to_vec());
     }
     let mut closed = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     let mut bodies = Vec::new();
@@ -562,6 +567,48 @@ fn level_fragment(t: &Item) -> Checked<String> {
     })
 }
 
+// An open family fragment. The ambient binders are Nat, Zero and S, oldest first.
+fn tele(level: Item, carrier: Item, parameter: Item) -> Item {
+    let name = |s: &str| Array(vec![Uint(0), Text(s.into())]);
+    let var = |i| node(0, vec![Uint(i)]);
+    let family = |a, n| app(node(10, vec![Uint(0)]), vec![a, n]);
+    let end = Array(vec![name("End"), Array(vec![]), family(var(1), var(3))]);
+    let fields = Array(vec![var(4), node(20, vec![carrier]), family(parameter, var(1))]);
+    let more = Array(vec![name("More"), fields, family(var(4), app(var(5), vec![var(2)]))]);
+    Array(vec![Array(vec![var(2), var(3)]), node(20, vec![level]), Array(vec![end, more])])
+}
+
+fn tele_fragment(input: &[u8]) -> Checked<String> {
+    const OUTSIDE: &str = "outside the Tele template, so replay is incomplete";
+    let family = decode(input)?;
+    let ambient = Scope { families: &[], visible: 0, definitions: 0, locals: 3 };
+    ambient.declaration(&family)?;
+    let [header, result, constructors] = list(&family)? else { return Err(OUTSIDE.into()) };
+    let entries = keyed(constructors)?;
+    let fields = |name: &str| entries.iter().find(|(k, _)| {
+        matches!(list(k), Ok([Uint(0), Text(s)]) if s == name)
+    }).map(|(_, rest)| *rest).ok_or(OUTSIDE);
+    let [end, empty] = fields("End")? else { return Err(OUTSIDE.into()) };
+    let [more, next] = fields("More")? else { return Err(OUTSIDE.into()) };
+    let [k, ty, tail] = list(more)? else { return Err(OUTSIDE.into()) };
+    let [Uint(20), e] = list(result)? else { return Err(OUTSIDE.into()) };
+    let [Uint(20), t] = list(ty)? else { return Err(OUTSIDE.into()) };
+    let [Uint(5), partial, index] = list(tail)? else { return Err(OUTSIDE.into()) };
+    let [Uint(5), head, p] = list(partial)? else { return Err(OUTSIDE.into()) };
+
+    let var = |i| node(0, vec![Uint(i)]);
+    let this = node(10, vec![Uint(0)]);
+    if entries.len() != 2 || list(header)? != [var(2), var(3)] || !list(end)?.is_empty()
+        || *empty != app(this.clone(), vec![var(1), var(3)]) || *k != var(4)
+        || *head != this || *index != var(1)
+        || *next != app(this, vec![var(4), app(var(5), vec![var(2)])])
+    {
+        return Err(OUTSIDE.into());
+    }
+    Ok(format!("H.Tele.source {} {} {}",
+        agda_term(e, &[], 5)?, agda_term(t, &[], 6)?, agda_term(p, &[], 7)?))
+}
+
 fn successor_level(i: u8) -> Checked<String> {
     header_level(&[0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i])
 }
@@ -874,6 +921,29 @@ fn main() {
             let level = scoped_level(&input).unwrap();
             println!("  {name} = {}", level_fragment(&level).unwrap());
         }
+        // The family arrives before the split. Under k, u is slot 2 and len is slot 1.
+        let e = || app(2, var(1));
+        let discard = |x| node(6, vec![var(5), x, var(3)]);
+        for (name, family) in [
+            ("tele", tele(e(), var(2), var(3))),
+            ("teleZero", tele(e(), var(4), var(3))),
+            ("teleLen", tele(e(), var(1), var(3))),
+            ("teleLocal", tele(e(), var(0), var(3))),
+            ("teleTail", tele(e(), var(2), var(1))),
+            ("teleReset", tele(e(), var(2), var(5))),
+            ("teleNext", tele(e(), var(2), app(4, var(3)))),
+            ("teleReduce", tele(e(), var(2), node(6, vec![var(6), var(2), var(4)]))),
+            ("teleA", tele(e(), var(4), node(6, vec![node(2, vec![Uint(0)]), var(0), var(4)]))),
+            ("teleNotNat", tele(e(), var(5), var(3))),
+            ("teleHigh", tele(e(), app(3, var(2)), var(3))),
+            ("teleDrop", tele(e(), discard(var(1)), var(3))),
+            ("teleWrong", tele(e(), discard(var(3)), var(3))),
+            ("teleSmall", tele(app(2, var(3)), var(2), var(3))),
+        ] {
+            let mut input = Vec::new();
+            encode(&family, &mut input);
+            println!("  {name} = {}", tele_fragment(&input).unwrap());
+        }
         return;
     }
     if std::env::args().any(|a| a == "--literal-checks") {
@@ -1090,6 +1160,41 @@ mod tests {
         let global = node(10, vec![Uint(0)]);
         let binding = node(6, vec![node(2, vec![Uint(0)]), global.clone(), global.clone()]);
         assert_eq!(agda_term(&binding, &[global], 2).unwrap(), "(Let (U 0) (var 2) (var 3))");
+    }
+
+    #[test]
+    fn tele_constructor_scopes() {
+        let var = |i| node(0, vec![Uint(i)]);
+        let example = |t, p| tele(app(var(2), vec![var(1)]), t, p);
+        let read = |f: Item| tele_fragment(&bytes(&f));
+        let example_u = example(var(2), var(3));
+        let expected = read(example_u.clone()).unwrap();
+        let mut trailing = bytes(&example_u);
+        trailing.push(0);
+        assert!(tele_fragment(&trailing).is_err());
+
+        let head = node(10, vec![Uint(0)]);
+        assert!(read(tele(head, var(2), var(3))).unwrap_err().contains("family reference out of scope"));
+        let own = node(11, vec![Uint(0), node(0, vec![Text("End".into())])]);
+        assert!(read(example(own, var(3))).unwrap_err().contains("constructors are not declared yet"));
+        assert!(read(example(var(6), var(3))).unwrap_err().contains("variable out of scope"));
+        assert!(read(example(var(2), var(7))).unwrap_err().contains("variable out of scope"));
+        let Array(mut family) = example_u else { unreachable!() };
+        let Array(constructors) = &mut family[2] else { unreachable!() };
+        let entries = |cs| Array(vec![Array(vec![var(2), var(3)]), node(20, vec![var(1)]), Array(cs)]);
+        let end = constructors[0].clone();
+        assert!(read(entries(vec![end.clone()])).unwrap_err().contains("outside the Tele template"));
+        assert!(read(entries(vec![end.clone(), end])).unwrap_err().contains("duplicate key"));
+        constructors.reverse();
+        assert_eq!(read(Array(family.clone())).unwrap(), expected);
+
+        // The tail's second argument is k (1). Slot 2 names the header index.
+        let Array(constructors) = &mut family[2] else { unreachable!() };
+        let Array(more) = &mut constructors[0] else { unreachable!() };
+        let Array(fields) = &mut more[1] else { unreachable!() };
+        let Array(tail) = &mut fields[2] else { unreachable!() };
+        tail[2] = var(2);
+        assert!(read(Array(family)).unwrap_err().contains("outside the Tele template"));
     }
 
     #[test]

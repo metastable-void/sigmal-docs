@@ -122,3 +122,40 @@ wrong-role = refl
 
 wrong-tag : inFamily (local 1) byteKey 0 (numeral 1) ≡ invalid
 wrong-tag = refl
+
+-- Tele's result and two varying arguments in the original constructor scopes.
+-- The reader checks End, More's result, the type of k and the index of the tail.
+module Tele where
+  open import Agda.Builtin.Maybe using (just; nothing)
+  open import ConstructorScope using (smaller)
+  open import FamilyConstructors using (fromMaybe)
+  import UniformFieldLevels as L
+
+  -- Raw binder order after Nat, Zero, S is (u,len), then k, then A.
+  data Source : Set where
+    source : (level carrier child : Term) → Source
+
+  fields = param (param shared (var 3)) (var 4)
+
+  -- Both results pass u, and End fixes the length to Zero. Only the tail
+  -- can shorten the prefix further. The finite model cannot bind A : U t.
+  split : Nat → Source → Result Nat
+  split fuel (source e t p) with smaller 0 p
+  ... | nothing = unavailable
+  ... | just a = normal fuel fields (var 5) a >>= prefix
+    where
+    prefix : Term → Result Nat
+    prefix (var 2) = ready 1
+    prefix _ = ready 0
+
+  -- With no parameters End's own result still names the removed u.
+  replay : Nat → Source → Result L.Checked
+  replay fuel raw@(source e t p) = split fuel raw >>= form
+    where
+    form : Nat → Result L.Checked
+    form 1 =
+      L.underNat fuel e >>= λ result →
+      normal fuel fields (var 5) t >>= λ v →
+      fromMaybe (smaller 1 v) >>= λ carrier →
+      L.underNat fuel carrier >>= L.storeType result
+    form _ = invalid

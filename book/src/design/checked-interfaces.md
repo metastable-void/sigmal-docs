@@ -635,6 +635,24 @@ The [identity script](../examples/check-identity-source.sh) passes these in-scop
 
 Forms 12 and 17 also encode the motive level as an unsigned integer. Version 1 cannot express a motive level above 2⁶⁴ − 1 or one that still depends on a parameter.
 
+#### Reading the fields and the result together
+
+The [family reader](../examples/proof-package.rs) also reads one version 1 `family` item in an ambient context of `Nat, Z, S`. These three bindings have the same meanings as above. This is an open fragment. A closed package would need to establish the declarations behind those bindings.
+
+Take [`Tele`](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) with header `u : Nat, len : Nat` and result `$ { e }`. The reader recognizes `End : Tele u Z` and `More` with fields `k : Nat`, `A : $ { t }`, `rest : Tele p k` and result `Tele u (S k)`. It checks the fixed parts of the signatures and finds the constructors by key in either order. The two universes use form 20. The reader passes the decoded `e`, `t` and `p` to [Agda](../examples/HeaderBindings.agda) together.
+
+| Expression | Binders after `Nat, Z, S`, oldest first | Example | Encoding of the example |
+| --- | --- | --- | --- |
+| Result level `e` | `u, len` | `S u` | `[5, [0, 2], [0, 1]]` |
+| Stored type’s level `t` | `u, len, k` | `Z` | `[0, 4]` |
+| Tail parameter `p` | `u, len, k, A` | `u` | `[0, 3]` |
+
+Both constructor results pass `u` unchanged. Since `End` fixes the length to zero, only the first parameter can be uniform. When `p` converts to `u`, the split is `u | len`. Passing `k`, `Z` or `S u` for `p` ends the prefix before `u`. Rechecking then fails because the result of `End` still names `u` outside the parameter telescope.
+
+With `u` uniform, the checker removes `len` from the normalized carrier level while keeping `k` in scope. In that position, slots 2, 1 and 0 mean `u`, `len` and `k`. For `e = S u`, setting `t = u` passes. The choice `t = len` fails when removing the index. Choosing `t = k` survives removal but fails the [storage bound](core/kernel-inductives.md#checking-the-storage-bound-for-more). A local definition can discard `len` only after its initializer checks. With no reduction step available the check remains unfinished.
+
+The [test](../examples/check-identity-source.sh) compares the three positions in the table with the decoded terms and checks the result against the earlier fragment test. The reader leaves other signature shapes outside this fixture. The finite checker also reports `unavailable` if `p` mentions `A` before reduction. For example, with `t = Z`, binding `x : $ { 0 } = A;` and returning `u` would preserve the parameter, but the fixture cannot check that local definition in the context of `A : $ { t }`.
+
 #### A compact natural number inside a level
 
 The following form 20 fragment binds `x : Nat = 1` and computes `S x`. Form 19 occurs in the initializer. The outer level expression is a local definition.
