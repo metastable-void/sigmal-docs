@@ -78,7 +78,9 @@ impl<'a> Parser<'a> {
             let key = self.word()?;
             self.expect(if is_type { ":" } else { "=" })?;
             out.push((key.text.to_string(), self.expr()?));
-            self.expect(";")?;
+            if self.peek() != "}" {
+                self.expect(";")?;
+            }
         }
         Ok(Expr::Record(is_type, out))
     }
@@ -542,6 +544,17 @@ mod tests {
         let source = SOURCE.replacen(from, to, 1);
         assert_ne!(source, SOURCE);
         translate(&source, false)
+    }
+
+    #[test]
+    fn record_separators() {
+        let original = translate(SOURCE, false).unwrap();
+        let short = SOURCE.replace("; }", " }");
+        assert_ne!(short, SOURCE);
+        assert_eq!(translate(&short, false).unwrap(), original);
+        assert!(changed("tag : U8;", "tag : U8").is_err());
+        assert!(changed("tag = 1;", "tag = 1").is_err());
+        assert!(changed("payload = b; };", "payload = b }").is_err());
     }
 
     #[test]

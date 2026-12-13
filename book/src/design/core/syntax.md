@@ -179,7 +179,9 @@ The first `=` starts the initializer. The next starts the outer function body, a
 
 Whitespace between `&` and `{` has no effect on the parse. For example, `& { ... } = r;` and `&{ ... } = r;` are the same wildcard binding. A library can return the record `r`. The wildcard binding in the caller introduces the field names through ordinary projections. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
-The final `;` inside a record is optional. Both spellings produce the same field list. The rules for dependent fields and constructor types are in the [type system](type-system.md).
+Separate fields with `;` in a record type or value. The final `;` inside the braces is optional. For example, `&{ tag = 1; payload = b }` and `&{ tag = 1; payload = b; }` give the [same encoded value](../option-wire.md#running-the-callers-from-the-sigmal-source). The [type system](type-system.md) defines the rules for dependent fields and constructor types.
+
+A [selection](#destructuring-bindings) follows the same separator rule. In the [three-unit example](../compile-units.md#reading-the-three-units-from-source), write `&{ Nat } = .std.core.prelude;` or `&{ Nat; } = .std.core.prelude;`. In both forms, the semicolon after `prelude` ends the definition and is required.
 
 ```sigmal
 Bool = #{

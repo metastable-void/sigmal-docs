@@ -255,14 +255,15 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             let alias = p.eat("=");
             if alias && p.peek() == "." {
                 let field = self.expr(p, scope)?;
-                p.expect(";")?;
+                p.eat(";");
                 p.expect("}")?;
                 let v = self.fresh();
                 self.decls.push(Decl::Record(v.clone(), field));
                 return Ok(Value::Record(key.text.into(), v));
             }
             let name = if alias { p.identifier()? } else { key };
-            for t in [";", "}", "=", "."] {
+            p.eat(";");
+            for t in ["}", "=", "."] {
                 p.expect(t)?;
             }
             let root = p.identifier()?;
@@ -401,6 +402,23 @@ mod tests {
             local,
         );
         (log, result)
+    }
+
+    #[test]
+    fn record_and_selections_without_final_semicolons() {
+        let original = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
+        let id = ID.replace("Nat; }", "Nat }");
+        let api = API.replace(".id; }", ".id }");
+        let client = CLIENT.replace("Count; }", "Count }");
+        assert!(id != ID && api != API && client != CLIENT);
+        let (log, result) = run(&id, Input::Source(&api), &client, false);
+        let result = result.unwrap();
+        assert_eq!(log, ["std", "api", "id"]);
+        assert_eq!(result.native(), original.native());
+        assert_eq!(result.finite().unwrap(), original.finite().unwrap());
+
+        let broken = client.replace(".prelude;", ".prelude");
+        assert!(run(&id, Input::Source(&api), &broken, false).1.is_err());
     }
 
     #[test]
