@@ -268,21 +268,29 @@ module Inference (Slot : Set) (sameSlot : (x y : Slot) → Decide (x ≡ y)) whe
 
   -- Any successful reading fixes the meaning of every occurrence.
   module Reading {K : Set} (resolve : Slot → Result Slot K) where
-    atPath : ∀ v p {n src} → pick v p ≡ done n → read resolve v ≡ done src →
-             resolve n ≡ pick src p
-    atPath (brand n) here refl with resolve n
-    ... | done k = λ { refl → refl }
+    -- Projecting after a complete read also agrees on paths that miss a leaf.
+    project : ∀ v p {src} → read resolve v ≡ done src →
+              andThen (pick v p) resolve ≡ pick src p
+    project (brand n) p with resolve n in eq
     ... | invalid = λ ()
     ... | stopped _ = λ ()
-    atPath (pair a b) p with read resolve a in l | read resolve b in r
-    ... | invalid | _ = λ _ ()
-    ... | stopped _ | _ = λ _ ()
-    ... | done _ | invalid = λ _ ()
-    ... | done _ | stopped _ = λ _ ()
+    ... | done _ with p
+    ...   | here = λ { refl → eq }
+    ...   | left q = λ { refl → refl }
+    ...   | right q = λ { refl → refl }
+    project (pair a b) p with read resolve a in l | read resolve b in r
+    ... | invalid | _ = λ ()
+    ... | stopped _ | _ = λ ()
+    ... | done _ | invalid = λ ()
+    ... | done _ | stopped _ = λ ()
     ... | done _ | done _ with p
-    ...   | here = λ ()
-    ...   | left q = λ { ok refl → atPath a q ok l }
-    ...   | right q = λ { ok refl → atPath b q ok r }
+    ...   | here = λ { refl → refl }
+    ...   | left q = λ { refl → project a q l }
+    ...   | right q = λ { refl → project b q r }
+
+    atPath : ∀ v p {n src} → pick v p ≡ done n → read resolve v ≡ done src →
+             resolve n ≡ pick src p
+    atPath v p hit ok = cong (λ a → andThen a resolve) (sym hit) ∙ project v p ok
 
     forced : ∀ v {src} → read resolve v ≡ done src →
              ∀ n → Occurs v n → resolve n ≡ load src (infer v) n

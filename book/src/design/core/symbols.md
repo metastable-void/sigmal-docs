@@ -124,7 +124,7 @@ For example, bind `x y : X`, define the identity function locally and apply it t
 
 Reading that position after mapping all the inputs gives the same result as mapping the selected site. This holds for **any** map of sites. A body that compares sites, like `Choice` above, can distinguish two inputs that a map merges. Its proof needs injectivity.
 
-The caller must still show that each binder stands for the right verified site. For example, exchanging the bindings of `x` and `y` preserves the typing and renaming proofs but can change the returned key.
+The caller must still show that each binder stands for the right verified site. Exchanging the bindings of `x` and `y` preserves the typing and renaming proofs but can change the returned key. The [ordered-pair example](#passing-imported-sites-to-a-function) derives the binding of each variable from the producer’s tree.
 
 ## Identity of a local symbol
 
@@ -219,6 +219,18 @@ For any ordered tree in this model, successful recognition proves that the table
 Two different slots can also re-export the same introduction. For `(A, A)` encoded as `(0, 1)`, a client may use either slot to name a field. Using both in one declaration gives a [duplicate field key](kernel-records.md#what-a-comparison-proves-about-local-keys).
 
 The checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. Even [identical package bytes](../checked-interfaces.md#when-two-imports-have-identical-bytes) can refer to distinct introductions. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
+
+#### Passing imported sites to a function
+
+Suppose the producer returns `(A, B)` and the [function body](#where-a-returned-local-key-comes-from) selects its first argument. How can a reader find the right slot when the producer changes its numbering?
+
+The [Agda fixture](../../examples/SiteArguments.agda) binds one variable per leaf of the independently checked tree, from left to right. Each variable carries the path to its leaf and a proof that the path reaches the expected origin. With `(A, B)`, the first variable always means “go left”. In `(0, 1)` that path reaches slot 0. In `(1, 0)` it reaches slot 1. Both slots must resolve to `A` in their respective tables.
+
+The reader first verifies the entire encoded tree. An unavailable entry for the right leaf keeps the check unfinished even when the function always returns the left argument. Reusing the original table with the second encoding fails when `A` and `B` differ.
+
+The proof uses one fact about [tree projections](../../examples/SymbolBootstrap.agda). After a successful read, following a path in the encoded tree and resolving the slot gives the same answer as following that path in the origin tree. This holds even for a path that misses a leaf. Apply it at the position selected by the checked body. Every successful reading of the same tree then gives the same key as passing the origins directly. The body sees only the abstract type and its arguments.
+
+This example relies on the ordered tree retaining its shape. When record fields can change places, a reader needs to [align fields by key](#exchanging-fields-that-introduce-nominal-types).
 
 #### Checking two parts of one table
 
