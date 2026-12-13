@@ -81,7 +81,7 @@ Removing the annotation makes `answer = 3.0;` a binding at `Rat`. This reader ha
 
 #### Inferring the client’s local types
 
-The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at literal levels 0 and 1, including equivalent spellings such as `1e0`. The finite translation requires the level at each call to be a literal and the producer’s body to use only the available parameter bindings. A local alias `k = 0;` at a call like `.api.id k Count 3` works in the direct Agda translation, but the finite translator cannot specialize that call. The first run assumes the natural-number type, zero and successor.
+The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1, including equivalent spellings such as `1e0` and [local names for those levels](#a-local-name-for-a-universe-level). The producer’s body uses only the supplied parameter bindings. The first run assumes the natural-number type, zero and successor.
 
 The Rust reader passes each initializer and any written annotation to [Agda](../examples/SourceLets.agda). The finite checker follows the [ordinary local inference rule](core/lexical-defaults.md#inference-at-a-local-definition). It infers an unannotated initializer’s type. For an annotated binding, it checks the type and then the initializer against that type. It extends the context with the checked definition before processing the next binding. The result is an ordinary core `let` for each binding. The kernel checks the whole term at `Count`.
 
@@ -108,6 +108,34 @@ Neither statement introduces a name. The first checks with both bodies hidden. T
 The [import check](checked-interfaces.md#reusing-a-computed-result-after-import) replaces the three assumed bindings with the checked natural-number family and its constructors. For this client, substituting into the original core term and inferring the local types again give identical terms. [A local type alias](checked-interfaces.md#when-an-imported-binding-gets-a-different-annotation) shows why this need not hold for every import.
 
 The resolver still supplies the family and its brand together. By this point the reader has specialized the producer at `0` and `1`. The check covers the client’s `3` and leaves the producer’s original `Nat` lookup to the frontend.
+
+#### A local name for a universe level
+
+These declarations give the same two specializations as the original client.
+
+```sigmal
+low : Count = 0e0;
+next = low;
+first = 1;
+high = first;
+number = .api.id next Count 3;
+Selected = .api.id high ($ { next }) Count;
+again = .api.id low Selected;
+```
+
+The finite translator follows a chain of local definitions ending in a numeral when it reads the level of a universe or selects a specialization of `.api.id`. It keeps each binding and every ordinary reference to it. In `.api.id next Count next`, the first `next` selects level zero and the last one remains a reference to the local value.
+
+To see why the binding must stay, keep `number` and `Selected` from the original client and end the unit this way.
+
+```sigmal
+k : Selected = 0;
+again = .api.id k Selected;
+number
+```
+
+The checker must establish that zero has type `Selected` even though the client returns `number` without calling `again`. With both bodies visible the unit returns three. Hiding the level-1 body makes the annotation fail. With both bodies visible and no steps for reduction, checking it remains unfinished. Changing `Selected` to `$ { 0 }` in the annotation fails even with both definitions available.
+
+The direct Agda translation also checks the client when `first = .api.id 0 Count 1;`. With the imported body available, that call reduces to one. The finite translator can follow local numeral aliases, but computing the result of a function call before specialization is outside its scope. It also lacks a level-two specialization for a call such as `.api.id 2 ($ { 1 }) ($ { 0 })`. Both limits belong to the fixture.
 
 ## Where an expected type comes from
 

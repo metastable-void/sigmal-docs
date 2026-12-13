@@ -843,6 +843,27 @@ sed '/0 Selected number/d' discard.sigmal > single-discard.sigmal
 sed 's/0 Selected number/0 Count Selected/' discard.sigmal > bad-discard.sigmal
 check_level_source "$id_source" --abstract inferred.sigmal prefix
 check_level_source "$id_source" "$api_source" alias.sigmal three
+sed '/^number =/i\
+low : Count = 0e0; next = low; first = 1; high = first;
+s/0 Count 3/next Count 3/; s/1 (\$ { 0 })/high ($ { next })/; s/0 Selected/low Selected/' "$client" > levels.sigmal
+check_level_source "$id_source" "$api_source" levels.sigmal three
+printf '%s\n' '&{ Nat = Count; } = .std.core.prelude;' 'Nat = 0;' '.api.id Nat Count Nat' > mixed.sigmal
+sed 's/first = 1;/first = .api.id 0 Count 1;/' levels.sigmal > computed-level.sigmal
+sed '/^number =/i\
+two = 2; _ = .api.id two ($ { 1 }) ($ { 0 });
+' "$client" > level-two.sigmal
+for extra in computed-level.sigmal level-two.sigmal; do
+    check_level_source "$id_source" "$api_source" "$extra" three
+    if ./read-levels --finite "$id_source" "$api_source" "$extra" > generated.term 2> diagnostic; then
+        printf 'Expected a specialization limit for %s\n' "$extra" >&2
+        exit 1
+    fi
+    grep -F 'cannot specialize' diagnostic >/dev/null
+done
+sed '/^again =/i\
+k : Selected = 0;
+s/0 Selected/k Selected/' prefix.sigmal > checked-level.sigmal
+sed 's/k : Selected/k : $ { 0 }/' checked-level.sigmal > wrong-level.sigmal
 check_level_source "$id_source" "$api_source" discard.sigmal three
 cat > LevelReplay.agda <<'AGDA'
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
@@ -885,6 +906,10 @@ finite_client WrongResult wrong-result.sigmal
 finite_client Direct direct.sigmal
 finite_client After after.sigmal
 finite_client Alias alias.sigmal
+finite_client Levels levels.sigmal
+finite_client Mixed mixed.sigmal
+finite_client CheckedLevel checked-level.sigmal
+finite_client WrongLevel wrong-level.sigmal
 finite_client Discard discard.sigmal
 finite_client SingleDiscard single-discard.sigmal
 finite_client BadDiscard bad-discard.sigmal
@@ -991,6 +1016,37 @@ wrong-result = refl
 
 alias-before-import : run both Alias.client ≡ ready three
 alias-before-import = refl
+
+level-aliases : run both Levels.client ≡ ready three
+level-aliases = refl
+
+aliases-visible : run only-large Levels.client ≡ ready (call (call three))
+aliases-visible = refl
+
+aliases-opaque : run only-small Levels.client ≡ invalid
+aliases-opaque = refl
+
+level-and-value : elaborate both Mixed.client ≡
+  ready (Let (var 4) (var 3) (App (App (var 2) (var 5)) (var 0)))
+level-and-value = refl
+
+checked-level : run both CheckedLevel.client ≡ ready three
+checked-level = refl
+
+checked-level-visible : run only-large CheckedLevel.client ≡ ready (call three)
+checked-level-visible = refl
+
+checked-level-hidden : elaborate neither CheckedLevel.client ≡ invalid
+checked-level-hidden = refl
+
+level-needs-body : elaborate only-small CheckedLevel.client ≡ invalid
+level-needs-body = refl
+
+level-needs-time : Using.elaborate 0 both CheckedLevel.client ≡ unfinished
+level-needs-time = refl
+
+bad-local : elaborate both WrongLevel.client ≡ invalid
+bad-local = refl
 
 discard-both : run both Discard.client ≡ ready three
 discard-both = refl

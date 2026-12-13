@@ -81,15 +81,31 @@ impl Resolved {
 
 // Resolve variables once. The finite model then counts from the nearest binder.
 impl Expr {
-    fn term(&self, vars: &[Expr], level: Option<&str>) -> Result<String, String> {
-        if let Some(i) = vars.iter().rev().position(|v| v == self) {
+    fn numeral(&self, vars: &[(Expr, Option<u8>)]) -> Option<u8> {
+        match self {
+            Number(n) => Some(*n),
+            Name(_) => vars.iter().rev().find(|(v, _)| v == self)?.1,
+            _ => None,
+        }
+    }
+
+    fn term(&self, vars: &[(Expr, Option<u8>)], level: Option<&str>) -> Result<String, String> {
+        // Only a level use unfolds a numeral alias. The let and all value uses stay in the term.
+        let slot = match self {
+            Call(f, x) if matches!(f.as_ref(), Field(_)) => {
+                let n = x.numeral(vars).ok_or_else(|| format!("cannot specialize {self} in the finite fixture"))?;
+                &Call(f.clone(), Box::new(Number(n)))
+            }
+            _ => self,
+        };
+        if let Some(i) = vars.iter().rev().position(|(v, _)| v == slot) {
             return Ok(format!("(var {i})"));
         }
         match self {
             Universe(n) => match n.as_ref() {
                 Name(x) if Some(x.as_str()) == level => Ok("(U u)".into()),
-                Number(n) => Ok(format!("(U {n})")),
-                _ => Err("unsupported level expression".into()),
+                _ => n.numeral(vars).map(|k| format!("(U {k})"))
+                    .ok_or_else(|| "unsupported level expression".into()),
             },
             // N, zero and successor precede all the client’s other binders.
             Name(x) if x == "Nat" && level.is_none() => Ok(format!("(var {})", vars.len() + 2)),
@@ -121,14 +137,14 @@ impl Resolved {
         let mut header = String::new();
         for (x, ty) in rest {
             header += &format!("(bind {} ", ty.term(&vars, Some(level))?);
-            vars.push(Name(x.clone()));
+            vars.push((Name(x.clone()), None));
         }
         header += &format!("(result {}){}", result.term(&vars, Some(level))?, ")".repeat(rest.len()));
         let body = body.term(&vars, Some(level))?;
         let mut code = format!("producer : Nat → Term\nproducer u = abstraction {header} {body}\n");
 
         let at = |n| Call(Box::new(Field(api.clone())), Box::new(Number(n)));
-        let mut vars = vec![at(0), at(1)];
+        let mut vars = vec![(at(0), None), (at(1), None)];
         code += "client = ";
         for decl in lets {
             let Decl::Let(v, ty, value) = decl else { return Err("expected a local".into()) };
@@ -138,7 +154,7 @@ impl Resolved {
                 code += "(inferred ";
             }
             code += &format!("{} ", value.term(&vars, None)?);
-            vars.push(Name(v.clone()));
+            vars.push((Name(v.clone()), value.numeral(&vars)));
         }
         Ok(code + "(return′ " + &self.returned.term(&vars, None)? + &")".repeat(lets.len() + 1) + "\n")
     }
@@ -530,6 +546,21 @@ mod tests {
             assert!(finite(ID, &CLIENT.replace(" 0 Selected", arg)).is_err());
         }
         assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).unwrap().contains("(inferred (var 2) "));
+    }
+
+    #[test]
+    fn only_level_uses_unfold_local_numerals() {
+        let resolve = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        let direct = CLIENT.replace("number =", "lo : Count = 0.0; k = lo; hi = 1; number =");
+        let named = direct.replace("0 Count 3", "k Count 3")
+            .replace("1 ($ { 0 })", "hi ($ { k })").replace("0 Selected", "lo Selected");
+        let literal = resolve(&direct);
+        let aliases = resolve(&named);
+        assert_ne!(literal.native(), aliases.native());
+        assert_eq!(literal.finite().unwrap(), aliases.finite().unwrap());
+        let value = resolve(&named.replace("k Count 3", "k Count k")).finite().unwrap();
+        assert!(value.contains("(App (App (var 4) (var 7)) (var 1))"));
+        assert!(resolve(&named.replace("hi = 1", "hi = 2")).finite().is_err());
     }
 
     #[test]
