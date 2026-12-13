@@ -42,6 +42,14 @@ A separate Wasm instance runs seven requests through the [C provider](#a-c-provi
 
 The caller checks the [cause and location](compiler-library.md#locating-a-diagnostic-in-source) returned by the reader. A failed read can identify the requested key even when the only source range available belongs to the importer.
 
+#### Resuming inside a dependency name
+
+The Wasm host selects `&{ id = .id; }` followed by LF. The live source changes `.id` to `.xy`. Both versions occupy 15 bytes. The host simulates a [resumed read](compiler-library.md#resuming-a-source-read-at-a-byte-offset) with two calls to the C provider, which reuses a three-byte buffer. The first call delivers ten bytes and reports failure just after the first letter of the dependency name. The second delivers the remaining five bytes and succeeds.
+
+The host compares the assembled bytes with an independent copy of the selected source. With both parts from the selected revision, the reader follows `.id` and reproduces the hosted translation. Mixing revisions in either order gives `.iy` or `.xd`. This host stops retrying on a mismatch. The caller sees `ProviderFailed` at `[49,52)` in the client, and the reader requests neither mixed name.
+
+As a control, two more requests deliberately select the sources containing `.iy` and `.xd`. Each parses, so the reader asks for that dependency and reports `Missing` at `[9,11)` in `.api`. The changed location tells the caller which lookup failed.
+
 ## What the backend tests cover
 
 The [hosted backend fixture](../examples/hosted-memory-link.txt) gives LLVM three IR buffers. The first defines `answer` and calls `other`. The second defines `other` and returns 42. The third has no definitions. LLVM 20.1.8 emits each object into memory for each target. The adapter supplies the object buffers, handles output creation and removal, and keeps the final bytes in memory. For a separate Wasm archive build it also handles the companion-list probe and read. The Wasm and ELF drivers run on one thread in these tests. Removing `member.o` gives a missing-object diagnostic. Replacing it with a valid object that defines an unrelated function gives an unresolved-`other` diagnostic. Changing only `extra.o` exercises the [required object cases](compiler-library.md#when-a-build-requires-a-relocatable-object).

@@ -81,8 +81,9 @@ check 1 1 1
 check 0 2 1
 check 1 2 1
 
-# One instance for five requests with static inputs, another for seven requests through C.
+# Keep requests in each series on the same instance.
 check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
 check_run 'check_rows() =>' reader.wasm --run-export=check_rows
+check_run 'check_resume() =>' reader.wasm --run-export=check_resume
 check_run 'profile_and_import_positions() =>' package.wasm --run-export=profile_and_import_positions
 printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests, C input tests and package position checks.'

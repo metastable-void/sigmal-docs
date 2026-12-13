@@ -213,3 +213,79 @@ pub extern "C" fn check_rows() {
         }
     }
 }
+
+#[no_mangle]
+pub extern "C" fn check_resume() {
+    use alloc::vec::Vec;
+    use levels::{Cause, Input, LookupFailure::*};
+
+    let pinned = b"&{ id = .id; }\n";
+    let selected = include_bytes!("level-api.sigmal");
+    let live = b"&{ id = .xy; }\n";
+    let client = include_str!("level-client.sigmal");
+    let mut slot = [0; 3];
+
+    // Interrupt the offer between the two letters of the dependency name.
+    for (first, second, dependency) in [
+        (selected, live, "iy"),
+        (live, selected, "xd"),
+        (selected, selected, "id"),
+    ] {
+        let mut bytes = Vec::new();
+        let mut copy = |chunk: &[u8]| {
+            bytes.extend_from_slice(chunk);
+            0
+        };
+        assert_eq!(
+            delivery::visit_attempt(&mut slot, &first[..10], 4, &mut copy),
+            4
+        );
+        let status = delivery::visit_attempt(&mut slot, &second[10..], 0, &mut copy);
+        assert_eq!(slot, [0xa5; 3]);
+        assert_eq!(bytes.len(), pinned.len());
+
+        // The host has no more retries. Offer only the revision this request selected.
+        let read = |pin: &[u8], next: Option<&str>| {
+            let mut keys = ["std", "api"].into_iter().chain(next);
+            let result = levels::read(
+                |key| {
+                    assert_eq!(keys.next(), Some(key));
+                    match key {
+                        "std" => Ok(Input::Standard),
+                        "api" if status == 0 && bytes == pin => Ok(Input::Source(&bytes)),
+                        "api" => Err(ProviderFailed),
+                        "id" => Ok(Input::Source(include_bytes!("level-identity.sigmal"))),
+                        _ => Err(Missing),
+                    }
+                },
+                client,
+                false,
+            );
+            assert_eq!(keys.next(), None);
+            result
+        };
+
+        let result = read(pinned, (dependency == "id").then_some("id"));
+        if dependency == "id" {
+            assert_eq!(
+                result.unwrap().finite(None).unwrap(),
+                include_str!(env!("SIGMAL_LEVEL_ORACLE"))
+            );
+        } else {
+            let lookup = |key: &str, failure| Cause::Lookup {
+                key: key.into(),
+                failure,
+            };
+            let e = result.err().unwrap();
+            assert_eq!(e.cause, lookup("api", ProviderFailed));
+            assert_eq!((e.unit, e.range), (None, 49..52));
+
+            // A separate request selects these exact bytes. The reader now follows the name.
+            let mut control = *pinned;
+            control[9..11].copy_from_slice(dependency.as_bytes());
+            let e = read(&control, Some(dependency)).err().unwrap();
+            assert_eq!(e.cause, lookup(dependency, Missing));
+            assert_eq!((e.unit.as_deref(), e.range), (Some("api"), 9..11));
+        }
+    }
+}
