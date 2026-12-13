@@ -130,7 +130,7 @@ The recorded split has one parameter, `tag`, and one index, `i`. Every occurrenc
 
 Derive each callable by binding the declared parameters around its checked field telescope and result. Moving the parameter domains under the family’s self binder must preserve their references to earlier parameters and outer declarations. Here `D.Tip 7` takes any `k : Nat` and returns `D 7 k`, so the unit’s final call has type `D 7 0`. The fixture checks the call with distinct variables for the tag and result index and rejects their exchange. It also checks the dependent parameters and fields of `Transfer` above. [Constructor replay](../../examples/FamilyConstructors.agda) · [Call against a checked interface](../../examples/FamilyComparison.agda)
 
-For an empty source family, inference records the whole header as parameters. Whether the first profile admits an empty family supplied directly as core with an explicit index remains open.
+For an empty source family, inference records the whole header as parameters. The [eliminator test](../../examples/BranchReplay.agda) also exercises a supplied split with one parameter and one index to check binder scope. Whether the first profile admits an empty family supplied directly as core with an explicit index remains open.
 
 #### Checking the split after a change of scope
 
@@ -551,7 +551,23 @@ The checker forms the branch type before receiving a recursor. It uses the same 
 
 The [family checker](../../examples/FamilyBranches.agda) starts from the [recorded split](#replaying-the-recorded-split). It checks the whole declaration before building any branches. For example, a family in `U 0` cannot store a field of type `U 0`, even if the motive returns a type in `U 1`. Choosing a larger motive leaves the storage bound unchanged.
 
-Both the exported constructor types and the branch types use the same parameter binders and field telescopes. The caller checks the keys and supplies the constructor order. The checker builds one branch per constructor in that order. It stops at the first failure. If a reduction runs out of steps, the result stays unfinished, even if a later constructor would fail. Each branch has its own constructor and motive in scope. Checking all these types separately still leaves the task of combining them under a single motive.
+Both the exported constructor types and the branch types use the same parameter binders and field telescopes. The caller checks the keys and supplies the constructor order. The checker builds one branch per constructor in that order. It stops at the first failure. If a reduction runs out of steps, the result stays unfinished, even if a later constructor would fail.
+
+#### One motive for all branches
+
+Suppose `L` and `R` are the two constructors of `T`, both with no fields. Choose the order `L`, `R` for the proof. At motive level zero, the eliminator has type
+
+```text
+(M : T → U 0) → M L → M R → (t : T) → M t
+```
+
+Swap the two branch arguments, or ask for `M R` twice. Both changes still give well-formed types. A client may have a proof of `M L` that cannot prove `M R`, so the distinction matters at the very first argument after the motive. The [tests](../../examples/BranchReplay.agda) check that a client expecting the displayed type rejects both variants.
+
+The [proof](../../examples/FamilyBranches.agda) fixes the parameters and assumes one variable for each constructor at its specialized signature. Each signature can refer to the family and its parameters. It cannot use another constructor as a local binding. These variables stand for constructor references, so the caller of `elim` supplies no extra constructor arguments.
+
+Each branch was checked with its own constructor and a motive. Move its type into the common scope by renaming its constructor to the corresponding position and its motive to the shared binder. After the last branch, the eliminator takes the indices and the scrutinee. Recursive calls have this same function type, with the motive and branches already supplied. Check this type and the motive even when there are no constructors.
+
+The proof assumes that the caller has paired branches with constructors by key. Its chain of arrows depends on the order chosen for that list. Sigmal’s `elim` looks up branches by key, so a checker must use the same order for both lists when it makes this translation. For [`D`](#replaying-the-recorded-split), the tests check both `Tip` followed by `Step` and the reverse order. The proof establishes formation of the eliminator type. Its [computation equations](#why-a-constructor-step-preserves-its-motive) require a separate argument.
 
 ### Recursive children inside nested fields
 

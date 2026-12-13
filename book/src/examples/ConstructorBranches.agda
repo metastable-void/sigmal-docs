@@ -172,6 +172,34 @@ rigid (suc n) (param Γ _) = rigid n Γ
 rigid (suc _) nil = false
 rigid (suc _) (local _ _ _) = false
 
+-- Both uses of the result telescope start at the same type under the motive.
+module ResultType (p : Nat) (indices : Header) where
+  raise : Nat → Sub
+  raise l i = var (l + i)
+
+  body = H.recTy (subHeader (raise 1) indices) (H.family p 1) (var 0)
+
+  private
+    compose : ∀ σ τ υ → (∀ i → sub σ (τ i) ≡ υ i) → ∀ h →
+              subHeader σ (subHeader τ h) ≡ subHeader υ h
+    compose σ τ υ e (result T) = cong result (subSub σ τ υ e T)
+    compose σ τ υ e (bind A h) = cong₂ bind (subSub σ τ υ e A)
+      (compose (liftS inner σ) (liftS inner τ) (liftS inner υ) (subSubAt inner σ τ υ e) h)
+
+    move : ∀ σ l → (∀ i → σ (suc i) ≡ var (l + i)) → ∀ n f →
+           sub σ (H.fixed n 1 f) ≡ H.fixed n l (sub σ f)
+    move σ l e zero f = refl
+    move σ l e (suc n) f rewrite move σ l e n (App f (var (suc n))) | e n = refl
+
+  under : ∀ n → sub (consSub (var n) (raise (n + 2))) body ≡
+          H.recTy (subHeader (raise (n + 2)) indices) (H.family p (n + 2)) (var n)
+  under n = let l = n + 2
+                σ = consSub (var n) (raise l)
+            in H.sub-rec σ (subHeader (raise 1) indices) (H.family p 1) (var 0) ∙
+               cong₂ (λ h t → H.recTy h t (var n))
+                 (compose σ (raise 1) (raise l) (λ _ → refl) indices)
+                 (move σ l (λ _ → refl) p (var (suc p)))
+
 -- base ends in self followed by p parameters. Both headers are resolved there.
 module Branch (base : Context) (p : Nat) (indices ctor : Header) (j : Nat) where
   motive = H.motiveTy indices (H.family p 0) j
@@ -185,6 +213,9 @@ module Branch (base : Context) (p : Nat) (indices ctor : Header) (j : Nat) where
   K = var 1
   parent = H.saturated h K
   R = H.recTy ix S.T M
+  module Result = ResultType p indices
+  same-result : sub (consSub M (Result.raise (n + 2))) Result.body ≡ R
+  same-result = Result.under n
 
   record Inputs : Set where
     constructor inputs
