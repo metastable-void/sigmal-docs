@@ -1,0 +1,191 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module ProductExamples where
+
+open import Agda.Builtin.List using ([]; _∷_)
+open import FunctionTerms using (_≡_; refl)
+open import FunctionConversion using (Empty)
+open import NaturalNormalForms using (Context; empty; nat; _⇒_; here; there)
+open import NaturalEvaluation using (Term; s; z; var)
+import NaturalEvaluation as N
+open import OpenNaturalConversion using (accepts; nfEq)
+open import NaturalConversion using (Map; cons; numeral; lift; terms; flip)
+open import JointNaturalLevels using (Table; More; single; joint; module Products; module Examples)
+import JointNaturalLevels as J
+import RecursiveLevels as R
+import ProductClosure as Close
+open import Agda.Builtin.Bool using (true; false)
+open Examples using (F; i; j; mixed)
+open import RecursiveLevels using (finite; omega; supNat; slowZero; slow)
+open import ProductFormation
+open import ProductClosure using (normal)
+open import ProductTyping
+
+private variable
+  Γ : Context
+
+-- A function returning the universe U (f i j) has codomain U (S (f i j)).
+family : Table Γ → Ty Γ
+family k = Π (Π (U (s k)))
+
+implementation : Table Γ → Expr Γ
+implementation k = lam (lam (type (U k)))
+
+checks : (k : Table Γ) → [] ⊢ implementation k ∶ family k
+checks k = intro (whole (s k)) (intro (row (s k))
+  (cast (small (universe k)) (index (normal (s k)))))
+
+module Client (k : Table Γ) (a b : Term Γ nat) where
+  inputs = family k ∷ []
+  supplied : Supplies inputs [] (λ _ → implementation k)
+  supplied first = checks k
+
+  request = (Π (U (s k))) [ a ]
+  firstCall : inputs ⊢ app (ref 0) a ∶ request
+  firstCall = call (given first (whole (s k))) a
+
+  linked : [] ⊢ app (implementation k) a ∶ request
+  linked = link supplied firstCall
+
+  afterOne : [] ⊢ send (cons a var) (lam (type (U k))) ∶ request
+  afterOne = beta linked
+
+  cell = sub (lift terms (cons a var)) (U k) [ b ]
+  output = sub (lift terms (cons a var)) (U (s k)) [ b ]
+
+  afterTwo : [] ⊢ type cell ∶ output
+  afterTwo = beta (call afterOne b)
+
+-- The opaque function f also occurs in the first argument.
+k : Table F
+k = N.app (N.app (var (there (there here))) i) j
+
+a : Term F nat
+a = N.app (N.app (var here) (numeral 3)) z
+
+module Open = Client k a z
+
+supply : Table empty → Map Term F empty
+supply t = cons (N.lam (N.lam t)) (λ ())
+
+-- Replaying the very same open derivation gives different row levels.
+left : Forms (sub (supply i) Open.request) (single (finite (numeral 5)))
+left = specialize (supply i) (partial (s k) a)
+
+right : Forms (sub (supply j) Open.request) (single omega)
+right = specialize (supply j) (partial (s k) a)
+
+-- The specialized function can take 3 directly. Its expected type
+-- still mentions the application of the supplied projection.
+reduced : [] ⊢ app (send (supply i) (implementation k)) (numeral 3) ∶ sub (supply i) Open.request
+reduced = argument (substitute (supply i) Open.linked) (flip (normal _))
+
+-- The products agree in level, but exchanging the two arguments
+-- does not preserve the type of the exported function.
+firstLevel : Forms (family (i {empty})) (single omega)
+firstLevel = whole (s i)
+secondLevel : Forms (family (j {empty})) (single omega)
+secondLevel = whole (s j)
+
+different : family (i {empty}) ≃ family j → Empty
+different (product (product (index eq))) with nfEq eq
+... | ()
+
+wrongClaim : [] ⊢ implementation (i {empty}) ∶ family j → Empty
+wrongClaim p = different (unique (checks i) p)
+
+-- This table computes zero at i = 0 and returns j at i = 1.
+module Zero = Client mixed z (numeral 3)
+module One = Client mixed (s z) (numeral 3)
+
+symbolic : Forms (family mixed) (joint (s (s mixed)))
+symbolic = whole (s mixed)
+finiteRow : Forms Zero.request (single (finite (numeral 2)))
+finiteRow = partial (s mixed) z
+infiniteRow : Forms One.request (single omega)
+infiniteRow = partial (s mixed) (s z)
+
+noGuess : Forms Zero.request (single omega) → Empty
+noGuess p with exact finiteRow p
+... | ()
+
+-- After two calls the universe level of the returned type is concrete.
+atZero : [] ⊢ type Zero.cell ∶ U (numeral 1)
+atZero = cast Zero.afterTwo (index (flip (normal _)))
+atOne : [] ⊢ type One.cell ∶ U (numeral 4)
+atOne = cast One.afterTwo (index (flip (normal _)))
+
+-- All diagonal entries have level 1. The row with first argument 0
+-- has levels 1, 2, 3, ... . The joint binder cannot be dropped.
+sparse : Table empty
+sparse = N.recN j (N.lam (N.lam z)) i
+
+offDiagonal : Forms (Π (Π (U sparse))) (joint Examples.sparse)
+offDiagonal = whole sparse
+firstRow : Forms ((Π (U sparse)) [ z ]) (single omega)
+firstRow = partial sparse z
+
+-- slowZero is zero at every numeral. Under a binder it stays neutral.
+delayed = Π (U (slowZero {More empty} (var here)))
+
+stuck : Forms delayed (single (supNat slow))
+stuck = row (slowZero (var here))
+
+cannotLower : ∀ {m} → Forms delayed (single (finite m)) → Empty
+cannotLower p with exact stuck p
+... | ()
+
+noFiniteValue : ∀ {A} → [] ⊢ type delayed ∶ A → Empty
+noFiniteValue (small p) = cannotLower p
+noFiniteValue (cast p _) = noFiniteValue p
+
+-- An unused first or middle argument leaves the same two live indices.
+extra = Π (sub Products.shift (Π (Π (U k))))
+
+unusedFirst : Forms extra (joint (s k))
+unusedFirst = unused (whole k)
+
+acceptExtra : accepts (infer extra) ≡ true
+acceptExtra = refl
+
+specializedUnused : Forms (sub (supply (numeral 7)) extra) (single (finite (numeral 8)))
+specializedUnused = specialize (supply (numeral 7)) unusedFirst
+
+middle : Table (More F)
+middle = N.app (N.app (var (there (there (there here)))) (var (there (there here)))) j
+
+unusedMiddle : Forms (Π (Π (Π (U middle)))) (joint (s k))
+unusedMiddle = over (unused (row k)) (Close.ordinary _)
+
+-- The outer argument selects a constant table or the mixed table.
+-- At zero the apparent bound is finite. Raising it cannot restore
+-- the joint bound in the open context.
+three : Table (More empty)
+three = N.recN z (N.lam (N.lam (R.raise (R.raise (J.assign (λ ()) mixed)))))
+         (var (there (there here)))
+
+twoInside : Forms (Π (Π (U three))) (joint (s three))
+twoInside = whole three
+
+atZeroOnly : Close.probe (joint (s three)) ≡ single (finite (s z))
+atZeroOnly = refl
+
+rejectThree : accepts (infer (Π (Π (Π (U three))))) ≡ false
+rejectThree = refl
+
+-- A failed search for a representation can succeed after an import.
+-- With f abstract the result f m (f i j) needs all three binders.
+-- The first projection reduces it to m.
+abstractThree : Ty F
+abstractThree = Π (Π (Π (U (N.app (N.app f m) (J.assign Products.shift k)))))
+  where
+  f : Term (More (More (More F))) (nat ⇒ nat ⇒ nat)
+  f = var (there (there (there here)))
+  m : Term (More (More (More F))) nat
+  m = var (there (there here))
+
+beforeImport : accepts (infer abstractThree) ≡ false
+beforeImport = refl
+
+afterImport : accepts (infer (sub (supply i) abstractThree)) ≡ true
+afterImport = refl

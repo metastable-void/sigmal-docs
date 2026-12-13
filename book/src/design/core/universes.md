@@ -233,7 +233,41 @@ For `t i j = S (f i j)` with unknown `f`, both variables remain in the bound. If
 
 The [Agda experiment](../../examples/JointNaturalLevels.agda) checks the calculation for simply typed natural expressions with recursion. `Products.sameBound` agrees with closing both variables together. `Products.independent` shows that adding an unused argument preserves the level. `Products.specialize` gives the same result whether the caller substitutes outer parameters before or after computing the bound. For every closing assignment, `Meaning.allArguments` proves that a level bounds the result exactly when it bounds every specialization of the inner level.
 
-The experiment leaves the [formation rule](../open-questions.md#joint-bounds-for-successive-arguments) open. It covers two independent natural arguments and the three forms of inner level above. A successor outside a supremum must stay outside. For instance, `S (supNat(j. j))` is ω + 1.
+A successor outside a supremum must stay outside. For instance, `S (supNat(j. j))` is ω + 1.
+
+#### Checking a dependent call at a joint level
+
+The [typing experiment](../../examples/ProductTyping.agda) applies this proposal to a function that returns a universe. Here `U k` stands for `$ { k }`.
+
+```text
+P i j = U (f i j)
+P : (i : Nat) -> (j : Nat) -> U (S (f i j))
+```
+
+Since `U k` has type `U (S k)`, the type of `P` needs one more successor than the [earlier product](#specializing-the-first-argument-across-an-import). Its level bounds all the entries `S (S (f i j))`. A client can check `P (f 3 0)` while both `P` and `f` are abstract.
+
+| Definition supplied for `f i j` | Type of `P (f 3 0)` | Level of that type |
+| --- | --- | --- |
+| `i` | `(j : Nat) -> U 4` | 5 |
+| `j` | `(j : Nat) -> U (S j)` | ω |
+
+Both versions of the full function type have level ω. A provider that returns `U i` still fails a request for a function returning `U j`. The [call examples](../../examples/ProductExamples.agda) check this failure, supply a matching implementation and reduce both applications. For the mixed function above, `P 0 3` has type `U 1` and `P 1 3` has type `U 4`.
+
+The [formation proof](../../examples/ProductFormation.agda) infers a unique level for each accepted type. Convertible types give the same level in the same context. Substituting for an outer parameter preserves formation at the recalculated level. A client can replace an opaque function by a checked implementation and reduce a lambda application without changing its requested type. In the first row the client can also pass `3` directly, even when the expected type still mentions `f 3 0`.
+
+#### An unused argument outside a joint bound
+
+Adding an unused argument `m : Nat` before `i` or between `i` and `j` leaves the joint level unchanged. To see whether a level can leave the scope of `m`, the [checker](../../examples/ProductClosure.agda) substitutes zero for `m` to get a candidate level, then brings that level back under a fresh binder. It must recover the original normalized level. The proof shows that if this test succeeds, every argument gives the same level. When the ordinary calculation also applies, both answers agree.
+
+For a counterexample, take `g 0 i j = 0` and `g (S m) i j = f i j` with the mixed `f` above. Consider the type `(m : Nat) -> (i : Nat) -> (j : Nat) -> U (g m i j)`. At zero the inner product has level 1. At one it has an unbounded row. Bringing 1 back under the binder cannot recover the original level. All three arguments matter. The model has no way to represent this bound.
+
+#### Limits of the experiment
+
+The checker decides whether its rules can represent the level. A failed check can succeed after specialization. For example, replace `g m i j` above by `f m (f i j)` for an unknown `f`. With all three variables in the index, the check fails. Supply the first projection for `f` and the index reduces to `m`. The product now checks at level ω.
+
+Even a mathematically finite bound may stay symbolic. The [recursive constant](#when-a-closed-bound-stays-symbolic) that returns zero at every numeral still waits for its argument under a binder. The resulting product has least upper bound 1, but the model requires a finite expression before it can use a type as a value.
+
+The experiment binds only natural numbers. Its indices include simply typed recursion, which lets the mixed function above inspect its first argument. Only this separate language of natural expressions can occur in an index. General type aliases, dependent domains and universes at ω lie outside the proof. The [profile decision](../open-questions.md#joint-bounds-for-successive-arguments) remains open.
 
 ### A symbolic bound over a finite enumeration
 
