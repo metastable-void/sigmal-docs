@@ -215,9 +215,24 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 /// A byte range of an owner: half-open bounds known at the call, or the names of the
 /// start and length arguments when the caller knows them only as variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Arg {
+    Binding(&'static str),
+    Number(u64),
+}
+
+impl Arg {
+    fn binding(self) -> Result<&'static str, &'static str> {
+        match self {
+            Self::Binding(name) => Ok(name),
+            Self::Number(_) => Err("a move or borrow needs a binding in this model"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Range {
     Known(u64, u64),
-    Named(&'static str, &'static str),
+    Named(Arg, Arg),
 }
 
 impl Range {
@@ -228,7 +243,8 @@ impl Range {
     fn length(self) -> Option<u64> {
         match self {
             Self::Known(start, end) => Some(end - start),
-            Self::Named(_, count) => count.parse().ok(),
+            Self::Named(_, Arg::Number(count)) => Some(count),
+            Self::Named(_, Arg::Binding(_)) => None,
         }
     }
 }
@@ -322,27 +338,32 @@ impl Caller {
         }
     }
 
+    /// A call whose arguments are all resolved bindings, regardless of their spelling.
+    fn call<const N: usize>(&self, c: &Contract, names: &[&'static str; N], result: &'static str)
+        -> Result<(Caller, Caller), String>
+    {
+        self.apply(c, &names.map(Arg::Binding), result)
+    }
+
     /// Checks one call and returns the caller's state on success and on failure.
-    /// A numeral argument is a number known at the call.
-    fn call(&self, c: &Contract, args: &[&'static str], result: &'static str) -> Result<(Caller, Caller), String> {
+    /// The model gives each borrowed or moved temporary its own binding.
+    fn apply(&self, c: &Contract, args: &[Arg], result: &'static str) -> Result<(Caller, Caller), String> {
         well_formed(c)?;
         if c.uses.len() != args.len() {
             return Err("the contract requires another number of arguments".into());
         }
-        let number = |i: usize| args[i].parse::<u64>().ok();
         let extent = |usage: &Use| match usage {
             Use::Borrow(_, Extent::Bytes { start, length }) => {
-                let (Some(first), Some(count)) = (number(*start), number(*length)) else {
+                let (Arg::Number(start), Arg::Number(length)) = (args[*start], args[*length]) else {
                     return Ok(Some(Range::Named(args[*start], args[*length])));
                 };
-                let (start, length) = (first, count);
                 let end = start.checked_add(length).ok_or("a byte range wraps")?;
                 Ok::<_, String>(Some(Range::Known(start, end)))
             }
             _ => Ok(None),
         };
         for callback in &c.callbacks {
-            let name = args[callback.parameter];
+            let name = args[callback.parameter].binding()?;
             let (actual, invoke) = self.functions.get(name).ok_or(format!("{name} has no contract"))?;
             callable(actual, *invoke)?;
             accepts(c, callback, actual, *invoke, name)?;
@@ -350,9 +371,10 @@ impl Caller {
         let mut during = self.clone();
         // Check the arguments in order. A loan made for the call lasts until it returns.
         for (arg, usage) in args.iter().zip(&c.uses) {
-            if arg.parse::<u64>().is_ok() {
+            if matches!((arg, usage), (Arg::Number(_), Use::Copy | Use::Static)) {
                 continue;
             }
+            let arg = arg.binding()?;
             match usage {
                 Use::Static => continue,
                 Use::Copy if !self.copyable.contains(arg) => return Err(format!("{arg} is not copyable")),
@@ -369,7 +391,7 @@ impl Caller {
             }
             during.live(arg)?;
             if *usage == Use::Move {
-                during.moved.insert(*arg, true);
+                during.moved.insert(arg, true);
             }
         }
         during.loans.retain(|l| l.holder != Holder::Call);
@@ -397,10 +419,11 @@ impl Caller {
                         inner
                     }
                 };
-                state.loans.push(Held { owner: args[loan.from], holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
+                state.loans.push(Held { owner: args[loan.from].binding()?, holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
             }
             for (i, (arg, usage)) in args.iter().zip(&c.uses).enumerate() {
                 if *usage != Use::Move { continue; }
+                let arg = arg.binding()?;
                 if outcome.keeps.contains(&i) {
                     state.moved.insert(arg, false);
                 } else {
@@ -578,6 +601,7 @@ impl Caller {
 
 #[cfg(test)]
 mod tests {
+    use super::Arg::{Binding, Number};
     use super::*;
     use Access::{Exclusive, Shared};
 
@@ -602,7 +626,10 @@ mod tests {
         let stash = contract(&[borrow(Shared)], &[(0, Shared)]);
         caller.functions.insert("stash", (stash.clone(), borrow(Shared)));
         caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), borrow(Shared)));
-        for function in ["stash", "inspect"] {
+        caller.own("0").unwrap();
+        caller.functions.insert("0", (stash.clone(), borrow(Shared)));
+        assert!(caller.apply(&keep, &[Number(0), Binding("h")], "view").is_err());
+        for function in ["stash", "inspect", "0"] {
             let (mut after, _) = caller.call(&keep, &[function, "h"], "view").unwrap();
             assert_eq!(after.call(&consume, &["h"], "x").unwrap_err(), "h is borrowed by view");
             after.release("view").unwrap();
@@ -685,14 +712,14 @@ mod tests {
         keep.failure = keep.success.clone();
         let mut caller = owner(&["view", "buffer"]);
         caller.functions.insert("view", (contract(&bytes(Shared), &[(0, Shared)]), borrow(Shared)));
-        let args = ["view", "buffer", "0", "8", "1"];
-        let (after, _) = caller.call(&keep, &args, "r").unwrap();
+        let args = [Binding("view"), Binding("buffer"), Number(0), Number(8), Number(1)];
+        let (after, _) = caller.apply(&keep, &args, "r").unwrap();
         let write = contract(&bytes(Exclusive), &[]);
-        assert!(after.call(&write, &["buffer", "7", "1"], "x").is_err());
-        after.call(&write, &["buffer", "8", "1"], "x").unwrap();
+        assert!(after.apply(&write, &[Binding("buffer"), Number(7), Number(1)], "x").is_err());
+        after.apply(&write, &[Binding("buffer"), Number(8), Number(1)], "x").unwrap();
         // Failure names the length at 4, but the callback receives the length at 3.
         keep.failure.retains[0].narrowed = Some(Extent::Bytes { start: 2, length: 4 });
-        assert_eq!(caller.call(&keep, &args, "r").unwrap_err(), "a callback may retain a loan that its callee does not keep");
+        assert_eq!(caller.apply(&keep, &args, "r").unwrap_err(), "a callback may retain a loan that its callee does not keep");
     }
 
     #[test]
@@ -709,23 +736,38 @@ mod tests {
         let mut caller = owner(&["view", "buffer"]);
         let view = contract(&bytes(Shared), &[(0, Shared)]);
         caller.functions.insert("view", (view.clone(), borrow(Shared)));
-        let args = ["view", "buffer", "0", "8", "3", "2"];
-        let (ok, err) = caller.call(&keep, &args, "r").unwrap();
+        let args = [Binding("view"), Binding("buffer"), Number(0), Number(8), Number(3), Number(2)];
+        let (ok, err) = caller.apply(&keep, &args, "r").unwrap();
         let write = contract(&bytes(Exclusive), &[]);
         for mut state in [ok, err] {
-            state.call(&write, &["buffer", "0", "2"], "x").unwrap();
-            state.call(&write, &["buffer", "5", "3"], "x").unwrap();
-            assert_eq!(state.call(&write, &["buffer", "4", "1"], "x").unwrap_err(), "buffer is borrowed by r");
+            state.apply(&write, &[Binding("buffer"), Number(0), Number(2)], "x").unwrap();
+            state.apply(&write, &[Binding("buffer"), Number(5), Number(3)], "x").unwrap();
+            assert_eq!(state.apply(&write, &[Binding("buffer"), Number(4), Number(1)], "x").unwrap_err(), "buffer is borrowed by r");
             state.release("r").unwrap();
-            state.call(&write, &["buffer", "0", "8"], "x").unwrap();
+            state.apply(&write, &[Binding("buffer"), Number(0), Number(8)], "x").unwrap();
         }
-        let outside = caller.call(&keep, &["view", "buffer", "0", "8", "3", "6"], "r");
+        // The count is a parameter named "0". It may cover byte 2 on either exit.
+        caller.own("0").unwrap();
+        caller.copyable.insert("0");
+        let mut symbolic = args;
+        symbolic[4] = Binding("0");
+        let (ok, err) = caller.apply(&keep, &symbolic, "r").unwrap();
+        for state in [ok, err] {
+            let access = state.apply(&write, &[Binding("buffer"), Number(2), Number(1)], "x");
+            assert_eq!(access.unwrap_err(), "buffer is borrowed by r");
+        }
+
+        symbolic[3] = Number(0);
+        symbolic[5] = Number(0);
+        assert_eq!(caller.apply(&keep, &symbolic, "r").unwrap_err(), "a result retains bytes the call did not borrow");
+
+        let outside = caller.apply(&keep, &[Binding("view"), Binding("buffer"), Number(0), Number(8), Number(3), Number(6)], "r");
         assert_eq!(outside.unwrap_err(), "a result retains bytes the call did not borrow");
         let mut full_on_failure = keep.clone();
         full_on_failure.failure.retains[0].narrowed = None;
-        let (ok, err) = caller.call(&full_on_failure, &args, "r").unwrap();
-        ok.call(&write, &["buffer", "0", "2"], "x").unwrap();
-        assert_eq!(err.call(&write, &["buffer", "0", "2"], "x").unwrap_err(), "buffer is borrowed by r");
+        let (ok, err) = caller.apply(&full_on_failure, &args, "r").unwrap();
+        ok.apply(&write, &[Binding("buffer"), Number(0), Number(2)], "x").unwrap();
+        assert_eq!(err.apply(&write, &[Binding("buffer"), Number(0), Number(2)], "x").unwrap_err(), "buffer is borrowed by r");
 
         let uncovered = "a callback may retain a loan that its callee does not keep";
         for (start, count) in [(Some(4), Some(5)), (None, Some(4)), (Some(5), None)] {
@@ -749,17 +791,17 @@ mod tests {
         });
         caller.own("keep").unwrap();
         caller.functions.insert("keep", (keep.clone(), borrow(Shared)));
-        let nested = ["keep", "buffer", "0", "8", "3", "2"];
-        caller.call(&outer, &nested, "x").unwrap();
+        let nested = [Binding("keep"), Binding("buffer"), Number(0), Number(8), Number(3), Number(2)];
+        caller.apply(&outer, &nested, "x").unwrap();
         outer.callbacks[0].functions[0].1.success.retains[0].until = Until::Completion;
-        assert_eq!(caller.call(&outer, &nested, "x").unwrap_err(),
+        assert_eq!(caller.apply(&outer, &nested, "x").unwrap_err(),
                    "argument 0 of keep retains a loan the callee does not cover");
 
         // The covering loan has the wrong end condition. The release loan stops one byte short.
         keep.failure.retains[0].until = Until::Completion;
         keep.failure.retains.push(Loan { from: 1, access: Shared, until: Until::Release,
             narrowed: Some(Extent::Bytes { start: 5, length: 5 }) });
-        assert_eq!(caller.call(&keep, &args, "r").unwrap_err(), "view retains a loan the callee does not cover");
+        assert_eq!(caller.apply(&keep, &args, "r").unwrap_err(), "view retains a loan the callee does not cover");
     }
 
     #[test]
@@ -781,7 +823,7 @@ mod tests {
         let mut begin = contract(&bytes(Exclusive), &[]);
         begin.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
         let started = start.repeat(|top| {
-            let (mut state, _) = top.call(&begin, &["a", "0", "4"], "pending")?;
+            let (mut state, _) = top.apply(&begin, &[Binding("a"), Number(0), Number(4)], "pending")?;
             state.release("pending")?;
             Ok(state)
         });
@@ -790,7 +832,7 @@ mod tests {
         let mut read = contract(&bytes(Shared), &[]);
         read.success.retains.push(Loan { from: 0, access: Shared, until: Until::Completion, narrowed: None });
         let reading = start.repeat(|top| {
-            let (mut state, _) = top.call(&read, &["a", "0", "4"], "pending")?;
+            let (mut state, _) = top.apply(&read, &[Binding("a"), Number(0), Number(4)], "pending")?;
             state.release("pending")?;
             Ok(state)
         }).unwrap();
@@ -927,7 +969,7 @@ mod tests {
         assert_eq!(caller.call(&inspect, &["log"], "r").unwrap_err(), "log is borrowed by f");
         caller.call(&inspect, &["count"], "r").unwrap();
         // The capture covers the whole owner, so a write to one byte range of it is refused too.
-        assert_eq!(caller.call(&contract(&bytes(Exclusive), &[]), &["log", "0", "1"], "w").unwrap_err(), "log is borrowed by f");
+        assert_eq!(caller.apply(&contract(&bytes(Exclusive), &[]), &[Binding("log"), Number(0), Number(1)], "w").unwrap_err(), "log is borrowed by f");
         caller.call(&contract(&[Use::Move], &[]), &["shape"], "x").unwrap();
         assert_eq!(caller.call(&twice, &["f", "h"], "r").unwrap_err(), "f needs more permission to run");
         twice.uses[0] = borrow(Exclusive);
@@ -952,10 +994,12 @@ mod tests {
         let (mut first, _) = caller.call(&begin, &["a", "i", "n"], "p").unwrap();
         // Without a proof, a second named range may share a byte with the first.
         assert_eq!(first.call(&begin, &["a", "j", "m"], "q").unwrap_err(), "a is borrowed by p");
-        assert_eq!(first.call(&begin, &["a", "0", "1"], "q").unwrap_err(), "a is borrowed by p");
-        first.call(&begin, &["a", "0", "0"], "empty").unwrap();
+        assert_eq!(first.apply(&begin, &[Binding("a"), Number(0), Number(1)], "q").unwrap_err(), "a is borrowed by p");
+        first.apply(&begin, &[Binding("a"), Number(0), Number(0)], "empty").unwrap();
+        first.disjoint.insert(pair(Range::Named(Binding("i"), Binding("n")), Range::Known(0, 1)));
+        first.apply(&begin, &[Binding("a"), Number(0), Number(1)], "q").unwrap();
         // The proof names the two ranges, in either order.
-        first.disjoint.insert(pair(Range::Named("j", "m"), Range::Named("i", "n")));
+        first.disjoint.insert(pair(Range::Named(Binding("j"), Binding("m")), Range::Named(Binding("i"), Binding("n"))));
         let (both, _) = first.call(&begin, &["a", "j", "m"], "q").unwrap();
         // It says nothing about a third range or about the whole owner.
         assert_eq!(both.call(&begin, &["a", "i", "m"], "r").unwrap_err(), "a is borrowed by p");
@@ -1010,10 +1054,10 @@ mod tests {
         start.copyable.extend(["i", "n", "j", "m"]);
         let mut proven = start.clone();
         proven.copyable.insert("x");
-        proven.disjoint.insert(pair(Range::Named("i", "n"), Range::Named("j", "m")));
+        proven.disjoint.insert(pair(Range::Named(Binding("i"), Binding("n")), Range::Named(Binding("j"), Binding("m"))));
         let mut reversed = proven.clone();
         reversed.disjoint.clear();
-        reversed.disjoint.insert(pair(Range::Named("j", "m"), Range::Named("i", "n")));
+        reversed.disjoint.insert(pair(Range::Named(Binding("j"), Binding("m")), Range::Named(Binding("i"), Binding("n"))));
         assert_eq!(proven.join(&reversed).unwrap(), proven);
         for met in [proven.join(&start).unwrap(), start.join(&proven).unwrap()] {
             assert!(met.call(&contract(&[Use::Copy], &[]), &["x"], "copy").is_err());
@@ -1476,17 +1520,45 @@ mod tests {
     }
 
     #[test]
+    fn a_binding_named_zero_can_be_borrowed_and_moved_once() {
+        let take = contract(&[Use::Move], &[]);
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (mut state, _) = owner(&["0"]).call(&view, &["0"], "v").unwrap();
+        let write = contract(&[borrow(Exclusive)], &[]);
+        assert_eq!(state.call(&write, &["0"], "write").unwrap_err(), "0 is borrowed by v");
+        assert_eq!(state.call(&take, &["0"], "taken").unwrap_err(), "0 is borrowed by v");
+        state.release("v").unwrap();
+        let (after, _) = state.call(&take, &["0"], "taken").unwrap();
+        assert_eq!(after.call(&take, &["0"], "again").unwrap_err(), "0 was moved");
+        assert!(after.apply(&take, &[Number(0)], "number").is_err());
+        let (after, _) = owner(&["+5"]).call(&take, &["+5"], "taken").unwrap();
+        assert_eq!(after.live("+5").unwrap_err(), "+5 was moved");
+    }
+
+    #[test]
+    fn the_name_of_a_count_does_not_prove_the_range_empty() {
+        let mut caller = owner(&["buffer", "0"]);
+        caller.copyable.insert("0");
+        let view = contract(&bytes(Shared), &[(0, Shared)]);
+        let write = contract(&bytes(Exclusive), &[]);
+        let hold = |count| caller.apply(&view, &[Binding("buffer"), Number(0), count], "v").unwrap().0;
+        let first = [Binding("buffer"), Number(0), Number(1)];
+        assert_eq!(hold(Binding("0")).apply(&write, &first, "w").unwrap_err(), "buffer is borrowed by v");
+        hold(Number(0)).apply(&write, &first, "w").unwrap();
+    }
+
+    #[test]
     fn a_view_of_some_bytes_leaves_the_others_writable() {
         let view = contract(&bytes(Shared), &[(0, Shared)]);
         let write = contract(&bytes(Exclusive), &[]);
         well_formed(&view).unwrap();
-        let (mut caller, _) = owner(&["a"]).call(&view, &["a", "1", "1"], "v").unwrap();
-        caller.call(&write, &["a", "5", "1"], "w").unwrap();
-        caller.call(&write, &["a", "2", "3"], "w").unwrap();
-        caller.call(&write, &["a", "1", "0"], "w").unwrap(); // an empty range shares no byte
-        caller.call(&view, &["a", "0", "8"], "second").unwrap();
-        for range in [["a", "1", "1"], ["a", "0", "2"], ["a", "0", "8"]] {
-            assert_eq!(caller.call(&write, &range, "w").unwrap_err(), "a is borrowed by v");
+        let (mut caller, _) = owner(&["a"]).apply(&view, &[Binding("a"), Number(1), Number(1)], "v").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(5), Number(1)], "w").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(2), Number(3)], "w").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(1), Number(0)], "w").unwrap(); // an empty range shares no byte
+        caller.apply(&view, &[Binding("a"), Number(0), Number(8)], "second").unwrap();
+        for range in [[Binding("a"), Number(1), Number(1)], [Binding("a"), Number(0), Number(2)], [Binding("a"), Number(0), Number(8)]] {
+            assert_eq!(caller.apply(&write, &range, "w").unwrap_err(), "a is borrowed by v");
         }
         // A whole-value write or a move conflicts whichever byte it finally touches.
         let whole = contract(&[borrow(Exclusive)], &[]);
@@ -1494,9 +1566,9 @@ mod tests {
         assert_eq!(caller.rename("a", "b").unwrap_err(), "a is borrowed by v");
         // A range known only by name conflicts until the caller proves it apart.
         caller.copyable.insert("n");
-        assert_eq!(caller.call(&write, &["a", "n", "1"], "w").unwrap_err(), "a is borrowed by v");
+        assert_eq!(caller.apply(&write, &[Binding("a"), Binding("n"), Number(1)], "w").unwrap_err(), "a is borrowed by v");
         caller.release("v").unwrap();
-        caller.call(&write, &["a", "1", "1"], "w").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(1), Number(1)], "w").unwrap();
         let unbound = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Static], &[]);
         assert!(well_formed(&unbound).unwrap_err().contains("byte range"));
     }
@@ -1507,11 +1579,11 @@ mod tests {
         let write = contract(&bytes(Exclusive), &[]);
         let mut start = owner(&["a", "i", "n"]);
         start.copyable.extend(["i", "n"]);
-        let last = "18446744073709551615";
-        start.call(&view, &["a", last, "0"], "end").unwrap();
-        assert_eq!(start.call(&view, &["a", last, "1"], "end").unwrap_err(), "a byte range wraps");
-        let (mut empty, _) = start.call(&view, &["a", "i", "0"], "v").unwrap();
-        empty.call(&write, &["a", "0", "8"], "w").unwrap();
+        let last = Number(u64::MAX);
+        start.apply(&view, &[Binding("a"), last, Number(0)], "end").unwrap();
+        assert_eq!(start.apply(&view, &[Binding("a"), last, Number(1)], "end").unwrap_err(), "a byte range wraps");
+        let (mut empty, _) = start.apply(&view, &[Binding("a"), Binding("i"), Number(0)], "v").unwrap();
+        empty.apply(&write, &[Binding("a"), Number(0), Number(8)], "w").unwrap();
         empty.call(&write, &["a", "i", "n"], "w").unwrap();
         assert!(empty.call(&contract(&[borrow(Exclusive)], &[]), &["a"], "w").is_err());
         assert!(empty.rename("a", "b").is_err());
@@ -1519,10 +1591,10 @@ mod tests {
         empty.release("v").unwrap();
         empty.release("a").unwrap();
 
-        for held in [["a", "1", "1"], ["a", "i", "n"]] {
-            let (lent, _) = start.call(&view, &held, "v").unwrap();
-            lent.call(&write, &["a", "i", "0"], "w").unwrap();
-            assert_eq!(lent.call(&write, &["a", "i", "1"], "w").unwrap_err(), "a is borrowed by v");
+        for held in [[Binding("a"), Number(1), Number(1)], [Binding("a"), Binding("i"), Binding("n")]] {
+            let (lent, _) = start.apply(&view, &held, "v").unwrap();
+            lent.apply(&write, &[Binding("a"), Binding("i"), Number(0)], "w").unwrap();
+            assert_eq!(lent.apply(&write, &[Binding("a"), Binding("i"), Number(1)], "w").unwrap_err(), "a is borrowed by v");
         }
     }
 
@@ -1532,9 +1604,9 @@ mod tests {
         begin.success.retains[0].until = Until::Completion;
         let mut start = owner(&["a", "i"]);
         start.copyable.insert("i");
-        let (mut busy, _) = start.call(&begin, &["a", "i", "0"], "p").unwrap();
-        busy.call(&begin, &["a", "i", "0"], "q").unwrap();
-        busy.call(&begin, &["a", "1", "1"], "q").unwrap();
+        let (mut busy, _) = start.apply(&begin, &[Binding("a"), Binding("i"), Number(0)], "p").unwrap();
+        busy.apply(&begin, &[Binding("a"), Binding("i"), Number(0)], "q").unwrap();
+        busy.apply(&begin, &[Binding("a"), Number(1), Number(1)], "q").unwrap();
         busy.release("p").unwrap();
         assert_eq!(busy.release("a").unwrap_err(), "a is borrowed by a pending operation");
         busy.executor_quiescent();
@@ -1560,11 +1632,11 @@ mod tests {
         part.success.retains.push(Loan { from: 0, access: Shared, until: Until::Release,
             narrowed: Some(Extent::Bytes { start: 3, length: 4 }) });
         let start = owner(&["a"]);
-        for offset in ["2", "10"] {
-            start.call(&part, &["a", "2", "8", offset, "0"], "view").unwrap();
+        for offset in [Number(2), Number(10)] {
+            start.apply(&part, &[Binding("a"), Number(2), Number(8), offset, Number(0)], "view").unwrap();
         }
-        for offset in ["1", "11"] {
-            assert!(start.call(&part, &["a", "2", "8", offset, "0"], "view").is_err());
+        for offset in [Number(1), Number(11)] {
+            assert!(start.apply(&part, &[Binding("a"), Number(2), Number(8), offset, Number(0)], "view").is_err());
         }
     }
 
@@ -1576,26 +1648,26 @@ mod tests {
         fill.success.retains.push(Loan { from: 0, access: Shared, until: Until::Release, narrowed });
         well_formed(&fill).unwrap();
         let write = contract(&bytes(Exclusive), &[]);
-        let (mut caller, failed) = owner(&["a"]).call(&fill, &["a", "0", "8", "2"], "view").unwrap();
-        caller.call(&write, &["a", "2", "6"], "w").unwrap();
-        assert_eq!(caller.call(&write, &["a", "1", "1"], "w").unwrap_err(), "a is borrowed by view");
-        failed.call(&write, &["a", "0", "8"], "w").unwrap();
+        let (mut caller, failed) = owner(&["a"]).apply(&fill, &[Binding("a"), Number(0), Number(8), Number(2)], "view").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(2), Number(6)], "w").unwrap();
+        assert_eq!(caller.apply(&write, &[Binding("a"), Number(1), Number(1)], "w").unwrap_err(), "a is borrowed by view");
+        failed.apply(&write, &[Binding("a"), Number(0), Number(8)], "w").unwrap();
         caller.release("view").unwrap();
-        caller.call(&write, &["a", "0", "8"], "w").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(0), Number(8)], "w").unwrap();
         // An empty result still has a position, but covers no byte.
-        let outside = owner(&["a"]).call(&fill, &["a", "0", "8", "9"], "view").unwrap_err();
+        let outside = owner(&["a"]).apply(&fill, &[Binding("a"), Number(0), Number(8), Number(9)], "view").unwrap_err();
         assert_eq!(outside, "a result retains bytes the call did not borrow");
-        let (empty, _) = owner(&["a"]).call(&fill, &["a", "0", "8", "0"], "view").unwrap();
-        empty.call(&write, &["a", "0", "8"], "w").unwrap();
+        let (empty, _) = owner(&["a"]).apply(&fill, &[Binding("a"), Number(0), Number(8), Number(0)], "view").unwrap();
+        empty.apply(&write, &[Binding("a"), Number(0), Number(8)], "w").unwrap();
         let mut start = owner(&["a", "i", "k"]);
         start.copyable.extend(["i", "k"]);
-        assert!(start.call(&fill, &["a", "i", "2", "3"], "v").is_err());
+        assert!(start.apply(&fill, &[Binding("a"), Binding("i"), Number(2), Number(3)], "v").is_err());
         let hold = contract(&bytes(Exclusive), &[(0, Exclusive)]);
-        let (busy, _) = start.call(&hold, &["a", "1", "1"], "held").unwrap();
+        let (busy, _) = start.apply(&hold, &[Binding("a"), Number(1), Number(1)], "held").unwrap();
         for caller in [start, busy] {
-            caller.call(&fill, &["a", "i", "0", "0"], "v").unwrap();
-            for bad in [["a", "i", "0", "8"], ["a", "3", "0", "k"]] {
-                assert_eq!(caller.call(&fill, &bad, "v").unwrap_err(), "a result retains bytes the call did not borrow");
+            caller.apply(&fill, &[Binding("a"), Binding("i"), Number(0), Number(0)], "v").unwrap();
+            for bad in [[Binding("a"), Binding("i"), Number(0), Number(8)], [Binding("a"), Number(3), Number(0), Binding("k")]] {
+                assert_eq!(caller.apply(&fill, &bad, "v").unwrap_err(), "a result retains bytes the call did not borrow");
             }
         }
         fill.uses[3] = Use::Static;
@@ -1607,20 +1679,20 @@ mod tests {
         let mut start = contract(&bytes(Exclusive), &[]);
         start.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
         let write = contract(&bytes(Exclusive), &[]);
-        let (mut caller, failed) = owner(&["a"]).call(&start, &["a", "0", "4"], "pending").unwrap();
+        let (mut caller, failed) = owner(&["a"]).apply(&start, &[Binding("a"), Number(0), Number(4)], "pending").unwrap();
         // A start that fails retains nothing.
-        failed.call(&write, &["a", "0", "4"], "w").unwrap();
-        assert_eq!(caller.call(&write, &["a", "3", "1"], "w").unwrap_err(), "a is borrowed by pending");
-        caller.call(&write, &["a", "4", "1"], "w").unwrap();
+        failed.apply(&write, &[Binding("a"), Number(0), Number(4)], "w").unwrap();
+        assert_eq!(caller.apply(&write, &[Binding("a"), Number(3), Number(1)], "w").unwrap_err(), "a is borrowed by pending");
+        caller.apply(&write, &[Binding("a"), Number(4), Number(1)], "w").unwrap();
         // Dropping the handle leaves the loan with the executor.
         let mut dropped = caller.clone();
         dropped.release("pending").unwrap();
-        assert_eq!(dropped.call(&write, &["a", "3", "1"], "w").unwrap_err(), "a is borrowed by a pending operation");
+        assert_eq!(dropped.apply(&write, &[Binding("a"), Number(3), Number(1)], "w").unwrap_err(), "a is borrowed by a pending operation");
         assert!(dropped.complete("pending").is_err());
         dropped.executor_quiescent();
-        dropped.call(&write, &["a", "3", "1"], "w").unwrap();
+        dropped.apply(&write, &[Binding("a"), Number(3), Number(1)], "w").unwrap();
         caller.complete("pending").unwrap();
-        caller.call(&write, &["a", "3", "1"], "w").unwrap();
+        caller.apply(&write, &[Binding("a"), Number(3), Number(1)], "w").unwrap();
     }
 
     #[test]

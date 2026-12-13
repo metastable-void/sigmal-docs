@@ -258,6 +258,10 @@ Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check
 
 Suppose a caller already holds a shared view of byte 1. An exclusive loan of zero bytes at a valid offset `i` passes even when the checker cannot compute `i`. For a one-byte loan there, the caller must rule out `i = 1`. The model recognizes a zero count supplied as a numeral. If both ranges could be nonempty and either loan is exclusive, the model needs a [proof of disjointness](region-borrows.md#deciding-whether-two-ranges-share-a-byte) when the bounds are unknown.
 
+A [quoted identifier](core/source-tokens.md#quoted-identifiers) can name a binding with the text `0`. Suppose a shared view starts at byte zero and its count comes from the parameter `` `0` ``. The caller needs evidence before writing byte zero, since that count could be positive. With the literal `0` as the count, the view is empty. The distinction also applies when a callback returns the view. If a handle has the name `` `0` ``, moving it twice fails just as it would for `h`.
+
+The model represents a resolved binding and a known number separately. A known number can supply a copied or static argument. For moves and borrows, the model expects the caller to give any temporary a binding so it can track ownership.
+
 The model keeps the owner live until the loan ends, even for a zero-byte view. It also conservatively rejects an exclusive borrow of the whole owner during that time. Dropping a ticket for a pending operation leaves its loan with the executor until completion or confirmed cancellation.
 
 The model assumes the caller has checked that the borrowed range fits its owner. It checks containment of a retained range when it knows all four endpoints. For example, an empty view of `[2,10)` may start at 2 or 10. Starting it at 1 or 11 fails. When only the lengths are known, retaining three bytes from a loan of two still fails. If the original loan is empty, the model requires a known zero count for the retained range. It relies on the producer’s containment proof for any remaining bounds.
