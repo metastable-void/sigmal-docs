@@ -181,3 +181,86 @@ shared _ _ = nothing
 -- Two computations from the very same cursor describe the very same bytes.
 copied : shared (allocate 1 12 one) (allocate 1 12 one) ≡ just 4
 copied = refl
+
+-- Both ranges count whole slots from the same origin.
+module SlotRanges where
+  open import Agda.Builtin.Bool using (true; false)
+  open import ByteRanges using (FitsPair; fitsPair; fits?; inside; byte; leastMax; nested)
+  open import FunctionTyping using (maxN)
+  open import ReplayBudget using (leftBound; rightBound)
+  open import GreatestDivisor using (mult-add)
+
+  bytes : N → Range → Range
+  bytes d r = span (multiple d (start r)) (multiple d (length r))
+
+  endBytes : ∀ d a → end (bytes d a) ≡ multiple d (end a)
+  endBytes d a = sym (mult-add d (start a) (length a))
+
+  contain : ∀ d a p → Within a p → Within (bytes d a) (bytes d p)
+  contain d a p (subrange lo hi) = subrange (monotone d lo) bound
+    where
+      bound : end (bytes d a) ≤ end (bytes d p)
+      bound rewrite endBytes d a | endBytes d p = monotone d hi
+
+  -- A shared byte puts both starts strictly before each end, even for padded slots.
+  before : ∀ d a b i → multiple d a ≤ i → i < multiple d b → a < b
+  before d a b i lo hi with decide≤ (suc a) b
+  ... | yes ok = ok
+  ... | no fails = absurd (pastItself i (transitive hi (transitive (monotone d (opposite a b fails)) lo)))
+
+  sameSlot : ∀ d a b → Common (bytes d a) (bytes d b) → Common a b
+  sameSlot d a b (byte i (inside x₀ x₁) (inside y₀ y₁))
+    rewrite endBytes d a | endBytes d b =
+    let x = start a; y = start b in
+    byte (maxN x y)
+      (inside (leftBound x y) (leastMax (before d x _ i x₀ x₁) (before d y _ i y₀ x₁)))
+      (inside (rightBound x y) (leastMax (before d x _ i x₀ y₁) (before d y _ i y₀ y₁)))
+
+  toBytes : ∀ d p a b {grant} → Within (bytes d p) grant → FitsPair p a b →
+            FitsPair grant (bytes d a) (bytes d b)
+  toBytes d p a b covers (fitsPair x y disjoint) =
+    fitsPair (nested (contain d a p x) covers) (nested (contain d b p y) covers)
+      (λ c → disjoint (sameSlot d a b c))
+
+  reflectWithin : ∀ k a p → Within (bytes (suc k) a) (bytes (suc k) p) → Within a p
+  reflectWithin k a p (subrange lo hi)
+    rewrite endBytes (suc k) a | endBytes (suc k) p =
+    subrange (reflects k (start p) (start a) lo) (reflects k (end a) (end p) hi)
+
+  -- At positive stride each slot has a first byte.
+  atStart : ∀ k r i → ByteRanges.Member r i →
+            ByteRanges.Member (bytes (suc k) r) (multiple (suc k) i)
+  atStart k a i (inside lo hi) = inside (monotone (suc k) lo) bound
+    where
+      bound : multiple (suc k) i < end (bytes (suc k) a)
+      bound rewrite endBytes (suc k) a =
+        transitive (s≤ (left-bound (multiple (suc k) i) k)) (monotone (suc k) hi)
+
+  toSlots : ∀ k p a b → FitsPair (bytes (suc k) p) (bytes (suc k) a) (bytes (suc k) b) →
+            FitsPair p a b
+  toSlots k p a b (fitsPair x y disjoint) =
+    fitsPair (reflectWithin k a p x) (reflectWithin k b p y)
+      (λ c → disjoint (byte _ (atStart k a _ (inLeft c)) (atStart k b _ (inRight c))))
+
+  parent = span 0 3
+  middle = span 1 1
+  spare = span 3 1
+
+  overlaps : fits? parent parent middle ≡ false
+  overlaps = refl
+
+  outside : fits? parent parent spare ≡ false
+  outside = refl
+
+  -- A fourth slot fits the grant but lies outside the initialized prefix.
+  fits-capacity : fits? (span 0 16) (bytes 4 parent) (bytes 4 spare) ≡ true
+  fits-capacity = refl
+
+  beyond-length : fits? (bytes 4 parent) (bytes 4 parent) (bytes 4 spare) ≡ false
+  beyond-length = refl
+
+  lost-overlap : fits? (bytes 0 parent) (bytes 0 parent) (bytes 0 middle) ≡ true
+  lost-overlap = refl
+
+  lost-endpoint : fits? (bytes 0 parent) (bytes 0 parent) (bytes 0 spare) ≡ true
+  lost-endpoint = refl

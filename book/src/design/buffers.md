@@ -93,11 +93,21 @@ The replacement grant is disjoint from the original one. After moving the first 
 
 Returning the new buffer leaves both close obligations outstanding. Releasing it through this handler closes 42, closes 17, and releases the eight-slot grant. In the [buffer fixture](../examples/initialized-prefix.rs), A supplies the four slots. B initially has its only block on loan. Once that block comes back, B supplies the eight slots on retry. After the buffer is released, each pool lends its original block again at its original address. The fixture checks both release destinations and repeats the move with two handles bearing the same number, each of which still owes a close. An address retained by a [foreign callback](ffi.md#unregistering-a-queued-callback) would prevent this relocation while its loan is live.
 
+## Lending two slices of a buffer
+
+Suppose a caller has exclusive access to a buffer with three initialized elements and capacity four. It can lend elements zero and two as separate mutable slices. The fourth slot is still vacant. Writing there requires [access to spare storage](#appending-bytes-supplied-by-a-reader).
+
+Use the [same range proof](region-borrows.md#passing-a-proof-for-two-exclusive-loans) in element indices. The lending operation specifies whether its offsets count bytes or elements. Translate both views to the buffer’s element origin. Each range must fit in the initialized part the caller can lend, and the two ranges must share no element.
+
+Suppose the layout gives each slot a stride of `d` bytes and the grant covers every whole slot, including any padding after the last element. The element range `[i,j)` then spans `[d·i,d·j)` bytes from the buffer origin. Disjoint element ranges give disjoint byte ranges. This calculation grants no permission to read padding. The implementation must still check that the address arithmetic fits the target.
+
+For a positive stride, a byte check can establish the element bounds and disjointness when all three ranges represent whole slots. With four-byte slots, checking `[0,4)` and `[8,12)` against `[0,12)` establishes that the first and third elements fit separately. Checking against the full allocation `[0,16)` would also admit the uninitialized fourth slot. The [Agda proof](../examples/ArenaGrants.agda) uses the first byte of a shared element to show why a positive stride suffices. It assumes the same layout and origin for both views.
+
 ## Elements with zero storage stride
 
 Suppose a target stores the sole `Unit` value in zero bytes and assigns an array of those values a stride of zero bytes. A slice of three initialized elements then occupies zero payload bytes. A fold that adds one to its seed for each element returns three from seed zero. Index two is in bounds and index three is out of bounds, even when their calculated byte offsets are identical.
 
-Check split points in elements. Splitting this slice at one gives lengths one and two. The endpoints zero and three are also valid. Splitting at four fails and leaves the original slice usable. A safe interface that grants exclusive access to particular elements must track which indices it lent. A live shared slice of all three elements prevents the owner from removing any of them for the duration of the loan. Testing byte-range overlap would miss this conflict because every byte range is empty. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
+Check split points in elements. Splitting this slice at one gives lengths one and two. The endpoints zero and three are also valid. Splitting at four fails and leaves the original slice usable. A safe interface that grants exclusive access to particular elements must track which indices it lent. A live shared slice of all three elements prevents the owner from removing any of them for the duration of the loan. At zero stride, `[0,3)`, `[1,2)`, and `[3,4)` all map to `[0,0)` in bytes. Checking only bytes misses both the overlap with `[1,2)` and the out-of-bounds slot at `[3,4)`. [Checked byte ranges](machine-and-memory.md#checked-ranges-and-disjoint-subregions)
 
 Suppose a library issues noncopyable permits that occupy zero bytes. Each permit owes one return to the same issuer. The buffer owns three permits. Once its loans end, move one permit out and release the buffer through the resource handler. The issuer receives two returns. Releasing the moved permit supplies the third. Borrowing a permit for inspection leaves its return obligation with the owner. [Scope-exit cleanup](ownership.md#scope-exit-cleanup)
 
