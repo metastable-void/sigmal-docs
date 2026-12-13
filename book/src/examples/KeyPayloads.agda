@@ -92,8 +92,11 @@ check body = andThen build λ r → done (F._>>=_ r λ Γ →
   F.ready (outcome (WithBudget.replay 0 (extend Γ) (instanceAt 16) body)))
 
 nil = App (var 2)
+cons : Term → Term → Term → Term
+cons A x = App (App (App (var 1) A) x)
+
 one : Term → Term → Term
-one A x = App (App (App (var 1) A) x) (nil A)
+one A x = cons A x (nil A)
 
 asText = App (instanceAt 15)
 asBytes = App (instanceAt 13)

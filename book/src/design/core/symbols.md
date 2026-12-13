@@ -123,7 +123,17 @@ For example, the first alternative on the upper side covers U+E000 through U+FFF
 
 The [finite sum proof](../../examples/FiniteSums.agda) assigns each constructor tree a number starting at zero. It proves the number is in range and each number in range has exactly one tree. The [scalar proof](../../examples/ScalarRanges.agda) adds the offset 0xE000 on the upper side. Converting between these trees and the existing validated scalar type preserves the value in both directions.
 
-The fixture counts the alternatives in the emitted types and replays selected terms with the site type still abstract. It accepts U+10FFFF and byte `0xFF`. It rejects seven or nine bits for a byte, a raw count in a byte list, and an empty scalar list in a byte key. The proofs cover the mathematical representations. Checking the translation of every tree into a core term and connecting it to the public constructors remain open.
+The fixture counts the alternatives in the emitted types and replays selected terms with the site type still abstract. It accepts U+10FFFF and byte `0xFF`. It rejects seven or nine bits for a byte, a raw count in a byte list, and an empty scalar list in a byte key.
+
+#### Comparing the generated text and byte keys
+
+The [typing proof](../../examples/KeyPayloadTyping.agda) starts with the context returned by the declaration checker. For every tree, the chosen constructors produce a term of the corresponding type. The proof extends to lists of any length. Whenever the [text or byte reader](kernel-literals.md#replaying-text-and-byte-strings) succeeds, the generated term has the expected `Key` type and the numbers assigned to its elements reproduce the input sequence in order.
+
+For two keys built this way in that context, **kernel conversion agrees with comparing the tags and decoded sequences**. Empty text and empty bytes have different constructor heads. The text keys for U+00E9 and for U+0065 followed by U+0301 also differ, even if they look alike.
+
+The [conversion proof](../../examples/KeyPayloadConversion.agda) uses the [rule for applications with rigid heads](kernel.md#comparing-applications-of-an-assumed-function). After expanding local definitions, each constructor still has its own binder. Conversion therefore requires the same outer constructor and corresponding arguments that convert. Repeating this reasoning down the list and each tree recovers the same choices. The reader’s round trip then gives the same sequence. Conversely, equal inputs with the same tag produce identical terms, including the type arguments.
+
+This argument covers the encoder’s output in the finite function fragment. An unknown variable of type `Key` supplies no sequence to compare. A different implementation of `TextSym` or `BytesSym` still needs to show that it produces the specified keys.
 
 #### Where a returned local key comes from
 
