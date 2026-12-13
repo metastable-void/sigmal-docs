@@ -479,6 +479,20 @@ fn identity_with_domain(level: u64) -> Vec<u8> {
     bytes
 }
 
+// Agda reads "\01" as one scalar. Escape the whole key when a raw spelling is unsafe.
+fn agda_text(name: &str) -> String {
+    use std::fmt::Write;
+    if name.bytes().all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\\')) {
+        return format!("\"{name}\"");
+    }
+    let mut out = String::from("\"");
+    for ch in name.chars() {
+        write!(out, "\\x{:x}", u32::from(ch)).unwrap();
+    }
+    out.push('"');
+    out
+}
+
 fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     let global = |wanted: &Item| -> Checked<String> {
         let level = slots.iter().position(|s| s == wanted).ok_or("reference without a slot")?;
@@ -536,7 +550,7 @@ fn to_agda(p: &Package) -> Checked<String> {
         for (k, rest) in keyed(&family[2])? {
             let [Uint(0), Text(name)] = list(k)? else { return Err("text key expected".into()) };
             let fields = telescope(list(&rest[0])?, &rest[1], &slots, binders.len() as u64)?;
-            constructors += &format!("(keyed {name:?} {fields}) ∷ ");
+            constructors += &format!("(keyed {} {fields}) ∷ ", agda_text(name));
         }
         for (k, _) in keyed(&family[2])? {
             slots.push(node(11, vec![Uint(n as u64), k.clone()]));
@@ -703,6 +717,11 @@ fn literal_checks() -> String {
             assert!(!verdict, "missing Agda case for {carrier:?} {payload:?}");
         }
     }
+    let name = "\x001\x00ae\u{301}\"\\\t\u{7f}\u{10ffff}";
+    let chars = name.chars().map(|c| format!("primNatToChar {} ∷ ", u32::from(c))).collect::<String>();
+    module += &format!(
+        "\nopen import Agda.Builtin.Char using (primNatToChar)\nopen import Agda.Builtin.String using (primStringToList)\n\
+         spelling : primStringToList {} ≡ ({chars}[])\nspelling = refl\n", agda_text(name));
     module
 }
 
@@ -799,6 +818,24 @@ mod tests {
         ] {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");
+        }
+    }
+
+    #[test]
+    fn spelling_of_constructor_keys() {
+        for (name, expected) in [
+            ("", ""),
+            ("=#", "=#"),
+            ("\x001", r"\x0\x31"),
+            ("\x00a", r"\x0\x61"),
+            ("\x01", r"\x1"),
+            ("e\u{301}", r"\x65\x301"),
+            ("é", r"\xe9"),
+            ("\"\\", r"\x22\x5c"),
+        ] {
+            let package = patched(&Text("Next".into()), &Text(name.into())).unwrap();
+            let output = to_agda(&package).unwrap();
+            assert!(output.contains(&format!("(keyed \"{expected}\" ")), "{output}");
         }
     }
 
