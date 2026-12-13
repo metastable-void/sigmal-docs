@@ -295,6 +295,10 @@ fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
     }
 }
 
+fn has_all_parameters(family: &str, args: &[Value]) -> bool {
+    FAMILIES.iter().any(|t| t.0 == family && args.len() >= t.1)
+}
+
 fn runtime_carrier(v: &Value, scope: &Env) -> bool {
     match v {
         Value::Neutral(n) => matches!(n.as_str(), "U8" | "Unit")
@@ -303,6 +307,14 @@ fn runtime_carrier(v: &Value, scope: &Env) -> bool {
             && args.iter().all(|t| runtime_carrier(t, scope)),
         Value::Record(true, fields) => fields.iter().all(|(_, t)| runtime_carrier(t, scope)),
         _ => false,
+    }
+}
+
+// Keep all alternatives for this check. The actual constructor still needs a reduced type.
+fn carrier_arms(v: &Value, scope: &Env) -> bool {
+    match v {
+        Value::Match(_, arms) => arms.iter().all(|(_, _, body)| carrier_arms(body, scope)),
+        _ => runtime_carrier(v, scope),
     }
 }
 
@@ -359,6 +371,21 @@ impl Machine {
                     _ => Value::SameByte(inputs, args),
                 }
             }
+            Value::Match(s, arms) if self.keep_arms => {
+                // These callees take data and their result types do not depend on it.
+                // Keep the applications under the binders that runtime_type checks.
+                let mut applied = Vec::new();
+                for (key, names, head) in arms {
+                    match &head {
+                        Value::Ctor(f, _, xs) if has_all_parameters(f, xs) => {}
+                        Value::Match(..) => {}
+                        _ => return Err(format!("expected a constructor with its type arguments in arm {key}")),
+                    }
+                    applied.push((key, names, self.apply(head, a.clone())?));
+                }
+                Value::Match(s, applied)
+            }
+            Value::Match(..) => return Err("cannot choose a function from an unresolved match".into()),
             other => return Err(format!("{other:?} is not a function")),
         })
     }
@@ -376,20 +403,25 @@ impl Machine {
             Expr::Num(n) => Value::Num(*n),
             Expr::Universe => Value::Universe,
             Expr::App(f, a) => {
-                // The extra pass checks first-order operands. Function and type positions still reduce.
                 let f = match self.eval(f, env)? {
-                    Value::Match(..) | Value::Proj(..) if self.keep_arms => self.eval_mode(f, env, false)?,
+                    Value::Proj(..) if self.keep_arms => self.eval_mode(f, env, false)?,
                     value => value,
                 };
-                let keep = self.keep_arms && match &f {
-                    Value::Ctor(family, _, args) =>
-                        FAMILIES.iter().any(|a| a.0 == *family && args.len() >= a.1),
-                    Value::Family(..) => false,
-                    Value::Closure(l, _, next) =>
-                        !matches!(l.params.get(*next), Some((_, Expr::Universe))),
-                    _ => true,
+                let a = match &f {
+                    Value::Ctor(family, _, args) if !has_all_parameters(family, args) => {
+                        if self.keep_arms && *family != "Eq" && matches!(a.as_ref(), Expr::Match(..)) {
+                            let choices = self.eval(a, env)?;
+                            if !carrier_arms(&choices, &self.types) {
+                                return Err("expected a type in each match arm".into());
+                            }
+                        }
+                        self.eval_mode(a, env, false)?
+                    }
+                    Value::Family(..) => self.eval_mode(a, env, false)?,
+                    Value::Closure(l, _, n) if matches!(l.params.get(*n), Some((_, Expr::Universe))) =>
+                        self.eval_mode(a, env, false)?,
+                    _ => self.eval(a, env)?,
                 };
-                let a = self.eval_mode(a, env, keep)?;
                 self.apply(f, a)?
             }
             Expr::Lam(lambda) => Value::Closure(lambda.clone(), env.clone(), 0),
@@ -991,6 +1023,48 @@ encode =";
             let helper = format!("zero = \\ {signature} = 0;\nsaved = {call};\nencode =");
             let error = changed("encode =", &helper).unwrap_err();
             assert_eq!(error, problem, "{signature}");
+        }
+    }
+
+    #[test]
+    fn calls_check_the_unselected_function() {
+        let call = |head: &str| changed("False => invalid;", &format!("False => ({head}) none;"));
+        let expected = changed("False => invalid;", "False => ok none;").unwrap();
+        for head in [
+            "^ (sameByte 0 0) { True => ok; False => Result.Ok MaybeByte Unit; }",
+            "^ (Option.Some Wire w) { None => ok; Some(r) => ok; }",
+            "^ (some 3) { None => ok; Some(b) => ^ (sameByte b 0) { False => ok; True => ok; }; }",
+        ] {
+            assert_eq!(call(head).unwrap(), expected);
+        }
+        for (head, reason) in [
+            ("^ (sameByte 0 0) { True => ok; False => 7; }", "expected a constructor"),
+            ("^ (sameByte 0 1) { True => invalid; False => ok; }", "wrong arity for Result.Err"),
+            ("^ (sameByte 0 0) { True => ok; False => Result.Err MaybeByte Unit; }", "wrong field type for Result.Err"),
+            ("^ (sameByte 0 0) { True => ok; False => Result.Ok MaybeByte U8; }", "inconsistent result types"),
+            ("^ (some 3) { None => ok; Some(b) => ^ (sameByte b 0) { False => ok; True => 7; }; }", "expected a constructor"),
+            ("^ (Option.Some Wire w) { None => 7; Some(r) => ok; }", "expected a constructor"),
+        ] {
+            let error = call(head).unwrap_err();
+            assert!(error.starts_with(&format!("decode: {reason}")), "{head}: {error}");
+        }
+        let opaque = SOURCE.replacen("False => invalid;",
+            "False => (^ (sameByte 0 0) { True => ok; False => ok; }) none;", 1);
+        assert_eq!(translate(&opaque, true).unwrap_err(), "decode: cannot choose a function from an unresolved match");
+
+        for unsupported in [r"\ (x : MaybeByte) -> Out = ok x", "sameByte 0", "Result.Ok MaybeByte"] {
+            let expr = format!("^ (sameByte 0 0) {{ True => ok; False => {unsupported}; }}");
+            assert!(call(&expr).unwrap_err().contains("expected a constructor"));
+        }
+    }
+
+    #[test]
+    fn check_alternatives_in_a_constructor_type_argument() {
+        let call = |arm| changed("False => invalid;", &format!(
+            "False => Result.Err MaybeByte (^ (sameByte 0 0) {{ True => Unit; False => {arm}; }}) unit;"));
+        assert_eq!(call("U8").unwrap(), translate(SOURCE, false).unwrap());
+        for bad in ["7", "unit", "Option", "^ (some 3) { None => Unit; Some(b) => b; }"] {
+            assert_eq!(call(bad).unwrap_err(), "decode: expected a type in each match arm");
         }
     }
 

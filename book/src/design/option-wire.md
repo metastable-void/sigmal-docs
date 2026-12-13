@@ -81,7 +81,25 @@ For a call to a helper, the reader checks each data argument against its paramet
 
 For `zero = \ (A : $ { 0 }) (a : A) -> U8 = 0;`, applying `zero U8` fixes the next parameter’s type to `U8`. Inside `Some(b) => zero U8 b;`, the scrutinee supplies the type of `b`. Passing a byte succeeds and passing the payload of `Option Unit` fails.
 
-These checks cover runtime data. The proof has its own check, and the reader still reduces expressions that compute a function or a type before it can inspect all their branches. For example, `(^ (sameByte 0 0) { True => ok; False => 7; }) none` passes this fixture. A full source checker must reject it because the two arms cannot have the same function type.
+### A match that selects a constructor to call
+
+In the decoder’s padding check, `ok` is `Result.Ok MaybeByte Unit` and `none` has type `MaybeByte`. Consider the following replacement for `invalid`.
+
+```sigmal
+(^ (sameByte 0 0) { True => ok; False => 7; }) none
+```
+
+The comparison selects `ok`. The other arm supplies a byte where the call requires a function. In its second pass the reader checks the application in each arm. This works for constructors whose type parameters are already supplied. Each remaining field takes a known data type, and its value cannot change the result type. The ordinary pass still selects the constructor for the proof and the generated code.
+
+| Alternative to `ok` | Result of checking the call |
+| --- | --- |
+| `Result.Ok MaybeByte Unit` | Both arms accept `none` and give `Out`. |
+| `Result.Err MaybeByte Unit` | The result type would agree, but `Err` requires a `Unit` argument. |
+| `Result.Ok MaybeByte U8` | Both arms accept `none`. Their result types disagree on the error type. |
+
+A match can also supply a type argument directly to an `Option` or `Result` constructor. In `Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => U8; }) unit`, both arms supply types. The chosen type is `Unit`, so the field checks. Replacing `U8` with `7` fails. The [script](../examples/check-option-source.sh) requires a diagnostic and empty output for both examples with a byte in the wrong position.
+
+The reader supports a match in function position only when evaluation selects a constructor and the alternatives are constructors with their type parameters supplied. It reports an error for an unresolved choice, a helper function, or a partially applied `sameByte` in that position. A projection can still hide an error. For example, `(^ (sameByte 0 0) { True => &{ f = ok; }; False => &{ f = 7; }; }).f none` passes the fixture. A full checker must reject the incompatible field types.
 
 ### Comparing two encoders under a binder
 

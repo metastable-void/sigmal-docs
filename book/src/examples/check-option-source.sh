@@ -23,11 +23,16 @@ padding_arm() {
     if cmp -s "$examples/option-codec.sigmal" "$2.sigmal"; then exit 1; fi
 }
 
-# The round trip cannot reach the ill-typed error branch.
-padding_arm 'Result.Err U8 Unit unit' wrong
-if ./translate < wrong.sigmal > wrong.rs 2> wrong.error; then exit 1; fi
-test ! -s wrong.rs
-grep -q 'decode: inconsistent result types' wrong.error
+# The round trip cannot reach these ill-typed error branches.
+reject_padding() {
+    padding_arm "$1" wrong
+    if ./translate < wrong.sigmal > wrong.rs 2> wrong.error; then exit 1; fi
+    test ! -s wrong.rs
+    grep -Fq "$2" wrong.error
+}
+reject_padding 'Result.Err U8 Unit unit' 'decode: inconsistent result types'
+reject_padding '(^ (sameByte 0 0) { True => ok; False => 7; }) none' 'decode: expected a constructor'
+reject_padding 'Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => 7; }) unit' 'decode: expected a type'
 
 # Neither None carries a payload from which Rust could infer its element type.
 padding_arm '^ (^ (sameByte w.payload 0) { True => Option.None U8; False => Option.None U8; }) { None => invalid; Some(_b) => invalid; }' typed
