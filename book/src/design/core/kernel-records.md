@@ -395,6 +395,27 @@ At the point of exchange, let the two fields have types `A` and `B`, both well f
 
 The [Agda exchange proof](../../examples/RecordExchange.agda) checks this for an arbitrary tail and every field position. It takes already resolved, distinct keys and works at any fixed universe for the field types. Even when both fields have the same type, changing the tail to `rest b a` fails for an arbitrary `rest`. The fixture checks the values and their projection types. Sigmal’s conversion rule above determines when the checker accepts the two record types as equal.
 
+### Comparing declarations through a fresh receiver
+
+Take two record declarations `R` and `S`. Suppose both have fields `X` and `Y` for types, followed by `map : X -> Y`. Exchanging the type fields changes the positions of the two binders. To see whether `map` still has the same type, compare its type on a fresh receiver `x`. Both declarations should give `x.X -> x.Y`. Keeping the old binder positions after the exchange would give `x.Y -> x.X` on one side.
+
+The [comparison fixture](../../examples/CompareDeclarations.agda) works on the [finite function and record fragment](#checking-a-complete-record-from-raw-terms). It checks the context and each declaration in its own field order. A malformed declaration fails here, even if reduction would discard the offending subterm. The comparison then uses a single pass over the fields of `R`.
+
+1. Require equal key sets. Formation has already ruled out duplicates.
+2. Assume `x : S`. Walk `R` in declaration order. For its next field `k : A`, earlier field references in `A` have already been replaced by projections from `x`.
+3. Look up `x.k : B` in `S`. Compare `A` and `B` by conversion in this same context. A mismatch ends the comparison. Exhaustion leaves it incomplete.
+4. On success, `x.k` also checks at `A`. Substitute it into the rest of `R` and continue.
+
+This checks both types of each field without assuming `x : R`. Even if `B` mentions a field that comes later in `R`, all of `S` is available. The [example with `keepA`](#when-a-field-dependency-reduces-away) takes one step per comparison here. This checker expands transparent local definitions before it counts contractions, leaving only the function application. Replacing `keepA` with the opaque `F` makes the declarations differ.
+
+A successful pass gives a [correspondence](../../examples/RecordCorrespondence.agda) in both directions. Every key of `S` occurs in `R`. Any other derivation of the type of `x.k` from `S` must give a convertible type. The conversion evidence uses the same fresh variable in both directions. Extending the environment with an assumption adds no unfolding equation. Substituting a receiver for that variable preserves the conversion of the two projected types.
+
+A successful comparison also survives substitution for outer parameters, provided the substitution respects the local definitions. A failed comparison need not survive. With distinct type parameters `A` and `B`, the declarations `&{ item : A; }` and `&{ item : B; }` differ. They agree when the caller supplies the same type for both parameters. The [allowance proof](#checking-a-complete-record-from-raw-terms) applies to each comparison of checked declarations. Specialization may change how many steps it takes.
+
+The [level proof](../../examples/RecordFieldLevels.agda) gives a second consequence. Every field of `R` has the same level as its counterpart in `S`, so the maximum for `R` is at most the maximum for `S`. Reversing the argument gives equality, including for empty records. The proof needs no closed inhabitant of either type.
+
+The fixture compares the **outer declarations**. Its field comparisons still use fixed declaration order inside nested types. For instance, it can follow a projection into a nested record, but it cannot yet exchange the fields of that inner declaration during conversion. Extending kernel conversion under binders and proving preservation for that extension remain open.
+
 ## A projection with a dependent result
 
 Assume checked declarations `Nat : (U 0)` and `zero : Nat`. Let `R` abbreviate this core type. The variable `a` binds the type of the second field.
@@ -479,6 +500,8 @@ rebuild = \ (r : Packet) -> Packet = make r.n r.items;
 ```
 
 Projecting `(rebuild r).n` reduces to `r.n`. Projecting `(rebuild r).items` reduces to `r.items` at type `Vec Nat r.n`. The length and vector can both be unknown. More generally, at each field the rebuilt literal projects to the original initializer `r.key`. Substituting its earlier projections in the field type gives the same type as projecting directly from `r`. The [Agda proof](../../examples/RecordRebuild.agda) checks this for every position in a finite dependent record whose field types live in one universe.
+
+The [joint typing proof](../../examples/RecordCorrespondence.agda) also covers a copy at a different declaration `S`. Suppose every field of `S` has a matching projection from `R` at a fresh receiver. Given `r : R`, a literal that lists those projections of `r` in `S`’s order checks at `S`. This explicit copy may leave out fields. To change only the annotation on an existing literal and keep all its entries, the proof requires [correspondence in both directions](#comparing-declarations-through-a-fresh-receiver). That accounts for every initializer, including any that the caller never projects.
 
 A client holding `v : F r.n` can return it directly at `F ((rebuild r).n)` for any `F : Nat -> $ { 0 }`. The two lengths convert. Given an arbitrary `P : Packet -> $ { 0 }` and `v : P r`, returning `v` at `P (rebuild r)` fails. Conversion sees an opaque receiver on one side and a literal on the other. A witness of `Eq0 Packet r (rebuild r)` lets the caller transport `v` across that equality. If the receiver is already `make count xs`, both records reduce to literals with the same entries and reflexivity supplies the witness, even for unknown `count` and `xs`. [Sigmal example](../../examples/record-rebuild.sigmal) · [Equality and transport](indexed-elimination.md#equality-and-empty-elimination)
 
@@ -695,7 +718,7 @@ At the literal, each key still selects the same initializer. The proof uses that
 
 The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
 
-This proof keeps record declarations in a fixed order. [Exchanging independent declarations](#exchanging-independent-fields) changes binder positions and needs a separate argument.
+This proof keeps record declarations in a fixed order. The [separate comparison of declarations](#comparing-declarations-through-a-fresh-receiver) handles changes in binder positions at the outer record.
 
 ### Checking a complete record from raw terms
 
@@ -715,7 +738,7 @@ The [inference rules](../../examples/RawChecking.agda) check a declaration under
 
 The [key checks](../../examples/LiteralInputs.agda) rule out extra entries and require **exactly one** position for each declared key. A second entry for `item` fails even when the first has the right type. Only then does the checker visit initializers in declaration order. It infers each initializer in the surrounding context and substitutes the checked value into the remaining field types. The original literal keeps its entry order. Projecting `item` still requires a well-typed `transform`.
 
-A different typing derivation could expose a different declaration for the same annotation. In this fragment, convertible declarations have the same key sequence. Their field types and tails convert at each step. The checker can therefore transfer the other derivation’s entry checks to the declaration it found. A failed prerequisite refutes every such derivation.
+A different typing derivation could expose a different declaration for the same annotation. In this checker’s fixed-order conversion, convertible declarations have the same key sequence. Their field types and tails convert at each step. The checker can therefore transfer the other derivation’s entry checks to the declaration it found. A failed prerequisite refutes every such derivation.
 
 The [allowance proof](../../examples/RecordBudget.agda) shows that the call still checks at every allowance above two. More generally, once the checker accepts or rejects a claim, increasing the allowance preserves the verdict and its evidence, including the checks on the supplied context.
 

@@ -4,6 +4,7 @@ open import Agda.Builtin.Bool using (Bool)
 module RawTyping (records : Bool) where
 
 open import RawTerms records
+open import LevelModel public using () renaming (max to maxN)
 open import RawConversion records using (U; Both; both; equal; Empty; Absent; miss; Select; pick; pickWalk)
 open import RawDefinitions records
 open import RawExchange records using (levels)
@@ -23,11 +24,6 @@ data Lookup : Context → Nat → Term → Set where
   hereD : ∀ {Γ A v} → Lookup (local Γ A v) 0 (ren suc A)
   skipP : ∀ {Γ A i B} → Lookup Γ i B → Lookup (param Γ A) (suc i) (ren suc B)
   skipD : ∀ {Γ A v i B} → Lookup Γ i B → Lookup (local Γ A v) (suc i) (ren suc B)
-
-maxN : Nat → Nat → Nat
-maxN zero j = j
-maxN (suc i) zero = suc i
-maxN (suc i) (suc j) = suc (maxN i j)
 
 -- A unique selection for every declared key rules out duplicates and omissions.
 -- In the other direction, a key absent from the row must be absent from the literal.
