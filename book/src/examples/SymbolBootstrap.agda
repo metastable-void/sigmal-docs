@@ -2,6 +2,7 @@
 
 module SymbolBootstrap where
 
+open import FunctionChecking using (Decide)
 open import FunctionTerms using (Nat; zero; suc; List; _≡_; refl; cong; sym; _∙_)
 open import ClosedSymbols using (Key; text; natural; bytes; local; replay)
 open import RecordFieldComparison using (Result; done)
@@ -114,12 +115,11 @@ module Paths where
 
 -- One transparent owner with pair and brand values. A route selects an
 -- occurrence in the checked producer. The selected key retains its origin.
-module Occurrences where
+module Routes (Slot : Set) where
   open import LocalSiteReplay using (Value; brand; pair; Anchor; first; second; shared;
-                                      Slot; s0; s1; s2; module Owner;
-                                      encode; exchange; exports; eval; empty; Void)
-  open import RecordFieldComparison using (invalid; stopped; andThen; decision)
-  open import FunctionChecking using (Decide; yes; no; Judgment; incomplete)
+                                      module Owner; Void)
+  open import RecordFieldComparison using (invalid; stopped; andThen)
+  open import FunctionChecking using (yes; no; Judgment; incomplete)
   open import ClosedSymbols using (doneValue)
   open Owner Nat Nat Anchor
 
@@ -236,19 +236,160 @@ module Occurrences where
                  in read (load expected table) v ≡ done expected
   completeKeys u d src table v = Transport.decoded src table (at u d src) v
 
-  open Paths using (shape; module Producer; origin)
+module Inference (Slot : Set) (sameSlot : (x y : Slot) → Decide (x ≡ y)) where
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+  open import LocalSiteReplay using (Value; brand; pair; Anchor; module Owner)
+  open import FunctionConversion using (Empty)
+  open import FunctionChecking using (yes; no)
+  open import RecordFieldComparison using (invalid; stopped; andThen)
+  open import ClosedSymbols using (doneValue)
+  open Routes Slot
 
-  original renamed : Value Slot
-  original = eval encode empty exports
-  renamed = eval (λ k → encode (exchange k)) empty exports
+  Occurs : Value Slot → Slot → Set
+  Occurs v n = Σ Route λ p → pick v p ≡ done n
+
+  find : ∀ v n → Decide (Occurs v n)
+  find (brand k) n with sameSlot k n
+  ... | yes refl = yes (here , refl)
+  ... | no diff = no λ { (here , eq) → diff (doneValue eq) ; (left _ , ()) ; (right _ , ()) }
+  find (pair a b) n with find a n
+  ... | yes (p , ok) = yes (left p , ok)
+  ... | no miss with find b n
+  ...   | yes (p , ok) = yes (right p , ok)
+  ...   | no skip = no λ { (here , ()) ; (left p , ok) → miss (p , ok) ; (right p , ok) → skip (p , ok) }
+
+  infer : Value Slot → Table
+  infer v n with find v n
+  ... | yes (p , _) = done p
+  ... | no _ = stopped n
+
+  -- Any successful reading fixes the meaning of every occurrence.
+  module Reading {K : Set} (resolve : Slot → Result Slot K) where
+    atPath : ∀ v p {n src} → pick v p ≡ done n → read resolve v ≡ done src →
+             resolve n ≡ pick src p
+    atPath (brand n) here refl with resolve n
+    ... | done k = λ { refl → refl }
+    ... | invalid = λ ()
+    ... | stopped _ = λ ()
+    atPath (pair a b) p with read resolve a in l | read resolve b in r
+    ... | invalid | _ = λ _ ()
+    ... | stopped _ | _ = λ _ ()
+    ... | done _ | invalid = λ _ ()
+    ... | done _ | stopped _ = λ _ ()
+    ... | done _ | done _ with p
+    ...   | here = λ ()
+    ...   | left q = λ { ok refl → atPath a q ok l }
+    ...   | right q = λ { ok refl → atPath b q ok r }
+
+    forced : ∀ v {src} → read resolve v ≡ done src →
+             ∀ n → Occurs v n → resolve n ≡ load src (infer v) n
+    forced v ok n used with find v n
+    ... | yes (p , eq) = atPath v p eq ok
+    ... | no miss with miss used
+    ...   | ()
+
+    least : ∀ v {src} → read resolve v ≡ done src →
+            ∀ n → Extends (load src (infer v) n) (resolve n)
+    least v ok n with find v n
+    ... | yes (p , eq) rewrite atPath v p eq ok = fixed
+    ... | no _ = retry
+
+    agree : ∀ v {g} → (∀ n → Occurs v n → resolve n ≡ g n) → read resolve v ≡ read g v
+    agree (brand n) same rewrite same n (here , refl) = refl
+    agree (pair a b) {g} same
+      rewrite agree a {g} (λ { n (p , ok) → same n (left p , ok) })
+            | agree b {g} (λ { n (p , ok) → same n (right p , ok) }) = refl
+
+    recover : ∀ v {src} → read resolve v ≡ done src → read (load src (infer v)) v ≡ done src
+    recover v {src} ok = sym (agree v {load src (infer v)} (forced v ok)) ∙ ok
+
+  -- Agreement includes the whole origin, even if the paths differ.
+  open Owner Nat Nat Anchor
+
+  unique : ∀ u d src v t t′ n → Occurs v n →
+           read (load src t) v ≡ done src → read (load src t′) v ≡ done src →
+           let owner = Declaration.finish u d src in load owner t n ≡ load owner t′ n
+  unique u d src v t t′ n atSite ok ok′ =
+    Reading.forced (load owner t) v (completeKeys u d src t v ok) n atSite ∙
+    sym (Reading.forced (load owner t′) v (completeKeys u d src t′ v ok′) n atSite)
+    where owner = Declaration.finish u d src
+
+  -- While checking the tree itself every queried slot occurs.
+  Final : ∀ {A} → Result Slot A → Set
+  Final answer = ∀ n → answer ≡ stopped n → Empty
+
+  next : ∀ {A B} (r : Result Slot A) (f : A → Result Slot B) →
+         Final r → (∀ a → Final (f a)) → Final (andThen r f)
+  next (done x) f _ all = all x
+  next invalid f _ all = λ _ ()
+  next (stopped n) f bad all with bad n refl
+  ... | ()
+
+  closed : ∀ {K} (v : Value K) p → Final (pick v p)
+  closed (pair a b) (left p) = closed a p
+  closed (pair a b) (right p) = closed b p
+  closed (pair a b) here _ ()
+  closed (brand a) here _ ()
+  closed (brand a) (left p) _ ()
+  closed (brand a) (right p) _ ()
+
+  used : ∀ {K} (src : Value K) v n → Occurs v n → Final (load src (infer v) n)
+  used src v n ok with find v n
+  ... | yes (p , _) = closed src p
+  ... | no absent with absent ok
+  ...   | ()
+
+  finished : ∀ {K} (f : Slot → Result Slot K) v →
+             (∀ n → Occurs v n → Final (f n)) → Final (read f v)
+  finished f (brand n) all = next (f n) (λ k → done (brand k)) (all n (here , refl)) λ _ _ ()
+  finished f (pair a b) all =
+    next (read f a) (λ l → andThen (read f b) λ r → done (pair l r))
+      (finished f a λ { n (p , eq) → all n (left p , eq) }) λ l →
+    next (read f b) (λ r → done (pair l r))
+      (finished f b λ { n (p , eq) → all n (right p , eq) }) λ _ _ ()
+
+  noMissingSlot : ∀ {K} (src : Value K) v → Final (read (load src (infer v)) v)
+  noMissingSlot src v = finished (load src (infer v)) v (used src v)
+
+  -- A client may use only the slots the comparison actually determined.
+  clientKey : ∀ u d src v → read (load src (infer v)) v ≡ done src →
+              Slot → Result Slot (Key Origin)
+  clientKey u d src v _ n = replay (load (Declaration.finish u d src) (infer v)) (local n)
+
+  absentKey : ∀ u d src v ok n → (Occurs v n → Empty) →
+              clientKey u d src v ok n ≡ stopped n
+  absentKey u d src v ok n absent with find v n
+  ... | no _ = refl
+  ... | yes found with absent found
+  ...   | ()
+
+module Occurrences where
+  open import LocalSiteReplay using (Value; brand; pair; Anchor; first; second; shared;
+                                      exchange; exports; eval; empty; Void)
+  open import RecordFieldComparison using (invalid; stopped; decision)
+  open import FunctionNormalization using (natEq)
+  open Routes Nat public
+  open Inference Nat natEq
+  open Paths using (shape; origin)
+
+  number : Anchor → Nat
+  number shared = 2
+  number first = 1
+  number second = 0
+
+  original renamed : Value Nat
+  original = eval number empty exports
+  renamed = eval (λ k → number (exchange k)) empty exports
 
   direct other : Table
-  direct s2 = done (left (left here))
-  direct s1 = done (right (left here))
-  direct s0 = done (right (right here))
-  other s2 = done (left (right here))
-  other s1 = direct s0
-  other s0 = direct s1
+  direct 2 = done (left (left here))
+  direct 1 = done (right (left here))
+  direct 0 = done (right (right here))
+  direct n = stopped n
+  other 2 = done (left (right here))
+  other 1 = direct 0
+  other 0 = direct 1
+  other n = stopped n
 
   checked : decision (verify shape direct original) ≡ done refl
   checked = refl
@@ -260,51 +401,80 @@ module Occurrences where
   decoderAlone = refl
 
   collapsed : decision (verify shape direct
-    (pair (pair (brand s2) (brand s2)) (pair (brand s1) (brand s1)))) ≡ invalid
+    (pair (pair (brand 2) (brand 2)) (pair (brand 1) (brand 1)))) ≡ invalid
   collapsed = refl
 
-  -- The two routes reach different occurrences of the same introduction.
-  fromClient : Table → Slot → Result Slot (Key Origin)
-  fromClient table r = replay (load (Producer.finish shape) table) (local r)
+  inferred : decision (verify shape (infer original) original) ≡ done refl
+  inferred = refl
 
-  sharedKey : fromClient direct s2 ≡ done (local (origin 3 shared))
+  inferredAgain : decision (verify shape (infer renamed) renamed) ≡ done refl
+  inferredAgain = refl
+
+  stale : decision (verify shape (infer original) renamed) ≡ invalid
+  stale = refl
+
+  -- Different numberings can refer to the same completed key.
+  sharedKey : clientKey 3 7 shape original refl 2 ≡ done (local (origin 3 shared))
   sharedKey = refl
 
-  sameKey : fromClient direct s2 ≡ fromClient other s2
+  sameKey : clientKey 3 7 shape original refl 2 ≡ clientKey 3 7 shape renamed refl 2
   sameKey = refl
 
-  movedSlot : fromClient direct s1 ≡ fromClient other s0
+  movedSlot : clientKey 3 7 shape original refl 1 ≡ clientKey 3 7 shape renamed refl 0
   movedSlot = refl
 
-  independent : fromClient direct s1 ≡ fromClient direct s0 → Void
+  independent : clientKey 3 7 shape original refl 1 ≡ clientKey 3 7 shape original refl 0 → Void
   independent ()
 
-  sameSlotsAnotherUnit :
-    replay (load (Declaration.finish 4 7 shape) direct) (local s2) ≡ fromClient direct s2 → Void
+  sameSlotsAnotherUnit : clientKey 4 7 shape original refl 2 ≡ clientKey 3 7 shape original refl 2 → Void
   sameSlotsAnotherUnit ()
 
   unavailable : Table
-  unavailable s0 = stopped s0
+  unavailable 0 = stopped 0
   unavailable r = direct r
 
-  needsLast : decision (verify shape unavailable original) ≡ stopped s0
+  needsLast : decision (verify shape unavailable original) ≡ stopped 0
   needsLast = refl
 
-  alias : Table
-  alias s0 = done (left here)
-  alias s1 = done (right here)
-  alias s2 = stopped s2
+  -- Two slots reach one introduction. Slot 0 never occurs.
+  repeated = pair (brand shared) (brand shared)
+  twoSlots = pair (brand 2) (brand 3)
 
-  -- Two slots can refer to one introduction. No lookup of s2 is needed.
-  aliases : decision (verify (pair (brand shared) (brand shared)) alias
-              (pair (brand s0) (brand s1))) ≡ done refl
+  alias : Table
+  alias 2 = done (left here)
+  alias 3 = done (right here)
+  alias n = stopped n
+
+  aliases : decision (verify repeated alias twoSlots) ≡ done refl
   aliases = refl
 
-  wrongShape : decision (verify shape direct (brand s0)) ≡ invalid
+  extra : Table
+  extra 0 = done (left here)
+  extra n = alias n
+
+  unusedEntry : decision (verify repeated extra twoSlots) ≡ done refl
+  unusedEntry = refl
+
+  noExtraKey : clientKey 3 7 repeated twoSlots
+    (Reading.recover (load repeated extra) twoSlots refl) 0 ≡ stopped 0
+  noExtraKey = refl
+
+  aliasKeys : clientKey 3 7 repeated twoSlots refl 2 ≡ clientKey 3 7 repeated twoSlots refl 3
+  aliasKeys = refl
+
+  -- Two individually valid readings can contradict one another.
+  alone : ∀ (a : Anchor) → read (load (brand a) (infer (brand 0))) (brand 0) ≡ done (brand a)
+  alone a = refl
+
+  conflict : let v = pair (brand 0) (brand 0)
+             in decision (verify (pair (brand first) (brand second)) (infer v) v) ≡ invalid
+  conflict = refl
+
+  wrongShape : decision (verify shape direct (brand 0)) ≡ invalid
   wrongShape = refl
 
   -- This fixture decodes before it compares.
-  stoppedFirst : decision (verify shape unavailable (brand s0)) ≡ stopped s0
+  stoppedFirst : decision (verify shape unavailable (brand 0)) ≡ stopped 0
   stoppedFirst = refl
 
   -- A route must end exactly at a leaf.

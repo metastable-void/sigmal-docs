@@ -123,6 +123,27 @@ On success, the checker has a proof that the decoded tree equals the producer’
 
 This check assumes the producer has already identified the binders. It covers one owner with ordered pairs of local references. For independent record fields, [align the owners by field key](#exchanging-fields-that-introduce-nominal-types). The projections are internal to the example. [Version 1 of the proof package](../checked-interfaces.md#importing-another-package) carries no evidence for linking local references.
 
+#### Recovering the meaning of a private slot
+
+Given a complete encoded value and an independently checked template, can the reader tell whether *any* table would work?
+
+For ordered pairs it can. In `((2, 2), (1, 0))`, the reader reaches slot 0 by going right twice. Following that path in `((S, S), (A, B))` gives `B`. Choose one occurrence of each slot this way, then compare the **whole** decoded value with the template.
+
+| Encoded value | Result |
+| --- | --- |
+| `((2, 2), (0, 1))` | Slot 0 means `A` and slot 1 means `B`. Reusing the table for `((2, 2), (1, 0))` fails. |
+| `((2, 2), (0, 0))` | Reject. Slot 0 would have to mean both `A` and `B`. |
+
+Check all parts that share a numbering together. In the second row, checking the last two leaves separately would accept both. Keep the table with the encoded value. As the first row shows, two interfaces for the same producer may use different numbers.
+
+The [Agda proof](../../examples/SymbolBootstrap.agda) shows that the inferred table succeeds whenever any table can reproduce the template. Every successful table gives the same completed key for each slot that occurs. If the interface supplies a table, check it as supplied. Finding another table that works cannot excuse an incorrect entry for an observed slot.
+
+**Which slots may a client use?** Suppose the template is `(S, S)` and the encoded value is `(2, 3)`. Both slots denote the same key. A supplied table can also send slot 0 to the first leaf and still pass, because the value never uses slot 0. The fixture requires a successful comparison before client lookup and returns keys only for observed slots. Slot 0 remains unresolved. Filling in another path for it adds no evidence.
+
+The experiment assumes the checker already knows which positions correspond. Consider a [record with independent fields](#exchanging-fields-that-introduce-nominal-types) keyed by `A` and `B`, both containing `unit`. If the record arrives in an unknown order with keys 0 and 1, either assignment recovers the same record. The values alone cannot tell the reader which key slot 0 denotes.
+
+A re-export still needs the original producer’s identity. Checking the correspondence establishes neither the origin of the template nor the validity of a client’s proof.
+
 ### Exchanging fields that introduce nominal types
 
 Within a record value, locate an introduction by its enclosing declaration, the field’s resolved public key, and the site within that initializer. In nested records the path includes each enclosing field key, so a site in `left.T` differs from one in `right.T`. Two introductions within a single initializer still have separate sites. Resolve the fields in source order before comparing owners. If exchanging independent fields preserves their resolved initializers and dependencies, each brand stays with its key. To justify a longer move by adjacent exchanges, check that condition at each field crossed. [Scope of record initializers](syntax.md#scope-of-record-initializers)
