@@ -7,7 +7,7 @@ open import FunctionTerms
 open import FunctionConversion using (U; Empty; _⇒_; zeta; stay; step; _≈_; chain; back; Both; both)
 open import FunctionTyping using (nil; param; local; Valid; local✓; typeFormed; module Formed;
                                   env; variable′; hereP; hereD; skipP; convert; Assigns)
-open import LocalDefinitions using (In; raw; unfold; reverse; trans; newest; pastVar; subConv; equality)
+open import LocalDefinitions using (In; raw; unfold; reverse; trans; newest; pastVar)
 open import FunctionNormalization using (Finished; sameNormal; module WithBudget)
 open import SourceLets
 open import FamilyConstructors using (ready; invalid; unfinished; unavailable)
@@ -22,50 +22,59 @@ inline (return′ t) = t
 inline (inferred v b) = inline b [ v ]
 inline (written _ v b) = inline b [ v ]
 
-mapped : ∀ σ b → inline (assign σ b) ≡ sub σ (inline b)
-mapped σ (return′ t) = refl
-mapped σ (inferred v b) rewrite mapped (liftS inner σ) b = sym (subSingle σ (inline b) v)
-mapped σ (written _ v b) rewrite mapped (liftS inner σ) b = sym (subSingle σ (inline b) v)
+-- A completion fills only missing annotations and keeps every other term.
+data Completion : Body → Term → Set where
+  final : ∀ {t} → Completion (return′ t) t
+  fill : ∀ {b v t} A → Completion b t → Completion (inferred v b) (Let A v t)
+  keep : ∀ {A b v t} → Completion b t → Completion (written A v b) (Let A v t)
+
+contract : ∀ {b t} → Completion b t → t ⇒ inline b
+contract (final {t}) = stay t
+contract (fill {v = v} _ p) = zeta (stay v) (contract p)
+contract (keep {v = v} p) = zeta (stay v) (contract p)
+
+mapped : ∀ σ {b t} → Completion b t → Completion (assign σ b) (sub σ t)
+mapped σ final = final
+mapped σ (fill A p) = fill (sub σ A) (mapped (liftS inner σ) p)
+mapped σ (keep p) = keep (mapped (liftS inner σ) p)
 
 private
-  Contracts : ∀ {E} → R.Result E Term → Term → Set
-  Contracts r u = ∀ {t} → finish r ≡ ready t → t ⇒ u
+  Yields : ∀ {E} → R.Result E Term → Body → Set
+  Yields r b = ∀ {t} → finish r ≡ ready t → Completion b t
 
-  proceed : ∀ {E P} (r : R.Result E P) {f : P → R.Result E Term} {u} →
-            (∀ p → r ≡ R.done p → Contracts (f p) u) → Contracts (R.andThen r f) u
+  proceed : ∀ {E P} (r : R.Result E P) {f : P → R.Result E Term} {b} →
+            (∀ p → r ≡ R.done p → Yields (f p) b) → Yields (R.andThen r f) b
   proceed R.invalid _ ()
   proceed (R.stopped _) _ ()
   proceed (R.done p) next = next p refl
-
-  bind : ∀ {E} {r : R.Result E Term} {u} (A v : Term) →
-         Contracts r u → Contracts (R.andThen r (λ t → R.done (Let A v t))) (u [ v ])
-  bind {r = r} A v next = proceed r λ t ok → λ { refl → zeta (stay v) (next (cong finish ok)) }
 
 module Proof {E} (service : R.Normalizer E) where
   open R.Using service using (inspect)
   open Build service using (extend; body)
   open Rules using (validateContext; infer; checking; formationOf)
 
-  contracts : ∀ {Γ} (g : Valid Γ) b → Contracts (extend g b) (inline b)
-  contracts g (return′ t) refl = stay t
-  contracts g (inferred v b) =
+  shape : ∀ {Γ} (g : Valid Γ) b → Yields (extend g b) b
+  shape g (return′ t) refl = final
+  shape g (inferred v b) =
     proceed (inspect (infer g v)) λ { (A , x) _ →
-    bind A v (contracts (local✓ g (Formed.formation (typeFormed g x)) x) b) }
-  contracts g (written A v b) =
+    let h = local✓ g (Formed.formation (typeFormed g x)) x in
+    proceed (extend h b) λ t ok → λ { refl → fill A (shape h b (cong finish ok)) } }
+  shape g (written A v b) =
     proceed (inspect (formationOf g (infer g A))) λ a _ →
     proceed (inspect (checking g a (infer g v))) λ x _ →
-    bind A v (contracts (local✓ g (Formed.formation a) x) b)
+    let h = local✓ g (Formed.formation a) x in
+    proceed (extend h b) λ t ok → λ { refl → keep (shape h b (cong finish ok)) }
 
-  body-step : ∀ Γ b → Contracts (body Γ b) (inline b)
-  body-step Γ b = proceed (inspect (validateContext Γ)) λ g _ → contracts g b
+  elaborated : ∀ Γ b → Yields (body Γ b) b
+  elaborated Γ b = proceed (inspect (validateContext Γ)) λ g _ → shape g b
 
 -- This comparison depends only on where the elaborator inserts annotations.
 agree : ∀ {E F} (src : R.Normalizer E) (dst : R.Normalizer F) Γ Δ σ b {t u} →
         finish (Build.body src Γ b) ≡ ready t → finish (Build.body dst Δ (assign σ b)) ≡ ready u →
         sub σ t ≈ u
 agree src dst Γ Δ σ b p q =
-  chain (subConv σ (step (Proof.body-step src Γ b p)))
-    (back (chain (step (Proof.body-step dst Δ (assign σ b) q)) (equality (mapped σ b))))
+  chain (step (contract (mapped σ (Proof.elaborated src Γ b p))))
+        (back (step (contract (Proof.elaborated dst Δ (assign σ b) q))))
 
 values : ∀ k j Γ Δ σ T b {v w} → Assigns Γ Δ σ →
          evaluate k Γ T b ≡ ready v → evaluate j Δ (sub σ T) (assign σ b) ≡ ready w →

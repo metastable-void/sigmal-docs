@@ -188,11 +188,21 @@ Both terms check at `Alias` and reduce to `y`. A consumer that requires identica
 
 If the producer writes `z : A = x; z`, both routes keep the annotation `Alias`. The producer can check the binding at zero steps per request. Checking it again in the consumer needs one unfolding to compare `B` with `Alias`. The checked assignment already justifies transporting the producer’s judgment.
 
-A consumer may infer local types again for comparison. It must still [validate the original claim](#checking-the-theorem-the-caller-asked-for) in the producer’s context. Specialization can make two previously distinct types convert, hiding an error in the producer.
-
 The [Agda proof](../examples/SourceAssignment.agda) covers [resolved bodies](compile-units.md#inferring-the-clients-local-types) in the finite function fragment. Suppose the producer computes `v` at `T` and the consumer computes `w` at `σ(T)` after applying a checked assignment σ to the same resolved body. Then `σ(v)` converts to `w`. If the consumer normalizes `σ(v)`, it gets `w`. The runs may use different step allowances. The proof assumes that both runs succeed and that the names have already been resolved.
 
 The proof uses a property of this particular elaborator. It adds annotations only to the lets for the local bindings. Contracting those lets removes the annotations, and substituting for imports before or after the contractions gives the same expression. This comparison alone says nothing about typing. Contracting first in `z = x x; x` would hide the ill-typed application.
+
+#### Can checking the mapped body fail?
+
+Suppose the producer checked its resolved body at `T`, the consumer’s context is valid and the assignment σ checks. The consumer can use the translated judgment directly, even if the producer never computed the value. If the consumer infers the local types again and asks for the value at `σ(T)`, the [finite checker](../examples/SourceRecheck.agda) either returns a value or runs out of steps. It cannot reject the mapped body.
+
+To see why, fill in the missing annotations with the types inferred by the producer. Applying σ gives the consumer one well-typed completion of the body. A written annotation stays fixed after substitution. For an inferred annotation the consumer might choose a different type. Both types belong to the same initializer, so [uniqueness of typing](core/kernel.md#preservation-under-every-reduction) makes them convertible. The subsequent bindings and final expression still check with the new annotation.
+
+This argument works for any well-typed completion. A rejection therefore rules out every way of filling the missing annotations. A successful run supplies one such completion. Under the [strong normalization premise](core/kernel.md#computing-the-result-after-checking-local-bindings), a sufficiently large allowance gives a value exactly when such a completion exists.
+
+The proof covers resolved terms in the finite function fragment. Every typable initializer in this fragment admits inference. A form that needs an expected type to check would require a separate argument.
+
+The converse for imports fails. Give the producer independent `A : U 0` and `C : U 0` and a parameter `x : A`. The binding in `z : C = x; z` fails. Map both types to `B` and `x` to `y : B`. The mapped body checks and returns `y`. That success cannot replace [checking the producer’s original claim](#checking-the-theorem-the-caller-asked-for).
 
 ### Checking the theorem the caller asked for
 
