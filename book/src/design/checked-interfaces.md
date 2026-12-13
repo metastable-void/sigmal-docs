@@ -730,7 +730,11 @@ The following form 20 fragment binds `x : Nat = 1` and computes `S x`. Form 19 o
 [20, [6, [0, 4], [19, [0], 1], [5, [0, 3], [0, 0]]]]
 ```
 
-The Rust reader checks the encoding, scope, and payload. It sends the count to [Agda](../examples/HeaderBindings.agda) with the literal still present. Carrier tag `[0]` selects the profile’s `Nat`. The test assumes that the resolver supplies the family declaration `D` and its brand reference `b` together. The [site check](core/kernel.md#recognizing-an-imported-natural-number-type) accepts either re-export of the designated brand, rejects a fresh copy, and leaves replay unfinished if the reference cannot be resolved. Version 1 cannot establish the link between that reference and its declaration from the package bytes alone.
+Carrier tag `[0]` selects the standard `Nat` of the package’s profile. The tag contains no reference to a declaration in the package. Adding the identity example’s `Unary` family leaves the expansion unchanged. Annotating the binding with `Unary` would fail because the compact initializer has the distinct type `Nat`. The fragment reader has no slot for that family and stops before this comparison.
+
+The Rust reader checks the encoding, scope, and payload, then passes the count to Agda. The [Agda fixture](../examples/HeaderBindings.agda) first uses three abstract bindings `Nat, Z, S`. For every count *n*, it proves that *n* applications of `S` to `Z` have type `Nat`. Substituting a checked assignment for the three bindings gives exactly the term built from the assigned zero and successor. The checker must separately identify the constructors that play these roles.
+
+In this example, the resolver supplies the family declaration `D` and a brand reference `b`. The [site check](core/kernel.md#recognizing-an-imported-natural-number-type) accepts either re-export of the designated brand, rejects a fresh copy, and leaves replay unfinished if the reference cannot be resolved. Version 1 cannot establish the origin of a package’s local site number from its bytes alone.
 
 The fixture checks the family and uses its derived constructor signatures and tagged keys to identify `Zero` and `S`. It maps the first three header bindings to `D b`, `Zero b` and `S b`, then extends that substitution under `u` and `len`. The proof shows that the substitution preserves typing in the finite function fragment. Swapping `u` and `len` would also preserve their types, so the test separately checks the images of `S u` and `S len`.
 
@@ -739,3 +743,20 @@ Before binding `x`, zero and successor occupy slots 3 and 2. Agda expands one to
 Exchanging the two constructor declarations changes their positions in the imported context. In either order, the translated term for two normalizes to `(S b) ((S b) (Zero b))`. Exchanging only the keys fails the signature check. Using a byte key containing `0x53` also fails where the profile requires the text key `S`.
 
 The [storage check](core/kernel-inductives.md#checking-the-storage-bound-for-more) uses the level in the original five-binder context. Level two still fails for `More` with `A : $ { u }`. At `u = 2` the field needs level three. The [test](../examples/check-identity-source.sh) checks this failure separately from the level computation. The fixture limits expansion to natural numbers up to 65,536. Larger payloads and other carriers leave this replay incomplete.
+
+#### A closed package using the profile’s natural numbers
+
+The following package claims that the universe at level two has type `U 3`. The level expression binds `X : U 1 = U 0` and returns the compact natural number two. The three empty lists hold imports, families, and definitions.
+
+```text
+["sigmal-proof", 1, "first", [], [], [], [2, 3],
+ [20, [6, [2, 1], [2, 0], [19, [0], 2]]]]
+```
+
+The [Rust reader](../examples/proof-package.rs) checks scope before the checker introduces any profile bindings. In place of the literal, variable 0 would name `X` and variable 1 would be out of scope. The [identity script](../examples/check-identity-source.sh) passes the claim and the level expression to Agda.
+
+The proof uses the same number *n* in two judgments. Under any checked assignment of `Nat, Z, S`, the level expression has the assigned type `Nat` and converts to *n* successors of the assigned zero. In the empty context, `U n` has the claimed type. Here *n* is two.
+
+Changing the annotation of `X` to `U 0` fails even though the body ignores `X`. Changing only the claim to `U 4` leaves the level unchanged and fails the [exact universe check](core/universes.md#crossing-finite-universe-levels).
+
+The proof assumes the profile can supply a checked assignment. Establishing the [first profile’s declarations](core/index.md#the-primitive-signature-of-the-first-profile) from the empty context remains open. An explicit reference to a local brand in a package also needs [evidence of its origin](#importing-another-package).

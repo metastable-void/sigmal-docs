@@ -430,6 +430,33 @@ cat >> SourceRun.agda <<'AGDA'
   above : nil ⊢ lastDirect ∶ U 0x10000000000000000
   above = universe′ _
 
+  module ClosedLevel where
+    open import Agda.Builtin.Sigma using (Σ; _,_)
+    open import FunctionConversion using (Both; both)
+    open import FunctionTyping using (env)
+    open import LocalDefinitions using (In)
+    open H.Bindings
+
+    term = H.expand (var 1) (var 0)
+    input = term closedLevel
+
+    -- The same n must account for the imported value and the universe in the claim.
+    checked : ∀ b → Σ Nat λ n →
+      Both (Both (Δ b ⊢ sub (σ b) input ∶ σ b 2)
+                 (In (env (Δ b)) (sub (σ b) input) (H.build (σ b 1) (σ b 0) n)))
+           (nil ⊢ U n ∶ closedClaim)
+    checked b = 2 , both (L.transferResult 1 L.standard (var 2) input
+                          {H.build (var 1) (var 0) 2} (fits b) refl) (universe′ 2)
+
+    unused : L.normal 1 L.standard (var 2) (term badLocalLevel) ≡ invalid
+    unused = refl
+
+    sameLevel : tooHighLevel ≡ closedLevel
+    sameLevel = refl
+
+    wrongClaim : L.normal 0 nil tooHighClaim (U 2) ≡ invalid
+    wrongClaim = refl
+
   parameterSlot : atParameter ≡ UniformLevelScope.levelOfU
   parameterSlot = refl
 

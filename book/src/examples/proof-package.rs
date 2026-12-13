@@ -933,6 +933,22 @@ fn main() {
             let level = scoped_level(&input).unwrap();
             println!("  {name} = {}", level_fragment(&level).unwrap());
         }
+        // No package declaration supplies Nat. Only the body sees the local type X.
+        let universe = |k| node(2, vec![Uint(k)]);
+        for (name, annotation, claim) in [("closed", 1, 3), ("badLocal", 0, 3), ("tooHigh", 1, 4)] {
+            let level = node(6, vec![universe(annotation), universe(0), compact(2)]);
+            let mut input = Vec::new();
+            encode(&Array(vec![
+                Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(vec![]),
+                Array(vec![]), Array(vec![]), universe(claim), node(20, vec![level]),
+            ]), &mut input);
+            let p = read(&input).unwrap();
+            assert_eq!(p.profile, "first");
+            assert!(p.families.is_empty() && p.definitions.is_empty());
+            let [Uint(20), level] = list(&p.evidence).unwrap() else { unreachable!() };
+            println!("  {name}Claim = {}", agda_term(&p.claim, &[], 0).unwrap());
+            println!("  {name}Level = {}", level_fragment(level).unwrap());
+        }
         // The family arrives before the split. Under k, u is slot 2 and len is slot 1.
         let e = || app(2, var(1));
         let discard = |x| node(6, vec![var(5), x, var(3)]);
@@ -1173,6 +1189,28 @@ mod tests {
             assert!(with_evidence(literal.clone()).is_ok());
             assert!(with_evidence(node(20, vec![literal])).unwrap_err().contains("cannot wrap a compact literal"));
         }
+    }
+
+    #[test]
+    fn package_levels_cannot_name_the_profile_slots() {
+        let two = node(19, vec![Array(vec![Uint(0)]), Uint(2)]);
+        let binding = |ty, value, body| node(20, vec![node(6, vec![ty, value, body])]);
+        let u = |k| node(2, vec![Uint(k)]);
+        // The header fixture has five extra variables. A package has none.
+        let escaped = binding(u(1), u(0), node(0, vec![Uint(1)]));
+        assert!(scoped_level(&bytes(&escaped)).is_ok());
+        assert_eq!(with_evidence(escaped).unwrap_err(), "variable out of scope");
+
+        // Declaring Unary leaves the tag unchanged. Naming Unary takes a separate reference.
+        let fragment = |term| {
+            let p = with_evidence(term).unwrap();
+            let [Uint(20), level] = list(&p.evidence).unwrap() else { unreachable!() };
+            level_fragment(level)
+        };
+        assert_eq!(fragment(binding(u(1), u(0), two.clone())).unwrap(),
+                   "(H.bindAt (H.ordinary (U 1)) (H.ordinary (U 0)) (H.numeral 2))");
+        let unary = node(10, vec![Uint(0)]);
+        assert_eq!(fragment(binding(unary, two.clone(), two)).unwrap_err(), "reference without a slot");
     }
 
     #[test]

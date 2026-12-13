@@ -31,6 +31,19 @@ build : Term → Term → Nat → Term
 build Z S zero = Z
 build Z S (suc n) = App S (build Z S n)
 
+-- The count refers to the profile's constructors even inside local definitions.
+sub-build : ∀ σ Z S n → sub σ (build Z S n) ≡ build (sub σ Z) (sub σ S) n
+sub-build σ Z S zero = refl
+sub-build σ Z S (suc n) = cong (App (sub σ S)) (sub-build σ Z S n)
+
+literalAt : ∀ {Δ σ} → Assigns standard Δ σ → ∀ n → Δ ⊢ build (σ 1) (σ 0) n ∶ σ 2
+literalAt {σ = σ} p n rewrite sym (sub-build σ (var 1) (var 0) n) = substitute p (typed n)
+  where
+    open import FunctionTyping using (variable′; skipP; hereP; apply′)
+    typed : ∀ n → standard ⊢ build (var 1) (var 0) n ∶ var 2
+    typed zero = variable′ (skipP hereP)
+    typed (suc m) = apply′ {B = var 3} (variable′ hereP) (typed m)
+
 expand : Term → Term → Fragment → Term
 expand Z S (ordinary t) = t
 expand Z S (numeral n) = build Z S n
