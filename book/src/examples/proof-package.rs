@@ -188,8 +188,11 @@ struct Package {
 }
 
 fn read(bytes: &[u8]) -> Checked<Package> {
-    let package = decode(bytes)?;
-    let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(&package)? else {
+    check_package(&decode(bytes)?, &[])
+}
+
+fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
+    let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
@@ -221,6 +224,9 @@ fn read(bytes: &[u8]) -> Checked<Package> {
         list(definition)?[1..].iter().try_for_each(|body| closed.term(body))?;
         closed.definitions += 1;
         bodies.push(list(definition)?.to_vec());
+    }
+    for term in import_terms {
+        closed.term(term)?;
     }
     closed.term(claim)?;
     closed.term(evidence)?;
@@ -279,6 +285,7 @@ struct Linked<'a> {
     families: Vec<Item>,
     definitions: Vec<Item>,
     placed: Vec<([u8; 32], Base)>,
+    import_terms: Vec<Item>,
     profile: &'a str,
 }
 
@@ -356,7 +363,8 @@ impl Linked<'_> {
                     if sha256(&imported) != *digest {
                         return Err("the import digest differs, so replay is incomplete".into());
                     }
-                    let base = self.place(&decode(&imported)?, resolve)?.0;
+                    let (base, claim, evidence) = self.place(&decode(&imported)?, resolve)?;
+                    self.import_terms.extend([claim, evidence]);
                     self.placed.push((*digest, base));
                     base
                 }
@@ -397,6 +405,8 @@ fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec
         Text("sigmal-proof".into()), Uint(1), Text(profile.clone()), Array(vec![]),
         Array(linked.families), Array(linked.definitions), claim, evidence,
     ]);
+    // The joined bytes omit import claims and evidence. Check them while we still have them.
+    check_package(&package, &linked.import_terms)?;
     let mut out = Vec::new();
     encode(&package, &mut out);
     Ok(out)
@@ -978,6 +988,27 @@ mod tests {
         };
         let (kind, small) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
         let unary = |i| node(14, vec![Uint(i), Uint(0)]);
+        // A malformed claim or evidence fails the same scope check in a dependency.
+        for (i, term) in [
+            (6, node(0, vec![Uint(0)])),
+            (7, node(11, vec![Uint(0), node(0, vec![Text("Missing".into())])])),
+            (7, node(19, vec![Array(vec![Uint(6)]), Bytes(vec![1])])),
+            (7, node(12, vec![Uint(0), Uint(0), Array(vec![]), small.clone(), Array(vec![]), Array(vec![]), small.clone()])),
+        ] {
+            let Array(mut library) = decode(&base).unwrap() else { unreachable!() };
+            library[i] = term;
+            let bad = bytes(&Array(library));
+            let reason = read(&bad).unwrap_err();
+            let mid = importing(vec![&bad], small.clone(), unary(0));
+            let top = importing(vec![&mid, &base], small.clone(), unary(1));
+            let resolve = store(vec![base.clone(), bad, mid.clone()]);
+            assert_eq!(link(&mid, &resolve).unwrap_err(), reason);
+            assert_eq!(link(&top, &resolve).unwrap_err(), reason);
+        }
+        // A sibling's family occupies slot zero in the joined list only.
+        let sibling = importing(vec![], small.clone(), node(10, vec![Uint(0)]));
+        let root = importing(vec![&base, &sibling], small.clone(), unary(0));
+        assert!(link(&root, &store(vec![base.clone(), sibling])).unwrap_err().contains("family reference"));
         let left = importing(vec![&base], small.clone(), unary(0));
         let top = importing(vec![&left, &client, &base], small.clone(), unary(2));
         let all = store(vec![base.clone(), client.clone(), left.clone()]);

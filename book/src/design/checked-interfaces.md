@@ -430,18 +430,21 @@ The fixture rejects nine malformed encodings, including a two-byte spelling of 2
 
 ### Importing another package
 
-An import is the SHA-256 digest of the imported package’s bytes. Forms 14 through 17 name a family, constructor, definition, or eliminated family of an import by the import’s position in the list and the declaration’s position in that package. An import supplies the declarations it lists itself. To use a declaration of a transitive dependency, a package imports that dependency directly. The claim and evidence of an import supply nothing. [SHA-256, FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
+An import is the SHA-256 digest of the imported package’s bytes. Forms 14 through 17 name a family, constructor, definition, or eliminated family of an import by the import’s position in the list and the declaration’s position in that package. An import supplies the declarations it lists itself. To use a declaration of a transitive dependency, a package imports that dependency directly. A client can use a proof exported as a definition. The import’s final claim and evidence contribute no declaration. [SHA-256, FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
 
-A checker links before it checks scopes and types.
+A checker joins the declarations before it checks scopes and types.
 
-1. Check that each import digest is exactly 32 bytes before requesting the package. A malformed digest is an error. Hash the received bytes. Missing bytes or a different hash leave replay incomplete.
-2. Place each package after its imports, once for each digest. Two paths to one digest share the same declarations.
-3. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.
+1. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.
+2. Check that each import digest is exactly 32 bytes before requesting the package. A malformed digest is an error. Hash the received bytes. Missing bytes or a different hash leave replay incomplete.
+3. Place each package after its imports, once for each digest. Two paths to one digest share the same declarations.
 4. Rewrite each own and imported reference to its position in the joined lists. Check each position against its own list before narrowing it to a host index. With just one import, position 2³² is out of range even on a 32-bit host.
+5. Check the scopes of the joined declarations and of each package’s claim and evidence. Then discard all but the root claim and evidence.
 
 A digest identifies package bytes. A [local symbol](core/symbols.md#identity-of-a-local-symbol) gets its identity from its logical unit and normalized declaration site. Two units can both number a site 0, and a change elsewhere in one unit can change its digest while preserving the site. To link form 13 or a local key `[3, n]`, a checker needs evidence that relates each number to its original site. Version 1 has no field for that evidence. The fixture checks the syntax of local references in a single package and reports incomplete replay if asked to link them. [Replaying a nominal type](#replaying-two-nominal-types-with-the-same-payload)
 
-The result of a successful link is a package with no imports, which the reader checks as before. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 1 and cannot replay its evidence against the changed definition.
+For example, a library cannot use variable 0 in a claim with no enclosing binder. Its digest identifies the bytes exactly, even when those bytes encode an out-of-scope variable. The [fixture](../examples/proof-package.rs) rejects the same library on its own, through a direct import, and through an intermediate package. It repeats the check with an unknown constructor, an invalid C string, and a missing branch. A family in a sibling package cannot fill an undeclared slot in the library.
+
+The result of a successful link is a package with no imports. The kernel then checks the declarations, the root claim, and its evidence. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 2 and cannot replay its evidence against the changed definition.
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A library that makes `identity` opaque is itself well formed. The client rejects it under its own digest, and also when a resolver returns it for the old digest. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
 
