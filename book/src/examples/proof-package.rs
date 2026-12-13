@@ -479,6 +479,37 @@ fn identity_with_domain(level: u64) -> Vec<u8> {
     bytes
 }
 
+fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
+    let global = |wanted: &Item| -> Checked<String> {
+        let level = slots.iter().position(|s| s == wanted).ok_or("reference without a slot")?;
+        Ok(format!("(var {})", locals + (slots.len() - 1 - level) as u64))
+    };
+    Ok(match list(t)? {
+        [Uint(0), Uint(i)] => format!("(var {i})"),
+        [Uint(2), Uint(l)] => format!("(U {l})"),
+        [Uint(5), f, a] => format!("(App {} {})", agda_term(f, slots, locals)?, agda_term(a, slots, locals)?),
+        [Uint(1 | 10 | 11), ..] => global(t)?,
+        [Uint(18), zero, successor, Uint(n)] if *n <= 65536 => {
+            let successor = agda_term(successor, slots, locals)?;
+            (0..*n).try_fold(agda_term(zero, slots, locals)?, |inner, _| Ok::<_, String>(format!("(App {successor} {inner})")))?
+        }
+        [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
+        [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
+        [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
+        _ => return Err("form without a replay spelling".into()),
+    })
+}
+
+// Tele's header follows Nat, Zero and S. The assumed split is [u | len].
+fn successor_level(i: u8) -> Checked<String> {
+    let input = [0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i];
+    let form = decode(&input)?;
+    let header = Scope { families: &[], visible: 0, definitions: 0, locals: 5 };
+    header.term(&form)?;
+    let [Uint(20), level] = list(&form)? else { return Err("term level expected".into()) };
+    agda_term(level, &[], header.locals)
+}
+
 /// Prints the package as the term text that the Agda replay fixture reads.
 fn to_agda(p: &Package) -> Checked<String> {
     if p.profile != "first" {
@@ -486,30 +517,10 @@ fn to_agda(p: &Package) -> Checked<String> {
     }
     // Global slots in declaration order: each family, then its constructors, then the definitions.
     let mut slots: Vec<Item> = Vec::new();
-    fn term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
-        let global = |wanted: &Item| -> Checked<String> {
-            let level = slots.iter().position(|s| s == wanted).ok_or("reference without a slot")?;
-            Ok(format!("(var {})", locals + (slots.len() - 1 - level) as u64))
-        };
-        Ok(match list(t)? {
-            [Uint(0), Uint(i)] => format!("(var {i})"),
-            [Uint(2), Uint(l)] => format!("(U {l})"),
-            [Uint(5), f, a] => format!("(App {} {})", term(f, slots, locals)?, term(a, slots, locals)?),
-            [Uint(1 | 10 | 11), ..] => global(t)?,
-            [Uint(18), zero, successor, Uint(n)] if *n <= 65536 => {
-                let successor = term(successor, slots, locals)?;
-                (0..*n).try_fold(term(zero, slots, locals)?, |inner, _| Ok::<_, String>(format!("(App {successor} {inner})")))?
-            }
-            [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
-            [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
-            [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
-            _ => return Err("form without a replay spelling".into()),
-        })
-    }
     fn telescope(binders: &[Item], result: &Item, slots: &[Item], locals: u64) -> Checked<String> {
         Ok(match binders {
-            [] => format!("(result {})", term(result, slots, locals)?),
-            [first, rest @ ..] => format!("(bind {} {})", term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
+            [] => format!("(result {})", agda_term(result, slots, locals)?),
+            [first, rest @ ..] => format!("(bind {} {})", agda_term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
         })
     }
     let mut declarations = String::new();
@@ -541,12 +552,12 @@ fn to_agda(p: &Package) -> Checked<String> {
         }
         let signature = telescope(&binders, result, &slots, 0)?;
         let lambda = telescope(&written, result, &slots, 0)?;
-        let value = term(inner, &slots, written.len() as u64)?;
+        let value = agda_term(inner, &slots, written.len() as u64)?;
         lets += &format!("(Let (signature {signature}) (abstraction {lambda} {value}) ");
         close.push(')');
         slots.push(node(1, vec![Uint(n as u64)]));
     }
-    let (claim, evidence) = (term(&p.claim, &slots, 0)?, term(&p.evidence, &slots, 0)?);
+    let (claim, evidence) = (agda_term(&p.claim, &slots, 0)?, agda_term(&p.evidence, &slots, 0)?);
     Ok(format!("reading ({declarations}[]) {lets}(Let {claim} {evidence} (var 0)){close}"))
 }
 
@@ -703,6 +714,12 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--changed-domain") {
         bytes = identity_with_domain(1);
+    }
+    if std::env::args().any(|a| a == "--level-checks") {
+        for (name, i) in [("atParameter", 1), ("atIndex", 0), ("atFunction", 2), ("atZero", 3)] {
+            println!("  {name} = {}", successor_level(i).unwrap());
+        }
+        return;
     }
     if std::env::args().any(|a| a == "--literal-checks") {
         return print!("{}", literal_checks());
@@ -869,15 +886,10 @@ mod tests {
 
     #[test]
     fn level_scope_before_the_parameter_split() {
-        // N, Z, S, u, len as in UniformFieldLevels. Both u and len are in scope here.
-        let header = Scope { families: &[], visible: 0, definitions: 0, locals: 5 };
-        for i in [0, 1, 5] {
-            let input = [0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i];
-            let level = decode(&input).unwrap();
-            let var = |slot| node(0, vec![Uint(slot)]);
-            assert_eq!(level, node(20, vec![node(5, vec![var(2), var(u64::from(i))])]));
-            assert_eq!(header.term(&level).is_ok(), i < 5);
+        for i in 0..5 {
+            assert_eq!(successor_level(i).unwrap(), format!("(App (var 2) (var {i}))"));
         }
+        assert!(successor_level(5).unwrap_err().contains("variable out of scope"));
     }
 
     #[test]

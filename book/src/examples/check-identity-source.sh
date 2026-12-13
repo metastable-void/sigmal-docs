@@ -299,5 +299,33 @@ stale-body : replayReading nextFirst 3
   (reading (Reading.declarations Cases-nextFirst.original) (Reading.body Cases-zeroFirst.original))
   refl ≡ just rejected
 stale-body = refl
+
+module HeaderLevels where
+  import UniformFieldLevels as L
+  open import ConstructorScope using (module UniformLevelScope)
+AGDA
+./proof-package --level-checks >> SourceRun.agda
+cat >> SourceRun.agda <<'AGDA'
+
+  parameterSlot : atParameter ≡ UniformLevelScope.levelOfU
+  parameterSlot = refl
+
+  indexSlot : atIndex ≡ UniformLevelScope.levelOfIndex
+  indexSlot = refl
+
+  fits : L.levels (L.check 0 atParameter L.u L.u) ≡ ready (L.next L.uniform ∷ L.uniform ∷ [])
+  fits = refl
+
+  indexEscapes : L.check 0 atIndex L.u L.u ≡ invalid
+  indexEscapes = refl
+
+  wrongType : L.underNat 0 atFunction ≡ invalid
+  wrongType = refl
+
+  fixedLevel : L.underNat 0 atZero ≡ ready (L.next L.bottom)
+  fixedLevel = refl
+
+  tooSmall : L.check 0 atZero L.u L.u ≡ invalid
+  tooSmall = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda

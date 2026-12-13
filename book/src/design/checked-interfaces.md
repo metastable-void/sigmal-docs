@@ -520,15 +520,17 @@ A [universe level](core/index.md#compile-time-normalization) can be any `Nat` ex
 
 A family header can carry a universe at a parameter level in form 20. Replay checks that the level belongs to the [uniform parameter context](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) and that all stored fields fit there. A variable can be in scope under an index binder in the encoded header and still fail this formation rule.
 
-For example, take a form 20 fragment in a telescope with five binders, in order `Nat, Z, S, u, len`. Assume the first three denote the standard natural-number type and its constructors. The last two are the header of `Tele`, with just `u` uniform. In the table, variable 0 is the nearest binder.
+For example, take a form 20 fragment in a telescope with five binders, in order `Nat, Z, S, u, len`. Assume the first three denote the standard natural-number type and its constructors. The last two are the header of `Tele`, with just `u` uniform. Read the fragment as the result universe of `Tele`. Keep the fields of `More` fixed, including `A : $ { u }` and `rest : Tele u k`. Variable 0 is the nearest binder.
 
 | Fragment | Scope check | Family result |
 | --- | --- | --- |
-| `[20, [5, [0, 2], [0, 1]]]` | `S u` is in scope. | The level survives removal of `len`. |
+| `[20, [5, [0, 2], [0, 1]]]` | `S u` is in scope. | The level survives removal of `len` and all fields fit. |
 | `[20, [5, [0, 2], [0, 0]]]` | `S len` is in scope. | The level refers to an index. |
+| `[20, [5, [0, 2], [0, 2]]]` | `S S` is in scope. | The argument to `S` is a function where `Nat` is required. |
+| `[20, [5, [0, 2], [0, 3]]]` | `S Z` is in scope. | Level 1 is well formed. The field `A` needs level 2 already at `u = 1`. |
 | `[20, [5, [0, 2], [0, 5]]]` | There is no variable 5. | Checking stops at the scope error. |
 
-The Rust fixture decodes these fragments and checks scope. A separate [Agda fixture](core/kernel-inductives.md#checking-the-storage-bound-for-more) checks the first two level terms in the stated context. Full package replay would also have to verify the bindings that supply the standard type and constructors.
+The [identity script](../examples/check-identity-source.sh) passes the four in-scope terms from the Rust decoder to the [Agda checker for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more). It also checks the exact binder references for `S u` and `S len`. This test supplies the context, parameter split, and constructor fields. Full package replay would have to establish those inputs, including the [identity of the standard `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). The identity example’s structural `Unary` cannot stand in for it.
 
 Forms 12 and 17 encode the motive level as an unsigned integer. They can carry a match specialized to a numeral. Encoding a match whose motive level still depends on a parameter remains open.
 
