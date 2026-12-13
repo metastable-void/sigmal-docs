@@ -494,6 +494,8 @@ The finite replay keeps the family variable rigid in a context of parameters. It
 
 Pass the constructor's original field arguments to its branch in telescope order. Then, in the same order, pass one induction hypothesis per field containing any recursive children. For a direct child `v : D params i`, its hypothesis has type `P i v`. For a function-valued field `f`, abstract over its argument and derive the hypothesis for `f x`. For a record field, project its recursive components from the actual record value, substituting its earlier projections in dependent types. If precisely one component contributes a hypothesis, pass that hypothesis directly. If several contribute, pass a record of hypotheses keyed by those components. This keeps independent record fields reorderable. A field containing no children adds no hypothesis.
 
+Decide which components contribute from the [normalized field types](#finding-children-in-a-checked-field-type) in the declaration. Keep that choice when substituting the caller’s arguments. In `List A`, for example, a nonempty list has a head of type `A` and a tail of type `List A`. Even if the caller chooses `List Nat` for `A`, only the tail gives a recursive hypothesis.
+
 In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The [`Step` branch of `Free`](#a-continuation-as-a-family-of-children) receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
 
 #### Generating a hypothesis for a function field
@@ -683,6 +685,8 @@ The [hypothesis checker](../../examples/RecordChildren.agda) keeps the tree of r
 
 Group the hypotheses from the inside out. If only one component contributes, keep its entire result. For example, suppose `left` has two children and `right` has none. The branch gets the pair of hypotheses from `left`. Both paths to the children still start with `left`, even though the hypothesis has no outer `left` field.
 
+Checking the type of each call would miss an omitted child. The [coverage proof](../../examples/RecordChildren.agda) reads the recursive positions directly from the checked field sequence. It then reads the positions from the grouped hypotheses in declaration order. The lists agree, including when grouping removes a key. As a second check, applying a function to the calls in that order produces the same term as the [branch checker](#assembling-a-whole-branch) would produce for the sequence of individual fields. This comparison takes place inside the proof. The public branch still receives one argument for the whole group.
+
 Now suppose `D : N → U 0` and a frame has these fields.
 
 ```text
@@ -745,7 +749,15 @@ Each reference to the earlier field `index` now applies its selector to the same
 
 The proof works through any number of dependent arguments. Suppose `f : (a : A) → (b : B a) → F a b` and both children have type `D`. The recursive call for `left` must use `left a b (f a b)`. With a constant motive, a call on `right a b (f a b)` would also check. The proof uses the [full key path](#checking-the-path-to-each-child) to determine the selector. Each key occurs once in its record, so equal paths designate the same leaf. If `i` leaves follow it in declaration order and the client adds `d` bindings, the selector occupies position `d + i` before entering the arguments. With an unknown motive `P`, the checker rejects a result of type `P (right a b (f a b))` where it expects `P (left a b (f a b))`.
 
-These selectors are bound variables in the proof. Sigmal code still projects from records directly. The test supplies the operation that pairs the answers. The proof covers a fixed tree of fields after the function arguments. It does not derive projection reductions for record literals or handle an arbitrary alternation of functions and records.
+The selectors are bound variables in the proof. Sigmal code projects directly from the record. An assumed function that pairs the answers lets the fixture check the branch type. Its signature alone says nothing about what projecting from the pair computes.
+
+#### Reading a recursive answer
+
+The [projection proof](../../examples/RecordChildren.agda) works directly on the generated record literal. In `PairTree`, the source path `right.child` corresponds to the answer path `right`. Reading `ih.right` returns `rec f.right.child`. Trying to read `ih.right.child` goes past the answer. When the entire field supplies one direct child, the empty path returns the answer itself.
+
+For any path to an answer, the proof identifies the recursive call and its type at that path. Substituting the caller’s arguments throughout the result and then projecting gives the same term and type as projecting first and substituting into that leaf. The [function example](../../examples/RecordFunctionReplay.agda) supplies `z` for the argument `a` and reads `right`. Writing `r = f z`, the result is `rec (S r.index) r.right`. Both projections use `f z`.
+
+This proof covers a fixed tree of fields under the argument binders. The finite function checker still lacks general record terms and conversion rules for projections. An arbitrary alternation of functions and records remains outside this test.
 
 ### Why a constructor step preserves its motive
 

@@ -52,13 +52,13 @@ module Model where
 module Raw where
   open import Agda.Builtin.Maybe using (Maybe; just)
   open import Agda.Builtin.Sigma using (_,_)
-  open import FunctionTyping using (nil; param)
+  open import FunctionTyping using (nil; param; argument; Assigns; variable′; hereP; skipP)
   open import FunctionConversion using (U)
   open import FunctionBinders using (result; bind)
   open import FunctionNormalization using (module WithBudget)
   open import RecordFieldComparison using (Attempt; done; invalid; decision; andThen)
   open import PositiveFields using (left; right; tag)
-  open import RecordChildren using (Frame; leaf; row; module Open)
+  open import RecordChildren using (Frame; leaf; row; apply; select; module Open)
   open import FunctionChildren using (wrap)
 
   -- N : U 0, s : N → N, D : N → U 0, then the three fields in declaration order.
@@ -138,6 +138,20 @@ module Raw where
   same-input = refl
   other-input : use-index (call (var 9) next (App (var 1) next)) ≡ invalid
   other-input = refl
+
+  -- Substitute z throughout the literal before reading its right answer.
+  at-z : Assigns C.body C.Δ (single (var 3))
+  at-z = argument (variable′ (skipP (skipP (skipP hereP))))
+
+  read-right : ∀ {τ} → Assigns C.body C.Δ τ → Attempt (Maybe Term)
+  read-right {τ} a = andThen (C.run 0 (var 11) (var 10)) λ p →
+    done (select (apply (sub τ) (C.Projected.Results.terms p)) (right ∷ []))
+
+  receiver-at-z = App (var 0) (var 3)
+  right-at-z = call (var 10) (App (var 13) (call (var 8) (var 3) receiver-at-z))
+                             (call (var 6) (var 3) receiver-at-z)
+  computes : read-right at-z ≡ done (just right-at-z)
+  computes = refl
 
   expanded = Lam (var 14) (App (var 10) (var 0)) q
   expansion-checks : replay (Pi (var 14) (App (var 10) (var 0))) expanded ≡ done expanded

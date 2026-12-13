@@ -10,7 +10,7 @@ open import FunctionConversion using (U)
 open import FunctionBinders using (result; bind)
 open import RecordFieldComparison using (Attempt; done; invalid; pending; andThen)
 open import PositiveFields using (left; right; key; tag)
-open import RecordChildren using (Frame; leaf; row; apply; module Open)
+open import RecordChildren using (Frame; leaf; row; apply; select; module Open)
 
 kind = result (U 0)
 one : Nat → Frame → Frame
@@ -62,6 +62,16 @@ module PairTree where
   targets : andThen (B.check 0 Δ swapped tail (var 0)) (λ a → done (B.Instance.Applied.targets a)) ≡
             done (expected (var 4) x y)
   targets = refl
+
+  -- The original child key is absent from the shorter answer path.
+  answer : List Nat → Attempt (Maybe Term)
+  answer ks = andThen (run swapped) λ ts → done (select ts ks)
+  on-right : answer (right ∷ []) ≡ done (just (App (var 0) y))
+  on-right = refl
+  too-far : answer (right ∷ key ∷ []) ≡ done nothing
+  too-far = refl
+  no-tag : answer (tag ∷ []) ≡ done nothing
+  no-tag = refl
 
   wrong-tag : run (pair (tagged x x) (one key (leaf y))) ≡ invalid
   wrong-tag = refl
@@ -117,6 +127,9 @@ module Indexed where
 
   at-x : run (var 3) ≡ done (just (leaf (at-index (var 0) (var 3) (var 1))))
   at-x = refl
+  at-root : andThen (run (var 3)) (λ ts → done (select ts [])) ≡
+            done (just (at-index (var 0) (var 3) (var 1)))
+  at-root = refl
   at-y : run (var 2) ≡ invalid
   at-y = refl
 

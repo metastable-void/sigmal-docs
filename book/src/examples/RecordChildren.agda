@@ -15,7 +15,7 @@ open import FunctionNormalization using (natEq; absurd; module WithBudget)
 open import RecordFieldComparison using (contains; Attempt; done; invalid; decision; andThen)
 open import FunctionConversion using (U; Both; both; Empty)
 open import FunctionBinders using (Header; result; bind; bodyContext; bodyType; subHeader; underHeader; signature)
-open import FunctionTyping using (Valid; Context; param; _⊢_∶_; Assigns; Formed)
+open import FunctionTyping using (Valid; Context; param; _⊢_∶_; Assigns; Formed; substitute)
 open import ConstructorExport using (arity)
 open import FamilyConstructors using (mapList)
 open import ConstructorBranches using (rigid; module Scan)
@@ -199,6 +199,42 @@ apply : ∀ {X Y : Set} → (X → Y) → Maybe (Tree X) → Maybe (Tree Y)
 apply f nothing = nothing
 apply f (just t) = just (map f t)
 
+-- Projection from a generated record literal follows the answer keys. The
+-- empty path selects a leaf, including a single unwrapped hypothesis.
+mutual
+  lookup : ∀ {X : Set} → Tree X → List Nat → Maybe X
+  lookup (leaf x) [] = just x
+  lookup (leaf _) (_ ∷ _) = nothing
+  lookup (row _) [] = nothing
+  lookup (row xs) (k ∷ ks) = lookupOf xs k ks
+
+  lookupOf : ∀ {X : Set} → List (Σ Nat (λ _ → Tree X)) → Nat → List Nat → Maybe X
+  lookupOf [] k ks = nothing
+  lookupOf ((j , x) ∷ xs) k ks with natEq k j
+  ... | yes _ = lookup x ks
+  ... | no _ = lookupOf xs k ks
+
+select : ∀ {X : Set} → Maybe (Tree X) → List Nat → Maybe X
+select nothing _ = nothing
+select (just t) ks = lookup t ks
+
+private
+  mutual
+    mapped : ∀ {X Y : Set} {x : X} (f : X → Y) t ks → lookup t ks ≡ just x →
+             lookup (map f t) ks ≡ just (f x)
+    mapped f (leaf _) [] refl = refl
+    mapped f (row xs) (k ∷ ks) p = mappedOf f xs k ks p
+
+    mappedOf : ∀ {X Y : Set} {x : X} (f : X → Y) xs k ks → lookupOf xs k ks ≡ just x →
+               lookupOf (mapOf f xs) k ks ≡ just (f x)
+    mappedOf f ((j , t) ∷ xs) k ks p with natEq k j
+    ... | yes _ = mapped f t ks p
+    ... | no _ = mappedOf f xs k ks p
+
+select-map : ∀ {X Y : Set} {x : X} (f : X → Y) ts ks → select ts ks ≡ just x →
+             select (apply f ts) ks ≡ just (f x)
+select-map f (just t) ks p = mapped f t ks p
+
 -- The type of each new selector sees the earlier selectors applied to the
 -- same arguments and the same receiver. The receiver is the innermost binder.
 record Selectors : Set where
@@ -293,6 +329,72 @@ module Open (base : Context) (p : Nat) (indices : Header) (j : Nat) (A : Frame) 
   children r with collect A end-of-fields (λ p → p) r
   ... | both ts S.empty = ts
 
+  module Coverage (X : Set) (read : ∀ {i h} → S.Occurrence (var i) h → X) where
+    -- Compare each leaf with the same observation on the checked field sequence.
+    selected : ∀ {i} → S.Row i → List X
+    selected S.empty = []
+    selected (S.take (S.ordinary _ _ _) rest) = selected rest
+    selected (S.take (S.recursive o) rest) = read o ∷ selected rest
+
+    mutual
+      leaves : Tree X → List X → List X
+      leaves (leaf x) xs = x ∷ xs
+      leaves (row fs) xs = leavesOf fs xs
+
+      leavesOf : List (Σ Nat (λ _ → Tree X)) → List X → List X
+      leavesOf [] xs = xs
+      leavesOf ((_ , t) ∷ fs) xs = leaves t (leavesOf fs xs)
+
+    list : Maybe (Tree X) → List X → List X
+    list nothing xs = xs
+    list (just t) xs = leaves t xs
+
+    value : Hit → X
+    value x = read (Hit.occurrence x)
+
+    private
+      emitted : Maybe (Tree Hit) → List X → List X
+      emitted t = list (apply value t)
+
+      fields-of : List (Σ Nat (λ _ → Tree Hit)) → List X → List X
+      fields-of fs = leavesOf (mapOf value fs)
+
+      grouped : ∀ fs is → emitted (group fs) is ≡ fields-of fs is
+      grouped [] is = refl
+      grouped (_ ∷ []) is = refl
+      grouped (_ ∷ _ ∷ _) is = refl
+
+      inserted : ∀ k t fs is → fields-of (insert k t fs) is ≡ emitted t (fields-of fs is)
+      inserted k nothing fs is = refl
+      inserted k (just t) fs is = refl
+
+      -- The unvisited suffix supplies the rest of the list.
+      account : ∀ {i Y} → (Y → List X → List X) → Both Y (S.Row i) → List X
+      account visit (both t rest) = visit t (selected rest)
+
+      mutual
+        collect-all : ∀ B tail (enter : ∀ {i} → Position B tail i → Position A end-of-fields i) r →
+                      account emitted (collect B tail enter r) ≡ selected r
+        collect-all (leaf _) tail enter (S.take (S.ordinary _ _ _) rest) = refl
+        collect-all (leaf _) tail enter (S.take (S.recursive _) rest) = refl
+        collect-all (row ts) tail enter r
+          with collectOf ts tail (λ p → enter (inside p)) r | collect-fields ts tail (λ p → enter (inside p)) r
+        ... | both fs rest | eq = grouped fs (selected rest) ∙ eq
+
+        collect-fields : ∀ ts tail (enter : ∀ {i} → InRow ts tail i → Position A end-of-fields i) r →
+                         account fields-of (collectOf ts tail enter r) ≡ selected r
+        collect-fields [] tail enter r = refl
+        collect-fields ((k , B) ∷ ts) tail enter r
+          with collect B (telescopeOf ts tail) (λ p → enter (at p)) r
+             | collect-all B (telescopeOf ts tail) (λ p → enter (at p)) r
+        ... | both t more | e with collectOf ts tail (λ p → enter (later p)) more
+                                 | collect-fields ts tail (λ p → enter (later p)) more
+        ...   | both fs rest | eq = inserted k t fs (selected rest) ∙ (cong (emitted t) eq ∙ e)
+
+    coverage : ∀ r → list (apply value (children r)) [] ≡ selected r
+    coverage r with collect A end-of-fields (λ p → p) r | collect-all A end-of-fields (λ p → p) r
+    ... | both t S.empty | eq = eq
+
   record Plan : Set where
     constructor plan
     field
@@ -303,6 +405,10 @@ module Open (base : Context) (p : Nat) (indices : Header) (j : Nat) (A : Frame) 
       selections : S.Row n
     module Proof = S.Checked {j = j} valid family-ok motive-ok
     hits = children selections
+
+    module Indices = Coverage Nat (λ {i} _ → i)
+    all-positions : Indices.list (apply Hit.i hits) [] ≡ Indices.selected selections
+    all-positions = Indices.coverage selections
 
     type : Hit → Term
     type x = S.Occurrence.goal (Hit.occurrence x) M
@@ -321,6 +427,36 @@ module Open (base : Context) (p : Nat) (indices : Header) (j : Nat) (A : Frame) 
 
       terms = apply term hits
       targets = apply (λ x → sub σ (type x)) hits
+
+      module Answer (ks : List Nat) (x : Hit) (p : select hits ks ≡ just x) where
+        value : select terms ks ≡ just (term x)
+        value = select-map term hits ks p
+
+        target : select targets ks ≡ just (sub σ (type x))
+        target = select-map (λ y → sub σ (type y)) hits ks p
+
+        -- Supply all argument values to the entire result before projecting.
+        module At {Ω τ} (args : Assigns Δ Ω τ) where
+          computes : select (apply (sub τ) terms) ks ≡ just (sub τ (term x))
+          computes = select-map (sub τ) terms ks value
+
+          result-type : select (apply (sub τ) targets) ks ≡ just (sub τ (sub σ (type x)))
+          result-type = select-map (sub τ) targets ks target
+
+          preserves : Ω ⊢ sub τ (term x) ∶ sub τ (sub σ (type x))
+          preserves = substitute args (typed x)
+
+      module Calls = Coverage Term (λ o → S.Occurrence.code o M σ r)
+
+      -- Compare the generated calls with the ordinary branch checker.
+      private
+        direct : ∀ {i} (fs : S.Row i) b → H.apps b (Calls.selected fs) ≡ S.pass M fs σ r b
+        direct S.empty b = refl
+        direct (S.take (S.ordinary _ _ _) fs) b = direct fs b
+        direct (S.take (S.recursive o) fs) b = direct fs (App b (S.Occurrence.code o M σ r))
+
+      all-calls : ∀ b → H.apps b (Calls.list terms []) ≡ S.pass M selections σ r b
+      all-calls b = cong (H.apps b) (Calls.coverage selections) ∙ direct selections b
 
   prepare : ∀ {v} → Nat → Match A v → Attempt Plan
   prepare k layout with rigid (suc p) base
