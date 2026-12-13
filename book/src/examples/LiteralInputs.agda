@@ -68,18 +68,6 @@ positions js (k ∷ ks) with select k js
 ...   | no n = no (λ { (both _ q) → n q })
 ...   | yes q = yes (both p q)
 
-selected : ∀ {Γ js xs ks R i} → Row on Γ ks R i → Entries on Γ js xs R → Positions js ks
-selected emptyRow complete = tt
-selected (column _ _ b) (value p x rest) = both p (selected (subRow (argument x) b) rest)
-
-atKey : ∀ {Γ js xs k A B} (p : Select k js) → Entries on Γ js xs (RCons on k A B) →
-        Both (Γ ⊢ pick p xs ∶ A) (Entries on Γ js xs (B [ pick p xs ]))
-atKey {xs = xs} p (value q x rest) rewrite agrees p q xs = both x rest
-
-annotation : ∀ {Γ js T xs A} → Γ ⊢ Rec on js T xs ∶ A → Formed Γ T
-annotation (convert p _ _) = annotation p
-annotation (literal′ _ t _ _ _) = atLevel _ t
-
 shape : ∀ {Γ js T xs A} → Γ ⊢ Rec on js T xs ∶ A → Exposes Γ T recordType
 shape (convert p _ _) = shape p
 shape (literal′ h _ eq _ _) = declaration h eq

@@ -82,12 +82,12 @@ retarget {Γ} g (value p v rest) (column _ a b) (keep (h ▸ d ▸ done)) =
 
 restore : ∀ {Γ t u A B} → Valid Γ → Γ ⊢ t ∶ A → Γ ⊢ u ∶ B → A ⇒ B → Γ ⊢ u ∶ A
 restore g t u p with Root.validType g t
-... | _ , a = convert u a (reverse (equation g a p))
+... | atLevel _ a = convert u a (reverse (equation g a p))
 
 receiver : ∀ {Γ ks R i r s k A} → Valid Γ → Row on Γ ks R i → Γ ⊢ r ∶ R →
            Γ ⊢ s ∶ R → Field on r k R A → r ⇒ s → Γ ⊢ Get on k s ∶ A
 receiver g h r s f p with declaration h | encode r | encode s | Root.validType g (get′ h r f)
-... | _ , d | _ , c | _ , e | _ , a with entry d c f
+... | _ , d | _ , c | _ , e | atLevel _ a with entry d c f
 ...   | key , _ with lookup d e key
 ...     | _ , both q _ = convert (get′ h s q) a (reverse
   (projection g h h r s (self g (table′ h)) (equation g r p) f q))

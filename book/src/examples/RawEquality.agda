@@ -12,6 +12,11 @@ data Judgment (E P : Set) : Set where
   no : (P → Empty) → Judgment E P
   incomplete : E → Judgment E P
 
+module Answers where
+  data Settled {E P : Set} : Judgment E P → Set where
+    proved : ∀ {p} → Settled (yes p)
+    refuted : ∀ {absent} → Settled (no absent)
+
 Decide : Set → Set
 Decide = Judgment Empty
 

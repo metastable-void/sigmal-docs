@@ -3,7 +3,6 @@
 module NestedReduction where
 
 open import Agda.Builtin.Bool using (true)
-open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true
 open import RawConversion true using (U; Both; both; Select; pick)
 open import RawTyping true using
@@ -13,42 +12,35 @@ open import NestedTyping
 open import NestedTransport
 import NestedProjection as P
 
-Formed : Context → Term → Set
-Formed Γ A = Σ Nat (λ i → Γ ⊢ A ∶ U i)
-
 lookup : ∀ {Γ i A} → Valid Γ → Lookup Γ i A → Formed Γ A
-lookup (param✓ g a) hereP = _ , renameTyped weakerP a
-lookup (local✓ g a _) hereD = _ , renameTyped weakerD a
+lookup (param✓ g a) hereP = atLevel _ (renameTyped weakerP a)
+lookup (local✓ g a _) hereD = atLevel _ (renameTyped weakerD a)
 lookup (param✓ g a) (skipP p) with lookup g p
-... | _ , b = _ , renameTyped weakerP b
+... | atLevel _ b = atLevel _ (renameTyped weakerP b)
 lookup (local✓ g a _) (skipD p) with lookup g p
-... | _ , b = _ , renameTyped weakerD b
-
-parts : ∀ {Γ A B T} → Γ ⊢ Pi A B ∶ T → Both (Formed Γ A) (Formed (param Γ A) B)
-parts (product a b) = both (_ , a) (_ , b)
-parts (convert p _ _) = parts p
+... | atLevel _ b = atLevel _ (renameTyped weakerD b)
 
 -- Only earlier projections are substituted. Each is already typed at
 -- the current field, even if the receiver needed a change of order.
 fieldType : ∀ {Γ ks R i r k A} → Valid Γ → Row on Γ ks R i →
             (∀ {j B} → Field on r j R B → Γ ⊢ Get on j r ∶ B) → Field on r k R A → Formed Γ A
-fieldType g (column _ a _) use head = _ , a
+fieldType g (column _ a _) use head = atLevel _ a
 fieldType g (column _ a d) use (next p) =
   fieldType g (subRow (argument g (use head)) d) (λ f → use (next f)) p
 
 validType : ∀ {Γ t A} → Valid Γ → Γ ⊢ t ∶ A → Formed Γ A
 validType g (variable′ p) = lookup g p
-validType g (universe′ i) = _ , universe′ (suc i)
-validType g (product {i = i} {j} _ _) = _ , universe′ (maxN i j)
-validType g (lambda a b _) = _ , product a b
+validType g (universe′ i) = atLevel _ (universe′ (suc i))
+validType g (product {i = i} {j} _ _) = atLevel _ (universe′ (maxN i j))
+validType g (lambda a b _) = atLevel _ (product a b)
 validType g (apply′ f x) with validType g f
-... | _ , t with parts t
-...   | both _ (_ , b) = _ , substitute (argument g x) b
+... | atLevel _ t with productParts t
+...   | both _ (atLevel _ b) = atLevel _ (substitute (argument g x) b)
 validType g (let′ a x t) with validType (local✓ g a x) t
-... | _ , b = _ , substitute (initializer g x) b
-validType g (convert _ b _) = _ , b
-validType g (table′ {i = i} _) = _ , universe′ i
-validType g (literal′ _ t _ _ _) = _ , t
+... | atLevel _ b = atLevel _ (substitute (initializer g x) b)
+validType g (convert _ b _) = atLevel _ b
+validType g (table′ {i = i} _) = atLevel _ (universe′ i)
+validType g (literal′ _ t _ _ _) = atLevel _ t
 validType g (get′ {on} h r p) = fieldType g h (get′ h r) p
 
 data Body (Γ : Context) (A B t : Term) : Set where
@@ -61,9 +53,9 @@ body (convert f _ _) = body f
 beta : ∀ {Γ A B t x T} → Valid Γ → Γ ⊢ App (Lam A B t) x ∶ T → Γ ⊢ t [ x ] ∶ T
 beta g (convert u a p) = convert (beta g u) a p
 beta {Γ} {A} {B} {x = x} g (apply′ {C} {D} f a) with body f | validType g f
-... | checked u v t | _ , w with parts w
+... | checked u v t | atLevel _ w with productParts w
    | call {env Γ} {A} {B} {C} {D} {x} {x} (unique g (lambda u v t) f) (self g a)
-...   | both _ (_ , d) | both h p = convert
+...   | both _ (atLevel _ d) | both h p = convert
   (substitute (argument g (convert a u (reverse h))) t) (substitute (argument g a) d) p
 
 zeta : ∀ {Γ A v t T} → Valid Γ → Γ ⊢ Let A v t ∶ T → Γ ⊢ t [ v ] ∶ T
@@ -73,7 +65,7 @@ zeta g (let′ _ x t) = substitute (initializer g x) t
 projection : ∀ {Γ js T xs k A} → Valid Γ → Γ ⊢ Get on k (Rec on js T xs) ∶ A →
              (p : Select k js) → Γ ⊢ pick p xs ∶ A
 projection g t p with validType g t
-... | _ , a = P.preserves g t a p
+... | atLevel _ a = P.preserves g t a p
 
 module Test where
   open import RawConversion true using (first; skip; miss; none)

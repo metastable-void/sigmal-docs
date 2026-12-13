@@ -8,7 +8,7 @@ open import RawConversion true hiding (product)
 open import RawDefinitions true
 open import RawTyping true
 open import RawPreservation true using (preserveSteps)
-open import RawEquality true using (Decide; Judgment; yes; no; incomplete)
+open import RawEquality true using (module Answers; Decide; Judgment; yes; no; incomplete)
 open import RecordConversion using (still; Result; answer; exhausted; run; extend; Limit; unfinished)
 open import Agda.Builtin.Nat using (_+_)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
@@ -108,31 +108,63 @@ matches (just arrow) recordType = no (λ ())
 matches (just recordType) sort = no (λ ())
 matches (just recordType) arrow = no (λ ())
 
-classify : ∀ {Γ T x} → Valid Γ → Formed Γ T → ∀ k → Steps (sub (expand (env Γ)) T) x →
-           StableHead x → Judgment Limit (Exposes Γ T k)
-classify {Γ} {T} {x} g (atLevel i a) k ps n with matches (shape x) k
-... | no f = no (λ h → f (required ps n h))
-... | yes h = yes (recover (formedResult g a ps)
-                    (trans (termExpansion (env Γ) T) (raw (fromSteps ps))) h)
+-- Search stops as soon as the head is fixed. The conversion proof
+-- supplies both directions of the test for that head.
+module Search {Rel} (P : Context → Term → Kind → Set)
+  (need : ∀ {Γ T x k} → Steps (sub (expand (env Γ)) T) x → StableHead x →
+          P Γ T k → shape x ≡ just k)
+  (give : ∀ {Γ T x k} → Judgments.Valid Rel Γ → Judgments.Formed Rel Γ T →
+          Steps (sub (expand (env Γ)) T) x → shape x ≡ just k → P Γ T k) where
+  open Judgments Rel renaming (Valid to Good; Formed to Type) using ()
+  open Answers
 
-inspect : ∀ {Γ T} → Valid Γ → Formed Γ T → ∀ k → Result (sub (expand (env Γ)) T) →
-          Judgment Limit (Exposes Γ T k)
-inspect g a k exhausted = incomplete unfinished
-inspect g a k (answer x ps n) =
-  classify g a k ps (λ r → cong shape (still n (ordinarySteps r)))
+  classify : ∀ {Γ T x} → Good Γ → Type Γ T → ∀ k → Steps (sub (expand (env Γ)) T) x →
+             StableHead x → Judgment Limit (P Γ T k)
+  classify {Γ} {T} {x} g a k ps n with matches (shape x) k
+  ... | no f = no (λ h → f (need ps n h))
+  ... | yes h = yes (give g a ps h)
 
-expose : Nat → ∀ {Γ T} → Valid Γ → Formed Γ T → ∀ k → Judgment Limit (Exposes Γ T k)
-expose fuel {Γ} {T} g a k with visible (sub (expand (env Γ)) T)
-... | just n = classify g a k stop n
-... | nothing = inspect g a k (run fuel _)
+  inspect : ∀ {Γ T} → Good Γ → Type Γ T → ∀ k → Result (sub (expand (env Γ)) T) →
+            Judgment Limit (P Γ T k)
+  inspect g a k exhausted = incomplete unfinished
+  inspect g a k (answer x ps n) =
+    classify g a k ps (λ r → cong shape (still n (ordinarySteps r)))
 
-stable : ∀ fuel extra {Γ T} (g : Valid Γ) (a : Formed Γ T) k →
-         (expose fuel g a k ≡ incomplete unfinished → Empty) →
-         expose (fuel + extra) g a k ≡ expose fuel g a k
-stable fuel extra {Γ} {T} g a k ok with visible (sub (expand (env Γ)) T)
-... | just n = refl
-... | nothing = cong (inspect g a k)
-  (extend fuel extra _ (λ p → ok (cong (inspect g a k) p)))
+  expose : Nat → ∀ {Γ T} → Good Γ → Type Γ T → ∀ k → Judgment Limit (P Γ T k)
+  expose fuel {Γ} {T} g a k with visible (sub (expand (env Γ)) T)
+  ... | just n = classify g a k stop n
+  ... | nothing = inspect g a k (run fuel _)
+
+  stable : ∀ fuel extra {Γ T} (g : Good Γ) (a : Type Γ T) k →
+           (expose fuel g a k ≡ incomplete unfinished → Empty) →
+           expose (fuel + extra) g a k ≡ expose fuel g a k
+  stable fuel extra {Γ} {T} g a k ok with visible (sub (expand (env Γ)) T)
+  ... | just n = refl
+  ... | nothing = cong (inspect g a k)
+    (extend fuel extra _ (λ p → ok (cong (inspect g a k) p)))
+
+  classified : ∀ {Γ T x} (g : Good Γ) (a : Type Γ T) k
+               (p : Steps (sub (expand (env Γ)) T) x) (n : StableHead x) → Settled (classify g a k p n)
+  classified {x = x} g a k p n with matches (shape x) k
+  ... | yes _ = proved
+  ... | no _ = refuted
+
+  inspected : ∀ b {Γ T} (g : Good Γ) (a : Type Γ T) k →
+              (run b (sub (expand (env Γ)) T) ≡ exhausted → Empty) → Settled (expose b g a k)
+  inspected b {Γ} {T} g a k ready with visible (sub (expand (env Γ)) T)
+  ... | just n = classified g a k stop n
+  ... | nothing with run b (sub (expand (env Γ)) T) | ready
+  ...   | exhausted | f with f refl
+  ...     | ()
+  inspected b g a k ready | nothing | answer x p n | _ =
+    classified g a k p (λ r → cong shape (still n (ordinarySteps r)))
+
+supplyHead : ∀ {Γ T x k} → Valid Γ → Formed Γ T → Steps (sub (expand (env Γ)) T) x →
+             shape x ≡ just k → Exposes Γ T k
+supplyHead {Γ} {T} g (atLevel _ a) ps h = recover (formedResult g a ps)
+  (trans (termExpansion (env Γ) T) (raw (fromSteps ps))) h
+
+open Search Exposes required supplyHead public
 
 module Example where
   -- A : U 0, T = { item : A }, r : T. Expansion must retain the outer A.

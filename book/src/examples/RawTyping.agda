@@ -82,6 +82,16 @@ module Judgments (Conversion : Env → Term → Term → Set) where
     param✓ : ∀ {Γ A i} → Valid Γ → Γ ⊢ A ∶ U i → Valid (param Γ A)
     local✓ : ∀ {Γ A v i} → Valid Γ → Γ ⊢ A ∶ U i → Γ ⊢ v ∶ A → Valid (local Γ A v)
 
+  record Formed (Γ : Context) (A : Term) : Set where
+    pattern
+    constructor atLevel
+    field
+      level : Nat
+      formation : Γ ⊢ A ∶ U level
+  productParts : ∀ {Γ A B T} → Γ ⊢ Pi A B ∶ T → Both (Formed Γ A) (Formed (param Γ A) B)
+  productParts (product a b) = both (atLevel _ a) (atLevel _ b)
+  productParts (convert p _ _) = productParts p
+
 module Renaming (C : Env → Term → Term → Set) (Moves : Context → Context → Ren → Set)
   (pos : ∀ {Γ Δ ρ} → Moves Γ Δ ρ → ∀ {i A} → Lookup Γ i A → Lookup Δ (ρ i) (ren ρ A))
   (underParam : ∀ {Γ Δ ρ} A → Moves Γ Δ ρ → Moves (param Γ A) (param Δ (ren ρ A)) (liftR inner ρ))
@@ -245,12 +255,6 @@ typed (initializer {A = A} {v} x) hereD rewrite dropRaised v A = x
 typed (initializer {v = v} x) (skipD {B = B} p) rewrite dropRaised v B = variable′ p
 equations (initializer {v = v} x) = discharge v
 
-record Formed (Γ : Context) (A : Term) : Set where
-  pattern
-  constructor atLevel
-  field
-    level : Nat
-    formation : Γ ⊢ A ∶ U level
 open Formed
 
 lookupFormed : ∀ {Γ i A} → Valid Γ → Lookup Γ i A → Formed Γ A
@@ -260,10 +264,6 @@ lookupFormed (param✓ g a) (skipP p) with lookupFormed g p
 ... | atLevel _ b = atLevel _ (renameTyped weakenP b)
 lookupFormed (local✓ g a x) (skipD p) with lookupFormed g p
 ... | atLevel _ b = atLevel _ (renameTyped weakenD b)
-
-productParts : ∀ {Γ A B T} → Γ ⊢ Pi A B ∶ T → Both (Formed Γ A) (Formed (param Γ A) B)
-productParts (product a b) = both (atLevel _ a) (atLevel _ b)
-productParts (convert p _ _) = productParts p
 
 fieldFormed : ∀ {e h Γ ks R i r k A} → Row h Γ ks R i →
               (∀ {j B} → Field e r j R B → Γ ⊢ Get e j r ∶ B) → Field e r k R A → Formed Γ A
