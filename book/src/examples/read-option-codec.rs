@@ -1,8 +1,8 @@
 //! Hosted driver for the two-byte option source fixture. It normalizes the unit,
-//! checks each motive-annotated match arm against its claim, and prints Rust for
+//! checks the exported round-trip claim and its proof arms, and prints Rust for
 //! the exported `encode` and `decode`. Pass `--opaque` to keep `sameByte` stuck.
-// shortcut: no general type checker (rustc types the translation) and one binder
-// per pattern; replace this reader with the reference frontend when it exists.
+// shortcut: this checks the codec template only. Replace structural comparison of
+// stuck matches with kernel conversion in the general frontend.
 extern crate alloc;
 #[path = "comment-scanner.rs"]
 mod comments;
@@ -17,7 +17,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq)]
 enum Expr {
     Var(String),
-    Num(u32),
+    Num(u8),
     Universe,
     App(Box<Expr>, Box<Expr>),
     Proj(Box<Expr>, String),
@@ -29,6 +29,7 @@ enum Expr {
 #[derive(Debug, PartialEq)]
 struct Lambda {
     params: Vec<(String, Expr)>,
+    result: Expr,
     body: Expr,
 }
 
@@ -38,7 +39,7 @@ type Run<T> = Result<T, String>;
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
     Neutral(String),
-    Num(u32),
+    Num(u8),
     Universe,
     Family(&'static str, Vec<Value>),
     Ctor(&'static str, &'static str, Vec<Value>),
@@ -95,7 +96,7 @@ impl<'a> Parser<'a> {
             self.fields(is_type)?
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
             self.eat(site.text);
-            Expr::Num(site.text.parse().map_err(|_| site.error("decimal numeral below 2^32 expected"))?)
+            Expr::Num(site.text.parse::<u8>().map_err(|_| site.error("byte expected"))?)
         } else {
             Expr::Var(self.word()?.text.into())
         };
@@ -123,9 +124,9 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
             }
             self.expect("->")?;
-            self.application()?; // The result annotation is checked by rustc or by the arm claims.
+            let result = self.application()?;
             self.expect("=")?;
-            return Ok(Expr::Lam(Rc::new(Lambda { params, body: self.expr()? })));
+            return Ok(Expr::Lam(Rc::new(Lambda { params, result, body: self.expr()? })));
         }
         if !self.eat("^") {
             return self.application();
@@ -160,6 +161,7 @@ impl<'a> Parser<'a> {
     }
 }
 
+#[derive(Clone)]
 struct Machine {
     opaque: bool,
     fresh: u32,
@@ -169,6 +171,14 @@ struct Machine {
 
 fn family_of(arms: &[(impl AsRef<str>, Vec<String>, impl Sized)]) -> &'static (&'static str, usize, &'static [(&'static str, usize)]) {
     FAMILIES.iter().find(|(_, _, ctors)| ctors.len() == arms.len() && ctors.iter().all(|(c, _)| arms.iter().any(|a| a.0.as_ref() == *c))).unwrap()
+}
+
+fn unary(f: &Value) -> Run<(&Lambda, &Env)> {
+    let Value::Closure(lambda, env, args) = f else { return Err("expected an exported function".into()) };
+    if lambda.params.len() != 1 || !args.is_empty() {
+        return Err("expected a one-argument definition".into());
+    }
+    Ok((lambda, env))
 }
 
 impl Machine {
@@ -253,12 +263,16 @@ impl Machine {
             Expr::Match(scrutinee, motive, arms) => {
                 let value = self.eval(scrutinee, env)?;
                 if let Value::Ctor(family, ctor, args) = &value {
-                    if family_of(arms).0 != *family {
+                    let (head, params, _) = family_of(arms);
+                    if head != family {
                         return Err(format!("arms do not match family {family}"));
                     }
                     let arm = arms.iter().find(|a| a.0 == *ctor).unwrap();
+                    if args.len() != params + arm.1.len() {
+                        return Err(format!("wrong number of arguments to {family}.{ctor}"));
+                    }
                     let mut scope = env.clone();
-                    scope.extend(arm.1.iter().cloned().zip(args[args.len() - arm.1.len()..].iter().cloned()));
+                    scope.extend(arm.1.iter().cloned().zip(args[*params..].iter().cloned()));
                     return self.eval(&arm.2, &scope);
                 }
                 let family = family_of(arms);
@@ -284,8 +298,9 @@ impl Machine {
                         let motive = self.eval(motive, env)?;
                         let claim = self.apply(motive, Value::Ctor(family.0, ctor, args))?;
                         let Value::Family("Eq", sides) = &claim else { return Err("the claim is not an equality".into()) };
-                        let proof = Value::Ctor("Eq", "Refl", vec![sides[0].clone(), sides[1].clone()]);
-                        if sides[1] != sides[2] || result != proof {
+                        let [ty, left, right] = &sides[..] else { return Err("equality needs a type and two endpoints".into()) };
+                        let proof = Value::Ctor("Eq", "Refl", vec![ty.clone(), left.clone()]);
+                        if left != right || result != proof {
                             return Err(format!("arm {ctor} does not prove its claim"));
                         }
                     }
@@ -296,8 +311,8 @@ impl Machine {
         })
     }
 
-    /// Runs a definition's body with a fresh neutral value for each parameter.
-    fn open(&mut self, lambda: &Lambda, env: &Env) -> Run<(Vec<(String, Value)>, Value)> {
+    /// Evaluate the annotation and body under the same fresh parameters.
+    fn open(&mut self, lambda: &Lambda, env: &Env) -> Run<(Env, Value, Value)> {
         let (mut scope, mut params) = (env.clone(), Vec::new());
         for (name, annotation) in &lambda.params {
             let ty = self.eval(annotation, &scope)?;
@@ -306,7 +321,50 @@ impl Machine {
             scope.push((name.clone(), Value::Neutral(fresh.clone())));
             params.push((fresh, ty));
         }
-        Ok((params, self.eval(&lambda.body, &scope)?))
+        Ok((params, self.eval(&lambda.result, &scope)?, self.eval(&lambda.body, &scope)?))
+    }
+
+    // Check the adapter's claim independently of the source's choice of Law.
+    fn check_round_trip(&mut self, encode: &Value, decode: &Value, proof: &Value,
+                        byte: &Value, input: &Value, out: &Value) -> Run<()> {
+        let (lambda, env) = unary(proof)?;
+        let (name, domain) = &lambda.params[0];
+        if &self.eval(domain, env)? != input {
+            return Err("wrong roundTrip domain".into());
+        }
+        let Expr::Match(subject, Some(motive), _) = &lambda.body else {
+            return Err("expected an annotated roundTrip match".into());
+        };
+        if **subject != Expr::Var(name.clone()) {
+            return Err("roundTrip must match its argument".into());
+        }
+        for x in [
+            self.neutral("x"),
+            Value::Ctor("Option", "None", vec![byte.clone()]),
+            Value::Ctor("Option", "Some", vec![byte.clone(), self.neutral("b")]),
+        ] {
+            let mut scope = env.clone();
+            scope.push((name.clone(), x.clone()));
+            // Start all reductions with the same fresh names for binders in stuck matches.
+            let annotation = self.clone().eval(&lambda.result, &scope)?;
+            let mut branch = self.clone();
+            let law = branch.eval(motive, &scope)?;
+            let claim = branch.apply(law, x.clone())?;
+            let encoded = self.apply(encode.clone(), x.clone())?;
+            let decoded = self.apply(decode.clone(), encoded)?;
+            let ok = Value::Ctor("Result", "Ok", vec![input.clone(), Value::Neutral("Unit".into()), x.clone()]);
+            let expected = Value::Family("Eq", vec![out.clone(), decoded.clone(), ok.clone()]);
+            if annotation != expected || claim != expected {
+                return Err("the exported claim differs from the requested round trip".into());
+            }
+            if let Value::Ctor(..) = x {
+                let witness = Value::Ctor("Eq", "Refl", vec![out.clone(), ok.clone()]);
+                if decoded != ok || self.apply(proof.clone(), x)? != witness {
+                    return Err("the witness does not prove the requested round trip".into());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn rust(&mut self, v: &Value) -> Run<String> {
@@ -400,7 +458,6 @@ fn translate(source: &str, opaque: bool) -> Result<String, String> {
     env.extend(["Option", "Result", "Eq"].map(|n| (n.to_string(), Value::Family(n, vec![]))));
     env.push(("sameByte".into(), Value::SameByte(vec![])));
     let mut m = Machine { opaque, fresh: 0, types: vec![], records: BTreeSet::new() };
-    let mut functions = Vec::new();
     while p.rest.get(1).is_some_and(|t| t.text == "=") {
         let name = p.word().map_err(located)?;
         if env.iter().any(|b| b.0 == name.text) {
@@ -410,30 +467,34 @@ fn translate(source: &str, opaque: bool) -> Result<String, String> {
         let e = p.expr().map_err(located)?;
         p.expect(";").map_err(located)?;
         if let Expr::Lam(lambda) = &e {
-            let (params, body) = m.open(lambda, &env).map_err(|e| format!("{}: {e}", name.text))?;
-            functions.push((name.text, params, body));
+            m.open(lambda, &env).map_err(|e| format!("{}: {e}", name.text))?;
         }
         let v = m.eval(&e, &env).map_err(|e| format!("{}: {e}", name.text))?;
         env.push((name.text.into(), v));
     }
-    let Expr::Record(false, exports) = p.expr().map_err(located)? else { return Err("the unit must return a record".into()) };
+    let returned = p.expr().map_err(located)?;
     if !p.rest.is_empty() {
         return Err(located(p.current().error("unexpected trailing token")));
     }
+    let Value::Record(false, exports) = m.eval(&returned, &env)? else { return Err("the unit must return a record".into()) };
+    if !exports.iter().map(|(key, _)| key.as_str()).eq(["decode", "encode", "roundTrip"]) {
+        return Err("expected decode, encode and roundTrip".into());
+    }
+    let (decode, encode, proof) = (&exports[0].1, &exports[1].1, &exports[2].1);
+    let byte = Value::Neutral("U8".into());
+    let input = Value::Family("Option", vec![byte.clone()]);
+    let out = Value::Family("Result", vec![input.clone(), Value::Neutral("Unit".into())]);
+    let wire = Value::Record(true, vec![("payload".into(), byte.clone()), ("tag".into(), byte.clone())]);
+    m.check_round_trip(encode, decode, proof, &byte, &input, &out)?;
     let mut code = String::new();
-    // The adapter fixes each export's result type, so rustc checks the bodies against it.
-    // The proof has no runtime form. Its arms were checked when its definition was read.
-    for (key, result) in [("encode", "R_payload_tag<u8, u8>"), ("decode", "Result<Option<u8>, ()>"), ("roundTrip", "")] {
-        let Some((_, Expr::Var(def))) = exports.iter().find(|f| f.0 == key) else { return Err(format!("missing export {key}")) };
-        let (_, params, body) = functions.iter().find(|f| f.0 == def).ok_or(format!("{def} is not a function"))?;
-        if result.is_empty() {
-            continue;
+    for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
+        let (lambda, env) = unary(f)?;
+        let (params, annotation, body) = m.open(lambda, env)?;
+        let (name, ty) = &params[0];
+        if ty != domain || &annotation != result {
+            return Err(format!("wrong {key} signature"));
         }
-        let mut signature = Vec::new();
-        for (name, ty) in params {
-            signature.push(format!("{name}: {}", m.rust(ty)?));
-        }
-        code += &format!("fn {key}({}) -> {result} {{ {} }}\n", signature.join(", "), m.rust(body)?);
+        code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
     }
     let mut records = String::new();
     for keys in &m.records {
@@ -474,6 +535,47 @@ mod tests {
         let code = translate(SOURCE, false).unwrap();
         assert!(code.contains("fn encode(") && code.contains("fn decode("));
         assert!(translate(SOURCE, true).unwrap_err().contains("roundTrip: arm None does not prove its claim"));
+    }
+
+    #[test]
+    fn the_caller_chooses_the_theorem() {
+        for (from, to) in [
+            ("roundTrip = roundTrip;", "roundTrip = encode;"),
+            ("-> Law x =", "-> Unit ="),
+            ("-> Law x =", "-> Law none ="),
+            ("tag = 1;", "tag = 256;"),
+            ("encode = encode; decode = decode;", "encode = decode; decode = encode;"),
+            ("decode = decode;", "decode = decode; extra = decode;"),
+            ("-> Wire =", "-> Unit ="),
+            ("-> Out =", "-> Unit ="),
+            ("roundTrip = roundTrip;", "roundTrip = roundTrip; roundTrip = encode;"),
+            ("Eq Out (decode (encode x)) (ok x)", "Eq Out"),
+            ("^ x : Law {", "^ x {"),
+            ("^ x {", "^ Option.Some {"),
+            ("^ x {", "^ some {"),
+        ] {
+            assert!(changed(from, to).is_err(), "accepted {to}");
+        }
+        let tautology = SOURCE.replace("(decode (encode x)) (ok x)", "(ok x) (ok x)");
+        // The constructor cases still agree. At a fresh x, the claims differ.
+        assert!(translate(&tautology, false).unwrap_err().contains("exported claim"));
+        let broken = tautology.replace("tag = 1;", "tag = 2;");
+        assert!(translate(&broken, false).unwrap_err().contains("requested round trip"));
+    }
+
+    #[test]
+    fn motives_and_exports_follow_their_bindings() {
+        let law_alias = SOURCE.replace("roundTrip = \\", "alias = Law;\nroundTrip = \\")
+                              .replace("^ x : Law {", "^ x : alias {");
+        assert!(law_alias.contains("alias = Law;"));
+        assert!(translate(&law_alias, false).is_ok());
+        let other = law_alias.replace("alias = Law;", r"alias = \ (x : MaybeByte) -> $ { 0 } = Eq Out (ok x) (ok x);");
+        assert!(translate(&other, false).unwrap_err().contains("exported claim"));
+        let alias = "other = encode;\n&{ encode = other;";
+        assert!(changed("&{ encode = encode;", alias).is_ok());
+        let wrong = r"other = \ (x : MaybeByte) -> Wire = &{ tag = 2; payload = 0; };
+&{ encode = other;";
+        assert!(changed("&{ encode = encode;", wrong).unwrap_err().contains("requested round trip"));
     }
 
     #[test]
