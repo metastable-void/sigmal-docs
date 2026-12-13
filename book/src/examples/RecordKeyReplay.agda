@@ -111,6 +111,7 @@ fromRepresentations same fuel Γ p q rewrite fieldsBack p | fieldsBack q = refl
 module Cases where
   left right : Nat → Attempt Nat
   left 0 = done 7
+  left 1 = done 9
   left _ = invalid
   right 0 = done 9
   right 1 = done 7
@@ -151,6 +152,21 @@ module Cases where
   -- A third field lets the function refer to two different types.
   pairRow : Input Nat → Input Nat → Term → List (Entry (Input Nat))
   pairRow a b f = fieldAt a (U 0) ∷ fieldAt b (U 0) ∷ fieldAt maker f ∷ []
+
+  -- Exchanging two keys preserves the independent row but changes which field m uses.
+  twoTypes = fieldAt (local 0) (U 0) ∷ row (local 1)
+
+  same-record : check twoTypes twoTypes ≡ done true
+  same-record = refl
+
+  byPosition = pairRow (local 0) (local 1) (Pi (var 1) (var 1))
+  byKey = pairRow (local 0) (local 1) (Pi (var 0) (var 2))
+
+  same-positions : check byPosition byPosition ≡ done false
+  same-positions = refl
+
+  same-keys : check byPosition byKey ≡ done true
+  same-keys = refl
 
   original = pairRow (local 0) (natural 7) (Pi (var 1) (var 1))
   exchanged = pairRow (natural 7) (local 1) (Pi (var 0) (var 2))

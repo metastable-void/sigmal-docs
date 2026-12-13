@@ -293,7 +293,7 @@ The [comparison fixture](../../examples/RecordFieldComparison.agda) accepts raw 
 
 ### Comparing keys from two checked interfaces
 
-Suppose each producer stores the keys of a record in a private table. In the left table, slot 0 refers to local site A. In the right table, slot 0 refers to site B, and slots 1 and 2 both refer to A. The same slot number can therefore designate different keys. Two slot numbers can also designate the same key.
+Suppose each producer stores the keys of a record in a private table. In the left table, slots 0 and 1 refer to local sites A and B respectively. In the right table, slot 0 refers to site B, and slots 1 and 2 both refer to A. The same slot number can therefore designate different keys. Two slot numbers can also designate the same key.
 
 An independent checker can resolve the keys against their own producers and put the results in a single list for this comparison. Assign each field the position of the first matching key in that list. Repeated occurrences receive the same number. Looking up an assigned position recovers its key, so distinct keys always receive different numbers. The checker keeps the declarations in their original order while it checks the field types. The list can be discarded after this comparison. [Replaying closed symbol keys](symbols.md#replaying-a-closed-symbol-key)
 
@@ -301,12 +301,15 @@ An independent checker can resolve the keys against their own producers and put 
 | --- | --- |
 | One type field at left slot 0 and one at right slot 1 | Equal when the field types agree. Both fields have key A. |
 | One type field at slot 0 on each side | Distinct. The keys are A and B. |
+| Two fields at slots 0 and 1 on each side, all of type `$ { 0 }` | Equal. Both records have one field at A and one at B. |
 | One right-hand declaration with fields at both slots 1 and 2 | Invalid. Resolving both references gives duplicate key A. |
 | A needed producer reference has yet to finish replay | Incomplete. A later successful replay can supply a matching key. |
 
-For a dependent example, give the left record two fields holding small types, one at key A and the other at `NatSym 7`. Its third field, `m`, takes a value of the first type and returns a value of the second. On the right, put the numeric key first and use slot 1 for A. The records still compare equal when `m` takes A’s type and returns the numeric field’s type. Keeping the original binder positions in the body of `m` instead reverses its domain and result. That record compares unequal even though its keys match.
+Comparing the two-field records cannot [recover the private numbering](symbols.md#recovering-the-meaning-of-a-private-slot). The records compare equal even though slot 0 selects a different key in each. Now add a function field `m` with its argument type at slot 0 and its result type at slot 1. Write `X` and `Y` for the types at keys A and B. The left record requires `X -> Y` and the right requires `Y -> X`. Reversing the two slot references on the right restores equality.
 
-The [Agda fixture](../../examples/RecordKeyReplay.agda) proves the slot laws for any finite table, given exact equality of resolved site identities. It starts with elaborated field types and keys in one of the four closed symbol forms. For any two producers that encode the same ordered declarations on each side, it proves that replay gives the same verdict at the same reduction allowance. The field checker can then compare the two sides even when they declare fields in different orders. In one example all keys resolve, but comparing the field types takes two reduction steps. With an allowance of one step the comparison stays incomplete.
+The [comparison fixture](../../examples/RecordKeyReplay.agda) also pairs A with `NatSym 7`. It accepts an exchange of the two fields when `m` still takes its argument type from A and its result type from the numeric key. Keeping the original binder positions in the type of `m` reverses the dependency and fails the comparison.
+
+The fixture proves the slot laws for any finite table, given exact equality of resolved site identities. It starts with elaborated field types and keys in one of the four closed symbol forms. For any two producers that encode the same ordered declarations on each side, it proves that replay gives the same verdict at the same reduction allowance. The field checker can then compare the two sides even when they declare fields in different orders. In one example all keys resolve, but comparing the field types takes two reduction steps. With an allowance of one step the comparison stays incomplete.
 
 ### Comparing records with a reduction limit
 

@@ -140,7 +140,7 @@ The [Agda proof](../../examples/SymbolBootstrap.agda) shows that the inferred ta
 
 **Which slots may a client use?** Suppose the template is `(S, S)` and the encoded value is `(2, 3)`. Both slots denote the same key. A supplied table can also send slot 0 to the first leaf and still pass, because the value never uses slot 0. The fixture requires a successful comparison before client lookup and returns keys only for observed slots. Slot 0 remains unresolved. Filling in another path for it adds no evidence.
 
-The experiment assumes the checker already knows which positions correspond. Consider a [record with independent fields](#exchanging-fields-that-introduce-nominal-types) keyed by `A` and `B`, both containing `unit`. If the record arrives in an unknown order with keys 0 and 1, either assignment recovers the same record. The values alone cannot tell the reader which key slot 0 denotes.
+The experiment assumes the checker already knows which positions correspond. Consider a [record with independent fields](#exchanging-fields-that-introduce-nominal-types) keyed by `A` and `B`, both containing `unit`. If the record arrives in an unknown order with keys 0 and 1, either assignment recovers the same record. The values alone cannot tell the reader which key slot 0 denotes. The [record comparison fixture](kernel-records.md#comparing-keys-from-two-checked-interfaces) shows how adding a dependent field can expose the swap.
 
 A re-export still needs the original producer’s identity. Checking the correspondence establishes neither the origin of the template nor the validity of a client’s proof.
 
