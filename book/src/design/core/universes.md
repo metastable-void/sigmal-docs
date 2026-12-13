@@ -217,7 +217,23 @@ The [Agda proof](../../examples/JointNaturalLevels.agda) checks this calculation
 
 When the table reduces to an expression independent of `i`, every row has the same bound as the whole table. For example, `S (h j)` keeps its symbolic bound over `j` at any first argument. In general, knowing the whole bound leaves the row undetermined, as the two projections show.
 
-After closing the outer parameters, a level bounds the table exactly when it bounds the computed row at every natural number. The proof of `allRows` compares upper bounds directly, even when a row stays symbolic. The [open formation question](../open-questions.md#joint-bounds-for-successive-arguments) concerns the dependent product itself. These calculations use only its level expressions.
+After closing the outer parameters, a level bounds the table exactly when it bounds the computed row at every natural number. The proof of `allRows` compares upper bounds directly, even when a row stays symbolic.
+
+#### Inferring the outer level from the inner one
+
+Suppose an abbreviation hides the inner product. The proposed calculation uses only the level the checker inferred for it with `i` still in scope. The checker can use the same calculation when the author writes the product out in full.
+
+| Inner level at `i` | Proposed level over `i : Nat` |
+| --- | --- |
+| A finite expression `k i` | Apply the ordinary unary rule to `supNat(i. k i)`. |
+| ω | Keep ω. |
+| `supNat(j. t i j)` with finite body `t i j` | Use the [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over `i` and `j`. |
+
+For `t i j = S (f i j)` with unknown `f`, both variables remain in the bound. If a client supplies `f i j = 7`, both disappear and the level becomes 8. Guessing ω before the import would lose that result. For the mixed example with a finite first row and unbounded second row, the joint expression stays symbolic even though its least upper bound is ω.
+
+The [Agda experiment](../../examples/JointNaturalLevels.agda) checks the calculation for simply typed natural expressions with recursion. `Products.sameBound` agrees with closing both variables together. `Products.independent` shows that adding an unused argument preserves the level. `Products.specialize` gives the same result whether the caller substitutes outer parameters before or after computing the bound. For every closing assignment, `Meaning.allArguments` proves that a level bounds the result exactly when it bounds every specialization of the inner level.
+
+The experiment leaves the [formation rule](../open-questions.md#joint-bounds-for-successive-arguments) open. It covers two independent natural arguments and the three forms of inner level above. A successor outside a supremum must stay outside. For instance, `S (supNat(j. j))` is ω + 1.
 
 ### A symbolic bound over a finite enumeration
 

@@ -146,12 +146,15 @@ growing : (σ : Map Term Γ Δ) {u : Index Γ} → Rising u → level (assign σ
 growing σ start = refl
 growing σ (more {t = u} r) = inside (assign σ u) ∙ cong step (growing σ r)
 
-again : (σ : Map Term Γ Δ) (t : Index Γ) → level (assign σ t) ≡ replay σ (level t)
-again σ t with level t | read t
-... | _ | constant k eq =
+-- A caller can replay any justified reading, including a retained expression.
+after : (σ : Map Term Γ Δ) → ∀ {t : Index Γ} {l} → Reading t l → level (assign σ t) ≡ replay σ l
+after σ (constant k eq) =
   independent (walk terms σ k) (chain (transport σ eq) (fromEq (C.shiftSub σ k)))
-... | _ | grows r eq = stable (transport σ eq) ∙ growing σ r
-... | _ | retained u eq = stable (transport σ eq)
+after σ (grows r eq) = stable (transport σ eq) ∙ growing σ r
+after σ (retained u eq) = stable (transport σ eq)
+
+again : (σ : Map Term Γ Δ) (t : Index Γ) → level (assign σ t) ≡ replay σ (level t)
+again σ t = after σ (read t)
 
 value : Index empty → Nat → Nat
 value t n = C.interpret t (C.put n C.emptyD)

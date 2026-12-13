@@ -216,6 +216,54 @@ independentRow {t = t} i k p = columns {t = t} k p ∙ cong single (sym eq)
   eq = sym (readRow i t) ∙ R.stable
     (chain (C.letC C.same p) (chain (C.zeta (R.raise i) (R.raise k)) (fromEq (R.drop k (R.raise i)))))
 
+-- An experiment for two Nat products. The outer step sees only the inner level.
+module Products where
+  close : R.Level (More Γ) → Bound Γ
+  close (finite k) = single (R.level k)
+  close omega = single omega
+  close (supNat t) = bound t
+
+  sameBound : ∀ {t : Table Γ} {l} → R.Reading t l → close l ≡ bound t
+  sameBound (R.constant k p) = sym (rows k p)
+  sameBound p@(R.grows _ _) = sym (unbounded p)
+  sameBound (R.retained u p) = sym (stable p)
+
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+
+  -- A table for the proof, independent of how the inner type was written.
+  witness : (l : R.Level Γ) → Σ (R.Index Γ) (λ t → R.Reading t l)
+  witness (finite k) = R.raise k , R.constant k C.same
+  witness omega = var here , R.grows R.start C.same
+  witness (supNat t) = t , R.retained t C.same
+
+  -- Substitute under the outer binder, or close it and replay the whole bound.
+  specialize : (σ : Map Term Γ Δ) (l : R.Level (More Γ)) →
+               close (R.replay (lift terms σ) l) ≡ replay σ (close l)
+  specialize σ l with witness l
+  ... | t , p rewrite sym (R.after (lift terms σ) p) | sameBound p =
+    sameBound (R.read (assign σ t)) ∙ again σ t
+
+  -- Introducing a fresh outer argument leaves an independent inner level alone.
+  shift : Map Term Γ (More Γ)
+  shift x = var (there x)
+
+  private
+    weakening : (k : Term Γ nat) → walk terms shift k ≡ R.raise k
+    weakening k = sym (C.AfterRename.fusion terms {σ = var} {τ = there} {υ = shift} (λ _ → refl) k)
+                  ∙ C.identitySub (λ _ → refl) (R.raise k)
+
+    outside : (t : R.Index Γ) → transpose (R.assign shift t) ≡ R.raise t
+    outside t = C.AfterSub.fusion names refl C.shiftRen {υ = shift}
+                  (λ { here → refl ; (there x) → refl }) t ∙ weakening t
+
+  independent : (l : R.Level Γ) → close (R.replay shift l) ≡ single (R.replay var l)
+  independent l with witness l
+  ... | t , p rewrite sym (R.after shift p) | sym (R.after var p) =
+    sameBound (R.read (R.assign shift t)) ∙
+    (columns {t = R.assign shift t} t (fromEq (outside t)) ∙
+     cong (λ u → single (R.level u))
+       (sym (C.identitySub {σ = lift terms var} (λ { here → refl ; (there x) → refl }) t)))
+
 module Comparison where
   open import Agda.Builtin.Sigma using (Σ; _,_)
   open import FunctionConversion using (Empty)
@@ -416,6 +464,20 @@ module Meaning {Γ} (σ : Map Term Γ empty) where
       (λ p n → Rules.left (each t n) (toAll p n))
       (λ q → fromAll λ n → Rules.right (each t n) (q n))
 
+    -- A candidate bounds the proposed product exactly when it bounds every
+    -- specialization of the inner level, even if a row remains symbolic.
+    allArguments : ∀ l → Covers (Products.close l) ⇔
+      (∀ n → Covers (single (R.replay (C.cons (C.numeral n) var) l)))
+    allArguments l with Products.witness l
+    ... | t , p rewrite Products.sameBound p = via (allRows t)
+      (both (λ h n → cast (sameRow n) (h n)) (λ h n → cast (sym (sameRow n)) (h n)))
+      where
+      sameRow : ∀ n → row (C.numeral n) t ≡ R.replay (C.cons (C.numeral n) var) l
+      sameRow n = sym (freshRow (C.numeral n) t) ∙ R.after (C.cons (C.numeral n) var) p
+
+      cast : ∀ {a c} → a ≡ c → Covers (single a) → Covers (single c)
+      cast refl x = x
+
     agreement : ∀ a c → Comparison.Matches a c → Covers a ⇔ Covers c
     agreement (single _) (single _) refl = both (λ x → x) (λ x → x)
     agreement (single _) (joint _) ()
@@ -443,6 +505,11 @@ module Examples where
 
   constant : use {empty} (C.numeral 7) ≡ single (finite (C.numeral 8))
   constant = refl
+
+  -- An early guess of ω for the unknown function would survive this import.
+  productAtSeven : replay (C.cons (lam (lam (C.numeral 7))) (λ ())) (Products.close (R.level source))
+                   ≡ single {empty} (finite (C.numeral 8))
+  productAtSeven = refl
 
   left : use {empty} i ≡ single omega
   left = refl
@@ -483,6 +550,10 @@ module Examples where
 
   retained : use mixed ≡ joint (s mixed)
   retained = refl
+
+  -- Both binders remain. The first row is finite and the second reaches ω.
+  mixedProduct : Products.close (R.level (s mixed)) ≡ joint (s mixed)
+  mixedProduct = refl
 
   first : row z (s mixed) ≡ finite (s z)
   first = refl
