@@ -135,13 +135,15 @@ pub(crate) fn name(token: &str) -> bool {
 }
 
 pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
-    scan(input, |_, _| {})
+    scan(input, |_, _| {}, |_, _| Ok(None))
 }
 
 /// A doc comment precedes the token at the reported index, or the end of the unit.
+/// At a token boundary, `quoted_len` can consume one whole quoted form in bytes.
 pub(crate) fn scan(
     input: &str,
     mut doc: impl FnMut(usize, Range<usize>),
+    quoted_len: impl Fn(&str, usize) -> Checked<Option<usize>>,
 ) -> Checked<Vec<Token<'_>>> {
     let mut out = Vec::new();
     let mut source = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -170,7 +172,9 @@ pub(crate) fn scan(
             source = &input[comment.offset..];
             continue;
         }
-        let n = if source.starts_with("...") {
+        let n = if let Some(len) = quoted_len(source, start)? {
+            len
+        } else if source.starts_with("...") {
             3
         } else if c.is_ascii_digit() {
             numeral_len(source, start)?

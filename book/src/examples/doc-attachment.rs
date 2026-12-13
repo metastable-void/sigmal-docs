@@ -6,8 +6,10 @@ mod comments;
 #[allow(dead_code)]
 #[path = "reader-tokens.rs"]
 mod lexer;
+#[path = "quoted-token.rs"]
+mod quotes;
 
-use lexer::{name, scan, Checked, Token};
+use lexer::{name, scan, Checked, Diagnostic, Token};
 use std::ops::Range;
 
 #[derive(Debug)]
@@ -44,7 +46,23 @@ fn closing_braces(tokens: &[Token<'_>]) -> Checked<Vec<usize>> {
     Ok(close)
 }
 
-// shortcut: recognize item starts in these bare ASCII examples until a full parser supplies them.
+fn quoted_len(input: &str, start: usize) -> Checked<Option<usize>> {
+    let mut src = quotes::source([input.as_bytes()].into_iter(), false);
+    let result = src.take().and_then(|first| {
+        let Some(first) = first else { return Ok(None) };
+        let Some(form) = src.quote_after(first)? else {
+            return Ok(None);
+        };
+        src.quoted(form, |_| {})?;
+        Ok(Some(src.offset))
+    });
+    result.map_err(|error| Diagnostic {
+        range: start..start + src.offset,
+        message: format!("invalid quoted token ({error:?})"),
+    })
+}
+
+// shortcut: recognize item starts for bare ASCII and quoted names here until a full parser supplies them.
 fn items(tokens: &[Token<'_>]) -> Checked<Vec<bool>> {
     let close = closing_braces(tokens)?;
     let at = |i| tokens.get(i).map(|t: &Token| t.text);
@@ -63,7 +81,7 @@ fn items(tokens: &[Token<'_>]) -> Checked<Vec<bool>> {
         let first = matches!(prev, None | Some("{" | ";"));
         let scope = *stack.last().unwrap();
         if first
-            && name(t.text)
+            && (t.text.starts_with('`') || (name(t.text) && !t.text.ends_with('"')))
             && scope != Scope::Selection
             && (scope == Scope::Constructors || matches!(at(after_key(i)), Some(":" | "=")))
         {
@@ -96,7 +114,7 @@ fn items(tokens: &[Token<'_>]) -> Checked<Vec<bool>> {
 
 fn attach(input: &str) -> Checked<Vec<Doc<'_>>> {
     let mut docs = Vec::new();
-    let tokens = scan(input, |index, text| docs.push((index, text)))?;
+    let tokens = scan(input, |index, text| docs.push((index, text)), quoted_len)?;
     let starts = items(&tokens)?;
     Ok(docs
         .into_iter()
@@ -225,6 +243,58 @@ mod tests {
     }
 
     #[test]
+    fn delimiters_in_names_and_strings() {
+        let input = r#"::: visible
+`:::` = &{ ::: label
+`{` = "::: hidden"; `;` = b"::: hidden"; `=` = c"::: hidden"; };
+::: discard
+_ = 0; ::: value
+`_` = `:::`.`{`; `_`"#;
+        let found = attach(input).unwrap();
+        assert_eq!(found.len(), 4);
+        assert_eq!(found[1].item.unwrap().start, input.find("`{`").unwrap());
+        assert_eq!(
+            docs(input),
+            [
+                item("`:::`", &["visible"]),
+                item("`{`", &["label"]),
+                item("`_`", &["value"]),
+            ]
+        );
+        assert!(attach(include_str!("quoted-keys.sigmal"))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn quoted_names_keep_their_source_spelling() {
+        for key in ["``", "`;`", "`=`", "`\\u{7b}`", "`a\\`:::b`", "`µ\n}`"] {
+            let input = format!("::: entry\nK = #{{ ::: variant\n{key}; }};");
+            assert_eq!(
+                docs(&input),
+                [item("K", &["entry"]), item(key, &["variant"])]
+            );
+        }
+        for literal in [r#""x""#, r#"b"x""#, r#"c"x""#] {
+            assert!(docs(&format!("::: text\n{literal} : T")).is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_quote_and_limited_reader() {
+        let input = "::: µ\n`::: unfinished";
+        let err = attach(input).unwrap_err();
+        assert_eq!(&input[err.range], "`::: unfinished");
+        for input in [r#"b"\u{41}""#, r#"c"\0""#, r#"`\x41`"#] {
+            assert!(attach(input).is_err());
+        }
+        for input in ["`x`", r#""x""#, r#"b"x""#, r#"c"x""#] {
+            let start = input.find(['"', '`']).unwrap();
+            assert_eq!(lexer::tokens(input).unwrap_err().range, start..start + 1);
+        }
+    }
+
+    #[test]
     fn misplaced_marker_and_unterminated_block() {
         for input in ["\u{feff}\u{feff}x", "x \u{feff} y", "::: doc\n\u{feff}name"] {
             let error = attach(input).unwrap_err();
@@ -256,7 +326,7 @@ mod tests {
         for c in spaces.chars() {
             let input = format!("\u{feff}:::x\u{85}\u{2028}\u{2029}y\r{c}f{c}x");
             let mut doc = None;
-            let ts = scan(&input, |i, text| doc = Some((i, &input[text]))).unwrap();
+            let ts = scan(&input, |i, text| doc = Some((i, &input[text])), quoted_len).unwrap();
             assert_eq!(doc, Some((0, "x\u{85}\u{2028}\u{2029}y")));
             assert_eq!(ts.len(), 2);
             assert_eq!((ts[0].text, ts[1].text), ("f", "x"));
@@ -307,7 +377,7 @@ mod tests {
             ("x = }", "}"),
             ("x = &{ y = 2;", "{"),
             ("a \u{200b} b", "\u{200b}"),
-            ("x = \"x\"", "\""),
+            ("x = \"x", "\"x"),
         ] {
             assert_eq!(&input[attach(input).unwrap_err().range], bad);
         }

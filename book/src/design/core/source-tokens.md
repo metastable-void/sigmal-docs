@@ -160,7 +160,7 @@ If the next bytes are `42`, the two colons close the comment and the unit evalua
 
 Bracket runs can also cross chunks. In `::[[a]::b]]]::z`, the single `]` after `a` belongs to the doc text. Of the three brackets after `b`, the last two close the comment together with the colons. The text is `a]::b]` and the next name is `z`.
 
-The [Rust fixture](../../examples/comment-fences.rs) starts its comment checks at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. Its [quoted token cases](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover all four quoted forms, malformed UTF-8, and provider failures. The proof reader uses the [same fence scanner](../../examples/comment-scanner.rs) on its UTF-8 input. From `book/src/examples/`, run `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and `check_quotes` and takes no host imports.
+The [Rust fixture](../../examples/comment-fences.rs) starts its comment checks at a colon outside quoted text. It checks the comment kind, the exact text, and the input left for the next token at every two-piece split and with one byte per piece. The [tests for quoted tokens](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) exercise the [shared scanner](../../examples/quoted-token.rs) with all four quoted forms, malformed UTF-8, and provider failures. The proof reader uses the [same fence scanner](../../examples/comment-scanner.rs) on its UTF-8 input. From `book/src/examples/`, run `rustc --edition=2021 comment-fences.rs` and execute the resulting binary. Its freestanding Wasm build exports `check_comments` and `check_quotes` and takes no host imports.
 
 ### Documentation comments
 
@@ -201,9 +201,26 @@ Here `Empty` and `Box` each receive one comment. Nothing else takes documentatio
 
 A documentation tool can record the index of the next token as it scans each comment. After parsing, attach the comment only if that index starts a named definition or keyed entry. In `&{ x = local; } = r;`, the `=` after the closing brace makes `x` a [selector](syntax.md#parsing-a-block-or-compile-unit). In the final expression `&{ x = local; }`, the same token starts a field. In `^ r.& { C => 7; }`, the [projection takes the `&`](matches.md#where-a-match-header-ends), so `C` starts an arm.
 
-The [Rust fixture](../../examples/doc-attachment.rs) uses the [same tokenizer](../../examples/reader-tokens.rs) as the proof reader. It checks the two bindings of `b` before and after moving the first comment onto its own line. It also checks symbolic and injected names, the constructors of `Shape`, and the original byte ranges of attached and unattached comments. The fixture covers bare ASCII names and symbols. The [quoted token tests](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover scanning inside backticks.
+A quoted name can contain a comment marker or a brace. The following unit returns the text `"::: hidden"`.
 
-Run the following commands in `book/src/examples/` with `reader-tokens.rs`, `comment-scanner.rs`, and `binding-docs.sigmal` beside the fixture.
+```sigmal
+::: A record of examples.
+`:::` = &{
+    ::: Text containing a comment marker.
+    `{` = "::: hidden";
+    `;` = b"::: hidden";
+    `=` = c"::: hidden";
+};
+`:::`.`{`
+```
+
+The first comment describes the binding named `:::`. The second describes its field named `{`. Each quoted form occupies one token. The brace inside the name opens no scope, and the three strings contribute no comments.
+
+The [documentation fixture](../../examples/doc-attachment.rs) enables the [quoted token scanner](../../examples/quoted-token.rs) in the [shared tokenizer](../../examples/reader-tokens.rs). It handles quoted names, injected keys and bare ASCII identifiers, including symbolic names. The proof reader keeps quoted forms disabled.
+
+The fixture checks that moving the first comment onto its own line preserves the attachment to the outer `b`. It also checks the constructors of `Shape`, the quoted keys above, and the byte ranges of attached and unattached comments.
+
+Run the following commands in `book/src/examples/` with `reader-tokens.rs`, `comment-scanner.rs`, `quoted-token.rs`, `binding-docs.sigmal`, and `quoted-keys.sigmal` beside the fixture.
 
 ```sh
 rustc --edition=2021 --test doc-attachment.rs -o check-docs
