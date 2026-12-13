@@ -101,12 +101,14 @@ other i w F notPi with remove i F | spine i w F
     refute refl (recursive (direct s)) = missing s
     refute e (recursive (under _ _)) = notPi _ _ e
 
+combine : ∀ {i w A B} → Preimage i A → Admitted (suc i) w B → Admitted i w (Pi A B)
+combine p (recursive c) = recursive (under p c)
+combine {i} (a , refl) (ordinary (b , refl)) = ordinary (Pi a b , refl)
+
 classify : ∀ i w F → Decide (Admitted i w F)
 classify i w (Pi A B) with P.checkBoth (remove i A) (classify (suc i) w B)
 ... | no bad = no λ x → bad (parts x refl)
-... | yes (pair p (recursive c)) = yes (recursive (under p c))
-... | yes (pair (A′ , a) (ordinary (B′ , b))) =
-  yes (ordinary (Pi A′ B′ , cong₂ Pi a (under-skip inner i B′ ∙ b)))
+... | yes (pair p b) = yes (combine p b)
 classify i w F@(var _) = other i w F λ _ _ ()
 classify i w F@(node (universe _) _) = other i w F λ _ _ ()
 classify i w F@(node (constant _) _) = other i w F λ _ _ ()

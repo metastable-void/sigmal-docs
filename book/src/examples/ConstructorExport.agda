@@ -10,7 +10,7 @@ open import FunctionBinders using (Header; bind; result; signature; subHeader; b
 open import FunctionTyping using (param; nil)
 open import FunctionChecking using (Decide; yes; no)
 open import FunctionNormalization using (absurd; module WithBudget; Outcome; outcome; accepted; rejected)
-open import ConstructorScope using (remove; undo; undo-term)
+open import ConstructorScope using (remove; skip-injective)
 
 -- The index binders were introduced after the parameters. Raising the whole
 -- constructor signature crosses those indices while respecting its own binders.
@@ -19,7 +19,7 @@ raiseBy zero t = t
 raiseBy (suc n) t = ren suc (raiseBy n t)
 
 weaken-injective : ∀ {t u} → ren suc t ≡ ren suc u → t ≡ u
-weaken-injective {t} {u} p = sym (undo-term 0 t) ∙ (cong (sub (undo 0)) p ∙ undo-term 0 u)
+weaken-injective = skip-injective 0
 
 raise-injective : ∀ n {t u} → raiseBy n t ≡ raiseBy n u → t ≡ u
 raise-injective zero p = p

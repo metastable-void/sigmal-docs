@@ -132,6 +132,26 @@ Derive each callable by binding the declared parameters around its checked field
 
 For an empty source family, inference records the whole header as parameters. Whether the first profile admits an empty family supplied directly as core with an explicit index remains open.
 
+#### Checking the split after a change of scope
+
+Let `At : Nat → U 0` have one constructor, `Store : (x : Nat) → At x`. While inferring the split, the checker has a header variable `i : Nat` in scope. The field `x : Nat` says nothing about which arguments are uniform. The result `At x` settles the question because `x` and `i` are distinct. The uniform prefix is empty. Remove `i` and the constructor still returns `At x`.
+
+An ordinary field leaves every visible header argument eligible. For `Store`, that gives a count of one during inference and zero after removing `i`. The checker takes the minimum across the fields and the mandatory constructor result. The result limits both counts to zero. Comparing the intermediate counts for a single field would give a false disagreement.
+
+The [Agda proof](../../examples/ConstructorContexts.agda) compares the occurrence check on a whole normalized constructor signature in three scopes.
+
+| Scope | Binders between the family and the constructor fields |
+| --- | --- |
+| Source | All header parameters and indices |
+| Checked declaration | Only the uniform parameters |
+| Branch | The uniform parameters followed by local binders such as the motive |
+
+For signatures that differ only by those binders, all three occurrence checks return the same prefix length or all reject the shape. Inserting a binder moves the references to the family and its parameters together. No argument in the old signature can refer to the inserted variable. This also holds under a callback’s binders, as in `D.Step`.
+
+The checker can normalize each signature independently. The [finite function rules](kernel.md#kernel-terms-for-functions-and-local-definitions) use the same outer declarations and definitions in all three checks. The source indices and branch locals enter as fresh parameters without definitions. If the index binders can be removed **before reduction** and all three normalizations finish, their results differ only in the references shifted by those binders. In particular, adding a fresh parameter introduces no reduction. If the shifted term could take a step, undoing the shift would give a step in the original normal form.
+
+The checks can have different reduction budgets. Wrap `At x` in an application of the identity on types. With no steps left, the result stays unfinished. With one step in the source check and two in the declaration check, both report zero uniform parameters. The proof leaves open whether the source checker may first simplify a field type such as `(λ _ → Nat) i`. The written type refers to the index `i` even though its normal form omits it.
+
 ### Adding a constructor can change a parameter into an index
 
 Suppose a library exports `Signal = \ (code : Nat) -> $ { 0 } = #{ Ack; };`. Its only constructor returns `Signal code`. A caller can write `Signal.Ack 7` or `(Signal 7).Ack`. A match arm uses the bare pattern `Ack` because the constructor stores no fields.
@@ -506,7 +526,7 @@ The [indexed proof](../../examples/IndexedChildren.agda) uses the [finite functi
 
 For `E : (A : U 0) → (B : U 0) → A → U 0`, fix `A` and `B`. The [replay](../../examples/RecordProjectionReplay.agda) forms the hypothesis type with only the motive in scope. It accepts a callback returning `E A B x` for `x : A`. A callback returning `E B A y` for `y : B` also has a well-formed type, but fails the parameter check.
 
-The declaration and branch checks each examine the normalized field type in their own context. They share the occurrence check. A general proof relating the two contexts after removing the source index binders and inserting the motive remains open. Generating terms for paths through records and justifying structural recursion are separate obligations.
+The [scope proof](#checking-the-split-after-a-change-of-scope) explains why adding the motive and recursor as fresh parameters preserves the occurrence check. Checking the full branch context, generating terms for paths through records and justifying structural recursion remain separate obligations.
 
 ### Recursive children inside nested fields
 

@@ -79,11 +79,10 @@ smaller k t with remove k t
 ... | yes (u , _) = just u
 ... | no _ = nothing
 
--- A left inverse witnesses uniqueness on the image of skip. Its value
--- at the removed slot is irrelevant; remove itself rejects that slot.
+-- A closed filler keeps the inverse from introducing a reference to self.
+-- The scope check rejects the missing slot before any inverse is used.
 undo : Nat → Sub
-undo zero zero = var 0
-undo zero (suc j) = var j
+undo zero = single (U 0)
 undo (suc k) = liftS inner (undo k)
 
 undo-index : ∀ k j → undo k (skip k j) ≡ var j
@@ -94,10 +93,13 @@ undo-index (suc k) (suc j) = cong (ren suc) (undo-index k j)
 undo-term : ∀ k t → sub (undo k) (ren (skip k) t) ≡ t
 undo-term k t = subRen (undo k) (skip k) var (undo-index k) t ∙ subId var (λ _ → refl) t
 
+skip-injective : ∀ k {t u} → ren (skip k) t ≡ ren (skip k) u → t ≡ u
+skip-injective k {t} {u} e = sym (undo-term k t) ∙ (cong (sub (undo k)) e ∙ undo-term k u)
+
 round-trip : ∀ k t → smaller k (ren (skip k) t) ≡ just t
 round-trip k t with remove k (ren (skip k) t)
 ... | no missing = absurd (missing (t , refl))
-... | yes (u , eq) = cong just (sym (undo-term k u) ∙ (cong (sub (undo k)) eq ∙ undo-term k t))
+... | yes (u , eq) = cong just (skip-injective k eq)
 
 module Cases where
   -- N : U 0, zero : N, an outer n : N, D : N -> U 0.
