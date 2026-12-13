@@ -446,22 +446,27 @@ cat >> SourceRun.agda <<'AGDA'
   above = universe′ _
 
   module ClosedLevel where
-    open import Agda.Builtin.Sigma using (Σ; _,_)
     open import FunctionConversion using (Both; both)
-    open import FunctionTyping using (env)
-    open import LocalDefinitions using (In)
+    open import FunctionTyping using (env; Assigns)
+    open import LocalDefinitions using (In; trans; reverse)
     open H.Bindings
 
     term = H.expand (var 1) (var 0)
     input = term closedLevel
 
-    -- The same n must account for the imported value and the universe in the claim.
-    checked : ∀ b → Σ Nat λ n →
-      Both (Both (Δ b ⊢ sub (σ b) input ∶ σ b 2)
-                 (In (env (Δ b)) (sub (σ b) input) (H.build (σ b 1) (σ b 0) n)))
-           (nil ⊢ U n ∶ closedClaim)
-    checked b = 2 , both (L.transferResult 1 L.standard (var 2) input
-                          {H.build (var 1) (var 0) 2} (fits b) refl) (universe′ 2)
+    checked : ∀ {Γ τ} → Assigns L.standard Γ τ →
+      Both (Γ ⊢ sub τ input ∶ τ 2)
+           (In (env Γ) (sub τ input) (H.build (τ 1) (τ 0) 2))
+    checked p = L.transferResult 1 L.standard (var 2) input {H.build (var 1) (var 0) 2} p refl
+
+    -- Use the installed constructors to recover the count before checking the claim.
+    onlyCount : ∀ b n → In (env (Δ b)) (sub (σ b) input) (H.build (σ b 1) (σ b 0) n) → n ≡ 2
+    onlyCount b n eq with checked (fits b)
+    ... | both _ atTwo = countUnique b n 2 (trans (reverse eq) atTwo)
+
+    atClaim : ∀ b n → In (env (Δ b)) (sub (σ b) input) (H.build (σ b 1) (σ b 0) n) →
+              nil ⊢ U n ∶ closedClaim
+    atClaim b n eq rewrite onlyCount b n eq = universe′ 2
 
     unused : L.normal 1 L.standard (var 2) (term badLocalLevel) ≡ invalid
     unused = refl

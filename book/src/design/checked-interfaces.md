@@ -810,7 +810,11 @@ The following package claims that the universe at level two has type `U 3`. The 
 
 The [Rust reader](../examples/proof-package.rs) checks scope before the checker introduces any profile bindings. In place of the literal, variable 0 would name `X` and variable 1 would be out of scope. The [identity script](../examples/check-identity-source.sh) passes the claim and the level expression to Agda.
 
-The proof uses the same number *n* in two judgments. Under any checked assignment of `Nat, Z, S`, the level expression has the assigned type `Nat` and converts to *n* successors of the assigned zero. In the empty context, `U n` has the claimed type. Here *n* is two.
+The proof checks the same level in two contexts. Under any checked assignment of `Nat, Z, S`, the level expression has the assigned type `Nat` and converts to `S (S Z)`. In the empty context, `U 2` has the claimed type.
+
+Can the checker recover the count from the expression alone? Several functions have the type of successor. For example, the identity function has type `Nat -> Nat`. If a reader uses it for `S`, then `S Z` reduces to `Z`. Even zero and one become indistinguishable.
+
+The [constructor check](../examples/HeaderBindings.agda) rules out that substitution. In the finite function model, `Zero b` takes just the brand, while `S b x` takes the brand and a predecessor. Conversion [preserves the number of arguments](core/kernel.md#comparing-applications-of-an-assumed-function) when the constructor names refer to fixed bindings. Comparing two successors reduces the question to their predecessors. By induction, any two convertible expansions have the same count, in either declaration order. The [package test](../examples/check-identity-source.sh) uses this fact to prove that the only possible count for the decoded expression is 2. It then checks `U 2` against the claim.
 
 Changing the annotation of `X` to `U 0` fails even though the body ignores `X`. Changing only the claim to `U 4` leaves the level unchanged and fails the [exact universe check](core/universes.md#crossing-finite-universe-levels).
 

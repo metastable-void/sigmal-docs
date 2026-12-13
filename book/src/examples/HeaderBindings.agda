@@ -6,7 +6,7 @@ open import Agda.Builtin.Bool using (true; false)
 open import FunctionTerms
 open import FunctionConversion using (U; Both; both)
 open import FunctionChecking using (Decide)
-open import FunctionTyping using (Context; param; Assigns; underP; substitute; _⊢_∶_)
+open import FunctionTyping using (Context; param; env; Assigns; underP; substitute; _⊢_∶_)
 open import FunctionBinders using (Header; signature; result; bind)
 open import FunctionNormalization using (natEq; termEq)
 open import FamilyComparison using (module Declarations)
@@ -15,6 +15,7 @@ open import FamilyConstructors using (Result; ready; invalid; unfinished; unavai
 open import ClosedSymbols using (Input; local; bytes)
 open import UniformFieldLevels using (standard; shared; z; normal)
 open import RecordKeyReplay using () renaming (fieldAt to at)
+import LocalDefinitions as D
 import InterfaceSubstitution as Transfer
 import RecordFieldComparison as Attempt
 import IntegerProfile as P
@@ -51,12 +52,38 @@ expand Z S (apply f a) = App (expand Z S f) (expand Z S a)
 expand Z S (bindAt A v t) =
   Let (expand Z S A) (expand Z S v) (expand (ren suc Z) (ren suc S) t)
 
+-- Zero takes the brand. Successor takes the brand and a predecessor.
+private
+  open import FunctionConversion using (_≈_; variableHead; applied; back)
+  open import NeutralConversion using (decompose) renaming (argument to argEq)
+
+  atBrand : Nat → Term
+  atBrand i = App (var i) (var 0)
+
+  countAt : ∀ i j m n → build (atBrand i) (atBrand j) m ≈ build (atBrand i) (atBrand j) n → m ≡ n
+  countAt i j zero zero _ = refl
+  countAt i j zero (suc n) eq
+    with decompose (applied (variableHead i)) (applied (applied (variableHead j))) eq
+  ... | argEq () _
+  countAt i j (suc m) zero eq = sym (countAt i j zero (suc m) (back eq))
+  countAt i j (suc m) (suc n) eq
+    with decompose (applied (applied (variableHead j))) (applied (applied (variableHead j))) eq
+  ... | argEq _ p = cong suc (countAt i j m n p)
+
+  uniqueCount : ∀ {Γ} i j → sub (D.expand Γ) (atBrand i) ≡ atBrand i →
+                sub (D.expand Γ) (atBrand j) ≡ atBrand j → ∀ m n →
+                D.In Γ (build (atBrand i) (atBrand j) m) (build (atBrand i) (atBrand j) n) → m ≡ n
+  uniqueCount {Γ} i j zEq sEq m n eq with D.expanded eq
+  ... | p rewrite sub-build (D.expand Γ) (atBrand i) (atBrand j) m
+                | sub-build (D.expand Γ) (atBrand i) (atBrand j) n | zEq | sEq = countAt i j m n p
+
 record Bindings : Set where
   constructor bindings
   field
     Δ : Context
     σ : Sub
     fits : Assigns standard Δ σ
+    countUnique : ∀ m n → D.In (env Δ) (build (σ 1) (σ 0) m) (build (σ 1) (σ 0) n) → m ≡ n
 
   -- Lift the assignment through u and len without changing their order.
   header = param (param Δ (σ 2)) (ren suc (σ 2))
@@ -72,15 +99,36 @@ require (Attempt.stopped _) = unfinished
 
 -- Oldest first: Sym, D, the two constructors in declaration order, b : Sym.
 -- The images for the abstract context are newest first: S b, Zero b, D b.
-install : Context → P.Role → Result Bindings
-install Δ role = order role >>= λ xs →
-  require (Transfer.assignment 0 standard Δ xs) >>= λ p → ready (bindings Δ (Transfer.images xs) p)
+install : Context → Term → Term → P.Role → Result Bindings
+install self a b role = order role
   where
-    specialize = λ i → App (var i) (var 0)
-    order : P.Role → Result (List Term)
-    order P.zeroK = ready (specialize 1 ∷ specialize 2 ∷ specialize 3 ∷ [])
-    order P.succK = ready (specialize 2 ∷ specialize 1 ∷ specialize 3 ∷ [])
+    Δ = param (param (param self a) (ren suc b)) (var 3)
+    pair : ∀ i j → sub (D.expand (env Δ)) (atBrand i) ≡ atBrand i →
+           sub (D.expand (env Δ)) (atBrand j) ≡ atBrand j → Result Bindings
+    pair i j p q =
+      let xs = atBrand j ∷ atBrand i ∷ atBrand 3 ∷ [] in
+      require (Transfer.assignment 0 standard Δ xs) >>= λ ok →
+      ready (bindings Δ (Transfer.images xs) ok (uniqueCount {env Δ} i j p q))
+    order : P.Role → Result Bindings
+    order P.zeroK = pair 2 1 refl refl
+    order P.succK = pair 1 2 refl refl
     order _ = invalid
+
+-- Matching the types alone lets the identity function stand in for successor.
+module OnlyTypes where
+  open import FunctionConversion using (step; beta; atom)
+  open import FunctionTyping using (assignParam; lambda; variable′; hereP; skipP)
+
+  σ = Transfer.images (Lam (var 2) (var 3) (var 0) ∷ var 1 ∷ var 2 ∷ [])
+  typed : Assigns standard standard σ
+  typed = assignParam (assignParam (assignParam Transfer.emptyAssignment type) (variable′ (skipP hereP)))
+    (lambda type (variable′ (skipP (skipP (skipP hereP)))) (variable′ hereP))
+    where
+    type : standard ⊢ var 2 ∶ U 0
+    type = variable′ (skipP (skipP hereP))
+
+  collapse : D.In (env standard) (build (σ 1) (σ 0) 1) (build (σ 1) (σ 0) 0)
+  collapse = D.raw (step (beta atom atom))
 
 -- Resolution supplies the family applied to this brand reference.
 module WithSites {Site : Set} (same : (x y : Site) → Decide (x ≡ y))
@@ -97,11 +145,10 @@ module WithSites {Site : Set} (same : (x y : Site) → Decide (x ≡ y))
   ... | Attempt.invalid = invalid
   ... | Attempt.stopped _ = unfinished
   ... | Attempt.done false = invalid
-  ... | Attempt.done true = require (Roles.role P.natural k) >>= install Δ >>= λ bindings′ →
+  ... | Attempt.done true = require (Roles.role P.natural k) >>= install self a b >>= λ bindings′ →
     ready (both bindings′ (Roles.recognized 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ []) ok))
     where
       self = param (P.outer P.natural) (signature h)
-      Δ = param (param (param self a) (ren suc b)) (var 3)
   check _ _ _ _ = invalid
 
   certify : Declaration → Result Certified
