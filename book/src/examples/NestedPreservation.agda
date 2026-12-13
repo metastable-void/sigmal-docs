@@ -3,14 +3,16 @@
 module NestedPreservation where
 
 open import Agda.Builtin.Bool using (true)
-open import Agda.Builtin.Sigma using (snd; _,_)
+open import Agda.Builtin.Sigma using (_,_)
 open import RawTerms true
 open import RawConversion true
 open import RawTyping true using (Context; param; local; env; Lookup; hereP; hereD; skipP; skipD;
   Field; head; next)
 open import RawDefinitions true using (expand)
 open import NestedApplications using (In; compose; reverse) renaming (module Lookup to FieldLookup)
-open import NestedConversion using (join)
+import RawDefinitions true as Fixed
+open import RawExchange true using (Converts; reduces)
+open import RawProjection true using (disjoint)
 open import NestedFields using (entry; lookup)
 open import NestedTyping
 open import NestedTransport
@@ -20,20 +22,23 @@ open import CheckedCodes using (module Encoding)
 open Encoding In
 open FieldLookup In using (projection)
 
--- A parallel step in an initializer can be copied at each occurrence
--- of its variable. Other variables keep their old expansions.
-expanded : ∀ E {t u} → t ⇒ u → sub (expand E) t ⇒ sub (expand E) u
-expanded E = subStep _ _ (λ i → stay _)
+-- Only the checked endpoint needs a code. The fixed-order conversion
+-- can change the order of literal entries anywhere in the term.
+include : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → Fixed.In (env Γ) t u → In (env Γ) t u
+include g t p = reverse (alongConversion (Fixed.fullExpansion p) (self g t))
+
+one : ∀ {Γ t u} → t ⇒ u → Fixed.In Γ t u
+one p = Fixed.raw (step p)
 
 equation : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → t ⇒ u → In (env Γ) t u
-equation {Γ} g t p = reverse (advance (expanded (env Γ) p) (self g t))
+equation g t p = include g t (one p)
 
 idSub : ∀ t → sub var t ≡ t
 idSub = subId var (λ _ → refl)
 
 module Rebind {Γ Δ : Context}
   (use : ∀ {i A} → Lookup Γ i A → Δ ⊢ var i ∶ A)
-  (change : ∀ i → expand (env Γ) i ⇒ expand (env Δ) i) where
+  (change : ∀ i → Converts (expand (env Γ) i) (expand (env Δ) i)) where
   open Gives
 
   same : Gives Γ Δ var
@@ -56,41 +61,43 @@ module Param {Γ A C i} (a : Γ ⊢ A ∶ U i) (eq : In (env Γ) A C) where
   use hereP = convert (variable′ hereP) (renameTyped weakerP a)
     (moveEq {Γ} {param Γ C} {suc} {C} {A} weakerP (reverse eq))
   use (skipP p) = variable′ (skipP p)
-  open Rebind use (λ _ → stay _) public using (term; row)
+  open Rebind use (λ _ → reduces equal) public using (term; row)
 
-module Local {Γ A C v w i} (a : Γ ⊢ A ∶ U i) (eq : In (env Γ) A C) (p : v ⇒ w) where
+module Local {Γ A C v w i} (a : Γ ⊢ A ∶ U i) (eq : In (env Γ) A C) (p : Fixed.In (env Γ) v w) where
   use : ∀ {j B} → Lookup (local Γ A v) j B → local Γ C w ⊢ var j ∶ B
   use hereD = convert (variable′ hereD) (renameTyped weakerD a)
     (moveEq {Γ} {local Γ C w} {suc} {C} {A} weakerD (reverse eq))
   use (skipD q) = variable′ (skipD q)
 
-  update : ∀ j → expand (env (local Γ A v)) j ⇒ expand (env (local Γ C w)) j
-  update zero = renStep suc (expanded (env Γ) p)
-  update (suc j) = stay _
+  update : ∀ j → Converts (expand (env (local Γ A v)) j) (expand (env (local Γ C w)) j)
+  update zero = Fixed.renameAll suc (Fixed.fullExpansion p)
+  update (suc j) = reduces equal
   open Rebind use update public using (term)
 
--- In this step both tails come from the same declaration. The argument
--- changed by reduction, so the keys are in the same order.
+-- Changing an initializer leaves the remaining declaration keys in order.
 retarget : ∀ {Γ js xs R S ks i} → Valid Γ → Entries on Γ js xs R → Row on Γ ks S i →
-           R ⇒ S → Entries on Γ js xs S
+           Fixed.In (env Γ) R S → Entries on Γ js xs S
 retarget g complete emptyRow _ = complete
-retarget {Γ} g (value p v rest) (column _ a b) (keep (h ▸ d ▸ done)) =
-  value p u (retarget g rest (subRow (argument g u) b) (singleStep d (stay _)))
-  where
-    u = convert v a (join (expanded (env Γ) h then stop) c stop c stop)
-      where c = snd (expandedTerm g a)
+retarget g complete (column _ _ _) p with disjoint p
+... | ()
+retarget g (value _ _ _) emptyRow p with disjoint (Fixed.reverse p)
+... | ()
+retarget g (value p v rest) (column _ a b) eq with Fixed.splitRow eq
+... | both refl (both types tails) =
+  let u = convert v a (reverse (include g a (Fixed.reverse types))) in
+  value p u (retarget g rest (subRow (argument g u) b) (Fixed.substIn (single _) (Fixed.supply _) tails))
 
-restore : ∀ {Γ t u A B} → Valid Γ → Γ ⊢ t ∶ A → Γ ⊢ u ∶ B → A ⇒ B → Γ ⊢ u ∶ A
+restore : ∀ {Γ t u A B} → Valid Γ → Γ ⊢ t ∶ A → Γ ⊢ u ∶ B → Fixed.In (env Γ) A B → Γ ⊢ u ∶ A
 restore g t u p with Root.validType g t
-... | atLevel _ a = convert u a (reverse (equation g a p))
+... | atLevel _ a = convert u a (reverse (include g a p))
 
 receiver : ∀ {Γ ks R i r s k A} → Valid Γ → Row on Γ ks R i → Γ ⊢ r ∶ R →
-           Γ ⊢ s ∶ R → Field on r k R A → r ⇒ s → Γ ⊢ Get on k s ∶ A
+           Γ ⊢ s ∶ R → Field on r k R A → Fixed.In (env Γ) r s → Γ ⊢ Get on k s ∶ A
 receiver g h r s f p with declaration h | encode r | encode s | Root.validType g (get′ h r f)
 ... | _ , d | _ , c | _ , e | atLevel _ a with entry d c f
 ...   | key , _ with lookup d e key
 ...     | _ , both q _ = convert (get′ h s q) a (reverse
-  (projection g h h r s (self g (table′ h)) (equation g r p) f q))
+  (projection g h h r s (self g (table′ h)) (include g r p) f q))
 
 mutual
   preserve : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → t ⇒ u → Γ ⊢ u ∶ T
@@ -100,32 +107,32 @@ mutual
   preserve g (product a b) (keep (_▸_ {u = C} p (q ▸ done))) =
     product (preserve g a p) (Param.term {C = C} a (equation g a p) (preserve (param✓ g a) b q))
   preserve g l@(lambda a b t) (keep (_▸_ {u = C} p (q ▸ r ▸ done))) =
-    restore g l (lambda (preserve g a p) (change b′) (change body′)) (keep (p ▸ q ▸ done))
+    restore g l (lambda (preserve g a p) (change b′) (change body′)) (one (keep (p ▸ q ▸ done)))
     where
       open Param {C = C} a (equation g a p) renaming (term to change)
       b′ = preserve (param✓ g a) b q
       body′ = convert (preserve (param✓ g a) t r) b′ (equation (param✓ g a) b q)
   preserve g t@(apply′ {B = B} f a) (keep (p ▸ q ▸ done)) =
-    restore g t (apply′ (preserve g f p) (preserve g a q)) (singleStep (stay B) q)
+    restore g t (apply′ (preserve g f p) (preserve g a q)) (one (singleStep (stay B) q))
   preserve g t@(apply′ {B = B} f a) (beta p q) =
     restore g t (Root.beta g (apply′ (preserve g f (keep (stay _ ▸ stay _ ▸ p ▸ done)))
-                                      (preserve g a q))) (singleStep (stay B) q)
+                                      (preserve g a q))) (one (singleStep (stay B) q))
   preserve g l@(let′ {B = B} a x t) (keep (_▸_ {u = C} p (q ▸ r ▸ done))) =
     restore g l (let′ a′ (convert (preserve g x q) a′ h)
-      (Local.term {C = C} a h q (preserve (local✓ g a x) t r))) (singleStep (stay B) q)
+      (Local.term {C = C} a h (one q) (preserve (local✓ g a x) t r))) (one (singleStep (stay B) q))
     where
       a′ = preserve g a p
       h = equation g a p
   preserve g l@(let′ {A} {B = B} a x t) (zeta q r) =
     restore g l (Root.zeta g (let′ a (preserve g x q)
-      (Local.term {C = A} a (self g a) q (preserve (local✓ g a x) t r)))) (singleStep (stay B) q)
+      (Local.term {C = A} a (self g a) (one q) (preserve (local✓ g a x) t r)))) (one (singleStep (stay B) q))
   preserve g (table′ {on} h) p = table′ (preserveRow g h p)
   preserve g (literal′ {on} h t eq c es) (keep (p ▸ ps)) =
     convert (literal′ h (preserve g t p) (compose back′ eq) c (entries g h es ps)) t back′
     where back′ = reverse (equation g t p)
-  preserve g (get′ {on} h r f) (keep (p ▸ done)) = receiver g h r (preserve g r p) f p
+  preserve g (get′ {on} h r f) (keep (p ▸ done)) = receiver g h r (preserve g r p) f (one p)
   preserve g (get′ {on} h r f) (projectβ {on} {on} k ps) =
-    Root.projection g (receiver g h r (preserve g r step′) f step′) k
+    Root.projection g (receiver g h r (preserve g r step′) f (one step′)) k
     where step′ = keep (stay _ ▸ ps)
 
   preserveRow : ∀ {Γ ks R S i} → Valid Γ → Row on Γ ks R i → R ⇒ S → Row on Γ ks S i
@@ -138,7 +145,7 @@ mutual
   entries g emptyRow complete _ = complete
   entries g (column _ a b) (value {B = B} p x rest) ps =
     value p y (retarget g (entries g (subRow (argument g x) b) rest ps)
-                  (subRow (argument g y) b) (singleStep (stay B) (pickStep p ps)))
+                  (subRow (argument g y) b) (one (singleStep (stay B) (pickStep p ps))))
     where y = preserve g x (pickStep p ps)
 
 ordinary : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → One t u → Γ ⊢ u ∶ T

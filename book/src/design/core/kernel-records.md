@@ -466,7 +466,7 @@ The [raw replay](../../examples/NestedReplay.agda) checks the forwarding functio
 
 #### Reduction at the head of a term
 
-The [substitution proof](../../examples/NestedTransport.agda) covers supplying an argument and discharging a local definition. In both cases, expanding after substitution gives the same term as expanding first and then substituting the expanded argument. When a definition itself takes a step, the two results can differ. The proof allows one parallel step from the expansion in the old context to the expansion in the new context. It checks this condition on variables and proves that it survives crossing an assumption or a local definition. The terms substituted into an expanded expression must have [checked representations](../../examples/CheckedCodes.agda). For successive substitutions, apply the theorem once per substitution, checking the one-step condition separately each time.
+The [substitution proof](../../examples/NestedTransport.agda) covers supplying an argument and discharging a local definition. In both cases, expanding after substitution gives the same term as expanding first and then substituting the expanded argument. When an initializer changes, the two results may differ by reductions or exchanges of literal entries. The proof checks this condition at each variable and shows that it survives crossing an assumption or a local definition. The terms substituted into an expanded expression must have [checked representations](../../examples/CheckedCodes.agda).
 
 For a literal projection, keep the **whole literal** as the receiver. Suppose its entries checked in order `X, Y, map` and the projection uses order `Y, X, map`. The [selection proof](../../examples/NestedProjection.agda) locates `map` by key in the declaration used to check the entries. At each earlier field, the projection of the literal reduces to the initializer the checker substituted into the remaining fields. The selected initializer thus has a type convertible to the one the projection promises.
 
@@ -480,7 +480,7 @@ Now reduce the initializer of `X`, leaving the body alone. Every reference to `X
 
 The [preservation proof](../../examples/NestedPreservation.agda) also tests the same change in the first field of a literal. Reducing the initializer for `X` changes the type at which the checker must accept the later initializer for `map`. Both remaining declarations come from the same tail, so a parallel step relates corresponding field types in order. Each checked value can keep its place under the new type.
 
-In the finite function and record fragment, every parallel reduction preserves the original assigned type. This covers single contractions anywhere in the term, including under binders and in annotations, and finite sequences of those steps. Preservation alone leaves open whether evaluation finishes or what forms closed results can take. The separate proof for [exchanging literal entries](#exchanging-entries-in-a-typed-term) still assumes fixed declaration order.
+In the finite function and record fragment, every parallel reduction preserves the original assigned type. This covers single contractions anywhere in the term, including under binders and in annotations, and finite sequences of those steps. Preservation alone leaves open whether evaluation finishes or what forms closed results can take.
 
 ## A projection with a dependent result
 
@@ -794,7 +794,11 @@ At the literal, each key still selects the same initializer. The proof uses that
 
 The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
 
-This proof keeps record declarations in a fixed order. With [comparison by key inside the typing rules](#passing-a-record-without-rebuilding-it), the [preservation proof for reduction](#reduction-inside-a-term) covers every position. Extending the typing proof for literal entry exchange to that comparison remains open.
+The [proof with comparison by key](../../examples/NestedExchange.agda) handles simultaneous exchanges directly. Take the [call to `extract`](#passing-a-record-without-rebuilding-it) with a literal `r` annotated by `S`. Exchange two entries to obtain `r′`. The call `extract r′` still checks at the original type `r.X -> r.Y`. The proof also checks a swap in a local initializer and a swap of `package` and `item` while two entries inside `package` change places.
+
+The local case matters because expanding a definition can copy its initializer. Suppose the body’s type mentions the local twice. After the exchange, both copies can differ from the ones the original comparison used. The [transport proof](../../examples/NestedTransport.agda) follows the original reduction path to a common reduct and [carries the exchanges along that path](#comparing-literals-in-different-orders). The [representation of the reduct](../../examples/DeclarationOrder.agda) changes by the corresponding exchanges. Intermediate terms on a conversion path need no representation of their own.
+
+Only **resolved entries** move. In [source order](syntax.md#scope-of-record-initializers), `&{ A = Nat; x = A; }` binds `A` for `x`. Moving `x` first could change which `A` it sees. Elaboration introduces local definitions in written order. The proof exchanges key and value pairs in the resulting literal and leaves those definitions in place.
 
 ### Checking a complete record from raw terms
 

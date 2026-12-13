@@ -4,7 +4,8 @@ module NestedExpansion where
 
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
-open import RawConversion true using (U; Steps; stop; _then_; stay)
+open import RawConversion true using (U; Steps; stop; _then_; equal)
+open import RawExchange true using (reduces)
 open import RawDefinitions true using (Env; expand; empty; assume; define; expandShift)
 open import RawTyping true using (env; param; hereP; hereD; skipP; skipD)
 open import NestedApplications using (In; compose)
@@ -52,7 +53,7 @@ typed (assignment (local✓ {Γ} {v = v} g a x)) (skipD {B = B} p)
 after (assignment _) = var
 codes (assignment _) = var
 proper (assignment _) _ = index
-atIndex (assignment {Γ} _) i rewrite subId var (λ _ → refl) (expand (env Γ) i) | once (env Γ) i = stay _
+atIndex (assignment {Γ} _) i rewrite subId var (λ _ → refl) (expand (env Γ) i) | once (env Γ) i = reduces equal
 
 formedResult : ∀ {Γ T i x} → Valid Γ → Γ ⊢ T ∶ U i → Steps (sub (expand (env Γ)) T) x →
                Γ ⊢ x ∶ U i

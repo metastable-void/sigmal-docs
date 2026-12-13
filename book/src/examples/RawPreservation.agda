@@ -152,15 +152,21 @@ lookupValue (local✓ g a x) (skipD p) (pastDef q) = renameTyped weakenD (lookup
 
 -- Move a resolved initializer together with its key. Every later type sees
 -- exactly the same term when the declaration specializes its tail.
-exchangeEntries : ∀ {e Γ js ks xs R} (s : X.Swap js ks) → Entries e Γ js xs R →
-                  Entries e Γ ks (X.swap s xs) R
-exchangeEntries s complete = complete
-exchangeEntries {e} {Γ} {ks = ks} {xs} s (value {k} {A} {B} p x rest) =
-  insert (X.move s p) x (exchangeEntries s rest) (X.same s p xs)
-  where
-    insert : (q : Select k ks) → ∀ {v} → Γ ⊢ v ∶ A → Entries e Γ ks (X.swap s xs) (B [ v ]) →
-             pick q (X.swap s xs) ≡ v → Entries e Γ ks (X.swap s xs) (RCons e k A B)
-    insert q y ys refl = value q y ys
+module Swapping (C : Env → Term → Term → Set) where
+  private
+    module J = Judgments C
+
+  exchangeEntries : ∀ {e Γ js ks xs R} (s : X.Swap js ks) → J.Entries e Γ js xs R →
+                    J.Entries e Γ ks (X.swap s xs) R
+  exchangeEntries s J.complete = J.complete
+  exchangeEntries {e} {Γ} {ks = ks} {xs} s (J.value {k} {A} {B} p x rest) =
+    insert (X.move s p) x (exchangeEntries s rest) (X.same s p xs)
+    where
+      insert : (q : Select k ks) → ∀ {v} → J._⊢_∶_ Γ v A → J.Entries e Γ ks (X.swap s xs) (B [ v ]) →
+               pick q (X.swap s xs) ≡ v → J.Entries e Γ ks (X.swap s xs) (RCons e k A B)
+      insert q y ys refl = J.value q y ys
+
+open Swapping In public
 
 -- When an initializer changes, its successors see a convertible row.
 retarget : ∀ {e h Γ js xs R S ks i} → Entries e Γ js xs R → Row h Γ ks S i →

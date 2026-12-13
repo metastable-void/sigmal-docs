@@ -17,7 +17,7 @@ open import NestedFields using (distinct; matches; generic; lookup; entry)
 open import NestedTyping
 open import NestedApplications using (In; reverse; compose)
 open import NestedTransport using (argument; subRow)
-open import NestedPreservation using (retarget)
+open import NestedPreservation using (retarget; one)
 open import NestedProjection using (selected; found)
 open import NestedReduction using (validType)
 open import NestedHeads using (Exposes; declaration; asRow)
@@ -76,7 +76,7 @@ rebuild {xs = xs} g (column {B = B} _ a d) typed with typed a head
   let v = convert x a p in
   value q v (retarget g
     (rebuild g (subRow (argument g t) d) (λ b f → typed b (next f)))
-    (subRow (argument g v) d) (singleStep (stay B) (projectβ q (stayFields xs))))
+    (subRow (argument g v) d) (one (singleStep (stay B) (projectβ q (stayFields xs)))))
 
 -- Refutation must exclude an introduction using any other presentation.
 inputs : ∀ {Γ ks R i js T xs A} → Valid Γ → Row on Γ ks R i → In (env Γ) T R →

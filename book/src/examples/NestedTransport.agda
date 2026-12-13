@@ -5,10 +5,11 @@ module NestedTransport where
 open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Sigma using (fst; snd; _,_)
 open import RawTerms true
-open import RawConversion true using (Path; stop; _then_; renStep; subStep; stay; _⇒_; confluent; meet; both)
-open import RawDefinitions true using (expand; expandShift; dropRaised)
-open import RawExchange true using (renamed; unchanged)
-open import DeclarationOrder using (module MapTerms)
+open import RawConversion true using (Path; stop; _then_; renStep; subStep; stay; _⇒_; confluent; meet; both;
+  append; equal; step)
+open import RawDefinitions true using (expand; expandShift; dropRaised; atVariables; renameAll)
+open import RawExchange true using (renamed; unchanged; Converts; reduces; meet-up-to-order; via; across; invert)
+open import DeclarationOrder using (module MapTerms; transport)
 open import RawTyping true using (Context; param; local; env; Lookup; hereP; skipP; hereD; skipD;
   Renames; module Renames; liftP; liftD; weakenP; weakenD; module Renaming; module Substitution)
 open import DeclarationCode using (Related; extend; index; module Rename; module Substitute)
@@ -75,12 +76,17 @@ weakerP = moves weakenP (λ _ → refl)
 weakerD : ∀ {Γ A v} → Moves Γ (local Γ A v) suc
 weakerD = moves weakenD (λ _ → refl)
 
--- If expansion has already reduced one side, the two forward paths
--- from its old value meet. Only their common endpoint needs a code.
+-- The intermediate terms of an untyped conversion can lack codes.
+-- Move both paths to a common reduct, then transport its code by key.
+alongConversion : ∀ {t u v} → Converts t u → Meets t v → Meets u v
+alongConversion p h@(join a c _ _ _) with meet-up-to-order p
+... | via l order r with confluent l a
+...   | meet _ b d with across order b | push c d
+...     | _ , both q perm | _ , both e _ with transport e perm
+...       | _ , both f ord = compose (join (append r q) f (invert ord) e (append a d)) h
+
 advance : ∀ {t u v} → t ⇒ u → Meets t v → Meets u v
-advance p h@(join a c _ _ _) with confluent a (p then stop)
-... | meet _ b d with push c b
-...   | _ , both e _ = compose (join d e stop e (p then d)) h
+advance p = alongConversion (reduces (step p))
 
 -- The substitution after expansion may differ from the one on source
 -- terms. Only its images need codes, including images beyond the context.
@@ -90,15 +96,15 @@ record Gives (Γ Δ : Context) (σ : Sub) : Set where
     after : Sub
     codes : Sub
     proper : Related after codes
-    atIndex : ∀ i → sub after (expand (env Γ) i) ⇒ sub (expand (env Δ)) (σ i)
+    atIndex : ∀ i → Converts (sub after (expand (env Γ) i)) (sub (expand (env Δ)) (σ i))
 open Gives
 
 commute : ∀ {Γ Δ σ} (m : Gives Γ Δ σ) t →
-          sub (after m) (sub (expand (env Γ)) t) ⇒ sub (expand (env Δ)) (sub σ t)
+          Converts (sub (after m) (sub (expand (env Γ)) t)) (sub (expand (env Δ)) (sub σ t))
 commute {Γ} {Δ} {σ} m t
   rewrite subSub (after m) (expand (env Γ)) (λ i → sub (after m) (expand (env Γ) i)) (λ _ → refl) t
         | subSub (expand (env Δ)) σ (λ i → sub (expand (env Δ)) (σ i)) (λ _ → refl) t =
-    subStep _ _ (atIndex m) (stay t)
+    atVariables _ _ (atIndex m) t
 
 raisedImage : ∀ σ v → sub (liftS inner σ) (ren suc v) ≡ ren suc (sub σ v)
 raisedImage σ = expandShift σ (liftS inner σ) (λ _ → refl)
@@ -110,10 +116,10 @@ typed (giveP {σ = σ} A m) (skipP {B = B} p)
 after (giveP A m) = liftS inner (after m)
 codes (giveP A m) = liftS inner (codes m)
 proper (giveP A m) = extend inner (proper m)
-atIndex (giveP A m) zero = stay _
+atIndex (giveP A m) zero = reduces equal
 atIndex (giveP {Γ} {Δ} {σ} A m) (suc i)
   rewrite raisedImage (after m) (expand (env Γ) i) | raisedImage (expand (env Δ)) (σ i) =
-  renStep suc (atIndex m i)
+  renameAll suc (atIndex m i)
 
 giveD : ∀ {Γ Δ σ} A v → Gives Γ Δ σ →
         Gives (local Γ A v) (local Δ (sub σ A) (sub σ v)) (liftS inner σ)
@@ -124,15 +130,15 @@ after (giveD A v m) = liftS inner (after m)
 codes (giveD A v m) = liftS inner (codes m)
 proper (giveD A v m) = extend inner (proper m)
 atIndex (giveD {Γ} A v m) zero
-  rewrite raisedImage (after m) (sub (expand (env Γ)) v) = renStep suc (commute m v)
+  rewrite raisedImage (after m) (sub (expand (env Γ)) v) = renameAll suc (commute m v)
 atIndex (giveD {Γ} {Δ} {σ} A v m) (suc i)
   rewrite raisedImage (after m) (expand (env Γ) i)
         | expandShift (expand (env Δ)) (expand (env (local Δ (sub σ A) (sub σ v)))) (λ _ → refl) (σ i) =
-  renStep suc (atIndex m i)
+  renameAll suc (atIndex m i)
 
 giveEq : ∀ {Γ Δ σ t u} → Gives Γ Δ σ → In (env Γ) t u → In (env Δ) (sub σ t) (sub σ u)
-giveEq {t = t} {u} m p = reverse (advance (commute m u)
-  (reverse (advance (commute m t) (replace (proper m) p))))
+giveEq {t = t} {u} m p = reverse (alongConversion (commute m u)
+  (reverse (alongConversion (commute m t) (replace (proper m) p))))
 
 open Substitution In Gives typed giveP giveD (λ {t = t} {u} m → giveEq {t = t} {u} m) public
 
@@ -142,9 +148,9 @@ typed (argument {x = x} g t) (skipP {B = B} p) rewrite dropRaised x B = variable
 after (argument {Γ} {x = x} g t) = single (sub (expand (env Γ)) x)
 codes (argument g t) = single (fst (expandedTerm g t))
 proper (argument g t) = singleCode (snd (expandedTerm g t))
-atIndex (argument g t) zero = stay _
+atIndex (argument g t) zero = reduces equal
 atIndex (argument {Γ} {x = x} g t) (suc i)
-  rewrite dropRaised (sub (expand (env Γ)) x) (expand (env Γ) i) = stay _
+  rewrite dropRaised (sub (expand (env Γ)) x) (expand (env Γ) i) = reduces equal
 
 initializer : ∀ {Γ A v} → Valid Γ → Γ ⊢ v ∶ A → Gives (local Γ A v) Γ (single v)
 typed (initializer {A = A} {v} g t) hereD rewrite dropRaised v A = t
@@ -153,5 +159,5 @@ after (initializer g t) = after (argument g t)
 codes (initializer g t) = codes (argument g t)
 proper (initializer g t) = proper (argument g t)
 atIndex (initializer {Γ} {v = v} g t) zero
-  rewrite dropRaised (sub (expand (env Γ)) v) (sub (expand (env Γ)) v) = stay _
+  rewrite dropRaised (sub (expand (env Γ)) v) (sub (expand (env Γ)) v) = reduces equal
 atIndex (initializer g t) (suc i) = atIndex (argument g t) (suc i)
