@@ -81,6 +81,7 @@ The first profile’s [primitive signature](core/index.md#the-primitive-signatur
 
 | Carrier | What to check |
 | --- | --- |
+| `Sym` | A [structural family with three type parameters](core/symbols.md#checking-a-symbol-family-before-linking) separates the site type from the numeric payload. [Tracking a returned site](core/symbols.md#where-a-returned-local-key-comes-from) assumes the computation respects renaming. The profile still needs to supply the three types and account for site binders across units. |
 | `Nat` | The [profile bootstrap](core/kernel.md#checking-nat-before-elaborating-source-numerals) identifies the carrier before source numerals can use it. The [natural-number unit](core/kernel.md#recognizing-an-imported-natural-number-type) has two distinct sites. Its fixture checks constructor keys and proves that recognition recovers the designated site. [Natural-number elimination](core/kernel-inductives.md#natural-numbers) gives the equations for compressed numerals. |
 | [Standard `Bool`](core/kernel-inductives.md#standard-bool) | The constructors and eliminator use the same designated brand. |
 | [`Unit`](core/kernel-inductives.md#unit) | Check the constructor, recursor and [implicit result](core/kernel-inductives.md#checking-an-implicit-result) even when a local binding shadows `unit`. A [result indexed by `Unit`](core/kernel-inductives.md#checking-a-result-indexed-by-unit) exercises elimination on an unknown input and reduction at the constructor. |

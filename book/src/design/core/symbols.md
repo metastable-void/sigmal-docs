@@ -80,7 +80,43 @@ The [reader](../../examples/FirstLabels.agda) works on constructor forms after n
 
 The same sequence can supply text or bytes. Write `C 256 E` for the sequence whose only count is 256. Reading it as text gives U+0100. Reading it as bytes fails because an octet can hold at most 255. For every finite sequence, the proof checks that reading its constructor term gives the same result as validating the counts directly. Conversely, re-encoding an accepted text or byte sequence recovers the entire constructor term, including the positions of its references.
 
-These two families illustrate one possible dependency order. The [first kernel profile](index.md#the-primitive-signature-of-the-first-profile) still needs checked definitions of `Sym` and `TextSym`, including an account of how a local key refers to a verified site. The proof uses the model above for the public text constructor.
+These two families illustrate one possible dependency order. The proof uses the [model above](#a-natural-number-inside-a-symbol) for the public text constructor.
+
+### Checking a symbol family before linking
+
+Suppose a producer knows just one local site, `a`. If it declares a type `Site` with `a` as its only constructor, an exhaustive match proves that every `x : Site` equals `a`. A linker that extends the declaration with a second constructor `b` loses that proof. Applying the old theorem to `b` would equate two distinct constructors.
+
+The [Agda experiment](../../examples/SiteParameters.agda) checks this counterexample and tries a different representation. Starting in the empty context, the checker validates `Count` and `Sequence` as above, then one structural family `Key`. Its three uniform parameters stand for validated text, validated bytes and local sites. Each has type `U 0`. The four constructor labels are closed text keys.
+
+```text
+Key t b s : U 0
+T t b s : t     -> Key t b s
+N t b s : Count -> Key t b s
+B t b s : b     -> Key t b s
+L t b s : s     -> Key t b s
+```
+
+In a client, bind `t`, `b`, `s` and two site values `x y : s`. Both `L t b s x` and `L t b s y` check. Apply an abstract family `D : Key t b s -> U 0` to these keys. Using `x` twice gives the same type. Replacing one occurrence with `y` makes conversion fail.
+
+Let `Z` be the zero of `Count`. The checker accepts `N t b s Z` and rejects `L t b s Z`. Choosing `Count` as the site type would let anyone supply a number as a site. The fixture accepts `L t b Count Z` at `Key t b Count` and rejects it at `Key t b s` with `s` abstract.
+
+Once the checker has [verified the origins](#checking-the-local-references-in-an-interface), it can renumber sites. The fixture proves that a map between site representations preserves every closed key comparison exactly when the map is injective. This applies to the sites themselves. Several private slots can still name one site.
+
+The [profile](index.md#the-primitive-signature-of-the-first-profile) still needs concrete text and byte carriers, a way to bind the verified sites of separately checked units, and checked definitions of `Sym` and `TextSym`. Comparing resolved keys in the checker gives a program no new reduction rule for equality on an abstract type.
+
+#### Where a returned local key comes from
+
+Consider a computation that returns one symbol. Collect its site inputs in a list, including its own introductions and sites from imports, arguments and captured values. Keep all other inputs fixed.
+
+Add one possible site to the representation. Suppose that for every injective renaming into this larger set, renaming the inputs and running the computation gives the same key as renaming the original result. The [proof of `Origin.used`](../../examples/SiteParameters.agda) shows that if the result is a local key, its site occurs in the list. In particular, an empty list rules out a local result.
+
+To see why, suppose a result names a missing site `a`. Compare two renamings. One keeps every site in place. The other sends only `a` to the extra site. They give identical inputs but would require different results.
+
+The extra site matters. With just one site `a`, a function that always returns `a` respects every permutation, even on an empty input list. The fixture proves that no extension of this function can satisfy the condition above.
+
+The experiment also supplies a comparison function for each representation. With these as inputs, `Choice.follows` proves the renaming property for a function that returns the first site if the first two agree, and the numeric key zero otherwise.
+
+This is a sufficient condition for a single symbol result. The proof assumes the renaming property for the computation under study. Membership alone cannot tell the client which input the producer was supposed to return.
 
 ## Identity of a local symbol
 
