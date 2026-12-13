@@ -113,6 +113,28 @@ A level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by 
 
 A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic because no such proof decides it. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
 
+### Two successive natural-number arguments
+
+For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. Consider the corresponding product with an outer parameter `f : Nat -> Nat -> Nat`.
+
+```sigmal
+(i : Nat) -> (j : Nat) -> $ { f i j }
+```
+
+Fix `i`. The inner product has level `supNat(j. S (f i j))`. To check the outer product, first ask whether this level still depends on `i`. If it does, the [unary rule](#checking-a-symbolic-product-level) requires a pointwise finite body.
+
+| Normal form of `f i j` | Inner level | Outcome for the outer product |
+| --- | --- | --- |
+| `7` | 8 | Level 8 |
+| `i` | `S i` | Level ω |
+| `j` | ω | Level ω, independent of `i` |
+| `h j` for an outer `h` | `supNat(j. S (h j))` | Keep that same level. It is independent of `i`. |
+| `f i j` for an unknown `f` | `supNat(j. S (f i j))` | The inner level may depend on `i` and may be infinite. The current rule cannot form the outer product. |
+
+For example, take `f 0 j = 0` and `f (S k) j = j`. At `i = 0`, every universe in the row has level 1. At `i = 1`, the levels are 1, 2, 3, …, with least upper bound ω. Looking down any fixed column `j` gives a finite maximum of `j + 1`. No single finite number bounds all the columns.
+
+The [level model](../../examples/LevelModel.agda) proves these bounds. It also shows that for any table of finite levels, given a least upper bound for each row, a level bounds all the entries exactly when it bounds all the row bounds. The two calculations therefore have the same least upper bound whenever one exists. Extending [joint bounds to products](../open-questions.md#joint-bounds-for-successive-arguments) remains open.
+
 ### A symbolic bound over a finite enumeration
 
 Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. A finite-enumeration bound can therefore serve as the finite body of another such bound, as in [a family with two flags](kernel-inductives.md#a-level-chosen-by-two-flags). An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.

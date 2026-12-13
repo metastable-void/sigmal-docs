@@ -92,3 +92,54 @@ max-successor : ∀ k → max k (suc k) ≡ suc k
 max-successor zero = refl
 max-successor (suc k) with max k (suc k) | max-successor k
 ... | _ | refl = refl
+
+-- A row bound can itself be infinite. Grouping finite entries by row
+-- preserves all upper bounds whenever the row suprema exist.
+≤-trans : ∀ {a b c} → a ≤ b → b ≤ c → a ≤ c
+≤-trans z≤ _ = z≤
+≤-trans (s≤ p) (s≤ q) = s≤ (≤-trans p q)
+
+⊑-trans : ∀ {a b c} → a ⊑ b → b ⊑ c → a ⊑ c
+⊑-trans (fin-fin p) (fin-fin q) = fin-fin (≤-trans p q)
+⊑-trans (fin-fin _) fin-omega = fin-omega
+⊑-trans fin-omega (omega-omega _) = fin-omega
+⊑-trans (omega-omega p) (omega-omega q) = omega-omega (≤-trans p q)
+
+module Rows (f : Nat → Nat → Nat) (row : Nat → Lv)
+            (tight : ∀ i → Supremum (f i) (row i)) where
+  collect : ∀ {b} → (∀ i → Bound (f i) b) → ∀ i → row i ⊑ b
+  collect cover i = Supremum.least (tight i) _ (cover i)
+
+  expand : ∀ {b} → (∀ i → row i ⊑ b) → ∀ i → Bound (f i) b
+  expand cover i j = ⊑-trans (Supremum.bounds (tight i) j) (cover i)
+
+module TwoInputs where
+  level : Nat → Nat → Nat
+  level zero j = 1
+  level (suc _) j = j + 1
+
+  row : Nat → Lv
+  row zero = fin 1
+  row (suc _) = omega+ 0
+
+  rows : ∀ i → Supremum (level i) (row i)
+  rows zero = constant 1
+  rows (suc _) = inside
+
+  -- For fixed j the second row attains the bound, even when j is zero.
+  columns : ∀ j → Supremum (λ i → level i j) (fin (j + 1))
+  columns j = supremum covers (λ b p → p 1)
+    where
+    first : ∀ n → 1 ≤ (n + 1)
+    first zero = s≤ z≤
+    first (suc n) = s≤ z≤
+
+    covers : Bound (λ i → level i j) (fin (j + 1))
+    covers zero = fin-fin (first j)
+    covers (suc i) = fin-fin (≤-refl _)
+
+  upper : ∀ i → Bound (level i) (omega+ 0)
+  upper _ _ = fin-omega
+
+  least : ∀ {b} → (∀ i → Bound (level i) b) → omega+ 0 ⊑ b
+  least p = Rows.collect level row rows p 1
