@@ -239,6 +239,16 @@ Lowering the result level to `u` makes the stored `A : $ { u }` too large. Even 
 
 In `firstOr`, the caller has supplied `u` before the match. Its motive returns the type `$ { u }` for every length and scrutinee, so the motive level is `S u` throughout. The `More` branch returns the stored carrier and the empty branch returns the fallback. The fixture checks the nonempty computation with `u = f n` still open, and instances at zero and one. [Checked recursive family and bound counterexample](../../examples/IndexedLevelProposal.agda)
 
+#### Checking the storage bound for `More`
+
+Consider a reader checking a declaration with the recorded split `u | len`. Let the family result be `$ { e }` and the fields of `More` be `k : Nat`, `A : $ { t }`, and `rest : Tele p k`. The reader must establish that `p` converts to `u` before it assigns the tail level `e`. It derives the level of the middle field from its type. Storing `A` requires `S t`, even when no branch uses it. For `e = S u`, the proposed tail `Tele 0 k` has level one and fits the storage bound. It still fails because `0` does not convert to the parameter `u`.
+
+For this example the [level checker](../../examples/UniformFieldLevels.agda) takes `e` in the scope of `u, len` and `t, p` in the scope of `u, k`. It assumes the reader has identified the standard `Nat`, zero, and successor. It checks each term before normalization. For example, a function can discard `len` in a well-typed call. Passing a type in place of that natural number still fails.
+
+After normalization the fixture handles zero, `u`, and any finite sequence of successors of either. It decides whether `max(0, max(S t, e)) = e` holds for every value of `u`. Each successful comparison supplies a proof. Each failure refutes the bound. For `t = 0` the bound holds at `e = S u` and fails at `e = u` because of the instance `u = 0`. A surviving `len` in `e` fails the scope check. A surviving `k` in `t` would require storing a type at an arbitrarily large level for a fixed `u`.
+
+This check covers `More` with one uniform level parameter. It assumes the recorded split and leaves general field telescopes and levels containing a stuck recursor to the full declaration checker. [Scope of a level in a proof package](../checked-interfaces.md#a-level-that-is-a-term)
+
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
 

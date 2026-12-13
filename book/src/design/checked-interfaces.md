@@ -481,6 +481,18 @@ The fixture puts thirteen literals in the place of the identity proof’s eviden
 
 A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The identity replay fixture requires numeral levels and reports incomplete replay for form 20. Level ω is inferred and has no written form.
 
-A family header can carry a universe at a parameter level in form 20. Replay checks that the level belongs to the [uniform parameter context](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) and that all stored fields fit there. A variable can be in scope under an index binder in the encoded header and still fail this formation rule. Forms 12 and 17 encode the motive level as an unsigned integer. They can carry a match specialized to a numeral. Encoding a match whose motive level still depends on a parameter remains open.
+A family header can carry a universe at a parameter level in form 20. Replay checks that the level belongs to the [uniform parameter context](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) and that all stored fields fit there. A variable can be in scope under an index binder in the encoded header and still fail this formation rule.
+
+For example, take a form 20 fragment in a telescope with five binders, in order `Nat, Z, S, u, len`. Assume the first three denote the standard natural-number type and its constructors. The last two are the header of `Tele`, with just `u` uniform. In the table, variable 0 is the nearest binder.
+
+| Fragment | Scope check | Family result |
+| --- | --- | --- |
+| `[20, [5, [0, 2], [0, 1]]]` | `S u` is in scope. | The level survives removal of `len`. |
+| `[20, [5, [0, 2], [0, 0]]]` | `S len` is in scope. | The level refers to an index. |
+| `[20, [5, [0, 2], [0, 5]]]` | There is no variable 5. | Checking stops at the scope error. |
+
+The Rust fixture decodes these fragments and checks scope. A separate [Agda fixture](core/kernel-inductives.md#checking-the-storage-bound-for-more) checks the first two level terms in the stated context. Full package replay would also have to verify the bindings that supply the standard type and constructors.
+
+Forms 12 and 17 encode the motive level as an unsigned integer. They can carry a match specialized to a numeral. Encoding a match whose motive level still depends on a parameter remains open.
 
 Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.

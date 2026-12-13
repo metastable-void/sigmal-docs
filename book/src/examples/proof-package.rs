@@ -760,7 +760,7 @@ mod tests {
             read(&bytes(&Array(package)))
         };
         let (unary, bound) = (node(10, vec![Uint(0)]), node(20, vec![node(0, vec![Uint(0)])]));
-        // Under a binder the level may name it. The replay model stops at finite levels.
+        // The binder supplies scope. Only a type checker can tell whether it supplies Nat.
         assert!(with(node(4, vec![unary, bound.clone()])).is_ok());
         let zero = node(11, vec![Uint(0), Array(vec![Uint(0), Text("Zero".into())])]);
         let closed = with(node(20, vec![zero])).unwrap();
@@ -768,6 +768,19 @@ mod tests {
         assert!(with(bound).unwrap_err().contains("variable out of scope"));
         let one = node(19, vec![Array(vec![Uint(0)]), Uint(1)]);
         assert!(with(node(20, vec![one])).unwrap_err().contains("form 2"));
+    }
+
+    #[test]
+    fn level_scope_before_the_parameter_split() {
+        // N, Z, S, u, len as in UniformFieldLevels. Both u and len are in scope here.
+        let header = Scope { families: &[], visible: 0, definitions: 0, locals: 5 };
+        for i in [0, 1, 5] {
+            let input = [0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i];
+            let level = decode(&input).unwrap();
+            let var = |slot| node(0, vec![Uint(slot)]);
+            assert_eq!(level, node(20, vec![node(5, vec![var(2), var(u64::from(i))])]));
+            assert_eq!(header.term(&level).is_ok(), i < 5);
+        }
     }
 
     #[test]
