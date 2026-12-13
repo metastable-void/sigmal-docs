@@ -331,5 +331,17 @@ cat >> SourceRun.agda <<'AGDA'
 
   tooSmall : L.check 0 atZero L.u L.u ≡ invalid
   tooSmall = refl
+
+  hiddenIndex : L.check 1 ignoreIndex L.u L.u ≡ L.check 0 atParameter L.u L.u
+  hiddenIndex = refl
+
+  needReduction : L.underNat 0 ignoreIndex ≡ FamilyConstructors.unfinished
+  needReduction = refl
+
+  retainedIndex : L.underNat 1 useIndex ≡ invalid
+  retainedIndex = refl
+
+  wrongInitializer : L.underNat 1 ignoreFunction ≡ invalid
+  wrongInitializer = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda

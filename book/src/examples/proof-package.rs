@@ -2,8 +2,8 @@
 //! Test with `rustc --edition=2021 --test proof-package.rs -o check-package`.
 //! As a program it prints the closed identity package: hex by default, or the
 //! term text of the Agda replay fixture with `--agda`.
-// shortcut: `to_agda` prints only var, U, and app terms and assumes a family
-// never refers to another family's constructors; extend it with the replay model.
+// shortcut: the Agda printer pairs leading definition lambdas with explicit products.
+// Extend it when replay can reconstruct annotations for other lambdas.
 
 include!("cbor-items.rs");
 
@@ -512,6 +512,8 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
         [Uint(0), Uint(i)] => format!("(var {i})"),
         [Uint(2), Uint(l)] => format!("(U {l})"),
         [Uint(5), f, a] => format!("(App {} {})", agda_term(f, slots, locals)?, agda_term(a, slots, locals)?),
+        [Uint(6), ty, value, body] => format!("(Let {} {} {})",
+            agda_term(ty, slots, locals)?, agda_term(value, slots, locals)?, agda_term(body, slots, locals + 1)?),
         [Uint(1 | 10 | 11), ..] => global(t)?,
         [Uint(18), zero, successor, Uint(n)] if *n <= 65_536 => {
             let open = format!("(App {} ", agda_term(successor, slots, locals)?);
@@ -529,13 +531,16 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
 }
 
 // Tele's header follows Nat, Zero and S. The assumed split is [u | len].
-fn successor_level(i: u8) -> Checked<String> {
-    let input = [0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i];
-    let form = decode(&input)?;
+fn header_level(input: &[u8]) -> Checked<String> {
+    let form = decode(input)?;
     let header = Scope { families: &[], visible: 0, definitions: 0, locals: 5 };
     header.term(&form)?;
     let [Uint(20), level] = list(&form)? else { return Err("term level expected".into()) };
     agda_term(level, &[], header.locals)
+}
+
+fn successor_level(i: u8) -> Checked<String> {
+    header_level(&[0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i])
 }
 
 /// Prints the package as the term text that the Agda replay fixture reads.
@@ -754,6 +759,11 @@ fn main() {
         for (name, i) in [("atParameter", 1), ("atIndex", 0), ("atFunction", 2), ("atZero", 3)] {
             println!("  {name} = {}", successor_level(i).unwrap());
         }
+        // let x : Nat = value in S arg. Only arg and the successor lie under x.
+        for (name, value, arg) in [("ignoreIndex", 0, 2), ("useIndex", 0, 0), ("ignoreFunction", 2, 2)] {
+            let input = [0x82, 20, 0x84, 6, 0x82, 0, 4, 0x82, 0, value, 0x83, 5, 0x82, 0, 3, 0x82, 0, arg];
+            println!("  {name} = {}", header_level(&input).unwrap());
+        }
         return;
     }
     if std::env::args().any(|a| a == "--literal-checks") {
@@ -956,6 +966,11 @@ mod tests {
             assert_eq!(successor_level(i).unwrap(), format!("(App (var 2) (var {i}))"));
         }
         assert!(successor_level(5).unwrap_err().contains("variable out of scope"));
+
+        // The same global reference gains a slot only in the body.
+        let global = node(10, vec![Uint(0)]);
+        let binding = node(6, vec![node(2, vec![Uint(0)]), global.clone(), global.clone()]);
+        assert_eq!(agda_term(&binding, &[global], 2).unwrap(), "(Let (U 0) (var 2) (var 3))");
     }
 
     #[test]

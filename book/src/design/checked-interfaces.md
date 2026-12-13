@@ -537,7 +537,9 @@ For example, take a form 20 fragment in a telescope with five binders, in order 
 | `[20, [5, [0, 2], [0, 3]]]` | `S Z` is in scope. | Level 1 is well formed. The field `A` needs level 2 already at `u = 1`. |
 | `[20, [5, [0, 2], [0, 5]]]` | There is no variable 5. | Checking stops at the scope error. |
 
-The [identity script](../examples/check-identity-source.sh) passes the four in-scope terms from the Rust decoder to the [Agda checker for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more). It also checks the exact binder references for `S u` and `S len`. This test supplies the context, parameter split, and constructor fields. Full package replay would have to establish those inputs, including the [identity of the standard `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). The identity example’s structural `Unary` cannot stand in for it.
+Now consider `[20, [6, [0, 4], [0, 0], [5, [0, 3], [0, 2]]]]`. The level expression binds `x : Nat = len` and returns `S u`. Only the body of form 6 sees `x`, so `S` and `u` move one slot farther away. After checking the binding, the checker can reduce the body to `S u` and remove `len`. Without a reduction step the check is unfinished. Changing the body to `S x` leaves `S len` and fails. Changing only the initializer to `S` fails even though the body ignores `x`.
+
+The [identity script](../examples/check-identity-source.sh) passes these in-scope terms from the Rust decoder to the [Agda checker for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more). It also checks the exact binder references for `S u` and `S len`. This test supplies the context, parameter split, and constructor fields. Full package replay would have to establish those inputs, including the [identity of the standard `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). The identity example’s structural `Unary` cannot stand in for it.
 
 Forms 12 and 17 also encode the motive level as an unsigned integer. Version 1 cannot express a motive level above 2⁶⁴ − 1 or one that still depends on a parameter.
 
