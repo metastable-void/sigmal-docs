@@ -4,7 +4,7 @@ module FunctionSelectors where
 
 open import FunctionTerms
 open import FunctionConversion using (U; One; Empty; equal; inside; here; contractApp; contractLet)
-open import LocalDefinitions using (In; raw; reverse; trans; expand; substIn)
+open import LocalDefinitions using (In; raw; reverse; trans; expand; substIn; dropRaised)
 open import FunctionTyping
 open import FunctionNormalization using (Finished; finished; sortShape; piShape; absurd;
                                          Terminates; allSteps; advance; halt; next)
@@ -189,13 +189,67 @@ uniform level {f} target proof = pick (binary level target proof)
     pick (At.selects (suc zero) _ eq) = chooses first (applyAt {1} eq)
     pick (At.selects (suc (suc i)) (s≤ (s≤ ())) eq)
 
+-- Specializations of the imported identity at a finite level and its successor.
+module TwoLevels {u : Nat} {Γ : Context} {A x f g : Term}
+                 (a : Γ ⊢ A ∶ U u) (v : Γ ⊢ x ∶ A)
+                 (small : Γ ⊢ f ∶ unaryType u) (large : Γ ⊢ g ∶ unaryType (suc u)) where
+  number = App (App f A) x
+  selected = App (App g (U u)) A
+  again = App f selected
+
+  -- The codomain of the inner arrow is the weakened carrier.
+  call : ∀ {B y h i} → Γ ⊢ h ∶ unaryType i → Γ ⊢ B ∶ U i → Γ ⊢ y ∶ B →
+         Γ ⊢ App (App h B) y ∶ B
+  call {B} {y} fn b w with apply′ (apply′ fn b) w
+  ... | p rewrite dropRaised y B = p
+
+  typed-number : Γ ⊢ number ∶ A
+  typed-number = call small a v
+
+  typed-selected : Γ ⊢ selected ∶ U u
+  typed-selected = call large (universe′ u) a
+
+  partial : Γ ⊢ again ∶ Pi selected (ren suc selected)
+  partial = apply′ small typed-selected
+
+  necessary : Γ ⊢ number ∶ selected → In (env Γ) selected A
+  necessary assigned = unique assigned typed-number
+
+  sufficient : In (env Γ) selected A → Γ ⊢ number ∶ selected
+  sufficient p = convert typed-number typed-selected (reverse p)
+
+  returned : Γ ⊢ number ∶ selected → Γ ⊢ App again number ∶ A
+  returned assigned = convert (call small typed-selected assigned) a (necessary assigned)
+
+identityAt : Nat → Term
+identityAt u = Lam (U u) (Pi (var 0) (var 1)) (Lam (var 0) (var 1) (var 0))
+
+identityTyped : ∀ {Γ} u → Γ ⊢ identityAt u ∶ unaryType u
+identityTyped u = lambda (universe′ u) (product (variable′ hereP) (variable′ (skipP hereP)))
+                         (lambda (variable′ hereP) (variable′ (skipP hereP)) (variable′ hereP))
+
+identityCall : ∀ {Γ} u A x → In Γ (App (App (identityAt u) A) x) x
+identityCall u A x = trans (appEq (asEquation betaR) (raw equal)) (asEquation betaR)
+
+module Transparent {u : Nat} {Γ : Context} {A x : Term} (a : Γ ⊢ A ∶ U u) (v : Γ ⊢ x ∶ A) where
+  open TwoLevels a v (identityTyped u) (identityTyped (suc u))
+
+  answer : Γ ⊢ number ∶ selected
+  answer = sufficient (identityCall (suc u) (U u) A)
+
+  result : Γ ⊢ App again number ∶ A
+  result = returned answer
+
+  computes : In (env Γ) (App again number) x
+  computes = trans (identityCall u selected number) (identityCall u A x)
+
 -- E : U 0, x : E. Applying f at the carrier U 0 produces a type for x.
 module Example where
   open import FunctionNormalization using (outcome; accepted; rejected; module WithBudget)
   open WithBudget 4 using (replay)
 
   base = arguments 0 1
-  id1 = Lam (U 1) (Pi (var 0) (var 1)) (Lam (var 0) (var 1) (var 0))
+  id1 = identityAt 1
   expected = App (App (var 0) (U 0)) (var 2)
 
   checked-body : outcome (replay (local base (unaryType 1) id1) expected (var 1)) ≡ accepted

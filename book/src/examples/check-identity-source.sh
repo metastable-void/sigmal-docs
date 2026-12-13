@@ -577,6 +577,125 @@ check_level_source fixed.sigmal "$api_source" "$client" level
 sed 's/Count 3/Count 4/' "$client" > four.sigmal
 check_level_source "$id_source" "$api_source" four.sigmal value
 
+# Send the same resolved uses through the finite checker after specialization.
+sed 's/^again answer$/number/' "$client" > annotated.sigmal
+sed 's/0 Count/1 Count/; s/\.id 1 (/.id 0 (/; s/0 Selected/1 Selected/' "$client" > swapped.sigmal
+sed 's/: Selected = number/: Selected = Count/' "$client" > wrong-value.sigmal
+sed 's/: Selected = number/: $ { 0 } = number/' "$client" > wrong-type.sigmal
+cat > LevelReplay.agda <<'AGDA'
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+module LevelReplay where
+
+open import FunctionTerms
+open import FunctionConversion using (U)
+open import FunctionTyping using (Context; local; param)
+open import FunctionBinders using (abstraction; bind; result)
+open import FunctionSelectors using (unaryType; identityAt)
+open import UniformFieldLevels using (normal; standard)
+open import FamilyConstructors using (Result; ready; invalid)
+
+-- The context supplies N, zero and successor, then the two specializations.
+numeral : Nat → Term → Term → Term
+numeral zero z s = z
+numeral (suc n) z s = App s (numeral n z s)
+
+AGDA
+finite_client() {
+    ./read-levels --finite "${3:-$id_source}" "$api_source" "$2" > generated.term
+    printf '\nmodule %s where\n' "$1" >> LevelReplay.agda
+    sed 's/^/  /' generated.term >> LevelReplay.agda
+}
+finite_client Full "$client"
+finite_client Prefix prefix.sigmal
+finite_client Annotated annotated.sigmal
+finite_client Lowered lowered.sigmal
+finite_client Swapped swapped.sigmal
+finite_client WrongValue wrong-value.sigmal
+finite_client WrongType wrong-type.sigmal
+finite_client Four four.sigmal
+finite_client Fixed "$client" fixed.sigmal
+cat >> LevelReplay.agda <<'AGDA'
+
+open Full
+
+specialized : ∀ u → producer u ≡ identityAt u
+specialized u = refl
+
+visible = local standard (unaryType 0) (producer 0)
+assumed = param standard (unaryType 0)
+both = local visible (unaryType 1) (producer 1)
+only-large = local assumed (unaryType 1) (producer 1)
+only-small = param visible (unaryType 1)
+neither = param assumed (unaryType 1)
+
+run : Context → Term → Result Term
+run Γ = normal 20 Γ (var 4)
+three = numeral 3 (var 3) (var 2)
+call = App (App (var 1) (var 4))
+
+value : run both client ≡ ready three
+value = refl
+
+opaque-value : run only-large client ≡ ready (call (call three))
+opaque-value = refl
+
+opaque-type : run only-small client ≡ invalid
+opaque-type = refl
+
+no-bodies : run neither client ≡ invalid
+no-bodies = refl
+
+-- Pin the scopes of the three inferred locals and the checked annotation.
+expected : Term → Term
+expected t =
+  Let (var 4) (call three)
+    (Let (U 0) (App (App (var 1) (U 0)) (var 5))
+      (Let (Pi (var 0) (var 1)) (App (var 3) (var 0)) t))
+
+bind-answer = Let (var 1) (var 2)
+
+same-client : client ≡ expected (bind-answer (App (var 1) (var 0)))
+same-client = refl
+
+same-prefix : Prefix.client ≡ expected (var 2)
+same-prefix = refl
+
+same-annotation : Annotated.client ≡ expected (bind-answer (var 3))
+same-annotation = refl
+
+-- Returning number makes the result type independent of Selected.
+applications : run neither Prefix.client ≡ ready (call three)
+applications = refl
+
+annotation : run neither Annotated.client ≡ invalid
+annotation = refl
+
+needs-large : run only-small Annotated.client ≡ invalid
+needs-large = refl
+
+enough : run only-large Annotated.client ≡ ready (call three)
+enough = refl
+
+wrong-level : run both Lowered.client ≡ invalid
+wrong-level = refl
+
+swapped : run both Swapped.client ≡ invalid
+swapped = refl
+
+wrong-value : run both WrongValue.client ≡ invalid
+wrong-value = refl
+
+wrong-annotation : run both WrongType.client ≡ invalid
+wrong-annotation = refl
+
+changed : run both Four.client ≡ ready (numeral 4 (var 3) (var 2))
+changed = refl
+
+fixed-level : run (local visible (unaryType 1) (Fixed.producer 1)) client ≡ invalid
+fixed-level = refl
+AGDA
+agda --no-libraries -Werror LevelReplay.agda
+
 # These controls add an open level and a request as inputs to the resolved model.
 level_call() {
     cat > LevelCall.agda <<AGDA

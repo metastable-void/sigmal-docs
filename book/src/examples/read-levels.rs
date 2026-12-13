@@ -1,4 +1,4 @@
-//! Replay the three universe-generic identity units with Agda's noncumulative universes.
+//! Read three identity units for Agda and for Sigmal’s finite function checker.
 // shortcut: one prelude carrier and one identity field, extend for a second field or contract.
 extern crate alloc;
 #[path = "comment-scanner.rs"]
@@ -16,9 +16,142 @@ enum Input<'a> {
     Standard,
 }
 
+#[derive(Clone, PartialEq)]
+enum Expr {
+    Name(String),
+    Field(String),
+    Number(u8),
+    Universe(Box<Expr>),
+    Call(Box<Expr>, Box<Expr>),
+}
+
+use Expr::*;
+
+impl std::fmt::Display for Expr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Name(v) => f.write_str(v),
+            Field(v) => write!(f, "(API.id {v})"),
+            Number(n) => write!(f, "{n}"),
+            Universe(level) => write!(f, "(Set (asLevel {level}))"),
+            Call(head, arg) => write!(f, "({head} {arg})"),
+        }
+    }
+}
+
+enum Decl {
+    Lambda(String, Vec<(String, Expr)>, Expr, Expr),
+    Record(String, Expr),
+    Let(String, Option<Expr>, Expr),
+}
+
+struct Resolved {
+    decls: Vec<Decl>,
+    returned: Expr,
+    scope: Scope,
+}
+
+impl Resolved {
+    fn native(&self) -> String {
+        let mut code = String::new();
+        for decl in &self.decls {
+            match decl {
+                Decl::Lambda(v, binders, result, body) => {
+                    let (mut domains, mut args) = (String::new(), String::new());
+                    for (x, domain) in binders {
+                        domains += &format!(" ({x} : {domain})");
+                        args += &format!(" {x}");
+                    }
+                    code += &format!("  {v} :{domains} → {result}\n  {v}{args} = {body}\n");
+                }
+                Decl::Record(v, field) => {
+                    code += &format!("  {v} : API\n  {v} = record {{ id = {field} }}\n");
+                }
+                Decl::Let(v, ty, body) => {
+                    if let Some(ty) = ty {
+                        code += &format!("  {v} : {ty}\n");
+                    }
+                    code += &format!("  {v} = {body}\n");
+                }
+            }
+        }
+        code + &format!("  returned : Nat\n  returned = {}\n", self.returned)
+    }
+}
+
+// Resolve variables once. The finite model then counts from the nearest binder.
+impl Expr {
+    fn term(&self, vars: &[Expr], level: Option<&str>) -> Result<String, String> {
+        if let Some(i) = vars.iter().rev().position(|v| v == self) {
+            return Ok(format!("(var {i})"));
+        }
+        match self {
+            Universe(n) => match n.as_ref() {
+                Name(x) if Some(x.as_str()) == level => Ok("(U u)".into()),
+                Number(n) => Ok(format!("(U {n})")),
+                _ => Err("unsupported level expression".into()),
+            },
+            // N, zero and successor precede all the client’s other binders.
+            Name(x) if x == "Nat" && level.is_none() => Ok(format!("(var {})", vars.len() + 2)),
+            Number(n) if level.is_none() => {
+                let s = vars.len();
+                let z = s + 1;
+                Ok(format!("(numeral {n} (var {z}) (var {s}))"))
+            }
+            Call(f, x) => Ok(format!("(App {} {})", f.term(vars, level)?, x.term(vars, level)?)),
+            _ => Err(format!("cannot specialize {self} in the finite fixture")),
+        }
+    }
+}
+
+impl Resolved {
+    fn finite(&self) -> Result<String, String> {
+        let [Decl::Lambda(id, binders, result, body), Decl::Record(api, Name(field)), lets @ ..] =
+            self.decls.as_slice()
+        else {
+            return Err("expected a producer and wrapper".into());
+        };
+        let [(level, Name(nat)), rest @ ..] = binders.as_slice() else {
+            return Err("missing level binder".into());
+        };
+        if field != id || nat != "Nat" {
+            return Err("expected the wrapper to export the level-generic producer".into());
+        }
+        let mut vars = Vec::new();
+        let mut header = String::new();
+        for (x, ty) in rest {
+            header += &format!("(bind {} ", ty.term(&vars, Some(level))?);
+            vars.push(Name(x.clone()));
+        }
+        header += &format!("(result {}){}", result.term(&vars, Some(level))?, ")".repeat(rest.len()));
+        let body = body.term(&vars, Some(level))?;
+        let mut code = format!("producer : Nat → Term\nproducer u = abstraction {header} {body}\n");
+
+        let at = |n| Call(Box::new(Field(api.clone())), Box::new(Number(n)));
+        let mut vars = vec![at(0), at(1)];
+        // shortcut: use the model's three local types until the reader infers unannotated lets.
+        let inferred = ["(var 4)", "(U 0)", "(Pi (var 0) (var 1))"];
+        if !(3..=4).contains(&lets.len()) {
+            return Err("expected the client or its three-binding prefix".into());
+        }
+        code += "client = ";
+        for (i, decl) in lets.iter().enumerate() {
+            let Decl::Let(v, ty, value) = decl else { return Err("expected a local".into()) };
+            let ty = match (inferred.get(i), ty) {
+                (Some(t), None) => t.to_string(),
+                (None, Some(t)) => t.term(&vars, None)?,
+                _ => return Err("unexpected or missing client annotation".into()),
+            };
+            code += &format!("(Let {ty} {} ", value.term(&vars, None)?);
+            vars.push(Name(v.clone()));
+        }
+        Ok(code + &self.returned.term(&vars, None)? + &")".repeat(lets.len()) + "\n")
+    }
+}
+
 #[derive(Clone)]
 enum Value {
-    Term(String),
+    Term(Expr),
     Record(String, String),
     Standard,
 }
@@ -29,7 +162,7 @@ struct Reader<F> {
     root: F,
     units: BTreeMap<String, Option<Value>>,
     next: usize,
-    code: String,
+    decls: Vec<Decl>,
 }
 
 impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
@@ -59,8 +192,8 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         Ok(value)
     }
 
-    fn expr(&mut self, p: &mut Parser<'_>, scope: &Scope) -> Checked<String> {
-        let mut terms = Vec::new();
+    fn expr(&mut self, p: &mut Parser<'_>, scope: &Scope) -> Checked<Expr> {
+        let mut expr = None;
         loop {
             let t = p.current();
             let atom = if p.eat("(") {
@@ -71,12 +204,12 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                 p.expect("{")?;
                 let level = self.expr(p, scope)?;
                 p.expect("}")?;
-                format!("(Set (asLevel {level}))")
+                Universe(Box::new(level))
             } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
                 p.eat(t.text);
-                t.text.parse::<u8>().map_err(|_| t.error("expected a small decimal"))?.to_string()
+                Number(t.text.parse().map_err(|_| t.error("expected a small decimal"))?)
             } else {
-                let value = if terms.is_empty() && p.eat(".") {
+                let value = if expr.is_none() && p.eat(".") {
                     self.lookup(p.identifier()?)?
                 } else if t.text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
                     p.identifier()?;
@@ -92,18 +225,17 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                         if key.text != name {
                             return Err(key.error("unknown field"));
                         }
-                        format!("(API.id {v})")
+                        Field(v)
                     }
                     Value::Standard => return Err(t.error("select Nat from the prelude")),
                 }
             };
-            terms.push(atom);
+            expr = Some(match expr {
+                None => atom,
+                Some(head) => Call(Box::new(head), Box::new(atom)),
+            });
         }
-        match terms.len() {
-            0 => Err(p.current().error("expected an expression")),
-            1 => Ok(terms.pop().unwrap()),
-            _ => Ok(format!("({})", terms.join(" "))),
-        }
+        expr.ok_or_else(|| p.current().error("expected an expression"))
     }
 
     fn unit(&mut self, text: &str, scope: &mut Scope) -> Checked<Value> {
@@ -126,7 +258,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                 p.expect(";")?;
                 p.expect("}")?;
                 let v = self.fresh();
-                self.code += &format!("  {v} : API\n  {v} = record {{ id = {field} }}\n");
+                self.decls.push(Decl::Record(v.clone(), field));
                 return Ok(Value::Record(key.text.into(), v));
             }
             let name = if alias { p.identifier()? } else { key };
@@ -140,7 +272,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             for t in [".", "core", ".", "prelude", ";"] {
                 p.expect(t)?;
             }
-            scope.insert(name.text.into(), Value::Term("Nat".into()));
+            scope.insert(name.text.into(), Value::Term(Name("Nat".into())));
         }
 
         while p.rest.get(1).is_some_and(|t| matches!(t.text, ":" | "=")) {
@@ -150,20 +282,17 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             let body = self.expr(p, scope)?;
             p.expect(";")?;
             let v = self.fresh();
-            if scope.insert(name.text.into(), Value::Term(v.clone())).is_some() {
+            if scope.insert(name.text.into(), Value::Term(Name(v.clone()))).is_some() {
                 return Err(name.error("duplicate binding"));
             }
-            if let Some(ty) = ty {
-                self.code += &format!("  {v} : {ty}\n");
-            }
-            self.code += &format!("  {v} = {body}\n");
+            self.decls.push(Decl::Let(v, ty, body));
         }
 
         if !p.eat("\\") {
             return self.expr(p, scope).map(Value::Term);
         }
         let v = self.fresh();
-        let (mut domains, mut args) = (String::new(), String::new());
+        let mut binders = Vec::new();
         loop {
             p.expect("(")?;
             let name = p.identifier()?;
@@ -171,9 +300,8 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             let domain = self.expr(p, scope)?;
             p.expect(")")?;
             let x = self.fresh();
-            scope.insert(name.text.into(), Value::Term(x.clone()));
-            domains += &format!(" ({x} : {domain})");
-            args += &format!(" {x}");
+            scope.insert(name.text.into(), Value::Term(Name(x.clone())));
+            binders.push((x, domain));
             if p.peek() != "(" {
                 break;
             }
@@ -182,8 +310,8 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         let result = self.expr(p, scope)?;
         p.expect("=")?;
         let body = self.expr(p, scope)?;
-        self.code += &format!("  {v} :{domains} → {result}\n  {v}{args} = {body}\n");
-        Ok(Value::Term(v))
+        self.decls.push(Decl::Lambda(v.clone(), binders, result, body));
+        Ok(Value::Term(Name(v)))
     }
 }
 
@@ -195,8 +323,8 @@ fn read<'a>(
     root: impl FnMut(&str) -> Option<Input<'a>>,
     client: &str,
     local_api: bool,
-) -> Checked<(String, Scope)> {
-    let mut reader = Reader { root, units: BTreeMap::new(), next: 0, code: String::new() };
+) -> Checked<Resolved> {
+    let mut reader = Reader { root, units: BTreeMap::new(), next: 0, decls: Vec::new() };
     let mut scope = Scope::new();
     if local_api {
         scope.insert("api".into(), parameter());
@@ -204,15 +332,16 @@ fn read<'a>(
     let Value::Term(v) = reader.unit(client, &mut scope)? else {
         return Err(Diagnostic { range: 0..client.len(), message: "expected a result at Nat".into() });
     };
-    reader.code += &format!("  returned : Nat\n  returned = {v}\n");
-    Ok((reader.code, scope))
+    Ok(Resolved { decls: reader.decls, returned: v, scope })
 }
 
 fn main() -> Result<(), String> {
     let load = |path: &str| std::fs::read_to_string(path).map_err(|e| e.to_string());
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [id, api, client] = args.as_slice() else {
-        return Err("usage: read-levels ID API|--abstract|--parameter CLIENT".into());
+    let finite = matches!(args.first(), Some(s) if s == "--finite");
+    let paths = if finite { &args[1..] } else { &args[..] };
+    let [id, api, client] = paths else {
+        return Err("usage: read-levels [--finite] ID API|--abstract|--parameter CLIENT".into());
     };
     let local = api == "--parameter";
     let inputs = match api.as_str() {
@@ -225,9 +354,14 @@ fn main() -> Result<(), String> {
         "api" if !local => Some(inputs.as_ref().map_or(Input::Parameter, |(_, s)| Input::Source(s))),
         _ => None,
     };
-    let (code, scope) =
+    let resolved =
         read(root, &load(client)?, local).map_err(|e| format!("bytes {:?}: {}", e.range, e.message))?;
-    print!("{code}");
+    if finite {
+        print!("{}", resolved.finite()?);
+        return Ok(());
+    }
+    print!("{}", resolved.native());
+    let scope = resolved.scope;
     let reference = if inputs.is_some() { "provider" } else { "given" };
     println!("  module Expected = Client {reference}");
     for (name, field) in [("number", "number"), ("Selected", "selected"), ("again", "again")] {
@@ -251,7 +385,7 @@ mod tests {
     const API: &str = include_str!("level-api.sigmal");
     const CLIENT: &str = include_str!("level-client.sigmal");
 
-    fn run(id: &str, api: Input<'_>, client: &str, local: bool) -> (Vec<String>, Checked<String>) {
+    fn run(id: &str, api: Input<'_>, client: &str, local: bool) -> (Vec<String>, Checked<Resolved>) {
         let mut log = Vec::new();
         let result = read(
             |k| {
@@ -265,8 +399,7 @@ mod tests {
             },
             client,
             local,
-        )
-        .map(|(code, _)| code);
+        );
         (log, result)
     }
 
@@ -279,22 +412,38 @@ mod tests {
         assert_eq!(log, ["std", "api"]);
         let (log, local) = run(ID, Input::Source(API), &CLIENT.replace(".api", "api"), true);
         assert_eq!(log, ["std"]);
-        assert_eq!(local.unwrap(), opaque.as_ref().unwrap().as_str());
-        assert_ne!(opaque.unwrap(), original);
+        let opaque = opaque.unwrap();
+        assert_eq!(local.unwrap().native(), opaque.native());
+        assert_ne!(opaque.native(), original.native());
+        assert!(opaque.finite().is_err());
         let alias = CLIENT.replace("Count", "v1").replace(".api.id", ".api.get");
         let renamed = API.replace("id =", "get =");
         let renamed_id = ID.replace("u : Nat", "given : Nat").replace("{ u }", "{ given }");
         let (log, result) = run(&renamed_id, Input::Source(&renamed), &alias, false);
         assert_eq!(log, ["std", "api", "id"]);
-        assert_eq!(result.unwrap(), original);
+        let result = result.unwrap();
+        assert_eq!(result.native(), original.native());
+        assert_eq!(result.finite().unwrap(), original.finite().unwrap());
         let (_, missing) = run(ID, Input::Source(&renamed), CLIENT, false);
-        assert_eq!(missing.unwrap_err().message, "unknown field");
+        assert_eq!(missing.err().unwrap().message, "unknown field");
+    }
+
+    #[test]
+    fn specialization_needs_a_level_at_each_use() {
+        let finite = |id: &str, client: &str| {
+            run(id, Input::Source(API), client, false).1.unwrap().finite()
+        };
+        assert!(finite(&ID.replace("= x", "= u"), CLIENT).is_err());
+        for arg in ["", " number", " 2"] {
+            assert!(finite(ID, &CLIENT.replace(" 0 Selected", arg)).is_err());
+        }
+        assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).is_err());
     }
 
     #[test]
     fn dependencies_have_their_own_scope() {
         let failure = |id: &str, api: &str, client: &str| {
-            run(id, Input::Source(api), client, false).1.unwrap_err().message
+            run(id, Input::Source(api), client, false).1.err().unwrap().message
         };
         assert!(failure(&ID.replace("u : Nat", "u : Count"), API, CLIENT).contains("unbound Count"));
         assert!(failure(&ID.replace("{ u }", "{ given }"), API, CLIENT).contains("unbound given"));

@@ -64,6 +64,10 @@ For both failures the script first checks a shorter consumer ending in `number`,
 
 The reader handles one prelude carrier, one exported identity field and decimal numerals from `0` through `255`. It supplies the parameter’s type directly in the third case. Agda checks types and conversion with cumulativity disabled. Both prelude lookups use Agda’s `Nat`. The [general frontend](implementation-gaps.md#conformance-and-scope) still has to check the [standard carrier](core/kernel.md#recognizing-an-imported-natural-number-type) and infer the product’s [universe bound](core/universes.md#functions-over-finite-universe-levels) from the Sigmal declarations.
 
+The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1 and keeps all four local definitions. This test assumes the natural-number type, zero and successor. It supplies the first three bindings’ types from the model and reads the annotation on `answer` from source. The checker verifies each initializer.
+
+To isolate that annotation, the script changes the last line to `number`. With the level-1 body hidden, the checker still rejects the unit. Removing just the `answer` binding makes it pass. With only the level-0 body hidden, the whole unit checks but the two value calls remain unreduced. Hiding one specialization at a time is a test of the checker. The source imports a single function.
+
 ## Where an expected type comes from
 
 A block receives an expected type from its enclosing expression. A consumer of a compile unit receives the producer’s checked value and type. For example, suppose the entire source of `.empty` is `&{}` and the producer has no expected result type. Its result is the empty record value. Check the following clients separately against that same producer. [Block results](core/syntax.md#block-expressions) · [Empty record notation](core/syntax.md#empty-record-notation)

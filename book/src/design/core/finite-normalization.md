@@ -75,3 +75,19 @@ To see why the position stays fixed, check the application with a fresh `X : $ {
 The closed-definition requirement matters when checking a separate unit. Suppose its context contains `E : $ { 0 }`, `e : E`, and a function parameter `f : (A : $ { 1 }) -> A -> A`. The application `f ($ { 0 }) E` is a small type. With the ordinary identity supplied as a transparent definition, that type reduces to `E`, so `e` checks there. With only the parameter, the application has a variable at its head and the same check fails. A caller with a checked proof that the two types are equal can transport `e` along the proof. [Opaque declarations](index.md#justifying-an-opaque-declaration) · [Conversion and proofs](type-system.md#conversion-and-proofs)
 
 The equation concerns the applied function. At each fixed finite level, β-reduction, let reduction, and unfolding give the result with the arguments still bound. Substitution gives the result at the call. Comparing two unapplied functions still uses the [ordinary conversion rules](type-system.md#conversion-and-proofs). A profile extending the fragment with operations that inspect types or supply values at an abstract type needs a new argument for its normal forms.
+
+## Which call needs the definition?
+
+In the [three-unit identity example](../compile-units.md#using-one-import-at-two-universe-levels), one call computes a **type** and the others compute **values**. The difference matters at `answer : Selected = number;`.
+
+Take any finite level *u*, a type `A : $ { u }` and a value `x : A`. Write `f` and `g` for functions with the identity signature at *u* and its successor respectively. Even with both bodies hidden, the signatures suffice for three judgments.
+
+| Binding | Expression | Type |
+| --- | --- | --- |
+| `number` | `f A x` | `A` |
+| `Selected` | `g ($ { u }) A` | `$ { u }` |
+| `again` | `f Selected` | `Selected -> Selected` |
+
+The initializer of `answer` checks **if and only if** `Selected` converts to `A`. Necessity follows from uniqueness of the type of `number` up to conversion. For sufficiency, convert its known type `A` to `Selected`. The same equation lets the caller use `again answer` at `A`.
+
+With the identity body for `g`, two β-steps give that equation. If `f` is still a parameter, the result stays at `f A (f A x)`. Giving `f` the identity body reduces it to `x`. The [proof for these particular bodies](../../examples/FunctionSelectors.agda) uses direct reductions at every finite *u*. It needs no termination premise for arbitrary closed functions.
