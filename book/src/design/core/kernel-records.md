@@ -484,6 +484,34 @@ A client holding `v : F r.n` can return it directly at `F ((rebuild r).n)` for a
 
 For the empty record type `R : $ { 0 } = &{};`, rebuilding any `r : R` gives the empty record literal. There are no projections to compare. Conversion still distinguishes a variable `r` from that literal. A failure of reflexivity here establishes no proof of inequality. The empty block `{}` belongs to the inductive type `Unit`, which has its own eliminator. [Empty record notation](syntax.md#empty-record-notation) · [The sole constructor of Unit](kernel-inductives.md#checking-a-result-indexed-by-unit)
 
+### How projection interacts with function reduction
+
+Suppose a function returns a record whose `item` field contains a call. The caller can reduce the call inside the function body, or apply the function and project `item` first. In either order the caller reaches the same value.
+
+```text
+get ((λ x. {item = (λ y. y) x}) a) item
+    → get ((λ x. {item = x}) a) item
+    → get {item = a} item
+    → a
+
+get ((λ x. {item = (λ y. y) x}) a) item
+    → get {item = (λ y. y) a} item
+    → (λ y. y) a
+    → a
+```
+
+The [raw term grammar](../../examples/RawTerms.agda) represents the literal by its annotation, its list of resolved keys and one initializer per key. The annotation and all the initializers use the enclosing scope. The [confluence proof](../../examples/RawConversion.agda) adds literal projection to β and `let` reduction. A projection can contract when its key occurs exactly once. The key list stays fixed throughout reduction, so either path out of the literal selects the same position. Renaming or substituting into the selected initializer gives the same term as doing so throughout the literal and then selecting it. These facts let the proof join a step inside a literal with one that projects from it.
+
+The [rebuilding proof](../../examples/RecordReduction.agda) gives three consequences.
+
+- Projecting a copied field reduces to the original projection, even on an unknown receiver.
+- A free variable with no definition stays a variable. A literal stays a literal. They have no common reduct, even for the empty record.
+- When the receiver is already a literal with distinct keys, rebuilding with the same annotation and key order reduces to that literal. Each copied projection selects its original initializer.
+
+Conversion can use a reduction backwards, for example to introduce a discarded argument containing a record. If neither endpoint contains records, confluence gives two forward paths to a common reduct. Substitution and reduction preserve the absence of records along both paths. Thus β and `let` alone still suffice to compare the endpoints.
+
+The proof concerns raw reduction at fixed key order. [Comparing literals by key](#structural-comparison) also permits a permutation. The [finite function checker](kernel.md#checking-raw-input) uses the function-only instance of the grammar. Its [literal checker](#checking-a-literal-before-projecting-from-it) separately rejects any duplicate, including a duplicate of a field the caller never selects.
+
 ## Why literal projection preserves types
 
 Let `r` be a literal checked at a record type with field types `Aᵢ`, binders `xᵢ`, and keys `kᵢ`. For field *i*, introduction checks the initializer `vᵢ` at `Aᵢ[vⱼ/xⱼ]` for all earlier fields *j*. Projection assigns `get r kᵢ` the type `Aᵢ[(get r kⱼ)/xⱼ]` over those same fields. Each earlier projection reduces to its initializer. By conversion under the field type, the two types agree. The reduct `vᵢ` therefore checks at the projection’s type. The argument proceeds in the declared dependency order, even if the literal lists its entries by key in a different order.
