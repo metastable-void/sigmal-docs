@@ -109,3 +109,16 @@ Suppose `bump` adds one to a borrowed byte of ordinary RAM, initially zero. Assu
 | Start a run, then start another while the first write is pending. | Rejected. The first run still holds the exclusive borrow of the handle. |
 
 A generic function that constructs `&{ left = x; right = x; }` needs a copyable argument. The safe layer rejects `bump` as that argument, even inside a record or a closure. An action that captures only a shared read borrow and otherwise copyable values can be copied. Its copies keep the shared borrow live until none can use it and all pending accesses have ended.
+
+### Two reads into the same byte
+
+A caller lends one buffer byte exclusively to a reusable read action. Starting a read borrows the action itself exclusively. These [two loans](ownership.md#writing-and-publishing-a-usage-contract) end at different times.
+
+| Loan | Held by | Ends when |
+| --- | --- | --- |
+| Buffer byte | Reusable action | The holder releases the action (`Release`). |
+| Action | Current request | The device finishes or confirms cancellation (`Completion`). |
+
+The [Rust caller model](../examples/usage-contracts.rs) takes the two contracts as inputs and uses the [queue of bytes](machine-and-memory.md#machine-operations) as its device. Building the action and moving it to `next` leave both bytes in the queue. The first request takes `17`. An overlapping request fails before it can consume `42`. Once the first write completes, the caller can run `next` again but still cannot release the buffer. The second request writes `42` and leaves the queue empty. Releasing `next` after completion frees the byte for the caller.
+
+The model checks calls against supplied contracts. Checking the producer’s body and importing its contract from a separately compiled unit remain compiler tests.

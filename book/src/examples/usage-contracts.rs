@@ -969,6 +969,36 @@ mod tests {
     }
 
     #[test]
+    fn two_runs_of_one_borrowed_action_consume_two_bytes() {
+        let defer = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        let mut start = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        start.success.retains[0].until = Until::Completion;
+        let mut device = [17u8, 42].into_iter();
+        let mut byte = 0;
+        let (mut state, _) = owner(&["byte"]).call(&defer, &["byte"], "read").unwrap();
+        state.rename("read", "next").unwrap();
+        assert_eq!(device.len(), 2);
+        let mut request = |state: &Caller, ticket| {
+            let (pending, _) = state.call(&start, &["next"], ticket)?;
+            Ok::<_, String>((pending, device.next().unwrap()))
+        };
+        for (ticket, expected) in [("first", 17), ("second", 42)] {
+            let (mut pending, reply) = request(&state, ticket).unwrap();
+            assert!(request(&pending, "overlap").is_err());
+            assert!(pending.release("next").is_err());
+            assert!(pending.release("byte").is_err());
+            byte = reply;
+            pending.complete(ticket).unwrap();
+            assert_eq!(byte, expected);
+            assert!(pending.release("byte").is_err());
+            state = pending;
+        }
+        state.release("next").unwrap();
+        assert_eq!((byte, device.len()), (42, 0));
+        state.release("byte").unwrap();
+    }
+
+    #[test]
     fn a_view_with_one_or_two_possible_sources() {
         let consume = contract(&[Use::Move], &[]);
         let read = contract(&[borrow(Shared)], &[]);
