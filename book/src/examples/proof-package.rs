@@ -555,6 +555,10 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
     let carrier = |parts: &[u64]| Array(parts.iter().map(|p| Uint(*p)).collect());
     let int = |case: u64, n: u64| Array(vec![Uint(case), Uint(n)]);
     let rat = |case: u64, p: u64, q: u64| Array(vec![int(case, p), Uint(q)]);
+    let half_power = |case| {
+        let n = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        (carrier(&[2]), Array(vec![Array(vec![Uint(case), n]), Uint(2)]))
+    };
     let float = Bytes(vec![0x7f, 0xc0, 0, 1]); // a NaN with a payload is a value
     let accepted = [
         (carrier(&[0]), Uint(4)),
@@ -570,6 +574,7 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
         (carrier(&[6]), Bytes(vec![0xff, 0])),
         (carrier(&[6]), Bytes(vec![0])),
         (carrier(&[7, 32]), float.clone()),
+        half_power(1), // -(2^64 + 1) / 2
     ];
     let rejected = [
         (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])), // a leading zero
@@ -586,6 +591,7 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
         (carrier(&[6]), Bytes(vec![0x41, 0, 0x42, 0])),
         (carrier(&[7, 64]), float),
         (carrier(&[8]), Uint(0)),
+        half_power(0), // 2^64 / 2
     ];
     (accepted.to_vec(), rejected.to_vec())
 }
@@ -599,6 +605,7 @@ fn literal_checks() -> String {
             ([Uint(2)], Array(pair)) => match &pair[..] {
                 [p, Uint(q)] => match list(p).ok()? {
                     [Uint(case), Uint(n)] => format!("isJust (R.decode (R.{} {n}) {q})", if *case == 0 { "nonnegative" } else { "negative" }),
+                    [Uint(case), Bytes(digits)] => format!("B.check {} ({}) {q}", *case == 1, nats(digits)),
                     _ => return None,
                 },
                 _ => return None,
@@ -614,7 +621,7 @@ fn literal_checks() -> String {
         "{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}\n\nmodule PackageLiterals where\n\n\
          open import Agda.Builtin.Bool using (Bool; true; false)\nopen import Agda.Builtin.Equality using (_≡_; refl)\n\
          open import Agda.Builtin.List using (List; []; _∷_)\nopen import Agda.Builtin.Maybe using (Maybe; just; nothing)\n\
-         open import Agda.Builtin.Nat using (Nat)\nimport RationalLiteral as R\nimport IntegerConversions as I\n\
+         open import Agda.Builtin.Nat using (Nat)\nimport RationalLiteral as R\nimport RationalBytes as B\nimport IntegerConversions as I\n\
          import SequenceLiterals as S\nimport CStringLiteral as C\n\n\
          isJust : ∀ {A : Set} → Maybe A → Bool\nisJust (just _) = true\nisJust nothing = false\n\n\
          cstring : List Nat → Bool\ncstring ns with S.Bytes.replay ns\n... | nothing = false\n... | just bytes = isJust (C.replay bytes)\n",
