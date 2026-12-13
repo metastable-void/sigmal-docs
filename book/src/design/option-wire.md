@@ -153,6 +153,30 @@ The reader checks the body at a fresh byte `x` and rejects the `False` arm. It a
 
 Partial application still works. For example, `equalZero = sameByte 0;` checks its first argument immediately. The reader rejects `sameByte unit` at the binding even if the program never supplies the second byte.
 
+### When a numeral gets its type
+
+In the encoder, `Wire` gives `tag` the expected type `U8`. Replacing `tag = 1;` with `tag = 100e-2;` works because the [exact value](core/source-literals.md#reading-a-numeral-at-an-expected-integer-type) is one. The reader rejects `1.5` because it has a fractional part and `2.56e2` because 256 exceeds the byte range.
+
+Move the literal to a separate definition, `one = 1;`, and write `tag = one;`. Now `one` has already defaulted to `Nat`. With `one = 1.0;` it would have type `Rat`. The same rule applies to the field of `(&{ one = 1; }).one`. The fixture can store only bytes as numeric data, so it rejects even an unused definition of either kind. A helper’s result annotation can supply the missing type.
+
+```sigmal
+byte = \ (u : Unit) -> U8 = 1.0;
+one = byte unit;
+```
+
+A match can supply a type before the projection. Try this initializer for the tag in the encoder’s `Some` arm.
+
+```sigmal
+tag = (^ (some 1) {
+    None => &{ x = 1.0; };
+    Some(n) => &{ x = n; };
+}).x;
+```
+
+Here `n : U8` fixes the type of `x` in both arms, in either order. If both arms use bare numerals, projecting `.x` cannot make the surrounding `tag` annotation apply to those earlier initializers.
+
+The reader checks each reference to an earlier field at the type its initializer established. In `(&{ n = 1; m = ^ (some 1) { Some(b) => b; None => n; }; }).m`, the `None` arm refers to a natural. The other arm supplies a byte. Writing `1` directly in the `None` arm lets the arms agree on `U8`. The fixture can leave an unrelated numeral in a discarded field, but every numeric field of a record that it saves or projects must have a byte type.
+
 ### Checking the signature and the claim
 
 Try this [computed annotation](core/function-expressions.md#checking-an-annotation-that-computes-a-type) in place of `Wire` in the encoder’s result type or the decoder’s parameter type.

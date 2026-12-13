@@ -51,8 +51,10 @@ enum Value {
     SameByte(WireInputs, Vec<Value>),
     Proj(Box<Value>, String),
     Match(Box<Value>, Vec<(&'static str, Vec<String>, Value)>),
-    // When checking all arms, only the call's result type is needed.
-    CheckedCall(Box<Value>),
+    // The checking pass can carry a type without choosing a runtime value.
+    CheckedValue(Box<Value>),
+    // A bare numeral waiting for a common arm type in the checking pass.
+    PendingNumber,
     ConstructorType(Box<Value>, Box<Value>),
     StuckProof(Box<Value>), // A checked match carries its claim at the original scrutinee.
 }
@@ -145,9 +147,6 @@ impl<'a> Parser<'a> {
             let is_type = self.rest.get(1).is_some_and(|t| t.text == ":");
             self.fields(is_type)?
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
-            if site.is_decimal() {
-                return Err(site.error("this codec reader requires whole byte literals"));
-            }
             Expr::Num(self.integer(u8::MAX.into())? as u8)
         } else {
             Expr::Var(self.word()?.text.into())
@@ -236,6 +235,26 @@ fn bind_fields(scope: &mut Env, names: &[String], fields: &[usize], params: &[Va
     scope.extend(names.iter().cloned().zip(fields.iter().map(|&i| params[i].clone())));
 }
 
+fn merge_arm_types(left: &mut Value, right: &Value) -> bool {
+    use Value::*;
+    match (left, right) {
+        (PendingNumber, PendingNumber) => true,
+        (slot @ PendingNumber, Neutral(n)) if n == "U8" => { *slot = right.clone(); true }
+        (Neutral(n), PendingNumber) if n == "U8" => true,
+        (Record(true, xs), Record(true, ys)) => xs.len() == ys.len() &&
+            xs.iter_mut().zip(ys).all(|((x, a), (y, b))| x == y && merge_arm_types(a, b)),
+        (a, b) => agrees(a, b),
+    }
+}
+
+fn require_number_types(ty: &Value) -> Run<()> {
+    match ty {
+        Value::PendingNumber => Err("this reader needs an expected byte type for a numeral".into()),
+        Value::Record(true, fields) => fields.iter().try_for_each(|(_, t)| require_number_types(t)),
+        _ => Ok(()),
+    }
+}
+
 // A successful round trip can leave entire error branches untested.
 fn runtime_type(v: &Value, m: &mut Machine) -> Run<Value> {
     use Value::*;
@@ -256,9 +275,11 @@ fn runtime_type(v: &Value, m: &mut Machine) -> Run<Value> {
         }
         Proj(r, key) => {
             let Record(true, fields) = runtime_type(r, m)? else { return Err("expected a record".into()) };
-            fields.into_iter().find(|(k, _)| k == key).map(|p| p.1).ok_or_else(|| format!("no field {key}"))
+            let (_, field) = fields.into_iter().find(|(k, _)| k == key).ok_or_else(|| format!("no field {key}"))?;
+            require_number_types(&field)?;
+            Ok(field)
         }
-        CheckedCall(result) => Ok((**result).clone()),
+        CheckedValue(result) => Ok((**result).clone()),
         Ctor(f, c, args) => {
             let Some((_, n, cases)) = FAMILIES.iter().find(|a| a.0 == *f && a.0 != "Eq") else {
                 return Err("unexpected proof in runtime code".into());
@@ -289,10 +310,13 @@ fn runtime_type(v: &Value, m: &mut Machine) -> Run<Value> {
                 let arm = runtime_type(body, m);
                 m.types.truncate(base);
                 let ty = arm?;
-                if result.as_ref().is_some_and(|t| !agrees(t, &ty)) {
-                    return Err(format!("inconsistent result types in {f} match at {key}"));
+                if let Some(prev) = &mut result {
+                    if !merge_arm_types(prev, &ty) {
+                        return Err(format!("inconsistent result types in {f} match at {key}"));
+                    }
+                } else {
+                    result = Some(ty);
                 }
-                result = Some(ty);
             }
             result.ok_or("empty match".into())
         }
@@ -359,23 +383,27 @@ impl Machine {
     }
 
     // An initializer can group exported helpers or bind a constructor for later application.
-    fn check_initializer(&mut self, v: &Value) -> Run<()> {
+    fn check_initializer(&mut self, v: &Value, retained: bool) -> Run<()> {
         use Value::*;
         match v {
-            Record(false, fields) => fields.iter().try_for_each(|(_, x)| self.check_initializer(x)),
+            Record(false, fields) => fields.iter().try_for_each(|(_, x)| self.check_initializer(x, retained)),
             Closure(..) | Universe => Ok(()),
             Family(f, args) | Ctor(f, _, args) if *f != "Eq" && !has_all_parameters(f, args) => Ok(()),
             SameByte(_, args) if args.len() < 2 => Ok(()),
-            _ => runtime_type(v, self).map(drop),
+            _ => {
+                let ty = runtime_type(v, self)?;
+                if retained { require_number_types(&ty)?; }
+                Ok(())
+            }
         }
     }
 
     fn definition(&mut self, e: &Expr, env: &Env) -> Run<Value> {
         // Only the ordinary evaluation supplies values and names to later definitions.
         let mut check = Machine { keep_arms: true, fresh: self.fresh, ..Machine::default() };
-        let kept = check.eval(e, env)?;
+        let kept = check.eval_result(e, env, true)?;
         if !matches!(kept, Value::Family("Eq", _) | Value::Ctor("Eq", ..) | Value::StuckProof(_)) {
-            check.check_initializer(&kept)?;
+            check.check_initializer(&kept, true)?;
         }
         if let Expr::Lam(lambda) = e { self.open(lambda, env)?; }
         self.eval(e, env)
@@ -419,7 +447,7 @@ impl Machine {
                     return Err("expected a constructor with its type arguments".into());
                 };
                 self.check_value(&a, &domain, "argument")?;
-                Value::CheckedCall(result)
+                Value::CheckedValue(result)
             }
             Value::Match(..) => return Err("cannot choose a function from an unresolved match".into()),
             other => return Err(format!("{other:?} is not a function")),
@@ -459,8 +487,20 @@ impl Machine {
     }
 
     fn eval(&mut self, e: &Expr, env: &Env) -> Run<Value> {
+        self.eval_result(e, env, false)
+    }
+
+    fn eval_result(&mut self, e: &Expr, env: &Env, infer: bool) -> Run<Value> {
         Ok(match e {
-            Expr::Var(name) => env.iter().rev().find(|b| b.0 == *name).ok_or(format!("unknown name {name}"))?.1.clone(),
+            Expr::Var(name) => {
+                let (_, v) = env.iter().rev().find(|b| b.0 == *name).ok_or(format!("unknown name {name}"))?;
+                // Only the original initializer can still acquire a type from another arm.
+                if self.keep_arms && matches!(v, Value::CheckedValue(_) | Value::Match(..) | Value::Record(false, _)) {
+                    self.check_initializer(v, true)?;
+                }
+                v.clone()
+            }
+            Expr::Num(_) if infer => Value::CheckedValue(Box::new(Value::PendingNumber)),
             Expr::Num(n) => Value::Num(*n),
             Expr::Universe => Value::Universe,
             Expr::App(f, a) => {
@@ -490,7 +530,7 @@ impl Machine {
                 // Each field is in scope for the initializers after it.
                 let (mut scope, mut out) = (env.clone(), Vec::new());
                 for (key, e) in fields {
-                    let v = if *is_type { self.type_argument(e, &scope)? } else { self.eval(e, &scope)? };
+                    let v = if *is_type { self.type_argument(e, &scope)? } else { self.eval_result(e, &scope, infer)? };
                     if !is_type {
                         scope.push((key.clone(), v.clone()));
                     }
@@ -502,13 +542,14 @@ impl Machine {
                 }
                 Value::Record(*is_type, out)
             }
-            Expr::Proj(e, key) => match self.eval(e, env)? {
+            Expr::Proj(e, key) => match self.eval_result(e, env, self.keep_arms)? {
                 Value::Record(false, mut fields) => {
                     let i = fields.iter().position(|(k, _)| k == key).ok_or_else(|| format!("no field {key}"))?;
                     let (_, selected) = fields.swap_remove(i);
                     if self.keep_arms {
+                        self.check_initializer(&selected, true)?;
                         for (_, other) in fields {
-                            self.check_initializer(&other)?;
+                            self.check_initializer(&other, false)?;
                         }
                     }
                     selected
@@ -557,7 +598,7 @@ impl Machine {
                     scope.extend(binders.iter().cloned().zip(fresh.clone()));
                     let base = self.types.len();
                     bind_fields(&mut self.types, &names, fields, &params);
-                    let result = self.eval(body, &scope)?;
+                    let result = self.eval_result(body, &scope, infer)?;
                     if let Some(motive) = motive {
                         // Refine the scrutinee to this constructor and check the arm at its claim.
                         let mut args = params.clone();
@@ -823,11 +864,64 @@ mod tests {
         assert_eq!(changed("$ { 0 }", "$ { 0o0 }").unwrap(), original);
         assert_eq!(changed("$ { 0 }", "$ { 0.0 }").unwrap(), original);
         assert!(changed("$ { 0 }", "$ { 0x1 }").is_err());
-        assert!(changed("tag = 1", "tag = 1.0").is_err());
-        for tag in ["0x100", "0x1_0000_0000_0000_0000"] {
+        for tag in ["1.0", "100e-2", "0.0001E+4"] {
+            assert_eq!(changed("tag = 1", &format!("tag = {tag}")).unwrap(), original);
+        }
+        assert!(changed("tag = 1", "tag = 1.5").unwrap_err().contains("expected an exact integer"));
+        for tag in ["0x100", "0x1_0000_0000_0000_0000", "2.56e2"] {
             let error = changed("tag = 0", &format!("tag = {tag}")).unwrap_err();
             assert!(error.contains("exceeds 255"));
         }
+    }
+
+    #[test]
+    fn byte_uses_cannot_retype_earlier_numerals() {
+        let tag = |binding: &str, use_site: &str| translate(&SOURCE
+            .replacen("encode =", &format!("{binding}\nencode ="), 1)
+            .replace("tag = 1;", &format!("tag = {use_site};")), false);
+        for (binding, use_site) in [
+            ("one = 1;", "one"),
+            ("one = 1.0;", "one"),
+            ("r = &{ n = 1; };", "r.n"),
+            ("r = ^ (sameByte 0 0) { True => 1; False => 1; };", "r"),
+            ("", "(&{ n = 1; }).n"),
+            ("", "(^ (some 1) { None => &{ n = 1; }; Some(b) => &{ n = 1; }; }).n"),
+        ] {
+            let err = tag(binding, use_site).unwrap_err();
+            assert!(err.contains("needs an expected byte type"), "{binding} {use_site}: {err}");
+        }
+        assert!(tag(r"byte = \ (u : Unit) -> U8 = 1.0; one = byte unit;", "one").is_ok());
+    }
+
+    #[test]
+    fn arms_can_determine_a_byte_type_before_projection() {
+        for arms in [
+            "Some(n) => &{ x = n; }; None => &{ x = 1.0; };",
+            "None => &{ x = 1.0; }; Some(n) => &{ x = n; };",
+        ] {
+            let expr = format!("tag = (^ (some 1) {{ {arms} }}).x;");
+            assert!(changed("tag = 1;", &expr).is_ok());
+        }
+        let projected = "tag = ^ (some 1) { Some(n) => n; None => (&{ x = 1; }).x; };";
+        assert!(changed("tag = 1;", projected).unwrap_err().contains("needs an expected byte type"));
+    }
+
+    #[test]
+    fn field_references_keep_the_inferred_type() {
+        let check = |n| changed("tag = 1;", &format!(
+            "tag = (&{{ n = {n}; m = ^ (some 1) {{ Some(b) => b; None => n; }}; }}).m;"));
+        for n in ["1", "^ (some 1) { Some(b) => 1; None => 1; }"] {
+            assert!(check(n).unwrap_err().contains("needs an expected byte type"));
+        }
+        assert!(check("^ (some 1) { Some(b) => b; None => 1; }").is_ok());
+        let nested = "tag = (^ (some 1) {
+            Some(b) => &{ n = b; };
+            None => (^ (sameByte 0 0) {
+                True => &{ inner = &{ n = 0; }; };
+                False => &{ inner = &{ n = 1; }; };
+            }).inner;
+        }).n;";
+        assert!(changed("tag = 1;", nested).unwrap_err().contains("needs an expected byte type"));
     }
 
     #[test]
@@ -911,7 +1005,7 @@ Law =";
             result: Expr::Var("U8".into()),
             body: Expr::Var("x".into()),
         }), vec![], 0);
-        let call = Value::CheckedCall(Box::new(Value::Family("Option", vec![Value::Neutral("U8".into())])));
+        let call = Value::CheckedValue(Box::new(Value::Family("Option", vec![Value::Neutral("U8".into())])));
         for v in [id, Value::SameByte(WireInputs::Transparent, vec![Value::Num(1)]), call, Value::StuckProof(Box::new(Value::Universe))] {
             assert!(!agrees(&v, &v));
         }
@@ -1157,8 +1251,8 @@ encode ="));
         let wrong = r"\ (u : Unit) -> Eq U8 unit unit = Eq.Refl U8 unit";
         assert_eq!(helper(wrong).unwrap_err(), "helper: wrong equality endpoint type");
         assert!(helper(r"\ (p : Eq U8 0 0) -> Eq U8 0 0 = p").is_ok());
-        let fake = SOURCE.replace("encode =", r"fake = \ (u : Unit) -> Eq U8 0 0 = 1;
-encode =").replace("tag = 1;", "tag = fake unit;");
+        let fake = SOURCE.replacen("encode =", r"fake = \ (u : Unit) -> Eq U8 0 0 = 1;
+encode =", 1).replace("tag = 1;", "tag = fake unit;");
         assert_eq!(translate(&fake, false).unwrap_err(), "fake: wrong equality proof for result");
         let call = |arg: &str| helper(&format!(r"(\ (p : Eq U8 0 0) -> U8 = 1) {arg}"));
         assert!(call("(Eq.Refl U8 0)").is_ok());
@@ -1391,7 +1485,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             "False => ^ (sameByte 0 0) {{ True => invalid; False => {expr}; }};"));
         for (field, reason) in [
             ("f = ok", "wrong argument type"),
-            ("f = 7", "expected a constructor with its type arguments"),
+            ("f = unit", "expected a constructor with its type arguments"),
+            ("f = 7", "this reader needs an expected byte type for a numeral"),
             ("g = ok", "no field f"),
         ] {
             let expr = format!("(^ (some 3) {{ Some(b) => &{{ {field}; }}; None => &{{ {field}; }}; }}).f unit");
@@ -1427,6 +1522,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             "False => (&{{ f = ok; other = ^ (sameByte 0 0) {{ True => 7; False => {other}; }}; }}).f none;"));
         assert!(call("8").is_ok());
         assert_eq!(call("unit").unwrap_err(), "decode: inconsistent result types in Bool match at False");
+        let reversed = "False => (&{ f = ok; other = ^ (sameByte 0 0) { True => unit; False => 7; }; }).f none;";
+        assert_eq!(changed("False => invalid;", reversed).unwrap_err(), "decode: inconsistent result types in Bool match at False");
         let dropped = "False => (&{ r = invalid; d = (^ (sameByte 0 0) { True => ok; False => 7; }) none; }).r;";
         assert_eq!(changed("False => invalid;", dropped).unwrap_err(), "decode: inconsistent result types in Bool match at False");
         let proof = "False => (&{ r = invalid; q = Eq.Refl U8 7; }).r;";

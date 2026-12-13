@@ -89,7 +89,7 @@ The reader can stop accumulating the exponent once its magnitude reaches the lar
 
 - The checksum checks an argument of `widen` at `U8` and the seed at `U32`. Thus `widen 2.55e2` works, but `widen 2.56e2` fails before the call.
 - The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) and the [closed proof](kernel.md#reading-the-proof-from-sigmal-source) accept only level zero. Writing `$ { 0.0e200 }` gives the same output as `$ { 0 }`. The [level client](../compile-units.md#reading-the-three-units-from-source) handles literal levels through 255.
-- The codec and level client accept only whole-number spellings outside universe expressions. These fixtures do not implement the general rule that an unconstrained decimal infers `Rat`.
+- The [codec checks decimal tags](../option-wire.md#when-a-numeral-gets-its-type) at `U8`. It rejects a separate binding like `one = 1.0;` because it cannot store a `Rat`. The level client accepts only whole-number spellings outside universe expressions.
 
 ## Recognizing the expected carrier
 
