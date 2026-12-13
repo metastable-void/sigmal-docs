@@ -175,6 +175,44 @@ cat >> SourceRun.agda <<'AGDA'
   wrong-domain = refl
 AGDA
 
+printf '\nmodule ImplicitResult where\n' >> SourceRun.agda
+unit_case() {
+    printf '%s' "$2" > case.sigmal
+    emit "$1" case.sigmal
+}
+unit_case blank ''
+unit_case zeroLets 'unit = #{ Only; };'
+unit_case definitions 'unit = #{ Only; }; test : unit = unit.Only;'
+unit_case twoLets 'D = #{ unit; }; unit : D = D.unit; x : D = unit;'
+unit_case other 'unit = #{ Only; }; test : unit = unit.Only; test'
+unit_case bad 'unit = #{ Only; }; test : $ { 0 } = unit.Only;'
+
+cat >> SourceRun.agda <<'AGDA'
+  emptyInput : checkWithUnitAt blank (App (var 1) (var 2)) ≡ ready accepted
+  emptyInput = refl
+
+  -- With the source family and constructor in scope, outside any local lets.
+  expected = App (var 3) (var 4)
+
+  afterFamily : checkWithUnitAt zeroLets expected ≡ ready accepted
+  afterFamily = refl
+
+  afterTwoLets : checkWithUnitAt twoLets expected ≡ ready accepted
+  afterTwoLets = refl
+
+  underDefinitions : checkWithUnitAt definitions expected ≡ ready accepted
+  underDefinitions = refl
+
+  localValue : checkWithUnitAt other (var 1) ≡ ready accepted
+  localValue = refl
+
+  otherFamily : checkWithUnitAt other expected ≡ ready rejected
+  otherFamily = refl
+
+  badDefinition : checkWithUnitAt bad expected ≡ ready rejected
+  badDefinition = refl
+AGDA
+
 # Read three independent one-declaration units. Both constructors have type Signal.
 base_signal=$examples/signal-value.sigmal
 sed 's/Idle; Ready;/Ready; Idle;/' "$base_signal" > reversed-signal.sigmal

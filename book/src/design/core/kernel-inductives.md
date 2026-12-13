@@ -502,6 +502,19 @@ A block or compile unit with no final expression elaborates to this constructor 
 
 For `P : Unit -> (U ℓ)` and a branch `b : P unit`, `(elim Dᵤ ℓ [υ] P {unit ↦ b} [] v)` has type `P v`. It reduces to `b` on the constructor. An unknown `v : Unit` stays neutral. Uniqueness can be proved by elimination with motive `λ v. Eq Unit v unit` and branch `Refl`. It supplies no extra conversion rule for bound variables.
 
+### Checking an implicit result
+
+This compile unit ends immediately after a definition.
+
+```sigmal
+unit = #{ Only; };
+test : unit = unit.Only;
+```
+
+The name `unit` denotes a local type. The result still has the profile’s type `Unit`. Appending `{}` gives the same term. Appending `test` gives a value of the local type instead. Changing the annotation on `test` to `$ { 0 }` fails even if the unit ends before any use of `test`.
+
+The [source reader](../../examples/read-identity.rs) counts the bindings in scope at the implicit result. Here the family, its constructor, and the local definition put three bindings between the result and the profile constructor. The [replay fixture](../../examples/ClosedIdentityReplay.agda) assumes `Sym` and the designated brand, checks the one-constructor family, and shifts the constructor application past those three bindings. The [test](../../examples/check-identity-source.sh) also covers an empty input, a family with no following definitions, and two local definitions with a constructor and a binding both named `unit`. No source lookup of that name selects the implicit result.
+
 ### Checking a result indexed by `Unit`
 
 Suppose `P : Unit -> $ { 0 }` and `b : P {}`. A caller wants a function that returns a value of type `P u` for every `u : Unit`. The sole branch of a match on `u` checks at `P {}`, exactly the type of `b`.

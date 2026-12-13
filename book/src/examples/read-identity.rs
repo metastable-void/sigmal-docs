@@ -95,6 +95,11 @@ impl Expr {
     }
 }
 
+// The replay context supplies the profile constructor outside all source bindings.
+fn profile_unit(scope: &[Slot]) -> String {
+    format!("(profileUnit {})", scope.len())
+}
+
 impl<'a> Parser<'a> {
     fn brace_form(&self, prefix: &str) -> bool {
         self.peek() == prefix && self.rest.get(1).is_some_and(|t| t.text == "{")
@@ -107,6 +112,9 @@ impl<'a> Parser<'a> {
                 let t = self.expr(scope)?;
                 self.expect(")")?;
                 t
+            } else if self.eat("{") {
+                self.expect("}")?;
+                Expr::Term(profile_unit(scope))
             } else if self.brace_form("$") {
                 self.expect("$")?;
                 self.expect("{")?;
@@ -284,7 +292,11 @@ impl<'a> Parser<'a> {
             }
             self.expect(";")?;
         }
-        let mut body = self.expr(&scope)?.term();
+        let mut body = if self.rest.is_empty() {
+            profile_unit(&scope)
+        } else {
+            self.expr(&scope)?.term()
+        };
         if !self.rest.is_empty() {
             return Err(self
                 .current()
@@ -431,6 +443,21 @@ mod constructor_tests {
         let error = read(&invalid).unwrap_err();
         assert_eq!(error.message, "invalid UTF-8");
         assert_eq!(error.range, invalid.len() - 1..invalid.len());
+    }
+
+    #[test]
+    fn missing_final_expression_uses_the_profile_constructor() {
+        let empty = read(b"").unwrap();
+        assert_eq!(read(b":: empty\n").unwrap(), empty);
+        assert_eq!(read(b"{ }").unwrap(), empty);
+        let source = "unit = #{ Only; }; test : unit = unit.Only;";
+        let implicit = read(source.as_bytes()).unwrap();
+        assert_eq!(implicit, read(format!("{source} {{}}").as_bytes()).unwrap());
+        assert!(read(b"x : ${0} = ").is_err());
+        assert!(read(b"(").is_err());
+        assert!(read(b"::[ unfinished").is_err());
+        let lambda = read(br"f = \ (unit : $ { 0 }) -> $ { 0 } = {};").unwrap();
+        assert_eq!(lambda.matches("(profileUnit 1)").count(), 2);
     }
 
     #[test]

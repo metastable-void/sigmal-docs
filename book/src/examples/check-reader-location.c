@@ -99,5 +99,13 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
         return 8;
     if (run(&host, (struct Source){4, 4, row, 7}) != 0)
         return 9;
-    return host.mismatch || host.values != 2 || host.diagnostics != 2;
+    if (host.mismatch || host.values != 2 || host.diagnostics != 2)
+        return 10;
+
+    static const uint8_t empty_result[] = "reading [] (profileUnit 0)";
+    host = (struct Host){.expected_term = empty_result, .term_len = sizeof empty_result - 1};
+    if (run(&host, (struct Source){5, 1, NULL, 0}) != 0 ||
+        run(&host, (struct Source){5, 2, row, 0}) != 0)
+        return 11;
+    return host.mismatch || host.values != 2 || host.diagnostics;
 }

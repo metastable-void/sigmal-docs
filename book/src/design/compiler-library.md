@@ -92,7 +92,9 @@ A successful byte lookup grants read access to exactly the supplied length. The 
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. Supplying a zero-length buffer for a required relocatable object produces a format diagnostic. [Object input requirements](#when-a-build-requires-a-relocatable-object)
 
-The [C reader test](../examples/check-reader-location.c) supplies four revisions from prefixes of one row without a terminator. The row contains `24 7B 30 7D E2 80 83 FF`. Its first four bytes spell `${0}`, and the next three encode U+2003 EM SPACE.
+The [C reader test](../examples/check-reader-location.c) checks a present empty source twice, once with a null pointer and once with the address of a nonempty row. Both calls supply length zero. Each delivers the [implicit `Unit` result](core/kernel-inductives.md#checking-an-implicit-result) once and issues no diagnostic.
+
+The same test supplies four revisions from prefixes of one row without a terminator. The row contains `24 7B 30 7D E2 80 83 FF`. Its first four bytes spell `${0}`, and the next three encode U+2003 EM SPACE.
 
 | Supplied length, in call order | Reader result |
 | --- | --- |

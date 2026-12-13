@@ -8,7 +8,7 @@ open import FunctionTyping using (Context; nil; param; local; env; _⊢_∶_; Fo
 open import LocalDefinitions using (In; raw; expand; expanded; fromExpanded)
 open import NeutralConversion using (decompose; argument)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
-open import ConstructorExport using (constructorType)
+open import ConstructorExport using (constructorType; raiseBy)
 import FamilyConstructors as Families
 open import FunctionBinders using (Header; bind; result; signature; abstraction; module AnonymousArrow)
 open import FunctionNormalization using (Outcome; outcome; accepted; rejected; unfinished; module WithBudget)
@@ -162,9 +162,25 @@ module UnitReplay where
     (Declarations.checked h _ cs) →
       contextAfter fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds
 
+  -- Outside the source bindings, nearest first: unit constructor, family, brand, Sym.
+  profileUnit : Nat → Term
+  profileUnit n = raiseBy n (App (var 0) (var 2))
+
+  unitDeclaration : Declaration
+  unitDeclaration = coreDecl (bind (var 1) (result (U 0))) 1
+    (keyed "unit" (result (App (var 1) (var 0))) ∷ [])
+
+  checkIn : Context → Nat → Reading → Term → Families.Result Outcome
+  checkIn Γ fuel (reading ds body) expected = contextAfter fuel Γ ds Families.>>= λ Δ →
+    Families.ready (outcome (WithBudget.replay fuel Δ expected body))
+
   checkReadingAt : Nat → Reading → Term → Families.Result Outcome
-  checkReadingAt fuel (reading ds body) expected = contextAfter fuel nil ds Families.>>= λ Γ →
-    Families.ready (outcome (WithBudget.replay fuel Γ expected body))
+  checkReadingAt = checkIn nil
+
+  -- Assume the profile's Sym and brand, then check the nominal declaration itself.
+  checkWithUnitAt : Reading → Term → Families.Result Outcome
+  checkWithUnitAt (reading ds body) = checkIn (param (param nil (U 0)) (var 0)) 1
+    (reading (unitDeclaration ∷ ds) body)
 
   replayReading : (order : UnaryOrder) → Nat → (input : Reading) →
                   Reading.declarations input ≡ expectedDeclarations order → Maybe Outcome
