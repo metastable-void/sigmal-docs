@@ -245,10 +245,32 @@ Consider a reader checking a declaration with the recorded split `u | len`. Let 
 
 For this example the [level checker](../../examples/UniformFieldLevels.agda) takes `e` in the scope of `u, len` and `t, p` in the scope of `u, k`. It assumes the reader has identified the standard `Nat`, zero, and successor. It checks each term before normalization. For example, a function can discard `len` in a well-typed call. Passing a type in place of that natural number still fails.
 
-After normalization the fixture handles zero, `u`, and any finite sequence of successors of either. It decides whether `max(0, max(S t, e)) = e` holds for every value of `u`. Each successful comparison supplies a proof. Each failure refutes the bound. For `t = 0` the bound holds at `e = S u` and fails at `e = u` because of the instance `u = 0`. A surviving `len` in `e` fails the scope check. A surviving `k` in `t` would require storing a type at an arbitrarily large level for a fixed `u`.
+After normalization the fixture handles zero, `u`, and any finite sequence of successors of either. It decides whether `max(0, max(S t, e)) = e` holds for every value of `u`. Each successful comparison supplies a proof. Each failure refutes the bound. For `t = 0` the bound holds at `e = S u` and fails at `e = u` because of the instance `u = 0`. A surviving `len` in `e` fails the scope check. Taking `t = k` would require storing a type at an arbitrarily large level for a fixed `u`.
 
 This check covers `More` with one uniform level parameter. It assumes the recorded split and leaves general field telescopes and levels containing a stuck recursor to the full declaration checker. [Scope of a level in a proof package](../checked-interfaces.md#a-level-that-is-a-term)
 
+#### Storing an element or a type
+
+In `TreeOf`, the caller chooses the type `A` once for the entire tree. A fork has a fallback tree and a function that chooses a tree for each element of `A`.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+TreeOf = \ (u : Nat) (A : $ { u }) -> $ { u } = #{
+    Leaf : A -> TreeOf u A;
+    Fork : TreeOf u A -> (A -> TreeOf u A) -> TreeOf u A;
+};
+TreeOf.Leaf 0 Nat 7
+```
+
+Both `u` and `A` are uniform parameters. The leaf stores an element of `A`, so its field type has level `u`. In the fork, the fallback has type `TreeOf u A` at level `u`. The domain and codomain of the function field also have level `u`. Its level is therefore `max(u, u) = u`.
+
+Change the function field to `$ { u } -> TreeOf u A`. The domain now has level `S u`, so the field exceeds the result level. Raising the family’s result level to `S u` makes both fields fit. The child under the arrow then has level `S u` too. Strict positivity permits both versions of the arrow.
+
+Now consider a family with only `u` as a parameter. A constructor stores three fields in order, `B : $ { u }`, `x : B`, and `choose : B -> D u`. At result level `S u`, their levels are `S u`, `u`, and `S u`. Lowering the result to `u` fails at the first field.
+
+The [level checker](../../examples/UniformFieldLevels.agda) looks up each type reference among the parameters and preceding fields. In `choose`, the nearest binder is `x`. The domain must refer past it to `B`. A reference to `x` or beyond the context fails. This part of the fixture starts with normalized levels and assumes that each child already applies the family to its unchanged parameters.
+
+### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
 

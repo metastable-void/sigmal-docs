@@ -105,10 +105,13 @@ underNat fuel t =
 Storage : Height → Height → Set
 Storage e t = ∀ n → max 0 (max (suc (value t n)) (value e n)) ≡ value e n
 
-storage? : ∀ e t → Decide (Storage e t)
-storage? e t with compare (next t) e
+bound? : ∀ h e → Decide (∀ n → max (value h n) (value e n) ≡ value e n)
+bound? h e with compare h e
 ... | yes p = yes (λ n → absorbs (p n))
 ... | no reject = no (λ fits → reject (λ n → fromMax (fits n)))
+
+storage? : ∀ e t → Decide (Storage e t)
+storage? e t = bound? (next t) e
 
 record Checked : Set where
   constructor checked
@@ -188,3 +191,79 @@ out-of-fuel = refl
 
 ill-typed-argument : check 1 (App discard (var 4)) u u ≡ invalid
 ill-typed-argument = refl
+
+-- Self stands for a checked application with the unchanged parameters.
+-- A domain here cannot itself contain a recursive occurrence.
+module TreeFields where
+  data Plain : Set where
+    nat : Plain
+    sort : Height → Plain
+    ref : Nat → Plain
+
+  data Field : Set where
+    ordinary : Plain → Field
+    child : Field
+    children : Plain → Field
+
+  -- The nearest binder has index zero. Only a binder declared at a sort names a type.
+  lookup : List Field → Nat → Result Height
+  lookup (ordinary (sort h) ∷ _) zero = ready h
+  lookup (_ ∷ rest) (suc i) = lookup rest i
+  lookup _ _ = invalid
+
+  levelOf : List Field → Plain → Result Height
+  levelOf Γ nat = ready bottom
+  levelOf Γ (sort h) = ready (next h)
+  levelOf Γ (ref i) = lookup Γ i
+
+  boundedAt : Height → Height → Result Height
+  boundedAt e h with bound? h e
+  ... | yes _ = ready h
+  ... | no _ = invalid
+
+  within : Height → List Field → Field → Result Height
+  within e Γ (ordinary a) = levelOf Γ a >>= boundedAt e
+  within e Γ child = ready e
+  within e Γ (children a) = levelOf Γ a >>= boundedAt e >>= λ _ → ready e
+
+  levelsIn : Height → List Field → List Field → Result (List Height)
+  levelsIn e Γ [] = ready []
+  levelsIn e Γ (f ∷ fs) = within e Γ f >>= λ h →
+    levelsIn e (f ∷ Γ) fs >>= λ hs → ready (h ∷ hs)
+
+  -- u : Nat, A : U u. Parameters do not count as stored fields.
+  params = ordinary (sort uniform) ∷ ordinary nat ∷ []
+
+  leaf : levelsIn uniform params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
+  leaf = refl
+
+  fork : levelsIn uniform params (child ∷ children (ref 1) ∷ []) ≡
+         ready (uniform ∷ uniform ∷ [])
+  fork = refl
+
+  wide = child ∷ children (sort uniform) ∷ []
+
+  too-wide : levelsIn uniform params wide ≡ invalid
+  too-wide = refl
+
+  raised : levelsIn (next uniform) params wide ≡ ready (next uniform ∷ next uniform ∷ [])
+  raised = refl
+
+  -- With only u uniform, the constructor stores B : U u, x : B and a branch B → Self.
+  pack = ordinary (sort uniform) ∷ ordinary (ref 0) ∷ children (ref 1) ∷ []
+
+  stored : levelsIn (next uniform) (ordinary nat ∷ []) pack ≡
+           ready (next uniform ∷ uniform ∷ next uniform ∷ [])
+  stored = refl
+
+  storing-a-type : levelsIn uniform (ordinary nat ∷ []) pack ≡ invalid
+  storing-a-type = refl
+
+  separated : levelsIn (next (next uniform)) params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
+  separated = refl
+
+  value-as-type : levelsIn uniform params (ordinary (ref 0) ∷ children (ref 0) ∷ []) ≡ invalid
+  value-as-type = refl
+
+  outside : levelsIn uniform params (children (ref 2) ∷ []) ≡ invalid
+  outside = refl
