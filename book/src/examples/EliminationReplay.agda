@@ -6,12 +6,13 @@ open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms
 open import FunctionBinders using (bind; result)
 open import FunctionTyping using (nil; param; local)
+open import LocalDefinitions using (assume)
 open import FunctionConversion using (U)
 open import FunctionNormalization using (natEq)
 open import ClosedSymbols using (natural; bytes) renaming (local to site)
 open import FamilyConstructors using (Result; ready; invalid; unavailable; unfinished; _>>=_)
 open import KeyedElimination using (module Using)
-import ConstructorStep
+open import ConstructorStep using (expose; module Exposed)
 open ConstructorStep.Using natEq using (module Run)
 import ConstructorSlots
 module Slots = ConstructorSlots.Using natEq
@@ -67,8 +68,36 @@ module Twins where
   moved-declaration = refl
 
   hidden = Let (var 5) (var 4) (var 0)
-  behind-let : Run.run 4 nil kind 0 lr 0 locals [] (var 2) [] hidden arms ≡ ready nothing
+  behind-let : Run.run 1 nil kind 0 lr 0 locals [] (var 2) [] hidden arms ≡ ready (just (var 2))
   behind-let = refl
+  cannot-expose : step hidden arms ≡ unfinished
+  cannot-expose = refl
+
+  -- The outer identity must unfold under all six newer bindings before two beta steps.
+  identity = local nil (Pi (U 0) (Pi (var 0) (var 1)))
+    (Lam (U 0) (Pi (var 0) (var 1)) (Lam (var 0) (var 1) (var 0)))
+  via-id : Nat → Result (Maybe Term)
+  via-id k = Run.run k identity kind 0 lr 0 locals [] (var 2) []
+    (App (App (var 6) (var 5)) (var 4)) reversed
+  short : via-id 2 ≡ unfinished
+  short = refl
+  through-id : via-id 3 ≡ ready (just (var 2))
+  through-id = refl
+
+  -- A neutral function stays at the head even if its argument would expose L.
+  stuck = App (var 0) (ren suc hidden)
+  no-work : ∀ Γ x → (expose 0 (assume Γ) (App (var 0) x) >>= λ e → ready (Exposed.value e))
+                     ≡ ready (App (var 0) x)
+  no-work Γ x = refl
+  with-f = Pi (var 2) (U 0) ∷ App (var 0) (var 2) ∷ App (var 1) (var 2) ∷
+           Pi (var 5) (var 6) ∷ []
+  under-f : Nat → Result (Maybe Term)
+  under-f k = Run.run k nil kind 0 lr 0 with-f [] (var 3) [] stuck
+    (keyed left (var 2) ∷ keyed right (var 1) ∷ [])
+  type-comparison : under-f 0 ≡ unfinished
+  type-comparison = refl
+  neutral-call : under-f 1 ≡ ready nothing
+  neutral-call = refl
 
   delayed = Let (App (var 2) (var 3)) (var 0) (var 0)
   delayed-arms = keyed left (var 1) ∷ keyed right delayed ∷ []
@@ -312,3 +341,11 @@ module TwoFields where
   too-few = refl
   too-many : apply (App full (var 0)) ≡ invalid
   too-many = refl
+
+  -- Expose the constructor in function position without normalizing the first field.
+  alias = Let (var 2) (var 1) (var 0)
+  first-field = App (App (var 3) (var 2)) alias
+  hidden = Let (Pi (var 2) (App (var 5) (var 3))) first-field (var 0)
+  unchanged : apply (App hidden (var 0)) ≡
+              ready (just (App (App (ren suc branch) (ren suc alias)) (var 1)))
+  unchanged = refl

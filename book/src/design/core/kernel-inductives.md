@@ -616,7 +616,17 @@ This step builds the call on the child. Evaluating the branch returns that call,
 
 The checker counts the parameters and fields before applying the [branch proof](#assembling-a-whole-branch). The parameters specialize the constructor. The branch receives the fields followed by their recursive results. To check the step, reconstruct the call at the constructor’s result indices. Compare the original and reconstructed result types by conversion, then compare the calls at that common type. In the equality example, a local definition that reduces to `x` can stand for `x` in `Refl A x`. Exhausting the reduction allowance leaves the check unfinished.
 
-The fixture checks one step at the outermost elimination. An unknown variable of type `Chain 0` selects no branch. A constructor hidden behind a local definition also gives no step here, though unfolding the definition can expose it. For each successful step, the [type preservation proof](#why-a-constructor-step-preserves-its-motive) gives the result the original call’s type in the scope of the fresh eliminator variable. Recursive calls still refer to that variable. The finite function checker cannot yet use the constructor equation during conversion.
+For each successful step, the [type preservation proof](#why-a-constructor-step-preserves-its-motive) gives the result the original call’s type in the scope of the fresh eliminator variable. Recursive calls still refer to that variable. The finite function checker cannot yet use the constructor equation during conversion.
+
+#### Exposing a constructor before choosing a branch
+
+Suppose the scrutinee is `id T L`, where `id` is a local definition of the polymorphic identity function. The [step checker](../../examples/ConstructorStep.agda) unfolds `id`, substitutes `T` for the type parameter, then substitutes `L` for the value parameter. With two steps it reports an unfinished check. With three it finds `L` and selects the left branch.
+
+After checking the application, reduce the scrutinee to weak head normal form in the caller’s scope. Unfold a local definition, substitute a let binding or apply a lambda to its first argument. In an application, follow the function until one of these rules applies or the head is fixed. Leave constructor fields as they are. If a field contains a local binding, the branch receives the field with that binding still in place.
+
+Take an unknown `f : T → T` and a local binding `x = L`. The head of `f x` is `f`, so the checker can stop looking for a constructor without unfolding `x`. Comparing the type of the whole call can still require that reduction. For instance, to compare `P (f x)` with `P (f L)`, the checker must establish that the two arguments to `f` agree. The [tests](../../examples/EliminationReplay.agda) check the two operations separately.
+
+Each head step preserves the scrutinee’s type and gives a conversion from the original term. If a sequence reaches weak head normal form in `n` steps, the proof shows that any allowance of at least `n` yields that same term. This bound covers the head search alone. The fixture handles functions and local definitions in the scrutinee. A nested elimination or record projection needs its own computation rule.
 
 ### Recursive children inside nested fields
 

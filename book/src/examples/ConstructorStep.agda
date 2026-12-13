@@ -9,19 +9,82 @@ open import FunctionTerms
 open import FunctionBinders using (Header)
 open import FunctionChecking using (Decide; yes; no; module Rules; module ReplayEvidence;
                                     module Requests; module Conversion)
-open import FunctionNormalization using (natEq; absurd)
-open import FunctionTyping using (Context; Valid; env; _⊢_∶_; convert; Formed; typeFormed)
-open import FunctionConversion using (Both; both; Empty)
-open import LocalDefinitions using (In)
+open import FunctionNormalization using (natEq; absurd; readVar; bound; rigid; lambdaView; isLambda; other)
+open import FunctionTyping using (Reduce; fromBody; betaR; letR; function; asEquation; preserve;
+                                 Context; Valid; env; _⊢_∶_; convert; Formed; typeFormed)
+open import FunctionConversion using (Both; both; Empty; equal)
+open import LocalDefinitions using (Env; In; trans; raw)
 open import ReplayBudget using (limited)
 open import RecordFieldComparison using (decision)
 open import ConstructorExport using (arity)
 open import ConstructorBranches using (outside)
-open import FamilyConstructors using (Result; ready; invalid; _>>=_; mapList)
+open import FamilyConstructors using (Result; ready; invalid; unfinished; _>>=_; mapList)
 import InterfaceSubstitution as I
 import IndexedChildren as H
 import KeyedElimination as E
 import ConstructorSlots
+
+-- Only the function position can expose a constructor at the head of an application.
+head-step : ∀ Γ t → Maybe (Σ Term (Reduce Γ t))
+head-step Γ (var i) with readVar Γ i
+... | bound p = just (_ , fromBody p)
+... | rigid _ = nothing
+head-step Γ (Let _ _ _) = just (_ , letR)
+head-step Γ (App f x) with lambdaView f
+... | isLambda _ _ _ refl = just (_ , betaR)
+... | other _ with head-step Γ f
+...   | just (_ , p) = just (_ , function p)
+...   | nothing = nothing
+head-step _ _ = nothing
+
+-- A completed sequence has no budget in its statement.
+data Head (Γ : Env) (v : Term) : Term → Set where
+  stop : head-step Γ v ≡ nothing → Head Γ v v
+  more : ∀ {w u} {p : Reduce Γ v w} → head-step Γ v ≡ just (w , p) →
+         Head Γ w u → Head Γ v u
+
+agrees : ∀ {Γ v w} → Head Γ v w → In Γ v w
+agrees (stop _) = raw equal
+agrees (more {p = p} _ rest) = trans (asEquation p) (agrees rest)
+
+preserves : ∀ {Δ v w T} → Valid Δ → Δ ⊢ v ∶ T → Head (env Δ) v w → Δ ⊢ w ∶ T
+preserves g t (stop _) = t
+preserves g t (more {p = p} _ rest) = preserves g (preserve g t p) rest
+
+record Exposed (Γ : Env) (v : Term) : Set where
+  constructor exposed
+  field
+    value : Term
+    steps : Head Γ v value
+
+private
+  inspect-head : ∀ Γ v → Σ (Maybe (Σ Term (Reduce Γ v))) (λ r → head-step Γ v ≡ r)
+  inspect-head Γ v = head-step Γ v , refl
+
+expose : Nat → ∀ Γ v → Result (Exposed Γ v)
+expose k Γ v with inspect-head Γ v
+... | nothing , eq = ready (exposed v (stop eq))
+... | just (w , p) , eq with k
+...   | zero = unfinished
+...   | suc n = expose n Γ w >>= λ e →
+  ready (exposed (Exposed.value e) (more eq (Exposed.steps e)))
+
+length-of : ∀ {Γ t u} → Head Γ t u → Nat
+length-of (stop _) = 0
+length-of (more _ rest) = suc (length-of rest)
+
+enough : ∀ {Γ t u} (h : Head Γ t u) k → Σ (Exposed Γ t) λ e →
+         Both (expose (length-of h + k) Γ t ≡ ready e) (Exposed.value e ≡ u)
+enough {Γ} {t} (stop eq) k with inspect-head Γ t
+... | nothing , _ = _ , both refl refl
+... | just _ , e with sym eq ∙ e
+...   | ()
+enough {Γ} {t} (more eq rest) k with inspect-head Γ t
+... | nothing , e with sym eq ∙ e
+...   | ()
+enough {Γ} {t} (more eq rest) k | just (w , p) , e with sym eq ∙ e
+... | refl with enough rest k
+...   | a , both ok val rewrite ok = _ , both refl val
 
 module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
   open E.Using sameSite
@@ -134,8 +197,11 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
       ts = arguments order
       r = recursor ts
 
-      module Selected (d : View (length locals) cs v) where
-        open View d
+      scope = env (Instance.Δ client)
+      Found = Σ (Exposed scope v) (λ e → View (length locals) cs (Exposed.value e))
+
+      module Selected (found : Found) where
+        open View (snd found)
         module F = A.B c
         m = method position (R.Checked.methods source)
         module P = F.Method m
@@ -181,10 +247,13 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
           replay fuel well-formed (sub (outside F.h σ) P.type) b >>= λ branch →
           finish eq (P.step {σ = σ} a′ well-formed rec branch)
 
-      advance : Result (Maybe (Σ (View (length locals) cs v) Selected.Step))
-      advance with view (length locals) cs v []
+      select : Exposed scope v → Result (Maybe (Σ Found Selected.Step))
+      select e with view (length locals) cs (Exposed.value e) []
       ... | nothing = ready nothing
-      ... | just d = Selected.compute d >>= λ s → ready (just (d , s))
+      ... | just d = Selected.compute (e , d) >>= λ s → ready (just ((e , d) , s))
+
+      advance : Result (Maybe (Σ Found Selected.Step))
+      advance = expose fuel scope v >>= select
 
     run : List (Named Term) → Result (Maybe Term)
     run bs = check bs >>= λ a → Checked.advance a >>= λ where
