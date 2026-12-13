@@ -148,7 +148,7 @@ The [parameter rule](core/kernel-inductives.md#inferring-the-parameter-prefix) g
 
 A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. Two independent byte loans on one owner conflict exactly when they share a byte and at least one loan is exclusive. A count of zero rules out overlap even when the start is unknown. The position must still [lie within the parent](region-borrows.md#reborrowing-a-range). When the caller cannot rule out overlap by computation, it needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or must allow for overlap.
 
-A retained loan covers the extent its parameter borrows, unless `narrowed` gives a range inside it. The producer proves that the narrowed range lies inside the borrowed one. A read that borrows eight bytes exclusively can then return a shared view of the two it filled, and the caller may write the other six while the view lives.
+A retained loan covers the extent its parameter borrows, unless `narrowed` gives a range inside it. The producer proves that the narrowed range lies inside the borrowed one. For example, a caller can ask a function to fill the first two bytes of an eight-byte exclusive borrow and return a shared view of those two. The caller can write the other six while the view lives. Here the requested count is an input. This contract has no position for a count learned only from the result.
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
@@ -168,7 +168,7 @@ This encoding keeps the [recursive fields](core/kernel-inductives.md#checking-a-
 
 Give one `Calls` entry for each function parameter the callee may invoke. Within that entry, give each supplied function position one `Offers` entry. Count positions from zero in the corresponding parameter list. Reject duplicate positions at any depth. If two offers disagree about whether `log` can run twice, choosing the first one would make the caller’s permissions depend on their order.
 
-`supplies` records how the callee passes each argument. Give one `from` entry per argument. A `Some` names a parameter of the enclosing function. Use `None` when there is no such source, as for a local logging function. Check all positions against the corresponding arity. The producer must justify every invocation with the same entry, including permission to use all the arguments together. Listing one owner twice cannot authorize two overlapping exclusive borrows.
+`supplies` records how the callee passes each argument. Give one `from` entry per argument. A `Some` names a parameter of the enclosing function. Use `None` when there is no such source, as for a local logging function. For an argument supplied by `Copy`, `Some p` means the producer forwards the value of its own `Copy` parameter `p` unchanged on every invocation. Use `None` for a computed count or an offset that varies between calls. Check all positions against the corresponding arity. The producer must justify every invocation with the same entry, including permission to use all the arguments together. Listing one owner twice cannot authorize two overlapping exclusive borrows.
 
 Check the actual function against what the callee supplies. A moved argument permits a move or a borrow. A borrowed argument permits the same or weaker access within the granted range. If `body` runs its argument 0, look up the offer at position 0. Now `body` supplies the arguments and `log` is the function that needs permission to use them. A missing offer fails. The roles switch at each step, and each comparison descends into the two finite lists.
 
@@ -189,6 +189,14 @@ For `Kept`, check every loan the actual callback can return on success or failur
 In each outcome, one loan must cover the source, access and range together and have the same `until`. Suppose the result holds an exclusive `Release` loan and a shared `Completion` loan. Dropping it leaves only the shared loan. That would allow the caller to read the buffer while the device is still writing.
 
 Apply this check again at each nested call, using the contract of the function that makes that call. The producer must justify each invocation against all loans still live from earlier calls. If one ticket covers several requests, completion must establish that all of them have stopped accessing the borrowed storage. [Pending operations](region-borrows.md#when-a-pending-operation-releases-a-borrow)
+
+#### Keeping the range lent to a callback
+
+Suppose `keep view buffer base size count start` borrows `size` bytes at `base` exclusively. It calls `view buffer start count` with shared access and keeps that view on either exit. The caller can then write the other bytes in the original range.
+
+Positions are local to each signature. The callback describes its range as `Bytes 1 2`. Its `from` entries name positions 1, 5 and 4 of `keep`. Both results of `keep` therefore retain a shared loan from position 1 narrowed to `Bytes 5 4`. With `base = 0`, `size = 8`, `count = 3` and `start = 2`, the view covers `[2,5)`. Writes to `[0,2)` and `[5,8)` pass. Writing byte 4 must wait for release.
+
+To justify that substitution, check that every call forwards the same storage, the same [byte origin](region-borrows.md#deciding-whether-two-ranges-share-a-byte) and the two copied numbers unchanged. The producer must also prove that the supplied range fits the original borrow. A view starting at a different base can give the same offset a different meaning. For example, offset 2 in a view based at byte 5 denotes byte 7. The direct substitution fails for that view. A producer can instead retain the entire original borrow or provide separate evidence of coverage.
 
 #### Permission to invoke a callback
 
@@ -234,7 +242,7 @@ A value of type `Contract u A f` therefore grants no authority by itself. Anyone
 
 The [Rust model](../examples/usage-contracts.rs) stores the lists as vectors. A contract’s `callbacks` holds its `Calls` entries. A callback’s `functions` holds its `Offers` entries, each with a nested contract. The model checks positions and use modes on supplied contracts. It assumes the producer has checked the body. For a callback’s byte ranges it recognizes containment in a whole argument or an identical range.
 
-The model handles callback loans conservatively. For `Kept`, it requires the covering loan to retain the full extent borrowed by the enclosing parameter (`narrowed = None`). A wrapper that needs eight bytes can borrow those eight in `uses`. If it lends all eight to a callback, reporting one retained byte on failure would let the caller overwrite the other seven. A direct call can still return a narrower view with a containment proof.
+For `Kept`, the model checks each exit independently. It accepts a loan covering the whole borrow or [the exact interval passed to the callback](#keeping-the-range-lent-to-a-callback). Success can retain the interval and failure the whole borrow. The model checks the forwarded positions and assumes the producer proved the storage and offset conditions. Equal numbers in one call cannot justify a different mapping. A callback that keeps only one byte of an eight-byte argument still needs coverage for all eight bytes it was offered.
 
 For `Released`, the model accepts only loans that end on release. The entry alone gives no evidence that the callee waits for a device to stop. To use a pending operation here, a checked adapter can await completion or confirmed cancellation before returning to the callee.
 

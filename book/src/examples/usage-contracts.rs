@@ -58,7 +58,7 @@ struct Callback {
     parameter: usize,
     supplies: Vec<Use>, // how the callee passes each argument of the callback
     repeats: bool,      // whether the callee may run it more than once
-    from: Vec<Option<usize>>, // the parameter of the callee that each argument comes from
+    from: Vec<Option<usize>>, // enclosing parameter for each argument, forwarded unchanged for Copy
     retains: Retains,   // whether the callback may retain loans, and who ends them
     /// Arguments that are functions the callee supplies: position, contract and invocation use.
     functions: Vec<(usize, Contract, Use)>,
@@ -84,10 +84,16 @@ fn supports(supplied: Use, needed: Use) -> bool {
 
 /// Check both exits against one source, access mode, extent and (at the call) end condition.
 fn keeps_borrow(c: &Contract, entry: &Callback, i: usize, until: Option<Until>) -> bool {
-    let (Use::Borrow(access, _), Some(source)) = (entry.supplies[i], entry.from[i]) else { return false };
-    // shortcut: keep the entire source borrow until the model checks containment across callbacks.
-    let covers = |l: &Loan| l.from == source && l.access >= access && l.narrowed.is_none()
-        && until.is_none_or(|end| l.until == end);
+    let (Use::Borrow(access, supplied), Some(source)) = (entry.supplies[i], entry.from[i]) else { return false };
+    // The producer verifies the same storage and byte origin at each invocation.
+    let covers = |l: &Loan| l.from == source && l.access >= access
+        && until.is_none_or(|end| l.until == end)
+        && match (l.narrowed, supplied) {
+            (None | Some(Extent::Whole), _) => true,
+            (Some(Extent::Bytes { start, length }), Extent::Bytes { start: a, length: n }) =>
+                entry.from[a] == Some(start) && entry.from[n] == Some(length),
+            _ => false,
+        };
     c.success.retains.iter().any(covers) && c.failure.retains.iter().any(covers)
 }
 
@@ -156,8 +162,12 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
         if callback.from.len() != callback.supplies.len() {
             return Err("a callback gives one source for each argument");
         }
-        if callback.from.iter().flatten().any(|i| *i >= c.uses.len()) {
-            return Err("a callback source names a missing parameter");
+        for (&mode, &position) in callback.supplies.iter().zip(&callback.from) {
+            let Some(i) = position else { continue };
+            let source = c.uses.get(i).ok_or("a callback source names a missing parameter")?;
+            if mode == Use::Copy && *source != Use::Copy {
+                return Err("a copied callback argument needs a copied source");
+            }
         }
         let mut positions = BTreeSet::new();
         for (position, contract, invoke) in &callback.functions {
@@ -680,8 +690,76 @@ mod tests {
         let write = contract(&bytes(Exclusive), &[]);
         assert!(after.call(&write, &["buffer", "7", "1"], "x").is_err());
         after.call(&write, &["buffer", "8", "1"], "x").unwrap();
+        // Failure names the length at 4, but the callback receives the length at 3.
         keep.failure.retains[0].narrowed = Some(Extent::Bytes { start: 2, length: 4 });
-        assert!(caller.call(&keep, &args, "r").is_err());
+        assert_eq!(caller.call(&keep, &args, "r").unwrap_err(), "a callback may retain a loan that its callee does not keep");
+    }
+
+    #[test]
+    fn a_wrapper_keeps_only_the_range_it_lends_to_the_callback() {
+        // keep(view, buffer, base, size, count, start) calls view(buffer, start, count).
+        let source = Use::Borrow(Exclusive, Extent::Bytes { start: 2, length: 3 });
+        let mut keep = contract(&[borrow(Shared), source, Use::Copy, Use::Copy, Use::Copy, Use::Copy], &[(1, Shared)]);
+        keep.callbacks.push(Callback {
+            parameter: 0, supplies: bytes(Shared).to_vec(), repeats: false,
+            from: vec![Some(1), Some(5), Some(4)], retains: Retains::Kept, functions: vec![],
+        });
+        keep.success.retains[0].narrowed = Some(Extent::Bytes { start: 5, length: 4 });
+        keep.failure = keep.success.clone();
+        let mut caller = owner(&["view", "buffer"]);
+        let view = contract(&bytes(Shared), &[(0, Shared)]);
+        caller.functions.insert("view", (view.clone(), borrow(Shared)));
+        let args = ["view", "buffer", "0", "8", "3", "2"];
+        let (ok, err) = caller.call(&keep, &args, "r").unwrap();
+        let write = contract(&bytes(Exclusive), &[]);
+        for mut state in [ok, err] {
+            state.call(&write, &["buffer", "0", "2"], "x").unwrap();
+            state.call(&write, &["buffer", "5", "3"], "x").unwrap();
+            assert_eq!(state.call(&write, &["buffer", "4", "1"], "x").unwrap_err(), "buffer is borrowed by r");
+            state.release("r").unwrap();
+            state.call(&write, &["buffer", "0", "8"], "x").unwrap();
+        }
+        let outside = caller.call(&keep, &["view", "buffer", "0", "8", "3", "6"], "r");
+        assert_eq!(outside.unwrap_err(), "a result retains bytes the call did not borrow");
+        let mut full_on_failure = keep.clone();
+        full_on_failure.failure.retains[0].narrowed = None;
+        let (ok, err) = caller.call(&full_on_failure, &args, "r").unwrap();
+        ok.call(&write, &["buffer", "0", "2"], "x").unwrap();
+        assert_eq!(err.call(&write, &["buffer", "0", "2"], "x").unwrap_err(), "buffer is borrowed by r");
+
+        let uncovered = "a callback may retain a loan that its callee does not keep";
+        for (start, count) in [(Some(4), Some(5)), (None, Some(4)), (Some(5), None)] {
+            let mut other = keep.clone();
+            other.callbacks[0].from = vec![Some(1), start, count];
+            assert_eq!(well_formed(&other).unwrap_err(), uncovered);
+        }
+        let mut other = keep.clone();
+        other.callbacks[0].from[1] = Some(1);
+        assert_eq!(well_formed(&other).unwrap_err(), "a copied callback argument needs a copied source");
+        other = keep.clone();
+        other.callbacks[0].supplies[0] = borrow(Shared);
+        assert_eq!(well_formed(&other).unwrap_err(), uncovered);
+
+        // One more caller supplies view as an argument to keep.
+        let mut outer = contract(&keep.uses, &[]);
+        outer.callbacks.push(Callback {
+            parameter: 0, supplies: keep.uses.clone(), repeats: false,
+            from: vec![None, Some(1), Some(2), Some(3), Some(4), Some(5)],
+            retains: Retains::Released, functions: vec![(0, view, borrow(Shared))],
+        });
+        caller.own("keep").unwrap();
+        caller.functions.insert("keep", (keep.clone(), borrow(Shared)));
+        let nested = ["keep", "buffer", "0", "8", "3", "2"];
+        caller.call(&outer, &nested, "x").unwrap();
+        outer.callbacks[0].functions[0].1.success.retains[0].until = Until::Completion;
+        assert_eq!(caller.call(&outer, &nested, "x").unwrap_err(),
+                   "argument 0 of keep retains a loan the callee does not cover");
+
+        // The covering loan has the wrong end condition. The release loan stops one byte short.
+        keep.failure.retains[0].until = Until::Completion;
+        keep.failure.retains.push(Loan { from: 1, access: Shared, until: Until::Release,
+            narrowed: Some(Extent::Bytes { start: 5, length: 5 }) });
+        assert_eq!(caller.call(&keep, &args, "r").unwrap_err(), "view retains a loan the callee does not cover");
     }
 
     #[test]
