@@ -555,17 +555,20 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
     let carrier = |parts: &[u64]| Array(parts.iter().map(|p| Uint(*p)).collect());
     let int = |case: u64, n: u64| Array(vec![Uint(case), Uint(n)]);
     let rat = |case: u64, p: u64, q: u64| Array(vec![int(case, p), Uint(q)]);
-    let half_power = |case| {
-        let n = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
-        (carrier(&[2]), Array(vec![Array(vec![Uint(case), n]), Uint(2)]))
-    };
+    let boundary = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let large_int = |case| Array(vec![Uint(case), boundary.clone()]);
+    let half_power = |case| (carrier(&[2]), Array(vec![large_int(case), Uint(2)]));
     let float = Bytes(vec![0x7f, 0xc0, 0, 1]); // a NaN with a payload is a value
     let accepted = [
         (carrier(&[0]), Uint(4)),
-        (carrier(&[0]), Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])), // 2^64
-        (carrier(&[1]), int(1, 0)),                              // -1
-        (carrier(&[2]), rat(0, 0, 1)),                           // zero has denominator 1
-        (carrier(&[2]), rat(1, 2, 4)),                           // -3/4
+        (carrier(&[0]), Uint(u64::MAX)),
+        (carrier(&[0]), boundary.clone()), // 2^64
+        (carrier(&[1]), int(0, 0)),
+        (carrier(&[1]), int(1, u64::MAX)),
+        (carrier(&[1]), large_int(1)),
+        (carrier(&[1]), int(1, 0)),    // -1
+        (carrier(&[2]), rat(0, 0, 1)), // zero has denominator 1
+        (carrier(&[2]), rat(1, 2, 4)), // -3/4
         (carrier(&[3, 8, 0]), Uint(255)),
         (carrier(&[3, 8, 1]), int(1, 127)), // -128
         (carrier(&[3, 64, 0]), Uint(u64::MAX)),
@@ -575,10 +578,17 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
         (carrier(&[6]), Bytes(vec![0])),
         (carrier(&[7, 32]), float.clone()),
         half_power(1), // -(2^64 + 1) / 2
+        (carrier(&[3, 8, 1]), int(0, 127)),
+        (carrier(&[3, 16, 0]), Uint(256)),
+        (carrier(&[3, 32, 0]), Uint(256)),
+        (carrier(&[7, 64]), Bytes(vec![0x80, 0, 0, 0, 0, 0, 0, 0])), // negative zero
     ];
     let rejected = [
-        (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0])), // a leading zero
-        (carrier(&[0]), Bytes(vec![1; 8])),                       // fits an unsigned integer
+        (carrier(&[0]), Bytes(vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0])), // redundant zero before 2^64
+        (carrier(&[0]), Bytes(vec![0xff; 8])),
+        (carrier(&[1]), int(2, 0)),
+        (carrier(&[1]), Array(vec![Uint(1)])),
+        (carrier(&[1]), Array(vec![Uint(1), Bytes(vec![0xff; 8])])),
         (carrier(&[2]), rat(0, 2, 4)),
         (carrier(&[2]), rat(0, 0, 2)),
         (carrier(&[2]), rat(0, 1, 0)),
@@ -593,44 +603,89 @@ fn literal_cases() -> (Vec<(Item, Item)>, Vec<(Item, Item)>) {
         (carrier(&[8]), Uint(0)),
         half_power(0), // 2^64 / 2
     ];
-    (accepted.to_vec(), rejected.to_vec())
+    let mut accepted = accepted.to_vec();
+    for width in [8, 16, 32, 64] {
+        accepted.push((carrier(&[3, width, 1]), int(1, 0))); // -1 at each width
+    }
+    (accepted, rejected.to_vec())
 }
 
 /// An Agda module that asks the literal fixtures for the verdict this reader gave.
-/// Carriers without an Agda validator are left out.
+/// Rust alone checks malformed shapes that cannot reach a typed validator.
 fn literal_checks() -> String {
     let nats = |b: &[u8]| b.iter().map(|b| format!("{b} ∷ ")).collect::<String>() + "[]";
-    let check = |carrier: &Item, payload: &Item| -> Option<String> {
-        Some(match (list(carrier).ok()?, payload) {
+    let natural = |n: &Item| match n {
+        Uint(n) => Some(format!("N.small {n}")),
+        Bytes(b) => Some(format!("N.large ({})", nats(b))),
+        _ => None,
+    };
+    let check = |carrier: &Item, payload: &Item| -> Option<(String, &'static str)> {
+        let mut proof = "refl";
+        let expression = match (list(carrier).ok()?, payload) {
+            ([Uint(0)], n) => format!("isJust ({})", natural(n)?),
+            ([Uint(1)], Array(i)) => match &i[..] {
+                [Uint(case), n] => format!("isJust (N.signedCase {case} ({}))", natural(n)?),
+                _ => return None,
+            },
             ([Uint(2)], Array(pair)) => match &pair[..] {
                 [p, Uint(q)] => match list(p).ok()? {
-                    [Uint(case), Uint(n)] => format!("isJust (R.decode (R.{} {n}) {q})", if *case == 0 { "nonnegative" } else { "negative" }),
-                    [Uint(case), Bytes(digits)] => format!("B.check {} ({}) {q}", *case == 1, nats(digits)),
+                    [Uint(case @ (0 | 1)), Uint(n)] => format!("isJust (R.decode (R.{} {n}) {q})", if *case == 0 { "nonnegative" } else { "negative" }),
+                    [Uint(case @ (0 | 1)), Bytes(digits)] => format!("B.check {} ({}) {q}", *case == 1, nats(digits)),
                     _ => return None,
                 },
                 _ => return None,
             },
-            ([Uint(3), Uint(8), Uint(0)], Uint(n)) => format!("isJust (I.within 256 {n})"),
+            ([Uint(3), Uint(64), Uint(0)], Uint(n @ u64::MAX)) => {
+                proof = "P.all-ones";
+                format!("P.accepts 63 {n}")
+            }
+            ([Uint(3), Uint(w @ (8 | 16 | 32 | 64)), Uint(0)], Uint(n)) =>
+                format!("isJust (W.readU {} (R.nonnegative {n}))", w - 1),
+            ([Uint(3), Uint(w @ (8 | 16 | 32 | 64)), Uint(1)], Array(i)) => match &i[..] {
+                [Uint(case @ (0 | 1)), Uint(n)] => {
+                    let sign = if *case == 0 { "nonnegative" } else { "negative" };
+                    let read = format!("W.readS {} (R.{sign} {n})", w - 1);
+                    if *case == 1 && *n == 0 {
+                        format!("P.hasBits ({read}) {}", u64::MAX >> (64 - w))
+                    } else {
+                        format!("isJust ({read})")
+                    }
+                }
+                _ => return None,
+            },
+            ([Uint(7), Uint(w @ (32 | 64))], Bytes(b)) => {
+                let read = format!("P.fromBytes W.binary{w} ({})", nats(b));
+                if b.len() as u64 * 8 == *w {
+                    let hex = b.iter().map(|d| format!("{d:02x}")).collect::<String>();
+                    format!("P.hasBits ({read}) 0x{hex}")
+                } else {
+                    format!("isJust ({read})")
+                }
+            }
             ([Uint(4)], Text(t)) => format!("isJust (S.Text.replay ({}[]))", t.chars().map(|c| format!("{} ∷ ", c as u32)).collect::<String>()),
             ([Uint(5)], Bytes(b)) => format!("isJust (S.Bytes.replay ({}))", nats(b)),
             ([Uint(6)], Bytes(b)) => format!("cstring ({})", nats(b)),
             _ => return None,
-        })
+        };
+        Some((expression, proof))
     };
     let mut module = String::from(
         "{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}\n\nmodule PackageLiterals where\n\n\
          open import Agda.Builtin.Bool using (Bool; true; false)\nopen import Agda.Builtin.Equality using (_≡_; refl)\n\
          open import Agda.Builtin.List using (List; []; _∷_)\nopen import Agda.Builtin.Maybe using (Maybe; just; nothing)\n\
-         open import Agda.Builtin.Nat using (Nat)\nimport RationalLiteral as R\nimport RationalBytes as B\nimport IntegerConversions as I\n\
+         open import Agda.Builtin.Nat using (Nat)\nimport RationalLiteral as R\nimport RationalBytes as B\nimport WordCarriers as W\nimport PackageWords as P\n\
+         import IntegerProfile\nmodule N = IntegerProfile.Payload\n\
          import SequenceLiterals as S\nimport CStringLiteral as C\n\n\
-         isJust : ∀ {A : Set} → Maybe A → Bool\nisJust (just _) = true\nisJust nothing = false\n\n\
+         open P using (isJust)\n\n\
          cstring : List Nat → Bool\ncstring ns with S.Bytes.replay ns\n... | nothing = false\n... | just bytes = isJust (C.replay bytes)\n",
     );
     let (accepted, rejected) = literal_cases();
     for (n, (carrier, payload)) in accepted.iter().chain(&rejected).enumerate() {
-        if let Some(expression) = check(carrier, payload) {
-            let verdict = literal(carrier, payload).is_ok();
-            module += &format!("\ncase{n} : {expression} ≡ {verdict}\ncase{n} = refl\n");
+        let verdict = literal(carrier, payload).is_ok();
+        if let Some((expression, proof)) = check(carrier, payload) {
+            module += &format!("\ncase{n} : {expression} ≡ {verdict}\ncase{n} = {proof}\n");
+        } else {
+            assert!(!verdict, "missing Agda case for {carrier:?} {payload:?}");
         }
     }
     module
@@ -678,6 +733,8 @@ mod tests {
         for n in [0, 23, 24, 255, 256, 65535, 65536, u64::from(u32::MAX), 1 << 32, u64::MAX] {
             assert_eq!(decode(&bytes(&Uint(n))), Ok(Uint(n)));
         }
+        assert_eq!(bytes(&Uint(u64::MAX)), [0x1b, 255, 255, 255, 255, 255, 255, 255, 255]);
+        assert_eq!(bytes(&Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0])), [0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
         for (input, message) in [
             (&[0x18, 0x17][..], "shortest"),         // 23 in two bytes
             (&[0x19, 0x00, 0xff], "shortest"),       // 255 in three bytes

@@ -475,6 +475,14 @@ A natural number above 2⁶⁴ − 1 is the byte string of its big-endian digits
 - A C string ends in its only zero byte. `FF 00` and `00` pass. The empty string and `41 00 42 00` fail.
 - A floating-point payload has exactly four or eight bytes, and every pattern is a value.
 
+### Where the integer encoding changes
+
+The largest unsigned CBOR integer consists of the header `1B` and eight `FF` bytes. The next natural number, 2⁶⁴, has the byte-string header `49` followed by `01` and eight zero bytes. The [integer fixture](../examples/IntegerProfile.agda) reads the digits in order, starting from zero and replacing the accumulated value `n` by `256n + d` for each byte `d`. It rejects a leading zero even when the remaining digits encode a large enough value. It also rejects `48` followed by eight `FF` bytes because that number fits in an unsigned CBOR integer.
+
+For `Int`, use the same boundary on the payload. The negative constructor stores the predecessor of the magnitude. Thus −2⁶⁴ still uses an unsigned integer, and −(2⁶⁴ + 1) is the first negative value that needs a byte string.
+
+### Checking a large rational numerator
+
 In version 1 a compact rational can carry an arbitrarily large numerator. Its positive denominator `q` must fit in a CBOR unsigned integer, so it cannot exceed 2⁶⁴ − 1. A larger denominator requires an ordinary checked term. This limit belongs to the abbreviation. The [rational carrier](core/kernel-literals.md#rational-examples) admits any positive natural denominator for a reduced pair.
 
 To validate a numerator encoded with bytes, start with remainder zero. For each byte `d` in order, replace the remainder `r` by `(256r + d) mod q`. The negative case adds one to the final remainder modulo `q`, since its magnitude is `n + 1`. Euclid’s algorithm on `q` and the resulting remainder gives the same gcd as on the full magnitude and `q`. Keep the original payload. For example, a payload of sixteen `FF` bytes denotes 2¹²⁸ − 1 in the nonnegative case and −2¹²⁸ in the negative case. With denominator 2⁶⁴ − 1 only the negative case is canonical.
@@ -483,7 +491,28 @@ The [Agda proof](../examples/RationalBytes.agda) compares this byte-by-byte test
 
 The Rust fixture checks both signs with numerators up to 1,024 bytes and verifies that reading and writing the evidence preserves the bytes. In the byte step, `r < q` and `d < 256`, so the intermediate value fits in 72 bits. The reader uses a 128-bit unsigned integer. The Agda proof uses mathematical naturals and assumes the reader has checked the encoding.
 
-The [identity script](../examples/check-identity-source.sh) runs a generated Agda module comparing fifteen of the reader’s verdicts with the rational, eight-bit unsigned, text, byte-string, and C-string validators. For the nine bytes representing 2⁶⁴ and denominator 2, the nonnegative case fails and the negative one succeeds. Reversing the latter verdict makes the module fail to check. The other carriers have no such comparison. The term replay of the identity proof has no carriers, so it reports a package with a literal as incomplete.
+With the nine bytes representing 2⁶⁴ and denominator 2, the nonnegative case fails and the negative one succeeds. Reversing the latter verdict makes the generated Agda module fail to check.
+
+### Reading words and floating-point bits
+
+A signed payload `[1, 0]` represents −1. The [word fixture](../examples/PackageWords.agda) and generated checks recover all ones at widths 8, 16, 32, and 64. At width 8 each sign accepts payload 127 and rejects 128. For the largest unsigned 64-bit value, the checker starts from the word of 64 ones. The [round-trip theorem](core/kernel-literals.md#checking-the-integer-payload-against-its-width) proves that decoding its value succeeds. This avoids performing unary division on 2⁶⁴ − 1.
+
+A floating-point payload lists bytes from most to least significant. The checked word lists bits from least to most significant. Read each byte as an unsigned word of width eight and prepend its low-bit-first vector to the bits accumulated so far. Check the resulting length against the selected format.
+
+| Format | Bytes in order | Recovered bits |
+| --- | --- | --- |
+| binary32 | `7F C0 00 01` | `7FC00001`, including the low NaN payload bit |
+| binary32 | `01 00 C0 7F` | `0100C07F`, a different value of the same width |
+| binary64 | `80 00 00 00 00 00 00 00` | `8000000000000000`, negative zero |
+| binary64 | `7F C0 00 01` | Rejected because the payload has only 32 bits |
+
+The Rust reader supplies the bytes to Agda in package order. Neither side needs to perform [floating-point arithmetic](core/kernel-literals.md#floating-point-conversion) to check the bits.
+
+### Comparing the reader with the literal fixtures
+
+The [identity script](../examples/check-identity-source.sh) generates an Agda module that compares 40 of the Rust reader’s verdicts across all eight carrier tags. Rust decodes CBOR first. Four further cases fail in Rust before they can reach a typed validator in Agda. They have a missing integer payload, a 24-bit word, text in place of a byte string, or an unknown tag.
+
+These checks concern individual literals. The closed identity replay still reports incomplete replay when a term contains a compact literal.
 
 ### A level that is a term
 

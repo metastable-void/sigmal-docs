@@ -169,3 +169,45 @@ caseInt P p q (negative n) = q n
 
 at-negative : ∀ {ℓ} (P : Signed → Set ℓ) p q n → caseInt P p q (negative n) ≡ q n
 at-negative P p q n = refl
+
+-- Deterministic CBOR decoding has already distinguished uint from bstr.
+module Payload where
+  open import Agda.Builtin.Nat using (_<_; _+_; _*_)
+  open import IntegerConversions using (magnitude)
+  open import OptionWire using (Byte)
+  open import SequenceLiterals using (module Bytes)
+
+  small : Nat → Maybe Nat
+  small n with n < 0x10000000000000000
+  ... | true = just n
+  ... | false = nothing
+
+  digits : Nat → List Byte → Nat
+  digits n [] = n
+  digits n (b ∷ bs) = digits (256 * n + magnitude b) bs
+
+  large : List Nat → Maybe Nat
+  large [] = nothing
+  large (0 ∷ _) = nothing
+  large ns with Bytes.replay ns
+  ... | nothing = nothing
+  ... | just bs with digits 0 bs
+  ...   | n with small n
+  ...     | nothing = just n
+  ...     | just _ = nothing
+
+  signedCase : Nat → Maybe Nat → Maybe Signed
+  signedCase 0 (just n) = applyKey nonnegK n
+  signedCase 1 (just n) = applyKey negativeK n
+  signedCase _ _ = nothing
+
+  boundary = 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
+
+  first-large : large boundary ≡ just 0x10000000000000000
+  first-large = refl
+
+  negative-boundary : signedCase 1 (small 0xffffffffffffffff) ≡ just (negative 0xffffffffffffffff)
+  negative-boundary = refl
+
+  next-negative : signedCase 1 (large boundary) ≡ just (negative 0x10000000000000000)
+  next-negative = refl
