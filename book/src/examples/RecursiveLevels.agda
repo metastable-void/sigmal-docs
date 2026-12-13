@@ -4,63 +4,168 @@ module RecursiveLevels where
 
 open import Agda.Builtin.Nat using (Nat; zero; suc; _+_)
 open import FunctionTerms using (_≡_; refl; cong; sym; _∙_)
-open import NaturalNormalForms using (empty; extend; nat; here; there; Normal)
+open import NaturalNormalForms using (Context; empty; extend; nat; _⇒_; here; there; Normal)
 open import NaturalEvaluation using (Term; var; lam; app; bind; z; s; recN)
-open import NaturalConversion using (_≈_; chain; flip; numeral; instantiate; walk; names)
+open import NaturalConversion using (_≈_; chain; flip; numeral; instantiate; walk; names; terms;
+  Map; lift; fromEq)
 import NaturalConversion as C
 import NaturalNormalForms as N
 open import OpenNaturalConversion using (readNormal; unique; normalize; result; renameEq; parameter;
-  stuckFunction; identity)
+  stuckFunction; identity; sameTerm; readRenN; renameN; readNeutral)
 import LevelModel as L
+open import FunctionChecking using (yes; no; incomplete)
+open import FunctionConversion using (meet; Empty)
+open import FunctionNormalization using (absurd)
+import NaturalConfluence as P
 
--- Only n is in scope. The input is the whole body level, including the
--- successor when the codomain of the product is a universe.
-Γ = extend empty nat
-Index = Term Γ nat
+private variable
+  Γ Δ : Context
 
-data Level : Set where
-  finite : Nat → Level
-  omega : Level
-  supNat : Index → Level
+-- The input includes the successor when the codomain is a universe.
+Index : Context → Set
+Index Γ = Term (extend Γ nat) nat
 
--- This successor is inside the supremum.
-step : Level → Level
-step (finite k) = finite (suc k)
+data Level (Γ : Context) : Set where
+  finite : Term Γ nat → Level Γ
+  omega : Level Γ
+  supNat : Index Γ → Level Γ
+
+raise : Term Γ nat → Index Γ
+raise = walk names there
+
+drop : ∀ (k x : Term Γ nat) → instantiate (raise k) x ≡ k
+drop k x = C.AfterRename.fusion terms {υ = var} (λ _ → refl) k ∙ C.identitySub (λ _ → refl) k
+
+-- Test independence by reconstructing the entire open body from a candidate.
+private
+  test : Index Γ → Level Γ
+  test t with sameTerm (raise (instantiate t z)) t
+  ... | yes _ = finite (instantiate t z)
+  ... | no _ = supNat t
+  ... | incomplete ()
+
+  fixed : (k : Term Γ nat) → test (raise k) ≡ finite k
+  fixed k with sameTerm (raise (instantiate (raise k) z)) (raise k)
+  ... | yes _ = cong finite (drop k z)
+  ... | no p = absurd (p (cong raise (drop k z)))
+  ... | incomplete ()
+
+step : Level Γ → Level Γ
+step (finite k) = finite (s k)
 step omega = omega
 step (supNat t) = supNat (s t)
 
 private
-  scan : Index → Level
-  scan z = finite 0
+  scan : Index Γ → Level Γ
   scan (s t) = step (scan t)
   scan (var here) = omega
-  scan t = supNat t
+  scan t = test t
 
-level : Index → Level
+  outer : (k : Term Γ nat) → scan (raise k) ≡ finite k
+  outer (s k) = cong step (outer k)
+  outer z = refl
+  outer (var x) = fixed (var x)
+  outer (app f x) = fixed (app f x)
+  outer (bind a b) = fixed (bind a b)
+  outer (recN a b n) = fixed (recN a b n)
+
+level : Index Γ → Level Γ
 level t with normalize t
 ... | result v _ = scan (readNormal v)
 
-normal : ∀ {t} (v : Normal Γ nat) → t ≈ readNormal v → level t ≡ scan (readNormal v)
-normal {t} v p with normalize t
+normal : ∀ {t : Index Γ} (v : Normal (extend Γ nat) nat) →
+         t ≈ readNormal v → level t ≡ scan (readNormal v)
+normal {t = t} v p with normalize t
 ... | result w q = cong scan (unique w v (chain (flip q) p))
 
-stable : ∀ {t u : Index} → t ≈ u → level t ≡ level u
+stable : ∀ {t u : Index Γ} → t ≈ u → level t ≡ level u
 stable {u = u} p with normalize u
 ... | result v q = normal v (chain p q)
 
-inside : ∀ t → level (s t) ≡ step (level t)
+inside : ∀ (t : Index Γ) → level (s t) ≡ step (level t)
 inside t with normalize t
 ... | result v p = normal (N.succ v) (C.succC p)
 
--- In this context every weakened closed term converts to a numeral.
-closed : ∀ {t} (u : Term empty nat) → t ≈ walk names there u → level t ≡ finite (C.answer u)
-closed u p = stable (chain p (renameEq there (C.convertsToAnswer u))) ∙ at (C.answer u)
-  where
-  at : ∀ k → level (walk names there (numeral {empty} k)) ≡ finite k
-  at zero = refl
-  at (suc k) = inside (walk names there (numeral {empty} k)) ∙ cong step (at k)
+nf : Term Γ nat → Term Γ nat
+nf t with normalize t
+... | result v _ = readNormal v
 
-value : Index → Nat → Nat
+-- Completeness for independent terms, including a neutral outer application.
+independent : ∀ {t} (k : Term Γ nat) → t ≈ raise k → level t ≡ finite (nf k)
+independent k p with normalize k
+... | result v q =
+  let shift = readRenN there v
+  in normal (renameN there v) (chain p (chain (renameEq there q) (fromEq shift))) ∙
+     (cong scan (sym shift) ∙ outer (readNormal v))
+
+assign : Map Term Γ Δ → Index Γ → Index Δ
+assign σ = walk terms (lift terms σ)
+
+transport : (σ : Map Term Γ Δ) {t u : Index Γ} → t ≈ u → assign σ t ≈ assign σ u
+transport σ eq with P.common eq
+... | meet v l r = P.fromCommon (meet (assign σ v) (send l) (send r))
+  where
+  send : ∀ {t u} → P.Steps t u → P.Steps (assign σ t) (assign σ u)
+  send = P.under (assign σ) (P.subStep (λ x → P.stay (lift terms σ x)))
+
+data Rising {Γ : Context} : Index Γ → Set where
+  start : Rising (var here)
+  more : ∀ {t} → Rising t → Rising (s t)
+
+-- Expose the conversion that justifies each result to the consumer.
+data Reading {Γ} (t : Index Γ) : Level Γ → Set where
+  constant : ∀ k → t ≈ raise k → Reading t (finite k)
+  grows : ∀ {u} → Rising u → t ≈ u → Reading t omega
+  retained : ∀ u → t ≈ u → Reading t (supNat u)
+
+private
+  tested : ∀ (t : Index Γ) → Reading t (test t)
+  tested t with sameTerm (raise (instantiate t z)) t
+  ... | yes p = constant _ (fromEq (sym p))
+  ... | no _ = retained t C.same
+  ... | incomplete ()
+
+  up : ∀ {t : Index Γ} {l} → Reading t l → Reading (s t) (step l)
+  up (constant k p) = constant (s k) (C.succC p)
+  up (grows r p) = grows (more r) (C.succC p)
+  up (retained u p) = retained (s u) (C.succC p)
+
+  shape : ∀ (t : Index Γ) → Reading t (scan t)
+  shape z = constant z C.same
+  shape (s t) = up (shape t)
+  shape (var here) = grows start C.same
+  shape t@(var (there _)) = tested t
+  shape t@(app _ _) = tested t
+  shape t@(bind _ _) = tested t
+  shape t@(recN _ _ _) = tested t
+
+read : (t : Index Γ) → Reading t (level t)
+read t with normalize t
+... | result v p = explain (shape (readNormal v))
+  where
+  explain : ∀ {l} → Reading (readNormal v) l → Reading t l
+  explain (constant k eq) = constant k (chain p eq)
+  explain (grows r eq) = grows r (chain p eq)
+  explain (retained u eq) = retained u (chain p eq)
+
+-- Reuse the finite or omega result, or rerun the retained body after assignment.
+replay : Map Term Γ Δ → Level Γ → Level Δ
+replay σ (finite k) = finite (nf (walk terms σ k))
+replay σ omega = omega
+replay σ (supNat t) = level (assign σ t)
+
+growing : (σ : Map Term Γ Δ) {u : Index Γ} → Rising u → level (assign σ u) ≡ omega
+growing σ start = refl
+growing σ (more {t = u} r) = inside (assign σ u) ∙ cong step (growing σ r)
+
+again : (σ : Map Term Γ Δ) (t : Index Γ) → level (assign σ t) ≡ replay σ (level t)
+again σ t with level t | read t
+... | _ | constant k eq =
+  independent (walk terms σ k) (chain (transport σ eq) (fromEq (C.shiftSub σ k)))
+... | _ | grows r eq = stable (transport σ eq) ∙ growing σ r
+... | _ | retained u eq = stable (transport σ eq)
+
+value : Index empty → Nat → Nat
 value t n = C.interpret t (C.put n C.emptyD)
 
 -- Relate pointwise interpretation to the closed evaluator after substitution.
@@ -69,61 +174,48 @@ specialize t n = cong (value t) (sym (C.numeralD n)) ∙
   (C.sound {ρ = C.emptyD} {θ = C.emptyD}
     (chain (C.beta t (numeral n)) (C.convertsToAnswer _)) (λ ()) ∙ C.numeralD _)
 
--- A resolved level must be least. A retained body must still convert to the input.
-Correct : Index → Level → Set
-Correct t (finite k) = L.Supremum (value t) (L.fin k)
-Correct t omega = L.Supremum (value t) (L.omega+ 0)
-Correct t (supNat u) = t ≈ u
+-- Check the least bound under every closing assignment to the outer parameters.
+Correct : Map Term Γ empty → Index Γ → Level Γ → Set
+Correct σ t (finite k) = L.Supremum (value (assign σ t)) (L.fin (C.answer (walk terms σ k)))
+Correct σ t omega = L.Supremum (value (assign σ t)) (L.omega+ 0)
+Correct σ t (supNat u) = t ≈ u
 
-private
-  Shape : Index → Level → Set
-  Shape t (finite k) = ∀ n → value t n ≡ k
-  Shape t omega = ∀ n → n L.≤ value t n
-  Shape t (supNat u) = t ≡ u
+same : (σ : Map Term Γ empty) {t u : Index Γ} → t ≈ u →
+       ∀ n → value (assign σ t) n ≡ value (assign σ u) n
+same σ eq n = C.sound {ρ = C.put n C.emptyD} {θ = C.put n C.emptyD} (transport σ eq)
+                       λ { here → refl ; (there ()) }
 
-  up : ∀ t l → Shape t l → Shape (s t) (step l)
-  up t (finite k) p n = cong suc (p n)
-  up t omega p n = L.weaken (p n)
-  up t (supNat u) p = cong s p
+correct : (σ : Map Term Γ empty) (t : Index Γ) → Correct σ t (level t)
+correct σ t with level t | read t
+... | _ | constant k eq = L.constantAt point
+  where
+  point : ∀ n → value (assign σ t) n ≡ C.answer (walk terms σ k)
+  point n rewrite same σ eq n | C.shiftSub {B = nat} σ k =
+    specialize (raise (walk terms σ k)) n ∙ cong C.answer (drop (walk terms σ k) (numeral n))
+... | _ | grows r eq = L.cofinal (λ n → n) point
+  where
+  reaches : ∀ {u} → Rising u → ∀ n → n L.≤ value (assign σ u) n
+  reaches start = L.≤-refl
+  reaches (more p) n = L.weaken (reaches p n)
 
-  shape : ∀ t → Shape t (scan t)
-  shape z _ = refl
-  shape (s t) = up t (scan t) (shape t)
-  shape (var here) = L.≤-refl
-  shape (app _ _) = refl
-  shape (bind _ _) = refl
-  shape (recN _ _ _) = refl
-
-  same : ∀ {t u : Index} → t ≈ u → ∀ n → value t n ≡ value u n
-  same eq n = C.sound {ρ = C.put n C.emptyD} {θ = C.put n C.emptyD} eq
-                      λ { here → refl ; (there ()) }
-
-  justify : ∀ {t u} l → t ≈ u → Shape u l → Correct t l
-  justify (finite k) eq p = L.constantAt (λ n → same eq n ∙ p n)
-  justify {t} omega eq p = L.cofinal (λ n → n) reaches
-    where
-    reaches : ∀ n → n L.≤ value t n
-    reaches n rewrite same eq n = p n
-  justify (supNat _) eq refl = eq
-
-correct : ∀ t → Correct t (level t)
-correct t with normalize t
-... | result v p = justify (scan (readNormal v)) p (shape (readNormal v))
+  point : ∀ n → n L.≤ value (assign σ t) n
+  point n rewrite same σ eq n = reaches r n
+... | _ | retained u eq = eq
 
 import UniverseBounds as U
 open U.JointBounds using (gap)
 
 -- The same symbolic verdict covers two different mathematical bounds.
-slowZero : Index → Index
+slowZero : Index Γ → Index Γ
 slowZero = recN z (lam (lam (var here)))
 
-slow : Index
+slow : Index empty
 slow = s (slowZero parameter)
 
 slowStays : level slow ≡ supNat slow
 slowStays = refl
 
-slowAtZero : level (s (slowZero z)) ≡ finite 1
+slowAtZero : level (s (slowZero {empty} z)) ≡ finite (s z)
 slowAtZero = refl
 
 slowLeast : L.Supremum (value slow) (L.fin 1)
@@ -134,18 +226,33 @@ slowLeast = L.constantAt allOne
   allOne (suc n) = allOne n
 
 -- Subtract m by applying predecessor m times to the bound n.
-minus : Nat → N.Neutral Γ nat
+minus : Nat → N.Neutral (extend empty nat) nat
 minus zero = N.var here
 minus (suc m) = N.elim N.zero (N.lambda (N.lambda (N.neutral (N.var (there here))))) (minus m)
 
-body : Nat → Index
+body : Nat → Index empty
 body m = s (readNormal (N.neutral (minus m)))
 
 noCut : level (body 0) ≡ omega
 noCut = refl
 
+differs : ∀ m → let t = readNeutral (minus m) in raise (instantiate t z) ≡ t → Empty
+differs zero ()
+differs (suc m) eq = differs m (cong argument eq)
+  where
+  argument : Index empty → Index empty
+  argument (recN _ _ t) = t
+  argument _ = z
+
+kept : ∀ (t : Index Γ) → (raise (instantiate t z) ≡ t → Empty) → test t ≡ supNat t
+kept t apart with sameTerm (raise (instantiate t z)) t
+... | yes eq = absurd (apart eq)
+... | no _ = refl
+... | incomplete ()
+
 cutStays : ∀ m → level (body (suc m)) ≡ supNat (body (suc m))
-cutStays m = normal (N.succ (N.neutral (minus (suc m)))) C.same
+cutStays m = normal (N.succ (N.neutral (minus (suc m)))) C.same ∙
+             cong step (kept (readNeutral (minus (suc m))) (differs (suc m)))
 
 pred : Nat → Nat
 pred = C.foldN 0 (λ k _ → k)
@@ -178,3 +285,52 @@ stuck = refl
 
 applied : level (s (app (recN identity (lam (lam (var here))) (s z)) parameter)) ≡ omega
 applied = refl
+
+module Import where
+  Inputs = extend empty (nat ⇒ nat)
+
+  -- Producer checks S (F n) with F in the outer context.
+  source : Index Inputs
+  source = s (app (var (there here)) (var here))
+
+  unresolved : level source ≡ supNat source
+  unresolved = refl
+
+  use : Term Δ (nat ⇒ nat) → Level Δ
+  use f = replay (C.cons f (λ ())) (level source)
+
+  zeroFunction : use {empty} (lam z) ≡ finite (s z)
+  zeroFunction = refl
+
+  forwards : use {empty} identity ≡ omega
+  forwards = refl
+
+  recursive : use {empty} (lam (slowZero parameter)) ≡ supNat slow
+  recursive = refl
+
+  predecessor : use {empty} (lam (recN z (lam (lam (var (there here)))) parameter)) ≡
+                supNat (body 1)
+  predecessor = refl
+
+  -- The caller's k stays outside n, even if both are printed with the same name.
+  capture : use {extend empty nat} (lam (var (there here))) ≡ finite (s (var here))
+  capture = refl
+
+  neutral : use {extend Inputs nat} (lam (app (var (there (there here))) (var (there here)))) ≡
+            finite (s (app (var (there here)) (var here)))
+  neutral = refl
+
+  -- Erasing n can expose a neutral outer result.
+  erased : level {Inputs} (app (lam (app (var (there (there here))) z)) (var here)) ≡
+           finite (app (var here) z)
+  erased = refl
+
+  -- The scrutinee k is independent of n, but the zero branch uses n.
+  plus : Index (extend empty nat)
+  plus = recN (var here) (lam (lam (s (var here)))) (var (there here))
+
+  underBranch : level plus ≡ supNat plus
+  underBranch = refl
+
+  atOne : replay (C.cons (s z) (λ ())) (level plus) ≡ omega {empty}
+  atOne = refl

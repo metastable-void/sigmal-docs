@@ -116,7 +116,7 @@ A product can have no free parameters and still have a symbolic level. Consider 
 
 The [recursor fixture](../../examples/RecursiveLevels.agda) checks both results with the [open normalizer](../../examples/OpenNaturalConversion.agda). Convertible inputs give the same result. For each finite or ω result, the proof shows that it is the least upper bound of the levels obtained by substituting numerals. The fixture also checks [repeated predecessor](../checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) for any fixed cutoff.
 
-This proof covers a single natural-number variable in the simply typed fragment with nondependent recursion. In that context a closed natural expression always reduces to a numeral. With outer parameters, an expression independent of `n` can itself be neutral. The [rule for imported functions](#specializing-a-checked-product-level) keeps those references in scope.
+The proof also allows [outer parameters](#does-the-level-use-the-bound-variable). For each assignment of closed terms to those parameters, the finite and ω results still give the least upper bound. A symbolic result preserves the open body for another check.
 
 ### What a level denotes
 
@@ -137,6 +137,22 @@ Consider `(n : Nat) -> $ { F n }`. A producer checks `S (F n)` with a fresh `n` 
 The [product-level proof](../../examples/ProductLevels.agda) checks each row for the finite function fragment. A successful binder removal reconstructs the original body by shifting the remaining references back. Substituting any argument for `n` gives the same outer term. For a successor chain, substituting the numeral `m` produces a numeral at least as large as `m`. Taking `m` one above any proposed finite bound rules it out.
 
 For a symbolic bound, the consumer can start with the original body or the producer’s normal form. The [substitution proof](../checked-interfaces.md#reusing-a-computed-result-after-import) gives convertible terms. If both runs finish successfully, uniqueness of normal forms makes their classifications agree. Running out of steps leaves the check unfinished. Only a completed normalization can justify retaining a symbolic bound.
+
+### Does the level use the bound variable?
+
+Suppose `H : Nat -> Nat` and `k : Nat` are in scope outside the product. The body level `S (H k)` is independent of `n`, even if the checker cannot compute a numeral for `H k`. In contrast, `S (H n)` needs the binder.
+
+The [recursor proof](../../examples/RecursiveLevels.agda) uses the following test. First normalize with `n` bound. Set aside the leading successors. A remaining `n` gives ω. For any other remainder `r`, substitute zero for `n` to obtain a candidate in the outer scope. Shift the candidate back under the binder and compare it structurally with the entire normalized remainder. If they agree, the candidate is independent of `n`. Otherwise keep the binder. Restore the successors inside the bound.
+
+| Remainder | Candidate | Result of the comparison |
+| --- | --- | --- |
+| `H k` | `H k` | Equal. Both references point outside the binder. |
+| `H n` | `H 0` | Different. The bound variable is still visible on the left. |
+| `recN n step k` | `recN 0 step k` | Different. The zero branch refers to `n`, even though the scrutinee `k` does not. |
+
+Here `recN` is checker notation for natural-number recursion and `step` returns the successor of the previous result. Setting `k = 1` reduces the last row’s body to `S n`, giving ω. Substituting a single input only suggests a candidate. The comparison under the binder is what justifies removing it.
+
+The proof checks both directions. A finite result comes with a conversion to the outer term shifted under the binder. Whenever such a conversion exists, the test returns the normalized outer term. Normalizing first matters. For example, `(λ x. H k) n` reduces to `H k` before the comparison.
 
 ### Two successive natural-number arguments
 

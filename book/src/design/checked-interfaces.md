@@ -364,7 +364,9 @@ Checking more sample calls cannot establish that claim. For any finite list of s
 
 Implement truncated subtraction by applying predecessor `m` times. At cutoff zero the body level is `S n`, so the checker returns ω. At every positive numeral cutoff the innermost predecessor waits for a constructor of `n`. The [recursor fixture](../examples/RecursiveLevels.agda) checks that the level stays symbolic and proves that its least upper bound is ω for this same implementation. Even a [function that always returns zero](core/universes.md#when-a-closed-bound-stays-symbolic) can leave a symbolic level.
 
-The two fixtures exercise different parts of replay. The [import fixture](../examples/ProductLevels.agda) supports outer parameters, functions and local definitions. The recursor fixture normalizes a body with only `n` in scope. Combining both in one checker remains open.
+In the [simply typed recursor model](../examples/RecursiveLevels.agda), a producer may leave `F` open. The proof `again` checks that reusing its result under any well-typed assignment gives the same level as substituting into the original body and starting over. For example, assigning `λ ignored. H k` gives the finite level `S (H k)` even when the caller’s `H` and `k` are opaque. The [independence test](core/universes.md#does-the-level-use-the-bound-variable) checks references under the binder. Assigning predecessor keeps the bound symbolic.
+
+This model starts with typed terms and a typed assignment. The [finite function fixture](../examples/ProductLevels.agda) checks assignments in dependent contexts with a reduction allowance. Neither fixture checks dependent elimination together with open universe levels.
 
 ### When a discarded expression depends on an import
 
