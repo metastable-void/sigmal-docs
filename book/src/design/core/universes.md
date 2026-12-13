@@ -54,7 +54,7 @@ Suppose the universe level of a result type depends on a parameter `u : Nat`. If
 
 For example, consider the type of [`identity`](syntax.md#bindings-and-functions). At a fixed level `u`, the type `\ (A : $ { u }) -> A -> A` lives one level above `u` because it quantifies over types in `$ { u }`. Binding `u` gives the full type `\ (u : Nat) (A : $ { u }) -> A -> A`. Its level is ω. A compile unit may return the function itself, store it in a record, or pass it as an argument before choosing any finite level.
 
-The first profile has no source spelling for ω or its successors. The checker infers these levels for types that require them. Source expressions of the form `$ { e }` still require a finite natural number, so ω cannot serve as the `u` argument to `identity`. Predicativity also applies at ω. Classifying the universe at ω itself requires the higher level ω + 1.
+The first profile has no source spelling for ω or its successors. The checker infers these levels for types that require them. Source expressions of the form `$ { e }` still require a finite natural number, so ω cannot serve as the `u` argument to `identity`. Predicativity also applies at ω. Classifying the universe at ω itself requires the higher level ω + 1. A [recursive family such as `Tele u k`](kernel-inductives.md#a-result-level-computed-from-uniform-parameters) can have a finite level `S u` at every instance while its header quantifies over all `u : Nat`.
 
 ## Storing a universe-generic function
 

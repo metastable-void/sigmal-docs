@@ -40,7 +40,7 @@ In a source family `D a₁ … aₙ`, the leading binders that every constructor
 
 1. Resolve binders and expand constructor shorthand. An omitted constructor result stands for the family applied to its header arguments. Inspect the application of `D` in each constructor result and every recursive occurrence in its fields, including children selected by a function or record. Use the same transparent reductions as the declaration checker to expose these applications.
 2. Starting at the first argument, compare the actual argument at that position in **every** application with the corresponding fresh header variable by kernel conversion. Stop at the first position with an argument that does not convert to the header variable. A constructor-local binder that shadows a header binder has a different identity. If a necessary comparison runs out of resources, the inferred split is incomplete. A smaller checking budget cannot turn a parameter into an index. When there are no constructors, the entire header is the uniform prefix.
-3. Record the two telescopes explicitly in the checked declaration, preserving binder order and dependencies. Recheck each constructor in the context of the parameters and its own fields. The constructor's result gives an expression for each index, using the parameters and fields in scope. To use a length `k` specific to a constructor, bind `k : Nat` among its fields as `Vec.Cons` does. The index telescope does not put an extra argument in scope for the constructor.
+3. Record the two telescopes explicitly in the checked declaration, preserving binder order and dependencies. Check the result level in the scope of the uniform parameters. Recheck each constructor in the context of the parameters and its own fields. The constructor's result gives an expression for each index, using the parameters and fields in scope. To use a length `k` specific to a constructor, bind `k : Nat` among its fields as `Vec.Cons` does. The index telescope does not put an extra argument in scope for the constructor.
 
 The kernel takes the recorded split as input and checks the uniform arguments at every result and recursive occurrence. A consumer replaying the declaration needs no source text. A nominal family's desugaring adds its identity to the uniform parameters. It preserves the inferred split of the source arguments.
 
@@ -182,7 +182,7 @@ The [scope fixture](../../examples/ConstructorScope.agda) checks the removal of 
 
 The first kernel checks one family at a time. Its core declaration supplies a parameter telescope, an index telescope, a result universe, and constructors keyed by distinct symbols. Check the telescopes and result sort before putting the family's own head in scope for its constructor signatures. Each constructor supplies an ordered telescope of fields and a result headed by this family. Check the fields successively, then check that the result applies the family to its unchanged uniform parameters and to well-typed indices. The arguments of this result application must be free of the family head. For example, for a family `D : (U 0) -> (U 0)`, a constructor result `D (D Nat)` fails this check. A constructor result `D Nat` passes it. The constructor's full outer telescope is peeled off before checking the shapes of its fields.
 
-At a fixed finite result level, every stored constructor field must have a type whose universe is at most that level. For example, storing `X : (U 0)` requires at least level one. An external parameter `A : (U 0)` shared by every constructor does not itself constitute a stored field. A family at level zero can store an element of `A`. Formation does not coerce a low-universe type argument into a higher expected universe.
+For each choice of uniform parameters, every stored constructor field must have a type whose universe is at most the declared finite result level. For example, storing `X : (U 0)` requires at least level one. An external parameter `A : (U 0)` shared by every constructor does not itself constitute a stored field. A family at level zero can store an element of `A`. Formation does not coerce a low-universe type argument into a higher expected universe.
 
 For example, check these declarations separately.
 
@@ -195,7 +195,7 @@ StoredType = \ (A : $ { 0 }) -> $ { 0 } = #{
 
 `FixedType` checks. Its uniform parameter chooses the family instance and `Mark` has no fields. In `StoredType`, the constructor takes its own type `B` as a field. Using that field as the result index still requires checking its storage bound. Its type `$ { 0 }` lives at level one, so the declaration fails. Changing the result universe of `StoredType` to `$ { 1 }` suffices. Check field types in telescope order after the uniform parameters enter scope. The [field-level fixture](../../examples/ConstructorScope.agda) also checks a level-one constructor that stores `B : $ { 0 }` followed by `x : B`. The same parameter and field roles govern [constructor qualification](matches.md#where-constructor-qualification-stops).
 
-A family’s result annotation may name a universe through a transparent definition. Check the annotation in the scope of the header binders, before introducing the family itself. For a fixed finite result, the annotation must convert to `$ { l }` for a concrete level `l`. Use that level to check the stored fields. The header binders fix the family’s arity. An annotation that unfolds to a function type fails the result-universe check.
+A family’s result annotation may name a universe through a transparent definition. Before introducing the family itself, expose the annotation as `$ { e }` by conversion. Here `e` is a checked static `Nat` in the enclosing context and the uniform parameter telescope. A numeral gives a fixed result universe. An open expression gives the [level for each instance](#a-result-level-computed-from-uniform-parameters). The header binders fix the family’s arity. An annotation that unfolds to a function type fails the result-universe check.
 
 ```sigmal
 Small : $ { 1 } = $ { 0 };
@@ -206,6 +206,39 @@ Box.Keep Nat 7
 With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep(B : $ { 0 });` makes the declaration fail because storing a small type requires level one.
 
 Check the result universe even when the family has no constructors. If the only information about `Small` is an opaque assumption `Small : $ { 1 }`, the checker cannot establish that it denotes a universe. Replaying the header written with `Small` requires its checked transparent definition. A producer may instead supply the expanded header for independent checking. A reduction limit reached during conversion leaves the check unfinished. [Checking dependency references](../checked-interfaces.md#interpreting-a-producers-dependency-references) · [Family checker](../../examples/FamilyConstructors.agda) · [Structural comparison](../../examples/FamilyComparison.agda)
+
+### A result level computed from uniform parameters
+
+In the declaration below, `u` selects the universe of every stored type. The length is an index. Both constructors return a type at `S u`, even though their lengths differ. The resolver supplies the standard natural-number successor.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+S = .successor;
+Tele = \ (u : Nat) (len : Nat) -> $ { S u } = #{
+    End : Tele u 0;
+    More : \ (k : Nat) (A : $ { u }) (rest : Tele u k) -> Tele u (S k);
+};
+firstOr = \ (u : Nat) (k : Nat) (fallback : $ { u }) (xs : Tele u k) -> $ { u } =
+    ^ xs { End => fallback; More(_, A, _) => A; };
+&{ small = Tele.More 0 0 Nat (Tele.End 0);
+   large = Tele.More 1 0 ($ { 0 }) (Tele.End 1);
+   firstOr = firstOr; }
+```
+
+Check the header binders in order and expose the final universe in their scope. Elaborate constructor signatures with that provisional family head. Infer the longest uniform prefix by comparing the typed arguments in the constructor results and recursive occurrences. At this stage a field’s type must be well formed, but its storage check can wait. Install no constructor or computation rule until the whole declaration checks.
+
+Normalize the level expression in the header. Remove the index binders from its scope and recheck the resulting `Nat` term under the enclosing declarations and uniform parameters. Removing a binder preserves the identities of all remaining variables. An index passed to a transparent function that discards it can disappear during normalization. A surviving reference to an index fails the declaration, including a reference to a later binder beyond the end of the uniform prefix. A supplied core declaration undergoes the same scope check with its recorded split, and the checker verifies that split at the constructors. The scope fixture checks a retained parameter, an escaping index, and an index discarded by a beta step. [Binder removal](../../examples/ConstructorScope.agda)
+
+Here the result and every child agree on `u`, while `End` fixes the length to zero. Writing `S len` as the result level leaves a reference to an index. Changing the recursive tail to `Tele (S u) k` ends the uniform prefix before `u`. Moving the length binder before `u` in the header and exchanging the arguments at every use also leaves `u` outside the prefix. The checker preserves the declared binder order.
+
+In each constructor’s final telescope, bring the checked result level `e` under the field binders without capturing their names. Infer each complete field type’s level `h` in the scope of its predecessors. Require the level maximum `max(h, e)` to convert to `e` using the existing level rules. A proof or dictionary about an inequality adds no conversion equation. A completed comparison that cannot establish the bound rejects the declaration. Exhausting a conversion allowance leaves it unfinished.
+
+In `More`, the three field types have levels zero, `S u`, and `S u`. The tail uses the same uniform argument at another length. A field supplied as a result index still counts as storage. An index binder in the header requires its ordinary formation check. For a function-valued field, the bound covers the domain too. A field of type `(T : $ { S u }) -> Tele u 0` would require level `S (S u)`, even though every child it returns has level `S u`.
+
+Lowering the result level to `u` makes the stored `A : $ { u }` too large. Even a field `B : $ { 0 }` cannot fit a result level `u` for arbitrary `u`. It fits at one and fails at zero. Check the declaration under its parameters before any use specializes them. Each use then substitutes its actual arguments into the checked level. For example, `Tele (f n) k` lives at `S (f n)` with a static `f : Nat -> Nat`. A use requiring a particular numeral must establish conversion there.
+
+In `firstOr`, the caller has supplied `u` before the match. Its motive returns the type `$ { u }` for every length and scrutinee, so the motive level is `S u` throughout. The `More` branch returns the stored carrier and the empty branch returns the fallback. The fixture checks the nonempty computation with `u = f n` still open, and instances at zero and one. [Checked recursive family and bound counterexample](../../examples/IndexedLevelProposal.agda)
+
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
 

@@ -15,19 +15,15 @@ The numbered decisions link to the chapters that define the rules. The sections 
 
 The [implementation gaps](implementation-gaps.md) track the remaining cases by topic. For a first independent checker, start with the [closed identity proof](#what-should-be-verified-first).
 
-## Proposals awaiting review
+<a id="proposals-awaiting-review"></a>
 
-The proposals below change no rule. Each records an experiment and the answer it suggests, written without the second reviewer this project requires for a kernel decision. Until a review accepts one, the profile keeps the rules stated in the chapters, and a checker rejects the forms a proposal would admit.
+## Kernel proposals
 
 ### A family whose universe follows a number
 
-A program may want `Stored n` to hold a type of level `n` and so to live at level `n + 1`. The [formation rule](core/kernel-inductives.md#checking-a-directly-recursive-declaration) fixes one finite result level for a family. The proposal has three parts.
+Decision 153 admits a [recursive family at a finite level computed from its uniform parameters](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters). A library that only needs to keep a type can use [records at a caller-supplied or stored level](core/kernel-records.md#a-type-stored-at-the-callers-level). An inductive family’s indices and its constructor-local fields stay out of its result level.
 
-- A result universe may mention a uniform parameter of the family and no index. Each instance then has one fixed level, and the storage bound is checked with the parameter as a variable.
-- A family whose constructors need different levels at different numbers is written as a [match that computes its type](core/kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller) over one family per case.
-- A constructor that stores a type of every finite level puts its family at ω. Such a family would be the first declared type at ω, where the profile now has products only.
-
-The [experiment](../examples/IndexedLevelProposal.agda) checks all three forms in Agda 2.8.0. Agda refuses the alternative: with the number as an index it reports that the sort of a family cannot depend on its indices, and with a fixed small universe it reports that the constructor does not fit. A review should ask whether the third part is needed at all, since it requires ω in the surface language, and what a recursor into a motive at ω may return.
+The Agda experiment goes further. It defines `Tower 0 = Base` and `Tower (S n) = Stored n` by a match that computes a type. The direct translation would require the motive `k ↦ $ { k }`. Its result at each `k` lives one universe higher, at `S k`. A Sigmal recursor requires one finite motive level fixed before introducing `k`. No finite level bounds all those successors. The fixture proves that obstruction and separately checks the Agda definition. Formation at ω and elimination with a scrutinee-dependent motive level remain open. [Level experiment](../examples/IndexedLevelProposal.agda) · [Finite motive rule](core/kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller)
 
 ### Marking a binder as erased
 
@@ -191,6 +187,7 @@ The [experiment](../examples/ErasureProposal.agda) uses Agda’s `@0` for the ma
 | 150 (settled) | [How precise is a capture below a record field?](ownership.md#writing-and-publishing-a-usage-contract) | No finer than the field. A use of one element or byte range captures the whole owner, and a program splits the owner first to lend a part. |
 | 151 (settled) | [Which primitives does the first profile trust?](core/index.md#the-primitive-signature-of-the-first-profile) | No opaque constant and no primitive reduction rule. The literal carriers, `Bool`, `Unit`, and equality are ordinary declarations. |
 | 152 (settled) | [What does a level denote?](core/universes.md#what-a-level-denotes) | An ordinal below ω + ω, with `supNat` as a least upper bound. A model proves the two decided rows of the table. |
+| 153 (settled) | [May a recursive family’s finite result level depend on a parameter?](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) | Yes. Compute it from the uniform parameters and check every stored field against it before specialization. |
 
 ## Core and proof checking
 

@@ -66,6 +66,22 @@ If a producer exports `p : Packet`, its consumer has `p.Carrier : $ { p.n }` and
 
 The function `\ (p : Packet) -> p.Carrier = p.item` also has a well-formed function type. Its domain type lives at ω, and its result type lives at the finite level `p.n` for every `p`. The domain level already bounds every result level, so their maximum is ω. This product calculation supplies no lift on the projected value. The [Agda fixture](../../examples/UniverseBounds.agda) checks both package literals and the dependent projection, using a conversion from natural numbers to Agda levels.
 
+### A type stored at the caller’s level
+
+A library that stores just a type can leave the level with the caller or put it in the record. Here the resolver supplies the standard natural-number successor as `.successor`.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+S = .successor;
+At = \ (n : Nat) -> $ { S n } = &{ A : $ { n }; };
+Packed = &{ n : Nat; A : $ { n }; };
+pack = \ (n : Nat) (x : At n) -> Packed = &{ n = n; A = x.A; };
+openAt = \ (p : Packed) -> At p.n = &{ A = p.A; };
+&{ pack = pack; openAt = openAt; }
+```
+
+In `At n`, the caller has bound `n` before the checker forms the record. The sole field type lives at `S n`, so the record type lives there too. In `Packed`, the record binds its own `n`. Closing the field level over that binder gives ω. An unknown `p : Packed` already has `p.A : $ { p.n }`, exactly the type the initializer in `openAt` requires. Packing a value and opening it again reduces `(openAt (pack n x)).A` to `x.A` while both arguments are still variables. These two representations also work when the stored type has no inhabitants. [Checked projections](../../examples/IndexedLevelProposal.agda)
+
 ### A level depending on two stored fields
 
 Let `f : Nat -> Nat -> Nat` be an outer parameter. A record can have the following fields.

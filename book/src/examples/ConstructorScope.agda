@@ -149,6 +149,21 @@ module Cases where
   repaired-forms : outcome (WithBudget.replay 0 Γ (U 0) repaired) ≡ accepted
   repaired-forms = refl
 
+-- Nearest binders in the source result level: length index, uniform u, successor.
+module UniformLevelScope where
+  levelOfU = App (var 2) (var 1)
+  levelOfIndex = App (var 2) (var 0)
+
+  parameter-survives : smaller 0 levelOfU ≡ just (App (var 1) (var 0))
+  parameter-survives = refl
+
+  index-escapes : smaller 0 levelOfIndex ≡ nothing
+  index-escapes = refl
+
+  -- Beta contraction substitutes the index for a variable the body discards.
+  discarded-index : smaller 0 ((ren suc levelOfU) [ var 0 ]) ≡ just (App (var 1) (var 0))
+  discarded-index = refl
+
 module Indexed where
   data D : Nat → Set where
     base : D 0
