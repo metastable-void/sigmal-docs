@@ -70,6 +70,22 @@ for compiler in gcc clang; do
     ./wave
 done
 
+# The same member declarations have different offsets under the two packing rules.
+pragma_pack() {
+    clang --target="$1" -ffreestanding -std=c11 -Wall -Wextra -Werror -fsyntax-only \
+        ${2:+"$2"} "$examples/pragma-pack.c"
+}
+gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only "$examples/pragma-pack.c"
+pragma_pack x86_64-unknown-linux-gnu
+pragma_pack wasm32-unknown-unknown
+for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+    pragma_pack "$target" -DEXPECT_MS_LAYOUT
+    if pragma_pack "$target" 2>/dev/null; then
+        printf 'wrong packing rule accepted on %s\n' "$target" >&2
+        exit 1
+    fi
+done
+
 # The bit-field placement rules, on 600 generated structs for each mode.
 rustc --edition=2024 -Dwarnings "$examples/bit-field-layout.rs" -o bit-field-layout
 fold_fields() {

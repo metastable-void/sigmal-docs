@@ -335,6 +335,23 @@ mod tests {
     }
 
     #[test]
+    fn packing_an_array_of_records() {
+        let inner = make(0, 12, 4, vec![("tag", 0, int(1, 0)), ("word", 4, int(4, 0)), ("flags", 8, int(2, 0))]);
+        let rows = Array(vec![Uint(2), Uint(2), Uint(12), Array(vec![Uint(3), inner])]);
+        // Both Windows layouts in pragma-pack.c have the same inner description.
+        for (offset, end, size, align, second) in [(1, 25, 26, 1, 17), (4, 28, 32, 4, 20)] {
+            let outer = make(0, size, align, vec![
+                ("tag", 0, int(1, 0)), ("row", offset, rows.clone()), ("end", end, int(1, 0)),
+            ]);
+            let mut bytes = Vec::new();
+            encode(&Array(vec![Text("sigmal-layout".into()), Uint(1), Text("win64".into()), Uint(0), outer]), &mut bytes);
+            let layout = read(&bytes).unwrap();
+            let word = layout.leaves.iter().find(|l| l.0 == "row[1].word").unwrap();
+            assert_eq!(word.2, second * 8);
+        }
+    }
+
+    #[test]
     fn wide_floats_complex_numbers_and_vectors() {
         // The x87 format names ten of its sixteen bytes, and only on a little-endian target.
         let precise = read(&layouts("x86_64", false)[9].1).unwrap();

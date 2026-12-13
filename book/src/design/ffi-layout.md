@@ -118,7 +118,7 @@ Each row below declares `uint8_t tag`, then `word`, then `uint16_t flags`. The c
 
 The pragma differs from the GNU `packed` attribute on the whole struct. In the [member table above](#packing-or-aligning-one-member), the packed struct keeps `count` at offset 16 under `_Alignas(16)`. Under `pack(1)` the same request places `word` at offset 1. Two requests on one member combine by maximum, so `_Alignas(8)` with `aligned(2)` places `word` at 8 and `aligned(2)` alone leaves it at 4. After `#pragma pack(pop)`, a later struct uses step 1 alone. [GCC structure-layout pragmas](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Structure-Layout-Pragmas.html)
 
-The [C fixture](../examples/pragma-pack.c) states every cell, and ten more layouts, as static assertions. GCC 15.2.0 and Clang 20.1.8 accept all of them for x86-64 Linux, and Clang accepts them for wasm32. Run these commands from a copy of the fixture.
+The [C fixture](../examples/pragma-pack.c) checks every cell above with static assertions for all offsets, the struct’s size, and its alignment. GCC 15.2.0 and Clang 20.1.8 accept all of them for x86-64 Linux, and Clang accepts them for wasm32. Run these commands from a copy of the fixture.
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -fsyntax-only pragma-pack.c
@@ -126,7 +126,27 @@ clang --target=wasm32-unknown-unknown -ffreestanding -std=c11 -Wall -Wextra -Wer
     -fsyntax-only pragma-pack.c
 ```
 
-Step 2 belongs to these two profiles. With `--target=x86_64-pc-windows-msvc`, Clang rejects ten of the assertions. Under that ABI an explicit alignment request survives the pragma, so `_Alignas(8)` under `pack(2)` still places `word` at offset 8. A binding for that target needs its own rule. [Microsoft `pack` pragma](https://learn.microsoft.com/en-us/cpp/preprocessor/pack)
+### Explicit member alignment on Windows targets
+
+For these integer members, Clang 20.1.8 uses a different order on `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`. Apply the [packing pragma](https://learn.microsoft.com/en-us/cpp/preprocessor/pack?view=msvc-170) to the natural alignment first. If the member has the GNU `packed` attribute, reduce that result to one byte. Then take the maximum of that result and the member’s explicit alignment requests. Place the members and round the final size as above. [Clang’s Microsoft record layout](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/clang/lib/AST/RecordLayoutBuilder.cpp#L2468-L2505)
+
+Under `pack(1)`, an ordinary four-byte `word` starts at offset 1. Adding GNU `aligned(2)` moves it to 2, even though the request is weaker than the word’s natural alignment. The same request without the pragma leaves it at 4. With `_Alignas(8)`, GNU `aligned(8)`, or `__declspec(align(8))`, `word` starts at 8, `flags` starts at 12, and the struct has size 16 and alignment 8.
+
+The [target script](../examples/check-layout-targets.sh) selects the Windows expectations with `-DEXPECT_MS_LAYOUT`. It checks the scalar and nested cases together. Substituting the Linux expectations fails fourteen assertions on each Windows target. After `pack(pop)` restores the default, the fixture checks a naturally aligned 64-bit word. It starts at 8. An explicit request for eight-byte alignment would hide a missing pop on these targets.
+
+### Packing an array of records
+
+Two inner records can have the same layout and still require different placement inside another record. For the same four Clang targets, start with the unpacked `tag`, `word`, and `flags` declaration above. In a second declaration, put `_Alignas(4)` on `word`. Both records have offsets 0, 4, and 8, size 12, and alignment 4.
+
+Define a new struct under `#pragma pack(push, 1)` with a one-byte tag, two of these records in an array, and a final byte `end`. Restore the previous packing with `#pragma pack(pop)`. Only the enclosing declaration is packed.
+
+| Target and inner declaration | Array offset | `row[1].word` | `end` | Size | Alignment |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x86-64 Linux or wasm32, either declaration | 1 | 17 | 25 | 26 | 1 |
+| Windows x64 or Arm64, ordinary `word` | 1 | 17 | 25 | 26 | 1 |
+| Windows x64 or Arm64, `_Alignas(4)` on `word` | 4 | 20 | 28 | 32 | 4 |
+
+The [Clang layout code](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/clang/lib/AST/RecordLayoutBuilder.cpp#L2488-L2505) for these Windows targets carries the inner record’s required alignment through the array. The stride stays 12. A binding for a new enclosing struct needs its own layout check. The inner description alone cannot tell a layout calculator which placement to choose. A consumer of a [serialized layout](#serializing-a-layout) can use the checked parent offsets directly. The [Rust fixture](../examples/layout-description.rs) decodes both Windows layouts with the same inner description and recovers the two offsets for `row[1].word`. At offset 1 in a byte-aligned struct, neither row is guaranteed to meet the four-byte alignment of a [standalone borrow](#checking-the-layout-of-a-borrowed-c-struct). At offset 4 in a four-byte-aligned struct, both do.
 
 ## Borrowing a C record with unsigned bit-fields
 
@@ -481,7 +501,7 @@ representation = [0, bytes: 1 / 2 / 4 / 8, signed: 0 / 1]
                / [10, bytes: 12 / 16]
 ```
 
-`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Form 4 is a data pointer and form 5 an IEEE 754 binary floating-point number, each of the given size. Form 10 is the x87 extended format: ten bytes of value followed by padding up to the given size, on a little-endian target only. Form 7 is a function pointer. Form 8 is a [flexible array](#reading-a-c-flexible-array-member) with the given element stride. It adds no bytes to its record, and its offset can lie in the trailing padding. Form 6 marks a [volatile](#a-volatile-bit-field) integer, bit-field, pointer, or floating-point member. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag, because its offset already records the outcome.
+`order` is 0 for a little-endian target and 1 for a big-endian one. `kind` is 0 for a struct and 1 for a union. Sizes, offsets, spans, and strides count bytes. An offset is relative to the enclosing record. Form 0 is an integer scalar. Form 1 is a bit-field. It lies in a group of `span` bytes that starts at the member’s offset, begins at bit `first` of that group, and has `width` bits. Form 2 is a fixed array, and form 3 an inline record. Form 4 is a data pointer and form 5 an IEEE 754 binary floating-point number, each of the given size. Form 10 is the x87 extended format: ten bytes of value followed by padding up to the given size, on a little-endian target only. Form 7 is a function pointer. Form 8 is a [flexible array](#reading-a-c-flexible-array-member) with the given element stride. It adds no bytes to its record, and its offset can lie in the trailing padding. Form 6 marks a [volatile](#a-volatile-bit-field) integer, bit-field, pointer, or floating-point member. Unnamed bit-fields and padding have no member. A packed or over-aligned member needs no flag for reading the object. Its offset records the outcome. A description of an inner record alone can leave its [placement in a new parent](#packing-an-array-of-records) undetermined.
 
 A reader rejects a description that cannot describe an object.
 
@@ -511,7 +531,7 @@ GCC 15 and Clang 20 accept the x86-64 file, and both programs return zero. The W
 
 Bit `first` of a group counts from the least significant bit of the span read as one integer in the target’s byte order. On a little-endian target bit 0 is the low bit of the first byte. On a big-endian target it is the low bit of the last byte. A big-endian C compiler fills a group from its high bit, so the same declaration gets mirrored positions. In `struct Sparse`, `kind` is bits 0 through 2 of the two-byte span on x86-64 and bits 13 through 15 on 64-bit PowerPC. `code` is bits 7 through 15 on x86-64 and bits 0 through 8 on PowerPC.
 
-This host runs no big-endian code, so the fixture lets Clang evaluate the check. With the argument `ppc64` it prints the big-endian descriptions of the same nine types. Clang compiles the file for a big-endian target with every loop unrolled, and the [target script](../examples/check-layout-targets.sh) reads the constant left in `check_layouts`. The script passes `-Dvolatile=`, which changes no placement and lets the stores fold.
+Clang can evaluate the check without running the big-endian code. With the argument `ppc64` it prints the big-endian descriptions of the same nine types. Clang compiles the file for a big-endian target with every loop unrolled, and the [target script](../examples/check-layout-targets.sh) reads the constant left in `check_layouts`. The script passes `-Dvolatile=`, which changes no placement and lets the stores fold.
 
 Clang 20 reduces `check_layouts` to `ret i32 0` for `powerpc64-unknown-linux-gnu`, `mips64-unknown-linux-gnuabi64`, `s390x-unknown-linux-gnu`, and `aarch64_be-unknown-linux-gnu`. The shifted description reduces to `ret i32 2004` on each target, and the x86-64 description reduces to `ret i32 2002` on PowerPC, where `kind` lies at the other end of its group. The result shows what Clang computes for these targets. No big-endian machine or second compiler ran the check.
 
