@@ -2,12 +2,13 @@
 
 module FunctionSelectors where
 
+open import Agda.Builtin.Sigma using (Σ; _,_; fst)
 open import FunctionTerms
 open import FunctionConversion using (U; One; Empty; equal; inside; here; contractApp; contractLet)
 open import LocalDefinitions using (In; raw; reverse; trans; expand; substIn; dropRaised)
 open import FunctionTyping
 open import FunctionNormalization using (Finished; finished; sortShape; piShape; absurd;
-                                         Terminates; allSteps; advance; halt; next)
+                                         Terminates; normalize; sameNormal) renaming (answer to normalAt)
 open import TranslatedTyping using (TargetNormalization; sourceNormalization)
 open import WellFounded using (_<_; z≤; s≤)
 
@@ -36,15 +37,31 @@ entry level (suc n) (skipP p) with entry level n p
 ... | typeName = typeName
 ... | valueName bound = valueName (s≤ bound)
 
-carrierStays : ∀ level n → sub (expand (env (arguments level n))) (var n) ≡ var n
-carrierStays level zero = refl
-carrierStays level (suc n) = cong (ren suc) (carrierStays level n)
+stays : ∀ level n i → expand (env (arguments level n)) i ≡ var i
+stays level zero zero = refl
+stays level zero (suc i) = refl
+stays level (suc n) zero = refl
+stays level (suc n) (suc i) = cong (ren suc) (stays level n i)
+
+-- Only beta and let at the head can hide an argument in this context.
+data HeadStep : Term → Term → Set where
+  beta : ∀ {A B t a} → HeadStep (App (Lam A B t) a) (t [ a ])
+  zeta : ∀ {A v t} → HeadStep (Let A v t) (t [ v ])
+  operator : ∀ {f g a} → HeadStep f g → HeadStep (App f a) (App g a)
+
+ordinary : ∀ {t u} → HeadStep t u → One t u
+ordinary beta = contractApp
+ordinary zeta = contractLet
+ordinary (operator step) = inside (here (ordinary step))
+
+Weak : Term → Set
+Weak t = ∀ {u} → HeadStep t u → Empty
 
 module At (level n : Nat) where
   Γ = arguments level n
 
-  X-normal : Finished (env Γ) (var n)
-  X-normal = finished (λ ()) (carrierStays level n)
+  rigid : ∀ i → Finished (env Γ) (var i)
+  rigid i = finished (λ ()) (stays level n i)
 
   data Shape : Term → Term → Set where
     typeTerm : ∀ {t T} j → In (env Γ) T (U j) → Shape t T
@@ -61,25 +78,22 @@ module At (level n : Nat) where
   ... | ()
 
   X-is-not-Pi : ∀ {A B} → In (env Γ) (var n) (Pi A B) → Empty
-  X-is-not-Pi eq with piShape X-normal eq
+  X-is-not-Pi eq with piShape (rigid n) eq
   ... | ()
 
-  -- A normal application here would need a function in the context or a beta-redex.
-  Normal : Term → Set
-  Normal t = ∀ {u} → One t u → Empty
-
-  classify : ∀ {t T} → Normal t → Γ ⊢ t ∶ T → Shape t T
+  -- A stuck application would need a function in the context.
+  classify : ∀ {t T} → Weak t → Γ ⊢ t ∶ T → Shape t T
   classify nf (variable′ p) with entry level n p
   ... | typeName = typeTerm level (raw equal)
   ... | valueName i = argumentTerm i (raw equal)
   classify nf (universe′ j) = typeTerm (suc j) (raw equal)
   classify nf (product {i = i} {j} _ _) = typeTerm (maxN i j) (raw equal)
   classify nf (lambda _ _ _) = functionTerm (raw equal)
-  classify nf (apply′ f _) with classify (λ step → nf (inside (here step))) f
+  classify nf (apply′ f _) with classify (λ step → nf (operator step)) f
   ... | typeTerm j eq = absurd (sortIsNotPi eq)
   ... | argumentTerm i eq = absurd (X-is-not-Pi (reverse eq))
-  ... | functionTerm _ = absurd (nf contractApp)
-  classify nf (let′ _ _ _) = absurd (nf contractLet)
+  ... | functionTerm _ = absurd (nf beta)
+  classify nf (let′ _ _ _) = absurd (nf zeta)
   classify nf (convert p _ eq) = retag eq (classify nf p)
 
   record Selection (t : Term) : Set where
@@ -90,18 +104,23 @@ module At (level n : Nat) where
       inRange : position < n
       atPosition : In (env Γ) t (var position)
 
-  normalSelection : ∀ {t} → Normal t → Γ ⊢ t ∶ var n → Selection t
-  normalSelection nf p with classify nf p
-  ... | argumentTerm {i} bound _ = selects i bound (raw equal)
+  open Selection
+
+  samePosition : ∀ {t} (a b : Selection t) → position a ≡ position b
+  samePosition (selects i _ a) (selects j _ b) with sameNormal (rigid i) (rigid j) (trans (reverse a) b)
+  ... | refl = refl
+
+  observe : ∀ {t v} → Weak v → Γ ⊢ v ∶ var n → In (env Γ) t v →
+            Σ (Selection t) (λ s → v ≡ var (position s))
+  observe nf p e with classify nf p
+  ... | argumentTerm {i} bound _ = selects i bound e , refl
   ... | functionTerm eq = absurd (X-is-not-Pi eq)
-  ... | typeTerm j eq with sortShape X-normal eq
+  ... | typeTerm j eq with sortShape (rigid n) eq
   ...   | ()
 
   selection : ∀ {t} → Γ ⊢ t ∶ var n → Terminates (env Γ) t → Selection t
-  selection {t} p (allSteps smaller) with next (env Γ) t
-  ... | halt done = normalSelection (Finished.normal done) p
-  ... | advance step with selection (preserve (valid level n) p step) (smaller step)
-  ...   | selects i bound eq = selects i bound (trans (asEquation step) eq)
+  selection p sn with normalize (valid level n) p sn
+  ... | normalAt _ q nf eq = fst (observe (λ s → Finished.normal nf (ordinary s)) q eq)
 
 -- A closed function can be used under any fresh binders.
 intoContext : ∀ {Δ ρ} → Renames nil Δ ρ

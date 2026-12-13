@@ -116,7 +116,15 @@ The extra site matters. With just one site `a`, a function that always returns `
 
 The experiment also supplies a comparison function for each representation. With these as inputs, `Choice.follows` proves the renaming property for a function that returns the first site if the first two agree, and the numeric key zero otherwise.
 
-This is a sufficient condition for a single symbol result. The proof assumes the renaming property for the computation under study. Membership alone cannot tell the client which input the producer was supposed to return.
+For an arbitrary computation, this argument assumes that renaming commutes with evaluation. For a [body that selects a site](../../examples/SiteSelection.agda), we can prove it.
+
+Give the body an abstract type `X : $ { 0 }` and any number of variables of type `X`. These are its only free inputs. Check the body at `X` in the finite function fragment, then reduce just far enough to expose its head. If this finishes, the result is [one of the variables](finite-normalization.md#what-can-a-closed-polymorphic-function-return). The checker knows its position before it sees any site values.
+
+For example, bind `x y : X`, define the identity function locally and apply it to `x`. One step exposes the function. The second returns `x`. The fixture checks this expression as the payload of `L` and proves that looking up the selected position returns the first input even if the two sites coincide. It also rejects a call whose argument has the wrong type even when the function would discard it.
+
+Reading that position after mapping all the inputs gives the same result as mapping the selected site. This holds for **any** map of sites. A body that compares sites, like `Choice` above, can distinguish two inputs that a map merges. Its proof needs injectivity.
+
+The caller must still show that each binder stands for the right verified site. For example, exchanging the bindings of `x` and `y` preserves the typing and renaming proofs but can change the returned key.
 
 ## Identity of a local symbol
 
