@@ -370,7 +370,7 @@ The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bit
 
 ## A portable proof package
 
-A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. It names the kernel profile and carries no source text, names of binders, or host code.
+A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
 
 The bytes are deterministically encoded CBOR. Every integer and length uses its shortest head. Lengths are definite. The package uses unsigned integers, byte strings, text strings, and arrays only. A decoder rejects any other encoding of the same data, so equal packages have equal bytes. [Deterministic CBOR, RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) · [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html)
 
@@ -543,4 +543,16 @@ The [identity script](../examples/check-identity-source.sh) passes these in-scop
 
 Forms 12 and 17 also encode the motive level as an unsigned integer. Version 1 cannot express a motive level above 2⁶⁴ − 1 or one that still depends on a parameter.
 
-Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.
+#### A compact natural number inside a level
+
+The following form 20 fragment binds `x : Nat = 1` and computes `S x`. Form 19 occurs in the initializer. The outer level expression is a local definition.
+
+```text
+[20, [6, [0, 4], [19, [0], 1], [5, [0, 3], [0, 0]]]]
+```
+
+The Rust reader checks the encoding, scope, and payload. It sends the count to [Agda](../examples/UniformFieldLevels.agda) with the literal still present. Carrier tag `[0]` selects the profile’s `Nat`. The fixture uses the [resolved site table](core/kernel.md#recognizing-an-imported-natural-number-type) to accept either re-export of that carrier, reject a fresh copy, and leave replay unfinished when the site evidence is missing. The test supplies the correspondence between the checked carrier and the three assumed header bindings.
+
+Before binding `x`, zero and successor occupy slots 3 and 2. Agda expands one to `S Z` and compares the term with an independently encoded ordinary initializer. In the body of a binding the same constructors occupy slots 4 and 3. A second case binds zero and returns the compact two from the body. Both expressions reduce to level two. Changing the first annotation to `$ { 0 }` fails even if the body ignores `x`.
+
+Level two still fails the storage check for `More` with `A : $ { u }`. At `u = 2` the field needs level three. The [test](../examples/check-identity-source.sh) checks this failure separately from the level computation. The fixture limits expansion to natural numbers up to 65,536. Larger payloads and other carriers leave this replay incomplete.

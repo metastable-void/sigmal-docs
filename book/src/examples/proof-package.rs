@@ -503,6 +503,8 @@ fn agda_text(name: &str) -> String {
     out
 }
 
+const EXPANSION_LIMIT: u64 = 65_536;
+
 fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     let global = |wanted: &Item| -> Checked<String> {
         let level = slots.iter().position(|s| s == wanted).ok_or("reference without a slot")?;
@@ -515,7 +517,7 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
         [Uint(6), ty, value, body] => format!("(Let {} {} {})",
             agda_term(ty, slots, locals)?, agda_term(value, slots, locals)?, agda_term(body, slots, locals + 1)?),
         [Uint(1 | 10 | 11), ..] => global(t)?,
-        [Uint(18), zero, successor, Uint(n)] if *n <= 65_536 => {
+        [Uint(18), zero, successor, Uint(n)] if *n <= EXPANSION_LIMIT => {
             let open = format!("(App {} ", agda_term(successor, slots, locals)?);
             let mut out = String::new();
             for _ in 0..*n { out.push_str(&open); }
@@ -531,12 +533,29 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
 }
 
 // Tele's header follows Nat, Zero and S. The assumed split is [u | len].
-fn header_level(input: &[u8]) -> Checked<String> {
+fn scoped_level(input: &[u8]) -> Checked<Item> {
     let form = decode(input)?;
     let header = Scope { families: &[], visible: 0, definitions: 0, locals: 5 };
     header.term(&form)?;
     let [Uint(20), level] = list(&form)? else { return Err("term level expected".into()) };
-    agda_term(level, &[], header.locals)
+    Ok(level.clone())
+}
+
+fn header_level(input: &[u8]) -> Checked<String> {
+    agda_term(&scoped_level(input)?, &[], 5)
+}
+
+// Keep the compact payload until Agda resolves the carrier and expands the numeral.
+fn level_fragment(t: &Item) -> Checked<String> {
+    Ok(match list(t)? {
+        [Uint(5), f, a] => format!("(H.apply {} {})", level_fragment(f)?, level_fragment(a)?),
+        [Uint(6), ty, value, body] => format!("(H.bindAt {} {} {})",
+            level_fragment(ty)?, level_fragment(value)?, level_fragment(body)?),
+        [Uint(19), carrier, Uint(n)] if list(carrier)? == [Uint(0)] && *n <= EXPANSION_LIMIT =>
+            format!("(H.numeral {n})"),
+        [Uint(19), ..] => return Err("literal outside the header fixture, so replay is incomplete".into()),
+        _ => format!("(H.ordinary {})", agda_term(t, &[], 0)?),
+    })
 }
 
 fn successor_level(i: u8) -> Checked<String> {
@@ -764,6 +783,21 @@ fn main() {
             let input = [0x82, 20, 0x84, 6, 0x82, 0, 4, 0x82, 0, value, 0x83, 5, 0x82, 0, 3, 0x82, 0, arg];
             println!("  {name} = {}", header_level(&input).unwrap());
         }
+        let var = |i| node(0, vec![Uint(i)]);
+        let compact = |n| node(19, vec![Array(vec![Uint(0)]), Uint(n)]);
+        let app = |i, t| node(5, vec![var(i), t]);
+        for (name, term) in [
+            ("inValue", node(6, vec![var(4), compact(1), app(3, var(0))])),
+            ("explicitOne", node(6, vec![var(4), app(2, var(3)), app(3, var(0))])),
+            ("inBody", node(6, vec![var(4), compact(0), compact(2)])),
+            ("inCall", app(2, compact(1))),
+            ("wrongAnnotation", node(6, vec![node(2, vec![Uint(0)]), compact(1), app(3, var(2))])),
+        ] {
+            let mut input = Vec::new();
+            encode(&node(20, vec![term]), &mut input);
+            let level = scoped_level(&input).unwrap();
+            println!("  {name} = {}", level_fragment(&level).unwrap());
+        }
         return;
     }
     if std::env::args().any(|a| a == "--literal-checks") {
@@ -966,6 +1000,15 @@ mod tests {
             assert_eq!(successor_level(i).unwrap(), format!("(App (var 2) (var {i}))"));
         }
         assert!(successor_level(5).unwrap_err().contains("variable out of scope"));
+        // A valid Int, or a Nat beyond this fixture's budget, is not a small Nat.
+        for literal in [
+            node(19, vec![Array(vec![Uint(1)]), Array(vec![Uint(0), Uint(1)])]),
+            node(19, vec![Array(vec![Uint(0)]), Uint(EXPANSION_LIMIT + 1)]),
+        ] {
+            let mut input = Vec::new();
+            encode(&node(20, vec![node(5, vec![node(0, vec![Uint(2)]), literal])]), &mut input);
+            assert!(level_fragment(&scoped_level(&input).unwrap()).unwrap_err().contains("incomplete"));
+        }
 
         // The same global reference gains a slot only in the body.
         let global = node(10, vec![Uint(0)]);

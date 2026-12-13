@@ -303,6 +303,7 @@ stale-body = refl
 module HeaderLevels where
   open import FunctionTyping using (_⊢_∶_; universe′)
   import UniformFieldLevels as L
+  module H = L.HeaderLiteral
   open import ConstructorScope using (module UniformLevelScope)
 AGDA
 ./proof-package --level-checks >> SourceRun.agda
@@ -343,5 +344,37 @@ cat >> SourceRun.agda <<'AGDA'
 
   wrongInitializer : L.underNat 1 ignoreFunction ≡ invalid
   wrongInitializer = refl
+
+  sameOne : H.readAt 1 inValue ≡ H.readAt 2 explicitOne
+  sameOne = refl
+
+  shifted : H.readAt 1 inBody ≡ ready (Let (var 4) (var 3) (App (var 3) (App (var 3) (var 4))))
+  shifted = refl
+
+  atLevel : Nat → H.Fragment → Result L.Height
+  atLevel fuel input = H.readAt 1 input FamilyConstructors.>>= L.underNat fuel
+
+  two = ready (L.next (L.next L.bottom))
+
+  byValue : atLevel 1 inValue ≡ two
+  byValue = refl
+
+  byBody : atLevel 1 inBody ≡ two
+  byBody = refl
+
+  byCall : atLevel 0 inCall ≡ two
+  byCall = refl
+
+  ignored : atLevel 1 wrongAnnotation ≡ invalid
+  ignored = refl
+
+  storage : (H.readAt 1 inValue FamilyConstructors.>>= λ e → L.check 1 e L.u L.u) ≡ invalid
+  storage = refl
+
+  fresh : H.readAt 0 inValue ≡ invalid
+  fresh = refl
+
+  unresolved : H.readAt 3 inValue ≡ FamilyConstructors.unfinished
+  unresolved = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda
