@@ -69,7 +69,11 @@ Before emitting Rust, the reader infers the type of each normalized function bod
 
 The [script](../examples/check-option-source.sh) checks that the wrong error type produces a diagnostic and no Rust output. It also tests a valid decoder with an inner match whose two arms return `Option.None U8`. Neither arm supplies a payload from which Rust could infer the type. The reader emits `Option::<u8>::None` and both target callers pass.
 
-This check covers the code left after normalization. For example, `^ (sameByte 0 0) { True => invalid; False => 7; }` reduces to `invalid` before the reader checks the result. The fixture therefore misses the ill-typed `False` arm. A full source checker must check that arm too.
+The [common result type rule](core/type-system.md#checking-a-match-result) still applies when the scrutinee is known. For example, `^ (sameByte 0 0) { True => invalid; False => 7; }` reduces to `invalid`. Its two arms would return a result and a byte. The reader rejects the match.
+
+To catch that error, the reader checks the exported bodies a second time, keeping ordinary matches in first-order expressions even at known constructors. It uses the same type comparison in both passes. Only the original reductions contribute to proof comparison and generated Rust. Replacing `7` above with `ok none` makes the match check and leaves the generated Rust identical to that for `invalid` alone.
+
+The fixture still reduces function and type expressions and can lose an unused argument. For example, given `zero = \ (a : U8) -> U8 = 0;`, it accepts `payload = zero unit;` because the call leaves only `0`. A full source checker must reject `unit` at `U8` before substitution.
 
 ### Comparing two encoders under a binder
 

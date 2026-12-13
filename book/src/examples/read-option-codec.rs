@@ -204,6 +204,7 @@ impl<'a> Parser<'a> {
 }
 
 struct Machine {
+    keep_arms: bool,
     fresh: u32,
     types: Vec<(String, Value)>, // the declared type of each neutral parameter
     records: BTreeSet<Vec<String>>,
@@ -340,13 +341,33 @@ impl Machine {
         })
     }
 
+    fn eval_mode(&mut self, e: &Expr, env: &Env, keep_arms: bool) -> Run<Value> {
+        let saved = std::mem::replace(&mut self.keep_arms, keep_arms);
+        let v = self.eval(e, env);
+        self.keep_arms = saved;
+        v
+    }
+
     fn eval(&mut self, e: &Expr, env: &Env) -> Run<Value> {
         Ok(match e {
             Expr::Var(name) => env.iter().rev().find(|b| b.0 == *name).ok_or(format!("unknown name {name}"))?.1.clone(),
             Expr::Num(n) => Value::Num(*n),
             Expr::Universe => Value::Universe,
             Expr::App(f, a) => {
-                let (f, a) = (self.eval(f, env)?, self.eval(a, env)?);
+                // The extra pass checks first-order operands. Function and type positions still reduce.
+                let f = match self.eval(f, env)? {
+                    Value::Match(..) | Value::Proj(..) if self.keep_arms => self.eval_mode(f, env, false)?,
+                    value => value,
+                };
+                let keep = self.keep_arms && match &f {
+                    Value::Ctor(family, _, args) =>
+                        FAMILIES.iter().any(|a| a.0 == *family && args.len() >= a.1),
+                    Value::Family(..) => false,
+                    Value::Closure(l, _, args) =>
+                        !matches!(l.params.get(args.len()), Some((_, Expr::Universe))),
+                    _ => true,
+                };
+                let a = self.eval_mode(a, env, keep)?;
                 self.apply(f, a)?
             }
             Expr::Lam(lambda) => Value::Closure(lambda.clone(), env.clone(), vec![]),
@@ -373,6 +394,7 @@ impl Machine {
                     let ctor = family.2.iter().find(|c| c.0 == key).ok_or(format!("{name} has no constructor {key}"))?;
                     Value::Ctor(family.0, ctor.0, vec![])
                 }
+                Value::Neutral(n) if self.keep_arms => Value::Proj(Box::new(Value::Neutral(n)), key.clone()),
                 Value::Neutral(n) => {
                     let declared = self.types.iter().find(|t| t.0 == n);
                     let Some((_, Value::Record(true, fields))) = declared else { return Err(format!("{n} is not a record")) };
@@ -387,7 +409,7 @@ impl Machine {
             Expr::Match(scrutinee, motive, arms) => {
                 let value = self.eval(scrutinee, env)?;
                 let (head, params, cases) = family_of(arms).ok_or("arms do not cover one family")?;
-                if let Value::Ctor(family, ctor, args) = &value {
+                if let (Value::Ctor(family, ctor, args), false) = (&value, self.keep_arms) {
                     if head != family {
                         return Err(format!("arms do not match family {family}"));
                     }
@@ -436,7 +458,7 @@ impl Machine {
     }
 
     /// Evaluate the annotation and body under the same fresh parameters.
-    fn open(&mut self, lambda: &Lambda, env: &Env) -> Run<(Env, Value, Value)> {
+    fn open(&mut self, lambda: &Lambda, env: &Env, keep_arms: bool) -> Run<(Env, Value, Value)> {
         let (mut scope, mut params) = (env.clone(), Vec::new());
         for (name, annotation) in &lambda.params {
             let ty = self.eval(annotation, &scope)?;
@@ -445,7 +467,7 @@ impl Machine {
             scope.push((name.clone(), Value::Neutral(fresh.clone())));
             params.push((fresh, ty));
         }
-        Ok((params, self.eval(&lambda.result, &scope)?, self.eval(&lambda.body, &scope)?))
+        Ok((params, self.eval(&lambda.result, &scope)?, self.eval_mode(&lambda.body, &scope, keep_arms)?))
     }
 
     // Check the adapter's claim independently of the source's choice of Law.
@@ -589,7 +611,7 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     let mut env: Env = ["U8", "Unit", "unit"].map(|n| (n.to_string(), Value::Neutral(n.into()))).into();
     env.extend(["Option", "Result", "Eq"].map(|n| (n.to_string(), Value::Family(n, vec![]))));
     env.push(("sameByte".into(), Value::SameByte(inputs, vec![])));
-    let mut m = Machine { fresh: 0, types: vec![], records: BTreeSet::new() };
+    let mut m = Machine { keep_arms: false, fresh: 0, types: vec![], records: BTreeSet::new() };
     while p.rest.get(1).is_some_and(|t| t.text == "=") {
         let name = p.word().map_err(located)?;
         if env.iter().any(|b| b.0 == name.text) {
@@ -599,7 +621,7 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
         let e = p.expr().map_err(located)?;
         p.expect(";").map_err(located)?;
         if let Expr::Lam(lambda) = &e {
-            m.open(lambda, &env).map_err(|e| format!("{}: {e}", name.text))?;
+            m.open(lambda, &env, false).map_err(|e| format!("{}: {e}", name.text))?;
         }
         let v = m.eval(&e, &env).map_err(|e| format!("{}: {e}", name.text))?;
         env.push((name.text.into(), v));
@@ -619,16 +641,20 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     let wire = Value::Record(true, vec![("payload".into(), byte.clone()), ("tag".into(), byte.clone())]);
     m.check_round_trip(encode, decode, proof, &byte, &input, &out)?;
     let mut code = String::new();
-    for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
-        let (lambda, env) = unary(f)?;
-        let (mut params, annotation, body) = m.open(lambda, env)?;
-        if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
-            return Err(format!("wrong {key} signature"));
+    // The second pass must not change the fresh names used for either emitted function.
+    for keep_arms in [false, true] {
+        for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
+            let (lambda, env) = unary(f)?;
+            let (mut params, annotation, body) = m.open(lambda, env, keep_arms).map_err(|e| format!("{key}: {e}"))?;
+            if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
+                return Err(format!("wrong {key} signature"));
+            }
+            let actual = runtime_type(&body, &mut params).map_err(|e| format!("{key}: {e}"))?;
+            if !agrees(&actual, result) { return Err(format!("wrong {key} result")); }
+            if keep_arms { continue; }
+            let name = &params[0].0;
+            code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
         }
-        let actual = runtime_type(&body, &mut params).map_err(|e| format!("{key}: {e}"))?;
-        if !agrees(&actual, result) { return Err(format!("wrong {key} result")); }
-        let name = &params[0].0;
-        code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
     }
     let mut records = String::new();
     for keys in &m.records {
@@ -874,6 +900,38 @@ Law =";
         changed("False => invalid;", nested).unwrap();
         let bad = nested.replace("U8 U8", "U8 Unit").replace("Unit 0", "Unit unit");
         assert!(changed("False => invalid;", &bad).unwrap_err().contains("wrong field type for Option.Some"));
+    }
+
+    #[test]
+    fn check_unselected_arms_without_changing_the_output() {
+        let original = translate(SOURCE, false).unwrap();
+        let padding = |e| changed("False => invalid;", &format!("False => {e};"));
+        let good = "^ (sameByte 0 0) { True => invalid; False => ok none; }";
+        assert_eq!(padding(good).unwrap(), original);
+        for expr in [
+            "^ (sameByte 0 0) { True => invalid; False => 7; }",
+            "^ (sameByte 0 1) { True => 7; False => invalid; }",
+            "^ (sameByte 0 0) { True => invalid; False => unknown; }",
+            "^ (Option.Some Unit 3) { None => invalid; Some(_b) => invalid; }",
+        ] {
+            assert!(padding(expr).unwrap_err().contains("decode"));
+        }
+        let helper = SOURCE.replacen("encode =", r"pick = \ (o : MaybeByte) -> U8 = ^ o {
+    None => 0; Some(_b) => unit;
+};
+encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
+        assert!(translate(&helper, false).unwrap_err().contains("encode"));
+    }
+
+    #[test]
+    fn computed_types_and_functions_still_reduce() {
+        for expr in [
+            "(^ (sameByte 0 0) { True => ok; False => ok; }) none",
+            "Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => Unit; }) unit",
+            "^ (Option.Some Wire w) { None => invalid; Some(r) => ok (some r.payload); }",
+        ] {
+            changed("False => invalid;", &format!("False => {expr};")).unwrap();
+        }
     }
 
     #[test]
