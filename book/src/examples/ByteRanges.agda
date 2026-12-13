@@ -108,6 +108,22 @@ pastItself (suc n) (s≤ p) = pastItself n p
 noEmptyByte : ∀ s i → Member (span s 0) i → Empty
 noEmptyByte s i (inside lo hi) = pastItself s (transitive (s≤ lo) hi)
 
+-- A retained view cannot claim more bytes even if neither start is known.
+lengthFits : ∀ {i n j m} → Within (span i n) (span j m) → n ≤ m
+lengthFits {n = zero} _ = z≤
+lengthFits {i} {suc n} {j} {suc m} (subrange lo (s≤ hi)) =
+  s≤ (lengthFits {i} {n} {j} {m} (subrange lo hi))
+lengthFits {i} {suc n} {j} {zero} (subrange lo hi) with pastItself j (transitive (s≤ lo) (dropTail i n hi))
+  where
+    lowerOne : ∀ {x y} → suc x ≤ y → x ≤ y
+    lowerOne {zero} _ = z≤
+    lowerOne {suc _} (s≤ p) = s≤ (lowerOne p)
+
+    dropTail : ∀ i n → suc (i + n) ≤ j → suc i ≤ j
+    dropTail i zero p = p
+    dropTail i (suc n) p = dropTail i n (lowerOne p)
+... | ()
+
 endFits : Within (span 8 0) (span 0 8)
 endFits = subrange z≤ (reflexive 8)
 
@@ -122,6 +138,13 @@ record FitsPair (parent left right : Range) : Set where
     leftFits : Within left parent
     rightFits : Within right parent
     apart : Common left right → Empty
+
+-- The offset can be unknown. Each endpoint must still fit in the parent.
+emptyLeft : ∀ {p r i} → Within (span i 0) p → Within r p → FitsPair p (span i 0) r
+emptyLeft left right = fitsPair left right λ c → noEmptyByte _ _ (inLeft c)
+
+emptyRight : ∀ {p r i} → Within r p → Within (span i 0) p → FitsPair p r (span i 0)
+emptyRight left right = fitsPair left right λ c → noEmptyByte _ _ (inRight c)
 
 within? : (child parent : Range) → Decide (Within child parent)
 within? child parent with decide≤ (start parent) (start child) | decide≤ (end child) (end parent)

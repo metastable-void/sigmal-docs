@@ -30,7 +30,9 @@ For half-open ranges `[a,b)` and `[c,d)`, take `k = max(a,c)`. If `k < b` and `k
 | `[1,5)` | `[4,6)` | Byte 4. Independent access conflicts if either loan is mutable. |
 | `[0,8)` | `[4,4)` | None. The second loan contains no byte, even though 4 lies inside the first. |
 
-The [Agda fixture](../examples/ByteRanges.agda) returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it. A write while a returned shared view is live must be disjoint from [each possible source of that view](ownership.md#checking-the-actual-sources-at-a-call). A [returned position](ownership.md#returning-a-position-and-borrowing-it-later) can instead identify a byte to borrow later under the caller’s current grant.
+For a byte `k` to lie in `[i,i)`, it would have to satisfy `i ≤ k < i`. This is impossible for any `i`. Given the two containment proofs, `emptyLeft` and `emptyRight` in the [Agda fixture](../examples/ByteRanges.agda) construct a [`FitsPair` proof](#passing-a-proof-for-two-exclusive-loans) with the empty range on either side.
+
+For concrete ranges the fixture returns either a byte with both membership proofs or a proof that no such byte exists. It also checks that children of byte-disjoint parents share no byte when their endpoints stay within their respective parents. A generic caller can supply evidence of disjointness or use a checked split. While disjointness remains unproved, the caller cannot take a second loan that requires it. A write while a returned shared view is live must be disjoint from [each possible source of that view](ownership.md#checking-the-actual-sources-at-a-call). A [returned position](ownership.md#returning-a-position-and-borrowing-it-later) can instead identify a byte to borrow later under the caller’s current grant.
 
 ### Passing a proof for two exclusive loans
 
@@ -68,7 +70,9 @@ A reborrow derives access from an existing borrow. Its range must fit within the
 
 For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
 
-Containment checks both endpoints even for an empty child. For a parent covering `[0,8)`, the empty child `[8,8)` fits and `[9,9)` fails. A test that merely checked whether every child byte belongs to the parent would accept both. Byte disjointness also leaves any lifetime or cleanup obligation on the loan in force. A buffer can use [the same containment and overlap proofs in element indices](buffers.md#lending-two-slices-of-a-buffer). Tracking those indices remains necessary at [zero stride](buffers.md#elements-with-zero-storage-stride).
+A child cannot be longer than its parent. The [proof of `lengthFits`](../examples/ByteRanges.agda) removes one byte from the end of each range until the child is empty. If the parent ran out first, the child’s first byte would have to fit inside an empty range. This argument works with both offsets unknown.
+
+A length check alone cannot establish containment. Check both endpoints even for an empty child. For a parent covering `[0,8)`, the empty child `[8,8)` fits and `[9,9)` fails. A test that merely checked whether every child byte belongs to the parent would accept both. Byte disjointness also leaves any lifetime or cleanup obligation on the loan in force. A buffer can use [the same containment and overlap proofs in element indices](buffers.md#lending-two-slices-of-a-buffer). Tracking those indices remains necessary at [zero stride](buffers.md#elements-with-zero-storage-stride).
 
 ## Borrows in deferred computations
 

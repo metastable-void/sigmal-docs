@@ -1,7 +1,7 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: a named range conflicts unless the caller lists a disjointness fact;
-// deriving such facts and collecting the uses of a body follow the chapter's rules without a model.
+// shortcut: use supplied disjointness facts for possibly nonempty symbolic ranges
+// until the model can derive the facts from the producer and caller.
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -185,6 +185,8 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
                 }
             }
             match c.uses.get(loan.from) {
+                Some(Use::Borrow(_, Extent::Bytes { .. })) if loan.narrowed == Some(Extent::Whole) =>
+                    return Err("a byte borrow cannot retain the whole owner"),
                 Some(Use::Borrow(access, _)) if loan.access <= *access => {}
                 Some(Use::Borrow(..)) => return Err("a result retains more access than its parameter borrows"),
                 Some(_) => return Err("a result retains a parameter that the call does not borrow"),
@@ -206,6 +208,19 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 enum Range {
     Known(u64, u64),
     Named(&'static str, &'static str),
+}
+
+impl Range {
+    fn is_empty(self) -> bool {
+        self.length() == Some(0)
+    }
+
+    fn length(self) -> Option<u64> {
+        match self {
+            Self::Known(start, end) => Some(end - start),
+            Self::Named(_, count) => count.parse().ok(),
+        }
+    }
 }
 
 fn pair(a: Range, b: Range) -> (Range, Range) {
@@ -283,7 +298,7 @@ impl Caller {
     fn free(&self, owner: &str, wanted: Access, bytes: Option<Range>) -> Result<(), String> {
         let shares_a_byte = |held: Option<Range>| match (held, bytes) {
             (Some(Range::Known(a, b)), Some(Range::Known(c, d))) => a.max(c) < b.min(d),
-            (Some(Range::Known(a, b)), Some(_)) | (Some(_), Some(Range::Known(a, b))) if a == b => false,
+            (Some(a), Some(b)) if a.is_empty() || b.is_empty() => false,
             // Two possibly nonempty ranges conflict unless the caller proved them apart.
             (Some(a), Some(b)) => !self.disjoint.contains(&pair(a, b)),
             _ => true,
@@ -356,13 +371,19 @@ impl Caller {
                 let bytes = match loan.narrowed {
                     None => borrowed,
                     Some(inner) => {
-                        // The producer proved containment. A caller that knows both ranges confirms it.
+                        // The producer proves containment. Check the endpoints or lengths we know.
                         let inner = extent(&Use::Borrow(loan.access, inner))?;
-                        if let (Some(Range::Known(i0, i1)), Some(Range::Known(b0, b1))) = (inner, borrowed) {
-                            if i0 < b0 || i1 > b1 {
-                                return Err("a result retains bytes the call did not borrow".into());
-                            }
-                        }
+                        let fits = match (borrowed, inner) {
+                            (None, _) => true,
+                            (Some(_), None) => false,
+                            (Some(Range::Known(a, b)), Some(Range::Known(i, j))) => a <= i && j <= b,
+                            (Some(outer), Some(child)) => match (outer.length(), child.length()) {
+                                (Some(n), Some(m)) => m <= n,
+                                (Some(0), None) => false,
+                                _ => true,
+                            },
+                        };
+                        if !fits { return Err("a result retains bytes the call did not borrow".into()); }
                         inner
                     }
                 };
@@ -861,7 +882,7 @@ mod tests {
         // It says nothing about a third range or about the whole owner.
         assert_eq!(both.call(&begin, &["a", "i", "m"], "r").unwrap_err(), "a is borrowed by p");
         assert_eq!(both.call(&contract(&[Use::Move], &[]), &["a"], "x").unwrap_err(), "a is borrowed by p");
-        // A range is never apart from itself.
+        // The call has no proof that this range is empty.
         assert_eq!(both.call(&begin, &["a", "i", "n"], "r").unwrap_err(), "a is borrowed by p");
     }
 
@@ -1313,6 +1334,58 @@ mod tests {
     }
 
     #[test]
+    fn zero_length_needs_no_disjointness_proof_for_its_start() {
+        let view = contract(&bytes(Shared), &[(0, Shared)]);
+        let write = contract(&bytes(Exclusive), &[]);
+        let mut start = owner(&["a", "i", "n"]);
+        start.copyable.extend(["i", "n"]);
+        let last = "18446744073709551615";
+        start.call(&view, &["a", last, "0"], "end").unwrap();
+        assert_eq!(start.call(&view, &["a", last, "1"], "end").unwrap_err(), "a byte range wraps");
+        let (mut empty, _) = start.call(&view, &["a", "i", "0"], "v").unwrap();
+        empty.call(&write, &["a", "0", "8"], "w").unwrap();
+        empty.call(&write, &["a", "i", "n"], "w").unwrap();
+        assert!(empty.call(&contract(&[borrow(Exclusive)], &[]), &["a"], "w").is_err());
+        assert!(empty.rename("a", "b").is_err());
+        assert_eq!(empty.release("a").unwrap_err(), "a is borrowed by v");
+        empty.release("v").unwrap();
+        empty.release("a").unwrap();
+
+        for held in [["a", "1", "1"], ["a", "i", "n"]] {
+            let (lent, _) = start.call(&view, &held, "v").unwrap();
+            lent.call(&write, &["a", "i", "0"], "w").unwrap();
+            assert_eq!(lent.call(&write, &["a", "i", "1"], "w").unwrap_err(), "a is borrowed by v");
+        }
+    }
+
+    #[test]
+    fn a_pending_empty_loan_keeps_the_owner_live() {
+        let mut begin = contract(&bytes(Exclusive), &[(0, Exclusive)]);
+        begin.success.retains[0].until = Until::Completion;
+        let mut start = owner(&["a", "i"]);
+        start.copyable.insert("i");
+        let (mut busy, _) = start.call(&begin, &["a", "i", "0"], "p").unwrap();
+        busy.call(&begin, &["a", "i", "0"], "q").unwrap();
+        busy.call(&begin, &["a", "1", "1"], "q").unwrap();
+        busy.release("p").unwrap();
+        assert_eq!(busy.release("a").unwrap_err(), "a is borrowed by a pending operation");
+        busy.executor_quiescent();
+        busy.release("a").unwrap();
+    }
+
+    #[test]
+    fn retaining_the_whole_owner_cannot_widen_a_byte_borrow() {
+        let mut c = contract(&bytes(Shared), &[(0, Shared)]);
+        c.success.retains[0].narrowed = Some(Extent::Whole);
+        let reason = "a byte borrow cannot retain the whole owner";
+        assert_eq!(well_formed(&c), Err(reason));
+        std::mem::swap(&mut c.success, &mut c.failure);
+        assert_eq!(well_formed(&c), Err(reason));
+        c.uses[0] = borrow(Shared);
+        well_formed(&c).unwrap();
+    }
+
+    #[test]
     fn an_empty_view_still_needs_a_valid_position() {
         let mut part = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }),
                                   Use::Copy, Use::Copy, Use::Copy, Use::Copy], &[]);
@@ -1341,11 +1414,22 @@ mod tests {
         failed.call(&write, &["a", "0", "8"], "w").unwrap();
         caller.release("view").unwrap();
         caller.call(&write, &["a", "0", "8"], "w").unwrap();
-        // The kept range must lie inside the borrowed one. An empty kept range holds nothing.
+        // An empty result still has a position, but covers no byte.
         let outside = owner(&["a"]).call(&fill, &["a", "0", "8", "9"], "view").unwrap_err();
         assert_eq!(outside, "a result retains bytes the call did not borrow");
         let (empty, _) = owner(&["a"]).call(&fill, &["a", "0", "8", "0"], "view").unwrap();
         empty.call(&write, &["a", "0", "8"], "w").unwrap();
+        let mut start = owner(&["a", "i", "k"]);
+        start.copyable.extend(["i", "k"]);
+        assert!(start.call(&fill, &["a", "i", "2", "3"], "v").is_err());
+        let hold = contract(&bytes(Exclusive), &[(0, Exclusive)]);
+        let (busy, _) = start.call(&hold, &["a", "1", "1"], "held").unwrap();
+        for caller in [start, busy] {
+            caller.call(&fill, &["a", "i", "0", "0"], "v").unwrap();
+            for bad in [["a", "i", "0", "8"], ["a", "3", "0", "k"]] {
+                assert_eq!(caller.call(&fill, &bad, "v").unwrap_err(), "a result retains bytes the call did not borrow");
+            }
+        }
         fill.uses[3] = Use::Static;
         assert!(well_formed(&fill).unwrap_err().contains("byte range"));
     }
