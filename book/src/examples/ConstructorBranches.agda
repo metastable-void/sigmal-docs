@@ -7,12 +7,12 @@ open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Sigma using (_,_)
 open import FunctionTerms
 open import FunctionConversion using (Both; both; Empty)
-open import FunctionTyping using (Context; nil; param; local; env; Valid; param✓; _⊢_∶_; Formed; atLevel;
-                                 typeFormed; apply′; variable′; hereP; product; productParts;
+open import FunctionTyping using (Context; nil; param; local; env; Valid; _⊢_∶_; Formed; atLevel;
+                                 typeFormed; apply′; variable′; hereP;
                                  Assigns; substitute; convert; unique)
-open import FunctionBinders using (Header; bind; result; signature; bodyContext; bodyType;
+open import FunctionBinders using (Header; bind; result; signature; bodyContext;
                                    subHeader; module AnonymousArrow)
-open import FunctionChildren using (inside; call; call-typed)
+open import FunctionChildren using (inside; call; close; close-formed)
 open import ConstructorScope using (Preimage)
 open import ConstructorExport using (arity)
 open import LocalDefinitions using (dropRaised)
@@ -24,18 +24,6 @@ open import RecordFieldComparison using (Attempt; done; invalid; pending; andThe
 import FamilyConstructors as C
 import IndexedChildren as H
 module Arrow = AnonymousArrow
-
--- The branch binds the same fields as the constructor. Only the conclusion changes.
-close : Header → Term → Term
-close (result _) T = T
-close (bind A h) T = Pi A (close h T)
-
-close-formed : ∀ {Γ c T} h → Valid Γ → Γ ⊢ c ∶ signature h →
-               Formed (bodyContext Γ h) T → Formed Γ (close h T)
-close-formed (result _) g v t = t
-close-formed (bind A h) g v t with productParts (Formed.formation (typeFormed g v))
-... | both (atLevel _ a) _ =
-  atLevel _ (product a (Formed.formation (close-formed h (param✓ g a) (call-typed v) t)))
 
 -- The actual fields and all surrounding dependencies have a single typed assignment.
 outside : Header → Sub → Sub

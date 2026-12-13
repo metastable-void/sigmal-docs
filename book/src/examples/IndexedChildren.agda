@@ -5,15 +5,16 @@ module IndexedChildren where
 open import Agda.Builtin.Nat using (_+_)
 open import FunctionTerms
 open import Agda.Builtin.Sigma using (_,_)
-open import FunctionTyping using (Valid; param✓; renameTyped; weakenP; _⊢_∶_; apply′;
+open import FunctionTyping using (Valid; renameTyped; weakenP; _⊢_∶_; apply′;
                                  Formed; atLevel; typeFormed; productParts; Assigns; substitute)
 open import FunctionBinders using (Header; result; bind; signature; subHeader; sub-signature;
                                    bodyContext; bodyType; underHeader)
 open import ConstructorExport using (arity)
 open import LocalDefinitions using (dropRaised)
-open import FunctionConversion using (U; Both; both)
+open import FunctionConversion using (U; both)
 open import FunctionChildren using (Rec; shift; inside; goal; body; sub-inside;
-                                    sub-goal; sub-body; goal-formed; body-typed; call; call-typed)
+                                    sub-goal; sub-body; goal-formed; body-typed; call)
+open import FunctionChildren public using (saturated; leaf)
 open import FunctionNormalization using (termEq)
 open import FunctionChecking using (yes; no; Typed; Applied; callParts; argumentAt)
 open import LocalUnfolding using (plusZero; plusSuccessor)
@@ -166,16 +167,6 @@ inside-rec : ∀ {Γ T M rec} h ix → Γ ⊢ rec ∶ recTy ix T M →
              bodyContext Γ h ⊢ inside h rec ∶ recTy (subHeader (place h) ix) (inside h T) (inside h M)
 inside-rec {T = T} {M} h ix t with weaken h t
 ... | p rewrite sym (placed h (recTy ix T M)) | sub-rec (place h) ix T M | placed h T | placed h M = p
-
-saturated : Header → Term → Term
-saturated (result _) f = f
-saturated (bind _ h) f = saturated h (call f)
-
-leaf : ∀ {Γ f} h → Valid Γ → Γ ⊢ f ∶ signature h →
-       Both (Valid (bodyContext Γ h)) (bodyContext Γ h ⊢ saturated h f ∶ bodyType h)
-leaf (result _) g v = both g v
-leaf (bind _ h) g v with productParts (Formed.formation (typeFormed g v))
-... | both (atLevel _ a) _ = leaf h (param✓ g a) (call-typed v)
 
 at : Header → List Term → Term → Term
 at h xs t = apps (inside h t) xs

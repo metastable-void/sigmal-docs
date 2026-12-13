@@ -6,18 +6,20 @@ open import Agda.Builtin.Bool using (false; true)
 open import Agda.Builtin.Maybe using (Maybe; nothing; just)
 open import Agda.Builtin.Nat using (_+_)
 open import Agda.Builtin.Sigma using (Σ; _,_)
-open import FunctionTerms using (Nat; suc; Term; var; sub; Sub; List; []; _∷_;
+open import FunctionTerms using (Nat; suc; Term; var; App; Pi; ren; liftS; inner; consSub; sub; Sub; List; []; _∷_;
                                  _≡_; refl; cong; sym; _∙_)
 open import LocalUnfolding using (plusSuccessor; plusZero)
 open import FunctionChecking using (yes; no; module ReplayEvidence)
-open ReplayEvidence using (checked)
-open import FunctionNormalization using (natEq; module WithBudget)
+open ReplayEvidence using (checked; Interface)
+open import FunctionNormalization using (natEq; absurd; module WithBudget)
 open import RecordFieldComparison using (contains; Attempt; done; invalid; decision; andThen)
-open import FunctionConversion using (U; Both; both)
-open import FunctionBinders using (Header; result; bind; bodyContext; subHeader; signature)
+open import FunctionConversion using (U; Both; both; Empty)
+open import FunctionBinders using (Header; result; bind; bodyContext; bodyType; subHeader; underHeader; signature)
 open import FunctionTyping using (Valid; Context; param; _⊢_∶_; Assigns; Formed)
 open import ConstructorExport using (arity)
+open import FamilyConstructors using (mapList)
 open import ConstructorBranches using (rigid; module Scan)
+open import FunctionChildren as F using (close; wrap; wrap-typed)
 import IndexedChildren as H
 import InterfaceSubstitution as I
 import EntryOrder
@@ -101,6 +103,42 @@ mutual
   keys (at {k} pos) = k ∷ path pos
   keys (later pos) = keys pos
 
+private
+  seen-now : ∀ k seen → contains k (k ∷ seen) ≡ true
+  seen-now k seen with natEq k k
+  ... | yes _ = refl
+  ... | no neq = absurd (neq refl)
+
+  still-seen : ∀ k j seen → contains k seen ≡ true → contains k (j ∷ seen) ≡ true
+  still-seen k j seen p with natEq k j
+  ... | yes _ = refl
+  ... | no _ = p
+
+  fresh-key : ∀ {seen ts xs tail i k ks} → Aligned seen ts xs → (a : InRow ts tail i) →
+              keys a ≡ k ∷ ks → contains k seen ≡ true → Empty
+  fresh-key (take fresh _ _ _) (at p) refl eq rewrite fresh = conflict eq
+    where
+      conflict : false ≡ true → Empty
+      conflict ()
+  fresh-key {seen} {k = k} (take {k = j} _ _ _ rest) (later p) eq e =
+    fresh-key rest p eq (still-seen k j seen e)
+
+mutual
+  same-path : ∀ {A v tail i j} → Match A v → (a : Position A tail i) (b : Position A tail j) →
+              path a ≡ path b → i ≡ j
+  same-path atom here here _ = refl
+  same-path (fields ms) (inside a) (inside b) = same-keys ms a b
+
+  same-keys : ∀ {seen ts xs tail i j} → Aligned seen ts xs → (a : InRow ts tail i) (b : InRow ts tail j) →
+              keys a ≡ keys b → i ≡ j
+  same-keys (take _ _ m _) (at a) (at b) e = same-path m a b (cancel e)
+    where
+      cancel : ∀ {k j : Nat} {xs ys} → k ∷ xs ≡ j ∷ ys → xs ≡ ys
+      cancel refl = refl
+  same-keys {seen} (take {k = k} _ _ _ ms) (at a) (later b) e = absurd (fresh-key ms b (sym e) (seen-now k seen))
+  same-keys {seen} (take {k = k} _ _ _ ms) (later a) (at b) e = absurd (fresh-key ms a e (seen-now k seen))
+  same-keys (take _ _ _ ms) (later a) (later b) = same-keys ms a b
+
 data Reaches (w : Term) : Frame → List Nat → Set where
   found : Reaches w (leaf w) []
   via : ∀ {k v xs ys ks} → Remove (k , v) xs ys → Reaches w v ks → Reaches w (row xs) (k ∷ ks)
@@ -160,6 +198,56 @@ mutual
 apply : ∀ {X Y : Set} → (X → Y) → Maybe (Tree X) → Maybe (Tree Y)
 apply f nothing = nothing
 apply f (just t) = just (map f t)
+
+-- The type of each new selector sees the earlier selectors applied to the
+-- same arguments and the same receiver. The receiver is the innermost binder.
+record Selectors : Set where
+  pattern
+  constructor scope
+  field
+    context : Context
+    args : Header
+    prior : Sub
+
+enter : Context → Header → Sub → Selectors
+enter Δ args σ = scope Δ args (λ i → ren suc (F.inside args (σ i)))
+
+declare : Header → Selectors → Selectors
+declare (result _) s = s
+declare (bind A more) (scope Δ args σ) =
+  let Δ′ = param Δ (close args (Pi (bodyType args) (sub σ A)))
+      up = λ i → var (suc i)
+      args′ = subHeader up args
+      older = liftS inner (underHeader up args)
+      newest = App (ren suc (H.saturated args′ (var 0))) (var 0)
+  in declare more (scope Δ′ args′ (consSub newest (λ i → sub older (σ i))))
+
+-- Count later leaves in the same order as the selector declarations.
+mutual
+  slots : Sub → Frame → Header → Frame
+  slots σ (leaf _) tail = leaf (σ (arity tail))
+  slots σ (row ts) tail = row (slotsOf σ ts tail)
+
+  slotsOf : Sub → List Entry → Header → List Entry
+  slotsOf σ [] tail = []
+  slotsOf σ ((k , B) ∷ ts) tail = (k , slots σ B (telescopeOf ts tail)) ∷ slotsOf σ ts tail
+
+-- Even when two leaves have the same type, the chosen slot must lie at the
+-- declared path. The path includes all enclosing record keys.
+mutual
+  slot-at : ∀ {w ks} σ A tail → Reaches w (slots σ A tail) ks →
+            Σ Nat (λ i → Σ (Position A tail i) (λ p → Both (path p ≡ ks) (w ≡ σ i)))
+  slot-at σ (leaf _) tail found = _ , here , both refl refl
+  slot-at σ (row ts) tail p with slot-in σ ts tail p
+  ... | i , pos , eq = i , inside pos , eq
+
+  slot-in : ∀ {w ks} σ ts tail → Reaches w (row (slotsOf σ ts tail)) ks →
+            Σ Nat (λ i → Σ (InRow ts tail i) (λ p → Both (keys p ≡ ks) (w ≡ σ i)))
+  slot-in σ [] tail (via () _)
+  slot-in σ ((_ , t) ∷ ts) tail (via first p) with slot-at σ t (telescopeOf ts tail) p
+  ... | i , pos , both refl e = i , at pos , both refl e
+  slot-in σ (_ ∷ ts) tail (via (skip r) p) with slot-in σ ts tail (via r p)
+  ... | i , pos , eq = i , later pos , eq
 
 -- The base ends in the family and its uniform parameters. Insert the motive
 -- before the projection variables so the declared leaf types cannot use it.
@@ -269,3 +357,41 @@ module Open (base : Context) (p : Nat) (indices : Header) (j : Nat) (A : Frame) 
     let vs = images m tail
     in andThen (decision (WithBudget.replay k Δ (sub (I.images vs) R) r)) λ { (checked g _ rec) →
        andThen (I.Verify.check k g (Plan.valid d) vs) λ a → done (instance′ d m g a rec) }
+
+  -- The selector variables are in the outer scope. Each takes the same
+  -- arguments as f followed by the frame returned at those arguments.
+  module Under (outer : Context) (header : Header) (vs : List Term) (client : Header) (f : Term) where
+    declared = declare h (enter outer header (I.images vs))
+    Δ = bodyContext (Selectors.context declared) client
+    d = arity client
+    args = subHeader (λ i → var (d + i)) (Selectors.args declared)
+    body = bodyContext Δ args
+    receiver = H.saturated args f
+    project : Nat → Term
+    project i = App (H.saturated args (var (d + i))) receiver
+    values = slots project A end-of-fields
+
+    -- Move the same outer assignment past the selectors, client and arguments.
+    tail : Term → List Term
+    tail m = F.inside args m ∷ mapList (λ t → F.inside args (ren (λ i → d + (n + i)) t)) vs
+
+    record Projected (m r : Term) : Set where
+      constructor projected
+      field
+        function : Interface Δ (signature args) f
+        leaves : Instance body values (tail m) (F.inside args r)
+      module Calls = Instance leaves
+      module Results = Calls.Applied
+
+      origin : ∀ x → Calls.σ (Hit.i x) ≡
+                     App (H.saturated args (var (d + Hit.i x))) (H.saturated args f)
+      origin x with slot-at project A end-of-fields (Calls.origin x)
+      ... | i , p , both route e = e ∙ cong project (same-path Calls.layout p (Hit.position x) route)
+
+      abstract-typed : ∀ {t T} → body ⊢ t ∶ T → Δ ⊢ wrap args T t ∶ close args T
+      abstract-typed = wrap-typed args (Interface.contextOK function) (Interface.resultTerm function)
+
+    run : ∀ k m r → Attempt (Projected m r)
+    run k m r =
+      andThen (decision (WithBudget.replay k Δ (signature args) f)) λ v →
+      andThen (check k body values (tail m) (F.inside args r)) λ a → done (projected v a)

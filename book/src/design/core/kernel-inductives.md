@@ -732,7 +732,20 @@ The recursive call in `follow` becomes `(ih 3).right` and returns 4. Choosing `(
 
 For an unknown `f`, the branch must still produce `P 0 (Tree.Fork f)`. The [Agda fixture](../../examples/RecordFunctionReplay.agda) checks the computation for any motive and branch. Agda itself can identify `f` with `λ a. f a`, so the fixture also checks the generated calls in the [finite function checker](kernel.md).
 
-The fixture supplies opaque functions for the three projections and for assembling the two answers. It compares the generated branch application with a term written by hand, then checks its type. The checker rejects swapped answers, an index read from `f (S a)`, and a change to the expected parent alone from `Tree.Fork f` to `Tree.Fork (λ a. f a)`. The fixture builds the outer lambda for this particular field shape.
+The [hypothesis checker](../../examples/RecordChildren.agda) represents an unknown record by a type `F a` and one selector per leaf. It derives selector types from the field declaration. In the example, the checker binds three selectors before introducing `f`.
+
+```text
+index : (a : Nat) → F a → Nat
+left  : (a : Nat) → (r : F a) → Tree (index a r)
+right : (a : Nat) → (r : F a) → Tree (S (index a r))
+f     : (a : Nat) → F a
+```
+
+Each reference to the earlier field `index` now applies its selector to the same input and record. Under `a`, use `f a` for `r`. The checker generates both recursive calls there. After the fixture pairs the answers, the [function rules](../../examples/FunctionChildren.agda) put the original argument binders around that one result. The test compares the branch application with a term written by hand, then checks its type. The checker rejects swapped answers, an index read from `f (S a)`, and a change to the expected parent alone from `Tree.Fork f` to `Tree.Fork (λ a. f a)`.
+
+The proof works through any number of dependent arguments. Suppose `f : (a : A) → (b : B a) → F a b` and both children have type `D`. The recursive call for `left` must use `left a b (f a b)`. With a constant motive, a call on `right a b (f a b)` would also check. The proof uses the [full key path](#checking-the-path-to-each-child) to determine the selector. Each key occurs once in its record, so equal paths designate the same leaf. If `i` leaves follow it in declaration order and the client adds `d` bindings, the selector occupies position `d + i` before entering the arguments. With an unknown motive `P`, the checker rejects a result of type `P (right a b (f a b))` where it expects `P (left a b (f a b))`.
+
+These selectors are bound variables in the proof. Sigmal code still projects from records directly. The test supplies the operation that pairs the answers. The proof covers a fixed tree of fields after the function arguments. It does not derive projection reductions for record literals or handle an arbitrary alternation of functions and records.
 
 ### Why a constructor step preserves its motive
 
