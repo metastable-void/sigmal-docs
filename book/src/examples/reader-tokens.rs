@@ -134,8 +134,17 @@ pub(crate) fn name(token: &str) -> bool {
         || (symbol_byte(first) && !matches!(token, "=" | "->" | "=>"))
 }
 
-pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
-    scan(input, |_, _| {}, |_, _| Ok(None))
+pub(crate) fn tokens(input: &(impl AsRef<[u8]> + ?Sized)) -> Checked<Vec<Token<'_>>> {
+    let input = input.as_ref();
+    let source = core::str::from_utf8(input).map_err(|error| {
+        let start = error.valid_up_to();
+        let end = error.error_len().map_or(input.len(), |n| start + n);
+        Diagnostic {
+            range: start..end,
+            message: "invalid UTF-8".into(),
+        }
+    })?;
+    scan(source, |_, _| {}, |_, _| Ok(None))
 }
 
 /// A doc comment precedes the token at the reported index, or the end of the unit.

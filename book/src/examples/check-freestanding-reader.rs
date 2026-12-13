@@ -99,7 +99,7 @@ pub extern "C" fn check_reader(api: u32, change: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn check_units() -> i32 {
-    use levels::Input;
+    use levels::{Cause, Input, LookupFailure::Missing};
 
     let id = include_str!("level-identity.sigmal");
     let api = include_str!("level-api.sigmal");
@@ -115,10 +115,10 @@ pub extern "C" fn check_units() -> i32 {
         let root = |key: &str| {
             assert_eq!(keys.next(), Some(key));
             match key {
-                "std" => Some(Input::Standard),
-                "api" => Some(Input::Source(api)),
-                "id" => source.map(Input::Source),
-                _ => None,
+                "std" => Ok(Input::Standard),
+                "api" => Ok(Input::Source(api.as_bytes())),
+                "id" => source.map(|s| Input::Source(s.as_bytes())).ok_or(Missing),
+                _ => Err(Missing),
             }
         };
         let result = levels::read(root, client, false);
@@ -126,9 +126,21 @@ pub extern "C" fn check_units() -> i32 {
         let ok = match (i, result) {
             (0 | 4, Ok(unit)) => unit.finite(None).unwrap() == expected,
             // The missing producer points at the second id in &{ id = .id; }.
-            (1, Err(e)) => e.unit.as_deref() == Some("api") && e.range == (9..11),
-            (2, Err(e)) => e.unit.as_deref() == Some("id") && e.range == (1..4),
-            (3, Err(e)) => e.unit.as_deref() == Some("id") && e.range == (0..7),
+            (1, Err(e)) => {
+                e.cause
+                    == Cause::Lookup {
+                        key: "id".into(),
+                        failure: Missing,
+                    }
+                    && e.unit.as_deref() == Some("api")
+                    && e.range == (9..11)
+            }
+            (2, Err(e)) => {
+                e.cause == Cause::Rejected && e.unit.as_deref() == Some("id") && e.range == (1..4)
+            }
+            (3, Err(e)) => {
+                e.cause == Cause::Rejected && e.unit.as_deref() == Some("id") && e.range == (0..7)
+            }
             _ => false,
         };
         if !ok {
@@ -140,17 +152,9 @@ pub extern "C" fn check_units() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn check_rows() {
-    use alloc::{string::String, vec::Vec};
+    use alloc::vec::Vec;
     use core::cell::OnceCell;
-    use levels::Input;
-
-    #[derive(Debug, PartialEq)]
-    enum Failure {
-        Missing,
-        Provider,
-        Encoding,
-    }
-    use Failure::*;
+    use levels::{Cause, Input, LookupFailure::*};
 
     let api = include_bytes!("level-api.sigmal");
     let id = concat!("\u{feff}", include_str!("level-identity.sigmal")).as_bytes();
@@ -158,56 +162,52 @@ pub extern "C" fn check_rows() {
     let expected = include_str!(env!("SIGMAL_LEVEL_ORACLE"));
     let mut slot = [0; 5];
 
-    // The provider can fail after delivering every byte. One-byte chunks split the BOM.
-    for (width, api_status, producer, id_status, expected_failure) in [
+    let lookup = |key: &str, failure| Cause::Lookup {
+        key: key.into(),
+        failure,
+    };
+    let failed_api = (lookup("api", ProviderFailed), None, 49..52);
+    let id_error = |failure| (lookup("id", failure), Some("api"), 9..11);
+    let incomplete_bom = (Cause::Rejected, Some("id"), 0..2);
+    // Each request checks the cause, the unit owning the span, and its byte range.
+    for (width, api_status, producer, id_status, expected_error) in [
         (5, 0, Some(id), 0, None),
-        (5, 4, Some(id), 0, Some(("api", Provider))),
-        (5, 0, None, 0, Some(("id", Missing))),
-        (1, 0, Some(&id[..2]), 0, Some(("id", Encoding))),
-        (1, 0, Some(id), 4, Some(("id", Provider))),
+        (5, 4, Some(id), 0, Some(failed_api)),
+        (5, 0, None, 0, Some(id_error(Missing))),
+        (1, 0, Some(&id[..2]), 0, Some(incomplete_bom)),
+        (1, 0, Some(&id[..2]), 4, Some(id_error(ProviderFailed))),
+        (1, 0, Some(id), 4, Some(id_error(ProviderFailed))),
         (1, 0, Some(id), 0, None),
     ] {
         let wrapper = OnceCell::new();
         let original = OnceCell::new();
-        let mut failure = None;
         let mut keys = ["std", "api", "id"].into_iter();
         let root = |key: &str| {
             assert_eq!(keys.next(), Some(key));
-            let (name, cell, row, status) = match key {
-                "std" => return Some(Input::Standard),
-                "api" => ("api", &wrapper, Some(api.as_slice()), api_status),
-                "id" => ("id", &original, producer, id_status),
+            let (cell, bytes, status) = match key {
+                "std" => return Ok(Input::Standard),
+                "api" => (&wrapper, api.as_slice(), api_status),
+                "id" => (&original, producer.ok_or(Missing)?, id_status),
                 _ => unreachable!(),
             };
-            let result = row.ok_or(Missing).and_then(|bytes| {
-                let mut copy = Vec::with_capacity(bytes.len());
-                let rc = delivery::visit_attempt(&mut slot[..width], bytes, status, &mut |chunk| {
-                    copy.extend_from_slice(chunk);
-                    0
-                });
-                assert_eq!(copy, bytes);
-                assert!(slot[..width].iter().all(|b| *b == 0xa5));
-                if rc != 0 {
-                    return Err(Provider);
-                }
-                String::from_utf8(copy).map_err(|_| Encoding)
+            let mut copy = Vec::with_capacity(bytes.len());
+            let rc = delivery::visit_attempt(&mut slot[..width], bytes, status, &mut |chunk| {
+                copy.extend_from_slice(chunk);
+                0
             });
-            match result {
-                Ok(text) => {
-                    assert!(cell.set(text).is_ok());
-                    Some(Input::Source(cell.get().unwrap()))
-                }
-                Err(e) => {
-                    failure = Some((name, e));
-                    None
-                }
+            assert_eq!(copy, bytes);
+            assert!(slot[..width].iter().all(|b| *b == 0xa5));
+            if rc != 0 {
+                return Err(ProviderFailed);
             }
+            assert!(cell.set(copy).is_ok());
+            Ok(Input::Source(cell.get().unwrap()))
         };
         let result = levels::read(root, client, false);
         assert_eq!(keys.next(), (api_status != 0).then_some("id"));
-        assert_eq!(failure, expected_failure);
-        if failure.is_some() {
-            assert!(result.is_err());
+        if let Some(expected) = expected_error {
+            let e = result.err().unwrap();
+            assert_eq!((e.cause, e.unit.as_deref(), e.range), expected);
         } else {
             assert_eq!(result.unwrap().finite(None).unwrap(), expected);
         }

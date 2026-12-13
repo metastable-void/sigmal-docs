@@ -14,7 +14,7 @@ sh book/src/examples/check-freestanding-reader.sh
 
 The script cross-compiles both reader libraries for bare x86-64 and executes the Wasm build. It checks that the module has no imports, then reads the closed proof through the Rust interface and the C callback. Each must return the same bytes as the hosted reader, reject invalid UTF-8, and detect a changed byte in the expected term. The C caller also checks diagnostic spans against a saved source revision. It [reads four prefixes of a single row](compiler-library.md#reading-exactly-the-supplied-bytes) in the same instance and recovers from two consecutive encoding errors. It verifies that a zero byte in a comment leaves the rest of the source visible. Both pointer forms of a present empty source must produce one result each.
 
-The [three-unit example](compile-units.md#reading-the-three-units-from-source) uses the Rust interface. The Wasm caller keeps the consumer and wrapper fixed and changes the producer in a table of decoded strings. On every call the reader asks for `std`, `api`, and `id` once each, in that order. One instance handles five calls. The original producer succeeds. Removing it, making it import `.api` again, and supplying an unbound name each fail at the [expected source and byte range](compiler-library.md#locating-a-diagnostic-in-source). Restoring the producer gives the original translation. The arena retains all five calls’ allocations until the instance exits.
+The [three-unit example](compile-units.md#reading-the-three-units-from-source) uses the Rust interface. The Wasm caller keeps the consumer and wrapper fixed and changes the producer in a table of source bytes. On every call the reader asks for `std`, `api`, and `id` once each, in that order. One instance handles five calls. The original producer succeeds. Removing it, making it import `.api` again, and supplying an unbound name each fail at the [expected source and byte range](compiler-library.md#locating-a-diagnostic-in-source). Restoring the producer gives the original translation. The arena retains all five calls’ allocations until the instance exits.
 
 The script also builds a separate Wasm module for the [proof package’s lengths and positions](checked-interfaces.md#checking-lengths-and-positions-on-a-32-bit-host). That module uses Rust’s standard library for `wasm32-unknown-unknown` and checks at compile time that `usize` has 32 bits. The script checks both modules for host imports and treats a trap in either one as a failure.
 
@@ -28,18 +28,19 @@ The script uses the same generated text for the Wasm comparison and the body of 
 
 ### Reading source from a reusable C buffer
 
-A separate Wasm instance runs six requests through the [C provider](#a-c-provider-with-one-reusable-input-buffer). The test adds a UTF-8 byte order mark to the producer’s source. The provider uses one scratch buffer for the wrapper and producer, overwriting the offered bytes with `0xa5` after each callback returns. The [Rust adapter](../examples/check-freestanding-reader.rs) copies each chunk while it can still read it. It waits for the final status before decoding a unit and keeps the decoded string alive while resolving its imports.
+A separate Wasm instance runs seven requests through the [C provider](#a-c-provider-with-one-reusable-input-buffer). The test adds a UTF-8 byte order mark to the producer’s source. The provider uses one scratch buffer for the wrapper and producer, overwriting each chunk with `0xa5` after the callback returns. The [Rust adapter](../examples/check-freestanding-reader.rs) copies each chunk during the callback. It offers the reader a complete byte slice only after the provider confirms the end.
 
-| Input | Expected result |
+| Input | What the caller observes |
 | --- | --- |
 | Five-byte chunks | The translation matches the hosted reader’s output. Empty chunks between offers leave the read in progress. |
-| The wrapper arrives in full, then its provider reports failure. | Stop before requesting the producer. |
-| The producer is missing. | Report absence. |
-| The producer ends after two bytes of a UTF-8 byte order mark. | Report invalid encoding. |
-| All producer bytes arrive, then the provider reports failure. | Discard the copy, even though it would parse. |
-| Retry with one byte per callback. | Decode the complete byte order mark and recover the original translation. |
+| The wrapper arrives in full, then its provider reports failure. | The lookup of `api` failed at `[49,52)` in the client. The reader never requests the producer. |
+| The producer is missing. | The key `id` is absent. The reference occupies `[9,11)` in `.api`. |
+| The provider confirms that the producer ends after the first two bytes of the byte order mark. | The reader rejects the invalid UTF-8 at `[0,2)` in `.id`. |
+| The same two bytes arrive, then the provider reports failure. | The lookup of `id` failed at `[9,11)` in `.api`. |
+| All producer bytes arrive, then the provider reports failure. | The lookup fails at the same reference, even though the bytes would parse. |
+| Retry with one byte per callback. | The reader decodes the complete byte order mark and recovers the original translation. |
 
-The reader takes a complete string for each source. Its lookup function returns `None` when the adapter has no string to offer. The adapter records the key and reason separately so the test can distinguish absence, [provider failure](compiler-library.md#when-the-provider-cannot-finish-a-lookup) and invalid UTF-8. This checks the adapter’s handling of borrowed storage. The reader itself has no way to distinguish those failures.
+The caller checks the [cause and location](compiler-library.md#locating-a-diagnostic-in-source) returned by the reader. A failed read can identify the requested key even when the only source range available belongs to the importer.
 
 ## What the backend tests cover
 

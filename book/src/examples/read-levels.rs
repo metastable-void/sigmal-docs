@@ -8,19 +8,40 @@ mod comments;
 mod reader_tokens;
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
-use reader_tokens::{tokens, Checked, Parser, Token};
+use reader_tokens::{tokens, Diagnostic, Parser, Token};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookupFailure {
+    Missing,
+    ProviderFailed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Cause {
+    Rejected,
+    Lookup { key: String, failure: LookupFailure },
+}
+
+type Checked<T> = Result<T, SourceError>;
 
 #[derive(Debug)]
 pub struct SourceError {
-    /// The key in this request’s table, or None for the client.
+    pub cause: Cause,
+    /// The unit owning the byte range, or None for the client.
     pub unit: Option<String>,
     pub range: core::ops::Range<usize>,
     pub message: String,
 }
 
+impl From<Diagnostic> for SourceError {
+    fn from(d: Diagnostic) -> Self {
+        Self { cause: Cause::Rejected, unit: None, range: d.range, message: d.message }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Input<'a> {
-    Source(&'a str),
+    Source(&'a [u8]),
     Parameter,
     Standard,
 }
@@ -212,13 +233,12 @@ type Scope = BTreeMap<String, Value>;
 
 struct Reader<F> {
     root: F,
-    error_unit: Option<String>,
     units: BTreeMap<String, Option<Value>>,
     next: usize,
     decls: Vec<Decl>,
 }
 
-impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
+impl<'a, F: FnMut(&str) -> Result<Input<'a>, LookupFailure>> Reader<F> {
     // Only generated binders and validated numeric values reach the Agda output.
     fn fresh(&mut self) -> String {
         self.next += 1;
@@ -227,16 +247,24 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
 
     fn lookup(&mut self, key: Token<'_>) -> Checked<Value> {
         if let Some(value) = self.units.get(key.text) {
-            return value.clone().ok_or_else(|| key.error(format!("cycle at .{}", key.text)));
+            return value.clone().ok_or_else(|| key.error(format!("cycle at .{}", key.text)).into());
         }
-        let Some(source) = (self.root)(key.text) else {
-            return Err(key.error(format!("missing unit .{}", key.text)));
-        };
+        let source = (self.root)(key.text).map_err(|failure| {
+            let message = match failure {
+                LookupFailure::Missing => format!("missing unit .{}", key.text),
+                LookupFailure::ProviderFailed => format!("could not read unit .{}", key.text),
+            };
+            let Diagnostic { range, message } = key.error(message);
+            SourceError {
+                cause: Cause::Lookup { key: key.text.into(), failure },
+                unit: None, range, message,
+            }
+        })?;
         self.units.insert(key.text.into(), None);
         let value = match source {
             Input::Source(s) => self.unit(s, &mut Scope::new()).map_err(|mut e| {
                 // The innermost source owns the span, including a failed lookup in that source.
-                self.error_unit.get_or_insert_with(|| key.text.into());
+                e.unit.get_or_insert_with(|| key.text.into());
                 e.message = format!(".{}: {}", key.text, e.message);
                 e
             })?,
@@ -268,7 +296,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                 Universe(Box::new(level))
             } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
                 if t.is_decimal() && !checked {
-                    return Err(t.error("a decimal needs a numeric context in this Nat reader"));
+                    return Err(t.error("a decimal needs a numeric context in this Nat reader").into());
                 }
                 Number(p.integer(u8::MAX.into())? as u8)
             } else {
@@ -286,28 +314,28 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                         p.expect(".")?;
                         let key = p.identifier()?;
                         if key.text != name {
-                            return Err(key.error("unknown field"));
+                            return Err(key.error("unknown field").into());
                         }
                         Field(v)
                     }
-                    Value::Standard => return Err(t.error("select Nat from the prelude")),
+                    Value::Standard => return Err(t.error("select Nat from the prelude").into()),
                 }
             };
             expr = Some(match expr {
                 None => atom,
-                Some(Number(_)) => return Err(t.error("a numeral cannot take an argument")),
+                Some(Number(_)) => return Err(t.error("a numeral cannot take an argument").into()),
                 Some(head) => Call(Box::new(head), Box::new(atom)),
             });
         }
-        expr.ok_or_else(|| p.current().error("expected an expression"))
+        expr.ok_or_else(|| p.current().error("expected an expression").into())
     }
 
-    fn unit(&mut self, text: &str, scope: &mut Scope) -> Checked<Value> {
+    fn unit(&mut self, text: &[u8], scope: &mut Scope) -> Checked<Value> {
         let ts = tokens(text)?;
         let mut p = Parser { rest: &ts, end: text.len() };
         let value = self.body(&mut p, scope)?;
         if !p.rest.is_empty() {
-            return Err(p.current().error("trailing tokens"));
+            return Err(p.current().error("trailing tokens").into());
         }
         Ok(value)
     }
@@ -332,7 +360,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             }
             let root = p.identifier()?;
             if !matches!(self.lookup(root)?, Value::Standard) || key.text != "Nat" {
-                return Err(key.error("expected the standard Nat field"));
+                return Err(key.error("expected the standard Nat field").into());
             }
             for t in [".", "core", ".", "prelude", ";"] {
                 p.expect(t)?;
@@ -351,7 +379,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             let v = self.fresh();
             if let Some(name) = name {
                 if scope.insert(name.text.into(), Value::Term(Name(v.clone()))).is_some() {
-                    return Err(name.error("duplicate binding"));
+                    return Err(name.error("duplicate binding").into());
                 }
             }
             locals.push(Decl::Let(v, ty, body));
@@ -391,25 +419,24 @@ fn parameter() -> Value {
     Value::Record("id".into(), "given".into())
 }
 
-/// Each call selects sources from one pinned table and starts with an empty cache.
+/// Each call starts with a decoded client and an empty cache. Resolve against one
+/// pinned table. Only return source bytes after the provider confirms the end.
 pub fn read<'a>(
-    root: impl FnMut(&str) -> Option<Input<'a>>,
+    root: impl FnMut(&str) -> Result<Input<'a>, LookupFailure>,
     client: &str,
     local_api: bool,
 ) -> Result<Resolved, SourceError> {
     let mut reader = Reader {
-        root, error_unit: None, units: BTreeMap::new(), next: 0, decls: Vec::new(),
+        root, units: BTreeMap::new(), next: 0, decls: Vec::new(),
     };
     let mut scope = Scope::new();
     if local_api {
         scope.insert("api".into(), parameter());
     }
-    let value = reader.unit(client, &mut scope).map_err(|e| SourceError {
-        unit: reader.error_unit, range: e.range, message: e.message,
-    })?;
+    let value = reader.unit(client.as_bytes(), &mut scope)?;
     let Value::Term(v) = value else {
         return Err(SourceError {
-            unit: None, range: 0..client.len(), message: "expected a result at Nat".into(),
+            cause: Cause::Rejected, unit: None, range: 0..client.len(), message: "expected a result at Nat".into(),
         });
     };
     Ok(Resolved {
@@ -422,7 +449,7 @@ pub fn read<'a>(
 
 #[cfg(not(identity_reader_no_std))]
 fn main() -> Result<(), String> {
-    let load = |path: &str| std::fs::read_to_string(path).map_err(|e| e.to_string());
+    let load = |path: &str| std::fs::read(path).map_err(|e| e.to_string());
     let args: Vec<_> = std::env::args().skip(1).collect();
     let finite = matches!(args.first(), Some(s) if s == "--finite");
     let paths = if finite { &args[1..] } else { &args[..] };
@@ -441,12 +468,13 @@ fn main() -> Result<(), String> {
         path => Some((load(id)?, load(path)?)),
     };
     let root = |key: &str| match key {
-        "std" => Some(Input::Standard),
-        "id" => inputs.as_ref().map(|(id, _)| Input::Source(id)),
-        "api" if !local => Some(inputs.as_ref().map_or(Input::Parameter, |(_, s)| Input::Source(s))),
-        _ => None,
+        "std" => Ok(Input::Standard),
+        "id" => inputs.as_ref().map(|(id, _)| Input::Source(id)).ok_or(LookupFailure::Missing),
+        "api" if !local => Ok(inputs.as_ref().map_or(Input::Parameter, |(_, s)| Input::Source(s))),
+        _ => Err(LookupFailure::Missing),
     };
-    let resolved = read(root, &load(client)?, local).map_err(|e| {
+    let entry = std::fs::read_to_string(client).map_err(|e| e.to_string())?;
+    let resolved = read(root, &entry, local).map_err(|e| {
         let source = e.unit.as_deref().unwrap_or("client");
         format!("{source} bytes {:?}: {}", e.range, e.message)
     })?;
@@ -477,6 +505,7 @@ mod tests {
 
     const ID: &str = include_str!("level-identity.sigmal");
     const API: &str = include_str!("level-api.sigmal");
+    const WRAPPER: Input<'_> = Input::Source(API.as_bytes());
     const CLIENT: &str = include_str!("level-client.sigmal");
 
     fn run(id: &str, api: Input<'_>, client: &str, local: bool) -> (Vec<String>, Result<Resolved, SourceError>) {
@@ -485,10 +514,10 @@ mod tests {
             |k| {
                 log.push(k.to_owned());
                 match k {
-                    "std" => Some(Input::Standard),
-                    "id" => Some(Input::Source(id)),
-                    "api" => Some(api),
-                    _ => None,
+                    "std" => Ok(Input::Standard),
+                    "id" => Ok(Input::Source(id.as_bytes())),
+                    "api" => Ok(api),
+                    _ => Err(LookupFailure::Missing),
                 }
             },
             client,
@@ -504,9 +533,50 @@ mod tests {
             (ID, "missing", CLIENT, Some("api")),
             ("missing", API, CLIENT, Some("id")),
         ] {
-            let error = run(id, Input::Source(api), client, false).1.err().unwrap();
+            let error = run(id, Input::Source(api.as_bytes()), client, false).1.err().unwrap();
             assert_eq!(error.unit.as_deref(), unit);
             assert_eq!(error.range, 0..7);
+        }
+    }
+
+    #[test]
+    fn the_same_range_can_report_three_different_causes() {
+        use LookupFailure::*;
+        let attempt = |api, producer| read(|k| match k {
+            "api" => Ok(Input::Source(api)),
+            "id" => producer,
+            "x" => Ok(Input::Parameter),
+            _ => unreachable!(),
+        }, ".api.id", false);
+        let check = |api, producer| {
+            let error = attempt(api, producer).err().unwrap();
+            assert_eq!(error.unit.as_deref(), Some("api"));
+            assert_eq!(error.range, 9..11);
+            error.cause
+        };
+        for failure in [Missing, ProviderFailed] {
+            assert_eq!(check(API.as_bytes(), Err(failure)), Cause::Lookup { key: "id".into(), failure });
+        }
+        // The record at .x is present but has only the field id.
+        assert!(attempt(b"&{ id=.x.id; }", Err(Missing)).is_ok());
+        assert_eq!(check(b"&{ id=.x.no; }", Err(Missing)), Cause::Rejected);
+    }
+
+    #[test]
+    fn malformed_bytes_belong_to_the_completed_import() {
+        let check = |producer| read(|k| match k {
+            "api" => Ok(WRAPPER),
+            "id" => producer,
+            _ => unreachable!(),
+        }, ".api.id", false).err().unwrap();
+        for (bytes, range) in [
+            (&b"(\xf0\x9f"[..], 1..3),
+            (&b"\xef\xbb\xbf\xff"[..], 3..4),
+        ] {
+            let error = check(Ok(Input::Source(bytes)));
+            assert_eq!(error.cause, Cause::Rejected);
+            assert_eq!(error.unit.as_deref(), Some("id"));
+            assert_eq!(error.range, range);
         }
     }
 
@@ -515,21 +585,21 @@ mod tests {
         let client = CLIENT
             .replace("0 Count 3", "0x0 Count 0b0_11")
             .replace("1 ($ { 0 })", "0o1 ($ { (0.0e2) })");
-        let expected = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
-        let actual = run(ID, Input::Source(API), &client, false).1.unwrap();
+        let expected = run(ID, WRAPPER, CLIENT, false).1.unwrap();
+        let actual = run(ID, WRAPPER, &client, false).1.unwrap();
         assert_eq!(actual.native(), expected.native());
         assert_eq!(actual.finite(None).unwrap(), expected.finite(None).unwrap());
         for n in ["2.5", "25.6e1"] {
             let bad = CLIENT.replace("$ { 0 }", &format!("$ {{ {n} }}"));
-            assert!(run(ID, Input::Source(API), &bad, false).1.is_err());
+            assert!(run(ID, WRAPPER, &bad, false).1.is_err());
         }
         let too_large = CLIENT.replace("Count 3", "Count 0x100");
-        assert!(run(ID, Input::Source(API), &too_large, false).1.is_err());
+        assert!(run(ID, WRAPPER, &too_large, false).1.is_err());
     }
 
     #[test]
     fn checked_decimals_match_their_whole_number_spelling() {
-        let read_client = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        let read_client = |client: &str| run(ID, WRAPPER, client, false).1.unwrap();
         for (from, whole, decimal) in [
             ("0 Count 3", "0 Count 3", "(0.0) Count ((30e-1))"),
             ("1 ($ { 0 })", "1 ($ { 0 })", "1E+0 ($ { 0.0 })"),
@@ -548,7 +618,7 @@ mod tests {
 
     #[test]
     fn decimal_context_stops_at_bindings_and_imports() {
-        let error = |client: &str| run(ID, Input::Source(API), client, false).1.err().unwrap();
+        let error = |client: &str| run(ID, WRAPPER, client, false).1.err().unwrap();
         for unit in [
             "x = (3.0); x", "_ = ((3e0)); 3", "((3.0))", "x : 3.0 = 3; x",
             r"\ (n : $ { 0 }) -> 3.0 = n",
@@ -557,7 +627,7 @@ mod tests {
         }
         let later = CLIENT.replace("answer : Selected = number;", "answer = 3.0;");
         assert!(error(&later).message.contains("needs a numeric context"));
-        let imported = run("3.0", Input::Source(API), CLIENT, false).1.err().unwrap();
+        let imported = run("3.0", WRAPPER, CLIENT, false).1.err().unwrap();
         assert!(imported.message.contains(".api: .id: a decimal needs a numeric context"));
         for unit in ["$ { (1.0) 0 }", "x : $ { 0 } = 3.0 4; x"] {
             assert_eq!(error(unit).message, "a numeral cannot take an argument");
@@ -575,29 +645,29 @@ mod tests {
 
     #[test]
     fn record_and_selections_without_final_semicolons() {
-        let original = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
+        let original = run(ID, WRAPPER, CLIENT, false).1.unwrap();
         let id = ID.replace("Nat; }", "Nat }");
         let api = API.replace(".id; }", ".id }");
         let client = CLIENT.replace("Count; }", "Count }");
         assert!(id != ID && api != API && client != CLIENT);
-        let (log, result) = run(&id, Input::Source(&api), &client, false);
+        let (log, result) = run(&id, Input::Source(api.as_bytes()), &client, false);
         let result = result.unwrap();
         assert_eq!(log, ["std", "api", "id"]);
         assert_eq!(result.native(), original.native());
         assert_eq!(result.finite(None).unwrap(), original.finite(None).unwrap());
 
         let broken = client.replace(".prelude;", ".prelude");
-        assert!(run(&id, Input::Source(&api), &broken, false).1.is_err());
+        assert!(run(&id, Input::Source(api.as_bytes()), &broken, false).1.is_err());
     }
 
     #[test]
     fn imports_follow_the_client_and_the_wrapper() {
-        let (log, code) = run(ID, Input::Source(API), CLIENT, false);
+        let (log, code) = run(ID, WRAPPER, CLIENT, false);
         let original = code.unwrap();
         assert_eq!(log, ["std", "api", "id"]);
         let (log, opaque) = run(ID, Input::Parameter, CLIENT, false);
         assert_eq!(log, ["std", "api"]);
-        let (log, local) = run(ID, Input::Source(API), &CLIENT.replace(".api", "api"), true);
+        let (log, local) = run(ID, WRAPPER, &CLIENT.replace(".api", "api"), true);
         assert_eq!(log, ["std"]);
         let opaque = opaque.unwrap();
         assert_eq!(local.unwrap().native(), opaque.native());
@@ -606,19 +676,19 @@ mod tests {
         let alias = CLIENT.replace("Count", "v1").replace(".api.id", ".api.get");
         let renamed = API.replace("id =", "get =");
         let renamed_id = ID.replace("u : Nat", "given : Nat").replace("{ u }", "{ given }");
-        let (log, result) = run(&renamed_id, Input::Source(&renamed), &alias, false);
+        let (log, result) = run(&renamed_id, Input::Source(renamed.as_bytes()), &alias, false);
         assert_eq!(log, ["std", "api", "id"]);
         let result = result.unwrap();
         assert_eq!(result.native(), original.native());
         assert_eq!(result.finite(None).unwrap(), original.finite(None).unwrap());
-        let (_, missing) = run(ID, Input::Source(&renamed), CLIENT, false);
+        let (_, missing) = run(ID, Input::Source(renamed.as_bytes()), CLIENT, false);
         assert_eq!(missing.err().unwrap().message, "unknown field");
     }
 
     #[test]
     fn specialization_needs_a_level_at_each_use() {
         let finite = |id: &str, client: &str| {
-            run(id, Input::Source(API), client, false).1.unwrap().finite(None)
+            run(id, WRAPPER, client, false).1.unwrap().finite(None)
         };
         assert!(finite(&ID.replace("= x", "= u"), CLIENT).is_err());
         for arg in ["", " number"] {
@@ -629,7 +699,7 @@ mod tests {
 
     #[test]
     fn only_computed_levels_need_a_proposal() {
-        let resolve = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        let resolve = |client: &str| run(ID, WRAPPER, client, false).1.unwrap();
         let direct = resolve(CLIENT);
         assert_eq!(direct.finite(None).unwrap(), direct.finite(Some(2)).unwrap());
         let client = CLIENT.replace("0 Count 3", "0 Count 2")
@@ -646,7 +716,7 @@ mod tests {
 
     #[test]
     fn only_level_uses_unfold_local_numerals() {
-        let resolve = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        let resolve = |client: &str| run(ID, WRAPPER, client, false).1.unwrap();
         let direct = CLIENT.replace("number =", "lo : Count = 0.0; k = lo; hi = 1; number =");
         let named = direct.replace("0 Count 3", "k Count 3")
             .replace("1 ($ { 0 })", "hi ($ { k })").replace("0 Selected", "lo Selected");
@@ -667,7 +737,7 @@ mod tests {
     fn level_binders_use_resolved_names() {
         let changed = ID.replace("(x : A) -> A = x", "(u : A) -> A = u");
         assert_ne!(ID, changed);
-        let finite = |source: &str| run(source, Input::Source(API), CLIENT, false).1.unwrap().finite(None);
+        let finite = |source: &str| run(source, WRAPPER, CLIENT, false).1.unwrap().finite(None);
         assert_eq!(finite(&changed).unwrap(), finite(ID).unwrap());
         assert!(finite(&changed.replace("-> A = u", "-> $ { u } = A")).is_err());
     }
@@ -675,7 +745,7 @@ mod tests {
     #[test]
     fn another_record_cannot_use_the_producer_body() {
         let client = CLIENT.replace("0 Selected", "0 Selected; _ = api.id 2 ($ { 1 }) ($ { 0 })");
-        let result = run(ID, Input::Source(API), &client, true).1.unwrap();
+        let result = run(ID, WRAPPER, &client, true).1.unwrap();
         assert!(result.finite(None).is_err());
     }
 
@@ -685,22 +755,22 @@ mod tests {
             _ = .api.id 0 Count 4;
             _ = .api.id 0 Count 5;
             3";
-        let (log, result) = run(ID, Input::Source(API), client, false);
+        let (log, result) = run(ID, WRAPPER, client, false);
         assert_eq!(log, ["std", "api", "id"]);
         let result = result.unwrap();
         assert_eq!(result.scope.len(), 1);
         assert!(result.scope.contains_key("Count"));
         assert_eq!(result.finite(None).unwrap().matches("(inferred ").count(), 2);
-        let (_, missing) = run(ID, Input::Source(API), &client.replace(".api", ".other"), false);
+        let (_, missing) = run(ID, WRAPPER, &client.replace(".api", ".other"), false);
         assert_eq!(missing.err().unwrap().message, "missing unit .other");
-        let (_, cycle) = run(".api.id", Input::Source(API), client, false);
+        let (_, cycle) = run(".api.id", WRAPPER, client, false);
         assert!(cycle.err().unwrap().message.contains(".api: .id: cycle at .api"));
     }
 
     #[test]
     fn dependencies_have_their_own_scope() {
         let failure = |id: &str, api: &str, client: &str| {
-            run(id, Input::Source(api), client, false).1.err().unwrap().message
+            run(id, Input::Source(api.as_bytes()), client, false).1.err().unwrap().message
         };
         assert!(failure(&ID.replace("u : Nat", "u : Count"), API, CLIENT).contains("unbound Count"));
         assert!(failure(&ID.replace("{ u }", "{ given }"), API, CLIENT).contains("unbound given"));

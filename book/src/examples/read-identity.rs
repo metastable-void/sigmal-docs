@@ -315,15 +315,7 @@ impl<'a> Parser<'a> {
 }
 
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
-    let source = core::str::from_utf8(input).map_err(|error| {
-        let start = error.valid_up_to();
-        let end = error.error_len().map_or(input.len(), |n| start + n);
-        Diagnostic {
-            range: start..end,
-            message: "invalid UTF-8".into(),
-        }
-    })?;
-    let tokens = tokens(source)?;
+    let tokens = tokens(input)?;
     Parser {
         rest: &tokens,
         end: input.len(),
