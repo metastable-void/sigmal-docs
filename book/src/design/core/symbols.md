@@ -103,7 +103,25 @@ This construction assumes the checker has tracked each reference to its introduc
 
 The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
 
-For example, let two units re-export the same producer’s keys. One assigns slots 1 and 0 to introductions A and B. The other assigns them slots 0 and 1. Each path must resolve its slot for A to the same producer, owner, normalized template, and binder. Swapping only the decoder on one path still preserves equality between every pair of slots on that path, but it redirects a client from A to B. The [two-path replay proof](../../examples/SymbolBootstrap.agda) checks both paths for one template, rejects the decoder swap, and distinguishes a copy in another logical unit. [Looking up an imported local symbol](../compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol)
+### Checking the local references in an interface
+
+Suppose a checker has the normalized template of one transparent declaration in a pinned producer. The template is `((S, S), (A, B))`. Substitution copied one reference to `S`. The other two leaves refer to independent introductions `A` and `B`. A reader can check an interface’s private numbering against this template even if it has never seen the producer’s slot numbers.
+
+| Encoded value | Slot 0 selects | Slot 1 selects | Slot 2 selects | Result |
+| --- | --- | --- | --- | --- |
+| `((2, 2), (1, 0))` | B | A | first S | Accept |
+| `((2, 2), (0, 1))` | A | B | second S | Accept |
+| `((2, 2), (1, 0))` | A | B | second S | Reject. The last pair decodes to `(B, A)`. |
+
+The last row swaps only the decoder. Slots 0 and 1 still select different keys. A test of distinctness alone would pass, yet a [client looking up an imported key](../compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol) would reach the wrong field.
+
+In the [Agda fixture](../../examples/SymbolBootstrap.agda), each slot points to a leaf by a sequence of left and right projections. Either occurrence of `S` yields the same key. Two slots may select that same introduction. A projection that ends at a pair or runs past a leaf is invalid.
+
+The fixture decodes the value from left to right before comparing it with the template. It stops at the first unavailable lookup and ignores unused slots. A later reply can complete the check. If every definitive reply stays fixed, retrying preserves any completed decoding or rejection.
+
+On success, the checker has a proof that the decoded tree equals the producer’s template. The fixture proves that using the same table to read the producer’s completed keys recovers the entire value with its original identities. A copy in a different logical unit still gives different keys.
+
+This check assumes the producer has already identified the binders. It covers one owner with ordered pairs of local references. For independent record fields, [align the owners by field key](#exchanging-fields-that-introduce-nominal-types). The projections are internal to the example. [Version 1 of the proof package](../checked-interfaces.md#importing-another-package) carries no evidence for linking local references.
 
 ### Exchanging fields that introduce nominal types
 
