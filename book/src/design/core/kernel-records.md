@@ -559,6 +559,22 @@ Equal sorted forms therefore witness exchange. Conversely, if the original terms
 
 These statements about exchange hold even on malformed input. For example, sorting `[(1, x), (0, z), (1, y)]` puts `0` first and keeps `x` before `y`. No exchange can reverse those two entries with key `1`. Projection at that key has no raw step. [Typing](#typing-the-projection-and-its-reduct) rejects the duplicate before a program can use the literal.
 
+### Finding the record type behind an alias
+
+A checker about to project `r.item` needs a record declaration. Suppose the context binds `A : U 0`, defines `T = { item : A }` and then assumes `r : T`. The [type inspection fixture](../../examples/RecordHeads.agda) answers three questions about this context.
+
+| Question | Answer |
+| --- | --- |
+| Does `T` expose a record type? | Yes. The field `item` has type `A`. |
+| Does `T` expose a function type? | No. Its outer record constructor cannot become a product. |
+| Does `A` expose a record type? | No. The assumption has no definition in this context. |
+
+Expanding a local definition keeps the binder positions. Count from the innermost binder, starting at zero. In the original definition of `T`, index zero names `A`. In the context of the projection, zero names `r`, one names `T` and two names `A`. Expansion substitutes the definition with its references shifted. The [typed substitution rule](kernel.md#substitution-in-a-dependent-context) shows that the expanded type still lives in the original universe. In particular, the type of `r.item` refers to index two.
+
+After expansion, a visible universe, product or record type answers the question immediately. Even if a field type contains a `let`, recognizing the record or ruling out a product costs zero contractions. For other terms the fixture tries [bounded reduction](#comparing-terms-after-reduction). A `let` that returns `T` needs one contraction in this example. An allowance of zero leaves that check incomplete.
+
+A positive answer supplies the level, the checked product or the checked record declaration, together with conversion from the original type. A negative answer rules out every convertible type of the requested form. Reduction and entry exchange preserve each of these outer forms, so the [conversion criterion](#comparing-literals-in-different-orders) precludes a different one. Both answers persist at larger allowances.
+
 ## Why literal projection preserves types
 
 Let `r` be a literal checked at a record type with field types `Aᵢ`, binders `xᵢ`, and keys `kᵢ`. For field *i*, introduction checks the initializer `vᵢ` at `Aᵢ[vⱼ/xⱼ]` for all earlier fields *j*. Projection assigns `get r kᵢ` the type `Aᵢ[(get r kⱼ)/xⱼ]` over those same fields. Each earlier projection reduces to its initializer. By conversion under the field type, the two types agree. The reduct `vᵢ` therefore checks at the projection’s type. The argument proceeds in the declared dependency order, even if the literal lists its entries by key in a different order.
