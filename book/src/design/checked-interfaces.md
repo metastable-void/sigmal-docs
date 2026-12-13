@@ -173,7 +173,26 @@ Suppose the finite checker validates `t : T` and computes a normal form `v`. Und
 
 The [three-unit test](compile-units.md#reading-the-three-units-from-source) first computes `S (S (S Zero))` with abstract bindings for `Nat`, `Zero` and `S`. It then [checks an imported natural-number family](#a-compact-natural-number-inside-a-level) and substitutes the family and constructors applied to the designated brand. Both local identity definitions stay in scope. The proof transfers the client’s type and its equation with three through this assignment.
 
-The [script](../examples/check-identity-source.sh) also [infers the local types again](compile-units.md#inferring-the-clients-local-types) in the imported context. It checks that the resulting term agrees exactly with the term obtained by substituting into the original core input. This comparison covers both orders of the constructor declarations. Exchanging the positions of `S` and `Zero` still gives three applications of the successor to zero. Initializing `answer` with the type `Count` instead of the value `number` fails during source checking. The test also sends the corresponding malformed core term directly to replay, which rejects it.
+The [script](../examples/check-identity-source.sh) also [infers the local types again](compile-units.md#inferring-the-clients-local-types) in the imported context. For this client the resulting term agrees exactly with the term obtained by substituting into the original core input. This comparison covers both orders of the constructor declarations. Exchanging the positions of `S` and `Zero` still gives three applications of the successor to zero. Initializing `answer` with the type `Count` instead of the value `number` fails during source checking. The test also sends the corresponding malformed core term directly to replay, which rejects it.
+
+#### When an imported binding gets a different annotation
+
+Take `A : U 0` and `x : A` in the producer. The body `z = x; z` elaborates to `let z : A = x in z`. The consumer has `B : U 0`, a transparent definition `Alias = B`, and `y : B`. Map `A` to `Alias` and `x` to `y`. This assignment checks because `B` converts to `Alias`.
+
+| How the consumer obtains the term | Core term |
+| --- | --- |
+| Substitute into the producer’s checked term | `let z : Alias = y in z` |
+| Infer the local type again from the mapped initializer | `let z : B = y in z` |
+
+Both terms check at `Alias` and reduce to `y`. A consumer that requires identical syntax would reject this example. Even if every replacement is already in normal form, substitution can create a new application to reduce. In `F A`, replace `F : U 0 -> U 0` with the identity on `U 0` and `A` with `B`. The resulting application reduces to `B`.
+
+If the producer writes `z : A = x; z`, both routes keep the annotation `Alias`. The producer can check the binding at zero steps per request. Checking it again in the consumer needs one unfolding to compare `B` with `Alias`. The checked assignment already justifies transporting the producer’s judgment.
+
+A consumer may infer local types again for comparison. It must still [validate the original claim](#checking-the-theorem-the-caller-asked-for) in the producer’s context. Specialization can make two previously distinct types convert, hiding an error in the producer.
+
+The [Agda proof](../examples/SourceAssignment.agda) covers [resolved bodies](compile-units.md#inferring-the-clients-local-types) in the finite function fragment. Suppose the producer computes `v` at `T` and the consumer computes `w` at `σ(T)` after applying a checked assignment σ to the same resolved body. Then `σ(v)` converts to `w`. If the consumer normalizes `σ(v)`, it gets `w`. The runs may use different step allowances. The proof assumes that both runs succeed and that the names have already been resolved.
+
+The proof uses a property of this particular elaborator. It adds annotations only to the lets for the local bindings. Contracting those lets removes the annotations, and substituting for imports before or after the contractions gives the same expression. This comparison alone says nothing about typing. Contracting first in `z = x x; x` would hide the ill-typed application.
 
 ### Checking the theorem the caller asked for
 

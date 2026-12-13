@@ -90,7 +90,9 @@ _ = .api.id 0 Selected number;
 
 Neither statement introduces a name. The first checks with both bodies hidden. The second needs the same conversion as the annotated `answer`. Changing the second call to `.api.id 0 Count Selected` fails even with both bodies present. The argument is a type where the call requires a natural number. [Dependencies of discarded expressions](checked-interfaces.md#when-a-discarded-expression-depends-on-an-import)
 
-The [import check](checked-interfaces.md#reusing-a-computed-result-after-import) replaces the three assumed bindings with the checked natural-number family and its constructors. The resolver still supplies the family and its brand together. By this point the reader has specialized the producer at `0` and `1`. The check covers the client’s `3` and leaves the producer’s original `Nat` lookup to the frontend.
+The [import check](checked-interfaces.md#reusing-a-computed-result-after-import) replaces the three assumed bindings with the checked natural-number family and its constructors. For this client, substituting into the original core term and inferring the local types again give identical terms. [A local type alias](checked-interfaces.md#when-an-imported-binding-gets-a-different-annotation) shows why this need not hold for every import.
+
+The resolver still supplies the family and its brand together. By this point the reader has specialized the producer at `0` and `1`. The check covers the client’s `3` and leaves the producer’s original `Nat` lookup to the frontend.
 
 ## Where an expected type comes from
 
