@@ -1,0 +1,5 @@
+Nat = #@{} { Zero; S(prev : Nat); };
+Alias = Nat;
+Copy = #@{} { Zero; S(prev : Copy); };
+one : Alias = Nat.S Alias.Zero;
+&{ T = Alias; one = one; other = Copy.Zero; }

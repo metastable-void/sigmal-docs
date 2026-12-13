@@ -26,6 +26,36 @@ The selected profile identifies the symbol carrier, the defining site of the nat
 
 When checking source, `$ { e }` requires an ordinary term of that `Nat` type. At a use requiring a concrete level, normalize the term and read its zero and successors. A compact numeral can supply the same result after its carrier and payload have been checked. A resolver that substitutes a type with similar constructors for the standard carrier fails the profile check. A transparent alias of the designated type passes. Opening an ordinary record that calls its byte-string type `Nat` still leaves the level operand subject to this check. [Exchanged prelude carriers](../compile-units.md#exchanging-two-carriers-and-their-symbol-constructors) · [Checked literal expansions](kernel-literals.md#replaying-a-payload)
 
+#### Recognizing an imported natural-number type
+
+Suppose a profile designates the first declaration in this [example unit](../../examples/nat-profile.sigmal) as its natural-number family and uses the text keys `Zero` and `S`. These spellings belong to the example. The unit needs the standard [key notation](../compile-units.md#bootstrapping-key-notation) to elaborate its source.
+
+```sigmal
+{{#include ../../examples/nat-profile.sigmal}}
+```
+
+Supply that unit as `.numbers`. The following client returns `$ { 1 }`. The alias preserves the brand, so both constructors used to build `one` belong to the designated type.
+
+```sigmal
+n : .numbers.T = .numbers.one;
+$ { n }
+```
+
+Replacing the whole client by `$ { .numbers.other }` fails at the level operand. The [site rule](symbols.md#identity-of-a-local-symbol) gives `Copy` a different brand even though the two families have identical constructor signatures. Returning the same unit through another resolver path preserves the original brand.
+
+An independent checker can compare the resolved declarations under the assumption `Sym : U 0`. It needs the profile’s resolved natural-number site, distinct constructor keys, and evidence for the candidate’s site references. For a fixed brand parameter `b`, check the keyed signatures `Zero : D b` and `S : D b -> D b`. Exchanging their declaration order preserves the family. Replacing the key `S` with `Succ`, or assigning the successor signature to `Zero`, fails even with the expected brand.
+
+The [Agda fixture](../../examples/IntegerProfile.agda) takes a decision procedure that provides evidence for equality or inequality of resolved sites. It starts after ordinary family checking and key resolution. Its example assigns the standard site the label 7. The labels stand for resolved identities within this test.
+
+| Candidate’s slot | Evidence | Result for the same family |
+| --- | --- | --- |
+| 1 or 2 | Both refer to site 7 | Accept either re-export |
+| 0 | Refers to site 9 | Reject the fresh copy |
+| 3 | Evidence is unavailable | Leave the check unfinished |
+| 5 | Outside the table | Reject the malformed reference |
+
+This checks a declaration relative to its dependencies. It leaves [verification of the symbol carrier itself](index.md#the-primitive-signature-of-the-first-profile) open.
+
 ## Checking rules
 
 Write `Γ ⊢ t : A` when term `t` has type `A` in local context `Γ`. The empty context is well formed. Extend a well-formed context with a fresh variable `x : A` after establishing `Γ ⊢ A : (U i)` for some `i`. A local definition `x : A = v` also requires `Γ ⊢ v : A` before extension. Freshness refers to binder identity. Two nested binders can have the same source spelling.

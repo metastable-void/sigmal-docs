@@ -9,7 +9,10 @@ open import FunctionConversion using (U)
 open import FunctionTyping using (Context; nil; param)
 open import RecordKeyReplay using (Entry) renaming (fieldAt to at)
 open import NominalWrapperReplay using (acceptsType; _and_)
-open import RecordFieldComparison using (Attempt; done; pending)
+open import RecordFieldComparison using (Attempt; done; pending; invalid)
+open import ClosedSymbols using (Input; local; module Compare)
+open import FunctionChecking using (Decide)
+open import FunctionNormalization using (natEq)
 open import RationalLiteral using (Signed; nonnegative; negative; Rational; rational; decode)
 
 -- The outer context contains the profile's checked carriers, newest first.
@@ -40,19 +43,35 @@ checkPair fuel signed Γ (at nonnegK a) (at negativeK b) = acceptsType fuel Γ a
 checkPair fuel signed Γ (at negativeK a) (at nonnegK b) = acceptsType fuel Γ a intCase and acceptsType fuel Γ b intCase
 checkPair _ _ _ _ _ = done false
 
--- Check profile membership after ordinary declaration checking and brand resolution.
--- The parameter count distinguishes one uniform parameter from one index.
-data Brand : Set where naturals integers fresh : Brand
-brandFits : Carrier → Brand → Attempt Bool
-brandFits natural naturals = done true
-brandFits signed integers = done true
-brandFits _ _ = done false
+-- After checking the family, compare its applied brand with the profile's site.
+-- One uniform parameter is required. A single index has the same kind.
+module FromInterface {Site Ref : Set} (same : (x y : Site) → Decide (x ≡ y))
+                     (standard : Carrier → Site) (resolve : Ref → Attempt Site) where
+  matches : Nat → Carrier → Input Ref → Nat → Term → List (Entry Key) → Attempt Bool
+  matches fuel c brand 1 actual (a ∷ b ∷ []) =
+    Compare.compareInputs same done resolve (local (standard c)) brand and
+    acceptsType fuel (outer c) actual (kind c) and
+    checkPair fuel c (param (outer c) actual) a b
+  matches _ _ _ _ _ _ = done false
 
-matches : Nat → Carrier → Brand → Nat → Term → List (Entry Key) → Attempt Bool
-matches fuel c brand 1 actual (a ∷ b ∷ []) =
-  brandFits c brand and acceptsType fuel (outer c) actual (kind c) and
-  checkPair fuel c (param (outer c) actual) a b
-matches _ _ _ _ _ _ = done false
+-- Slots 1 and 2 re-export the same site. Slot 0 refers to a fresh copy.
+site : Carrier → Nat
+site natural = 7
+site signed = 11
+
+load : Nat → Attempt Nat
+load 0 = done 9
+load 1 = done 7
+load 2 = done 7
+load 3 = pending
+load 4 = done 11
+load _ = invalid
+
+open FromInterface natEq site load
+naturals integers fresh : Input Nat
+naturals = local 1
+integers = local 4
+fresh = local 0
 
 natRows intRows : List (Entry Key)
 natRows = at zeroK zeroType ∷ at succK succType ∷ []
@@ -60,6 +79,29 @@ intRows = at negativeK intCase ∷ at nonnegK intCase ∷ []
 
 accept-nat : matches 0 natural naturals 1 (kind natural) natRows ≡ done true
 accept-nat = refl
+
+candidate : Input Nat → Attempt Bool
+candidate k = matches 0 natural k 1 (kind natural) natRows
+
+same-site : candidate (local 2) ≡ done true
+same-site = refl
+
+other-site : candidate fresh ≡ done false
+other-site = refl
+
+missing-evidence : candidate (local 3) ≡ pending
+missing-evidence = refl
+
+past-end : candidate (local 5) ≡ invalid
+past-end = refl
+
+reordered : matches 0 natural naturals 1 (kind natural)
+  (at succK succType ∷ at zeroK zeroType ∷ []) ≡ done true
+reordered = refl
+
+renamed : matches 0 natural naturals 1 (kind natural)
+  (at zeroK zeroType ∷ at otherK succType ∷ []) ≡ done false
+renamed = refl
 
 accept-int : matches 0 signed integers 1 (kind signed) intRows ≡ done true
 accept-int = refl
