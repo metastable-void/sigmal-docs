@@ -278,3 +278,63 @@ module Closed where
 
   takes-right : run (select 5 0) ≡ done false
   takes-right = refl
+
+module Families where
+  open import FamilyBranches using (module Replay)
+  open C using (ready; unfinished)
+  open C.RecordedParameters using (h; step; at; coreFields)
+  open C.Signal using (inputs)
+  open import ConstructorExport using (module Transfer)
+
+  small = result (U 0)
+  large = result (U 1)
+  tip = result (var 0)
+  empty : Replay.types 0 nil small 0 [] 0 ≡ ready []
+  empty = refl
+
+  -- A field storing a small type requires level one, regardless of motive level.
+  stores = bind (U 0) (result (var 1))
+  above-family : Replay.types 0 nil small 0 (tip ∷ stores ∷ []) 1 ≡ C.invalid
+  above-family = refl
+
+  tip-type = App (var 0) (var 1)
+  stores-type = Pi (U 0) (App (var 1) (App (var 2) (var 0)))
+  lower-motive : Replay.types 0 nil large 0 (tip ∷ stores ∷ []) 0 ≡ ready (tip-type ∷ stores-type ∷ [])
+  lower-motive = refl
+  higher-motive : Replay.types 0 nil large 0 (stores ∷ tip ∷ []) 2 ≡ ready (stores-type ∷ tip-type ∷ [])
+  higher-motive = refl
+
+  -- Removing self from the domain is necessary even when the whole type forms.
+  negative = bind (Pi (var 0) (var 2)) (result (var 1))
+  negative-domain : Replay.types 0 (param nil (U 0)) small 0 (negative ∷ []) 0 ≡ C.invalid
+  negative-domain = refl
+
+  delayed = result (App (Lam (U 0) (U 0) (var 0)) (var 0))
+  alias = local nil (U 1) (U 0)
+  delayed-works : Replay.types 1 alias small 0 (delayed ∷ []) 0 ≡ ready (tip-type ∷ [])
+  delayed-works = refl
+  stops-first : Replay.types 0 alias small 0 (delayed ∷ stores ∷ []) 0 ≡ unfinished
+  stops-first = refl
+  then-rejects : Replay.types 1 alias small 0 (delayed ∷ stores ∷ []) 0 ≡ C.invalid
+  then-rejects = refl
+
+  eq = bind (U 0) (bind (var 0) (bind (var 1) small))
+  reflexivity : Replay.types 0 nil eq 2 (Equality.ctor ∷ []) 0 ≡
+                ready (App (App (var 0) (var 2)) (var 1) ∷ [])
+  reflexivity = refl
+
+  callback : Replay.types 0 inputs h 1 (step 1 ∷ []) 0 ≡
+             ready (Pi (Pi (var 5) (at 4 3 0)) (arrow Callback.ih Callback.goal) ∷ [])
+  callback = refl
+  changed-tag : Replay.types 0 inputs h 1 (step 0 ∷ []) 0 ≡ C.invalid
+  changed-tag = refl
+  changed-result : Replay.types 0 inputs h 1 (result (at 1 2 0) ∷ []) 0 ≡ C.invalid
+  changed-result = refl
+
+  -- adapt, payload, k, M, K, mark, tag, Transfer, F, T.
+  open Transfer using (surroundings; header; fiber)
+  value = Tree.triple (var 4) (var 2) (var 1) (var 0)
+  target = Tree.triple (var 3) (var 2) (var 1) value
+  method = Pi (var 6) (Pi (fiber 6 0) (Pi (arrow (fiber 7 5) (fiber 7 1)) target))
+  two-indices : Replay.types 0 surroundings header 2 (coreFields ∷ []) 0 ≡ ready (method ∷ [])
+  two-indices = refl

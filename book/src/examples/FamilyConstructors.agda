@@ -222,25 +222,44 @@ mapList : ∀ {A B : Set} → (A → B) → List A → List B
 mapList f [] = []
 mapList f (x ∷ xs) = f x ∷ mapList f xs
 
--- The split is explicit. The combined header precedes self. Constructor
--- headers already refer to self and the retained parameters, in that order.
-replayCore : Nat → Context → Header → Nat → List Header → Result Callables
-replayCore fuel Γ h params ctors = resultLevel fuel Γ h >>= λ level →
-  enter level suc params (param Γ (signature h)) h >>= λ ts → ready (family params ts)
+-- Insert self once, then retain the declared number of parameter binders.
+-- Constructor signatures and the remaining indices both live under these binders.
+data Prefix : Nat → Set where
+  suffix : Header → Prefix 0
+  retain : ∀ {p} → Term → Prefix p → Prefix (suc p)
+
+divide : ∀ p → Header → Result (Prefix p)
+divide zero h = ready (suffix h)
+divide (suc _) (result _) = invalid
+divide (suc p) (bind A h) = divide p h >>= λ q → ready (retain A q)
+
+scope : ∀ {p} → Prefix p → Context → Context
+scope (suffix _) Γ = Γ
+scope (retain A q) Γ = scope q (param Γ A)
+
+indices : ∀ {p} → Prefix p → Header
+indices (suffix h) = h
+indices (retain _ q) = indices q
+
+abstractParameters : ∀ {p} → Prefix p → Term → Term
+abstractParameters (suffix _) t = t
+abstractParameters (retain A q) t = Pi A (abstractParameters q t)
+
+openCore : ∀ fuel Γ h p → List Header → Result (Prefix p)
+openCore fuel Γ h p ctors = resultLevel fuel Γ h >>= λ level →
+  divide p (subHeader (λ i → var (suc i)) h) >>= λ q →
+  split fuel level (scope q (param Γ (signature h))) (arity h) p ctors >>= require q
   where
-    requireParameters : Nat → Result (List Term)
-    requireParameters n with natEq n params
-    ... | yes _ = ready (mapList signature ctors)
+    require : Prefix p → Nat → Result (Prefix p)
+    require q n with natEq n p
+    ... | yes _ = ready q
     ... | no _ = invalid
 
-    enter : Nat → Ren → Nat → Context → Header → Result (List Term)
-    enter level ρ zero ctx _ =
-      split fuel level ctx (arity h) params ctors >>= requireParameters
-    enter level ρ (suc n) ctx (result _) = invalid
-    enter level ρ (suc n) ctx (bind A rest) =
-      let dom = ren ρ A in
-      enter level (liftR inner ρ) n (param ctx dom) rest >>= λ ts →
-      ready (mapList (Pi dom) ts)
+callables : ∀ {p} → Prefix p → List Header → Callables
+callables {p} q ctors = family p (mapList (λ c → abstractParameters q (signature c)) ctors)
+
+replayCore : Nat → Context → Header → Nat → List Header → Result Callables
+replayCore fuel Γ h p ctors = openCore fuel Γ h p ctors >>= λ q → ready (callables q ctors)
 
 module Signal where
   open import FunctionNormalization using (Outcome; outcome; accepted)

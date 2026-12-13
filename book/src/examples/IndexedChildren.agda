@@ -16,7 +16,7 @@ open import FunctionChildren using (Rec; shift; inside; goal; body; sub-inside;
                                     sub-goal; sub-body; goal-formed; body-typed; call; call-typed)
 open import FunctionNormalization using (termEq)
 open import FunctionChecking using (yes; no; Typed; Applied; callParts; argumentAt)
-open import LocalUnfolding using (plusSuccessor)
+open import LocalUnfolding using (plusZero; plusSuccessor)
 open import ConstructorScope using (suc-injective)
 open import FamilyConstructors using (Spine; head; more; arguments; agreement; prefix;
                                       Child; direct; under; mapList)
@@ -80,11 +80,7 @@ length-drop (suc p) n [] ()
 length-drop (suc p) n (x ∷ xs) e = length-drop p n xs (suc-injective e)
 
 length-indices : ∀ p n {i h} (c : Child i (p + n) h) → size (indices p c) ≡ n
-length-indices p n (direct s) = length-drop p n (arguments s []) (length-args s [] ∙ plus-zero (p + n))
-  where
-    plus-zero : ∀ m → m + 0 ≡ m
-    plus-zero zero = refl
-    plus-zero (suc m) = cong suc (plus-zero m)
+length-indices p n (direct s) = length-drop p n (arguments s []) (length-args s [] ∙ plusZero (p + n))
 length-indices p n (under _ c) = length-indices p n c
 
 -- Recover the first argument's typing from a well-typed family application.

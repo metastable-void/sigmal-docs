@@ -44,6 +44,10 @@ sumBound : ∀ {a b c d} → a ≤ c → b ≤ d → (a + b) ≤ (c + d)
 sumBound {c = c} z≤ q = transitive q (prefixBound c _)
 sumBound (s≤ p) q = s≤ (sumBound p q)
 
+plusZero : ∀ n → n + 0 ≡ n
+plusZero zero = refl
+plusZero (suc n) = cong suc (plusZero n)
+
 plusSuccessor : ∀ a b → a + suc b ≡ suc (a + b)
 plusSuccessor zero b = refl
 plusSuccessor (suc a) b = cong suc (plusSuccessor a b)

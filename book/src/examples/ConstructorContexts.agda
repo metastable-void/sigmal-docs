@@ -10,7 +10,7 @@ open import FunctionBinders using (signature)
 open import FunctionChecking using (yes; no)
 open import FunctionNormalization using (absurd; termEq)
 open import ConstructorScope using (skip; Preimage; varIndex; undo; undo-term; skip-injective)
-open import LocalUnfolding using (plusSuccessor)
+open import LocalUnfolding using (plusZero; plusSuccessor)
 open import ConstructorExport using (raiseBy; lower; lowered)
 open import FamilyConstructors
 open Occurrences
@@ -82,11 +82,7 @@ fixed-count index l zero [] = refl
 fixed-count index l zero (x ∷ xs) with termEq (ren (skip l) x) (var (l + 0))
 ... | no _ = refl
 ... | yes eq with varIndex {k = l} (x , eq)
-...   | j , e = absurd (miss l j (e ∙ right l))
-  where
-    right : ∀ n → n + 0 ≡ n
-    right zero = refl
-    right (suc n) = cong suc (right n)
+...   | j , e = absurd (miss l j (e ∙ plusZero l))
 fixed-count index l (suc p) [] = refl
 fixed-count local l (suc p) [] = refl
 fixed-count b l (suc p) (x ∷ xs) rewrite next b p

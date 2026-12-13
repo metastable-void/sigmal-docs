@@ -549,6 +549,10 @@ The [finite checker](../../examples/ConstructorBranches.agda) starts with the fa
 
 The checker forms the branch type before receiving a recursor. It uses the same field positions to generate the branch call when a recursor is available. The [examples](../../examples/BranchReplay.agda) also cover a constructor with no fields, the length of a vector tail and a callback that selects a child. The proof covers direct children and functions in the finite kernel. Paths through structural records still need a corresponding proof.
 
+The [family checker](../../examples/FamilyBranches.agda) starts from the [recorded split](#replaying-the-recorded-split). It checks the whole declaration before building any branches. For example, a family in `U 0` cannot store a field of type `U 0`, even if the motive returns a type in `U 1`. Choosing a larger motive leaves the storage bound unchanged.
+
+Both the exported constructor types and the branch types use the same parameter binders and field telescopes. The caller checks the keys and supplies the constructor order. The checker builds one branch per constructor in that order. It stops at the first failure. If a reduction runs out of steps, the result stays unfinished, even if a later constructor would fail. Each branch has its own constructor and motive in scope. Checking all these types separately still leaves the task of combining them under a single motive.
+
 ### Recursive children inside nested fields
 
 The two fields named `child` in this declaration belong to different records. Their projections must remain distinct when generating induction hypotheses.
