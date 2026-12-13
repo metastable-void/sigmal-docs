@@ -218,6 +218,27 @@ Consider a theorem with parameters `A : $ { 0 }`, `p : A`, `q : A`, `F : A -> $ 
 
 The same rule applies to closed exports. In the source replay, one producer proves reflexivity at zero and another proves it at its successor. Both proofs check at their respective claims. If the second producer claims reflexivity at zero, its term fails even when the caller asks for the successor. A numeric literal also keeps the type chosen by its producer. A caller expecting `Int` needs an explicit conversion to use an export of `0 : Nat`. [Source replay](core/kernel.md#reading-the-proof-from-sigmal-source) · [Literal types](core/source-literals.md)
 
+#### Importing a value at a projected type
+
+A producer takes a record `r`, names its first type `chosen`, and exports `x : chosen`. The caller has a record `s` with the same fields in the opposite order.
+
+```text
+Producer    r : { X : U 0, Y : U 0 }, chosen : U 0 = r.X, x : chosen
+Caller      s : { Y : U 0, X : U 0 }, y : s.X
+```
+
+The caller supplies `s` for `r` and `y` for `x`. The [assignment](../examples/RecordAssignments.agda) checks `s` against the producer’s declaration by key. It then translates the body of `chosen` to `s.X`, which gives the expected type of `y`. Only the two parameters take arguments. The caller can use the export at `s.X`. A request for `s.Y` fails because the projections have distinct keys and `s` is a parameter.
+
+Now let the producer claim `x : r.Y`. Supply a literal with the empty record type at both keys and the empty record value for `x`. The specialized claim checks in isolation. **The import fails** because the producer’s claim must hold for every `r`.
+
+The [replay proof](../examples/RecordImports.agda) checks both contexts, including unused definitions. A consumer with a checked producer and a valid context can reuse that evidence for several requests. Each request supplies one argument per parameter. The fixture stores the newest argument first and checks the list from the end, in dependency order. Each argument already refers to the caller’s context. The checker substitutes earlier arguments into the expected type and leaves the argument itself alone.
+
+For the original claim `x : chosen`, substitution gives the caller `y : s.X`. The checker also verifies that the caller requested a well-formed type. [Uniqueness of typing](core/kernel-records.md#passing-a-record-without-rebuilding-it) makes conversion to the requested type necessary, and the conversion rule makes it sufficient.
+
+The [decision procedure](core/record-normalization.md#deciding-a-raw-claim) also covers this sequence of checks. With a step limit of zero, the request `s.X` succeeds but `let Z : U 0 = s.X in Z` remains pending. One step suffices for the latter. Each operand has its own reduction allowance. An implementation can also limit the space used to expand definitions. If it runs out, replay remains incomplete.
+
+This proof covers the finite function and record fragment after [resolving field keys](core/kernel-records.md#renumbering-resolved-fields) and dependency references. It uses each translated definition body directly. The proof leaves out the [alternative that checks a cached replacement against the body](#interpreting-a-producers-dependency-references).
+
 ### A family whose imports occupy different slots
 
 Suppose two units get the same declarations from a resolver. Each returns a packet. The producer uses the following source, and the consumer declares the constructors in the opposite order.

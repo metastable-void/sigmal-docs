@@ -3,19 +3,17 @@
 module RecordWitnesses where
 
 open import Agda.Builtin.Bool using (true)
-open import Agda.Builtin.Sigma using (fst; snd)
 open import RawTerms true
 open import RawConversion true using (U; Empty; equal)
 open import RawDefinitions true using (expand)
 open import RawExchange true using (reduces)
-open import RawTyping true using (env; param; hereP; skipP) renaming (nil to closed)
+open import RawTyping true using (env; param; hereP) renaming (nil to closed)
 open import NestedApplications using (In)
 open import NestedTyping
 open import NestedTransport using (Gives; substitute)
 open Gives
 open import DeclarationCode using (index)
-open import CheckedCodes using (module Encoding)
-open Encoding In using (expandedTerm)
+open import RecordAssignments using (supply)
 open import RawWitnesses true using (module Signature)
 open Signature In
 open import RecordConsistency using (every; fixType; consistency; noFix; rejects)
@@ -32,18 +30,7 @@ after (assignment (base _)) = var
 codes (assignment (base _)) = var
 proper (assignment (base _)) _ = index
 atIndex (assignment {Δ} (base _)) i rewrite subId var (λ _ → refl) (expand (env Δ) i) = reduces equal
-typed (assignment (add {σ = σ} {A} {t = t} w _ x)) hereP
-  rewrite subRen (consSub t σ) suc σ (λ _ → refl) A = x
-typed (assignment (add {σ = σ} {t = t} w _ _)) (skipP {B = B} p)
-  rewrite subRen (consSub t σ) suc σ (λ _ → refl) B = typed (assignment w) p
-after (assignment {Δ} (add {t = t} w _ _)) = consSub (sub (expand (env Δ)) t) (after (assignment w))
-codes (assignment (add w _ x)) = consSub (fst (expandedTerm (baseValid w) x)) (codes (assignment w))
-proper (assignment (add w _ x)) zero = snd (expandedTerm (baseValid w) x)
-proper (assignment (add w _ x)) (suc i) = proper (assignment w) i
-atIndex (assignment (add w _ x)) zero = reduces equal
-atIndex (assignment w′@(add {Γ} w _ x)) (suc i)
-  rewrite subRen (after (assignment w′)) suc (after (assignment w)) (λ _ → refl) (expand (env Γ) i) =
-  atIndex (assignment w) i
+assignment (add w _ x) = supply (baseValid w) (assignment w) x
 
 originalClaim : ∀ {Δ Γ ρ σ t} (w : Witnesses Δ Γ ρ σ) (C : Term) →
                 Γ ⊢ t ∶ ren ρ C → Δ ⊢ sub σ t ∶ C
