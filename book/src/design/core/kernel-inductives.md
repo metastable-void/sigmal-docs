@@ -696,7 +696,43 @@ For every selected leaf, the proof traces its variable through the substitution 
 
 The checker handles nested literals and leaf types that depend on earlier projections. For an unknown frame `r`, it follows the [open projection rules](kernel-records.md#checking-projections-before-the-caller-supplies-a-record). One test assumes selectors `index : F → N` and `read : (r : F) → D (index r)`. The call `rec (index r) (read r)` checks. Replacing only the first `r` with a different receiver fails.
 
-The proof covers the generated hypotheses. Checking the branch result still requires the original receiver in `P (Branch r)`. [Rebuilding a record](kernel-records.md#rebuilding-a-record-from-its-projections) from the projection variables could change that type. The fixture cannot yet check a later field type that uses an entire nested record or a projection from a function result.
+The proof covers the generated hypotheses. Checking the branch result still requires the original receiver in `P (Branch r)`. [Rebuilding a record](kernel-records.md#rebuilding-a-record-from-its-projections) from the projection variables could change that type. A later field that takes an entire nested record as an argument still lies outside the fixture.
+
+#### When a function returns a record of children
+
+A single call can supply several children. Here the left child has the index stored in the record, and the right child has the next index. The resolver supplies natural number successor at `.successor`.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+S = .successor;
+Tree = \ (i : Nat) -> $ { 0 } = #{
+    Tip : \ (n : Nat) -> Tree n;
+    Fork : (Nat -> &{ index : Nat; left : Tree index; right : Tree (S index); }) -> Tree 0;
+};
+follow = \ (i : Nat) (t : Tree i) -> Nat = ^ t {
+    Tip(n) => n;
+    Fork(f) => {
+        r = f 3;
+        follow (S r.index) r.right
+    };
+};
+children = \ (n : Nat) -> &{ index : Nat; left : Tree index; right : Tree (S index); } =
+    &{ index = n; left = Tree.Tip n; right = Tree.Tip (S n); };
+follow 0 (Tree.Fork children)
+```
+
+The `Fork` arm receives `f` and a function `ih`. For each `a`, let `r = f a`. The result of `ih a` has these two fields.
+
+| Field | Type | Value |
+| --- | --- | --- |
+| `left` | `P r.index r.left` | `rec r.index r.left` |
+| `right` | `P (S r.index) r.right` | `rec (S r.index) r.right` |
+
+The recursive call in `follow` becomes `(ih 3).right` and returns 4. Choosing `(ih 3).left` gives 3. Choosing `(ih 0).right` gives 1. Writing `ih.right 3` would try to project from a function.
+
+For an unknown `f`, the branch must still produce `P 0 (Tree.Fork f)`. The [Agda fixture](../../examples/RecordFunctionReplay.agda) checks the computation for any motive and branch. Agda itself can identify `f` with `λ a. f a`, so the fixture also checks the generated calls in the [finite function checker](kernel.md).
+
+The fixture supplies opaque functions for the three projections and for assembling the two answers. It compares the generated branch application with a term written by hand, then checks its type. The checker rejects swapped answers, an index read from `f (S a)`, and a change to the expected parent alone from `Tree.Fork f` to `Tree.Fork (λ a. f a)`. The fixture builds the outer lambda for this particular field shape.
 
 ### Why a constructor step preserves its motive
 
