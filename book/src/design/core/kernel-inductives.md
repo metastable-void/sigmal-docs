@@ -267,11 +267,15 @@ Check storage with both flags fixed. This part of the check works even for param
 
 Changing only the field to `A : $ { F right left }` fails the storage check. With `F` unknown, the two applications do not convert. For example, let `F` return zero when its first argument is false and one when it is true. At `left = Bool.False` and `right = Bool.True`, the declared level is one and the field needs two. Comparing the largest levels over all pairs would miss this error.
 
-For a tail `Types p q k`, the [fixture](../../examples/UniformFieldLevels.agda) checks both flags at `Bool` and compares their normal forms with the uniform parameters in order. It handles arguments independent of the stored type `A`, so it can check them under `left, right, k`. Swapping the flags or passing `left` twice fails even when the result level is the constant one. A function that discards its argument and returns `left` can supply the first flag. Passing `k` to that function still fails if it expects a Boolean.
+For a tail `Types p q k`, the [fixture](../../examples/UniformFieldLevels.agda) checks both flags at `Bool` and compares their normal forms with the uniform parameters in order. It handles arguments independent of the stored type `A`, so it can check them under `left, right, k`. Swapping the flags or passing `left` twice fails even when the result level is fixed at 1. A function that discards its argument and returns `left` can supply the first flag. Passing `k` to that function still fails if it expects a Boolean.
 
 The last binder in the header is `len`. The last binder in the type of `A` is `k`. Writing `S len` in the header and `A : $ { k }` in the field can give the two variable references the same numerical position. The checker rejects the header because it cannot remove the index from the level’s scope.
 
-The storage comparison handles one shared expression, so it reports `unavailable` for `F right left` and for a field `A : $ { k }`. Separate proofs rule out both declarations. In the second case, take `k` equal to the declared level. The field needs its successor.
+The fixture recognizes field levels built from zero, `F left right`, `F right left` or `k` by any number of successors. It handles result levels built from zero or `F left right`. The decoder proves that each reading reconstructs the normalized term. For instance, applying `\ (a : Bool) (b : Bool) -> Nat = F b a` to `right` and `left` gives `F left right`. Exchanging the arguments gives `F right left`.
+
+Adding successors to the result level cannot rescue a field that needs an independent bound. Fix `left = Bool.False` and `right = Bool.True`. We can choose `F left right`, `F right left` and `k` independently. Set the first to zero and the other two to the resulting family level. For example, if that level is `S (S (F left right))`, it is now two. Both `A : $ { F right left }` and `A : $ { k }` need three. One such input refutes the bound. A successful check covers every input, including equal flags.
+
+The fixture rejects both fields. It reports `unavailable` for a well-typed expression outside this comparison, such as `F left left`, and `unfinished` if normalization runs out of steps.
 
 #### Storing an element or a type
 

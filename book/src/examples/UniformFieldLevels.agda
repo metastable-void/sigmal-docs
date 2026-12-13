@@ -2,6 +2,7 @@
 
 module UniformFieldLevels where
 
+open import Agda.Builtin.Sigma using (Σ; _,_)
 open import FunctionTerms
 open import FunctionConversion using (U; Empty)
 open import FunctionTyping using (Context; nil; param)
@@ -9,7 +10,7 @@ open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEv
 open import FunctionNormalization using (termEq; bounded; NormalAt; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
-open import LevelModel using (_≤_; z≤; s≤; ≤-refl; max)
+open import LevelModel using (_≤_; z≤; s≤; ≤-refl; ≤-trans; max)
 
 -- Normal levels over one shared expression, with the standard Nat constructors resolved.
 data Height : Set where
@@ -86,17 +87,29 @@ normal fuel ctx ty t with WithBudget.replay fuel ctx ty t
 ...   | complete nf = ready (NormalAt.value nf)
 
 -- The successor slot i is followed by zero. The shared term is neutral.
-atom : Nat → Term → Term → Result Height
+encode : Nat → Term → Height → Term
+encode i base bottom = var (suc i)
+encode i base uniform = base
+encode i base (next h) = App (var i) (encode i base h)
+
+-- Every successful reading reconstructs its entire input, including the atom.
+Reading : Nat → Term → Term → Set
+Reading i base t = Σ Height (λ h → t ≡ encode i base h)
+
+atom : ∀ i base t → Result (Reading i base t)
 atom i base t with termEq t (var (suc i)) | termEq t base
-... | yes _ | _ = ready bottom
-... | no _ | yes _ = ready uniform
+... | yes z | _ = ready (bottom , z)
+... | no _ | yes b = ready (uniform , b)
 ... | no _ | no _ = unavailable
 
-heightAt : Nat → Term → Term → Result Height
-heightAt i base (App f a) with termEq f (var i)
-... | yes _ = heightAt i base a >>= λ h → ready (next h)
+decode : ∀ i base t → Result (Reading i base t)
+decode i base (App f a) with termEq f (var i)
+... | yes eq = decode i base a >>= λ { (h , p) → ready (next h , cong₂ App eq p) }
 ... | no _ = atom i base (App f a)
-heightAt i base t = atom i base t
+decode i base t = atom i base t
+
+heightAt : Nat → Term → Term → Result Height
+heightAt i base t = decode i base t >>= λ { (h , _) → ready h }
 
 -- The term may mention the last Nat binder before normalization.
 dropLast : Nat → Context → Term → Term → Result Term
@@ -224,10 +237,75 @@ module TwoFlags where
   left = var 2
   right = var 1
 
+  data Input : Set where forward backward index : Input
+
+  read : (Bool → Bool → Nat) → Bool → Bool → Nat → Input → Nat
+  read f x y j forward = f x y
+  read f x y j backward = f y x
+  read f x y j index = j
+
+  -- For standard Bool every assignment occurs at left = false, right = true.
+  table : (Input → Nat) → Bool → Bool → Nat
+  table ρ false _ = ρ forward
+  table ρ true  _ = ρ backward
+
+  realize : ∀ ρ i → read (table ρ) false true (ρ index) i ≡ ρ i
+  realize ρ forward = refl
+  realize ρ backward = refl
+  realize ρ index = refl
+
+  Within : Height → Height → Input → Set
+  Within e t b = ∀ f x y j → suc (value t (read f x y j b)) ≤ value e (f x y)
+
+  assign : ∀ {e t} b → Within e t b → ∀ ρ → suc (value t (ρ b)) ≤ value e (ρ forward)
+  assign b fits ρ with fits (table ρ) false true (ρ index)
+  ... | p rewrite realize ρ b = p
+
+  diagonal : ∀ {e t} b → Within e t b → Fits (next t) e
+  diagonal b fits n = assign b fits (λ _ → n)
+
+  -- Make the field's input as large as the declared level at zero.
+  witness : Height → Input → Nat
+  witness e forward = 0
+  witness e _ = value e 0
+
+  separate : ∀ {e t} b → witness e b ≡ value e 0 → Fits uniform t → Within e t b → Empty
+  separate {e} b different grows fits with assign b fits (witness e)
+  ... | p rewrite different = tooHigh (≤-trans (s≤ (grows (value e 0))) p) refl
+
+  across : ∀ e t b → Decide (Within e t b)
+  across e t b with compare (next t) e
+  ... | no reject = no (λ fits → reject (diagonal b fits))
+  ... | yes fits with origin t | b
+  ...   | fixed stable | c = yes fixed-carrier
+    where
+      fixed-carrier : Within e t c
+      fixed-carrier f x y j with fits (f x y)
+      ... | p rewrite stable (read f x y j c) | stable (f x y) = p
+  ...   | varying _ | forward = yes (λ f x y _ → fits (f x y))
+  ...   | varying grows | backward = no (separate backward refl grows)
+  ...   | varying grows | index = no (separate index refl grows)
+
+  compareAt : Height → Input → Height → Result Checked
+  compareAt e b t with across e t b
+  ... | no _ = invalid
+  ... | yes fits = ready (checked e t (λ n → absorbs (diagonal b fits n)))
+
+  argument : Input → Term
+  argument forward = expression
+  argument backward = swapped
+  argument index = k
+
+  storage : Height → Term → List Input → Result Checked
+  storage _ _ [] = unavailable
+  storage h t (b ∷ bs) with heightAt 5 (argument b) t
+  ... | unavailable = storage h t bs
+  ... | r = r >>= compareAt h b
+
   store : Term → Term → Term → Term → Result Checked
   store p q e t with agreement 2 1 (p ∷ q ∷ [])
   ... | 2 = heightAt 5 expression (ren suc e) >>= λ h →
-            heightAt 5 expression t >>= storeType h
+            storage h t (forward ∷ backward ∷ index ∷ [])
   ... | _ = invalid
 
   checkMore : Nat → Term → Term → Term → Term → Result Checked
@@ -292,22 +370,27 @@ module TwoFlags where
   two-scopes : fields 0 (raise k) k ≡ invalid
   two-scopes = refl
 
-  different-base : fields 0 (raise expression) swapped ≡ unavailable
+  different-base : fields 0 (raise expression) swapped ≡ invalid
   different-base = refl
 
-  depends-on-length : fields 0 (raise expression) k ≡ unavailable
+  depends-on-length : fields 0 (raise expression) k ≡ invalid
   depends-on-length = refl
 
-  no-length-bound : ∀ n → (∀ m → suc m ≤ n) → Empty
-  no-length-bound n fits = tooHigh (fits n) refl
+  slack : fields 0 (raise (raise expression)) swapped ≡ invalid
+  slack = refl
 
-  first : Bool → Bool → Nat
-  first false _ = 0
-  first true  _ = 1
+  unsupported : fields 0 (raise expression) other ≡ unavailable
+  unsupported = refl
 
-  reversed : (∀ (f : Bool → Bool → Nat) x y → suc (f y x) ≤ suc (f x y)) → Empty
-  reversed fits with fits first false true
-  ... | s≤ ()
+  flip = Lam (var 4) (Pi (var 5) (var 9))
+             (Lam (var 5) (var 9) (App (App (var 5) (var 0)) (var 1)))
+
+  normalized : fields 2 (raise expression) (App (App flip right) left) ≡
+               fields 0 (raise expression) expression
+  normalized = refl
+
+  normalized-swap : fields 2 (raise expression) (App (App flip left) right) ≡ invalid
+  normalized-swap = refl
 
 -- Self stands for a checked application with the unchanged parameters.
 -- A domain here cannot itself contain a recursive occurrence.
