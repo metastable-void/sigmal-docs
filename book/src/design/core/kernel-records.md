@@ -414,7 +414,26 @@ A successful comparison also survives substitution for outer parameters, provide
 
 The [level proof](../../examples/RecordFieldLevels.agda) gives a second consequence. Every field of `R` has the same level as its counterpart in `S`, so the maximum for `R` is at most the maximum for `S`. Reversing the argument gives equality, including for empty records. The proof needs no closed inhabitant of either type.
 
-The fixture compares the **outer declarations**. Its field comparisons still use fixed declaration order inside nested types. For instance, it can follow a projection into a nested record, but it cannot yet exchange the fields of that inner declaration during conversion. Extending kernel conversion under binders and proving preservation for that extension remain open.
+This proof works at the outer declaration. It uses fixed declaration order when comparing the types of the projections.
+
+### Comparing nested declarations by key
+
+Suppose `package` has type `R` from the previous example and `item` has type `package.X`. Replacing `R` with `S` preserves the pair’s type, even in a function domain. The inner `map` still goes from `X` to `Y`, and `item` still refers to `package.X`.
+
+The [nested comparison](../../examples/NestedConversion.agda) uses a fresh receiver for **each** declaration. In [the example with two fields named `A`](#structural-comparison), call the outer receiver `p` and the inner one `c`. The type of `item` becomes `p.A` in `FromOuter` and `c.A` in `FromInner`. Those projections differ even when a particular value happens to store the same type in both places.
+
+1. Check both terms in the same valid context. Each declaration must have a complete list of distinct, resolved keys. Its field types may use earlier fields in its own order.
+2. Expand local definitions. [Every checked term](../../examples/CheckedCodes.agda) has a [representation](../../examples/DeclarationCode.agda) that groups the field types of each declaration under one receiver binder. Replace references to earlier fields with projections from that receiver. A wrapper keeps this table distinct from an ordinary literal. Only a declaration can produce this wrapper. Projection from it has no reduction rule.
+3. Reduce each original term, including its annotations and the bodies under binders. Carry its representation along at each step. If either side runs out of steps, the comparison is incomplete.
+4. [Compare the tables and literal entries by key](#comparing-terms-after-reduction). The comparison can sort this representation freely. Sorting a source declaration could put a field before a binder it uses.
+
+The [field proof](../../examples/NestedFields.agda) gives an exact test. Each key must occur on both sides, and its two types must convert at the fresh receiver. The [converse proof](../../examples/LiteralAgreement.agda) brings each matching entry to the front by exchanges of distinct keys. The proof needs actual key membership. In raw syntax, projecting `k` from an empty literal gets stuck. A second literal could store that very expression at `k`. Comparing projection results alone would miss the absent key.
+
+The representation [commutes with parallel reduction in both directions](../../examples/DeclarationSteps.agda). Replacing a field variable by a [projection from a fresh variable](../../examples/RigidSubstitution.agda) cannot enable a new contraction. Once a source term has reached normal form, every forward reduction of its representation ends at that same representation. Together with [confluence up to exchange](#comparing-literals-in-different-orders), this justifies a negative answer. The proof never needs to turn a sorted table back into a declaration.
+
+[Earlier successful comparisons](../../examples/DeclarationOrder.agda) still give conversions here. A completed answer persists at larger allowances. For two well-formed types, the [same termination premise](#checking-a-complete-record-from-raw-terms) suffices for some finite allowance to finish. The [tests](../../examples/NestedExamples.agda) cover a hidden declaration, a reversed arrow, a missing key, and two literals with identical entries whose annotations differ.
+
+The fixture retains all annotations and has no record η rule. It compares terms that the fixed-order checker accepts independently. Using this comparison to check an application such as `asRight` still requires a proof that reduction preserves typing with the broader conversion rule.
 
 ## A projection with a dependent result
 
@@ -571,7 +590,7 @@ How can a checker tell whether two normal forms differ only in literal entry ord
 
 The fixture expands local definitions before counting steps. It searches the children of a term from left to right before trying the outer redex. In the example it projects `x`, then contracts the application. A finished comparison stays finished with the same evidence at every larger allowance.
 
-Once both sides have stopped reducing, the checker [sorts literal entries](../../examples/EntrySort.agda) by resolved key throughout each term. It includes entries inside annotations and under binders. It leaves declaration order alone. The final [structural comparison](../../examples/RawEquality.agda) includes every annotation and binder reference.
+Once both sides have stopped reducing, the checker [sorts literal entries](../../examples/EntrySort.agda) by resolved key throughout each term. It includes entries inside annotations and under binders. This checker keeps declarations in order. The [nested comparison](#comparing-nested-declarations-by-key) first gives each declaration its own receiver so that the same sorting test can compare field types by key. The final [structural comparison](../../examples/RawEquality.agda) includes every annotation and binder reference.
 
 Two facts justify the [sorting test](../../examples/CanonicalEntries.agda).
 
@@ -728,7 +747,7 @@ At the literal, each key still selects the same initializer. The proof uses that
 
 The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
 
-This proof keeps record declarations in a fixed order. The [separate comparison of declarations](#comparing-declarations-through-a-fresh-receiver) handles changes in binder positions at the outer record.
+This proof keeps record declarations in a fixed order. The [nested comparison](#comparing-nested-declarations-by-key) handles changes in binder positions separately, after checking both terms.
 
 ### Checking a complete record from raw terms
 
