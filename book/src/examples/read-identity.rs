@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
             } else if self.brace_form("$") {
                 self.expect("$")?;
                 self.expect("{")?;
-                self.expect("0")?;
+                self.whole(0)?;
                 self.expect("}")?;
                 Expr::Term("(U 0)".into())
             } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
@@ -370,6 +370,21 @@ pub unsafe extern "C" fn fixture_read_identity(
 #[cfg(test)]
 mod constructor_tests {
     use super::*;
+
+    #[test]
+    fn universe_zero_uses_the_value_of_the_numeral() {
+        let unit = include_str!("closed-identity.sigmal");
+        let annotated = |n: &str| read(unit.replace("{ 0 }", &format!("{{ {n} }}")).as_bytes());
+        assert_eq!(annotated("0x0_0").unwrap(), read(unit.as_bytes()).unwrap());
+        for nonzero in ["0b1", "0x100", "4294967296", "18446744073709551616"] {
+            assert!(annotated(nonzero).is_err());
+        }
+        for bad in ["0o", "0x_0", "0__0", "0_", "00ms", "0b2", "0X0"] {
+            let error = annotated(bad).unwrap_err();
+            let start = unit.find("{ 0 }").unwrap() + 2;
+            assert_eq!(error.range, start..start + bad.len());
+        }
+    }
 
     #[test]
     fn implicit_result_preserves_self_and_header_order() {

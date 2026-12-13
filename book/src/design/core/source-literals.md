@@ -75,6 +75,12 @@ u
 
 With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128.
 
+### Whole numerals in the source readers
+
+Four examples share a [reader for whole numerals](../../examples/reader-tokens.rs). It reads binary, octal, decimal and hexadecimal digits. If the magnitude grows too large, it still checks the remaining digits and separators. For instance, `0x1_0000_0000` exceeds `U32`, while the trailing `z` in `0x1_0000_0000z` makes the numeral malformed.
+
+The [checksum](../compilation.md#running-the-checksum-from-sigmal-source) uses a `U32` seed. The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) takes byte tags, and the [level client](../compile-units.md#reading-the-three-units-from-source) handles values through 255. The codec and the [closed proof](kernel.md#reading-the-proof-from-sigmal-source) accept only level zero in universe annotations. Writing `$ { 0x0_0 }` there produces the same output as `$ { 0 }`. These examples omit fractions and exponents. Their size limits apply only to the fixtures.
+
 ## Recognizing the expected carrier
 
 The elaborator compares the expected type with supported numeric types using kernel conversion. The local spelling of a type name cannot change a literal's meaning. For example, with the standard byte type in scope, `Octet = U8; n : Octet = 0xff;` binds `n` to 255. Setting `n : Octet = 0x100;` fails the range check. If a local binding called `U8` instead denotes `Bool`, a numeral checked against that binding needs a Boolean value and fails. No equality or arithmetic dictionary can give a numeric literal an unrelated type.

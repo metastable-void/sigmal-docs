@@ -201,8 +201,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                 p.expect("}")?;
                 Universe(Box::new(level))
             } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
-                p.eat(t.text);
-                Number(t.text.parse().map_err(|_| t.error("expected a small decimal"))?)
+                Number(p.whole(u8::MAX.into())? as u8)
             } else {
                 let value = if expr.is_none() && p.eat(".") {
                     self.lookup(p.identifier()?)?
@@ -404,6 +403,19 @@ mod tests {
             local,
         );
         (log, result)
+    }
+
+    #[test]
+    fn whole_numbers_in_a_client() {
+        let client = CLIENT
+            .replace("0 Count 3", "0x0 Count 0b0_11")
+            .replace("1 ($ { 0 })", "0o1 ($ { 0_0 })");
+        let expected = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
+        let actual = run(ID, Input::Source(API), &client, false).1.unwrap();
+        assert_eq!(actual.native(), expected.native());
+        assert_eq!(actual.finite().unwrap(), expected.finite().unwrap());
+        let too_large = CLIENT.replace("Count 3", "Count 0x100");
+        assert!(run(ID, Input::Source(API), &too_large, false).1.is_err());
     }
 
     #[test]

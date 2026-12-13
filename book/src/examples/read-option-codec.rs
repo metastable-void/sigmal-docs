@@ -136,17 +136,16 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             e
         } else if self.eat("$") {
-            for t in ["{", "0", "}"] {
-                self.expect(t)?;
-            }
+            self.expect("{")?;
+            self.whole(0)?;
+            self.expect("}")?;
             Expr::Universe
         } else if self.eat("&") {
             self.expect("{")?;
             let is_type = self.rest.get(1).is_some_and(|t| t.text == ":");
             self.fields(is_type)?
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
-            self.eat(site.text);
-            Expr::Num(site.text.parse::<u8>().map_err(|_| site.error("byte expected"))?)
+            Expr::Num(self.whole(u8::MAX.into())? as u8)
         } else {
             Expr::Var(self.word()?.text.into())
         };
@@ -790,6 +789,18 @@ mod tests {
         let source = SOURCE.replacen(from, to, 1);
         assert_ne!(source, SOURCE);
         translate(&source, false)
+    }
+
+    #[test]
+    fn byte_tags_and_universe_zero() {
+        let original = translate(SOURCE, false).unwrap();
+        assert_eq!(changed("tag = 1", "tag = 0b0_1").unwrap(), original);
+        assert_eq!(changed("$ { 0 }", "$ { 0o0 }").unwrap(), original);
+        assert!(changed("$ { 0 }", "$ { 0x1 }").is_err());
+        for tag in ["0x100", "0x1_0000_0000_0000_0000"] {
+            let error = changed("tag = 0", &format!("tag = {tag}")).unwrap_err();
+            assert!(error.contains("exceeds 255"));
+        }
     }
 
     #[test]

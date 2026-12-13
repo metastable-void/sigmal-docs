@@ -136,6 +136,53 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Read a whole numeral in the bounded fragment used by the source fixtures.
+    pub(crate) fn whole(&mut self, limit: u32) -> Checked<u32> {
+        let token = self.current();
+        let (base, digits) = match token.text.as_bytes() {
+            [b'0', b'b', rest @ ..] => (2, rest),
+            [b'0', b'o', rest @ ..] => (8, rest),
+            [b'0', b'x', rest @ ..] => (16, rest),
+            bytes @ [b'0'..=b'9', ..] => (10, bytes),
+            _ => return Err(token.error("expected a whole numeral")),
+        };
+        let decimal = || token.error("this reader supports only whole numerals");
+        let malformed = || token.error("malformed whole numeral");
+        let mut after_digit = false;
+        let mut value = Some(0u32);
+        for &b in digits {
+            if b == b'_' && after_digit {
+                after_digit = false;
+                continue;
+            }
+            if base == 10 && after_digit && matches!(b, b'e' | b'E') {
+                return Err(decimal());
+            }
+            let digit = char::from(b).to_digit(base).ok_or_else(malformed)?;
+            // Keep checking the spelling even after overflow.
+            value = value.and_then(|n| n.checked_mul(base)?.checked_add(digit));
+            after_digit = true;
+        }
+        if !after_digit {
+            return Err(malformed());
+        }
+        if let [_, dot, next, ..] = self.rest {
+            if base == 10
+                && dot.text == "."
+                && dot.start == token.start + token.text.len()
+                && next.start == dot.start + 1
+                && next.text.starts_with(|c: char| c.is_ascii_digit())
+            {
+                return Err(decimal());
+            }
+        }
+        let n = value
+            .filter(|&n| n <= limit)
+            .ok_or_else(|| token.error(format!("numeral exceeds {limit} in this reader")))?;
+        self.rest = &self.rest[1..];
+        Ok(n)
+    }
+
     pub(crate) fn identifier(&mut self) -> Checked<Token<'a>> {
         let token = self.current();
         if !name(token.text) {

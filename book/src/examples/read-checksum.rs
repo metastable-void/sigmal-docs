@@ -112,15 +112,7 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             v
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
-            if !site.text.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(site.error("this reader supports only decimal whole numerals"));
-            }
-            self.eat(site.text);
-            Value::Numeral(
-                site.text
-                    .parse()
-                    .map_err(|_| site.error("numeral exceeds U32"))?,
-            )
+            Value::Numeral(self.whole(u32::MAX)?)
         } else {
             let key = self.word_name()?;
             scope
@@ -252,7 +244,7 @@ mod tests {
             ("acc : U32", "acc : U8", "parameter type U32"),
             ("-> M U32", "-> U32", "result type Action"),
             ("(widen byte)", "widen byte", "value of type U32"),
-            ("step 0 input", "step 4294967296 input", "exceeds U32"),
+            ("step 0 input", "step 4294967296 input", "numeral exceeds"),
             ("widen byte", "widen 256", "value of type U8"),
             ("widen byte", "widen acc", "value of type U8"),
         ] {
@@ -262,6 +254,23 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains(diag));
+        }
+    }
+
+    #[test]
+    fn seed_accepts_whole_numerals_within_u32() {
+        let seed = |n: &str| {
+            let unit = SOURCE.replace("step 0 input", &format!("step {n} input"));
+            translate(&unit, inputs())
+        };
+        assert_eq!(seed("0xfFfF_FfFf").unwrap(), seed("4_294_967_295").unwrap());
+        assert_eq!(seed("0o12").unwrap(), seed("010").unwrap());
+        assert_eq!(seed("0x1e").unwrap(), seed("30").unwrap());
+        let error = |n| seed(n).unwrap_err().message;
+        assert!(error("0x1_0000_0000").contains("exceeds 4294967295"));
+        assert!(error("4294967296x").contains("malformed"));
+        for decimal in ["1e3", "1E-2", "1.0"] {
+            assert!(error(decimal).contains("only whole numerals"));
         }
     }
 
