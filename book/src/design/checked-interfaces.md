@@ -167,6 +167,8 @@ A later dependency can expose the error in its type. Extend the producer’s con
 
 The [Agda fixture](../examples/InterfaceSubstitution.agda) takes resolved references, validates both raw contexts, replays the producer’s claim, and checks the assignment. On success it supplies a derivation of the translated term at the translated type in the finite function kernel. A safe interface carrying a borrowed or owned value also needs its [usage contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+For [verified site references](core/symbols.md#moving-site-references-between-comparisons), each distinct origin keeps a distinct variable. In the finite function fragment this lets the consumer reuse both positive and negative conversion results when only the numbering changes or new sites enter the context.
+
 ### Reusing a computed result after import
 
 Suppose the finite checker validates `t : T` and computes a normal form `v`. Under a checked assignment σ, `σ(t)` has type `σ(T)` and converts to `σ(v)`. The caller may still need to reduce `σ(v)`. In the [identity example](core/finite-normalization.md#which-call-needs-the-definition), the result with an abstract `f` is `f A (f A x)`. Supplying the identity for `f` lets the caller reduce it to `x`. [Checked transfer of typing and conversion](../examples/UniformFieldLevels.agda)

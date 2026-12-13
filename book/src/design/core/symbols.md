@@ -147,6 +147,18 @@ Now replace each variable with its verified origin. This preserves every compari
 
 For [field names from two records](kernel-records.md#from-field-labels-to-kernel-conversion), the checker can build this context once it has resolved all the names. The proof starts with closed keys. It does not decide whether an open expression justifies a [generic projection](index.md#generic-projection-keys).
 
+#### Moving site references between comparisons
+
+Suppose one check uses the local keys `(A, B)`, another uses `(B, A)`, and a third uses `(C, B, A, A)`. In the [temporary contexts](kernel-records.md#from-field-labels-to-kernel-conversion) built for those lists, A has variable number 0, then 1, then 2. To reuse a term, look up A by its verified origin. Copying the number 0 into the last context would silently change A to C.
+
+The [renaming proof](../../examples/SiteRenaming.agda) uses the same checked constructor declarations and abstract site type in each context. The destination must contain every origin in the source. To compare terms from two contexts, build a third from the concatenated key lists. Each source variable has a unique destination, and distinct source variables stay distinct. Under a lambda the argument keeps its binding. References to outer sites shift past it.
+
+This renaming preserves typing in the finite function fragment. **Two terms convert after renaming exactly when they converted before.** For the reverse direction, undo the renaming on all the original positions. Extra site variables have no definitions to unfold. The inverse can map them to the position of the abstract site type for the raw conversion proof. That inverse need not preserve typing.
+
+Renaming a generated key gives exactly the term the destination would build from the resolved key. Moving a term through the second context in the example gives the same term as going directly to the third, even if the two paths use different occurrences of A. Both choose the unique variable for A.
+
+These results require consistent origins across reads. A change that makes two formerly distinct sites aliases requires a fresh check. Supplying the same value for two [formal parameters](../checked-interfaces.md#interpreting-a-producers-dependency-references) can also make two previously distinct terms convert.
+
 #### Where a returned local key comes from
 
 Consider a computation that returns one symbol. Collect its site inputs in a list, including its own introductions and sites from imports, arguments and captured values. Keep all other inputs fixed.
