@@ -6,8 +6,8 @@ open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true
 open import RawConversion true using (Both; both; Empty; Steps; stop; _then_; U;
-  One; ordinarySteps; fromSteps)
-open import RawExchange true using (Converts; Permutes; meet-up-to-order; via; sufficient; products; levels;
+  One; ordinarySteps; fromSteps; piSteps) renaming (product to parts)
+open import RawExchange true using (Converts; Permutes; meet-up-to-order; via; sufficient; components; levels;
   follows; backwards; reduces)
 open import RawDefinitions true using (expand)
 open import RawTyping true using (_⊢_∶_; Valid; env; substitute; atLevel)
@@ -54,11 +54,11 @@ fromCodes c d eq with meet-up-to-order eq
 universeLevels : ∀ {i j} → Meets (U i) (U j) → i ≡ j
 universeLevels h = levels (toCodes (plain sort end′) (plain sort end′) h)
 
-productParts : ∀ {A B C D a b c d} → Code A a → Code B b → Code C c → Code D d →
-               Meets (Pi A B) (Pi C D) → Both (Meets A C) (Meets B D)
-productParts a b c d h with products (toCodes
-  (plain product (a ∷′ b ∷′ end′)) (plain product (c ∷′ d ∷′ end′)) h)
-... | both p q = both (fromCodes a c p) (fromCodes b d q)
+productParts : ∀ {A B C D} → Meets (Pi A B) (Pi C D) → Both (Meets A C) (Meets B D)
+productParts (join l e p f r) with piSteps l | piSteps r
+... | parts a b | parts c d with e | f
+...   | plain product (i ∷′ j ∷′ end′) | plain product (k ∷′ m ∷′ end′) with components p
+...     | both h g = both (join a i h k c) (join b j g m d)
 
 -- Codes need no typing or termination theorem. At a normal source
 -- endpoint every path out of its code ends at that same code.

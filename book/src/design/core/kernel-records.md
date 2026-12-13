@@ -433,7 +433,17 @@ The representation [commutes with parallel reduction in both directions](../../e
 
 [Earlier successful comparisons](../../examples/DeclarationOrder.agda) still give conversions here. A completed answer persists at larger allowances. For two well-formed types, the [same termination premise](#checking-a-complete-record-from-raw-terms) suffices for some finite allowance to finish. The [tests](../../examples/NestedExamples.agda) cover a hidden declaration, a reversed arrow, a missing key, and two literals with identical entries whose annotations differ.
 
-The fixture retains all annotations and has no record η rule. It compares terms that the fixed-order checker accepts independently. Using this comparison to check an application such as `asRight` still requires a proof that reduction preserves typing with the broader conversion rule.
+The fixture retains all annotations and has no record η rule. It compares terms that the fixed-order checker accepts independently.
+
+### When the result type projects from the argument
+
+Take `extract = \ (r : R) -> (r.X -> r.Y) = r.map;` and a second function with `S` in place of `R`. Supply each function with a literal at its own domain. Both literals store the same types `A` and `B` and the same function `f : A -> B`, with their entries in different orders.
+
+The [application proof](../../examples/NestedApplications.agda) separates the two premises. The function **types** must convert, and so must the arguments. [Product injectivity](kernel.md#what-conversion-of-two-products-tells-the-checker) gives matching result types under the binder. Substituting the two arguments preserves that match. The functions themselves need not return equal values.
+
+In this example both calls return `f`. Each result type takes two projection steps to reach `A -> B`. The [test](../../examples/NestedExamples.agda) reports an incomplete comparison at one step and rejects `B -> A` at two steps when `A` and `B` are distinct parameters. More generally, projecting the same key from two convertible receivers at matching record types gives convertible field types, even when the two lookups cross different fields.
+
+The fixed-order checker still rejects a direct call to the first function with the literal annotated by `S`. It accepts the same entries in the same order with the annotation `R`. The language rule allows the direct call. The remaining proof obligation is to preserve typing when the checker uses the broader conversion rule.
 
 ## A projection with a dependent result
 

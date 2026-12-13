@@ -96,3 +96,29 @@ needs-reduction : test 0 nil hidden (box swapped) ≡ pending
 needs-reduction = refl
 exposed : test 1 nil hidden (box swapped) ≡ same
 exposed = refl
+
+-- Return the package's map, with result type r.X → r.Y.
+method = Pi (Get on 0 (var 0)) (Get on 1 (var 1))
+extract : Term → Term
+extract R = Lam R method (Get on 2 (var 0))
+
+functions : test 0 nil (extract original) (extract swapped) ≡ same
+functions = refl
+both-projections : test 1 Δ (method [ direct ]) (method [ reordered ]) ≡ pending
+both-projections = refl
+results : test 2 Δ (method [ direct ]) (method [ reordered ]) ≡ same
+results = refl
+arrows : test 2 Δ (method [ reordered ]) (Pi (var 2) (var 2)) ≡ same
+arrows = refl
+opposite : test 2 Δ (method [ reordered ]) (Pi (var 1) (var 3)) ≡ different
+opposite = refl
+applications : test 2 Δ (App (extract original) direct) (App (extract swapped) reordered) ≡ same
+applications = refl
+
+-- Independent validation still uses the fixed-order typing rules.
+crossed : test 2 Δ (App (extract original) reordered) (var 0) ≡ invalid
+crossed = refl
+
+same-entries = Rec on (2 ∷ 1 ∷ 0 ∷ []) original (var 0 ▹ var 1 ▹ var 2 ▹ end)
+reannotated : test 2 Δ (App (extract original) same-entries) (var 0) ≡ same
+reannotated = refl
