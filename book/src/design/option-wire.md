@@ -71,7 +71,7 @@ The [script](../examples/check-option-source.sh) checks that the wrong error typ
 
 The [common result type rule](core/type-system.md#checking-a-match-result) still applies when the scrutinee is known. For example, `^ (sameByte 0 0) { True => invalid; False => 7; }` reduces to `invalid`. Its two arms would return a result and a byte. The reader rejects the match.
 
-To catch that error, the reader checks the exported bodies a second time, keeping ordinary matches in first-order expressions even at known constructors. It uses the same type comparison in both passes. Only the original reductions contribute to proof comparison and generated Rust. Replacing `7` above with `ok none` makes the match check and leaves the generated Rust identical to that for `invalid` alone.
+For each definition and the final expression, the reader runs a second check that keeps every arm of an ordinary match even at a known constructor. The two passes use the same type comparison. Only ordinary evaluation supplies values to later definitions, the proof comparison and the generated Rust. Replacing `7` above with `ok none` makes the match check and leaves the generated Rust identical to that for `invalid` alone.
 
 ### Checking an argument the function discards
 
@@ -138,7 +138,22 @@ The comparison selects `Unit`, so `unit` checks as the payload. Changing `U8` to
 
 The reader also checks type arguments inside `Option` and `Result`, in record field types, and at calls to helpers with a parameter declared at `$ { 0 }`. A constructor still needs a type the reader can reduce. An unknown byte comparison cannot choose that type for it.
 
-The second pass covers the bodies of the exported encoder and decoder. It starts with the values of earlier bindings and uses reduced annotations. Moving the faulty type choice into the top-level definition of `invalid` can therefore hide the error. A general checker must check the definition before reducing it.
+### Checking a definition before using its value
+
+Move the expression above into the definition of `invalid`. If the reader saved only the reduced result, the decoder would see `Result.Err MaybeByte Unit unit` even with `A = 7` in the other arm. The second check now reports the error at `invalid` before the decoder can use it. This follows the [rule for a closed match](core/kernel-inductives.md#checking-the-branch-a-closed-match-will-skip).
+
+A helper can hide the same error even if nothing calls it.
+
+```sigmal
+saved = \ (x : U8) -> U8 =
+    ^ (sameByte 0 0) { True => x; False => unit; };
+```
+
+The reader checks the body at a fresh byte `x` and rejects the `False` arm. It also checks helpers written inside a record. A unit can group the three checked functions in a record called `helpers` and return `helpers` or re-export its fields. Both versions produce the same Rust.
+
+Partial application still works. For example, `equalZero = sameByte 0;` checks its first argument immediately. The reader rejects `sameByte unit` at the binding even if the program never supplies the second byte.
+
+The fixture still reduces annotations before checking the resulting signature. For example, replacing the encoder’s result annotation with `(^ (sameByte 0 0) { True => Wire; False => 7; })` hides an invalid arm. A general checker must check the annotation itself. The proof check here covers the requested round trip. It does not validate arbitrary proof definitions.
 
 ### Comparing two encoders under a binder
 

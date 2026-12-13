@@ -207,6 +207,7 @@ impl<'a> Parser<'a> {
     }
 }
 
+#[derive(Default)]
 struct Machine {
     keep_arms: bool,
     fresh: u32,
@@ -235,21 +236,13 @@ fn bind_fields(scope: &mut Env, names: &[String], fields: &[usize], params: &[Va
 // A successful round trip can leave entire error branches untested.
 fn runtime_type(v: &Value, m: &mut Machine) -> Run<Value> {
     use Value::*;
-    let byte = || Neutral("U8".into());
     match v {
         _ if m.keep_arms && runtime_carrier(v, &m.types) => Ok(Universe),
         Neutral(n) if n == "unit" => Ok(Neutral("Unit".into())),
         Neutral(n) => m.types.iter().rev().find(|(x, _)| x == n).map(|p| p.1.clone())
             .ok_or_else(|| format!("unknown runtime variable {n}")),
-        Num(_) => Ok(byte()),
-        SameByte(_, args) if args.len() == 2 => {
-            for x in args {
-                if !agrees(&runtime_type(x, m)?, &byte()) {
-                    return Err("sameByte needs two bytes".into());
-                }
-            }
-            Ok(Family("Bool", vec![]))
-        }
+        Num(_) => Ok(Neutral("U8".into())),
+        SameByte(_, args) if args.len() == 2 => Ok(Family("Bool", vec![])),
         Record(false, fields) => {
             let mut types = Vec::new();
             for (name, x) in fields {
@@ -341,6 +334,30 @@ impl Machine {
         Ok(())
     }
 
+    // An initializer can group exported helpers or bind a constructor for later application.
+    fn check_initializer(&mut self, v: &Value) -> Run<()> {
+        use Value::*;
+        match v {
+            Record(false, fields) => fields.iter().try_for_each(|(_, x)| self.check_initializer(x)),
+            Closure(..) | Universe => Ok(()),
+            Family(f, args) | Ctor(f, _, args) if *f != "Eq" && !has_all_parameters(f, args) => Ok(()),
+            SameByte(_, args) if args.len() < 2 => Ok(()),
+            _ => runtime_type(v, self).map(drop),
+        }
+    }
+
+    fn definition(&mut self, e: &Expr, env: &Env) -> Run<Value> {
+        if let Expr::Lam(lambda) = e { self.open(lambda, env)?; }
+        let value = self.eval(e, env)?;
+        // Only the ordinary evaluation supplies values and names to later definitions.
+        let mut check = Machine { keep_arms: true, fresh: self.fresh, ..Machine::default() };
+        let kept = check.eval(e, env)?;
+        if !matches!(kept, Value::Family("Eq", _) | Value::Ctor("Eq", ..) | Value::StuckProof) {
+            check.check_initializer(&kept)?;
+        }
+        Ok(value)
+    }
+
     fn apply(&mut self, f: Value, a: Value) -> Run<Value> {
         Ok(match f {
             Value::Closure(lambda, mut env, next) => {
@@ -365,6 +382,7 @@ impl Machine {
                 Value::Ctor(family, ctor, args)
             }
             Value::SameByte(inputs, mut args) => {
+                self.check_value(&a, &Value::Neutral("U8".into()), "sameByte argument")?;
                 args.push(a);
                 match args[..] {
                     [Value::Num(x), Value::Num(y)] if inputs == WireInputs::Transparent => Value::Ctor("Bool", if x == y { "True" } else { "False" }, vec![]),
@@ -417,7 +435,10 @@ impl Machine {
                 };
                 self.apply(f, a)?
             }
-            Expr::Lam(lambda) => Value::Closure(lambda.clone(), env.clone(), 0),
+            Expr::Lam(lambda) => {
+                if self.keep_arms { self.open(lambda, env)?; }
+                Value::Closure(lambda.clone(), env.clone(), 0)
+            }
             Expr::Record(is_type, fields) => {
                 // Each field is in scope for the initializers after it.
                 let (mut scope, mut out) = (env.clone(), Vec::new());
@@ -440,7 +461,7 @@ impl Machine {
                     let (_, selected) = fields.swap_remove(i);
                     if self.keep_arms {
                         for (_, other) in fields {
-                            runtime_type(&other, self)?;
+                            self.check_initializer(&other)?;
                         }
                     }
                     selected
@@ -673,7 +694,7 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     let mut env: Env = ["U8", "Unit", "unit"].map(|n| (n.to_string(), Value::Neutral(n.into()))).into();
     env.extend(["Option", "Result", "Eq"].map(|n| (n.to_string(), Value::Family(n, vec![]))));
     env.push(("sameByte".into(), Value::SameByte(inputs, vec![])));
-    let mut m = Machine { keep_arms: false, fresh: 0, types: vec![], records: BTreeSet::new() };
+    let mut m = Machine::default();
     while p.rest.get(1).is_some_and(|t| t.text == "=") {
         let name = p.word().map_err(located)?;
         if env.iter().any(|b| b.0 == name.text) {
@@ -682,17 +703,14 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
         p.expect("=").map_err(located)?;
         let e = p.expr().map_err(located)?;
         p.expect(";").map_err(located)?;
-        if let Expr::Lam(lambda) = &e {
-            m.open(lambda, &env).map_err(|e| format!("{}: {e}", name.text))?;
-        }
-        let v = m.eval(&e, &env).map_err(|e| format!("{}: {e}", name.text))?;
+        let v = m.definition(&e, &env).map_err(|e| format!("{}: {e}", name.text))?;
         env.push((name.text.into(), v));
     }
     let returned = p.expr().map_err(located)?;
     if !p.rest.is_empty() {
         return Err(located(p.current().error("unexpected trailing token")));
     }
-    let Value::Record(false, exports) = m.eval(&returned, &env)? else { return Err("the unit must return a record".into()) };
+    let Value::Record(false, exports) = m.definition(&returned, &env)? else { return Err("the unit must return a record".into()) };
     if !exports.iter().map(|(key, _)| key.as_str()).eq(["decode", "encode", "roundTrip"]) {
         return Err("expected decode, encode and roundTrip".into());
     }
@@ -703,19 +721,14 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     let wire = Value::Record(true, vec![("payload".into(), byte.clone()), ("tag".into(), byte.clone())]);
     m.check_round_trip(encode, decode, proof, &byte, &input, &out)?;
     let mut code = String::new();
-    // The second pass must not change the fresh names used for either emitted function.
-    for keep_arms in [false, true] {
-        m.keep_arms = keep_arms;
-        for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
-            let (lambda, env) = unary(f)?;
-            let (params, annotation, body) = m.open(lambda, env).map_err(|e| format!("{key}: {e}"))?;
-            if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
-                return Err(format!("wrong {key} signature"));
-            }
-            if keep_arms { continue; }
-            let name = &params[0].0;
-            code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
+    for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
+        let (lambda, env) = unary(f)?;
+        let (params, annotation, body) = m.open(lambda, env).map_err(|e| format!("{key}: {e}"))?;
+        if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
+            return Err(format!("wrong {key} signature"));
         }
+        let name = &params[0].0;
+        code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
     }
     let mut records = String::new();
     for keys in &m.records {
@@ -1031,6 +1044,68 @@ encode =";
     }
 
     #[test]
+    fn check_before_saving_a_reduced_binding() {
+        let define = |other| changed("invalid = Result.Err MaybeByte Unit unit;", &format!(
+            "invalid = Result.Err MaybeByte ((^ (some 3) {{
+                Some(b) => &{{ A = Unit; n = b; }};
+                None => &{{ n = 0; A = {other}; }};
+            }}).A) unit;"));
+        assert_eq!(define("U8").unwrap(), translate(SOURCE, false).unwrap());
+        assert_eq!(define("7").unwrap_err(), "invalid: inconsistent result types in Option match at None");
+        let bad = "saved = sameByte unit;\nencode =";
+        assert_eq!(changed("encode =", bad).unwrap_err(), "saved: wrong sameByte argument type");
+        let projected = SOURCE.replace("invalid = Result.Err MaybeByte Unit unit;",
+            "invalid = Result.Err MaybeByte ((^ (sameByte 0 0) { True => &{ A = Unit; }; False => &{ A = 7; }; }).A) unit;");
+        for opaque in [false, true] {
+            assert_eq!(translate(&projected, opaque).unwrap_err(), "invalid: inconsistent result types in Bool match at False");
+        }
+        for value in [
+            "^ (sameByte 0 0) { True => ok; False => 7; }",
+            "(^ (sameByte 0 0) { True => &{ f = ok; }; False => &{ f = 7; }; }).f",
+            "&{ unused = ^ (sameByte 0 0) { True => ok; False => 7; }; }",
+        ] {
+            let error = changed("encode =", &format!("saved = {value};\nencode =")).unwrap_err();
+            assert_eq!(error, "saved: inconsistent result types in Bool match at False");
+        }
+    }
+
+    #[test]
+    fn check_helpers_even_when_no_client_calls_them() {
+        let bad = r"\ (x : U8) -> U8 = ^ (sameByte 0 0) { True => x; False => unit; }";
+        for body in [bad.to_string(), format!("&{{ h = {bad}; }}"), format!("(&{{ h = {bad}; }}).h")] {
+            let error = changed("encode =", &format!("saved = {body};\nencode =")).unwrap_err();
+            assert_eq!(error, "saved: inconsistent result types in Bool match at False");
+        }
+        let hidden = "alias = ^ (sameByte 0 0) { True => encode; False => 7; };\ndecode =";
+        assert_eq!(changed("decode =", hidden).unwrap_err(), "alias: expected a runtime value");
+    }
+
+    #[test]
+    fn check_discarded_choices_in_the_returned_expression() {
+        let exports = "&{ encode = encode; decode = decode; roundTrip = roundTrip; }";
+        let unit = format!("(&{{ r = {exports}; q = ^ (sameByte 0 0) {{ True => ok; False => 7; }}; }}).r");
+        assert_eq!(changed(exports, &unit).unwrap_err(), "inconsistent result types in Bool match at False");
+    }
+
+    #[test]
+    fn aliases_and_export_records_preserve_the_generated_unit() {
+        let alias = SOURCE.replace("MaybeByte = Option U8;", "O = Option;\nMaybeByte = O U8;")
+            .replace("some = Option.Some U8;", "make = Option.Some;\nsome = make U8;")
+            .replace("ok = Result.Ok MaybeByte Unit;", "succeed = Result.Ok MaybeByte;\nok = succeed Unit;")
+            .replace("invalid = Result.Err MaybeByte Unit unit;", "equalZero = sameByte 0;
+invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok none; };");
+        let exports = "&{ encode = encode; decode = decode; roundTrip = roundTrip; }";
+        let grouped = SOURCE.replace(exports, &format!("exports = {exports};\nexports"));
+        let reexport = SOURCE.replace(exports, &format!("helpers = {exports};
+&{{ encode = helpers.encode; decode = helpers.decode; roundTrip = helpers.roundTrip; }}"));
+        let expected = translate(SOURCE, false).unwrap();
+        for source in [alias, grouped, reexport] {
+            assert_ne!(source, SOURCE);
+            assert_eq!(translate(&source, false).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn calls_check_the_unselected_function() {
         let call = |head: &str| changed("False => invalid;", &format!("False => ({head}) none;"));
         let expected = changed("False => invalid;", "False => ok none;").unwrap();
@@ -1151,6 +1226,8 @@ encode =";
         assert_eq!(call("unit").unwrap_err(), "decode: inconsistent result types in Bool match at False");
         let dropped = "False => (&{ r = invalid; d = (^ (sameByte 0 0) { True => ok; False => 7; }) none; }).r;";
         assert_eq!(changed("False => invalid;", dropped).unwrap_err(), "decode: inconsistent result types in Bool match at False");
+        let proof = "False => (&{ r = invalid; q = Eq.Refl 7 7; }).r;";
+        assert_eq!(changed("False => invalid;", proof).unwrap_err(), "decode: unexpected proof in runtime code");
         let direct = r"False => (&{ f = \ (x : MaybeByte) -> Out = ok x; }).f none;";
         assert!(changed("False => invalid;", direct).is_ok());
     }
