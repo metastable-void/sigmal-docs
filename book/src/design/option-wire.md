@@ -89,7 +89,7 @@ In the decoder’s padding check, `ok` is `Result.Ok MaybeByte Unit` and `none` 
 (^ (sameByte 0 0) { True => ok; False => 7; }) none
 ```
 
-The comparison selects `ok`. The other arm supplies a byte where the call requires a function. In its second pass the reader checks the application in each arm. This works for constructors whose type parameters are already supplied. Each remaining field takes a known data type, and its value cannot change the result type. The ordinary pass still selects the constructor for the proof and the generated code.
+The comparison selects `ok`, but the other arm supplies a byte. In the second pass the reader checks that the alternatives agree on a function type, then checks `none` against the common parameter type. It can infer that function type for a constructor with all its type arguments and one remaining field. Even if the caller discards the result, the call must check.
 
 | Alternative to `ok` | Result of checking the call |
 | --- | --- |
@@ -97,9 +97,48 @@ The comparison selects `ok`. The other arm supplies a byte where the call requir
 | `Result.Err MaybeByte Unit` | The result type would agree, but `Err` requires a `Unit` argument. |
 | `Result.Ok MaybeByte U8` | Both arms accept `none`. Their result types disagree on the error type. |
 
-A match can also supply a type argument directly to an `Option` or `Result` constructor. In `Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => U8; }) unit`, both arms supply types. The chosen type is `Unit`, so the field checks. Replacing `U8` with `7` fails. The [script](../examples/check-option-source.sh) requires a diagnostic and empty output for both examples with a byte in the wrong position.
+Two different constructors can have the same type. Both `Result.Ok U8 U8` and `Result.Err U8 U8` take a byte and return `Result U8 U8`. The ordinary pass selects the actual constructor for the proof and generated code. Switching the selected arm changes the result on the same byte.
 
-The reader supports a match in function position only when evaluation selects a constructor and the alternatives are constructors with their type parameters supplied. It reports an error for an unresolved choice, a helper function, or a partially applied `sameByte` in that position. A projection can still hide an error. For example, `(^ (sameByte 0 0) { True => &{ f = ok; }; False => &{ f = 7; }; }).f none` passes the fixture. A full checker must reject the incompatible field types.
+### Calling a constructor through a record field
+
+A projection needs the type of the whole record. The reader rejects this call for the same reason it rejects the direct call above.
+
+```sigmal
+(^ (sameByte 0 0) {
+    True => &{ f = ok; };
+    False => &{ f = 7; };
+}).f none
+```
+
+Even if both arms supply `ok`, they must agree on the [other fields](core/kernel-records.md#structural-comparison) too. The [script](../examples/check-option-source.sh) checks a case where the arms write the fields in opposite orders. In the `Some` arm the pattern gives `b` type `U8`, the same type as the byte in the `None` arm.
+
+```sigmal
+(^ (some 3) {
+    Some(b) => &{ f = Result.Err MaybeByte Unit; tag = b; };
+    None => &{ tag = 0; f = Result.Err MaybeByte Unit; };
+}).f unit
+```
+
+With this replacement the reader emits exactly the same Rust as it does for `invalid`. Removing `tag` from one arm or changing its value to `unit` in just one arm breaks the common record type.
+
+The fixture needs a concrete choice before it can emit the call. It rejects a choice between helper functions or partially applied `sameByte` calls. A record that survives into the generated code can contain only runtime data.
+
+### Selecting a type argument
+
+A constructor can take a type from a field too. In this example both alternatives for `A` live in `$ { 0 }`. They can name different types.
+
+```sigmal
+Result.Err MaybeByte ((^ (sameByte 0 0) {
+    True => &{ A = Unit; };
+    False => &{ A = U8; };
+}).A) unit
+```
+
+The comparison selects `Unit`, so `unit` checks as the payload. Changing `U8` to `7` leaves the selected type alone but gives the two records incompatible field types. The script requires a diagnostic and no Rust output for this error and for a byte in place of a constructor.
+
+The reader also checks type arguments inside `Option` and `Result`, in record field types, and at calls to helpers with a parameter declared at `$ { 0 }`. A constructor still needs a type the reader can reduce. An unknown byte comparison cannot choose that type for it.
+
+The second pass covers the bodies of the exported encoder and decoder. It starts with the values of earlier bindings and uses reduced annotations. Moving the faulty type choice into the top-level definition of `invalid` can therefore hide the error. A general checker must check the definition before reducing it.
 
 ### Comparing two encoders under a binder
 

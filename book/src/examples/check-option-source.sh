@@ -18,7 +18,8 @@ grep -q 'roundTrip: arm None does not prove its claim' opaque.error
 
 # Change only the padding check. Keep the rejection of unknown tags.
 padding_arm() {
-    sed "/sameByte w\\.payload 0/,/^[[:space:]]*};/s/False => invalid;/False => $1;/" \
+    expr=$(printf '%s\n' "$1" | sed 's|[\\&/]|\\&|g')
+    sed "/sameByte w\\.payload 0/,/^[[:space:]]*};/s/False => invalid;/False => $expr;/" \
         "$examples/option-codec.sigmal" > "$2.sigmal"
     if cmp -s "$examples/option-codec.sigmal" "$2.sigmal"; then exit 1; fi
 }
@@ -31,12 +32,15 @@ reject_padding() {
     grep -Fq "$2" wrong.error
 }
 reject_padding 'Result.Err U8 Unit unit' 'decode: inconsistent result types'
-reject_padding '(^ (sameByte 0 0) { True => ok; False => 7; }) none' 'decode: expected a constructor'
-reject_padding 'Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => 7; }) unit' 'decode: expected a type'
+reject_padding '(^ (sameByte 0 0) { True => ok; False => 7; }) none' 'decode: inconsistent result types in Bool match'
+reject_padding '(^ (sameByte 0 0) { True => &{ f = ok; }; False => &{ f = 7; }; }).f none' 'decode: inconsistent result types in Bool match'
+reject_padding 'Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => 7; }) unit' 'decode: inconsistent result types in Bool match'
+reject_padding 'Result.Err MaybeByte ((^ (sameByte 0 0) { True => &{ A = Unit; }; False => &{ A = 7; }; }).A) unit' 'decode: inconsistent result types in Bool match'
 
 # Neither None carries a payload from which Rust could infer its element type.
 padding_arm '^ (^ (sameByte w.payload 0) { True => Option.None U8; False => Option.None U8; }) { None => invalid; Some(_b) => invalid; }' typed
 padding_arm 'ok none' padded
+padding_arm '(^ (some 3) { Some(b) => &{ f = Result.Err MaybeByte Unit; tag = b; }; None => &{ tag = 0; f = Result.Err MaybeByte Unit; }; }).f unit' projected
 
 # build UNIT EXPECTED: run the C caller on both targets and compare its result.
 build() (
@@ -63,6 +67,8 @@ build() (
 )
 
 build "$examples/option-codec.sigmal" checked 0
+./translate < projected.sigmal > projected.rs
+cmp checked/unit.rs projected.rs
 build "$work/typed.sigmal" typed 0
 # The caller's first check fails at the pair 00 01.
 build "$work/padded.sigmal" padded 1
