@@ -216,7 +216,8 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 enum Arg {
     Binding(&'static str),
     Number(u64),
-    /// The caller supplies a checked byte source and proves the root allocation bounds.
+    /// The caller has proved this window fits the actual byte view or allocation.
+    /// A retained loan can cover more bytes than the view exposes.
     Window { owner: &'static str, base: u64, length: u64 },
 }
 
@@ -411,14 +412,17 @@ impl Caller {
                 _ => (arg.binding()?, 0, None),
             };
             if length.is_some() || matches!(requested, Extent::Bytes { .. }) {
-                let mut parents = self.loans.iter().filter(|l| l.holder == Holder::Binding(owner));
-                if let Some(parent) = parents.next() {
-                    // shortcut: require one concrete parent until each possible source has a checked offset.
+                let parents = self.loans.iter().filter(|l| l.holder == Holder::Binding(owner));
+                for (i, parent) in parents.enumerate() {
                     let (Some(size), Some(Range::Known(start, end))) = (length, parent.bytes) else {
                         return Err("reborrowing bytes needs an explicit window and a known parent range");
                     };
-                    if parent.until != Until::Release || parent.when.is_some() || parents.next().is_some() {
-                        return Err("reborrowing bytes needs one unconditional release loan");
+                    if parent.until != Until::Release || parent.when.is_some() {
+                        return Err("reborrowing bytes needs unconditional release loans");
+                    }
+                    // shortcut: limit exclusive reborrows to one loan until the model tracks exclusive alternatives.
+                    if i > 0 && *access == Access::Exclusive {
+                        return Err("an exclusive reborrow needs a single source");
                     }
                     if *access > parent.access { return Err("a reborrow exceeds its parent's access"); }
                     if base + size > end - start { return Err("a window exceeds its parent view"); }
@@ -1755,7 +1759,10 @@ mod tests {
         assert_eq!(ok, err);
         let write = contract(&bytes(Exclusive), &[]);
         let put = |s: &Caller, arg, i| s.apply(&write, &[arg, Number(i), Number(1)], "w");
-        assert!(window(&ok, "v", 0, 1, Shared, "unknown").is_err());
+        let mut child = window(&ok, "v", 0, 1, Shared, "child").unwrap();
+        assert!(child.release("v").is_err());
+        assert!(child.release("l").is_err());
+        assert!(child.release("r").is_err());
         for parent in ["l", "r"] {
             assert!(ok.release(parent).is_err());
             assert!(put(&ok, within(parent, 4), 1).is_err());
@@ -1793,12 +1800,76 @@ mod tests {
     }
 
     #[test]
-    fn byte_reborrows_need_one_live_unconditional_source() {
+    fn a_returned_view_can_be_shorter_than_both_retained_intervals() {
+        // A chooser protects a[1,5) and a[6,10). Its checked result has two bytes.
+        let either = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared), (1, Shared)]);
+        let at = |base| Arg::Window { owner: "a", base, length: 4 };
+        let (parent, _) = owner(&["a"]).apply(&either, &[at(1), at(6)], "v").unwrap();
+        let read = contract(&bytes(Shared), &[(0, Shared)]);
+        let child = |i, n| parent.apply(&read, &[within("v", 2), Number(i), Number(n)], "child");
+        assert!(child(2, 1).is_err());
+        assert!(child(3, 0).is_err());
+        let (mut end, _) = child(2, 0).unwrap();
+        assert!(end.release("v").is_err());
+
+        let (mut state, mut failed) = child(1, 1).unwrap();
+        failed.release("v").unwrap();
+        failed.release("a").unwrap();
+        assert!(state.release("v").is_err());
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |s: &Caller, i| s.apply(&write, &[Binding("a"), Number(i), Number(1)], "w").is_ok();
+        for i in 0..10 {
+            assert_eq!(put(&state, i), i == 0 || i == 5);
+        }
+        state.release("child").unwrap();
+        assert!(!put(&state, 9));
+        state.release("v").unwrap();
+        assert!(put(&state, 9));
+    }
+
+    #[test]
+    fn a_pending_child_keeps_all_three_possible_sources_live() {
+        let choose = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared), (1, Shared)]);
+        let caller = owner(&["a", "b", "c"]);
+        let (first, _) = caller.apply(&choose, &[within("a", 1), within("b", 1)], "ab").unwrap();
+        let (second, _) = first.apply(&choose, &[within("ab", 1), within("c", 1)], "abc").unwrap();
+        let mut read = contract(&[borrow(Shared)], &[(0, Shared)]);
+        read.success.retains[0].until = Until::Completion;
+        let (mut state, _) = second.apply(&read, &[within("abc", 1)], "ticket").unwrap();
+        state.release("ticket").unwrap();
+        assert!(state.join(&caller).is_err());
+        assert!(state.rename("abc", "moved").is_err());
+        for name in ["abc", "ab", "a", "b", "c"] {
+            assert!(state.release(name).is_err());
+        }
+        state.executor_quiescent();
+        for name in ["abc", "ab", "a", "b", "c"] {
+            state.release(name).unwrap();
+        }
+    }
+
+    #[test]
+    fn byte_reborrows_check_every_possible_source() {
         let caller = owner(&["a", "b"]);
         let view = window(&caller, "a", 1, 2, Shared, "v").unwrap();
         let alternate = window(&caller, "b", 1, 2, Shared, "v").unwrap();
         let joined = view.join(&alternate).unwrap();
-        assert!(window(&joined, "v", 0, 1, Shared, "ambiguous").is_err());
+        window(&joined, "v", 0, 1, Shared, "sub").unwrap();
+        for arg in [Binding("v"), Binding("b")] {
+            let shared = within("v", 2);
+            let mixed = contract(&[borrow(Shared), borrow(Exclusive)], &[]);
+            assert!(joined.apply(&mixed, &[shared, arg], "w").is_err());
+            let moved = contract(&[Use::Move, borrow(Shared)], &[]);
+            assert!(joined.apply(&moved, &[arg, shared], "w").is_err());
+        }
+        let short = window(&caller, "b", 1, 1, Shared, "v").unwrap();
+        let unequal = view.join(&short).unwrap();
+        window(&unequal, "v", 0, 1, Shared, "fits").unwrap();
+        assert!(window(&unequal, "v", 0, 2, Shared, "past").is_err());
+
+        let left = window(&caller, "a", 1, 2, Exclusive, "x").unwrap();
+        let right = window(&caller, "b", 1, 2, Exclusive, "x").unwrap();
+        assert!(window(&left.join(&right).unwrap(), "x", 0, 1, Exclusive, "ambiguous").is_err());
 
         let lookup = lookup_contract();
         let choose = ViewLookup::check(&lookup, LOOKUP_EXITS).unwrap();
@@ -1811,6 +1882,13 @@ mod tests {
         request.success.retains[0].until = Until::Completion;
         let (pending, _) = caller.apply(&request, &[within("a", 2)], "ticket").unwrap();
         assert!(window(&pending, "ticket", 0, 1, Shared, "early").is_err());
+
+        // Evidence on one path cannot cover a different kind of loan on another.
+        let (ticket, _) = caller.apply(&request, &[within("b", 2)], "v").unwrap();
+        let (handle, _) = caller.call(&contract(&[borrow(Shared)], &[(0, Shared)]), &["b"], "v").unwrap();
+        for other in [ticket, handle] {
+            assert!(window(&view.join(&other).unwrap(), "v", 0, 1, Shared, "mixed").is_err());
+        }
     }
 
     #[test]

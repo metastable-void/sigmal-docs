@@ -76,6 +76,8 @@ A length check alone cannot establish containment. Check both endpoints even for
 
 The [caller test](ownership.md#borrowing-through-two-named-views) checks every parent interval in an eight-byte allocation. For each parent it tries child intervals with local endpoints from 0 through 9, under both shared and exclusive access. It compares each decision with the child’s position in the original allocation. For every accepted pair it also checks one-byte writes through the allocation and through the parent.
 
+A loan can cover more bytes than its holder returns. For a [view from either input](ownership.md#lending-bytes-from-a-view-with-either-source), first establish the child’s bounds within the actual view. The [translation proof](../examples/ViewOffsets.agda) adds the view’s base to the local offset, preserves the allocation and source, and shows that taking two slices in succession gives the same location as adding the two offsets. A write disjoint from both potential sources remains disjoint from the child.
+
 ## Borrows in deferred computations
 
 A deferred computation that borrows a region carries that borrow for as long as it can still access the region. This includes access by a continuation or by another usable copy of the description. A function may return the computation if the caller can keep the borrow valid through its use.

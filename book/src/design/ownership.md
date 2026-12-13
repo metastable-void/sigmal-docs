@@ -470,7 +470,19 @@ Release the result and the caller can write local byte 1 through `right` again. 
 
 The [Rust fixture](../examples/usage-contracts.rs) keeps each loan in its parent’s coordinates. The caller supplies the allocation bounds. The fixture checks the two loans against other uses of `A`. Borrowing their bytes checks the [range and access](region-borrows.md#reborrowing-a-range) against each view. Moving a view to a fresh binding carries its parent loan with it.
 
-The fixture assumes the caller has established which values are byte views. To borrow bytes through a binding that holds a loan, supply an explicit window within one known, unconditional range held until release. A whole-handle borrow gives no byte offsets. A ticket awaiting completion cannot serve as the parent. A result with two possible sources keeps both loans, but this model cannot lend its bytes again until the caller establishes a single source. In the [saved result experiment](#a-saved-result-in-a-consuming-match), a consuming match can identify the source when the producer’s contract assigns a different source to each outcome.
+The caller supplies a window that it has proved fits the actual byte view. A whole-handle borrow gives no byte offsets. A ticket awaiting completion cannot serve as a parent. For a [saved result](#a-saved-result-in-a-consuming-match), the caller first needs a checked match to establish which loans apply to its payload.
+
+#### Lending bytes from a view with either source
+
+Suppose a chooser keeps shared loans on `A[1,5)` and `A[6,10)`. It promises a result within one of those ranges. On this call it returns `A[8,10)`. Its local byte 1 is allocation byte 9. The two loans each cover four bytes, yet the result has no local byte 2.
+
+A caller who can establish that the result has at least two bytes may borrow its local byte 1 without learning which input supplied it. The child holds a loan on the result. The result keeps both original loans, so writing byte 5 through `A` remains possible while writing byte 9 conflicts. After the child’s loan ends, releasing the result ends both original loans.
+
+The [offset proof](../examples/ViewOffsets.agda) gives the exact bound when the contract permits every subview of either input with at least `n` bytes. Assume at least one result satisfies the contract. A local interval `[i,j)` fits every permitted result exactly when `j ≤ n`. To see why, shorten any permitted result to its first `n` bytes. That prefix still satisfies the contract. With no positive length guarantee, only `[0,0)` fits every possibility. Checking the actual length can establish a stronger bound for one call.
+
+The [Rust model](../examples/usage-contracts.rs) takes the checked two-byte window separately from the two four-byte loans. It assumes that the producer accounted for the actual source. It checks each loan the binding holds, including those retained across a branch join. Each loan must grant the requested access unconditionally until release. For a window `[i,j)`, each retained range must have a known length of at least `j` bytes. That check alone cannot establish the result’s length. These checks can conservatively reject a view with an unrelated retained loan. The model still requires a single loan for an exclusive reborrow.
+
+A further test passes a choice between `a` and `b` to a second chooser along with `c`. Dropping a ticket for a pending read through the second result keeps all three owners live. Once the executor confirms quiescence, the caller can release the views from child to parent.
 
 #### When success and failure borrow different inputs
 
