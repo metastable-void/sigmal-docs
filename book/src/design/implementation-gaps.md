@@ -350,6 +350,8 @@ sh book/src/examples/check-rust-tests.sh
 
 The script finds the Rust examples containing `#[test]` and builds them in a temporary directory. It links the [row provider](embedded-backend-tests.md#borrowing-a-row-in-rust) and [C reader test](compiler-library.md#locating-a-diagnostic-in-source) with their respective Rust fixtures. Set `CC` to select the C compiler.
 
+To run individual examples from a copy of the book, keep [cbor-items.rs](../examples/cbor-items.rs) beside [layout-description.rs](../examples/layout-description.rs), [binding-description.rs](../examples/binding-description.rs) or [proof-package.rs](../examples/proof-package.rs). Each uses the same CBOR encoder and decoder. The proof package also needs [proof-records.rs](../examples/proof-records.rs).
+
 The [exhaustive binary32 square-root test](core/software-square-root.md#running-the-example) runs separately. The [source proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) also runs the [three-unit identity test](compile-units.md#reading-the-three-units-from-source) and the [handle forwarding test](ownership.md#checking-the-forwarding-chain-from-source). The [native and Wasm callers](option-wire.md#running-the-callers-from-the-sigmal-source) have their own commands.
 
 ## Replaying the proof fixtures
