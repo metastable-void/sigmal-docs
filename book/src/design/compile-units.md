@@ -79,7 +79,7 @@ The script compares the inferred types of `number`, `Selected` and `again` with 
 
 In the first row, returning `again answer` instead moves the conversion to that call. It still fails with both bodies hidden. Exposing the level-1 body makes both versions check. Without the level-0 body the value calls remain unreduced. The script hides individual specializations to isolate these dependencies. The source imports one function.
 
-With both bodies present and [zero steps per reduction request](core/kernel.md#checking-raw-input), the first three bindings still check. The annotated fourth binding leaves the check unfinished. At an allowance of 20 it passes.
+With both bodies present and zero steps per reduction request, the first three bindings still check. The annotated fourth binding leaves the check unfinished. At 20 steps per request the full client returns `3`. The [Agda proof](core/kernel.md#computing-the-result-after-checking-local-bindings) covers every larger allowance too. Returning `Selected` after the first three bindings fails at all these allowances. The bindings are valid, but `Selected` is a type and the consumer expects a `Count`.
 
 Now omit `answer`, return `number`, and insert two discards after `Selected`.
 

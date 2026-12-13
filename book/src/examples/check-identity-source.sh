@@ -827,6 +827,8 @@ open import UniformFieldLevels using (normal; standard; transferResult)
 open import FamilyConstructors using (Result; ready; invalid; unfinished; _>>=_)
 open import SourceLets using (Body; inferred; written; return′; assign; module Using)
 open Using 20 using (elaborate)
+open import WellFounded using (_≤_)
+import SourceBudget as B
 import HeaderBindings as H
 import ClosedSymbols as Symbols
 
@@ -872,7 +874,7 @@ only-small = param visible (unaryType 1)
 neither = param assumed (unaryType 1)
 
 run : Context → Body → Result Term
-run Γ b = elaborate Γ b >>= normal 20 Γ (var 4)
+run Γ b = B.evaluate 20 Γ (var 4) b
 three = threeAt (var 3) (var 2)
 call = App (App (var 1) (var 4))
 
@@ -969,6 +971,16 @@ discard-stuck = refl
 discard-invalid : run both BadDiscard.client ≡ invalid
 discard-invalid = refl
 
+-- Exercise all three points at which this client can finish.
+larger : ∀ k → 20 ≤ k → B.evaluate k both (var 4) client ≡ ready three
+larger k le = B.preserve 20 k le both (var 4) client (λ ()) ∙ value
+
+bad-result : ∀ k → 20 ≤ k → B.evaluate k both (var 4) WrongResult.client ≡ invalid
+bad-result k le = B.preserve 20 k le both (var 4) WrongResult.client (λ ()) ∙ wrong-result
+
+bad-binding : ∀ k → 20 ≤ k → B.evaluate k both (var 4) BadDiscard.client ≡ invalid
+bad-binding k le = B.preserve 20 k le both (var 4) BadDiscard.client (λ ()) ∙ discard-invalid
+
 prefix-without-reduction : Using.elaborate 0 both Prefix.client ≡ ready (expected (var 2))
 prefix-without-reduction = refl
 
@@ -1018,7 +1030,7 @@ atBrand i = App (var i) (var 2)
 
 fromImport : Result H.Bindings → Body → Result Term
 fromImport resolved t = resolved >>= λ b →
-  elaborate (linked (Δ b)) (assign (move b) t) >>= normal 20 (linked (Δ b)) (atBrand 5)
+  B.evaluate 20 (linked (Δ b)) (atBrand 5) (assign (move b) t)
 
 original = H.resolve (Symbols.local 1) H.numbers
 reordered = H.resolve (Symbols.local 2) H.reversed

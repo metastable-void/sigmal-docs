@@ -197,13 +197,30 @@ Replaying `f x` at `U 0` needs one unfolding to expose the product at `F`. Check
 For the finite function fragment, the same two properties hold for arbitrary inputs to this checker.
 
 - Once a bounded run finishes, increasing the allowance for each request preserves its verdict and evidence. This holds for both acceptance and rejection and requires no assumption about unfinished runs.
-- Given [termination of normalization on formed types](finite-normalization.md#typing-the-translation), every fixed inference or replay reaches the unrestricted answer at some finite allowance and keeps it at every larger allowance. Replay includes validating the supplied context. The input term or claimed type can be ill typed.
+- Given [strong normalization of formed types](finite-normalization.md#typing-the-translation), every fixed inference or replay reaches the unrestricted answer at some finite allowance and keeps it at every larger allowance. Replay includes validating the supplied context. The input term or claimed type can be ill typed.
 
 The [Agda proof](../../examples/ReplayBudget.agda) follows the conversion questions asked by the [executable checker](../../examples/FunctionChecking.agda). The checker builds its requests by structural recursion over the raw context and term. Each path through the request tree is finite. Each question carries the typing evidence for its inputs. A successful answer determines the next question. A negative answer refutes a prerequisite and ends that branch. To construct a sufficient allowance, take the maximum of the bound for the current question and the bound for the continuation selected by its answer. Exhaustion supplies neither answer. This gives a bound for this derivation without assuming one allowance suffices for every source program.
 
 The evidence comparison is between two executions of the same checker. Another implementation can use a different normalization strategy and produce its own checked evidence. Step counts in the example apply to the fixture’s reduction strategy.
 
 For any allowance fixed independently of the input, a closed expected type can exhaust it even when its normal form is `U 1`. Start with `T₀ = U 1` and write `Tₙ₊₁ = let X : U 2 = Tₙ in X`, with each `Tₙ` standing for the whole preceding term. Every `Tₙ` has type `U 2`. Contracting the outer let of `Tₙ₊₁` exposes `Tₙ` in one step, so the fixture’s normalizer takes exactly *n* steps to reach `U 1` from `Tₙ`. At three steps per request, replaying either `U 0` or `U 1` against `T₄` is incomplete. At four, replay accepts `U 0` and rejects `U 1`. [Proof for arbitrary alias depth and both replay cases](../../examples/FunctionNormalization.agda)
+
+#### Computing the result after checking local bindings
+
+Consider a unit that binds `X` to a universe and returns that universe without referring to `X`.
+
+```sigmal
+X = $ { 0 };
+$ { 0 }
+```
+
+In the finite function fragment, the checker infers `U 1` for `X` and accepts `let X : U 1 = U 0 in U 0` at `U 1` without reducing anything. A caller that asks for the value still needs one let contraction. At zero steps the computation is unfinished. At one it returns `U 0`.
+
+The [proof for resolved bodies](../../examples/SourceBudget.agda) starts with a fixed context, a sequence of inferred or annotated bindings, a final expression and an expected type. Increasing the allowance preserves the exact core term produced by [binding inference](../../examples/SourceLets.agda). The kernel checks that term at the expected type before computing its value. Once this process rejects the input or returns a normal form, every larger allowance gives the same result.
+
+Under the [strong normalization premise](finite-normalization.md#typing-the-translation), some finite allowance suffices for each such input. Take the largest allowance needed by any check along that path, including the final computation if the checks succeed. This covers a bad context or a bad binding as well as a bad final expression. Parsing and name resolution precede the proof.
+
+Why does a premise about types cover the last computation? For any `t : A`, the term `let x : A = t in U 0` is itself a type in `U 1`. Every reduction of `t` can also run inside that initializer. Strong normalization of all formed types therefore implies strong normalization of every well-typed term in this fragment. Knowing only that one strategy can discard the unused binding would tell us nothing about reductions of `t`.
 
 ## Worked judgments
 
