@@ -9,13 +9,8 @@ open import FunctionTyping
 open Formed
 open import Agda.Builtin.Sigma using (Σ; _,_; fst; snd)
 
-data Judgment (E P : Set) : Set where
-  yes : P → Judgment E P
-  no : (P → Empty) → Judgment E P
-  incomplete : E → Judgment E P
-
-Decide : Set → Set
-Decide = Judgment Empty
+open import Agda.Builtin.Bool using (false)
+open import RawEquality false public using (Judgment; yes; no; incomplete; Decide)
 
 Typed : Context → Term → Set
 Typed Γ t = Σ Term (λ A → Γ ⊢ t ∶ A)

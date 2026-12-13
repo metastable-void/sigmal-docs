@@ -535,6 +535,30 @@ Repeat this argument along both reduction paths. Together with [confluence at fi
 
 It follows that convertible literals have convertible annotations. For every key occurring exactly once on one side, that key occurs exactly once on the other side and the two initializers convert. This holds in both directions. A free variable still cannot convert to a literal. For two record-free terms the exchanges have no effect, so β and `let` still suffice. [Product injectivity](kernel.md#what-conversion-of-two-products-tells-the-checker) also survives exchanges inside the domain and codomain. The proof supplies no termination bound for finding the two paths.
 
+### Comparing terms after reduction
+
+How can a checker tell whether two normal forms differ only in literal entry order? Consider a literal `b` with the entries `[(right, y), (left, x)]` and an identity function. The [executable comparison](../../examples/RecordConversion.agda) can compare the following raw terms with a finite step allowance per side.
+
+| Left | Right | Allowance | Result |
+| --- | --- | ---: | --- |
+| `b` | The same literal with `left` first | 0 | Convert |
+| `(λ z. z) b.left` | `x` | 1 | Incomplete |
+| `(λ z. z) b.left` | `x` | 2 | Convert |
+| `(λ z. z) b.left` | `y` | 2 | Differ |
+
+The fixture expands local definitions before counting steps. It searches the children of a term from left to right before trying the outer redex. In the example it projects `x`, then contracts the application. A finished comparison stays finished with the same evidence at every larger allowance.
+
+Once both sides have stopped reducing, the checker [sorts literal entries](../../examples/EntrySort.agda) by resolved key throughout each term. It includes entries inside annotations and under binders. It leaves declaration order alone. The final [structural comparison](../../examples/RawEquality.agda) includes every annotation and binder reference.
+
+Two facts justify the [sorting test](../../examples/CanonicalEntries.agda).
+
+1. Each term reaches its sorted form by exchanges. Inserting an entry moves it past smaller keys only. A checked term therefore keeps its type.
+2. Exchanging two distinct keys gives the same sorted form. Inserting those entries in either order gives identical results, even if the remaining list contains duplicates.
+
+Equal sorted forms therefore witness exchange. Conversely, if the original terms convert, their normal forms can differ only by exchanges. Different sorted forms rule this out. A term that still has a redex at the limit gives an incomplete check.
+
+These statements about exchange hold even on malformed input. For example, sorting `[(1, x), (0, z), (1, y)]` puts `0` first and keeps `x` before `y`. No exchange can reverse those two entries with key `1`. Projection at that key has no raw step. [Typing](#typing-the-projection-and-its-reduct) rejects the duplicate before a program can use the literal.
+
 ## Why literal projection preserves types
 
 Let `r` be a literal checked at a record type with field types `Aᵢ`, binders `xᵢ`, and keys `kᵢ`. For field *i*, introduction checks the initializer `vᵢ` at `Aᵢ[vⱼ/xⱼ]` for all earlier fields *j*. Projection assigns `get r kᵢ` the type `Aᵢ[(get r kⱼ)/xⱼ]` over those same fields. Each earlier projection reduces to its initializer. By conversion under the field type, the two types agree. The reduct `vᵢ` therefore checks at the projection’s type. The argument proceeds in the declared dependency order, even if the literal lists its entries by key in a different order.
