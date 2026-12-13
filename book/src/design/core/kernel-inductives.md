@@ -249,6 +249,26 @@ After normalization the fixture handles zero, `u`, and any finite sequence of su
 
 This check covers `More` with one uniform level parameter. It assumes the recorded split and leaves general field telescopes and levels containing a stuck recursor to the full declaration checker. [Scope of a level in a proof package](../checked-interfaces.md#a-level-that-is-a-term)
 
+#### A level chosen by two flags
+
+Assume the standard `Bool`, `Nat`, and successor `S`, and an outer parameter `F : Bool -> Bool -> Nat`. Each pair of flags selects one universe for all the types in a list.
+
+```sigmal
+Types = \ (left : Bool) (right : Bool) (len : Nat) -> $ { S (F left right) } = #{
+    End : Types left right 0;
+    More : \ (k : Nat) (A : $ { F left right }) (rest : Types left right k) ->
+             Types left right (S k);
+};
+```
+
+The uniform parameters are `left` and `right`. The checker can form the header without trying any flag values. The codomain `$ { S (F left right) }` lives at `S (S (F left right))`, independent of `len`. Closing it over `right` leaves a [finite symbolic bound](universes.md#a-symbolic-bound-over-a-finite-enumeration), so the checker can close that bound over `left` by the same rule.
+
+Check storage with both flags fixed. This part of the check works even for parameters with infinitely many possible values. The field `k` has type `Nat` at level zero. The type of `A` lives at `S (F left right)`, as does `Types left right k`. Changing the tail to `Types right left k` fails the parameter check even if `F` always returns zero.
+
+Changing only the field to `A : $ { F right left }` fails the storage check. With `F` unknown, the two applications do not convert. For example, let `F` return zero when its first argument is false and one when it is true. At `left = Bool.False` and `right = Bool.True`, the declared level is one and the field needs two. Comparing the largest levels over all pairs would miss this error.
+
+The [fixture](../../examples/UniformFieldLevels.agda) assumes the tail has passed the parameter check. It accepts the shared expression `F left right` under `k` and rejects a result level that still mentions `len`. Its comparison handles one shared expression, so it reports `unavailable` for `F right left` and for a field `A : $ { k }`. Separate proofs rule out both declarations. In the second case, take `k` equal to the declared level. The field needs its successor.
+
 #### Storing an element or a type
 
 In `TreeOf`, the caller chooses the type `A` once for the entire tree. A fork has a fallback tree and a function that chooses a tree for each element of `A`.

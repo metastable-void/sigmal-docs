@@ -6,12 +6,12 @@ open import FunctionTerms
 open import FunctionConversion using (U; Empty)
 open import FunctionTyping using (Context; nil; param)
 open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
-open import FunctionNormalization using (bounded; NormalAt; complete; exhausted; module WithBudget)
+open import FunctionNormalization using (termEq; bounded; NormalAt; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
 open import LevelModel using (_≤_; z≤; s≤; ≤-refl; max)
 
--- Normal levels over one parameter, after resolving the standard Nat constructors.
+-- Normal levels over one shared expression, with the standard Nat constructors resolved.
 data Height : Set where
   bottom uniform : Height
   next : Height → Height
@@ -74,7 +74,6 @@ compare (next h) (next e) with compare h e
 -- Under u the next binder is len in the result, k in the More fields.
 standard = param (param (param nil (U 0)) (var 0)) (Pi (var 1) (var 2))
 shared = param standard (var 2)
-withNat = param shared (var 3)
 
 open ReplayEvidence.Interface using (contextOK; resultTerm)
 
@@ -86,18 +85,28 @@ normal fuel ctx ty t with WithBudget.replay fuel ctx ty t
 ...   | exhausted _ = unfinished
 ...   | complete nf = ready (NormalAt.value nf)
 
-height : Term → Result Height
-height (var 2) = ready bottom
-height (var 0) = ready uniform
-height (App (var 1) t) = height t >>= λ h → ready (next h)
-height _ = unavailable
+-- The successor slot i is followed by zero. The shared term is neutral.
+atom : Nat → Term → Term → Result Height
+atom i base t with termEq t (var (suc i)) | termEq t base
+... | yes _ | _ = ready bottom
+... | no _ | yes _ = ready uniform
+... | no _ | no _ = unavailable
 
--- The term may mention the last binder before normalization.
-underNat : Nat → Term → Result Height
-underNat fuel t =
-  normal fuel withNat (var 4) t >>= λ nf →
+heightAt : Nat → Term → Term → Result Height
+heightAt i base (App f a) with termEq f (var i)
+... | yes _ = heightAt i base a >>= λ h → ready (next h)
+... | no _ = atom i base (App f a)
+heightAt i base t = atom i base t
+
+-- The term may mention the last Nat binder before normalization.
+dropLast : Nat → Context → Term → Term → Result Term
+dropLast fuel Γ N t =
+  normal fuel (param Γ N) (ren suc N) t >>= λ nf →
   fromMaybe (smaller 0 nf) >>= λ kept →
-  normal fuel shared (var 3) kept >>= height
+  normal fuel Γ N kept
+
+underNat : Nat → Term → Result Height
+underNat fuel t = dropLast fuel shared (var 3) t >>= heightAt 1 (var 0)
 
 -- More (k : Nat) (A : U t) (rest : Tele p k), for the recorded split [u | len].
 -- t and p are resolved in u,k. This template does not let p depend on A.
@@ -119,10 +128,13 @@ record Checked : Set where
     result carrier : Height
     fits : Storage result carrier
 
-more : Height → Height → Height → Result Checked
-more e t uniform with storage? e t
+storeType : Height → Height → Result Checked
+storeType e t with storage? e t
 ... | yes p = ready (checked e t p)
 ... | no _ = invalid
+
+more : Height → Height → Height → Result Checked
+more e t uniform = storeType e t
 more e t _ = invalid
 
 check : Nat → Term → Term → Term → Result Checked
@@ -191,6 +203,66 @@ out-of-fuel = refl
 
 ill-typed-argument : check 1 (App discard (var 4)) u u ≡ invalid
 ill-typed-argument = refl
+
+-- The level expression can be an application in the parameter context.
+module TwoFlags where
+  open import Agda.Builtin.Bool using (Bool; true; false)
+
+  -- N, Z, S, Bool, F : Bool → Bool → N, left, right.
+  flags = param standard (U 0)
+  withF = param flags (Pi (var 0) (Pi (var 1) (var 5)))
+  params = param (param withF (var 1)) (var 2)
+  base = App (App (var 2) (var 1)) (var 0)
+
+  -- In the extended scope the last binder is len for e, k for t.
+  expression = ren suc base
+  swapped = App (App (var 3) (var 1)) (var 2)
+  raise = App (var 5)
+
+  -- Assume the recursive child has already passed the uniformity check.
+  fields : Nat → Term → Term → Result Checked
+  fields fuel e t =
+    dropLast fuel params (var 6) e >>= λ result →
+    normal fuel (param params (var 6)) (var 7) t >>= λ carrier →
+    heightAt 5 expression (ren suc result) >>= λ h →
+    heightAt 5 expression carrier >>= storeType h
+
+  good : levels (fields 0 (raise expression) expression) ≡ ready (next uniform ∷ uniform ∷ [])
+  good = refl
+
+  missing-successor : fields 0 expression expression ≡ invalid
+  missing-successor = refl
+
+  erased = Lam (var 7) (var 8) (ren suc expression)
+
+  alias : fields 1 (raise expression) (App erased k) ≡ fields 0 (raise expression) expression
+  alias = refl
+
+  stalled : fields 0 (raise expression) (App erased k) ≡ unfinished
+  stalled = refl
+
+  bad-argument : fields 1 (raise expression) (App erased (var 1)) ≡ invalid
+  bad-argument = refl
+
+  escaping : fields 0 (raise k) expression ≡ invalid
+  escaping = refl
+
+  different-base : fields 0 (raise expression) swapped ≡ unavailable
+  different-base = refl
+
+  depends-on-length : fields 0 (raise expression) k ≡ unavailable
+  depends-on-length = refl
+
+  no-length-bound : ∀ n → (∀ m → suc m ≤ n) → Empty
+  no-length-bound n fits = tooHigh (fits n) refl
+
+  first : Bool → Bool → Nat
+  first false _ = 0
+  first true  _ = 1
+
+  reversed : (∀ (f : Bool → Bool → Nat) x y → suc (f y x) ≤ suc (f x y)) → Empty
+  reversed fits with fits first false true
+  ... | s≤ ()
 
 -- Self stands for a checked application with the unchanged parameters.
 -- A domain here cannot itself contain a recursive occurrence.
