@@ -455,6 +455,36 @@ The producer must trace the returned borrow to a permitted input. Matching an al
 
 Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. Whether the first profile will publish a more precise borrow contract for each constructor remains open.
 
+#### When success and failure borrow different inputs
+
+Suppose `a` is the sole entry in a set and `b` is a search key. Each owns a byte handle of type `H`. The lookup borrows both handles and compares their bytes with `sameByte`. On a hit it lends the stored entry. On a miss it returns the borrowed search key as a diagnostic. Either loan lasts until the caller releases the result.
+
+```sigmal
+lookup = \ (entry : H) (key : H) -> Result H H = ^ sameByte entry key {
+    True => Result.Ok H H entry;
+    False => Result.Err H H key;
+};
+^ lookup a b {
+    Ok(hit) => &{ owner = pass b; mark = tag hit; };
+    Err(miss) => &{ owner = pass a; mark = tag miss; };
+}
+```
+
+The [contract](#writing-and-publishing-a-usage-contract) already describes success and failure separately. Suppose the checker can associate the arms of this direct match with those two outcomes. With independent owners `a` and `b` and no other loans, the caller can move one owner before reading the other.
+
+| Checked outcome | Retained loan | Move allowed before the read |
+| --- | --- | --- |
+| Success | Parameter 0, the stored entry | `pass b` |
+| Failure | Parameter 1, the search key | `pass a` |
+
+Returning `key` on a hit would break the success contract even though the bytes agree. Keeping just the view from each arm loses the outcome. At the join the caller must keep both possible sources live.
+
+Even disjoint bytes can belong to one allocation. In that case neither arm can move the whole owner. When the entry itself borrows from either of two sources, a hit keeps both live. A miss lets the caller release the entry view and move its two owners while the diagnostic still borrows the independent key.
+
+The [Rust caller model](../examples/usage-contracts.rs) checks these permissions from the supplied outcomes. In the [separate Rust crates](../examples/returned-view.txt), giving the two inputs separate lifetimes permits both moves. A wrapper that ties both inputs and both payloads to one lifetime makes the same client fail.
+
+The open question is how the usage checker establishes which outcome an arm represents, especially when a caller saves a result before matching it. The model starts with the two exit states. A constructor name alone gives no such evidence.
+
 #### Returning a position and borrowing it later
 
 A chooser can return just a side and a byte offset. Its interface takes two shared RAM views for the duration of the call and retains neither. The result contains an ordinary `Nat` in either constructor. A client can move both owners after the call and use the position with their new bindings.

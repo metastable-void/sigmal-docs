@@ -18,6 +18,10 @@ pub fn larger<'view>(views: Views<'view, 'view>) -> &'view u8 {
     }
 }
 
+pub fn lookup<'a, 'b>(entry: &'a u8, key: &'b u8) -> Result<&'a u8, &'b u8> {
+    if entry == key { Ok(entry) } else { Err(key) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Position {
     Left(usize),
@@ -40,7 +44,11 @@ pub fn same_left<'left, 'right>(views: Views<'left, 'right>) -> &'left u8 {
     pick::larger(Views { left: views.left, right: views.left })
 }
 
-pub use pick::{Position, choose_position, larger};
+pub use pick::{Position, choose_position, larger, lookup};
+
+pub fn tied<'a>(entry: &'a u8, key: &'a u8) -> Result<&'a u8, &'a u8> {
+    lookup(entry, key)
+}
 
 pub fn flipped(a: &[u8], b: &[u8]) -> Position {
     match choose_position(b, a) {
@@ -49,9 +57,16 @@ pub fn flipped(a: &[u8], b: &[u8]) -> Position {
     }
 }
 //--- client.rs
-use forward::{Views, larger, same_left, swapped};
+use forward::{Views, larger, lookup, same_left, swapped};
 
 struct Owner(u8);
+
+fn take_other(entry: Owner, key: Owner) -> (Owner, u8) {
+    match lookup(&entry.0, &key.0) {
+        Ok(hit) => (key, *hit),
+        Err(miss) => (entry, *miss),
+    }
+}
 
 fn read_after_move(a: Owner, b: Owner) -> (Owner, u8) {
     let view = swapped(Views { left: &a.0, right: &b.0 });
@@ -68,6 +83,15 @@ fn read_before_moves(a: Owner, b: Owner) -> (Owner, Owner, u8) {
 }
 
 fn main() {
+    let (entry, key) = (Owner(7), Owner(7));
+    assert!(std::ptr::eq(lookup(&entry.0, &key.0).unwrap(), &entry.0));
+    let (other, mark) = take_other(entry, key);
+    assert_eq!((other.0, mark), (7, 7));
+    let (entry, key) = (Owner(7), Owner(11));
+    assert!(std::ptr::eq(lookup(&entry.0, &key.0).unwrap_err(), &key.0));
+    let (other, mark) = take_other(entry, key);
+    assert_eq!((other.0, mark), (7, 11));
+
     let (moved, mark) = read_after_move(Owner(7), Owner(11));
     assert_eq!((moved.0, mark), (7, 11));
 
@@ -142,7 +166,12 @@ sed 's/let moved = a;/let moved = b;/' client.rs > move_source.rs
 sed '/let view = swapped/s/right: &b[.]0/right: \&a.0/' client.rs > same_owner.rs
 sed 's/let view = swapped/let view = larger/' client.rs > either_left.rs
 sed 's/let moved = a;/let moved = b;/' either_left.rs > either_right.rs
-for src in move_source.rs same_owner.rs either_left.rs either_right.rs; do
+sed 's/Ok(hit) => (key,/Ok(hit) => (entry,/' client.rs > take_entry.rs
+sed 's/Err(miss) => (entry,/Err(miss) => (key,/' client.rs > take_key.rs
+sed '/match lookup/s/&key[.]0/\&entry.0/' client.rs > shared_owner.rs
+sed 's/match lookup(/match forward::tied(/' client.rs > tied.rs
+for src in move_source.rs same_owner.rs either_left.rs either_right.rs \
+           take_entry.rs take_key.rs shared_owner.rs tied.rs; do
     if client "$src" > "$src.log" 2>&1; then
         echo "unexpectedly accepted $src" >&2
         exit 1
@@ -153,7 +182,9 @@ done
 sed "s/-> &'right u8/-> \&'left u8/" forward.rs > wrong_origin.rs
 sed 's/pick::pick(Views/pick::larger(Views/' forward.rs > narrowed.rs
 sed 's/left: views.left, right: views.left/left: views.left, right: views.right/' forward.rs > distinct_inputs.rs
-for src in wrong_origin.rs narrowed.rs distinct_inputs.rs; do
+sed 's/Ok(entry)/Ok(key)/' pick.rs > wrong_hit.rs
+sed 's/Err(key)/Err(entry)/' pick.rs > wrong_miss.rs
+for src in wrong_origin.rs narrowed.rs distinct_inputs.rs wrong_hit.rs wrong_miss.rs; do
     if rustc --edition=2024 --crate-type=rlib "$src" --extern pick=libpick.rlib > "$src.log" 2>&1; then
         echo "unexpectedly accepted $src" >&2
         exit 1

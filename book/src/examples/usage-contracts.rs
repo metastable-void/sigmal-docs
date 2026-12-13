@@ -1500,6 +1500,48 @@ mod tests {
     }
 
     #[test]
+    fn a_lookup_borrows_the_entry_on_success_and_the_key_on_failure() {
+        let mut lookup = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared)]);
+        lookup.failure = contract(&lookup.uses, &[(1, Shared)]).success;
+        let take = contract(&[Use::Move], &[]);
+        let inspect = contract(&[borrow(Shared)], &[]);
+        let caller = owner(&["entry", "key"]);
+        let (ok, err) = caller.call(&lookup, &["entry", "key"], "view").unwrap();
+        for (arm, borrowed, free) in [(&ok, "entry", "key"), (&err, "key", "entry")] {
+            assert_eq!(arm.call(&take, &[borrowed], "m").unwrap_err(), format!("{borrowed} is borrowed by view"));
+            let (after, _) = arm.call(&take, &[free], "m").unwrap();
+            after.call(&inspect, &["view"], "tag").unwrap();
+        }
+
+        // Return just the view from either arm. The caller has lost the outcome.
+        let mut joined = ok.join(&err).unwrap();
+        for name in ["entry", "key"] {
+            assert_eq!(joined.call(&take, &[name], "m").unwrap_err(), format!("{name} is borrowed by view"));
+        }
+        joined.release("view").unwrap();
+        joined.call(&take, &["entry"], "m").unwrap();
+        joined.call(&take, &["key"], "m").unwrap();
+
+        // A successful reborrow keeps both possible sources of the entry in play.
+        let either = contract(&lookup.uses, &[(0, Shared), (1, Shared)]);
+        let (state, _) = owner(&["a", "b", "key"]).call(&either, &["a", "b"], "entry").unwrap();
+        let (mut ok, mut err) = state.call(&lookup, &["entry", "key"], "view").unwrap();
+        assert_eq!(ok.release("entry").unwrap_err(), "entry is borrowed by view");
+        err.release("entry").unwrap();
+        for name in ["a", "b"] {
+            assert_eq!(ok.call(&take, &[name], "m").unwrap_err(), format!("{name} is borrowed by entry"));
+            err.call(&take, &[name], "m").unwrap();
+        }
+
+        // Disjoint bytes still belong to one owner.
+        let at = |base| Arg::Window { owner: "entry", base, length: 1 };
+        let (ok, err) = caller.apply(&lookup, &[at(0), at(1)], "view").unwrap();
+        for arm in [ok, err] {
+            assert_eq!(arm.call(&take, &["entry"], "m").unwrap_err(), "entry is borrowed by view");
+        }
+    }
+
+    #[test]
     fn a_view_with_one_or_two_possible_sources() {
         let consume = contract(&[Use::Move], &[]);
         let read = contract(&[borrow(Shared)], &[]);
