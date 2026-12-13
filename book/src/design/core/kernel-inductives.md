@@ -364,11 +364,36 @@ tree = StepTree.Step 0 (&{
 
 In the `Step` arm, `r.x` has type `r.B` and `r.choose` accepts that type. The example returns `StepTree.Leaf 0`. For a motive `P`, the [induction hypothesis](#generating-the-branch-hypotheses) for the whole record takes `b : r.B` and returns a result of type `P (r.choose b)`. The [Agda model](../../examples/PositiveFields.agda) uses this hypothesis at `r.x` to count the steps along the selected path.
 
-The three component types have levels `S u`, `u`, and `max(u, S u)`. Their maximum is `S u`. Lowering the family level to `u` fails because the record stores `B` itself. If a constructor binds the record as `r`, a later field can use `r.B`. The local name `B` ends with the record.
+The three component types have levels `S u`, `u`, and `max(u, S u)`. Their maximum is `S u`. Lowering the family level to `u` fails because the record stores `B` itself.
 
 A record without a child can have a lower level. Given uniform parameters `u : Nat` and `A : $ { u }`, the type `&{ x : A; T : $ { 0 }; }` has level `max(u, 1)`. It fits at `S u`. Checking against `u` fails at zero, and checking against one fails at two. The checker keeps the maximum because neither a constant nor a fixed number of successors of `u` gives both answers.
 
-To check `max(a, b)` against a common upper bound `e`, check `a` and `b` separately against `e`. The empty record contributes zero. The [storage fixture](../../examples/UniformFieldLevels.agda) proves both directions of this test for nested maxima. The inputs and bound here are constants or expressions built from `u` by applying successor zero or more times. The fixture resolves earlier type fields in each record and assumes distinct keys and checked recursive applications. Its function fields end in a child. It leaves projections in field types and [levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) to separate checks.
+To check `max(a, b)` against a common upper bound `e`, check `a` and `b` separately against `e`. The empty record contributes zero. The [storage fixture](../../examples/UniformFieldLevels.agda) proves both directions of this test for nested maxima. The inputs and bound here are constants or expressions built from `u` by applying successor zero or more times. The fixture resolves earlier type fields in each record and assumes distinct keys and checked recursive applications. Its function fields end in a child.
+
+#### Projecting a type from an earlier field
+
+Let `r : &{ B : $ { u }; }` be a uniform parameter of a family `D u r`. A constructor can store `x : r.B` and `choose : r.B -> D u r` at level `u`. The caller chooses `r` once for the family. Each node stores an element and a function.
+
+In `SplitTree`, each step chooses its own `r`. The constructor stores the record first, so the family needs level `S u`.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+S = .successor;
+SplitTree = \ (u : Nat) -> $ { S u } = #{
+    Leaf;
+    Step : \ (r : &{ B : $ { u }; }) (x : r.B) (choose : r.B -> SplitTree u) ->
+             SplitTree u;
+};
+step = SplitTree.Step 0 (&{ B = Nat; });
+tree = step 7 (\ (_x : Nat) -> SplitTree 0 = SplitTree.Leaf 0);
+^ tree { Leaf => SplitTree.Leaf 0; Step(r, x, choose) => choose x; }
+```
+
+After the first two arguments to `SplitTree.Step`, the [projection](kernel-records.md#formation-introduction-and-projection) of `B` reduces to `Nat`. In the match arm, the contents of `r` can be unknown. The argument `x` and the domain of `choose` still refer to the same `r.B`, so `choose x` checks. This unit returns `SplitTree.Leaf 0`. Given another parameter `s` of the same record type, the level of `s.B` is also `u`. That alone cannot justify passing an element of `s.B` to `choose`.
+
+The [storage fixture](../../examples/UniformFieldLevels.agda) follows projections from a parameter or earlier field through nested records to a field declared at a universe. In the type of `x`, the nearest binder is `r`. In the type of `choose`, the checker must look past `x` to reach `r`. Each projection uses the position of its key in that particular record. [Exchanging independent fields](kernel-records.md#exchanging-independent-fields) can change these positions.
+
+This check starts after key resolution. It computes a level only. It covers neither applications such as `r.F x` nor [levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record).
 
 ### Checking strict positivity
 

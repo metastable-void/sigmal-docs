@@ -420,23 +420,32 @@ module TreeFields where
   data Plain : Set where
     nat : Plain
     sort : Height → Plain
-    ref : Nat → Plain
+    path : Nat → List Nat → Plain
+
+  pattern ref i = path i []
 
   data Field : Set where
     ordinary : Plain → Field
     children : List Plain → Field
     row : List Field → Field
 
-  -- The nearest binder has index zero. Only a binder declared at a sort names a type.
-  lookup : List Field → Nat → Result Height
-  lookup (ordinary (sort h) ∷ _) zero = ready h
+  -- Context slots count from the nearest binder. Record slots count from
+  -- the first field after resolving keys against this particular row.
+  lookup : List Field → Nat → Result Field
+  lookup (f ∷ _) zero = ready f
   lookup (_ ∷ rest) (suc i) = lookup rest i
   lookup _ _ = invalid
+
+  -- Only the outer u occurs in a Height, so no row binder needs substitution.
+  typeAt : List Nat → Field → Result Height
+  typeAt [] (ordinary (sort h)) = ready h
+  typeAt (i ∷ is) (row fs) = lookup fs i >>= typeAt is
+  typeAt _ _ = invalid
 
   levelOf : List Field → Plain → Result Height
   levelOf Γ nat = ready bottom
   levelOf Γ (sort h) = ready (next h)
-  levelOf Γ (ref i) = lookup Γ i
+  levelOf Γ (path i is) = lookup Γ i >>= typeAt is
 
   boundedAt : ∀ e h → Result (∀ n → max (value h n) (value e n) ≡ value e n)
   boundedAt e h with bound? h e
@@ -496,7 +505,7 @@ module TreeFields where
     Rules.right (split (eval a n) (eval b n) (bound n))))
 
   -- Keys and self applications have been checked. A record binds one value
-  -- in the enclosing telescope. Projection types are outside Plain.
+  -- in the enclosing telescope.
   mutual
     fieldLevel : Height → List Field → Field → Result Level
     fieldLevel e Γ (ordinary a) = levelOf Γ a >>= λ h → ready (at h)
@@ -655,3 +664,62 @@ module TreeFields where
 
   escaped-field : within (next uniform) onlyU (row (row pack ∷ ordinary (ref 2) ∷ [])) ≡ invalid
   escaped-field = refl
+
+  -- r : { B : U u }, x : r.B, choose : r.B → Self.
+  carrier = row (ordinary (sort uniform) ∷ [])
+  projected : Nat → Plain
+  projected i = path i (0 ∷ [])
+  separate : Nat → List Field
+  separate i = carrier ∷ ordinary (projected 0) ∷ children (projected i ∷ []) ∷ []
+
+  field-levels : levelsIn (next uniform) onlyU (separate 1) ≡
+    ready (maximum (at (next uniform) ∷ []) ∷ at uniform ∷ at (next uniform) ∷ [])
+  field-levels = refl
+
+  wrong-receiver : levelsIn (next uniform) onlyU (separate 0) ≡ invalid
+  wrong-receiver = refl
+
+  receiver-too-large : levelsIn uniform onlyU (separate 1) ≡ invalid
+  receiver-too-large = refl
+
+  -- pack stores B, x and choose. Only B names a type.
+  value-field : levelOf (row pack ∷ onlyU) (path 0 (1 ∷ [])) ≡ invalid
+  value-field = refl
+
+  past-end : levelOf (carrier ∷ onlyU) (path 0 (1 ∷ [])) ≡ invalid
+  past-end = refl
+
+  nested-carrier : levelOf (row (ordinary nat ∷ carrier ∷ []) ∷ onlyU)
+                           (path 0 (1 ∷ 0 ∷ [])) ≡ ready uniform
+  nested-carrier = refl
+
+  as-parameter : levelsIn uniform (carrier ∷ onlyU)
+                    (ordinary (projected 0) ∷ children (projected 1 ∷ []) ∷ []) ≡
+                 ready (at uniform ∷ at uniform ∷ [])
+  as-parameter = refl
+
+  past-sort : levelOf (carrier ∷ onlyU) (path 0 (0 ∷ 0 ∷ [])) ≡ invalid
+  past-sort = refl
+
+  -- r is a parameter. Its first type lives at S u and its second at zero.
+  twoTypes = row (ordinary (sort (next uniform)) ∷ ordinary (sort bottom) ∷ []) ∷ onlyU
+
+  second-type : levelOf twoTypes (path 0 (1 ∷ [])) ≡ ready bottom
+  second-type = refl
+
+  high-element : within uniform twoTypes (ordinary (projected 0)) ≡ invalid
+  high-element = refl
+
+  high-domain : within uniform twoTypes (children (projected 0 ∷ [])) ≡ invalid
+  high-domain = refl
+
+  -- After x and the first function argument, r has moved two slots.
+  twice : Nat → List Field
+  twice i = ordinary (projected 0) ∷ children (projected 1 ∷ projected i ∷ []) ∷ []
+
+  raised-both : levelsIn (next uniform) twoTypes (twice 2) ≡
+                ready (at (next uniform) ∷ at (next uniform) ∷ [])
+  raised-both = refl
+
+  misses-shift : levelsIn (next uniform) twoTypes (twice 1) ≡ invalid
+  misses-shift = refl
