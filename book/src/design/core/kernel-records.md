@@ -435,6 +435,16 @@ The representation [commutes with parallel reduction in both directions](../../e
 
 The comparison retains all annotations and has no record η rule. Its inputs need typing derivations in the same valid context. The [raw checker](#checking-a-complete-record-from-raw-terms) builds those derivations and uses the comparison at each conversion, including inside a [dependent call](#passing-a-record-without-rebuilding-it).
 
+#### Normal forms for checked terms
+
+Two well-typed terms in the same valid context are convertible exactly when their **sorted comparison representations** agree after expansion and reduction. The [normalizer](../../examples/RecordNormalForms.agda) returns both a well-typed normal form and the representation used to compare it. The input types can be given separately. A successful comparison also implies that those [types convert](#why-convertible-types-have-the-same-level).
+
+For example, normalize the declarations `R` and `S` above. Each keeps its original binder order. Their sorted tables agree because both give `map` the type `r.X -> r.Y` at the same fresh receiver `r`. Reversing the arrow changes the table. In the nested example, exchanging independent fields preserves the reference to `p.A`. Replacing it with `c.A` changes the table even though the last field name is still `A`.
+
+The proof works for any two reduction paths that reach normal forms. If the inputs convert, [confluence up to exchange](#comparing-literals-in-different-orders) forces the final representations to agree up to exchanges. [Sorting](../../examples/CanonicalEntries.agda) gives identical terms. Conversely, each representation reaches its sorted form by exchanges. If the sorted forms agree, following one sequence forward and the other backward supplies the exchanges required by conversion.
+
+The normalizer supplies a typing derivation for the reduct at the original type. It uses the sorted representation only for comparison. A reader comparing declarations from separate units must first [resolve both sets of keys](#comparing-keys-from-two-checked-interfaces) in the same context.
+
 ### When the result type projects from the argument
 
 Take `extract = \ (r : R) -> (r.X -> r.Y) = r.map;` and a second function with `S` in place of `R`. Supply each function with a literal at its own domain. Both literals store the same types `A` and `B` and the same function `f : A -> B`, with their entries in different orders.
@@ -650,7 +660,7 @@ The [joint typing proof](../../examples/RecordCorrespondence.agda) also covers a
 
 A client holding `v : F r.n` can return it directly at `F ((rebuild r).n)` for any `F : Nat -> $ { 0 }`. The two lengths convert. Given an arbitrary `P : Packet -> $ { 0 }` and `v : P r`, returning `v` at `P (rebuild r)` fails. Conversion sees an opaque receiver on one side and a literal on the other. A witness of `Eq0 Packet r (rebuild r)` lets the caller transport `v` across that equality. If the receiver is already `make count xs`, both records reduce to literals with the same entries and reflexivity supplies the witness, even for unknown `count` and `xs`. [Sigmal example](../../examples/record-rebuild.sigmal) · [Equality and transport](indexed-elimination.md#equality-and-empty-elimination)
 
-For the empty record type `R : $ { 0 } = &{};`, rebuilding any `r : R` gives the empty record literal. There are no projections to compare. Conversion still distinguishes a variable `r` from that literal. A failure of reflexivity here establishes no proof of inequality. The empty block `{}` belongs to the inductive type `Unit`, which has its own eliminator. [Empty record notation](syntax.md#empty-record-notation) · [The sole constructor of Unit](kernel-inductives.md#checking-a-result-indexed-by-unit)
+For the empty record type `R : $ { 0 } = &{};`, rebuilding any `r : R` gives the empty record literal. There are no projections to compare. The [conversion test](../../examples/RecordNormalForms.agda) still distinguishes a variable `r` from that literal. A failure of reflexivity here establishes no proof of inequality. The empty block `{}` belongs to the inductive type `Unit`, which has its own eliminator. [Empty record notation](syntax.md#empty-record-notation) · [The sole constructor of Unit](kernel-inductives.md#checking-a-result-indexed-by-unit)
 
 ### How projection interacts with function reduction
 
