@@ -100,11 +100,18 @@ build() (
         "$work/binding-description" native > described.c
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror described.c ./libsubject.so -o described
         ./described
+        # Diagnose an incompatible prototype before a call can use it.
+        sed -n '/^extern .* checksum(/p' "$examples/check-checksum.c" > expected.h
+        test -s expected.h
+        cat described.c expected.h > matching.c
+        "${CC:-cc}" -std=c11 -pedantic-errors -c matching.c
         "$work/binding-description" native swapped > swapped.c
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror swapped.c ./libsubject.so -o swapped
-        if (./swapped) 2>/dev/null; then exit 1; fi
-    fi
-    if [ "$unit" = sum ]; then
+        "${CC:-cc}" -std=c11 -pedantic-errors -c swapped.c
+        cat swapped.c expected.h > conflicting.c
+        if "${CC:-cc}" -std=c11 -pedantic-errors -c conflicting.c 2> conflict.log; then
+            echo 'accepted reversed parameters for checksum' >&2
+            exit 1
+        fi
         "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$work/wrap.c" ./libsubject.so -o wrap
         ./wrap
     fi

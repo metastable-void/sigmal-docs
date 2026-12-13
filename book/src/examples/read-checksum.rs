@@ -254,6 +254,7 @@ mod tests {
             ("(widen byte)", "widen byte", "value of type U32"),
             ("step 0 input", "step 4294967296 input", "exceeds U32"),
             ("widen byte", "widen 256", "value of type U8"),
+            ("widen byte", "widen acc", "value of type U8"),
         ] {
             let bad = SOURCE.replace(from, to);
             assert_ne!(SOURCE, bad);
