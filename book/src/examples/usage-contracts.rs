@@ -82,28 +82,45 @@ fn supports(supplied: Use, needed: Use) -> bool {
     }
 }
 
+/// Check both exits against one source, access mode, extent and (at the call) end condition.
+fn keeps_borrow(c: &Contract, entry: &Callback, i: usize, until: Option<Until>) -> bool {
+    let (Use::Borrow(access, _), Some(source)) = (entry.supplies[i], entry.from[i]) else { return false };
+    // shortcut: keep the entire source borrow until the model checks containment across callbacks.
+    let covers = |l: &Loan| l.from == source && l.access >= access && l.narrowed.is_none()
+        && until.is_none_or(|end| l.until == end);
+    c.success.retains.iter().any(covers) && c.failure.retains.iter().any(covers)
+}
+
 /// Whether a function with contract `actual` can stand where a callee describes `entry`.
-fn accepts(entry: &Callback, receiver: Use, actual: &Contract, invoke: Use, name: &str) -> Result<(), String> {
+fn accepts(c: &Contract, entry: &Callback, actual: &Contract, invoke: Use, name: &str) -> Result<(), String> {
     if actual.uses.len() != entry.supplies.len() {
         return Err(format!("{name} takes another number of arguments"));
     }
     if actual.uses.iter().zip(&entry.supplies).any(|(needed, supplied)| !supports(*supplied, *needed)) {
         return Err(format!("{name} needs more than the call supplies"));
     }
-    if entry.retains == Retains::Never && (!actual.success.retains.is_empty() || !actual.failure.retains.is_empty()) {
-        return Err(format!("{name} retains a loan"));
+    for loan in actual.success.retains.iter().chain(&actual.failure.retains) {
+        match entry.retains {
+            Retains::Never => return Err(format!("{name} retains a loan")),
+            // shortcut: accept only release loans until the model can verify a wait before return.
+            Retains::Released if loan.until == Until::Completion =>
+                return Err(format!("{name} needs confirmation of completion")),
+            Retains::Kept if !keeps_borrow(c, entry, loan.from, Some(loan.until)) =>
+                return Err(format!("{name} retains a loan the callee does not cover")),
+            _ => {}
+        }
     }
     if entry.repeats && invoke == Use::Move {
         return Err(format!("{name} can run only once"));
     }
-    if !supports(receiver, invoke) {
+    if !supports(c.uses[entry.parameter], invoke) {
         return Err(format!("{name} needs more permission to run"));
     }
     // The function runs its own function parameters, so the callee must supply a function for each.
     for inner in &actual.callbacks {
         let supplied = entry.functions.iter().find(|f| f.0 == inner.parameter);
         let (_, contract, invoke) = supplied.ok_or(format!("{name} runs an argument that is not a function"))?;
-        accepts(inner, actual.uses[inner.parameter], contract, *invoke, &format!("argument {} of {name}", inner.parameter))?;
+        accepts(actual, inner, contract, *invoke, &format!("argument {} of {name}", inner.parameter))?;
     }
     Ok(())
 }
@@ -152,12 +169,11 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
             }
             callable(contract, *invoke)?;
         }
-        // Whatever the callback may keep, the callee's result keeps on success and on failure.
-        for (supplied, from) in callback.supplies.iter().zip(&callback.from) {
-            let (Use::Borrow(access, _), Retains::Kept) = (supplied, callback.retains) else { continue };
-            let kept = |o: &Outcome| o.retains.iter().any(|l| Some(l.from) == *from && l.access >= *access);
-            if !kept(&c.success) || !kept(&c.failure) {
-                return Err("a callback may retain a loan that its callee does not keep");
+        if callback.retains == Retains::Kept {
+            for (i, supplied) in callback.supplies.iter().enumerate() {
+                if matches!(supplied, Use::Borrow(..)) && !keeps_borrow(c, callback, i, None) {
+                    return Err("a callback may retain a loan that its callee does not keep");
+                }
             }
         }
     }
@@ -304,7 +320,7 @@ impl Caller {
             let name = args[callback.parameter];
             let (actual, invoke) = self.functions.get(name).ok_or(format!("{name} has no contract"))?;
             callable(actual, *invoke)?;
-            accepts(callback, c.uses[callback.parameter], actual, *invoke, name)?;
+            accepts(c, callback, actual, *invoke, name)?;
         }
         let mut during = self.clone();
         // Check the arguments in order. A loan made for the call lasts until it returns.
@@ -479,7 +495,7 @@ impl Caller {
         Ok(())
     }
 
-    /// The operation completed, or its cancellation was confirmed.
+    /// Every operation covered by this result completed or confirmed cancellation.
     fn complete(&mut self, holder: &'static str) -> Result<(), String> {
         self.live(holder)?;
         self.loans.retain(|l| l.holder != Holder::Binding(holder) || l.until != Until::Completion);
@@ -514,8 +530,9 @@ mod tests {
         keep.callbacks.push(Callback { parameter: 0, supplies: vec![borrow(Shared)], repeats: false, from: vec![Some(1)], retains: Retains::Kept, functions: vec![] });
         well_formed(&keep).unwrap();
         let consume = contract(&[Use::Move], &[]);
-        let mut caller = owner(&["h", "stash", "inspect"]);
-        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), borrow(Shared)));
+        let mut caller = owner(&["h", "stash", "inspect", "keep"]);
+        let stash = contract(&[borrow(Shared)], &[(0, Shared)]);
+        caller.functions.insert("stash", (stash.clone(), borrow(Shared)));
         caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), borrow(Shared)));
         for function in ["stash", "inspect"] {
             let (mut after, _) = caller.call(&keep, &[function, "h"], "view").unwrap();
@@ -523,6 +540,24 @@ mod tests {
             after.release("view").unwrap();
             after.call(&consume, &["h"], "x").unwrap();
         }
+        // The same check applies when an outer function supplies stash to keep.
+        let mut outer = contract(&keep.uses, &[]);
+        outer.callbacks.push(Callback {
+            parameter: 0, supplies: keep.uses.clone(), repeats: false, from: vec![None, Some(1)],
+            retains: Retains::Released, functions: vec![(0, stash, borrow(Shared))],
+        });
+        caller.functions.insert("keep", (keep.clone(), borrow(Shared)));
+        caller.call(&outer, &["keep", "h"], "r").unwrap();
+        outer.callbacks[0].functions[0].1.success.retains[0].until = Until::Completion;
+        assert!(caller.call(&outer, &["keep", "h"], "r").is_err());
+
+        // Moving h into the callback cannot hide a retained borrow when h is returned.
+        let mut hand_over = contract(&[borrow(Shared), Use::Move], &[]);
+        hand_over.success.keeps.push(1);
+        hand_over.callbacks = keep.callbacks.clone();
+        hand_over.callbacks[0].supplies[0] = Use::Move;
+        assert!(caller.call(&hand_over, &["stash", "h"], "view").is_err());
+
         // A contract cannot let the callback keep a loan and then drop it.
         let mut drops = keep.clone();
         drops.failure = Outcome::default();
@@ -532,6 +567,63 @@ mod tests {
         assert!(well_formed(&unsourced).unwrap_err().contains("does not keep"));
         unsourced.callbacks[0].from = vec![];
         assert!(well_formed(&unsourced).unwrap_err().contains("one source"));
+    }
+
+    #[test]
+    fn keeping_a_callback_result_preserves_its_release_condition() {
+        let mut keep = contract(&[borrow(Shared), borrow(Exclusive)], &[(1, Exclusive)]);
+        keep.callbacks.push(Callback {
+            parameter: 0, supplies: vec![borrow(Exclusive)], repeats: false, from: vec![Some(1)],
+            retains: Retains::Kept, functions: vec![],
+        });
+        let mut start = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        start.success.retains[0].until = Until::Completion;
+        let mut caller = owner(&["start", "buffer"]);
+        caller.functions.insert("start", (start.clone(), borrow(Shared)));
+        keep.failure = keep.success.clone();
+        let run = |c: &Caller, k: &Contract| c.call(k, &["start", "buffer"], "ticket");
+        assert!(run(&caller, &keep).is_err());
+        keep.success.retains[0].until = Until::Completion;
+        assert!(run(&caller, &keep).is_err());
+        keep.failure = keep.success.clone();
+        let (mut ok, mut err) = run(&caller, &keep).unwrap();
+        ok.release("ticket").unwrap();
+        assert_eq!(ok.release("buffer").unwrap_err(), "buffer is borrowed by a pending operation");
+        ok.executor_quiescent();
+        ok.release("buffer").unwrap();
+        err.complete("ticket").unwrap();
+        err.release("buffer").unwrap();
+
+        // The release loan has the right access, the pending loan the right end. Neither suffices.
+        let mut split = keep.clone();
+        split.failure.retains[0].access = Shared;
+        split.failure.retains.push(Loan { from: 1, access: Exclusive, until: Until::Release, narrowed: None });
+        assert!(run(&caller, &split).is_err());
+
+        // A view can still be used after the operation has completed.
+        start.failure.retains.push(Loan { from: 0, access: Exclusive, until: Until::Release, narrowed: None });
+        caller.functions.insert("start", (start, borrow(Shared)));
+        assert!(run(&caller, &keep).is_err());
+    }
+
+    #[test]
+    fn keeping_a_callback_result_covers_the_supplied_range() {
+        let source = Use::Borrow(Shared, Extent::Bytes { start: 2, length: 3 });
+        let mut keep = contract(&[borrow(Shared), source, Use::Copy, Use::Copy, Use::Copy], &[(1, Shared)]);
+        keep.callbacks.push(Callback {
+            parameter: 0, supplies: bytes(Shared).to_vec(), repeats: false,
+            from: vec![Some(1), Some(2), Some(3)], retains: Retains::Kept, functions: vec![],
+        });
+        keep.failure = keep.success.clone();
+        let mut caller = owner(&["view", "buffer"]);
+        caller.functions.insert("view", (contract(&bytes(Shared), &[(0, Shared)]), borrow(Shared)));
+        let args = ["view", "buffer", "0", "8", "1"];
+        let (after, _) = caller.call(&keep, &args, "r").unwrap();
+        let write = contract(&bytes(Exclusive), &[]);
+        assert!(after.call(&write, &["buffer", "7", "1"], "x").is_err());
+        after.call(&write, &["buffer", "8", "1"], "x").unwrap();
+        keep.failure.retains[0].narrowed = Some(Extent::Bytes { start: 2, length: 4 });
+        assert!(caller.call(&keep, &args, "r").is_err());
     }
 
     #[test]
@@ -805,6 +897,13 @@ mod tests {
         caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), borrow(Shared)));
         let (after, _) = caller.call(&measure, &["stash", "h"], "n").unwrap();
         after.call(&contract(&[Use::Move], &[]), &["h"], "x").unwrap();
+        // Dropping a result cannot by itself discharge a pending request.
+        let mut start = contract(&[borrow(Shared)], &[(0, Shared)]);
+        start.failure = start.success.clone();
+        start.failure.retains[0].until = Until::Completion;
+        caller.own("start").unwrap();
+        caller.functions.insert("start", (start, borrow(Shared)));
+        assert_eq!(caller.call(&measure, &["start", "h"], "n").unwrap_err(), "start needs confirmation of completion");
         // Without the promise to release, the same callback is refused.
         measure.callbacks[0].retains = Retains::Never;
         assert_eq!(caller.call(&measure, &["stash", "h"], "n").unwrap_err(), "stash retains a loan");

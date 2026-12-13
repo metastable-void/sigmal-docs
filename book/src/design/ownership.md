@@ -170,7 +170,23 @@ Give one `Calls` entry for each function parameter the callee may invoke. Within
 
 Check the actual function against what the callee supplies. A moved argument permits a move or a borrow. A borrowed argument permits the same or weaker access within the granted range. If `body` runs its argument 0, look up the offer at position 0. Now `body` supplies the arguments and `log` is the function that needs permission to use them. A missing offer fails. The roles switch at each step, and each comparison descends into the two finite lists.
 
-With `Never`, the function must return without retaining a loan. With `Kept`, each supplied borrow needs a source and both outcomes of the callee must keep a loan on that source with at least the supplied access. The caller then sees the loan on the callee’s result. With `Released`, the callee must end every such loan before it returns. Checking the body against that promise is the producer’s obligation.
+#### When a callback returns a borrowed value
+
+Suppose `keep start buffer` returns the ticket from `start buffer`. The device can still write after the caller drops that ticket. If `keep` reports that its exclusive loan ends on release, the caller can free the buffer too soon. The reverse error matters too. A reusable view may still reach the buffer after the device finishes. The [two-read example](region-borrows.md#two-reads-into-the-same-byte) uses both end conditions.
+
+The callback entry’s `retains` field tells the checker how to compare the contracts.
+
+| Entry | What must hold |
+| --- | --- |
+| `Never` | Neither callback outcome retains a loan. |
+| `Released` | The callee ends every retained loan before it returns. Releasing a view discharges a `Release` loan. Dropping a ticket cannot discharge a `Completion` loan. |
+| `Kept` | Each supplied borrow names a source in `from`. Both callee outcomes retain that source with at least the supplied access over the supplied range. |
+
+For `Kept`, check every loan the actual callback can return on success or failure. The callee must have lent that argument to the callback. Passing an owner by move gives no source for a loan on the caller’s result. The callee can handle a callback error and return success or fail after a successful callback. Check both callee outcomes in either case.
+
+In each outcome, one loan must cover the source, access and range together and have the same `until`. Suppose the result holds an exclusive `Release` loan and a shared `Completion` loan. Dropping it leaves only the shared loan. That would allow the caller to read the buffer while the device is still writing.
+
+Apply this check again at each nested call, using the contract of the function that makes that call. The producer must justify each invocation against all loans still live from earlier calls. If one ticket covers several requests, completion must establish that all of them have stopped accessing the borrowed storage. [Pending operations](region-borrows.md#when-a-pending-operation-releases-a-borrow)
 
 #### Permission to invoke a callback
 
@@ -216,6 +232,10 @@ A value of type `Contract u A f` therefore grants no authority by itself. Anyone
 #### Checking callers
 
 The [Rust model](../examples/usage-contracts.rs) stores the lists as vectors. A contract’s `callbacks` holds its `Calls` entries. A callback’s `functions` holds its `Offers` entries, each with a nested contract. The model checks positions and use modes on supplied contracts. It assumes the producer has checked the body. For a callback’s byte ranges it recognizes containment in a whole argument or an identical range.
+
+The model checks two cases conservatively. For `Kept`, it requires the covering loan to retain the full extent borrowed by the enclosing parameter (`narrowed = None`). A wrapper that needs eight bytes can borrow those eight in `uses`. If it lends all eight to a callback, reporting one retained byte on failure would let the caller overwrite the other seven. A direct call can still return a narrower view with a containment proof.
+
+For `Released`, the model accepts only loans that end on release. The entry alone gives no evidence that the callee waits for a device to stop. To use a pending operation here, a checked adapter can await completion or confirmed cancellation before returning to the callee.
 
 Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
