@@ -447,11 +447,11 @@ The fixture splits the identity proof into a library with `Unary`, `Same`, and `
 
 Form 18 abbreviates a count of successor applications to a zero. It names both constructors, so it adds no trusted rule. A checker may expand `[18, z, s, n]` to `s` applied *n* times to `z` and check that term, or keep the numeral compact when its typing and comparisons agree with the expansion. A numeral whose two terms are not constructor references is rejected. [Literal replay](core/kernel-literals.md#replaying-a-payload)
 
-The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. The Agda replay text of that package equals the source reader’s output on the unit with `Unary.Next Unary.Zero` written out, and the script compares them. The numeral 0 gives the text of the original package. A numeral of 2⁶⁴ − 1 takes eight bytes more than the numeral 3, and this reader reports incomplete replay because it does not expand that far.
+The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. The Agda replay text of that package equals the source reader’s output on the unit with `Unary.Next Unary.Zero` written out, and the script compares them. The numeral 0 gives the text of the original package. The fixture prints up to 65,536 applications per numeral. At 65,537 the package still passes the scope check, but the printer reports incomplete replay. That limit belongs to the fixture. A numeral of 2⁶⁴ − 1 takes just eight bytes more than the numeral 3.
 
 ### A compact literal in a package
 
-Form 19 carries a [compact literal](core/kernel-literals.md#replaying-a-payload) as a carrier and a payload. Unlike a numeral it names no constructors. The package’s profile gives each carrier its expansion, and a checker that lacks the profile’s rule for a carrier rejects the package.
+Form 19 pairs a carrier with a closed data payload. The selected profile supplies the [checked expansion](core/kernel-literals.md#replaying-a-payload). A tag outside the version 1 grammar, an invalid payload, or a form forbidden by that profile makes the package invalid. If the checker lacks the profile or cannot obtain the declarations it needs to check an allowed expansion, replay is incomplete. Neither outcome establishes the claim.
 
 ```cddl
 literal = [19, carrier, payload]
@@ -512,11 +512,13 @@ The Rust reader supplies the bytes to Agda in package order. Neither side needs 
 
 The [identity script](../examples/check-identity-source.sh) generates an Agda module that compares 40 of the Rust reader’s verdicts across all eight carrier tags. Rust decodes CBOR first. Four further cases fail in Rust before they can reach a typed validator in Agda. They have a missing integer payload, a 24-bit word, text in place of a byte string, or an unknown tag.
 
-These checks concern individual literals. The closed identity replay still reports incomplete replay when a term contains a compact literal.
+The first profile permits all eight carriers. The closed identity fixture checks only part of that profile. Its reader validates compact payloads and continues checking scopes. For example, a valid literal followed by an out-of-scope argument fails the scope check. If the package passes those checks, the fixture still lacks the carrier declarations needed to replay a proof containing the literal. It reports incomplete replay.
 
 ### A level that is a term
 
-A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The identity replay fixture requires numeral levels and reports incomplete replay for form 20. Level ω is inferred and has no written form.
+A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. The reader accepts a function whose body names its parameter as a level and rejects the same reference outside the binder. The checker still has to establish that the expression has type `Nat` and apply the [level rules](core/universes.md#checking-a-symbolic-product-level). The identity replay fixture requires numeral levels and reports incomplete replay for form 20. Level ω is inferred and has no written form.
+
+Form 2 writes a level directly as an unsigned CBOR integer. Its largest value is 2⁶⁴ − 1. The [identity script](../examples/check-identity-source.sh) decodes this universe and checks in Agda that its type is the universe at 2⁶⁴. The successor remains exact even though it exceeds the largest level that form 2 can encode. Version 1 permits neither a byte string in form 2 nor a form 19 literal directly inside form 20. A checker that cannot represent the exact successor must leave this check incomplete. A Sigmal program can [observe the larger level](argument-erasure.md#erasing-arguments-after-specialization).
 
 A family header can carry a universe at a parameter level in form 20. Replay checks that the level belongs to the [uniform parameter context](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) and that all stored fields fit there. A variable can be in scope under an index binder in the encoded header and still fail this formation rule.
 
@@ -532,6 +534,6 @@ For example, take a form 20 fragment in a telescope with five binders, in order 
 
 The [identity script](../examples/check-identity-source.sh) passes the four in-scope terms from the Rust decoder to the [Agda checker for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more). It also checks the exact binder references for `S u` and `S len`. This test supplies the context, parameter split, and constructor fields. Full package replay would have to establish those inputs, including the [identity of the standard `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). The identity example’s structural `Unary` cannot stand in for it.
 
-Forms 12 and 17 encode the motive level as an unsigned integer. They can carry a match specialized to a numeral. Encoding a match whose motive level still depends on a parameter remains open.
+Forms 12 and 17 also encode the motive level as an unsigned integer. Version 1 cannot express a motive level above 2⁶⁴ − 1 or one that still depends on a parameter.
 
 Ownership and usage contracts travel separately. A consumer that accepts a package still runs every typing and conversion rule of the named profile.

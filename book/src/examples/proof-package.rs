@@ -119,9 +119,9 @@ impl<'a> Scope<'a> {
             [Uint(1), Uint(_)] => Err("definition reference out of scope".into()),
             [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => Ok(()),
             [Uint(19), carrier, payload] => literal(carrier, payload),
-            // A level that is a term. A literal level has its one encoding in form 2.
+            // Form 20 carries a level expression. Direct numeral levels use form 2.
             [Uint(20), level] => match list(level)? {
-                [Uint(19), ..] => Err("a finite level uses form 2".into()),
+                [Uint(19), ..] => Err("form 20 cannot wrap a compact literal".into()),
                 _ => self.term(level),
             },
             [Uint(3 | 4), domain, body] => self.term(domain).and_then(|()| self.under(1).term(body)),
@@ -489,9 +489,13 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
         [Uint(2), Uint(l)] => format!("(U {l})"),
         [Uint(5), f, a] => format!("(App {} {})", agda_term(f, slots, locals)?, agda_term(a, slots, locals)?),
         [Uint(1 | 10 | 11), ..] => global(t)?,
-        [Uint(18), zero, successor, Uint(n)] if *n <= 65536 => {
-            let successor = agda_term(successor, slots, locals)?;
-            (0..*n).try_fold(agda_term(zero, slots, locals)?, |inner, _| Ok::<_, String>(format!("(App {successor} {inner})")))?
+        [Uint(18), zero, successor, Uint(n)] if *n <= 65_536 => {
+            let open = format!("(App {} ", agda_term(successor, slots, locals)?);
+            let mut out = String::new();
+            for _ in 0..*n { out.push_str(&open); }
+            out.push_str(&agda_term(zero, slots, locals)?);
+            for _ in 0..*n { out.push(')'); }
+            out
         }
         [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
         [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
@@ -716,6 +720,8 @@ fn main() {
         bytes = identity_with_domain(1);
     }
     if std::env::args().any(|a| a == "--level-checks") {
+        let last = decode(&[0x82, 2, 0x1b, 255, 255, 255, 255, 255, 255, 255, 255]).unwrap();
+        println!("  lastDirect = {}", agda_term(&last, &[], 0).unwrap());
         for (name, i) in [("atParameter", 1), ("atIndex", 0), ("atFunction", 2), ("atZero", 3)] {
             println!("  {name} = {}", successor_level(i).unwrap());
         }
@@ -802,6 +808,10 @@ mod tests {
         assert_eq!(to_agda(&read(&numeral_identity(0)).unwrap()).unwrap(), whole);
         let three = to_agda(&read(&numeral_identity(3)).unwrap()).unwrap();
         assert!(three.ends_with("(App (var 3) (App (var 3) (App (var 3) (var 4))))) (var 0)))"), "{three}");
+        let limit = to_agda(&read(&numeral_identity(65_536)).unwrap()).unwrap();
+        assert_eq!(limit.len(), whole.len() + 3 * 65_536 * "(App (var 3) )".len());
+        let over = read(&numeral_identity(65_537)).unwrap();
+        assert!(to_agda(&over).unwrap_err().contains("incomplete"));
         // A large numeral stays small in the package. This reader does not expand it.
         let large = numeral_identity(u64::MAX);
         assert_eq!(large.len(), numeral_identity(3).len() + 3 * 8);
@@ -832,6 +842,9 @@ mod tests {
         for (c, p) in &rejected {
             assert!(with(c, p).is_err(), "{c:?} {p:?} was accepted");
         }
+        let zero = node(19, vec![Array(vec![Uint(0)]), Uint(0)]);
+        let bad = node(5, vec![zero, node(0, vec![Uint(0)])]);
+        assert_eq!(with_evidence(bad).unwrap_err(), "variable out of scope");
     }
 
     #[test]
@@ -880,8 +893,14 @@ mod tests {
         let closed = with_evidence(node(20, vec![zero])).unwrap();
         assert!(to_agda(&closed).unwrap_err().contains("requires a numeral level"));
         assert!(with_evidence(bound).unwrap_err().contains("variable out of scope"));
-        let one = node(19, vec![Array(vec![Uint(0)]), Uint(1)]);
-        assert!(with_evidence(node(20, vec![one])).unwrap_err().contains("form 2"));
+        assert!(with_evidence(node(2, vec![Uint(u64::MAX)])).is_ok());
+        let large = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(with_evidence(node(2, vec![large.clone()])).is_err());
+        for n in [Uint(1), large] {
+            let literal = node(19, vec![Array(vec![Uint(0)]), n]);
+            assert!(with_evidence(literal.clone()).is_ok());
+            assert!(with_evidence(node(20, vec![literal])).unwrap_err().contains("cannot wrap a compact literal"));
+        }
     }
 
     #[test]

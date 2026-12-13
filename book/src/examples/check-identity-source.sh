@@ -301,11 +301,15 @@ stale-body : replayReading nextFirst 3
 stale-body = refl
 
 module HeaderLevels where
+  open import FunctionTyping using (_⊢_∶_; universe′)
   import UniformFieldLevels as L
   open import ConstructorScope using (module UniformLevelScope)
 AGDA
 ./proof-package --level-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
+
+  above : nil ⊢ lastDirect ∶ U 0x10000000000000000
+  above = universe′ _
 
   parameterSlot : atParameter ≡ UniformLevelScope.levelOfU
   parameterSlot = refl
