@@ -2,6 +2,23 @@
 
 Write a finite universe as `$ { e }`, where `e` is a const-normalizable term of type `Nat`. The hierarchy is predicative. A universe belongs to the next universe, as in `$ { 0 } : $ { 1 }`. Under a static parameter, the checker can compare two checked level expressions while they still depend on that parameter. When a use requires level 2, the expression must convert to the numeral `2`. For example, with natural-number addition bound to `+`, `$ { + 1 1 }` and `$ { 2 }` specify the same universe. [Forwarding a stored level](kernel-records.md#forwarding-a-stored-level)
 
+## Maximum of two levels
+
+Suppose `A : $ { u }` and `B : $ { v }`. The checker assigns `A -> B` level `u ⊔ v`, the larger of the two levels. The book also writes this maximum as `max(u, v)` in level calculations. Neither spelling requires a binding in the program. For an unknown finite level `u`, the checker still has `0 ⊔ u = u`, `u ⊔ u = u` and `u ⊔ S u = S u`, in either operand order.
+
+In a source annotation `$ { e }`, the checker compares the value of `e` with the inferred level by conversion. Suppose the local function `max` computes the maximum of two natural numbers by matching on its first argument, returning the second at zero.
+
+```sigmal
+Product : $ { max 0 1 } = Nat -> $ { 0 };
+Product
+```
+
+The call `max 0 1` reduces to 1. The type on the right has level `0 ⊔ 1 = 1`, so the annotation checks. If the local `max` returns its first argument instead, the annotation asks for level zero and fails.
+
+Now take `u : Nat` and `A : $ { u }`. The type `A -> $ { u }` has level `u ⊔ S u`, so `$ { S u }` works as its annotation. The recursive call `max u (S u)` waits for a constructor of `u`. A proof that the call always returns `S u` adds no conversion equation. With independent parameters `u` and `v`, the checker can infer `u ⊔ v` for `A -> B` even though `$ { max u v }` fails for the same reason.
+
+The [Agda fixture](../../examples/UniverseBounds.agda) checks these products using Agda’s level maximum. In `ProductMaximum.higher`, replacing `suc u` in the result level with `max u (suc u)` fails even with the [proof of their equality](../../examples/LevelModel.agda) in scope.
+
 ## Computing a level from another type
 
 A local type can have a zero and a successor of its own. To use one of its values as a universe level, compute a standard `Nat`. Here `Nat` is the standard type and `S` is its successor.
@@ -97,7 +114,7 @@ Write `supNat(n. L)` in checker notation for the least upper bound of the finite
 
 Substitute into a symbolic level as into a dependent type, avoiding capture. Reduce again after substitution. To compare two remaining `supNat` forms, use corresponding fresh binders and compare the finite body levels by conversion. Pointwise agreement asserted by a program dictionary adds no equation. An unresolved level may travel through an import or an ordinary type judgment. At a use requiring a particular level, its expression must reduce to or convert to the required one. A [consumer of an imported product](../checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) can check an application at zero while the product’s level remains symbolic.
 
-For fixed product or record levels, use the ordinary maximum, including `max(k, S k) = S k` for finite `k`. Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
+For fixed product or record levels, use the [maximum of the component levels](#maximum-of-two-levels). Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
 
 A product with domain level ω and a pointwise finite codomain level has level ω, even when that finite level depends on the argument. The domain already supplies the maximum. For example, this rule types the [projection function on a record carrying its own level](kernel-records.md#a-universe-level-stored-in-a-record).
 

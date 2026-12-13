@@ -55,6 +55,23 @@ asLevel : Nat → Level
 asLevel zero = lzero
 asLevel (suc n) = lsuc (asLevel n)
 
+module ProductMaximum where
+  open import Agda.Primitive using (_⊔_)
+  open import LevelModel using (max)
+
+  closed : Set (asLevel (max 0 1))
+  closed = Nat → Set
+
+  independent : (u v : Nat) → Set (asLevel u) → Set (asLevel v) →
+                Set (asLevel u ⊔ asLevel v)
+  independent u v A B = A → B
+
+  same : (u : Nat) → Set (asLevel u) → Set (asLevel u)
+  same u A = independent u u A A
+
+  higher : (u : Nat) → Set (asLevel u) → Set (asLevel (suc u))
+  higher u A = independent u (suc u) A (Set (asLevel u))
+
 module OpenMotive where
   caseAt : (u : Nat) (P : Bool → Set (asLevel u)) →
            P false → P true → (b : Bool) → P b
