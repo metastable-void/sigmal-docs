@@ -59,7 +59,17 @@ Encoding `Some` with tag 2 and returning `ok none` from the last successful arm 
 
 The reader translates the normal forms of `encode` and `decode` to Rust and appends the adapter with the two C signatures above. With rustc 1.100.0, the C caller returned zero on x86-64 Linux and through the bare Wasm export, whose module has no imports. The script then changes the first `False => invalid;` to `False => ok none;`. The reader accepts this unit, because every encoded value still round-trips. Both callers return 1 at the pair `00 01`. The round-trip proof alone does not make the decoder reject extra encodings.
 
-This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. The reader compares first-order values under corresponding binders. It checks the proof’s motive and arms separately. Comparing functions or two stuck proof terms requires a more general checker. The adapter fixes the types at which rustc checks the translated bodies. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. The reader compares first-order values under corresponding binders. It checks the proof’s motive and arms separately. Comparing functions or two stuck proof terms requires a more general checker. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+
+### Checking the branches the encoder never reaches
+
+The encoder always puts zero after tag zero. Replace the decoder’s response to nonzero padding with `Result.Err U8 Unit unit`. The round trip still succeeds on both constructors. But this arm returns `Result U8 Unit`, where the other arm returns `Result MaybeByte Unit`. Translating both error values as Rust’s `Err(())` would hide the discrepancy.
+
+Before emitting Rust, the reader infers the type of each normalized function body and compares it with the export signature. For a match that remains in the body, it checks the scrutinee’s family, gives each pattern variable its type from the constructor parameters, and compares the result types of all arms. An intermediate `Result U8 U8` gives both `Ok` and `Err` a byte field, even inside a function that returns `Result MaybeByte Unit`.
+
+The [script](../examples/check-option-source.sh) checks that the wrong error type produces a diagnostic and no Rust output. It also tests a valid decoder with an inner match whose two arms return `Option.None U8`. Neither arm supplies a payload from which Rust could infer the type. The reader emits `Option::<u8>::None` and both target callers pass.
+
+This check covers the code left after normalization. For example, `^ (sameByte 0 0) { True => invalid; False => 7; }` reduces to `invalid` before the reader checks the result. The fixture therefore misses the ill-typed `False` arm. A full source checker must check that arm too.
 
 ### Comparing two encoders under a binder
 

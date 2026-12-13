@@ -93,12 +93,13 @@ fn agrees(a: &Value, b: &Value) -> bool {
     under(a, b, &mut Vec::new())
 }
 
-/// Family name, type-parameter count, and each constructor with its field count.
-const FAMILIES: [(&str, usize, &[(&str, usize)]); 4] = [
-    ("Option", 1, &[("None", 0), ("Some", 1)]),
-    ("Result", 2, &[("Ok", 1), ("Err", 1)]),
-    ("Eq", 2, &[("Refl", 0)]),
-    ("Bool", 0, &[("True", 0), ("False", 0)]),
+/// Family, parameter count, and the type parameter of each stored field.
+type FamilySpec = (&'static str, usize, &'static [(&'static str, &'static [usize])]);
+const FAMILIES: [FamilySpec; 4] = [
+    ("Option", 1, &[("None", &[]), ("Some", &[0])]),
+    ("Result", 2, &[("Ok", &[0]), ("Err", &[1])]),
+    ("Eq", 2, &[("Refl", &[])]),
+    ("Bool", 0, &[("True", &[]), ("False", &[])]),
 ];
 
 fn word(t: &str) -> bool {
@@ -195,11 +196,7 @@ impl<'a> Parser<'a> {
             arms.push((ctor.text.into(), binders, self.expr()?));
             self.expect(";")?;
         }
-        // Coverage: the arms name every constructor of exactly one family.
-        let covered = FAMILIES.iter().any(|(_, _, ctors)| {
-            ctors.len() == arms.len() && ctors.iter().all(|(c, n)| arms.iter().any(|a| a.0 == *c && a.1.len() == *n))
-        });
-        if !covered {
+        if family_of(&arms).is_none() {
             return Err(open.error("arms do not cover one family"));
         }
         Ok(Expr::Match(Box::new(scrutinee), motive, arms))
@@ -212,8 +209,92 @@ struct Machine {
     records: BTreeSet<Vec<String>>,
 }
 
-fn family_of(arms: &[(impl AsRef<str>, Vec<String>, impl Sized)]) -> &'static (&'static str, usize, &'static [(&'static str, usize)]) {
-    FAMILIES.iter().find(|(_, _, ctors)| ctors.len() == arms.len() && ctors.iter().all(|(c, _)| arms.iter().any(|a| a.0.as_ref() == *c))).unwrap()
+fn family_of(arms: &[(impl AsRef<str>, Vec<String>, impl Sized)]) -> Option<&'static FamilySpec> {
+    FAMILIES.iter().find(|(_, _, ctors)| {
+        ctors.len() == arms.len() && ctors.iter().all(|(key, fields)| {
+            arms.iter().any(|a| a.0.as_ref() == *key && a.1.len() == fields.len())
+        })
+    })
+}
+
+// A successful round trip can leave entire error branches untested.
+fn runtime_type(v: &Value, scope: &mut Env) -> Run<Value> {
+    use Value::*;
+    let byte = || Neutral("U8".into());
+    match v {
+        Neutral(n) if n == "unit" => Ok(Neutral("Unit".into())),
+        Neutral(n) => scope.iter().rev().find(|(x, _)| x == n).map(|p| p.1.clone())
+            .ok_or_else(|| format!("unknown runtime variable {n}")),
+        Num(_) => Ok(byte()),
+        SameByte(WireInputs::Transparent, args) if args.len() == 2 => {
+            for x in args {
+                if !agrees(&runtime_type(x, scope)?, &byte()) {
+                    return Err("sameByte needs two bytes".into());
+                }
+            }
+            Ok(Family("Bool", vec![]))
+        }
+        Record(false, fields) => {
+            let mut types = Vec::new();
+            for (name, x) in fields {
+                types.push((name.clone(), runtime_type(x, scope)?));
+            }
+            Ok(Record(true, types))
+        }
+        Proj(r, key) => {
+            let Record(true, fields) = runtime_type(r, scope)? else { return Err("expected a record".into()) };
+            fields.into_iter().find(|(k, _)| k == key).map(|p| p.1).ok_or_else(|| format!("no field {key}"))
+        }
+        Ctor(f, c, args) => {
+            let Some((_, n, cases)) = FAMILIES.iter().find(|a| a.0 == *f && a.0 != "Eq") else {
+                return Err("unexpected proof in runtime code".into());
+            };
+            let (_, fields) = cases.iter().find(|a| a.0 == *c).ok_or("unknown constructor")?;
+            if args.len() != n + fields.len() {
+                return Err(format!("wrong arity for {f}.{c}"));
+            }
+            let (params, values) = args.split_at(*n);
+            if !params.iter().all(runtime_carrier) { return Err(format!("invalid type argument to {f}.{c}")); }
+            for (field, &i) in values.iter().zip(*fields) {
+                if !agrees(&runtime_type(field, scope)?, &params[i]) {
+                    return Err(format!("wrong field type for {f}.{c}"));
+                }
+            }
+            Ok(Family(f, params.to_vec()))
+        }
+        Match(s, arms) => {
+            let Family(f, params) = runtime_type(s, scope)? else { return Err("expected an enum".into()) };
+            let (name, n, cases) = family_of(arms).ok_or("arms do not cover one family")?;
+            if *name != f || *n != params.len() { return Err(format!("arms do not match {f}")); }
+            let mut result = None;
+            for (key, binders, body) in arms {
+                let (_, fields) = cases.iter().find(|a| a.0 == *key).ok_or("unknown constructor")?;
+                let base = scope.len();
+                for (b, &i) in binders.iter().zip(*fields) {
+                    scope.push((b.clone(), params[i].clone()));
+                }
+                let arm = runtime_type(body, scope);
+                scope.truncate(base);
+                let ty = arm?;
+                if result.as_ref().is_some_and(|t| !agrees(t, &ty)) {
+                    return Err(format!("inconsistent result types in {f} match"));
+                }
+                result = Some(ty);
+            }
+            result.ok_or("empty match".into())
+        }
+        _ => Err("expected a runtime value".into()),
+    }
+}
+
+fn runtime_carrier(v: &Value) -> bool {
+    match v {
+        Value::Neutral(n) => matches!(n.as_str(), "U8" | "Unit"),
+        Value::Family(f, args) => FAMILIES.iter().any(|a| a.0 == *f && a.0 != "Eq" && a.1 == args.len())
+            && args.iter().all(runtime_carrier),
+        Value::Record(true, fields) => fields.iter().all(|(_, t)| runtime_carrier(t)),
+        _ => false,
+    }
 }
 
 fn unary(f: &Value) -> Run<(&Lambda, &Env)> {
@@ -305,12 +386,12 @@ impl Machine {
             },
             Expr::Match(scrutinee, motive, arms) => {
                 let value = self.eval(scrutinee, env)?;
+                let (head, params, cases) = family_of(arms).ok_or("arms do not cover one family")?;
                 if let Value::Ctor(family, ctor, args) = &value {
-                    let (head, params, _) = family_of(arms);
                     if head != family {
                         return Err(format!("arms do not match family {family}"));
                     }
-                    let arm = arms.iter().find(|a| a.0 == *ctor).unwrap();
+                    let arm = arms.iter().find(|a| a.0 == *ctor).ok_or("unknown constructor")?;
                     if args.len() != params + arm.1.len() {
                         return Err(format!("wrong number of arguments to {family}.{ctor}"));
                     }
@@ -318,10 +399,9 @@ impl Machine {
                     scope.extend(arm.1.iter().cloned().zip(args[*params..].iter().cloned()));
                     return self.eval(&arm.2, &scope);
                 }
-                let family = family_of(arms);
                 let mut stuck = Vec::new();
                 for (ctor, binders, body) in arms {
-                    let ctor = family.2.iter().find(|c| c.0 == ctor).unwrap().0;
+                    let ctor = cases.iter().find(|c| c.0 == ctor).ok_or("unknown constructor")?.0;
                     let fresh: Vec<Value> = binders.iter().map(|b| self.neutral(b)).collect();
                     let mut scope = env.clone();
                     scope.extend(binders.iter().cloned().zip(fresh.iter().cloned()));
@@ -332,13 +412,13 @@ impl Machine {
                         let Some((_, Value::Family(declared, targs))) = self.types.iter().find(|t| t.0 == *var).cloned() else {
                             return Err(format!("{var} has no declared family"));
                         };
-                        if declared != family.0 {
+                        if declared != *head {
                             return Err(format!("arms do not match family {declared}"));
                         }
                         let mut args = targs;
                         args.extend(fresh);
                         let motive = self.eval(motive, env)?;
-                        let claim = self.apply(motive, Value::Ctor(family.0, ctor, args))?;
+                        let claim = self.apply(motive, Value::Ctor(head, ctor, args))?;
                         let Value::Family("Eq", sides) = &claim else { return Err("the claim is not an equality".into()) };
                         let [ty, left, right] = &sides[..] else { return Err("equality needs a type and two endpoints".into()) };
                         let proof = Value::Ctor("Eq", "Refl", vec![ty.clone(), left.clone()]);
@@ -421,11 +501,10 @@ impl Machine {
             Value::Family(name @ ("Option" | "Result"), args) => format!("{name}<{}>", list(self, args)?),
             Value::Ctor("Bool", ctor, _) => ctor.to_lowercase(),
             Value::Ctor(family, ctor, args) => {
-                let params = FAMILIES.iter().find(|f| f.0 == *family).unwrap().1;
-                match &args[params.min(args.len())..] {
-                    [] => ctor.to_string(),
-                    fields => format!("{ctor}({})", list(self, fields)?),
-                }
+                let (_, n, _) = FAMILIES.iter().find(|f| f.0 == *family).ok_or("unknown family")?;
+                let (types, fields) = args.split_at(*n);
+                let name = format!("{family}::<{}>::{ctor}", list(self, types)?);
+                if fields.is_empty() { name } else { format!("{name}({})", list(self, fields)?) }
             }
             Value::Record(is_type, fields) => {
                 let keys: Vec<String> = fields.iter().map(|f| f.0.clone()).collect();
@@ -542,11 +621,13 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
     let mut code = String::new();
     for (key, f, domain, result) in [("encode", encode, &input, &wire), ("decode", decode, &wire, &out)] {
         let (lambda, env) = unary(f)?;
-        let (params, annotation, body) = m.open(lambda, env)?;
-        let (name, ty) = &params[0];
-        if !agrees(ty, domain) || !agrees(&annotation, result) {
+        let (mut params, annotation, body) = m.open(lambda, env)?;
+        if !agrees(&params[0].1, domain) || !agrees(&annotation, result) {
             return Err(format!("wrong {key} signature"));
         }
+        let actual = runtime_type(&body, &mut params).map_err(|e| format!("{key}: {e}"))?;
+        if !agrees(&actual, result) { return Err(format!("wrong {key} result")); }
+        let name = &params[0].0;
         code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
     }
     let mut records = String::new();
@@ -753,6 +834,46 @@ Law =";
         let wrong = r"other = \ (x : MaybeByte) -> Wire = &{ tag = 2; payload = 0; };
 &{ encode = other;";
         assert!(changed("&{ encode = encode;", wrong).unwrap_err().contains("requested round trip"));
+    }
+
+    #[test]
+    fn check_residual_arms_before_emission() {
+        for expr in [
+            "7",
+            "Result.Err U8 Unit unit",
+            "Result.Err MaybeByte Unit Unit",
+            "Result.Err U8 U8 unit",
+            "ok (Option.None unit)",
+            "ok Option.None",
+            "Result.Err MaybeByte Unit 7",
+            "Result.Err MaybeByte Unit",
+            "ok (Option.None Unit)",
+            "^ 0 { None => invalid; Some(b) => ok (some b); }",
+            "^ (sameByte w.tag unit) { True => invalid; False => invalid; }",
+            "^ (sameByte w.tag 0) { None => invalid; Some(b) => ok (some b); }",
+        ] {
+            let replacement = format!("False => {expr};");
+            let error = changed("False => invalid;", &replacement).unwrap_err();
+            assert!(error.contains("decode"), "{expr}: {error}");
+        }
+        let extra = SOURCE.replace("tag = ", "extra = 2; tag = ");
+        assert!(translate(&extra, false).unwrap_err().contains("encode"));
+        assert!(changed("False => invalid;", "False => ^ (sameByte w.tag 0) {
+            True => invalid; False => ok none; };").is_ok());
+    }
+
+    #[test]
+    fn inner_match_uses_its_own_parameters() {
+        let nested = r"False => ^ (^ (sameByte w.payload 0) {
+            True => Result.Err U8 U8 0;
+            False => Result.Ok U8 U8 1;
+        }) {
+            Ok(v) => ok (some v);
+            Err(e) => ok (some e);
+        };";
+        changed("False => invalid;", nested).unwrap();
+        let bad = nested.replace("U8 U8", "U8 Unit").replace("Unit 0", "Unit unit");
+        assert!(changed("False => invalid;", &bad).unwrap_err().contains("wrong field type for Option.Some"));
     }
 
     #[test]

@@ -16,9 +16,22 @@ rustc --edition=2021 -Dwarnings "$examples/read-option-codec.rs" -o translate
 if ./translate --opaque < "$examples/option-codec.sigmal" > opaque.rs 2> opaque.error; then exit 1; fi
 grep -q 'roundTrip: arm None does not prove its claim' opaque.error
 
-# This decoder accepts any padding after tag zero. The round-trip proof still holds.
-sed 's/False => invalid;/False => ok none;/' "$examples/option-codec.sigmal" > padded.sigmal
-if cmp -s "$examples/option-codec.sigmal" padded.sigmal; then exit 1; fi
+# Change only the padding check. Keep the rejection of unknown tags.
+padding_arm() {
+    sed "/sameByte w\\.payload 0/,/^[[:space:]]*};/s/False => invalid;/False => $1;/" \
+        "$examples/option-codec.sigmal" > "$2.sigmal"
+    if cmp -s "$examples/option-codec.sigmal" "$2.sigmal"; then exit 1; fi
+}
+
+# The round trip cannot reach the ill-typed error branch.
+padding_arm 'Result.Err U8 Unit unit' wrong
+if ./translate < wrong.sigmal > wrong.rs 2> wrong.error; then exit 1; fi
+test ! -s wrong.rs
+grep -q 'decode: inconsistent result types' wrong.error
+
+# Neither None carries a payload from which Rust could infer its element type.
+padding_arm '^ (^ (sameByte w.payload 0) { True => Option.None U8; False => Option.None U8; }) { None => invalid; Some(_b) => invalid; }' typed
+padding_arm 'ok none' padded
 
 # build UNIT EXPECTED: run the C caller on both targets and compare its result.
 build() (
@@ -45,6 +58,7 @@ build() (
 )
 
 build "$examples/option-codec.sigmal" checked 0
+build "$work/typed.sigmal" typed 0
 # The caller's first check fails at the pair 00 01.
 build "$work/padded.sigmal" padded 1
-printf '%s\n' 'The proof, both target callers, and the padding control passed.'
+printf '%s\n' 'The proof, both target callers, and the type and padding controls passed.'
