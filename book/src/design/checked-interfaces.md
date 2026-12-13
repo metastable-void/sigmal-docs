@@ -167,6 +167,14 @@ A later dependency can expose the error in its type. Extend the producer’s con
 
 The [Agda fixture](../examples/InterfaceSubstitution.agda) takes resolved references, validates both raw contexts, replays the producer’s claim, and checks the assignment. On success it supplies a derivation of the translated term at the translated type in the finite function kernel. A safe interface carrying a borrowed or owned value also needs its [usage contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+### Reusing a computed result after import
+
+Suppose the finite checker validates `t : T` and computes a normal form `v`. Under a checked assignment σ, `σ(t)` has type `σ(T)` and converts to `σ(v)`. The caller may still need to reduce `σ(v)`. In the [identity example](core/finite-normalization.md#which-call-needs-the-definition), the result with an abstract `f` is `f A (f A x)`. Supplying the identity for `f` lets the caller reduce it to `x`. [Checked transfer of typing and conversion](../examples/UniformFieldLevels.agda)
+
+The [three-unit test](compile-units.md#reading-the-three-units-from-source) first computes `S (S (S Zero))` with abstract bindings for `Nat`, `Zero` and `S`. It then [checks an imported natural-number family](#a-compact-natural-number-inside-a-level) and substitutes the family and constructors applied to the designated brand. Both local identity definitions stay in scope. The proof transfers the client’s type and its equation with three through this assignment.
+
+The [script](../examples/check-identity-source.sh) also checks the translated client from scratch. It spells out the expected representation of `3` in the new context, independently of the assignment. Reversing the constructor declarations exchanges the positions of `S` and `Zero`. The result still has three applications of the successor to zero. Initializing `answer` with the type `Count` instead of the value `number` fails in this context too.
+
 ### Checking the theorem the caller asked for
 
 The producer supplies a resolved core term `t` and its claimed type `T` in the producer’s declaration context. The caller supplies the type `B` it wants to use in its own context. Replay uses the selected kernel profile and the resolver’s identification of the producer, revision, and dependencies. Resolve the declarations in the caller’s request independently. In the closed example below, the caller identifies its equality family by the checked declaration, including the constructor signature. The term and its type may travel together or by reference. [Proof inputs](core/index.md#checking-an-imported-declaration-again) · [Resolver snapshots](compilation.md#comparing-build-inputs)

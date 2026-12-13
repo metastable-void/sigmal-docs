@@ -96,7 +96,7 @@ impl Expr {
             Number(n) if level.is_none() => {
                 let s = vars.len();
                 let z = s + 1;
-                Ok(format!("(numeral {n} (var {z}) (var {s}))"))
+                Ok(format!("(H.build (var {z}) (var {s}) {n})"))
             }
             Call(f, x) => Ok(format!("(App {} {})", f.term(vars, level)?, x.term(vars, level)?)),
             _ => Err(format!("cannot specialize {self} in the finite fixture")),

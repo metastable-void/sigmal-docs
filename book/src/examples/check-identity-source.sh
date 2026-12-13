@@ -587,17 +587,18 @@ cat > LevelReplay.agda <<'AGDA'
 module LevelReplay where
 
 open import FunctionTerms
-open import FunctionConversion using (U)
-open import FunctionTyping using (Context; local; param)
+open import FunctionConversion using (U; Both)
+open import FunctionTyping using (Context; local; param; Assigns; underD; env; _⊢_∶_)
+open import LocalDefinitions using (In)
 open import FunctionBinders using (abstraction; bind; result)
 open import FunctionSelectors using (unaryType; identityAt)
-open import UniformFieldLevels using (normal; standard)
-open import FamilyConstructors using (Result; ready; invalid)
+open import UniformFieldLevels using (normal; standard; transferResult)
+open import FamilyConstructors using (Result; ready; invalid; _>>=_)
+import HeaderBindings as H
+import ClosedSymbols as Symbols
 
--- The context supplies N, zero and successor, then the two specializations.
-numeral : Nat → Term → Term → Term
-numeral zero z s = z
-numeral (suc n) z s = App s (numeral n z s)
+threeAt : Term → Term → Term
+threeAt z s = App s (App s (App s z))
 
 AGDA
 finite_client() {
@@ -630,7 +631,7 @@ neither = param assumed (unaryType 1)
 
 run : Context → Term → Result Term
 run Γ = normal 20 Γ (var 4)
-three = numeral 3 (var 3) (var 2)
+three = threeAt (var 3) (var 2)
 call = App (App (var 1) (var 4))
 
 value : run both client ≡ ready three
@@ -688,11 +689,50 @@ wrong-value = refl
 wrong-annotation : run both WrongType.client ≡ invalid
 wrong-annotation = refl
 
-changed : run both Four.client ≡ ready (numeral 4 (var 3) (var 2))
+changed : run both Four.client ≡ ready (App (var 2) three)
 changed = refl
 
 fixed-level : run (local visible (unaryType 1) (Fixed.producer 1)) client ≡ invalid
 fixed-level = refl
+
+-- Replace the abstract Nat signature under the two local specializations.
+open H.Bindings
+linked : Context → Context
+linked Γ = local (local Γ (unaryType 0) (producer 0)) (unaryType 1) (producer 1)
+
+transfer : ∀ b → Assigns both (linked (Δ b)) (move b)
+transfer b = underD (unaryType 1) (producer 1) (underD (unaryType 0) (producer 0) (fits b))
+
+-- Keep the client abstract while Agda checks the evidence for substitution.
+Transferred : H.Bindings → Term → Term → Set
+Transferred b t v = Both (linked (Δ b) ⊢ sub (move b) t ∶ move b 4)
+                         (In (env (linked (Δ b))) (sub (move b) t) (sub (move b) v))
+
+transport : ∀ b t v → run both t ≡ ready v → Transferred b t v
+transport b t v = transferResult 20 both (var 4) t {v} (transfer b)
+
+imported : ∀ b → Transferred b client three
+imported b = transport b client three value
+
+-- In the imported context the brand occupies slot 2 after adding f and g.
+atBrand : Nat → Term
+atBrand i = App (var i) (var 2)
+
+fromImport : Result H.Bindings → Term → Result Term
+fromImport resolved t = resolved >>= λ b →
+  normal 20 (linked (Δ b)) (atBrand 5) (sub (move b) t)
+
+original = H.resolve (Symbols.local 1) H.numbers
+reordered = H.resolve (Symbols.local 2) H.reversed
+
+ordinary-order : fromImport original client ≡ ready (threeAt (atBrand 4) (atBrand 3))
+ordinary-order = refl
+
+other-order : fromImport reordered client ≡ ready (threeAt (atBrand 3) (atBrand 4))
+other-order = refl
+
+bad-client : fromImport reordered WrongValue.client ≡ invalid
+bad-client = refl
 AGDA
 agda --no-libraries -Werror LevelReplay.agda
 

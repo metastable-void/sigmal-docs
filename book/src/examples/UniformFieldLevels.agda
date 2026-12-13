@@ -4,8 +4,9 @@ module UniformFieldLevels where
 
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import FunctionTerms
-open import FunctionConversion using (U; Empty)
-open import FunctionTyping using (Context; nil; param)
+open import FunctionConversion using (U; Empty; Both; both)
+open import LocalDefinitions using (In; substIn)
+open import FunctionTyping using (Context; nil; param; env; _⊢_∶_; Assigns; substitute)
 open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
 open import FunctionNormalization using (termEq; bounded; NormalAt; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
@@ -85,6 +86,17 @@ normal fuel ctx ty t with WithBudget.replay fuel ctx ty t
 ... | yes proof with bounded fuel (contextOK proof) (resultTerm proof)
 ...   | exhausted _ = unfinished
 ...   | complete nf = ready (NormalAt.value nf)
+
+-- Substitution preserves typing and conversion. The image may reduce further.
+transferResult : ∀ fuel Γ T t {v Δ σ} → Assigns Γ Δ σ → normal fuel Γ T t ≡ ready v →
+                 Both (Δ ⊢ sub σ t ∶ sub σ T) (In (env Δ) (sub σ t) (sub σ v))
+transferResult fuel Γ T t {σ = σ} m with WithBudget.replay fuel Γ T t
+... | no _ = λ ()
+... | incomplete _ = λ ()
+... | yes proof with bounded fuel (contextOK proof) (resultTerm proof)
+...   | exhausted _ = λ ()
+...   | complete nf = λ { refl → both (substitute m (resultTerm proof))
+                                     (substIn σ (Assigns.equations m) (NormalAt.agrees nf)) }
 
 -- The successor slot i is followed by zero. The shared term is neutral.
 encode : Nat → Term → Height → Term

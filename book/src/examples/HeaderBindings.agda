@@ -70,7 +70,7 @@ install Δ role = order role >>= λ xs →
     order _ = invalid
 
 -- Resolution supplies the family applied to this brand reference.
-module Import (brand : Input Nat) (declaration : Declaration) where
+module Import (brand : Input Nat) where
   check : Header → Input Nat → Input Nat → Callables → Result Bindings
   check h k l (family n (a ∷ b ∷ [])) =
     require (Roles.matches 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ [])) >>= λ where
@@ -89,14 +89,14 @@ module Import (brand : Input Nat) (declaration : Declaration) where
 
   -- Storage compares levels in the original context. The second check
   -- normalizes with the actual family and constructors in scope.
-  inHeader : Fragment → Result Term
-  inHeader t = resolve declaration >>= λ _ → ready (expand z (var 2) t)
+  inHeader : Declaration → Fragment → Result Term
+  inHeader declaration t = resolve declaration >>= λ _ → ready (expand z (var 2) t)
 
-  inFamily : Nat → Fragment → Result Term
-  inFamily fuel t = resolve declaration >>= λ b →
+  inFamily : Declaration → Nat → Fragment → Result Term
+  inFamily declaration fuel t = resolve declaration >>= λ b →
     normal fuel (Bindings.header b) (Bindings.move b 4) (sub (Bindings.move b) (expand z (var 2) t))
 
-open Import public using (inHeader; inFamily)
+open Import public using (resolve; inHeader; inFamily)
 
 zeroCase = result (App (var 1) (var 0))
 stepCase = bind (App (var 1) (var 0)) (result (App (var 2) (var 1)))
