@@ -10,6 +10,8 @@ open import FunctionNormalization using (natEq)
 open import ClosedSymbols using (natural; bytes) renaming (local to site)
 open import FamilyConstructors using (Result; ready; invalid; unavailable; unfinished; _>>=_)
 open import KeyedElimination using (module Using)
+import ConstructorSlots
+module Slots = ConstructorSlots.Using natEq
 open Using natEq
 open D using (Named; keyed)
 
@@ -65,6 +67,17 @@ module Twins where
   wrong-level : run 0 nil kind 0 lr 1 locals [] (var 2) arms [] (var 4) ≡ invalid
   wrong-level = refl
 
+  module Pair = Replay 0 nil kind 0 lr 0
+
+  -- Pin both positions for any table accepted for this pair, including under P, a and b.
+  constructor-order : ∀ (f : Pair.Family) →
+    references lr (Pair.Family.table f) 3 [] [] ≡ ready (var 3 ∷ var 4 ∷ [])
+  constructor-order f = Slots.exact (Slots.Evidence.slots f) 3 [] []
+
+  branch-order : Pair.Family →
+    (align lr reversed >>= λ o → ready (arguments o)) ≡ ready (var 1 ∷ var 0 ∷ [])
+  branch-order f = Slots.Evidence.aligned f (next first (next first none)) swap
+
   -- The keys determine which of two identically typed entries to specialize.
   table = keyed right (var 0) ∷ keyed left (var 0) ∷ []
   flipped = keyed left (var 0) ∷ keyed right (var 0) ∷ []
@@ -110,6 +123,11 @@ module Equality where
   call params ix = run 4 nil h 2 cs 0 locals params motive (keyed left (var 1) ∷ []) ix proof
   good : call ps xs ≡ ready (App (App (App (App (var 0) (ren suc motive)) (var 2)) (var 2)) (ren suc proof))
   good = refl
+  -- Refl is the only constructor. In the client it sits under y, x and A.
+  module Client = Replay.Client 4 nil h 2 cs 0 locals ps
+  instantiated : ∀ a → Client.Instance.σ a 0 ≡ proof
+  instantiated a = Slots.Actual.at-slot a Slots.head
+
   wrong-index : call ps (var 0 ∷ []) ≡ invalid
   wrong-index = refl
   missing-index : call ps [] ≡ invalid

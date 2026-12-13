@@ -8,6 +8,7 @@ open import Agda.Builtin.Maybe using (just; nothing)
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import FunctionChecking using (Decide; yes; no; module Check; module ReplayEvidence; module Rules; module Requests)
 open import FunctionTerms
+open import FunctionConversion using (Both; both)
 open import FunctionTyping using (Context; param; Valid; Assigns; substitute; Formed; param✓)
 open import FunctionNormalization using (natEq)
 open import ReplayBudget using (limited)
@@ -166,18 +167,17 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
             order : Ordered cs branches
             typed : ReplayEvidence.Interface (Instance.context client) target (term (arguments order))
 
-        -- Moving the raw entries preserves both the selected arguments and their typing.
-        exchange : ∀ {xs ys} → Application xs → Order xs ys → Application ys
-        exchange a q with reorder (Application.order a) q | Application.typed a
-        ... | o , eq | t rewrite eq = application (Application.client a) (Application.count a) o t
-
-        verify : ∀ {branches} → Ordered cs branches → Instance → Result (Application branches)
-        verify o a with natEq (length ix) (E.arity (C.indices (Checked.layout (Instance.source a))))
+        inspect : ∀ (a : Instance) ts →
+          Result (Both (length ix ≡ E.arity (C.indices (Checked.layout (Instance.source a))))
+            (ReplayEvidence.Interface (Instance.context a) target (term ts)))
+        inspect a ts with natEq (length ix) (E.arity (C.indices (Checked.layout (Instance.source a))))
         ... | no _ = invalid
         ... | yes eq =
-          let plan = Rules.replayIn (Instance.well-formed a) target (term (arguments o))
-          in fromAttempt (A.decision (Requests.run (limited fuel) plan)) >>= λ t →
-          ready (application a eq o t)
+          let plan = Rules.replayIn (Instance.well-formed a) target (term ts)
+          in fromAttempt (A.decision (Requests.run (limited fuel) plan)) >>= λ t → ready (both eq t)
+
+        verify : ∀ {branches} → Ordered cs branches → Instance → Result (Application branches)
+        verify o a = inspect a (arguments o) >>= λ { (both n t) → ready (application a n o t) }
 
         check : ∀ branches → Result (Application branches)
         check branches = prepare >>= λ f → align cs branches >>= λ o → instantiate f >>= verify o
