@@ -378,7 +378,7 @@ The bytes are deterministically encoded CBOR. Every integer and length uses its 
 package = ["sigmal-proof", 1, profile: tstr, [* import],
            [* family], [* definition], claim: term, evidence: term]
 import = bstr .size 32
-family = [parameters: [* term], result: term, [* constructor]]
+family = [header: [* term], result: term, [* constructor]]
 constructor = [key, fields: [* term], result: term]
 definition = [type: term] / [type: term, body: term]
 
@@ -411,12 +411,18 @@ Form 12 is an eliminator, and form 17 an eliminator for a family of an import. A
 
 A reader checks scopes while it decodes, before any typing rule runs.
 
-- Each entry of a telescope is in scope for the entries after it. A family’s constructor types see its parameters. A record field type sees the earlier fields.
+- Each entry of a telescope is in scope for the entries after it. The family result and constructor signatures see the whole header, including any indices. A record field type sees the earlier fields.
 - A family’s header can name earlier families. Its constructor types can also name the family itself. A constructor reference needs a family whose constructors are already declared.
 - A definition can refer to every family and to earlier definitions. The claim and evidence are closed over the whole package.
 - Record keys, constructor keys, and branch keys are distinct within their list. An eliminator has exactly one branch for each constructor key of its family.
 
-The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 195 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. Its script now makes this comparison before running Agda.
+Version 1 stores a resolved declaration before the [parameter split](core/kernel-inductives.md#inferring-the-parameter-prefix). Each checker derives the longest uniform prefix by conversion under the package’s profile and pinned dependencies. It records that split in the checked declaration, removes the index binders from the constructor signatures, and [checks those signatures again](core/kernel-inductives.md#replaying-the-recorded-split). If a comparison runs out of resources, replay remains incomplete. The checker cannot publish a shorter prefix.
+
+For example, `Same A x y` has three header binders. In the encoded result `Same A x x` of `Refl`, the arguments have variable numbers 2, 1, 1. Only `A` and `x` are uniform. Removing the binder for `y` changes the numbers to 1, 0, 0. Using the old numbers in the checked constructor would change which variables they denote.
+
+The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 195 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. The script compares the two readings before running Agda.
+
+A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
 The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
@@ -471,7 +477,7 @@ The fixture puts thirteen literals in the place of the identity proof’s eviden
 
 ### A level that is a term
 
-A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The Agda replay model has finite levels only, so replay of such a package reports that it is incomplete. Level ω is inferred and has no written form.
+A [universe level](core/index.md#compile-time-normalization) can be any `Nat` expression that normalizes at compile time, and a product can keep a level that mentions a binder. Form 20 is the universe at the level its term denotes. The term obeys the scope rules of every other term, so under a binder it can name that binder. A level written as a literal has one encoding, the unsigned integer of form 2, and a reader rejects form 20 around a form 19 literal. The fixture reads a function whose body is the universe at its parameter and rejects the same universe outside the binder. The checker still decides whether the term has type `Nat` and which [level rules](core/universes.md#checking-a-symbolic-product-level) apply. The identity replay fixture requires numeral levels and reports incomplete replay for form 20. Level ω is inferred and has no written form.
 
 A family header can carry a universe at a parameter level in form 20. Replay checks that the level belongs to the [uniform parameter context](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) and that all stored fields fit there. A variable can be in scope under an index binder in the encoded header and still fail this formation rule. Forms 12 and 17 encode the motive level as an unsigned integer. They can carry a match specialized to a numeral. Encoding a match whose motive level still depends on a parameter remains open.
 

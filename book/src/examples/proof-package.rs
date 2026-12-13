@@ -193,17 +193,17 @@ fn read(bytes: &[u8]) -> Checked<Package> {
     }
     let mut seen: Vec<Vec<Item>> = Vec::new();
     for family in list(families)? {
-        let [parameters, result, constructors] = list(family)? else { return Err("family expected".into()) };
+        let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
         // The header sees earlier families. Constructor types also see this family.
         let header = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
-        let inner = header.telescope(parameters)?;
+        let inner = header.telescope(binders)?;
         inner.term(result)?;
         let own = Scope { visible: seen.len() + 1, ..inner };
         for (_, rest) in keyed(constructors)? {
             let [fields, result] = rest else { return Err("constructor expected".into()) };
             own.telescope(fields)?.term(result)?;
         }
-        seen.push(vec![parameters.clone(), result.clone(), constructors.clone()]);
+        seen.push(vec![binders.clone(), result.clone(), constructors.clone()]);
     }
     let mut closed = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     let mut bodies = Vec::new();
@@ -352,13 +352,13 @@ impl Linked {
         let go = |t: &Item| relink(t, own, &bases);
         let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
         for family in families {
-            let [parameters, result, constructors] = list(family)? else { return Err("family expected".into()) };
+            let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
             let mut relinked = Vec::new();
             for constructor in list(constructors)? {
                 let [k, fields, result] = list(constructor)? else { return Err("constructor expected".into()) };
                 relinked.push(Array(vec![k.clone(), each(fields)?, go(result)?]));
             }
-            self.families.push(Array(vec![each(parameters)?, go(result)?, Array(relinked)]));
+            self.families.push(Array(vec![each(binders)?, go(result)?, Array(relinked)]));
         }
         for definition in definitions {
             self.definitions.push(each(definition)?);
@@ -425,6 +425,10 @@ fn split_identity() -> (Vec<u8>, Vec<u8>) {
 
 /// The package for `closed-identity.sigmal`.
 fn closed_identity() -> Vec<u8> {
+    identity_with_domain(0)
+}
+
+fn identity_with_domain(level: u64) -> Vec<u8> {
     let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
     let (var, universe) = (|i| node(0, vec![Uint(i)]), node(2, vec![Uint(0)]));
     let app = |f: Item, args: Vec<Item>| args.into_iter().fold(f, |f, a| node(5, vec![f, a]));
@@ -441,7 +445,7 @@ fn closed_identity() -> Vec<u8> {
     ];
     let definitions = vec![Array(vec![
         node(3, vec![universe.clone(), node(3, vec![var(0), var(1)])]),
-        node(4, vec![universe.clone(), node(4, vec![var(0), var(0)])]),
+        node(4, vec![node(2, vec![Uint(level)]), node(4, vec![var(0), var(0)])]),
     ])];
     let claim = app(same, vec![unary.clone(), app(identity, vec![unary.clone(), zero.clone()]), zero.clone()]);
     let evidence = app(node(11, vec![Uint(1), text("Refl")]), vec![unary, zero]);
@@ -474,7 +478,7 @@ fn to_agda(p: &Package) -> Checked<String> {
             }
             [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
             [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
-            [Uint(20), ..] => return Err("the replay model has finite levels only, so replay is incomplete".into()),
+            [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
             _ => return Err("form without a replay spelling".into()),
         })
     }
@@ -486,13 +490,13 @@ fn to_agda(p: &Package) -> Checked<String> {
     }
     let mut declarations = String::new();
     for (n, family) in p.families.iter().enumerate() {
-        let parameters = list(&family[0])?;
-        let header = telescope(parameters, &family[1], &slots, 0)?;
+        let binders = list(&family[0])?;
+        let header = telescope(binders, &family[1], &slots, 0)?;
         slots.push(node(10, vec![Uint(n as u64)]));
         let mut constructors = String::new();
         for (k, rest) in keyed(&family[2])? {
             let [Uint(0), Text(name)] = list(k)? else { return Err("text key expected".into()) };
-            let fields = telescope(list(&rest[0])?, &rest[1], &slots, parameters.len() as u64)?;
+            let fields = telescope(list(&rest[0])?, &rest[1], &slots, binders.len() as u64)?;
             constructors += &format!("(keyed {name:?} {fields}) ∷ ");
         }
         for (k, _) in keyed(&family[2])? {
@@ -505,13 +509,16 @@ fn to_agda(p: &Package) -> Checked<String> {
         let [ty, body] = &definition[..] else { return Err("opaque definition without a replay spelling".into()) };
         // Peel one product for each leading lambda to recover the annotated abstraction.
         let (mut binders, mut result, mut inner) = (Vec::new(), ty, body);
-        while let ([Uint(3), domain, codomain], [Uint(4), _, next]) = (list(result)?, list(inner)?) {
+        let mut written = Vec::new();
+        while let ([Uint(3), domain, codomain], [Uint(4), annotation, next]) = (list(result)?, list(inner)?) {
             binders.push(domain.clone());
+            written.push(annotation.clone());
             (result, inner) = (codomain, next);
         }
         let signature = telescope(&binders, result, &slots, 0)?;
-        let value = term(inner, &slots, binders.len() as u64)?;
-        lets += &format!("(Let (signature {signature}) (abstraction {signature} {value}) ");
+        let lambda = telescope(&written, result, &slots, 0)?;
+        let value = term(inner, &slots, written.len() as u64)?;
+        lets += &format!("(Let (signature {signature}) (abstraction {lambda} {value}) ");
         close.push(')');
         slots.push(node(1, vec![Uint(n as u64)]));
     }
@@ -607,6 +614,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--one") {
         bytes = numeral_identity(1);
+    }
+    if std::env::args().any(|a| a == "--changed-domain") {
+        bytes = identity_with_domain(1);
     }
     if std::env::args().any(|a| a == "--literal-checks") {
         return print!("{}", literal_checks());
@@ -736,7 +746,7 @@ mod tests {
         assert!(with(node(4, vec![unary, bound.clone()])).is_ok());
         let zero = node(11, vec![Uint(0), Array(vec![Uint(0), Text("Zero".into())])]);
         let closed = with(node(20, vec![zero])).unwrap();
-        assert!(to_agda(&closed).unwrap_err().contains("finite levels only"));
+        assert!(to_agda(&closed).unwrap_err().contains("requires a numeral level"));
         assert!(with(bound).unwrap_err().contains("variable out of scope"));
         let one = node(19, vec![Array(vec![Uint(0)]), Uint(1)]);
         assert!(with(node(20, vec![one])).unwrap_err().contains("form 2"));

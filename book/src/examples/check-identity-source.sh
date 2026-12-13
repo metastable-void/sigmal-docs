@@ -165,6 +165,16 @@ AGDA
     grep -F 'duplicate constructor Unary.Zero' duplicate.error >/dev/null
 done
 
+printf '\nmodule PackageDomain where\n  changed : Reading\n  changed = ' >> SourceRun.agda
+./proof-package --changed-domain --agda >> SourceRun.agda
+cat >> SourceRun.agda <<'AGDA'
+  same-declarations : Reading.declarations changed ≡ expectedDeclarations zeroFirst
+  same-declarations = refl
+
+  wrong-domain : replayReading zeroFirst 3 changed same-declarations ≡ just rejected
+  wrong-domain = refl
+AGDA
+
 # Read three independent one-declaration units. Both constructors have type Signal.
 base_signal=$examples/signal-value.sigmal
 sed 's/Idle; Ready;/Ready; Idle;/' "$base_signal" > reversed-signal.sigmal
