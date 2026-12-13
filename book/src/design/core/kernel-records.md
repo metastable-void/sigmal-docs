@@ -494,7 +494,27 @@ Now reduce the initializer of `X`, leaving the body alone. Every reference to `X
 
 The [preservation proof](../../examples/NestedPreservation.agda) also tests the same change in the first field of a literal. Reducing the initializer for `X` changes the type at which the checker must accept the later initializer for `map`. Both remaining declarations come from the same tail, so a parallel step relates corresponding field types in order. Each checked value can keep its place under the new type.
 
-In the finite function and record fragment, every parallel reduction preserves the original assigned type. This covers single contractions anywhere in the term, including under binders and in annotations, and finite sequences of those steps. Preservation alone leaves open whether evaluation finishes or what forms closed results can take.
+In the finite function and record fragment, every parallel reduction preserves the original assigned type. This covers single contractions anywhere in the term, including under binders and in annotations, and finite sequences of those steps.
+
+### Closed normal forms
+
+Suppose a checked term in the empty context reduces to a normal form. In this fragment, the [shape of the result](../../examples/ClosedRecords.agda) follows from its type.
+
+| Type up to conversion | Possible closed normal forms |
+| --- | --- |
+| Universe | A universe, a product or a record declaration |
+| Product | A lambda |
+| Record declaration | A record literal |
+
+A normal application would need a normal operator at a product type. That operator would be a lambda, so the application could still reduce. A normal projection would need a literal receiver. The [selection proof](../../examples/NestedProjection.agda) supplies a unique position for the key, even if the projection and the literal used different declarations. The projection could therefore still reduce. These arguments cover any normal reduct and leave open whether one exists.
+
+### Why records cannot supply a value of every type
+
+Fix a finite level `i`. A closed normal inhabitant of `(A : U i) -> A` would have to be a lambda. [Product injectivity](kernel.md#what-conversion-of-two-products-tells-the-checker) makes its domain annotation convertible to `U i` and its body’s type convertible to the bound variable `A`.
+
+Inside the body, the only assumption is a type variable. It can serve as a type, but it cannot supply a function or a record that would leave an application or projection stuck. The table above therefore gains just one possibility, the variable itself at a universe. None of the possible result types converts to the rigid variable `A`.
+
+The [proof](../../examples/RecordConsistency.agda) rules out a normal reduct of any closed candidate in this fragment. **If the [termination premise](#why-the-termination-premise-covers-terms-too) holds**, every checked candidate would have such a reduct. This excludes a closed inhabitant and hence a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator). For each proposed operator, the [raw checker](#checking-a-complete-record-from-raw-terms) would eventually reject the claim at every sufficiently large allowance. Exhaustion alone proves no rejection.
 
 ## A projection with a dependent result
 
@@ -849,3 +869,15 @@ The [fixed-order example](../../examples/RecordBudget.agda) checks the call abov
 For each **fixed raw input**, [some finite allowance suffices](../../examples/NestedBudget.agda) if the checker’s reduction strategy finishes on every well-formed type in every valid context of the same typing rules. This includes types obtained by substituting an earlier initializer into a later field type. The checker reduces each comparison operand in its own checked form before comparing the field tables. Even on a mismatch, it never needs to reduce a field type under the other declaration’s assumptions. The submitted term itself may be ill typed.
 
 As in the [function proof](kernel.md#when-a-finite-allowance-settles-the-whole-check), each comparison operand has its own allowance. Take the maximum needed along the path the checker follows. A negative answer ends that path. A positive answer supplies the same evidence at every larger allowance, so it selects the same continuation. The proof leaves termination of the reduction strategy open. Finding a normal form by some other sequence of reductions would not settle that question.
+
+### Why the termination premise covers terms too
+
+Suppose `t : T`. Add an unused local binding in a type.
+
+```text
+let dummy : T = t in U 0
+```
+
+The whole expression has type `U 1`, whatever the finite level of `T`. The [reducer](../../examples/RecordConversion.agda) visits `T` and `t` before it can discard the binding. For example, let `t` project an empty record from a one-field literal. The reducer needs one step for the projection and a second to discard the binding. One step suffices to finish `t` on its own.
+
+The [allowance proof](../../examples/InitializerBudget.agda) extracts a sufficient allowance for `t` from any successful run on the enclosing type. Thus for **this strategy**, termination on all well-formed types in `U 1` in all valid contexts would imply termination on every well-typed term, including types at higher finite levels. A strategy that discards the binding first could skip `t` entirely. The proof establishes the implication. Proving its premise remains open.

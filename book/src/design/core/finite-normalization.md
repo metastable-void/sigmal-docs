@@ -60,6 +60,8 @@ The ordinary identity function illustrates what a caller can supply. It takes bo
 
 The same argument rules out a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator) at every fixed finite level. Giving it the identity on `X` would supply the impossible inhabitant. The result still holds after adding opaque declarations with checked witnesses.
 
+The [proof with dependent records](kernel-records.md#why-records-cannot-supply-a-value-of-every-type) reaches the same conclusion in the empty context under a separate premise. It assumes termination of the record checker’s reduction strategy on well-formed types. The translation in this chapter covers the function fragment.
+
 ## What can a closed polymorphic function return?
 
 Fix a finite level *u*. Suppose a compile unit supplies a closed function `f` of type `(A : $ { u }) -> A -> A`, with its definition and dependencies checked in the finite function fragment. Then `f A x` converts to `x` for every checked caller. At the type with **two** value arguments, `(A : $ { u }) -> A -> A -> A`, each closed implementation selects a fixed argument position. Different implementations can select different positions.
