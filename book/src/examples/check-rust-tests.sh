@@ -15,6 +15,8 @@ split-file "$examples/hosted-memory-link.txt" parts
 
 grep -Fl '#[test]' "$examples"/*.rs > tests
 while IFS= read -r source; do
+    # proof-package.rs runs these module tests with its own.
+    case ${source##*/} in proof-sites.rs) continue ;; esac
     printf '%s\n' "${source##*/}"
     set -- --edition=2021
     case ${source##*/} in

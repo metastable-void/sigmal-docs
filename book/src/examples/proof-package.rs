@@ -925,8 +925,13 @@ fn premise_clients(producer: &[u8]) {
 
 #[path = "proof-records.rs"]
 mod records;
+#[path = "proof-sites.rs"]
+mod sites;
 
 fn main() {
+    if std::env::args().any(|a| a == "--site-checks") {
+        return sites::checks();
+    }
     if std::env::args().any(|a| a == "--import-checks") {
         return import_checks();
     }
@@ -1489,62 +1494,6 @@ mod tests {
         p[2] = Text("second".into());
         let other = read(&bytes(&Array(p))).unwrap();
         assert!(to_agda(&other).unwrap_err().contains("profile"));
-    }
-
-    #[test]
-    fn forwarding_a_type_keeps_its_local_key_dependency() {
-        let u = |i| node(2, vec![Uint(i)]);
-        let def = |i| node(1, vec![Uint(i)]);
-        let imported = |i| node(16, vec![Uint(i), Uint(0)]);
-        let identity = |domain| node(4, vec![domain, node(0, vec![Uint(0)])]);
-        let arrow = |a, b| node(3, vec![a, b]);
-        let record = |key| node(7, vec![Array(vec![Array(vec![key, u(0)])])]);
-        let package = |inputs: &[&[u8]], definitions, claim, evidence| {
-            let imports = inputs.iter().map(|bytes| Bytes(sha256(bytes).to_vec())).collect();
-            bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("first".into()),
-                              Array(imports), Array(vec![]), Array(definitions), claim, evidence]))
-        };
-        let export = |body| vec![Array(vec![u(1), body])];
-        let leaf = |key, n| {
-            let p = package(&[], export(record(key)), u(n + 1), u(n));
-            read(&p).unwrap();
-            p
-        };
-        let forward = |p: &[u8]| package(&[p], export(imported(0)), u(1), u(0));
-        let compare = |first: &[u8], second: &[u8]| {
-            let middle = forward(first);
-            let client = package(&[&middle, second], vec![],
-                                 arrow(imported(0), imported(1)), identity(imported(0)));
-            link(&client, &|digest| [middle.as_slice(), first, second].into_iter()
-                .find(|p| sha256(p) == digest).map(<[u8]>::to_vec))
-        };
-        // Different final claims keep the leaf packages distinct even for equal keys.
-        let link_types = |a, b| compare(&leaf(a, 0), &leaf(b, 1));
-        let local = |slot| node(3, vec![Uint(slot)]);
-        let text = || node(0, vec![Text("x".into())]);
-        assert_eq!(link_types(local(0), local(0)).unwrap_err(), missing_site(0));
-        assert_eq!(link_types(local(7), text()).unwrap_err(), missing_site(7));
-        assert_eq!(link_types(text(), local(u64::MAX)).unwrap_err(), missing_site(u64::MAX));
-
-        let linked = read(&link_types(text(), text()).unwrap()).unwrap();
-        assert_eq!(linked.definitions.len(), 3);
-        assert_eq!(linked.definitions[1][1], def(0));
-        assert_eq!(linked.claim, arrow(def(1), def(2)));
-        assert_eq!(linked.evidence, identity(def(1)));
-
-        // The second path reaches the same bytes directly or through an identical forwarder.
-        let branded = leaf(local(0), 0);
-        for second in [&branded, &forward(&branded)] {
-            assert_eq!(compare(&branded, second).unwrap_err(), missing_site(0));
-        }
-        let plain = leaf(text(), 0);
-        for (second, target) in [(&plain, 0), (&forward(&plain), 1)] {
-            let shared = read(&compare(&plain, second).unwrap()).unwrap();
-            assert_eq!(shared.definitions.len(), 2);
-            assert_eq!(shared.definitions[1][1], def(0));
-            assert_eq!(shared.claim, arrow(def(1), def(target)));
-            assert_eq!(shared.evidence, identity(def(1)));
-        }
     }
 
     #[test]

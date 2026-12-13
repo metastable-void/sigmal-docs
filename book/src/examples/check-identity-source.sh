@@ -189,6 +189,55 @@ cat >> SourceRun.agda <<'AGDA'
   unused-body : checkReadingAt 3 badBody (U 1) ≡ ready rejected
   unused-body = refl
 
+module PinnedImports where
+  import LocalSiteReplay as Local
+  import SiteBindings as Bindings
+  import RecordKeyReplay as Rows
+  import RecordFieldComparison as Field
+  open import ClosedSymbols using () renaming (local to slot)
+  open Local.Owner Nat Nat Local.Anchor using (Origin; at)
+  open Rows.Cases using (row; twoTypes)
+
+  site : Nat → Nat → Origin
+  site u d = at u d (Local.brand Local.first) Local.first
+
+  data Check : Set where
+    outcomes : Field.Attempt Bool → Field.Attempt Bool → Check
+
+  -- The first check compares the two records. The second tries both fields in one record.
+  compareSites : Origin → Origin → Check
+  compareSites x y = outcomes (compareRows (row (slot 0)) (row (slot 1))) (compareRows twoTypes twoTypes)
+    where
+    load : Nat → Field.Attempt Origin
+    load 0 = Field.done x
+    load 1 = Field.done y
+    load _ = Field.invalid
+
+    compareRows = Rows.records Bindings.sameOrigin 0 nil load load
+
+  samePath differentUnits direct renumbered differentOwners : Check
+AGDA
+./proof-package --site-checks >> SourceRun.agda
+cat >> SourceRun.agda <<'AGDA'
+
+  same = outcomes (Field.done true) Field.invalid
+  distinct = outcomes (Field.done false) (Field.done true)
+
+  shared : samePath ≡ same
+  shared = refl
+
+  copy : differentUnits ≡ distinct
+  copy = refl
+
+  direct-and-forwarded : direct ≡ same
+  direct-and-forwarded = refl
+
+  private-slots : renumbered ≡ same
+  private-slots = refl
+
+  other-introduction : differentOwners ≡ distinct
+  other-introduction = refl
+
 module Premises where
   given function guessed narrowed omitted zeroUse oneUse : Reading
 AGDA

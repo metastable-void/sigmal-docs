@@ -202,7 +202,7 @@ Only the [versioned kernel profile](core/index.md#trusted-reduction-rules) can s
 
 **Package replay.** The [version 1 proof package](checked-interfaces.md#a-portable-proof-package) encodes closed terms at finite levels. The Rust reader reproduces the identity example’s input for Agda. When one package [imports another by digest](checked-interfaces.md#importing-another-package), the linked client replays as the same term as the single package. The [root replay cases](checked-interfaces.md#which-claims-did-replay-check) distinguish a library’s final evidence from an exported definition. Changing the definition’s domain can invalidate a client even through an unused transitive import.
 
-Two [identical libraries behind a forwarder](checked-interfaces.md#when-two-imports-have-identical-bytes) can introduce distinct local keys. Version 1 leaves replay incomplete. A later format needs to bind the local slots on each path to independently verified sites, including through shared forwarding packages.
+Two [identical libraries behind a forwarder](checked-interfaces.md#when-two-imports-have-identical-bytes) can introduce distinct local keys. Version 1 leaves replay incomplete. A [pinned resolver example](checked-interfaces.md#checking-two-paths-with-a-pinned-resolver) checks the two paths independently for fixed exports. A portable format still needs evidence that binds local slots to the verified sites along each path.
 
 The [32-bit test](checked-interfaces.md#checking-lengths-and-positions-on-a-32-bit-host) catches truncation in byte counts and in local and imported references. Replacing any one of the three checked conversions with `as usize` passed the test on a 64-bit host and failed on wasm32.
 
@@ -378,7 +378,7 @@ sh book/src/examples/check-rust-tests.sh
 
 The script finds the Rust examples containing `#[test]` and builds them in a temporary directory. It links the [row provider](embedded-backend-tests.md#borrowing-a-row-in-rust) and [C reader test](compiler-library.md#locating-a-diagnostic-in-source) with their respective Rust fixtures. Set `CC` to select the C compiler.
 
-To run individual examples from a copy of the book, keep [cbor-items.rs](../examples/cbor-items.rs) beside [layout-description.rs](../examples/layout-description.rs), [binding-description.rs](../examples/binding-description.rs) or [proof-package.rs](../examples/proof-package.rs). Each uses the same CBOR encoder and decoder. The proof package also needs [proof-records.rs](../examples/proof-records.rs).
+To run individual examples from a copy of the book, keep [cbor-items.rs](../examples/cbor-items.rs) beside [layout-description.rs](../examples/layout-description.rs), [binding-description.rs](../examples/binding-description.rs) or [proof-package.rs](../examples/proof-package.rs). Each uses the same CBOR encoder and decoder. The proof package also needs [proof-records.rs](../examples/proof-records.rs) and [proof-sites.rs](../examples/proof-sites.rs). The package test binary runs the local site tests.
 
 The [exhaustive binary32 square-root test](core/software-square-root.md#running-the-example) runs separately. The [source proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) also runs the [three-unit identity test](compile-units.md#reading-the-three-units-from-source) and the [handle forwarding test](ownership.md#checking-the-forwarding-chain-from-source). The [native and Wasm callers](option-wire.md#running-the-callers-from-the-sigmal-source) have their own commands.
 

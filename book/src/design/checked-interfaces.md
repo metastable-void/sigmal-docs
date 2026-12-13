@@ -523,7 +523,7 @@ A client offers the identity function on `R₁` at the type `R₁ -> R₂`. Neit
 - If both paths lead to the same introduction, the two record types agree.
 - If the introductions belong to distinct logical units, the two record types differ even when both units use the same normalized declaration and binder.
 
-The [Agda comparison](../examples/SiteBindings.agda) proves these outcomes for the example once the checker has the two origins. Version 1 supplies neither origin. The [Rust reader](../examples/proof-package.rs) reports incomplete replay and names the first unresolved slot. With the same text key in both declarations and the imports pinned to the new bytes, linking succeeds. The Rust test checks the linked references in the claim and evidence. It stops before kernel checking.
+The [Agda comparison](../examples/SiteBindings.agda) proves these outcomes for the example once the checker has the two origins. Version 1 supplies neither origin. The [Rust reader](../examples/proof-package.rs) reports incomplete replay and names the first unresolved slot. With the same text key in both declarations and the imports pinned to the new bytes, linking succeeds. The [Rust test](../examples/proof-sites.rs) checks the linked references in the claim and evidence. It stops before kernel checking.
 
 #### When two imports have identical bytes
 
@@ -536,9 +536,29 @@ Let a client import a record type from a library and also through a forwarder. T
 
 The library bytes can be identical in both cases. The forwarder then contains the same digest in both cases, so its bytes and the client’s bytes also stay the same. Even a reader that sees every import position and every byte cannot always decide this comparison correctly. Version 1 reports incomplete replay.
 
-The [Rust test](../examples/proof-package.rs) also runs the example with two identical forwarders. Replacing the local key with the text key `x` lets the linker share one copy of each package. With a local key, a reader would need to follow each path back to the [original binding](core/symbols.md#identity-of-a-local-symbol). A table indexed solely by the forwarder’s digest and its import position would conflate the two readings.
+The [Rust test](../examples/proof-sites.rs) also runs the example with two identical forwarders. Replacing the local key with the text key `x` lets the linker share one copy of each package. With a local key, a reader would need to follow each path back to the [original binding](core/symbols.md#identity-of-a-local-symbol). A table indexed solely by the forwarder’s digest and its import position would conflate the two readings.
 
 The [Agda fixture](../examples/SiteBindings.agda) proves that any checker that always gives the correct comparison must distinguish these inputs (`Forwarded.Observation.distinguishes`). It also tests a proposed origin against independently checked declarations. The same origin can occupy different slots in two encodings. A claim that changes the unit or the owner fails. Missing evidence leaves the comparison pending. The fixture assumes the resolver has already established the origins. How to carry that evidence in a portable package remains open.
+
+#### Checking two paths with a pinned resolver
+
+The [Rust fixture](../examples/proof-sites.rs) repeats the comparison with extra information from a resolver. Each library now has two fixed declarations. Each declaration introduces its own site and exports a record with one field of type `U 0` at that key. The resolver supplies the logical unit and the private slot of each introduction. Because the two owners and their normalized templates are fixed, the unit and owner together identify a site in this example.
+
+The fixture checks the library bytes against that exact pair of declarations. A forwarder has one dependency and re-exports one definition. The fixture reconstructs the forwarder using the selected export and the digest of its checked dependency. If the bytes match, the result carries the original site. The same forwarder bytes can pass this check twice with different dependencies when the dependencies have identical bytes.
+
+The client imports two results and presents the identity function from the first record type to the second. The first two cases use identical bytes for the libraries, forwarders and client. Only the resolver’s choice for the second path changes.
+
+| Where the two paths end | Record types | Both keys in one record |
+| --- | --- | --- |
+| First declaration in unit A through both paths | Equal | Duplicate field |
+| First declaration in A and first in B | Distinct | Two valid fields |
+| First declaration in A, directly and through a forwarder | Equal | Duplicate field |
+| First declaration in A, with private slots 0 and 7 | Equal | Duplicate field |
+| First and second declarations in A | Distinct | Two valid fields |
+
+The [replay script](../examples/check-identity-source.sh) passes the recovered origins to the [Agda record checker](../examples/RecordKeyReplay.agda) for both comparisons. The Rust tests also reject two introductions sharing a slot, a stale assignment of slots, a changed dependency and an out-of-range export.
+
+A cache must account for the resolver’s choices. The client digest alone would give the same result for the first two cases. This experiment assumes the resolver identifies the units correctly and checks only the fixed package shapes above. Version 1 still carries no origin evidence.
 
 #### Which claims did replay check?
 
