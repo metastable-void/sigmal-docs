@@ -187,6 +187,39 @@ module EnumApplication (g : (b : Bool) → Set (asLevel (choose b))) where
 idAt : (u : Nat) (A : Set (asLevel u)) → A → A
 idAt u A x = x
 
+module ImportedIdentity where
+  record API : Setω where
+    field id : (u : Nat) (A : Set (asLevel u)) → A → A
+
+  module Client (api : API) where
+    open API api
+
+    number : Nat
+    number = id 0 Nat 3
+
+    selected : Set
+    selected = id 1 Set Nat
+
+    again : selected → selected
+    again = id 0 selected
+
+  provider : API
+  provider = record { id = idAt }
+
+  open Client provider
+
+  answer : selected
+  answer = number
+
+  at-zero : number ≡ 3
+  at-zero = refl
+
+  at-one : selected ≡ Nat
+  at-one = refl
+
+  reuses-result : again answer ≡ 3
+  reuses-result = refl
+
 -- A second unary type can supply a finite level through an explicit conversion.
 module CountedLevel where
   data Ticks : Set where

@@ -6,6 +6,7 @@ open import Agda.Builtin.Equality using (_≡_; refl)
 open import Agda.Builtin.Nat using (Nat; suc)
 open import EmptyAnswer using (Frame; Free; pure; issue; step; module Requests; module Terminal)
 open import NaturalCoverage using (Empty; Unit; unit)
+open import UniverseBounds using (asLevel; idAt)
 
 module Execution (Op : Set → Set) (State Event Reason : Set) where
   open Terminal Reason using (Outcome; returned; halted)
@@ -97,3 +98,14 @@ module Counter where
   halt-in-middle : run 0 (R.bind one (λ _ → R.bind stop (λ _ → one))) ≡
                    E.observed 0 (E.observed 1 (E.stopped 2 unit))
   halt-in-middle = refl
+
+  module ReadLevel (A : (n : Nat) → Set (asLevel n))
+                   (sample : (n : Nat) → A n)
+                   (measure : (n : Nat) → A n → Nat) where
+    resume : Nat → Free Op Nat
+    resume n = pure (measure n (idAt n (A n) (sample n)))
+
+    one-answer : (n : Nat) →
+      run 0 (R.bind (R.ask Nat (T.returned n)) resume) ≡
+      E.observed 0 (E.done 1 (measure n (sample n)))
+    one-answer n = refl

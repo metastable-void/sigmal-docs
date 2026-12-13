@@ -22,6 +22,8 @@ zero = 0;
 
 A consumer can project `start` and `next` from this value. The binding `zero` is local to the unit. Returning a record is one way of choosing which names to expose. Passing a value between units is separate from exporting a native or WebAssembly symbol across an [ABI](ffi.md).
 
+## Using one import at two universe levels
+
 A unit can return the [universe-generic identity function](core/universes.md#functions-over-finite-universe-levels) as its final expression.
 
 ```sigmal
@@ -29,7 +31,22 @@ A unit can return the [universe-generic identity function](core/universes.md#fun
 \ (u : Nat) (A : $ { u }) (x : A) -> A = x
 ```
 
-If the resolver supplies this unit as `.id`, a second unit can return `&{ id = .id; }`. Given that record as `.api`, a consumer can bind `&{ Nat = Count; } = .std.core.prelude;`. Its call `.api.id 0 Count 3` returns `3`, and `.api.id 1 ($ { 0 }) Count` returns the standard natural-number type. The producer’s local name `Nat` and the consumer’s local name `Count` denote the same type. A bare `Nat` in this consumer would need its own binding.
+Supply this unit as `.id`. A second unit whose entire source is `&{ id = .id; }` returns the function in a record. Supply that unit as `.api`. Resolve both prelude references to the same standard record. This check needs no target grants.
+
+```sigmal
+&{ Nat = Count; } = .std.core.prelude;
+number = .api.id 0 Count 3;
+Selected = .api.id 1 ($ { 0 }) Count;
+again = .api.id 0 Selected;
+answer : Selected = number;
+again answer
+```
+
+The producer’s `Nat` and the consumer’s `Count` denote the same type. A bare `Nat` in the consumer would need its own binding. The first call returns `3`. The second returns `Count` itself, since `$ { 0 }` lives in `$ { 1 }`. The final expression returns `3`.
+
+Now give the consumer a parameter `api` with the same record type and replace `.api` by `api`. The signature still gives `number : Count` and `Selected : $ { 0 }`, so the partial application `again` has type `Selected -> Selected`. Checking `answer` requires `Count` to convert to `Selected`. The concrete producer supplies that equation by reduction. With an arbitrary parameter the application `api.id 1 ($ { 0 }) Count` stays stuck. The checker must reject the initializer of `answer` even though all three applications check.
+
+The [Agda model](../examples/UniverseBounds.agda) checks these calls after resolution. The [test script](../examples/check-identity-source.sh) checks the initializer with both records and tries three invalid level arguments. The [identity reader](../examples/read-identity.rs) accepts only `$ { 0 }` in universe expressions. Reading these units and resolving their imports together still requires the [general frontend](implementation-gaps.md#conformance-and-scope).
 
 ## Where an expected type comes from
 

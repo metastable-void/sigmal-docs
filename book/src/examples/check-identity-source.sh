@@ -495,3 +495,34 @@ cat >> SourceRun.agda <<'AGDA'
   unresolved = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda
+
+# Compare resolved calls in Agda. The source reader accepts only level zero.
+level_call() {
+    cat > LevelCall.agda <<AGDA
+{-# OPTIONS --safe --without-K --no-cumulativity #-}
+module LevelCall where
+open import Agda.Builtin.Nat using (Nat)
+open import UniverseBounds using (module ImportedIdentity)
+open ImportedIdentity using (API; module Client; provider)
+open import EmptyAnswer using (Free)
+open import FreeSequencing using (module Counter)
+module Use (api : API) (n : Nat) (request : Free Counter.Op Nat) where
+  open Client $1
+  answer : selected
+  answer = $2
+AGDA
+    if agda --no-libraries -Werror LevelCall.agda > result.log 2>&1; then
+        test "$3" = accepted && return 0
+    elif grep -F "error: [$3]" result.log >/dev/null; then
+        return 0
+    fi
+    printf 'Expected %s for %s under %s\n' "$3" "$2" "$1" >&2
+    cat result.log >&2
+    exit 1
+}
+level_call provider number accepted
+level_call api number UnequalTerms
+level_call provider 'API.id provider 0 Nat number' accepted
+level_call provider 'API.id provider 1 Nat number' UnequalSorts
+level_call provider 'API.id provider n Nat number' UnequalSorts
+level_call provider 'API.id provider request Nat number' UnequalTerms

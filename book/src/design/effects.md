@@ -64,6 +64,21 @@ The dictionary type lives in `$ { 1 }`. Each operation quantifies over small typ
 
 The interpreter below can return a computation in a smaller carrier `M : $ { 0 } -> $ { 0 }`. Its `m.bind` sequences that carrier. Supplying the small-carrier dictionary where the displayed `Free` dictionary is required fails the carrier-type check.
 
+### Using a reply as a universe level
+
+Suppose `request : Free Op Nat`. Passing `request` as the level in `$ { request }` fails because the expression has type `Free Op Nat`. The checker cannot issue a device request to obtain the numeral. If a [pure interpreter](#when-a-handler-can-return-a-pure-value) is available, `run Nat request` has type `Nat` and can reduce by the ordinary rules.
+
+Inside the continuation, the reply `n` has type `Nat`. Suppose a library supplies a type `A n : $ { n }`, a value `sample n : A n` and a function `measure n : A n -> Nat` for every `n`. With the sequencing dictionary `m` above and the [imported identity](compile-units.md#using-one-import-at-two-universe-levels), the following expression checks.
+
+```sigmal
+m.bind Nat Nat request \ (n : Nat) -> Free Op Nat =
+    m.pure Nat (measure n (.api.id n (A n) (sample n)))
+```
+
+The checker can [forward the same level](core/kernel-records.md#forwarding-a-stored-level) throughout the continuation. A call `.api.id n Nat 3` would require `n` to convert to zero, which the binder alone cannot establish. The result type `Free Op Nat` is fixed before the continuation binds `n`. Only the continuation can refer to that binder.
+
+In the [counter example](../examples/FreeSequencing.agda), a single request returning `n` records one event. The handler finishes with `measure n (sample n)`. The proof works for every reply.
+
 ### Sequencing under a stateful handler
 
 Consider a sequential handler that receives the request and its current state. Each request records one event and leaves an updated state. The handler either supplies an answer at the declared type or halts with a reason. A run records the events in order and ends with the final state and either the returned value or the halt reason.

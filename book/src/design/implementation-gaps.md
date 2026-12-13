@@ -206,7 +206,7 @@ These five fixtures exercise rules from several chapters at once.
 
 | Fixture | What to supply | What to observe |
 | --- | --- | --- |
-| Universe-generic unit | A resolver root, a producer returning identity, and a consumer applying it at levels 0 and 1 | Both applications check. A runtime-only level fails during checking. |
+| Universe-generic unit | The [identity producer, wrapper and consumer](compile-units.md#using-one-import-at-two-universe-levels) with a shared prelude | Both applications check. The consumer needs the transparent body to check `answer`. A [continuation](effects.md#using-a-reply-as-a-universe-level) can forward `n` at a matching level. Using `Nat` at that level requires `n` to convert to zero. |
 | Conditional proof | The [`fromFacts` producer and consumer](checked-interfaces.md#a-package-with-a-record-premise) and their core declarations | Replay the conditional proof with host code disabled. Accept checked evidence at zero and reject an executable-only claim at one. |
 | Borrowed action | A consuming device model, an owned buffer, and separately checked producer and consumer interfaces | Two successive runs issue two requests. An overlapping exclusive run or premature buffer release is rejected. |
 | Foreign checksum | Complete Sigmal units and build descriptions for bare wasm32 and the x86-64 shared library, plus ordinary foreign callers | Expect `314` for `[17, 42, 255]`, `297` for `[42, 255]`, and `0` for empty input. Compare each target's repeated linked output byte for byte. |
