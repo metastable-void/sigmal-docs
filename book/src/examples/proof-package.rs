@@ -513,6 +513,8 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     Ok(match list(t)? {
         [Uint(0), Uint(i)] => format!("(var {i})"),
         [Uint(2), Uint(l)] => format!("(U {l})"),
+        [Uint(3), domain, codomain] => format!("(Pi {} {})",
+            agda_term(domain, slots, locals)?, agda_term(codomain, slots, locals + 1)?),
         [Uint(5), f, a] => format!("(App {} {})", agda_term(f, slots, locals)?, agda_term(a, slots, locals)?),
         [Uint(6), ty, value, body] => format!("(Let {} {} {})",
             agda_term(ty, slots, locals)?, agda_term(value, slots, locals)?, agda_term(body, slots, locals + 1)?),
@@ -771,6 +773,34 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--changed-domain") {
         bytes = identity_with_domain(1);
+    }
+    if std::env::args().any(|a| a == "--premise-checks") {
+        // P n = Same Unary Zero n. Export (n : Unary) -> (Unary -> P n) -> P n.
+        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let var = |i| node(0, vec![Uint(i)]);
+        let unary = node(10, vec![Uint(0)]);
+        let zero = node(11, vec![Uint(0), node(0, vec![Text("Zero".into())])]);
+        let p = |n| [unary.clone(), zero.clone(), n].into_iter()
+            .fold(node(10, vec![Uint(1)]), |f, a| node(5, vec![f, a]));
+        let premise = node(3, vec![unary.clone(), p(var(1))]);
+        let ty = node(3, vec![unary.clone(), node(3, vec![premise.clone(), p(var(1))])]);
+        let call = node(5, vec![var(0), zero.clone()]);
+        for (name, domain, result, claim) in [
+            ("given", premise.clone(), call.clone(), ty.clone()),
+            ("function", premise.clone(), var(0), ty.clone()),
+            ("guessed", premise.clone(), package[7].clone(), ty.clone()),
+            ("narrowed", node(3, vec![unary.clone(), p(zero.clone())]), call.clone(), ty.clone()),
+            ("omitted", premise, call, node(3, vec![unary.clone(), p(var(0))])),
+        ] {
+            let body = node(4, vec![unary.clone(), node(4, vec![domain, result])]);
+            package[5] = Array(vec![Array(vec![ty.clone(), body])]);
+            package[6] = claim;
+            package[7] = node(1, vec![Uint(0)]);
+            let mut input = Vec::new();
+            encode(&Array(package.clone()), &mut input);
+            println!("  {name} = {}", to_agda(&read(&input).unwrap()).unwrap());
+        }
+        return;
     }
     if std::env::args().any(|a| a == "--level-checks") {
         let last = decode(&[0x82, 2, 0x1b, 255, 255, 255, 255, 255, 255, 255, 255]).unwrap();

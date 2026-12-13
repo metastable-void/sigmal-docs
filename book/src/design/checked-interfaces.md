@@ -91,7 +91,7 @@ A consumer can pass the premise on explicitly. The following unit returns a theo
 = .fromFacts n (&{ zero = p; })
 ```
 
-The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition.
+The [proof replay rules](core/index.md#checking-an-imported-declaration-again) specify how a consumer checks imported evidence, including when a dependency keeps its name but changes its definition. A [package with a function premise](#a-package-with-a-function-premise) shows the check at two different arguments.
 
 ## Checking a separately supplied value
 
@@ -455,6 +455,21 @@ Replace the definition of `identity` in that library with its signature alone. T
 A client pinned to the **new** digest can link the library and check scopes. That establishes which declaration the client means. It supplies no proof of that declaration. The [first profile](core/index.md#the-primitive-signature-of-the-first-profile) trusts no opaque constant. The Rust fixture requires bodies for every definition in the joined package and stops before it emits input for Agda. It does so even if a client ignores the declaration or imports it indirectly.
 
 For example, the simpler claim `identity Unary Unary.Zero : Unary` needs no reduction of `identity`. Its type follows from the signature *if* the caller supplies such a function. This client also stops at the missing body. To prove a conditional theorem, [bind the premise explicitly](#importing-a-theorem).
+
+### A package with a function premise
+
+Use the `Unary` and `Same` families of the [identity example](core/kernel.md#replaying-a-closed-identity-proof). Write `P n` for `Same Unary Unary.Zero n`. A producer can export the following conditional theorem.
+
+```sigmal
+use = \ (n : Unary) (h : Unary -> P n) -> P n = h Unary.Zero;
+use
+```
+
+The package contains one transparent definition. The claim is its full type `(n : Unary) -> (Unary -> P n) -> P n`, and the evidence refers to that definition. The [reader](../examples/proof-package.rs) checks each product’s domain in the current scope. Only the codomain gains a binder. Inside `Unary -> P n`, the unused argument occupies position 0, so `n` moves to position 1. The result of `use` also refers to position 1, this time under `h`.
+
+The [replay test](../examples/check-identity-source.sh) checks the package against the caller’s independently written type. Returning `h` itself fails because it has a function type. Returning `Same.Refl Unary Unary.Zero` fails because `n` can be any `Unary`. Changing the lambda’s annotation to `h : Unary -> P Unary.Zero` fails too. Finally, keep the original definition and omit the premise from the package’s claim. The definition cannot prove that stronger theorem.
+
+A caller can supply the constant function returning `Same.Refl Unary Unary.Zero` when `n` is `Unary.Zero`. At `Unary.Next Unary.Zero`, the same argument fails. The imported theorem still checks.
 
 ### A numeral in a package
 
