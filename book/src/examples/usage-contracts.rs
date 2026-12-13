@@ -1404,7 +1404,12 @@ mod tests {
         let defer_write = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
         let write = contract(&[borrow(Exclusive)], &[]);
         well_formed(&defer_write).unwrap();
-        let (mut caller, _) = owner(&["byte"]).call(&defer_write, &["byte"], "action").unwrap();
+        let (caller, _) = owner(&["byte"]).call(&defer_write, &["byte"], "action").unwrap();
+        assert_eq!(caller.call(&write, &["byte"], "done").unwrap_err(), "byte is borrowed by action");
+        let lend = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (mut caller, _) = caller.call(&lend, &["action"], "view").unwrap();
+        assert_eq!(caller.release("action").unwrap_err(), "action is borrowed by view");
+        caller.release("view").unwrap();
         assert_eq!(caller.call(&write, &["byte"], "done").unwrap_err(), "byte is borrowed by action");
         // A move alone does not say whether the result receives the original action.
         let take = contract(&[Use::Move], &[]);
@@ -1428,21 +1433,30 @@ mod tests {
         let mut device = [17u8, 42].into_iter();
         let mut byte = 0;
         let (mut state, _) = owner(&["byte"]).call(&defer, &["byte"], "read").unwrap();
-        state.rename("read", "next").unwrap();
         assert_eq!(device.len(), 2);
-        let mut request = |state: &Caller, ticket| {
-            let (pending, _) = state.call(&start, &["next"], ticket)?;
+        let mut request = |state: &Caller, action, ticket| {
+            let (pending, _) = state.call(&start, &[action], ticket)?;
             Ok::<_, String>((pending, device.next().unwrap()))
         };
-        for (ticket, expected) in [("first", 17), ("second", 42)] {
-            let (mut pending, reply) = request(&state, ticket).unwrap();
-            assert!(request(&pending, "overlap").is_err());
-            assert!(pending.release("next").is_err());
+        for (action, ticket, expected) in [("read", "first", 17), ("next", "second", 42)] {
+            let (mut pending, reply) = request(&state, action, ticket).unwrap();
+            assert!(request(&pending, action, "overlap").is_err());
+            assert!(pending.release(action).is_err());
             assert!(pending.release("byte").is_err());
+            assert_eq!(pending.rename(action, "out").unwrap_err(), format!("{action} is borrowed by {ticket}"));
+            let mut dropped = pending.clone();
+            dropped.release(ticket).unwrap();
+            assert!(request(&dropped, action, "again").is_err());
+            assert_eq!(dropped.rename(action, "out").unwrap_err(), format!("{action} is borrowed by a pending operation"));
             byte = reply;
             pending.complete(ticket).unwrap();
             assert_eq!(byte, expected);
             assert!(pending.release("byte").is_err());
+            if action == "read" {
+                pending.rename("read", "next").unwrap();
+                assert_eq!(pending.release("byte").unwrap_err(), "byte is borrowed by next");
+                assert_eq!(request(&pending, "read", "stale").unwrap_err(), "read was moved");
+            }
             state = pending;
         }
         state.release("next").unwrap();

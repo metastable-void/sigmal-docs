@@ -350,7 +350,9 @@ The [producer](../examples/handle-access.sigmal) takes its handle type explicitl
 
 Run `sh book/src/examples/check-identity-source.sh` from the repository root. The [script](../examples/check-identity-source.sh) checks each complete unit against its expected type, then checks how its body uses the parameters. It supplies the same `H` at each step. The client context includes `tag` so the same context also works for the inspection example above.
 
-The client’s `pass (forward h)` has type `H` under both contracts. When `access` transfers the grant, the wrapper can transfer it to the client. When `access` returns a shared view, the wrapper cannot advertise ownership. Advertising the shared view succeeds, but the client cannot pass it to a function that takes ownership. Changing the wrapper body to `access (access h)` transfers the same grant twice in succession under the owning contract. Changing it to `access access` fails ordinary typing.
+The script also checks a client that returns `forward h` directly. If `access` transfers the grant, the wrapper must return the owner to satisfy the ownership contract. If `access` lends a shared view, the wrapper can return that view. The check rejects both attempts to advertise the opposite contract.
+
+The original client’s `pass (forward h)` has type `H` in both cases. Only the owner can pass the usage check at `pass`. Changing the wrapper body to `access (access h)` transfers the same grant twice in succession under the owning contract. Changing it to `access access` fails ordinary typing.
 
 #### Lending a view again
 
@@ -367,7 +369,16 @@ The [Agda check](../examples/HandleTransfer.agda) rejects the move into `u`. If 
 
 The [Rust caller model](../examples/usage-contracts.rs) holds a loan on `h` for `v` and a loan on `v` for `r`. The caller can read through `r`, release `r`, release `v`, then move `h`. Releasing `v` first would require evidence that `r` can rely directly on the original grant.
 
-Now let the caller own a [write action](region-borrows.md#moving-and-running-a-borrowed-action) that borrows a byte. A function returning that same action must transfer the loan with it. The Agda example checks a promise to return the same grant. The Rust model’s `Move` entry also fits a function that stores its argument elsewhere. The model refuses the call when the destination of the loan is unknown. How to encode the promise in a general contract remains open.
+#### Returning an action that holds a loan
+
+Suppose `h` owns an idle [write action](region-borrows.md#moving-and-running-a-borrowed-action) that borrows a byte exclusively. The client now returns `forward h` directly. Who can release the byte?
+
+| Contract | Who owns the action after the call? | What happens when the result is released? |
+| --- | --- | --- |
+| Return the same owner | The result owns the action and holds its loan. | Releasing the action ends the loan. |
+| Return a shared view | The caller still owns the action. The view prevents the caller from releasing it. | The caller can release the action. Until then the byte remains borrowed. |
+
+The [source check](#checking-the-forwarding-chain-from-source) distinguishes the two results for one abstract grant. The [Rust model](../examples/usage-contracts.rs) checks the byte loan when a caller releases a view or [moves the action between runs](region-borrows.md#two-reads-into-the-same-byte). A binding move gives the loan a known destination. A function taking its argument by `Move` could store it elsewhere, so the model refuses that call. How a general interface promises to return the same owner with its loans remains open.
 
 ### Following a returned loan through a wrapper
 

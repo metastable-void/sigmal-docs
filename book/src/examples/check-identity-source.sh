@@ -700,6 +700,8 @@ emit wrapper "$handle"
 emit twice twice.sigmal
 emit wrong wrong.sigmal
 emit client "$examples/handle-client.sigmal"
+sed 's/pass (forward h)/forward h/' "$examples/handle-client.sigmal" > action-client.sigmal
+emit actionClient action-client.sigmal
 
 cat >> SourceRun.agda <<'AGDA'
 
@@ -773,6 +775,15 @@ cat >> SourceRun.agda <<'AGDA'
 
   refuse : consume (forward R.shared shared wrapper) client ≡ H.checked H.unavailable
   refuse = refl
+
+  cannotPromiseView : forward R.shared owned wrapper ≡ H.other
+  cannotPromiseView = refl
+
+  returnsOwner : consume (forward R.owned owned wrapper) actionClient ≡ H.checked H.transferred
+  returnsOwner = refl
+
+  returnsView : consume (forward R.shared shared wrapper) actionClient ≡ H.checked H.lent
+  returnsView = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda
 

@@ -123,6 +123,8 @@ A caller lends one buffer byte exclusively to a reusable read action. Starting a
 | Buffer byte | Reusable action | The holder releases the action (`Release`). |
 | Action | Current request | The device finishes or confirms cancellation (`Completion`). |
 
-The [Rust caller model](../examples/usage-contracts.rs) takes the two contracts as inputs and uses the [queue of bytes](machine-and-memory.md#machine-operations) as its device. Building the action and moving it to `next` leave both bytes in the queue. The first request takes `17`. An overlapping request fails before it can consume `42`. Once the first write completes, the caller can run `next` again but still cannot release the buffer. The second request writes `42` and leaves the queue empty. Releasing `next` after completion frees the byte for the caller.
+The [Rust caller model](../examples/usage-contracts.rs) takes the two contracts as inputs and uses the [queue of bytes](machine-and-memory.md#machine-operations) as its device. Building the action `read` leaves both bytes in the queue. The first request takes `17`. While the request is pending, the caller cannot start another read or move `read`, even if it drops the request ticket.
+
+After the first write completes, the caller moves `read` to `next`. The old binding is unusable. The byte is still on loan to `next`, so the caller cannot release the buffer. The second request through `next` writes `42` and leaves the queue empty. Releasing `next` after completion frees the byte for the caller.
 
 The model checks calls against supplied contracts. Checking the producer’s body and importing its contract from a separately compiled unit remain compiler tests.
