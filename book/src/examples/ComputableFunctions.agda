@@ -100,6 +100,11 @@ module Product (i j : Nat) (A B : Term) (a : Has A (U i))
   product = asSort (has _ (form (passive RecordAccessibility.arrow (normal a and codomain and noneLeft))
     (reduces equal) (piAt {F = F} (evidence domain) result)))
 
+  -- The unannotated translation target uses a fixed inert slot here.
+  abstractAt : ∀ {T} → SN T → ∀ t → (∀ x → Has x A → Has (t [ x ]) (B [ x ])) →
+               Has (Lam A T t) (Pi A B)
+  abstractAt n t f = at (reduces equal) (piAt {F = F} (evidence domain) result)
+    (introduce D F (normal a) n (λ {x} p → member (result x p) (f x (input p))))
+
   abstractTerm : ∀ t → (∀ x → Has x A → Has (t [ x ]) (B [ x ])) → Has (Lam A B t) (Pi A B)
-  abstractTerm t f = at (reduces equal) (piAt {F = F} (evidence domain) result)
-    (introduce D F (normal a) codomain (λ {x} p → member (result x p) (f x (input p))))
+  abstractTerm = abstractAt codomain

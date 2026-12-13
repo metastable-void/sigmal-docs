@@ -5,17 +5,21 @@ module SiteSelection where
 open import Agda.Builtin.Maybe using (nothing; just)
 open import Agda.Builtin.Sigma using (Σ; _,_; fst)
 open import FunctionTerms
-open import FunctionTyping using (_⊢_∶_; env; Assigns)
-open import FunctionConversion using (U)
+open import FunctionTyping using (_⊢_∶_; env; Assigns; typeFormed)
+open import FunctionConversion using (U; both)
 open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence)
-open import FunctionNormalization using (lambdaView; isLambda; other; module WithBudget)
+open import FunctionNormalization using (lambdaView; isLambda; other; module WithBudget; Terminates; allSteps; liftDecision; absurd)
 open import FunctionSelectors using (valid; beta; zeta; operator; Weak; module At)
 open import LocalDefinitions using (In; substIn)
-open import ConstructorStep using (head-step; Head; stop; more; agrees; preserves; expose; module Exposed)
+open import ConstructorStep using (head-step; Head; stop; more; agrees; preserves; expose; Exposed; exposed;
+  length-of; enough; module Exposed)
 open import FamilyConstructors using (Result; ready; invalid; unfinished; unavailable; _>>=_)
 open import ClosedSymbols using (Key; local)
 open import SiteParameters using (rename; module Carrier)
-open import WellFounded using (_<_)
+open import WellFounded using (_<_; _≤_)
+open import TargetNormalization using (source; finite; replay)
+open import ReplayBudget using (Eventually; module Stability; after; bothAt; padding)
+open Stability finite using (replay-budget)
 
 -- The evaluator may also unfold definitions. It never stops on a head redex.
 stopped : ∀ {Γ t} → head-step Γ t ≡ nothing → Weak t
@@ -30,6 +34,13 @@ stopped {Γ} {App f a} done (operator step) with lambdaView f | done
 last : ∀ {Γ t v} → Head Γ t v → Weak v
 last (stop eq) = stopped eq
 last (more _ rest) = last rest
+
+-- Every step chosen by the head evaluator is a source reduction.
+finish : ∀ {Γ t} → Terminates Γ t → Exposed Γ t
+finish {Γ} {t} (allSteps next) with head-step Γ t in eq
+... | nothing = exposed t (stop eq)
+... | just (u , p) = exposed (Exposed.value rest) (more eq (Exposed.steps rest))
+  where rest = finish (next p)
 
 module From (n : Nat) where
   open At 0 n
@@ -50,6 +61,20 @@ module From (n : Nat) where
   ... | incomplete _ = unfinished
   ... | yes p = expose k (env Γ) t >>= λ e →
     ready (fst (returned (resultTerm p) (Exposed.steps e)))
+
+  -- A checked body eventually selects a position even if its head
+  -- needs more steps than checking the interface.
+  selectsAt : ∀ t → Γ ⊢ t ∶ var n → Eventually (λ k → Σ (Selection t) (λ s → check k t ≡ ready s))
+  selectsAt t p with replay Γ (var n) t in eq
+  ... | no absent = absurd (absent (ReplayEvidence.checked (valid 0 n) (typeFormed (valid 0 n) p) p))
+  ... | yes proof = bothAt (replay-budget Γ (var n) t) (after (length-of h) (λ _ le → le)) combine
+    where
+      h = Exposed.steps (finish (source (valid 0 n) p))
+      combine : ∀ k → WithBudget.replay k Γ (var n) t ≡ liftDecision (replay Γ (var n) t) →
+                length-of h ≤ k → Σ (Selection t) (λ s → check k t ≡ ready s)
+      combine k ok le with padding le
+      ... | d , refl with enough h d
+      ...   | e , both got _ rewrite ok | eq | got = _ , refl
 
   -- Only the final lookup has access to the caller's site values.
   Sites : Set → Set

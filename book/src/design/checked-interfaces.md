@@ -200,7 +200,7 @@ Suppose the producer checked its resolved body at `T`, the consumer’s context 
 
 To see why, fill in the missing annotations with the types inferred by the producer. Applying σ gives the consumer one well-typed completion of the body. A written annotation stays fixed after substitution. For an inferred annotation the consumer might choose a different type. Both types belong to the same initializer, so [uniqueness of typing](core/kernel.md#preservation-under-every-reduction) makes them convertible. The subsequent bindings and final expression still check with the new annotation.
 
-This argument works for any well-typed completion. A rejection therefore rules out every way of filling the missing annotations. A successful run supplies one such completion. Under the [strong normalization premise](core/kernel.md#computing-the-result-after-checking-local-bindings), a sufficiently large allowance gives a value exactly when such a completion exists.
+This argument works for any well-typed completion. A rejection therefore rules out every way of filling the missing annotations. A successful run supplies one such completion. By [strong normalization](core/kernel.md#computing-the-result-after-checking-local-bindings), a sufficiently large allowance gives a value exactly when such a completion exists.
 
 The proof covers resolved terms in the finite function fragment. Every typable initializer in this fragment admits inference. A form that needs an expected type to check would require a separate argument.
 

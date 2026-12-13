@@ -5,9 +5,9 @@ module RecordDecisions where
 open import Agda.Builtin.Bool using (true; false; Bool)
 open import RawTerms true
 open import RawConversion true using (U; Empty; Steps)
-open import RawTyping true using (nil)
+open import RawTyping true using (nil; param)
 open import RawChecking true using (module Using)
-open import RawEquality true using (Decide; Judgment; yes; no)
+open import RawEquality true using (Decide; yes; no)
 open import RawWitnesses true using (module Signature)
 open import NestedApplications using (In)
 open Signature In using (Witnesses)
@@ -78,3 +78,19 @@ module Test where
 
   absent : accepts (replay nil (U 0) (Get on 4 r)) ≡ false
   absent = refl
+
+  -- Compare with the bounded runs in NestedReplay.
+  open import NestedExamples using (Δ; method)
+  open import NestedReplay using (crossed; forward)
+  open import CompareDeclarations using (module Cases)
+  open Cases using (swapped; original; wrong)
+
+  reorderedDomain : accepts (replay nil (Pi swapped method) forward) ≡ true
+  reorderedDomain = refl
+  badDomain : accepts (replay (param nil wrong) original (var 0)) ≡ false
+  badDomain = refl
+
+  bothProjections : accepts (replay Δ (Pi (var 2) (var 2)) crossed) ≡ true
+  bothProjections = refl
+  reversedResult : accepts (replay Δ (Pi (var 1) (var 3)) crossed) ≡ false
+  reversedResult = refl

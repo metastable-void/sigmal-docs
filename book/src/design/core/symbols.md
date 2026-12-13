@@ -173,7 +173,7 @@ The experiment also supplies a comparison function for each representation. With
 
 For an arbitrary computation, this argument assumes that renaming commutes with evaluation. For a [body that selects a site](../../examples/SiteSelection.agda), we can prove it.
 
-Give the body an abstract type `X : $ { 0 }` and any number of variables of type `X`. These are its only free inputs. Check the body at `X` in the finite function fragment, then reduce just far enough to expose its head. If this finishes, the result is [one of the variables](finite-normalization.md#what-can-a-closed-polymorphic-function-return). The checker knows its position before it sees any site values.
+Give the body an abstract type `X : $ { 0 }` and any number of variables of type `X`. These are its only free inputs. Check the body at `X` in the finite function fragment, then reduce just far enough to expose its head. Every step of head evaluation is a reduction in that fragment. The [termination proof](finite-normalization.md#accounting-for-each-reduction) gives a finite allowance for the whole check and evaluation. The result is [one of the variables](finite-normalization.md#what-can-a-closed-polymorphic-function-return). The checker knows its position before it sees any site values.
 
 For example, bind `x y : X`, define the identity function locally and apply it to `x`. One step exposes the function. The second returns `x`. The fixture checks this expression as the payload of `L` and proves that looking up the selected position returns the first input even if the two sites coincide. It also rejects a call whose argument has the wrong type even when the function would discard it.
 
