@@ -80,8 +80,18 @@ impl Resolved {
 }
 
 // Resolve variables once. The finite model then counts from the nearest binder.
+#[derive(Clone, Copy)]
+enum Phase<'a> {
+    Producer(&'a str),
+    Client(Option<u8>),
+}
+
+use Phase::*;
+
+type Locals = [(Expr, Option<u8>)];
+
 impl Expr {
-    fn numeral(&self, vars: &[(Expr, Option<u8>)]) -> Option<u8> {
+    fn numeral(&self, vars: &Locals) -> Option<u8> {
         match self {
             Number(n) => Some(*n),
             Name(_) => vars.iter().rev().find(|(v, _)| v == self)?.1,
@@ -89,45 +99,60 @@ impl Expr {
         }
     }
 
-    fn term(&self, vars: &[(Expr, Option<u8>)], level: Option<&str>) -> Result<String, String> {
-        // Only a level use unfolds a numeral alias. The let and all value uses stay in the term.
-        let slot = match self {
-            Call(f, x) if matches!(f.as_ref(), Field(_)) => {
-                let n = x.numeral(vars).ok_or_else(|| format!("cannot specialize {self} in the finite fixture"))?;
-                // Only the two imports used to test opacity have slots in the replay context.
-                if level.is_none() && n > 1
-                    && vars.iter().any(|(v, _)| matches!(v, Call(g, _) if g == f))
-                {
-                    return Ok(format!("(Let (unaryType {n}) (producer {n}) (var 0))"));
-                }
-                &Call(f.clone(), Box::new(Number(n)))
-            }
-            _ => self,
-        };
-        if let Some(i) = vars.iter().rev().position(|(v, _)| v == slot) {
+    // A proposal only selects the term to try. Check it at this use, under the actual binders.
+    fn at_level(
+        &self,
+        vars: &Locals,
+        proposal: Option<u8>,
+        build: impl FnOnce(u8) -> Result<String, String>,
+    ) -> Result<String, String> {
+        if let Some(k) = self.numeral(vars) {
+            return build(k);
+        }
+        let k = proposal.ok_or_else(|| format!("cannot specialize at {self} in the finite fixture"))?;
+        let e = self.term(vars, Client(proposal))?;
+        Ok(format!("(guard {} {e} {k} {})", vars.len(), build(k)?))
+    }
+
+    fn term(&self, vars: &Locals, phase: Phase<'_>) -> Result<String, String> {
+        let index = |expr: &Expr| vars.iter().rev().position(|(v, _)| v == expr);
+        if let Some(i) = index(self) {
             return Ok(format!("(var {i})"));
         }
-        match self {
-            Universe(n) => match n.as_ref() {
-                Name(x) if Some(x.as_str()) == level => Ok("(U u)".into()),
-                _ => n.numeral(vars).map(|k| format!("(U {k})"))
-                    .ok_or_else(|| "unsupported level expression".into()),
+        match (self, phase) {
+            (Universe(n), Producer(u)) => match n.as_ref() {
+                Name(x) if x == u => Ok("(U u)".into()),
+                Number(k) => Ok(format!("(U {k})")),
+                _ => Err("unsupported level expression".into()),
             },
+            (Universe(n), Client(p)) => n.at_level(vars, p, |k| Ok(format!("(U {k})"))),
+            (Call(f, x), Client(p)) if matches!(f.as_ref(), Field(_)) => {
+                x.at_level(vars, p, |k| {
+                    let slot = Call(f.clone(), Box::new(Number(k)));
+                    if let Some(i) = index(&slot) {
+                        Ok(format!("(var {i})"))
+                    } else if vars.iter().any(|(v, _)| matches!(v, Call(g, _) if g == f)) {
+                        Ok(format!("(Let (unaryType {k}) (producer {k}) (var 0))"))
+                    } else {
+                        Err(format!("cannot specialize {self} in the finite fixture"))
+                    }
+                })
+            }
             // N, zero and successor precede all the client’s other binders.
-            Name(x) if x == "Nat" && level.is_none() => Ok(format!("(var {})", vars.len() + 2)),
-            Number(n) if level.is_none() => {
+            (Name(x), Client(_)) if x == "Nat" => Ok(format!("(var {})", vars.len() + 2)),
+            (Number(n), Client(_)) => {
                 let s = vars.len();
                 let z = s + 1;
                 Ok(format!("(H.build (var {z}) (var {s}) {n})"))
             }
-            Call(f, x) => Ok(format!("(App {} {})", f.term(vars, level)?, x.term(vars, level)?)),
+            (Call(f, x), _) => Ok(format!("(App {} {})", f.term(vars, phase)?, x.term(vars, phase)?)),
             _ => Err(format!("cannot specialize {self} in the finite fixture")),
         }
     }
 }
 
 impl Resolved {
-    fn finite(&self) -> Result<String, String> {
+    fn finite(&self, proposal: Option<u8>) -> Result<String, String> {
         let [Decl::Lambda(id, binders, result, body), Decl::Record(api, Name(field)), lets @ ..] =
             self.decls.as_slice()
         else {
@@ -142,11 +167,11 @@ impl Resolved {
         let mut vars = Vec::new();
         let mut header = String::new();
         for (x, ty) in rest {
-            header += &format!("(bind {} ", ty.term(&vars, Some(level))?);
+            header += &format!("(bind {} ", ty.term(&vars, Producer(level))?);
             vars.push((Name(x.clone()), None));
         }
-        header += &format!("(result {}){}", result.term(&vars, Some(level))?, ")".repeat(rest.len()));
-        let body = body.term(&vars, Some(level))?;
+        header += &format!("(result {}){}", result.term(&vars, Producer(level))?, ")".repeat(rest.len()));
+        let body = body.term(&vars, Producer(level))?;
         let mut code = format!("producer : Nat → Term\nproducer u = abstraction {header} {body}\n");
 
         let at = |n| Call(Box::new(Field(api.clone())), Box::new(Number(n)));
@@ -155,14 +180,14 @@ impl Resolved {
         for decl in lets {
             let Decl::Let(v, ty, value) = decl else { return Err("expected a local".into()) };
             if let Some(ty) = ty {
-                code += &format!("(written {} ", ty.term(&vars, None)?);
+                code += &format!("(written {} ", ty.term(&vars, Client(proposal))?);
             } else {
                 code += "(inferred ";
             }
-            code += &format!("{} ", value.term(&vars, None)?);
+            code += &format!("{} ", value.term(&vars, Client(proposal))?);
             vars.push((Name(v.clone()), value.numeral(&vars)));
         }
-        Ok(code + "(return′ " + &self.returned.term(&vars, None)? + &")".repeat(lets.len() + 1) + "\n")
+        Ok(code + "(return′ " + &self.returned.term(&vars, Client(proposal))? + &")".repeat(lets.len() + 1) + "\n")
     }
 }
 
@@ -374,8 +399,14 @@ fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let finite = matches!(args.first(), Some(s) if s == "--finite");
     let paths = if finite { &args[1..] } else { &args[..] };
+    let (paths, proposal) = match paths {
+        [inputs @ .., k] if finite && inputs.len() == 3 => {
+            (inputs, Some(k.parse::<u8>().map_err(|_| "expected a proposed level from 0 to 255")?))
+        }
+        _ => (paths, None),
+    };
     let [id, api, client] = paths else {
-        return Err("usage: read-levels [--finite] ID API|--abstract|--parameter CLIENT".into());
+        return Err("usage: read-levels [--finite] ID API|--abstract|--parameter CLIENT [LEVEL]".into());
     };
     let local = api == "--parameter";
     let inputs = match api.as_str() {
@@ -391,7 +422,7 @@ fn main() -> Result<(), String> {
     let resolved =
         read(root, &load(client)?, local).map_err(|e| format!("bytes {:?}: {}", e.range, e.message))?;
     if finite {
-        print!("{}", resolved.finite()?);
+        print!("{}", resolved.finite(proposal)?);
         return Ok(());
     }
     print!("{}", resolved.native());
@@ -445,7 +476,7 @@ mod tests {
         let expected = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
         let actual = run(ID, Input::Source(API), &client, false).1.unwrap();
         assert_eq!(actual.native(), expected.native());
-        assert_eq!(actual.finite().unwrap(), expected.finite().unwrap());
+        assert_eq!(actual.finite(None).unwrap(), expected.finite(None).unwrap());
         for n in ["2.5", "25.6e1"] {
             let bad = CLIENT.replace("$ { 0 }", &format!("$ {{ {n} }}"));
             assert!(run(ID, Input::Source(API), &bad, false).1.is_err());
@@ -469,7 +500,7 @@ mod tests {
             assert_ne!(CLIENT, changed);
             let actual = read_client(&changed);
             assert_eq!(actual.native(), expected.native());
-            assert_eq!(actual.finite().unwrap(), expected.finite().unwrap());
+            assert_eq!(actual.finite(None).unwrap(), expected.finite(None).unwrap());
         }
     }
 
@@ -511,7 +542,7 @@ mod tests {
         let result = result.unwrap();
         assert_eq!(log, ["std", "api", "id"]);
         assert_eq!(result.native(), original.native());
-        assert_eq!(result.finite().unwrap(), original.finite().unwrap());
+        assert_eq!(result.finite(None).unwrap(), original.finite(None).unwrap());
 
         let broken = client.replace(".prelude;", ".prelude");
         assert!(run(&id, Input::Source(&api), &broken, false).1.is_err());
@@ -529,7 +560,7 @@ mod tests {
         let opaque = opaque.unwrap();
         assert_eq!(local.unwrap().native(), opaque.native());
         assert_ne!(opaque.native(), original.native());
-        assert!(opaque.finite().is_err());
+        assert!(opaque.finite(None).is_err());
         let alias = CLIENT.replace("Count", "v1").replace(".api.id", ".api.get");
         let renamed = API.replace("id =", "get =");
         let renamed_id = ID.replace("u : Nat", "given : Nat").replace("{ u }", "{ given }");
@@ -537,7 +568,7 @@ mod tests {
         assert_eq!(log, ["std", "api", "id"]);
         let result = result.unwrap();
         assert_eq!(result.native(), original.native());
-        assert_eq!(result.finite().unwrap(), original.finite().unwrap());
+        assert_eq!(result.finite(None).unwrap(), original.finite(None).unwrap());
         let (_, missing) = run(ID, Input::Source(&renamed), CLIENT, false);
         assert_eq!(missing.err().unwrap().message, "unknown field");
     }
@@ -545,13 +576,30 @@ mod tests {
     #[test]
     fn specialization_needs_a_level_at_each_use() {
         let finite = |id: &str, client: &str| {
-            run(id, Input::Source(API), client, false).1.unwrap().finite()
+            run(id, Input::Source(API), client, false).1.unwrap().finite(None)
         };
         assert!(finite(&ID.replace("= x", "= u"), CLIENT).is_err());
         for arg in ["", " number"] {
             assert!(finite(ID, &CLIENT.replace(" 0 Selected", arg)).is_err());
         }
         assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).unwrap().contains("(inferred (var 2) "));
+    }
+
+    #[test]
+    fn only_computed_levels_need_a_proposal() {
+        let resolve = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        let direct = resolve(CLIENT);
+        assert_eq!(direct.finite(None).unwrap(), direct.finite(Some(2)).unwrap());
+        let client = CLIENT.replace("0 Count 3", "0 Count 2")
+            .replace("0 Selected", "0 Selected; _ = .api.id number ($ { 1 }) ($ { 0 })");
+        let computed = resolve(&client);
+        assert!(computed.finite(None).is_err());
+        let term = computed.finite(Some(2)).unwrap();
+        assert!(term.contains("(guard 5 (var 2) 2 (Let (unaryType 2) (producer 2) (var 0)))"));
+        let nested = CLIENT.replace("0 Count 3", "0 Count 0")
+            .replace("$ { 0 }", "$ { .api.id number Count 0 }");
+        let term = resolve(&nested).finite(Some(0)).unwrap();
+        assert_eq!(term.matches("(guard ").count(), 2);
     }
 
     #[test]
@@ -563,12 +611,12 @@ mod tests {
         let literal = resolve(&direct);
         let aliases = resolve(&named);
         assert_ne!(literal.native(), aliases.native());
-        assert_eq!(literal.finite().unwrap(), aliases.finite().unwrap());
-        let value = resolve(&named.replace("k Count 3", "k Count k")).finite().unwrap();
+        assert_eq!(literal.finite(None).unwrap(), aliases.finite(None).unwrap());
+        let value = resolve(&named.replace("k Count 3", "k Count k")).finite(None).unwrap();
         assert!(value.contains("(App (App (var 4) (var 7)) (var 1))"));
         for n in [2, 3, 255] {
             let level = format!("hi = {n}");
-            let code = resolve(&named.replace("hi = 1", &level)).finite().unwrap();
+            let code = resolve(&named.replace("hi = 1", &level)).finite(None).unwrap();
             assert!(code.contains(&format!("(Let (unaryType {n}) (producer {n}) (var 0))")));
         }
     }
@@ -577,7 +625,7 @@ mod tests {
     fn level_binders_use_resolved_names() {
         let changed = ID.replace("(x : A) -> A = x", "(u : A) -> A = u");
         assert_ne!(ID, changed);
-        let finite = |source: &str| run(source, Input::Source(API), CLIENT, false).1.unwrap().finite();
+        let finite = |source: &str| run(source, Input::Source(API), CLIENT, false).1.unwrap().finite(None);
         assert_eq!(finite(&changed).unwrap(), finite(ID).unwrap());
         assert!(finite(&changed.replace("-> A = u", "-> $ { u } = A")).is_err());
     }
@@ -586,7 +634,7 @@ mod tests {
     fn another_record_cannot_use_the_producer_body() {
         let client = CLIENT.replace("0 Selected", "0 Selected; _ = api.id 2 ($ { 1 }) ($ { 0 })");
         let result = run(ID, Input::Source(API), &client, true).1.unwrap();
-        assert!(result.finite().is_err());
+        assert!(result.finite(None).is_err());
     }
 
     #[test]
@@ -600,7 +648,7 @@ mod tests {
         let result = result.unwrap();
         assert_eq!(result.scope.len(), 1);
         assert!(result.scope.contains_key("Count"));
-        assert_eq!(result.finite().unwrap().matches("(inferred ").count(), 2);
+        assert_eq!(result.finite(None).unwrap().matches("(inferred ").count(), 2);
         let (_, missing) = run(ID, Input::Source(API), &client.replace(".api", ".other"), false);
         assert_eq!(missing.err().unwrap().message, "missing unit .other");
         let (_, cycle) = run(".api.id", Input::Source(API), client, false);

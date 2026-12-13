@@ -850,11 +850,8 @@ check_level_source "$id_source" "$api_source" levels.sigmal three
 printf '%s\n' '&{ Nat = Count; } = .std.core.prelude;' 'Nat = 0;' '.api.id Nat Count Nat' > mixed.sigmal
 sed 's/first = 1;/first = .api.id 0 Count 1;/' levels.sigmal > computed-level.sigmal
 check_level_source "$id_source" "$api_source" computed-level.sigmal three
-if ./read-levels --finite "$id_source" "$api_source" computed-level.sigmal > generated.term 2> diagnostic; then
-    printf 'Expected a specialization limit for a computed level\n' >&2
-    exit 1
-fi
-grep -F 'cannot specialize' diagnostic >/dev/null
+sed 's/1 (\$ { 0 })/1 ($ { .api.id 0 Count 0 })/' "$client" > computed-universe.sigmal
+check_level_source "$id_source" "$api_source" computed-universe.sigmal three
 sed '/^Selected =/i\
 two : Count = 2; pick = .api.id two ($ { 1 }); Small = pick ($ { 0 });
 s/1 (\$ { 0 }) Count/1 Small Count/' "$client" > level-two.sigmal
@@ -868,6 +865,17 @@ sed '/^number =/i\
 _ = .api.id 255 ($ { 254 }) ($ { 253 });
 ' "$client" > level-discard.sigmal
 check_level_source "$id_source" "$api_source" level-discard.sigmal three
+sed '/^Selected =/i\
+first = .api.id 0 Count 1; high = .api.id 0 Count first; Small : $ { high } = $ { 0 };
+s/1 (\$ { 0 }) Count/1 Small Count/' prefix.sigmal > computed-type.sigmal
+sed '/^number =/i\
+_ = $ { .api.id 0 Count 1 };
+' "$client" > computed-unused.sigmal
+sed 's/two : Count = 2/two : Count = .api.id 0 Count 2/' level-two.sigmal > computed-two.sigmal
+sed 's/id 255/id (.api.id 0 Count 255)/' level-discard.sigmal > computed-top.sigmal
+for file in computed-type.sigmal computed-unused.sigmal computed-two.sigmal computed-top.sigmal; do
+    check_level_source "$id_source" "$api_source" "$file" three
+done
 sed '/^again =/i\
 k : Selected = 0;
 s/0 Selected/k Selected/' prefix.sigmal > checked-level.sigmal
@@ -892,12 +900,25 @@ import SourceBudget as B
 import HeaderBindings as H
 import ClosedSymbols as Symbols
 
+open import NeutralConversion using (module FreshFamily)
+
+-- The body w has type P e and must check at P k under the two new binders.
+guard : Nat → Term → Nat → Term → Term
+guard d e k t = Let (Pi family resultType)
+  (Lam family resultType (Lam source target (var 0))) (ren suc t)
+  where
+  family = Pi (var (suc (suc d))) (U 0)
+  source = App (var 0) (ren suc e)
+  count = H.build (var (suc d)) (var d) k
+  target = FreshFamily.atP count
+  resultType = Pi source target
+
 threeAt : Term → Term → Term
 threeAt z s = App s (App s (App s z))
 
 AGDA
 finite_client() {
-    ./read-levels --finite "${3:-$id_source}" "$api_source" "$2" > generated.term
+    ./read-levels --finite "${3:-$id_source}" "$api_source" "$2" ${4:+"$4"} > generated.term
     printf '\nmodule %s where\n' "$1" >> LevelReplay.agda
     sed 's/^/  /' generated.term >> LevelReplay.agda
 }
@@ -915,6 +936,13 @@ finite_client Direct direct.sigmal
 finite_client After after.sigmal
 finite_client Alias alias.sigmal
 finite_client Levels levels.sigmal
+finite_client ComputedLevel computed-level.sigmal "$id_source" 1
+finite_client ComputedUniverse computed-universe.sigmal "$id_source" 0
+finite_client WithType computed-type.sigmal "$id_source" 1
+finite_client WrongCandidate computed-unused.sigmal "$id_source" 2
+finite_client RightCandidate computed-unused.sigmal "$id_source" 1
+finite_client ComputedTwo computed-two.sigmal "$id_source" 2
+finite_client ComputedTop computed-top.sigmal "$id_source" 255
 finite_client Higher level-two.sigmal
 finite_client TooLow level-wrong-1.sigmal
 finite_client TooHigh level-wrong-3.sigmal
@@ -1064,6 +1092,45 @@ aliases-visible = refl
 aliases-opaque : run only-small Levels.client ≡ invalid
 aliases-opaque = refl
 
+computed-level : run both ComputedLevel.client ≡ ready three
+computed-level = refl
+
+hidden-level : elaborate only-large ComputedLevel.client ≡ invalid
+hidden-level = refl
+
+computed-universe : run both ComputedUniverse.client ≡ ready three
+computed-universe = refl
+
+hidden-universe : elaborate only-large ComputedUniverse.client ≡ invalid
+hidden-universe = refl
+
+checked-type : run only-small WithType.client ≡ ready three
+checked-type = refl
+
+wrong-proposal : elaborate both WrongCandidate.client ≡ invalid
+wrong-proposal = refl
+
+right-proposal : run both RightCandidate.client ≡ ready three
+right-proposal = refl
+
+at-two : run both ComputedTwo.client ≡ ready three
+at-two = refl
+
+at-top : run both ComputedTop.client ≡ ready three
+at-top = refl
+
+probe : Term → Nat → Body
+probe e k = inferred (guard 2 e k (U k)) (return′ (var 0))
+
+wrong-guess : elaborate both (probe (call three) 0) ≡ invalid
+wrong-guess = refl
+
+wrong-carrier : elaborate both (probe (U 0) 0) ≡ invalid
+wrong-carrier = refl
+
+no-steps : Using.elaborate 0 both (probe (call three) 3) ≡ unfinished
+no-steps = refl
+
 higher-level : run both Higher.client ≡ ready three
 higher-level = refl
 
@@ -1204,6 +1271,12 @@ ordinary-order = refl
 
 other-order : fromImport reordered client ≡ ready (threeAt (atBrand 3) (atBrand 4))
 other-order = refl
+
+mapped-level : fromImport reordered ComputedLevel.client ≡ ready (threeAt (atBrand 3) (atBrand 4))
+mapped-level = refl
+
+mapped-universe : fromImport original ComputedUniverse.client ≡ ready (threeAt (atBrand 4) (atBrand 3))
+mapped-universe = refl
 
 fresh carried : Result H.Bindings → Result Term
 fresh resolved = resolved >>= λ b → elaborate (linked (Δ b)) (assign (move b) client)

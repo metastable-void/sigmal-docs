@@ -135,7 +135,28 @@ number
 
 The checker must establish that zero has type `Selected` even though the client returns `number` without calling `again`. With both bodies visible the unit returns three. Hiding the level-1 body makes the annotation fail. With both bodies visible and no steps for reduction, checking it remains unfinished. Changing `Selected` to `$ { 0 }` in the annotation fails even with both definitions available.
 
-The direct Agda translation also checks the client when `first = .api.id 0 Count 1;`. With the imported body available, that call reduces to one. The finite translator can follow local numeral aliases, but computing the result of a function call before specialization is outside its scope.
+#### Checking a proposed level
+
+In the [client with local names](#a-local-name-for-a-universe-level), replace `first = 1;` with `first = .api.id 0 Count 1;`. The definition of `high` still refers to `first`. To specialize `.api.id high` at level one, the checker now needs the body of the level-zero call.
+
+The direct Agda translation computes the level. The finite checker works with numerals, so the [test script](../examples/check-identity-source.sh) supplies `1` as a proposal. At the use of `high`, the reader inserts an ordinary checked local definition around the proposed specialization. Its type and value have the following form.
+
+```text
+type    (P : Count -> $ { 0 }) -> P high -> P 1
+value   λ P w. w
+```
+
+Under the two binders, `w` has type `P high`. Returning it at `P 1` requires the two applications to convert. Since `P` is a [fresh parameter](core/kernel.md#comparing-applications-of-an-assumed-function), this succeeds exactly when `high` converts to `1`. The [proof](../examples/NeutralConversion.agda) establishes both directions across the extra binders. The local definition binds no name in the source.
+
+The same check applies inside a universe. With `Count` and `.api` as above, consider a discarded expression.
+
+```sigmal
+_ = $ { .api.id 0 Count 1 };
+```
+
+With the producer visible, the proposal `1` checks and `2` fails. Hiding the level-zero body prevents either conversion. Running out of reduction steps leaves the check unfinished. A failed proposal rules out that replay. The source may still check at another level or [keep a matching level symbolic](core/kernel-records.md#forwarding-a-stored-level).
+
+In `--finite` mode the reader accepts one optional numeral after the three input paths. It tries this numeral at each computed level in that client. Literal levels and local aliases for numerals retain their own values. Programs need no extra argument or annotation.
 
 #### Using the identity function at level two
 

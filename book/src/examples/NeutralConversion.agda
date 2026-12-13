@@ -55,6 +55,28 @@ lastArgument : ∀ {Γ f g a b} → Neutral (sub (expand Γ) f) → Neutral (sub
 lastArgument f g conv with decompose (applied f) (applied g) (expanded conv)
 ... | argument _ q = fromExpanded q
 
+-- In λ P w. w, P is the next-to-last binder. The comparison is under both binders.
+module FreshFamily where
+  open import LocalDefinitions using (assume; supply; substIn; dropRaised; pastVar; unfold; renameIn; raw)
+  open import FunctionTyping using (appEq)
+
+  weaken : ∀ {Γ a b} → In Γ a b → In (assume Γ) (ren suc a) (ren suc b)
+  weaken = renameIn suc (λ body → unfold (pastVar body))
+
+  lower : ∀ {Γ a b} → In (assume Γ) (ren suc a) (ren suc b) → In Γ a b
+  lower {a = a} {b} eq with substIn (single (U 0)) (supply (U 0)) eq
+  ... | p rewrite dropRaised (U 0) a | dropRaised (U 0) b = p
+
+  atP : Term → Term
+  atP e = App (var 1) (ren suc (ren suc e))
+
+  enough : ∀ {Γ e k} → In Γ e k → In (assume (assume Γ)) (atP e) (atP k)
+  enough p = appEq (raw equal) (weaken (weaken p))
+
+  needed : ∀ {Γ e k} → In (assume (assume Γ)) (atP e) (atP k) → In Γ e k
+  needed {e = e} {k} p = lower {a = e} {k} (lower {a = ren suc e} {ren suc k}
+    (lastArgument (variableHead 1) (variableHead 1) p))
+
 module Example where
   open import FunctionTyping using (nil; param; local)
   open import FunctionNormalization using (module WithBudget; outcome; accepted; rejected)
