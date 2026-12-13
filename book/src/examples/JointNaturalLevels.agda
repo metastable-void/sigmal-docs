@@ -11,6 +11,7 @@ open import NaturalConversion using (Map; _≈_; chain; walk; terms; names; lift
 import NaturalConversion as C
 open import OpenNaturalConversion using (nf; nfEq; normalize; result; renameEq; renameId)
 import RecursiveLevels as R
+import LevelModel as L
 
 private variable
   Γ Δ : Context
@@ -269,6 +270,106 @@ module Comparison where
           Matches (bound (assign σ t)) (bound (assign σ u))
   fresh σ t u m rewrite again σ t | again σ u = preserve σ (bound t) (bound u) m
 
+module Meaning {Γ} (σ : Map Term Γ empty) where
+  open import Agda.Builtin.Nat using (Nat)
+  open import Agda.Builtin.Sigma using (_,_)
+  open import JointLevelComparison using (module TwoBinders)
+  open TwoBinders using (written; exchanged)
+  open import FunctionConversion using (Both; both)
+  open L using (fin; _⊑_)
+
+  entry : Table Γ → Nat → Nat → Nat
+  entry t i j = C.interpret (assign σ t) (C.put j (C.put i C.emptyD))
+
+  private
+    point : ∀ {t u} → t ≈ u → ∀ i j → entry t i j ≡ entry u i j
+    point p i j = C.sound {ρ = C.put j (C.put i C.emptyD)} {θ = C.put j (C.put i C.emptyD)}
+      (R.transport (lift terms σ) p) (λ { here → refl ; (there here) → refl ; (there (there ())) })
+
+    exchange : ∀ t i j → entry t j i ≡ entry (transpose t) i j
+    exchange t i j rewrite sym (transposeAssign σ t) =
+      C.WalkModel.soundWalk names C.renameUnder {σ = swap}
+        {ρ = C.put i (C.put j C.emptyD)} {θ = C.put j (C.put i C.emptyD)} (assign σ t)
+        (λ { here → refl ; (there here) → refl ; (there (there ())) })
+        (λ { here → refl ; (there here) → refl ; (there (there ())) })
+
+  -- Pin the surviving coordinate before quantifying over all pairs.
+  noColumnAt : ∀ {t k} → t ≈ R.raise k → ∀ i j → entry t i j ≡ R.value (R.assign σ k) i
+  noColumnAt {k = k} p i j = point p i j ∙ sym raised
+    where
+    raised : R.value (R.assign σ k) i ≡ entry (R.raise k) i j
+    raised rewrite C.shiftSub {B = nat} (lift terms σ) k =
+      C.WalkModel.soundWalk names C.renameUnder {σ = there}
+        {ρ = C.put i C.emptyD} {θ = C.put j (C.put i C.emptyD)} (R.assign σ k)
+        (λ { here → refl ; (there here) → refl ; (there (there ())) })
+        (λ { here → refl ; (there ()) })
+
+  noRowAt : ∀ {t k} → transpose t ≈ R.raise k → ∀ i j → entry t i j ≡ R.value (R.assign σ k) j
+  noRowAt {t} {k} p i j = exchange t j i ∙ noColumnAt {k = k} p j i
+
+  module _ (b : L.Lv) where
+    All : Table Γ → Set
+    All t = ∀ i j → fin (entry t i j) ⊑ b
+
+    Covers : Bound Γ → Set
+    Covers (single (finite k)) = fin (C.answer (walk terms σ k)) ⊑ b
+    Covers (single omega) = L.omega+ 0 ⊑ b
+    Covers (single (supNat u)) = L.Bound (R.value (R.assign σ u)) b
+    Covers (joint t) = All t
+
+    private
+      _⇔_ : Set → Set → Set
+      P ⇔ Q = Both (P → Q) (Q → P)
+
+      via : ∀ {P Q S} → P ⇔ Q → Q ⇔ S → P ⇔ S
+      via (both f g) (both h k) = both (λ x → h (f x)) (λ x → g (k x))
+
+      move : ∀ {x y} → x ≡ y → fin x ⊑ b → fin y ⊑ b
+      move refl x = x
+
+      least : ∀ {f l} → L.Supremum f l → L.Bound f b ⇔ (l ⊑ b)
+      least p = both (L.Supremum.least p b) (λ q n → L.⊑-trans (L.Supremum.bounds p n) q)
+
+      unary : ∀ k a → R.Correct σ k a → L.Bound (R.value (R.assign σ k)) b ⇔ Covers (single a)
+      unary k (finite _) p = least p
+      unary k omega p = least p
+      unary k (supNat _) p = both (λ h n → move (R.same σ p n) (h n))
+                                   (λ h n → move (sym (R.same σ p n)) (h n))
+
+      reduced : ∀ t → Omission t → All t ⇔ Covers (bound t)
+      reduced t (noColumn k p) rewrite rows k p =
+        via (both (λ h i → move (noColumnAt {k = k} p i 0) (h i 0))
+                  (λ h i j → move (sym (noColumnAt {k = k} p i j)) (h i)))
+            (unary k (R.level k) (R.correct σ k))
+      reduced t (noRow k p) rewrite columns {t = t} k p =
+        via (both (λ h j → move (noRowAt {t} {k} p 0 j) (h 0 j))
+                  (λ h i j → move (sym (noRowAt {t} {k} p i j)) (h j)))
+            (unary k (R.level k) (R.correct σ k))
+
+      equal : ∀ {t u} → t ≈ u → All t ⇔ All u
+      equal p = both (λ h i j → move (point p i j) (h i j))
+                     (λ h i j → move (sym (point p i j)) (h i j))
+
+      retained : ∀ t → unused t ≡ false → All t ⇔ Covers (bound t)
+      retained t p rewrite p with normalize t
+      ... | result _ eq = equal eq
+
+    correct : ∀ t → All t ⇔ Covers (bound t)
+    correct t = check (unused t) refl
+      where
+      check : ∀ flag → unused t ≡ flag → All t ⇔ Covers (bound t)
+      check true p = reduced t (omission t p)
+      check false p = retained t p
+
+    agreement : ∀ a c → Comparison.Matches a c → Covers a ⇔ Covers c
+    agreement (single _) (single _) refl = both (λ x → x) (λ x → x)
+    agreement (single _) (joint _) ()
+    agreement (joint _) (single _) ()
+    agreement (joint _) (joint _) (written , p) = equal p
+    agreement (joint t) (joint _) (exchanged , p) =
+      via (both (λ h i j → move (exchange t i j) (h j i))
+                (λ h i j → move (sym (exchange t j i)) (h j i))) (equal p)
+
 module Examples where
   i : Table Γ
   i = var (there here)
@@ -329,6 +430,10 @@ module Examples where
 
   keepBoth : bound sparse ≡ joint sparse
   keepBoth = refl
+
+  noFinite : ∀ m → Meaning.Covers (λ ()) (L.fin m) (bound sparse) → L.⊥
+  noFinite m cover with cover 0 m
+  ... | L.fin-fin p = L.tooLarge p
 
   H = extend empty (nat ⇒ nat)
   hj : Table H

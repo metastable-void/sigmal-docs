@@ -110,6 +110,10 @@ A selector that has dropped out stays absent when an outer parameter is replaced
 
 The proof uses the [one-variable test](universes.md#does-the-level-use-the-bound-variable) in each position. Once conversion shows that one selector is unused, feeding the same variable to both positions leaves every possible input to the surviving selector. Doing this before checking independence can lose an entire row. Take `f 0 j = j` and `f (S k) j = 0`. Every diagonal level `S (f i i)` equals 1, yet row zero contains `S j` for every `j`.
 
+Let `L i j` be the field level after the caller supplies closed terms for the outer parameters. Suppose `L i j = S j`. At row 2 and column 5 the level is 6. A checker that keeps the row in place of the column would give 3. Both expressions have least upper bound ω, so checking only that bound would miss the mistake.
+
+The [proof](../../examples/JointNaturalLevels.agda) checks which coordinate survives for every pair (`noRowAt` and `noColumnAt`). It then proves that a level `b` bounds the checker’s result exactly when `L i j ≤ b` for every `i` and `j` (`Meaning.correct`). For a symbolic result, this means the inequality holds at every input to its remaining body. The proof uses zero as a witness for a discarded natural-number selector. It requires no search for a least bound.
+
 #### Comparing joint bounds
 
 After dropping unused binders, compare two retained bounds by looking for a bijection between their bound variables. Paired domains must convert. Rename the bound variables simultaneously and compare the finite body levels by conversion with all outer bindings held fixed. This permutation applies inside the level bound. Products in a checked field type retain their own binder scopes.
@@ -134,7 +138,7 @@ A client that substitutes the same checked definition for `f` in A and B can rel
 
 The client must reconsider a failed comparison if it needs the result after substitution. With `f i j = h i`, C also simplifies to that same bound. With `f i j = h j`, A and C instead have bodies `S (h n)` and `S (h (S n))` under one binder. They still differ.
 
-The [comparison proof](../../examples/JointNaturalLevels.agda) uses the pairing search on two natural-number selectors. It checks the remaining binders after normalization and keeps all references to outer parameters fixed. It proves that a successful comparison survives a common substitution, whether the client reuses the computed bounds or checks the two expressions afresh. Conversion in this fragment always finishes. The [general search](../../examples/JointLevelComparison.agda) also handles a checker that can run out of steps.
+The [comparison proof](../../examples/JointNaturalLevels.agda) uses the pairing search on two natural-number selectors. It checks the remaining binders after normalization and keeps all references to outer parameters fixed. It proves that a successful comparison survives a common substitution, whether the client reuses the computed bounds or checks the two expressions afresh. For every closing assignment, the two results then have the same upper bounds (`Meaning.agreement`). Having the same numerical upper bounds alone does not establish conversion. Conversion in this fragment always finishes. The [general search](../../examples/JointLevelComparison.agda) also handles a checker that can run out of steps.
 
 ### Computing a level from a bounded position
 
