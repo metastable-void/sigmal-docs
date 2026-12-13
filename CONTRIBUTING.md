@@ -4,7 +4,9 @@ The language specification lives in `book/src/`. When a rule changes, update its
 
 Keep Sigmal small, focused, and expressive enough for both systems code and proofs. Start a design proposal with a program or proof someone needs to write. Prefer a library definition or an expansion into existing core terms when it expresses that example clearly. If the example needs a new language rule, explain what the rule makes possible. [Design rationale](book/src/design/index.md#design-rationale)
 
-## Checking the proofs
+## Checking examples and proofs
+
+Run `sh book/src/examples/check-rust-tests.sh` from the repository root to check the Rust unit tests, including the examples that call C. The book lists the [tools and separate integration tests](book/src/design/implementation-gaps.md#running-the-rust-fixtures).
 
 Run the Agda fixtures when you change a proof or a rule they model. The book gives the tested Agda version, the command that checks every fixture, and an example of a change the checker rejects. [Replaying the proof fixtures](book/src/design/implementation-gaps.md#replaying-the-proof-fixtures)
 

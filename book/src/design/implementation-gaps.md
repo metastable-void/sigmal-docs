@@ -216,6 +216,18 @@ Record each fixture's bindings, inputs, expected result or rejection phase, and 
 
 A first profile can explicitly defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. The [doc-comment fixture](core/source-tokens.md#which-binding-a-doc-comment-describes) checks attachment to two same-named bindings across formatting, and to record fields and constructors. A comment before a final expression describes no item. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
 
+## Running the Rust fixtures
+
+From the repository root, run the [Rust test script](../examples/check-rust-tests.sh) on a Unix host with `rustc` supporting the 2024 edition, a C compiler, and LLVM’s `split-file` on `PATH`.
+
+```sh
+sh book/src/examples/check-rust-tests.sh
+```
+
+The script finds the Rust examples containing `#[test]` and builds them in a temporary directory. It links the [row provider](embedded-backend-tests.md#borrowing-a-row-in-rust) and [C reader test](compiler-library.md#locating-a-diagnostic-in-source) with their respective Rust fixtures. Set `CC` to select the C compiler.
+
+The [exhaustive binary32 square-root test](core/software-square-root.md#running-the-example) runs separately. The [source proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) and [native and Wasm callers](option-wire.md#running-the-callers-from-the-sigmal-source) also have their own commands.
+
 ## Replaying the proof fixtures
 
 The book uses Agda to check definitions and proofs that later examples can import. For instance, the default lookup proof calls the same checked conversion service as interface replay. Agda’s `--without-K` setting also suits the equality examples. A proof that equality witnesses for `Nat` are unique must establish that fact for `Nat`. The kernel fixture defines Sigmal terms and conversion explicitly, so a different proof assistant can check the same rules. The project will implement its reference compiler in Rust. [Natural-number equality witnesses](core/indexed-elimination.md#matching-an-equality-with-both-endpoints-fixed) · [Agda’s restrictions on equality matching](https://agda.readthedocs.io/en/v2.8.0/language/without-k.html)
