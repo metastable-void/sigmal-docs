@@ -225,6 +225,33 @@ readSelected = \ (p : Packet) -> p.Carrier = {
 
 Here `T` stands for `p.Carrier` and `k` for `p.n`, so `T : $ { k }`. With an independent argument `q : Packet`, writing `identity q.n T x` fails because the checker cannot establish that `p.n` and `q.n` agree. When both projections reduce to zero, the call checks even if `p` carries `Nat` and `q` carries `Bool`. Only the level comes from `q`. The [Agda fixture](../../examples/UniverseBounds.agda) checks both the reordered bindings and the call with two different carriers at level zero.
 
+### Reading an item at a requested type
+
+Given `p : Packet`, a consumer might need `p.item` at a specific type `T : $ { p.n }`. Knowing `p.n = 0` would still leave both `Nat` and `Bool` possible. The consumer can ask for evidence that `p.Carrier` equals `T`. This example uses [`small` and `packType`](#a-universe-level-stored-in-a-record) and writes `S` for natural-number successor.
+
+```sigmal
+EqAt = \ (u : Nat) (A : $ { u }) (x : A) (y : A) -> $ { u } = #{
+    Refl : EqAt u A x x;
+};
+readAs = \ (p : Packet) (T : $ { p.n })
+           (e : EqAt (S p.n) ($ { p.n }) p.Carrier T) -> T =
+    ^ e : (\ (C : $ { p.n }) (_ : EqAt (S p.n) ($ { p.n }) p.Carrier C) ->
+            $ { p.n } = C) {
+        Refl => p.item;
+    };
+large = packType 0 Nat;
+&{
+    number = readAs small Nat (EqAt.Refl 1 ($ { 0 }) Nat);
+    type = readAs large ($ { 0 }) (EqAt.Refl 2 ($ { 1 }) ($ { 0 }));
+}
+```
+
+In `EqAt`, the [uniform parameters](kernel-inductives.md#inferring-the-parameter-prefix) are `u`, `A` and `x`. The index is `y`. To compare two items of type `p.Carrier`, use `EqAt p.n p.Carrier`. To compare the carriers themselves, use `EqAt (S p.n) ($ { p.n })`. Dropping the successor would require `$ { p.n }` to belong to itself.
+
+The [motive](indexed-elimination.md#equality-and-empty-elimination) returns the right endpoint `C`. In the `Refl` arm, that endpoint is `p.Carrier`, so `p.item` checks. With an unknown witness the match waits. Returning `p.item` directly would require `p.Carrier` to convert to `T`.
+
+The first call returns `7 : Nat`. The second returns `Nat : $ { 0 }`. In that call the two endpoints are `$ { 0 }`. Each belongs to `$ { 1 }`, so their equality lives in `$ { 2 }`. The [Agda fixture](../../examples/UniverseBounds.agda) checks both calls and the reduction on reflexivity for any packet. [Transport between abstract carriers](../checked-interfaces.md#passing-a-value-between-two-abstract-carriers)
+
 ### Collisions between computed keys
 
 Check key distinctness after normalizing the key expressions. For example, with `n = .std.core.NatSym 16;`, the type `&{ @{ n } : Nat; @{ .std.core.NatSym 0x10 } : Bool; }` repeats one natural-number key and fails formation. Replacing the second key with `.std.core.TextSym "16"` gives distinct keys because the constructors differ. A second alias for `n` from another compile unit would give the same collision.

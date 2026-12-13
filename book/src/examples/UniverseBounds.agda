@@ -152,6 +152,23 @@ unpack p = item p
 packType : (k : Nat) → Set (asLevel k) → Packet
 packType k A = record { n = suc k; Carrier = Set (asLevel k); item = A }
 
+module ReadAs where
+  data EqAt (u : Nat) (A : Set (asLevel u)) (x : A) : A → Set (asLevel u) where
+    same : EqAt u A x x
+
+  readAs : (p : Packet) (T : Set (asLevel (n p))) →
+           EqAt (suc (n p)) (Set (asLevel (n p))) (Carrier p) T → T
+  readAs p .(Carrier p) same = item p
+
+  original : (p : Packet) → readAs p (Carrier p) same ≡ item p
+  original p = refl
+
+  number : readAs small Nat same ≡ 7
+  number = refl
+
+  type : readAs (packType 0 Nat) Set same ≡ Nat
+  type = refl
+
 recover-type : (k : Nat) (A : Set (asLevel k)) → item (packType k A) ≡ A
 recover-type k A = refl
 
