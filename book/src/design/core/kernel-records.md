@@ -120,6 +120,22 @@ Reusing a right-hand position could change the level. Define `gap row column` as
 
 Compare the [record types](#structural-comparison) themselves by their keys. Exchanging the declarations of `row` and `column` preserves the record. Changing the carrier to `$ { f column row }` can preserve its universe bound while changing the field type. With `f = λ i j. i`, `row = 0`, and `column = 1`, the original declaration accepts `Cell = Nat` and `cell = 7`. The changed one requires `Cell : $ { 1 }` and rejects that initializer. The [Agda fixture](../../examples/UniverseBounds.agda) checks the original package.
 
+#### Comparing the same bounds after an import
+
+Let `i` and `j` be independent natural-number selectors. Suppose the producer knows only the type of an outer function `f : Nat -> Nat -> Nat`. Consider three possible levels for the type of a field, each closed over both selectors.
+
+| Bound | Body | Comparison with A |
+| --- | --- | --- |
+| A | `S (f i j)` | The written order works. |
+| B | `S (f j i)` | Only exchanging the two selectors works. |
+| C | `S (f i (S j))` | Neither order works in this context. |
+
+A client that substitutes the same checked definition for `f` in A and B can rely on their agreement. For example, let `f i j = h i` with `h : Nat -> Nat` still unknown. A loses its second selector and B loses its first. Both simplify to the unary bound `supNat(n. S (h n))`.
+
+The client must reconsider a failed comparison if it needs the result after substitution. With `f i j = h i`, C also simplifies to that same bound. With `f i j = h j`, A and C instead have bodies `S (h n)` and `S (h (S n))` under one binder. They still differ.
+
+The [comparison proof](../../examples/JointNaturalLevels.agda) uses the pairing search on two natural-number selectors. It checks the remaining binders after normalization and keeps all references to outer parameters fixed. It proves that a successful comparison survives a common substitution, whether the client reuses the computed bounds or checks the two expressions afresh. Conversion in this fragment always finishes. The [general search](../../examples/JointLevelComparison.agda) also handles a checker that can run out of steps.
+
 ### Computing a level from a bounded position
 
 Suppose the level of a stored type depends on the length of a sequence and a particular position in it. A library supplies `f : \ (n : Nat) -> Fin n -> Nat`. The existing rule for two independent natural fields can represent every valid input to `f`. Store the number of elements before and after the selected element.

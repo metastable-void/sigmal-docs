@@ -183,6 +183,92 @@ freshRow : (i : Term Γ nat) (t : Table Γ) →
            R.level (R.assign (C.cons i var) t) ≡ row i t
 freshRow i t = R.again (C.cons i var) t
 
+module Comparison where
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+  open import FunctionConversion using (Empty)
+  open import FunctionChecking using (Decide; yes; no)
+  open import OpenNaturalConversion using (sameTerm; compareOpen)
+  open import JointLevelComparison using (Pairing; search; mapDecision; module TwoBinders)
+  open TwoBinders using (written; exchanged)
+
+  order : Pairing 2 2 → Table Γ → Table Γ
+  order written t = t
+  order exchanged t = transpose t
+
+  -- Compare computed bounds. RecursiveLevels.stable gives equal unary answers
+  -- for convertible inputs. A raw joint body might still lose a binder.
+  Matches : Bound Γ → Bound Γ → Set
+  Matches (single a) (single b) = a ≡ b
+  Matches (joint t) (joint u) = Σ (Pairing 2 2) (λ p → order p t ≈ u)
+  Matches _ _ = Empty
+
+  unary : (a b : R.Level Γ) → Decide (a ≡ b)
+  unary (finite k) (finite l) = mapDecision (cong finite) (λ { refl → refl }) (sameTerm k l)
+  unary (finite _) omega = no (λ ())
+  unary (finite _) (supNat _) = no (λ ())
+  unary omega (finite _) = no (λ ())
+  unary omega omega = yes refl
+  unary omega (supNat _) = no (λ ())
+  unary (supNat _) (finite _) = no (λ ())
+  unary (supNat _) omega = no (λ ())
+  unary (supNat t) (supNat u) = mapDecision (cong supNat) (λ { refl → refl }) (sameTerm t u)
+
+  compare : (a b : Bound Γ) → Decide (Matches a b)
+  compare (single a) (single b) = unary a b
+  compare (joint t) (joint u) = search 2 2 _ (λ p → compareOpen (order p t) u)
+  compare (single _) (joint _) = no (λ ())
+  compare (joint _) (single _) = no (λ ())
+
+  private
+    twice : (t : Table Γ) → transpose (transpose t) ≡ t
+    twice {Γ} t = C.AfterRename.fusion names {υ = λ x → x} point t ∙ renameId t
+      where
+      point : ∀ {A} (x : Var (More (More Γ)) A) → swap (swap x) ≡ x
+      point here = refl
+      point (there here) = refl
+      point (there (there x)) = refl
+
+    reverseTest : (a b : R.Level (More Γ)) → drops a b ≡ drops b a
+    reverseTest (finite k) b = sym (one b k)
+    reverseTest omega (finite _) = refl
+    reverseTest omega omega = refl
+    reverseTest omega (supNat _) = refl
+    reverseTest (supNat _) (finite _) = refl
+    reverseTest (supNat _) omega = refl
+    reverseTest (supNat _) (supNat _) = refl
+
+    unchanged : (t : Table Γ) → unused (transpose t) ≡ unused t
+    unchanged t rewrite twice t = reverseTest (R.level (transpose t)) (R.level t)
+
+    normal : (t : Table Γ) → t ≈ nf t
+    normal t with normalize t
+    ... | result _ q = q
+
+  exchange : (t : Table Γ) → Matches (bound t) (bound (transpose t))
+  exchange t rewrite unchanged t with unused t
+  ... | true = cong R.level (sym (sameInput t))
+  ... | false = exchanged , chain (renameEq swap (C.flip (normal t))) (normal (transpose t))
+
+  same : (a : Bound Γ) → Matches a a
+  same (single _) = refl
+  same (joint _) = written , C.same
+
+  -- A winning correspondence survives even when the answer ceases to be joint.
+  preserve : (σ : Map Term Γ Δ) (a b : Bound Γ) →
+             Matches a b → Matches (replay σ a) (replay σ b)
+  preserve σ (single a) (single .a) refl = refl
+  preserve σ (single _) (joint _) ()
+  preserve σ (joint _) (single _) ()
+  preserve σ (joint t) (joint u) (written , p)
+    rewrite stable (R.transport (lift terms σ) p) = same (bound (assign σ u))
+  preserve σ (joint t) (joint u) (exchanged , p)
+    rewrite sym (stable (R.transport (lift terms σ) p)) | sym (transposeAssign σ t) =
+    exchange (assign σ t)
+
+  fresh : (σ : Map Term Γ Δ) (t u : Table Γ) → Matches (bound t) (bound u) →
+          Matches (bound (assign σ t)) (bound (assign σ u))
+  fresh σ t u m rewrite again σ t | again σ u = preserve σ (bound t) (bound u) m
+
 module Examples where
   i : Table Γ
   i = var (there here)
@@ -274,3 +360,51 @@ module Examples where
 
   takeRow : choose (s z) ≡ single omega
   takeRow = refl
+
+  module Compare where
+    open Comparison
+    open import Agda.Builtin.Sigma using (_,_)
+    open import FunctionChecking using (Decide; yes)
+    open import JointLevelComparison using (module TwoBinders)
+    open TwoBinders using (exchanged)
+    open import OpenNaturalConversion using (accepts; compareOpen)
+
+    -- Before closing the level, both variables refer to specific fields.
+    fieldsDiffer : accepts (compareOpen source (transpose source)) ≡ false
+    fieldsDiffer = refl
+
+    usedSwap : Decide (Matches (joint source) (joint (transpose source))) → Bool
+    usedSwap (yes (exchanged , _)) = true
+    usedSwap _ = false
+
+    needsExchange : usedSwap (compare (bound source) (bound (transpose source))) ≡ true
+    needsExchange = refl
+
+    shifted : Table F
+    shifted = s (app (app (var (there (there here))) i) (s j))
+
+    neither : accepts (compare (bound source) (bound shifted)) ≡ false
+    neither = refl
+
+    outer : Table (extend F (nat ⇒ nat ⇒ nat))
+    outer = s (app (app (var (there (there (there here)))) i) j)
+
+    inner : Table (extend F (nat ⇒ nat ⇒ nat))
+    inner = s (app (app (var (there (there here))) i) j)
+
+    keepOuterReferences : accepts (compare (bound outer) (bound inner)) ≡ false
+    keepOuterReferences = refl
+
+    specialize : Table H → Table F → Bound H
+    specialize f t = replay (C.cons (lam (lam f)) (λ ())) (bound t)
+
+    hi = transpose hj
+
+    exchangedShrinks : specialize hi (transpose source) ≡ single (supNat col)
+    exchangedShrinks = refl
+
+    nowEqual : accepts (compare (specialize hi source) (specialize hi shifted)) ≡ true
+    nowEqual = refl
+
+    stillDifferent : accepts (compare (specialize hj source) (specialize hj shifted)) ≡ false
+    stillDifferent = refl
