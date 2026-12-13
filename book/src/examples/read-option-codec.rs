@@ -36,6 +36,10 @@ struct Lambda {
 type Env = Vec<(String, Value)>;
 type Run<T> = Result<T, String>;
 
+// Both fixture inputs stand for the same seven bindings. Only sameByte's transparency changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WireInputs { Transparent, Opaque }
+
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
     Neutral(String),
@@ -45,7 +49,7 @@ enum Value {
     Ctor(&'static str, &'static str, Vec<Value>),
     Record(bool, Vec<(String, Value)>),
     Closure(Rc<Lambda>, Env, Vec<Value>),
-    SameByte(Vec<Value>),
+    SameByte(WireInputs, Vec<Value>),
     Proj(Box<Value>, String),
     Match(Box<Value>, Vec<(&'static str, Vec<String>, Value)>),
 }
@@ -163,7 +167,6 @@ impl<'a> Parser<'a> {
 
 #[derive(Clone)]
 struct Machine {
-    opaque: bool,
     fresh: u32,
     types: Vec<(String, Value)>, // the declared type of each neutral parameter
     records: BTreeSet<Vec<String>>,
@@ -205,11 +208,11 @@ impl Machine {
                 args.push(a);
                 Value::Ctor(family, ctor, args)
             }
-            Value::SameByte(mut args) => {
+            Value::SameByte(inputs, mut args) => {
                 args.push(a);
                 match args[..] {
-                    [Value::Num(x), Value::Num(y)] if !self.opaque => Value::Ctor("Bool", if x == y { "True" } else { "False" }, vec![]),
-                    _ => Value::SameByte(args),
+                    [Value::Num(x), Value::Num(y)] if inputs == WireInputs::Transparent => Value::Ctor("Bool", if x == y { "True" } else { "False" }, vec![]),
+                    _ => Value::SameByte(inputs, args),
                 }
             }
             other => return Err(format!("{other:?} is not a function")),
@@ -395,7 +398,7 @@ impl Machine {
                 }
                 if *is_type { format!("{name}<{}>", parts.join(", ")) } else { format!("{name} {{ {} }}", parts.join(", ")) }
             }
-            Value::SameByte(args) if args.len() == 2 => format!("u8::eq(&{}, &{})", self.rust(&args[0])?, self.rust(&args[1])?),
+            Value::SameByte(WireInputs::Transparent, args) if args.len() == 2 => format!("u8::eq(&{}, &{})", self.rust(&args[0])?, self.rust(&args[1])?),
             Value::Proj(v, key) => format!("{}.{key}", self.rust(v)?),
             Value::Match(scrutinee, arms) => {
                 let mut out = format!("match {} {{ ", self.rust(scrutinee)?);
@@ -447,17 +450,28 @@ pub unsafe extern "C" fn encode_option(value: u32, out: *mut u8) -> u32 {
 }
 "#;
 
-fn translate(source: &str, opaque: bool) -> Result<String, String> {
+fn translate(source: &str, opaque: bool) -> Run<String> {
+    translate_with(source, |key| match key {
+        "wireInputs" if opaque => Ok(WireInputs::Opaque),
+        "wireInputs" => Ok(WireInputs::Transparent),
+        _ => Err(format!("missing root field {key}")),
+    })
+}
+
+fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -> Run<String> {
     let located = |e: reader_tokens::Diagnostic| format!("bytes {:?}: {}", e.range, e.message);
     let tokens = tokens(source).map_err(located)?;
     let mut p = Parser { rest: &tokens, end: source.len() };
-    for t in ["&", "{", "...", "}", "=", ".", "wireInputs", ";"] {
+    for t in ["&", "{", "...", "}", "=", "."] {
         p.expect(t).map_err(located)?;
     }
+    let key = p.word().map_err(located)?;
+    p.expect(";").map_err(located)?;
+    let inputs = resolve(key.text)?;
     let mut env: Env = ["U8", "Unit", "unit"].map(|n| (n.to_string(), Value::Neutral(n.into()))).into();
     env.extend(["Option", "Result", "Eq"].map(|n| (n.to_string(), Value::Family(n, vec![]))));
-    env.push(("sameByte".into(), Value::SameByte(vec![])));
-    let mut m = Machine { opaque, fresh: 0, types: vec![], records: BTreeSet::new() };
+    env.push(("sameByte".into(), Value::SameByte(inputs, vec![])));
+    let mut m = Machine { fresh: 0, types: vec![], records: BTreeSet::new() };
     while p.rest.get(1).is_some_and(|t| t.text == "=") {
         let name = p.word().map_err(located)?;
         if env.iter().any(|b| b.0 == name.text) {
@@ -528,6 +542,31 @@ mod tests {
         let source = SOURCE.replacen(from, to, 1);
         assert_ne!(source, SOURCE);
         translate(&source, false)
+    }
+
+    #[test]
+    fn the_root_selects_the_comparison() {
+        use std::collections::BTreeMap;
+        use WireInputs::{Opaque, Transparent};
+
+        let expected = translate(SOURCE, false).unwrap();
+        let alias = SOURCE.replace(".wireInputs;", ".api;");
+        let absent = SOURCE.replace(".wireInputs;", ".missing;");
+        let resident = BTreeMap::from([(1, Opaque), (2, Transparent)]);
+        let read = |source: &str, revision| {
+            let bindings = BTreeMap::from([("api", 2), ("wireInputs", revision), ("unused", 3)]);
+            translate_with(source, |key| {
+                let selected = bindings.get(key).ok_or_else(|| format!("missing root field {key}"))?;
+                resident.get(selected).copied().ok_or_else(|| format!("unavailable {key} revision {selected}"))
+            })
+        };
+
+        assert_eq!(read(SOURCE, 2).unwrap(), expected);
+        assert_eq!(read(SOURCE, 1), translate(SOURCE, true));
+        assert_eq!(read(&alias, 1).unwrap(), expected);
+        assert_eq!(read(SOURCE, 3).unwrap_err(), "unavailable wireInputs revision 3");
+        assert_eq!(read(&absent, 2).unwrap_err(), "missing root field missing");
+        assert_eq!(read(SOURCE, 2).unwrap(), expected);
     }
 
     #[test]

@@ -60,3 +60,20 @@ Encoding `Some` with tag 2 and returning `ok none` from the last successful arm 
 The reader translates the normal forms of `encode` and `decode` to Rust and appends the adapter with the two C signatures above. With rustc 1.100.0, the C caller returned zero on x86-64 Linux and through the bare Wasm export, whose module has no imports. The script then changes the first `False => invalid;` to `False => ok none;`. The reader accepts this unit, because every encoded value still round-trips. Both callers return 1 at the pair `00 01`. The round-trip proof alone does not make the decoder reject extra encodings.
 
 This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. To compare stuck matches, the reader starts each reduction with the same supply of fresh names and compares the resulting terms structurally. It can reject equivalent terms if their reductions allocate different names for bound variables. A general type checker needs conversion under corresponding binders. The adapter fixes the types at which rustc checks the translated bodies. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+
+### Selecting the comparison through the resolver
+
+The reader asks for the root field written in the opening binding. Its command-line resolver supplies `wireInputs`. The `--opaque` flag selects the version with an opaque comparison. The evaluator learns whether `sameByte` can reduce from that binding alone.
+
+The test `the_root_selects_the_comparison` replaces the direct lookup with two in-memory tables. One maps a root field to a revision. The other holds the available inputs. Revision 1 has the opaque comparison and revision 2 exposes the body.
+
+| Request | Result |
+| --- | --- |
+| Select revision 2 at `.wireInputs`. | The generated Rust matches the direct lookup byte for byte. |
+| Select revision 1 at the same key. | The `None` arm fails as it does with `--opaque`. |
+| Keep that selection but open `.api` bound to revision 2. | The generated Rust again matches the original. |
+| Select revision 3, which the second table lacks. | The provider reports that revision 3 is unavailable. Neither older revision can replace it. |
+| Request `.missing`, which the first table lacks. | Resolution reports an absent field. |
+| Select revision 2 again. | The earlier failures leave the result unchanged. |
+
+An unrequested field also selects revision 3. Its missing input affects none of the checks. The two fixture values stand for already checked records. The test covers [selection before retrieval](compile-units.md#selecting-a-unit-before-fetching-its-source). Verifying the library declarations and reproducing a linked artifact through independent storage providers still require the reference implementation.
