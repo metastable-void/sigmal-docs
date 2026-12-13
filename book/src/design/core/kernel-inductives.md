@@ -782,7 +782,7 @@ In the branch, `(stats f.right.child).leaves` becomes `ih.right.leaves`. The pat
 
 The [projection proof](../../examples/RecordChildren.agda) works directly on the generated record literal. Substituting the caller’s arguments throughout the result and then projecting gives the same term and type as projecting first and substituting into that leaf. The [function example](../../examples/RecordFunctionReplay.agda) supplies `z` for the argument `a` and reads `right`. Writing `r = f z`, the result is `rec (S r.index) r.right`. Both projections use `f z`.
 
-This proof covers a fixed tree of fields under the argument binders. The finite function checker still lacks general record terms and conversion rules for projections. An arbitrary alternation of functions and records remains outside this test.
+This proof covers a fixed tree of fields under the argument binders. The [joint typing proof](kernel-records.md#typing-the-projection-and-its-reduct) covers projections from literals, but the executable checker here still represents fields by selectors. An arbitrary alternation of functions and records remains outside this test.
 
 ### Why a constructor step preserves its motive
 

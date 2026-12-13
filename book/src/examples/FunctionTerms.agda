@@ -3,7 +3,8 @@
 module FunctionTerms where
 
 open import Agda.Builtin.Bool using (false)
-open import RawTerms false public hiding (Enabled; on; literal; project; slots; Rec; Get; Pi; Lam; App; Let)
+open import RawTerms false public hiding (Enabled; on; literal; project; slots; Rec; Get;
+                                    rowEnd; rowField; RNil; RCons; Pi; Lam; App; Let)
 
 -- Pin the constructors to this grammar even when the caller omits the type.
 pattern Pi A B = node pi (A ▹ B ▹ end)

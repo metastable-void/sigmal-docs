@@ -587,4 +587,33 @@ The raw step requires exactly one occurrence of the requested key. The declarati
 
 To see why the projected type reduces, substitute projections of the literal for the field variables in any expression. One parallel step replaces every such projection with its initializer, including occurrences under binders. In the field type `Family item`, this replaces the two projections with `P` and `x`. The same argument applies to a checked client and its type, giving the [substitution of checked initializers](#checking-projections-before-the-caller-supplies-a-record) in both.
 
-The raw step works for any literal annotation. The typing proof uses the separately checked declaration. A general preservation proof must still check the annotation against that declaration and type the projection itself in a calculus that includes record terms.
+Here the raw step works for any literal annotation. The [joint typing proof](#typing-the-projection-and-its-reduct) below checks the annotation too.
+
+### Typing the projection and its reduct
+
+Suppose `A : U 0` and `x : A`. Let `R` declare three fields in this order. The binder for `Carrier` scopes over both later types.
+
+```text
+R = { Carrier : U 0, transform : Carrier → Carrier, item : Carrier }
+T = (let S (U 1) R S)
+r = (rec T [(item, x), (transform, λ a : A. a), (Carrier, A)])
+```
+
+The annotation `T` reduces to `R`. The literal lists its entries in reverse order. A function taking `d : R` can return `d.item` at type `d.Carrier`. Applying it to `r` substitutes the whole literal into both the body and the result type.
+
+```text
+(λ d : R. d.item) r  : r.Carrier
+             r.item  : r.Carrier
+                  x  : r.Carrier
+                  x  : A
+```
+
+The first step uses β reduction. The second projects the literal. The last line changes the type by conversion because `r.Carrier` reduces to `A`.
+
+The [shared typing rules](../../examples/RawTyping.agda) cover functions, local definitions, finite record types, literals and projections in one judgment. A record type is either empty or a field followed by the rest of the declaration under that field’s binder. The empty record type has level zero. Each extension takes the maximum of the two levels and checks that its key does not occur again. A literal must supply exactly one initializer per declared key and no other entries. Its annotation must live at the declared level and convert to the record type.
+
+The [projection proof](../../examples/RecordTyping.agda) derives the unique position of the requested key from a typing derivation of the projection. It proves that selecting the initializer at that position preserves the projection’s type, even when conversion changed the type of the receiver or the result.
+
+The difficult case is a field that depends on an earlier one. After checking `Carrier`, the literal rules substitute `A` into the rest of the declaration. The projection rules substitute `r.Carrier` instead. The proof keeps the two remaining declarations **convertible** as it descends. At each field, conversion gives the same key, convertible field types and convertible tails under the binder. Substitution preserves conversion of the tails because the earlier projection reduces to its initializer. This works through any number of fields, including `transform` between `Carrier` and `item`.
+
+The proof uses one declaration order and compares terms at fixed literal order. The [exchange theorem](#comparing-literals-in-different-orders) treats permutations separately. The executable function checker still uses the function-only rules. The joint proof covers substitution and the application and projection steps shown here. Reductions inside arbitrary record annotations and entries still need a preservation proof.

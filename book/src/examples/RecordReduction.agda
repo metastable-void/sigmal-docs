@@ -62,6 +62,8 @@ no-eta eq with commonReduct eq
 -- A conversion may go backwards through a discarded argument that contains
 -- records. Its common reduct gives two forward paths without that detour.
 ordinary : Form → Set
+ordinary (rowEnd _) = Empty
+ordinary (rowField _ _) = Empty
 ordinary (literal _ _) = Empty
 ordinary (project _ _) = Empty
 ordinary _ = ⊤

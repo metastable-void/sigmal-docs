@@ -32,6 +32,8 @@ data Form : Set where
   pi lam app def : Form
   literal : Enabled records → List Nat → Form
   project : Enabled records → Nat → Form
+  rowEnd : Enabled records → Form
+  rowField : Enabled records → Nat → Form
 
 slots : List Nat → List Scope
 slots [] = []
@@ -42,6 +44,8 @@ scopes (universe _) = []
 scopes (constant _) = []
 scopes (literal _ ks) = outer ∷ slots ks
 scopes (project _ _) = outer ∷ []
+scopes (rowEnd _) = []
+scopes (rowField _ _) = outer ∷ inner ∷ []
 scopes pi  = outer ∷ inner ∷ []
 scopes lam = outer ∷ inner ∷ inner ∷ []
 scopes app = outer ∷ outer ∷ []
@@ -63,6 +67,8 @@ pattern App f a = node app (f ▹ a ▹ end)
 pattern Let A v t = node def (A ▹ v ▹ t ▹ end)
 pattern Rec e ks R xs = node (literal e ks) (R ▹ xs)
 pattern Get e k t = node (project e k) (t ▹ end)
+pattern RNil e = node (rowEnd e) end
+pattern RCons e k A B = node (rowField e k) (A ▹ B ▹ end)
 
 Ren = Nat → Nat
 Sub = Nat → Term
