@@ -175,7 +175,7 @@ cat >> SourceRun.agda <<'AGDA'
   wrong-domain = refl
 
 module Premises where
-  given function guessed narrowed omitted : Reading
+  given function guessed narrowed omitted zeroUse oneUse : Reading
 AGDA
 ./proof-package --premise-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
@@ -184,34 +184,30 @@ cat >> SourceRun.agda <<'AGDA'
   requested = Pi (var 4) (Pi (Pi (var 5) resultAtN) resultAtN)
 
   request : (r : Reading) → Reading.declarations r ≡ expectedDeclarations zeroFirst →
-            Result FunctionNormalization.Outcome
-  request (reading ds term) refl = checkReadingAt 3 (reading ds term) requested
+            Term → Result FunctionNormalization.Outcome
+  request (reading ds term) refl = checkReadingAt 3 (reading ds term)
 
-  takes-proof : request given refl ≡ ready accepted
+  takes-proof : request given refl requested ≡ ready accepted
   takes-proof = refl
 
-  returns-function : request function refl ≡ ready rejected
+  returns-function : request function refl requested ≡ ready rejected
   returns-function = refl
 
-  assumes-zero : request guessed refl ≡ ready rejected
+  assumes-zero : request guessed refl requested ≡ ready rejected
   assumes-zero = refl
 
-  changed-premise : request narrowed refl ≡ ready rejected
+  changed-premise : request narrowed refl requested ≡ ready rejected
   changed-premise = refl
 
-  missing-premise : request omitted refl ≡ ready rejected
+  missing-premise : request omitted refl requested ≡ ready rejected
   missing-premise = refl
 
-  -- Supply a function returning Refl Unary Zero at every input.
-  call : Term → Reading
-  call n = reading (Reading.declarations given)
-    (App (App (Reading.body given) n) (Lam (var 4) (ren suc exported) witness))
-
-  atZero : checkReadingAt 3 (call (var 3)) exported ≡ ready accepted
+  -- The client imports the theorem and defines the argument function locally.
+  atZero : request zeroUse refl exported ≡ ready accepted
   atZero = refl
 
   one = App (var 2) (var 3)
-  atOne : checkReadingAt 3 (call one) (atEndpoints (var 1) (var 4) (var 3) one) ≡ ready rejected
+  atOne : request oneUse refl (atEndpoints (var 1) (var 4) (var 3) one) ≡ ready rejected
   atOne = refl
 AGDA
 

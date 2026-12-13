@@ -469,7 +469,13 @@ The package contains one transparent definition. The claim is its full type `(n 
 
 The [replay test](../examples/check-identity-source.sh) checks the package against the caller’s independently written type. Returning `h` itself fails because it has a function type. Returning `Same.Refl Unary Unary.Zero` fails because `n` can be any `Unary`. Changing the lambda’s annotation to `h : Unary -> P Unary.Zero` fails too. Finally, keep the original definition and omit the premise from the package’s claim. The definition cannot prove that stronger theorem.
 
-A caller can supply the constant function returning `Same.Refl Unary Unary.Zero` when `n` is `Unary.Zero`. At `Unary.Next Unary.Zero`, the same argument fails. The imported theorem still checks.
+Three client packages import that producer by digest. In each client the evidence applies the imported `use` to `n` and a local `h`. Both functions occupy definition slot 0 in their own packages. Linking must keep those references distinct.
+
+| Argument `n` | What the client supplies for `h` | Outcome |
+| --- | --- | --- |
+| `Unary.Zero` | A constant function returning `Same.Refl Unary Unary.Zero` | The application proves `P Unary.Zero`. |
+| `Unary.Next Unary.Zero` | The same function | The argument fails type checking. Its result proves `P Unary.Zero`. |
+| `Unary.Next Unary.Zero` | Only the signature `Unary -> P (Unary.Next Unary.Zero)` | The packages link, but the fixture stops at the [missing body](#when-a-library-omits-a-definitions-body). |
 
 ### A numeral in a package
 

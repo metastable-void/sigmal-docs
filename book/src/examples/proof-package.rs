@@ -432,6 +432,10 @@ fn numeral_identity(n: u64) -> Vec<u8> {
     bytes
 }
 
+fn app(f: Item, args: Vec<Item>) -> Item {
+    args.into_iter().fold(f, |f, a| node(5, vec![f, a]))
+}
+
 /// The closed identity proof as a library package and a client that imports it.
 fn split_identity() -> (Vec<u8>, Vec<u8>) {
     let Array(mut library) = decode(&closed_identity()).unwrap() else { unreachable!() };
@@ -440,7 +444,6 @@ fn split_identity() -> (Vec<u8>, Vec<u8>) {
     let mut base = Vec::new();
     encode(&Array(library), &mut base);
     let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
-    let app = |f: Item, args: Vec<Item>| args.into_iter().fold(f, |f, a| node(5, vec![f, a]));
     let (unary, zero) = (node(14, vec![Uint(0), Uint(0)]), node(15, vec![Uint(0), Uint(0), text("Zero")]));
     let applied = app(node(16, vec![Uint(0), Uint(0)]), vec![unary.clone(), zero.clone()]);
     let claim = app(node(14, vec![Uint(0), Uint(1)]), vec![unary.clone(), applied, zero.clone()]);
@@ -462,7 +465,6 @@ fn closed_identity() -> Vec<u8> {
 fn identity_with_domain(level: u64) -> Vec<u8> {
     let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
     let (var, universe) = (|i| node(0, vec![Uint(i)]), node(2, vec![Uint(0)]));
-    let app = |f: Item, args: Vec<Item>| args.into_iter().fold(f, |f, a| node(5, vec![f, a]));
     let (unary, same, identity) = (node(10, vec![Uint(0)]), node(10, vec![Uint(1)]), node(1, vec![Uint(0)]));
     let zero = node(11, vec![Uint(0), text("Zero")]);
     let families = vec![
@@ -564,6 +566,8 @@ fn successor_level(i: u8) -> Checked<String> {
     header_level(&[0x82, 20, 0x83, 5, 0x82, 0, 2, 0x82, 0, i])
 }
 
+const MISSING_BODY: &str = "opaque definition supplies no evidence for closed replay under first";
+
 /// Prints the package as the term text that the Agda replay fixture reads.
 fn to_agda(p: &Package) -> Checked<String> {
     if p.profile != "first" {
@@ -595,7 +599,7 @@ fn to_agda(p: &Package) -> Checked<String> {
     }
     let (mut lets, mut close) = (String::new(), String::new());
     for (n, definition) in p.definitions.iter().enumerate() {
-        let [ty, body] = &definition[..] else { return Err("opaque definition supplies no evidence for closed replay under first".into()) };
+        let [ty, body] = &definition[..] else { return Err(MISSING_BODY.into()) };
         // Peel one product for each leading lambda to recover the annotated abstraction.
         let (mut binders, mut result, mut inner) = (Vec::new(), ty, body);
         let mut written = Vec::new();
@@ -761,6 +765,36 @@ fn literal_checks() -> String {
     module
 }
 
+// Pass a local definition to the imported theorem, then check the joined claim.
+fn premise_clients(producer: &[u8]) {
+    let family = |i| node(14, vec![Uint(0), Uint(i)]);
+    let ctor = |i, k: &str| node(15, vec![Uint(0), Uint(i), node(0, vec![Text(k.into())])]);
+    let zero = ctor(0, "Zero");
+    let one = app(ctor(0, "Next"), vec![zero.clone()]);
+    let p = |n| app(family(1), vec![family(0), zero.clone(), n]);
+    let constant = node(4, vec![family(0), app(ctor(1, "Refl"), vec![family(0), zero.clone()])]);
+    let arrow = |n| node(3, vec![family(0), p(n)]);
+    for (name, n, h) in [
+        ("zeroUse", zero.clone(), vec![arrow(zero.clone()), constant.clone()]),
+        ("oneUse", one.clone(), vec![arrow(zero.clone()), constant]),
+        ("opaque", one.clone(), vec![arrow(one)]),
+    ] {
+        let evidence = app(node(16, vec![Uint(0), Uint(0)]), vec![n.clone(), node(1, vec![Uint(0)])]);
+        let mut bytes = Vec::new();
+        encode(&Array(vec![
+            Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(vec![Bytes(sha256(producer).to_vec())]),
+            Array(vec![]), Array(vec![Array(h)]), p(n), evidence,
+        ]), &mut bytes);
+        let joined = link(&bytes, &|_| Some(producer.to_vec())).unwrap();
+        let result = to_agda(&read(&joined).unwrap());
+        if name == "opaque" {
+            assert_eq!(result.unwrap_err(), MISSING_BODY);
+        } else {
+            println!("  {name} = {}", result.unwrap());
+        }
+    }
+}
+
 fn main() {
     let mut bytes = closed_identity();
     if std::env::args().any(|a| a == "--linked") {
@@ -780,8 +814,7 @@ fn main() {
         let var = |i| node(0, vec![Uint(i)]);
         let unary = node(10, vec![Uint(0)]);
         let zero = node(11, vec![Uint(0), node(0, vec![Text("Zero".into())])]);
-        let p = |n| [unary.clone(), zero.clone(), n].into_iter()
-            .fold(node(10, vec![Uint(1)]), |f, a| node(5, vec![f, a]));
+        let p = |n| app(node(10, vec![Uint(1)]), vec![unary.clone(), zero.clone(), n]);
         let premise = node(3, vec![unary.clone(), p(var(1))]);
         let ty = node(3, vec![unary.clone(), node(3, vec![premise.clone(), p(var(1))])]);
         let call = node(5, vec![var(0), zero.clone()]);
@@ -799,6 +832,7 @@ fn main() {
             let mut input = Vec::new();
             encode(&Array(package.clone()), &mut input);
             println!("  {name} = {}", to_agda(&read(&input).unwrap()).unwrap());
+            if name == "given" { premise_clients(&input); }
         }
         return;
     }
