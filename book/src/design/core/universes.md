@@ -204,6 +204,21 @@ A bound on the whole product does not determine the level of a particular row. C
 
 Keep the inner product in the scope of `i`. To find the level at an argument, substitute it for `i` while keeping `j` bound. The [two-variable proof](../../examples/JointNaturalLevels.agda) checks that specializing the inner bound agrees with checking that row afresh. For the mixed example above, the calculation gives 1 at zero and ω at one. These row calculations work even though the first profile still cannot form the whole product in that example.
 
+#### Specializing the first argument across an import
+
+In the level model, let the first argument be `f 3 0`. A provider leaves `f` abstract and a consumer supplies one of the two projections. Substitution must reach both occurrences of `f`, in the argument and in the type of the remaining function.
+
+| Definition supplied for `f i j` | First argument `f 3 0` | Remaining product | Level |
+| --- | --- | --- | --- |
+| `i` | 3 | `(j : Nat) -> $ { 3 }` | 4 |
+| `j` | 0 | `(j : Nat) -> $ { j }` | ω |
+
+The [Agda proof](../../examples/JointNaturalLevels.agda) checks this calculation for an arbitrary substitution in the simply typed language of natural-number expressions with recursion. Write `row a t` for the bound over `j` after supplying `a` for `i` in a table of levels `t`. In this example `t i j` is `S (f i j)`. The proof of `importRow` shows that specializing `row a t` gives exactly the level computed by first specializing `a` and `t` and then selecting the row. Replacing either expression by a convertible one preserves the level.
+
+When the table reduces to an expression independent of `i`, every row has the same bound as the whole table. For example, `S (h j)` keeps its symbolic bound over `j` at any first argument. In general, knowing the whole bound leaves the row undetermined, as the two projections show.
+
+After closing the outer parameters, a level bounds the table exactly when it bounds the computed row at every natural number. The proof of `allRows` compares upper bounds directly, even when a row stays symbolic. The [open formation question](../open-questions.md#joint-bounds-for-successive-arguments) concerns the dependent product itself. These calculations use only its level expressions.
+
 ### A symbolic bound over a finite enumeration
 
 Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. A finite-enumeration bound can therefore serve as the finite body of another such bound, as in [a family with two flags](kernel-inductives.md#a-level-chosen-by-two-flags). An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.

@@ -100,7 +100,7 @@ A level [denotes an ordinal below ω + ω](core/universes.md#what-a-level-denote
 
 **Recursion under a binder.** A [closed symbolic bound](core/universes.md#when-a-closed-bound-stays-symbolic) can have least upper bound 1 or ω. With outer parameters, the [recursor proof](core/universes.md#does-the-level-use-the-bound-variable) checks when a finite expression can leave the binder and proves replay agrees with a fresh check. It covers simply typed recursion. Dependent elimination at an open level still needs a combined proof.
 
-**Nested products.** For [two successive natural-number arguments](core/universes.md#two-successive-natural-number-arguments), the inner bound may vary with the first argument and reach ω. The unary rule alone cannot close that bound. An [individual row](core/universes.md#the-level-after-the-first-argument) can still be checked after substitution.
+**Nested products.** For [two successive natural-number arguments](core/universes.md#two-successive-natural-number-arguments), the inner bound may vary with the first argument and reach ω. The unary rule alone cannot close that bound. For an [individual row](core/universes.md#specializing-the-first-argument-across-an-import), the simply typed model proves that substitution commutes with selecting the row. Equal whole bounds need not give equal levels after partial application.
 
 **Crossing levels.** [Explicit lifts](core/universes.md#crossing-finite-universe-levels) are required across distinct finite levels. A [checked lift](core/universes.md#a-lift-as-an-ordinary-library-type) derives its round trip by matching and recovers a type stored as a lifted value.
 

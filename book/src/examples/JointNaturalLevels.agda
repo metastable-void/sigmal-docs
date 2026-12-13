@@ -6,7 +6,7 @@ open import Agda.Builtin.Nat using (zero; suc)
 open import Agda.Builtin.Bool using (Bool; true; false)
 open import FunctionTerms using (_≡_; refl; sym; cong; _∙_)
 open import NaturalNormalForms using (Context; empty; extend; Var; nat; _⇒_; here; there)
-open import NaturalEvaluation using (Term; var; z; s; app; lam; recN)
+open import NaturalEvaluation using (Term; var; z; s; app; lam; bind; recN)
 open import NaturalConversion using (Map; _≈_; chain; walk; terms; names; lift; fromEq)
 import NaturalConversion as C
 open import OpenNaturalConversion using (nf; nfEq; normalize; result; renameEq; renameId)
@@ -183,6 +183,38 @@ row i t = R.replay (C.cons i var) (R.level t)
 freshRow : (i : Term Γ nat) (t : Table Γ) →
            R.level (R.assign (C.cons i var) t) ≡ row i t
 freshRow i t = R.again (C.cons i var) t
+
+-- Transpose puts i next to the let. Binding it keeps j in scope.
+private
+  selected : Term Γ nat → Table Γ → R.Index Γ
+  selected i t = bind (R.raise i) (transpose t)
+
+  readRow : (i : Term Γ nat) (t : Table Γ) → R.level (selected i t) ≡ row i t
+  readRow i t = R.stable (chain (C.zeta (R.raise i) (transpose t)) (fromEq subst)) ∙ freshRow i t
+    where
+    subst : C.instantiate (transpose t) (R.raise i) ≡ R.assign (C.cons i var) t
+    subst = C.AfterRename.fusion terms {υ = lift terms (C.cons i var)}
+              (λ { here → refl ; (there here) → refl ; (there (there x)) → refl }) t
+
+rowStable : ∀ {i k : Term Γ nat} {t u : Table Γ} → i ≈ k → t ≈ u → row i t ≡ row k u
+rowStable {i = i} {k} {t} {u} p q =
+  sym (readRow i t) ∙ (R.stable (C.letC (renameEq there p) (renameEq swap q)) ∙ readRow k u)
+
+importRow : (σ : Map Term Γ Δ) (i : Term Γ nat) (t : Table Γ) →
+            row (walk terms σ i) (assign σ t) ≡ R.replay σ (row i t)
+importRow σ i t =
+  sym (readRow (walk terms σ i) (assign σ t)) ∙
+  (cong R.level moved ∙ (R.again σ (selected i t) ∙ cong (R.replay σ) (readRow i t)))
+  where
+  moved : selected (walk terms σ i) (assign σ t) ≡ R.assign σ (selected i t)
+  moved rewrite transposeAssign σ t | C.shiftSub {B = nat} σ i = refl
+
+independentRow : ∀ {t : Table Γ} i k → transpose t ≈ R.raise k → bound t ≡ single (row i t)
+independentRow {t = t} i k p = columns {t = t} k p ∙ cong single (sym eq)
+  where
+  eq : row i t ≡ R.level k
+  eq = sym (readRow i t) ∙ R.stable
+    (chain (C.letC C.same p) (chain (C.zeta (R.raise i) (R.raise k)) (fromEq (R.drop k (R.raise i)))))
 
 module Comparison where
   open import Agda.Builtin.Sigma using (Σ; _,_)
@@ -361,6 +393,29 @@ module Meaning {Γ} (σ : Map Term Γ empty) where
       check true p = reduced t (omission t p)
       check false p = retained t p
 
+    private
+      atNumber : ∀ j n → R.value (R.assign σ (R.raise (C.numeral n))) j ≡ n
+      atNumber j zero = refl
+      atNumber j (suc n) = cong suc (atNumber j n)
+
+      cell : ∀ t n j → entry t n j ≡ R.value (R.assign σ (selected (C.numeral n) t)) j
+      cell t n j rewrite atNumber j n = exchange t j n
+
+      each : ∀ t n → L.Bound (entry t n) b ⇔ Covers (single (row (C.numeral n) t))
+      each t n rewrite sym (readRow (C.numeral n) t) =
+        via (both (λ h j → move (cell t n j) (h j))
+                  (λ h j → move (sym (cell t n j)) (h j)))
+            (unary _ _ (R.correct σ (selected (C.numeral n) t)))
+
+    open import FunctionChecking using (module Rules)
+
+    -- Compare upper bounds without finding a least upper bound for each row.
+    allRows : ∀ t → Covers (bound t) ⇔ (∀ n → Covers (single (row (C.numeral n) t)))
+    allRows t with correct t
+    ... | both fromAll toAll = both
+      (λ p n → Rules.left (each t n) (toAll p n))
+      (λ q → fromAll λ n → Rules.right (each t n) (q n))
+
     agreement : ∀ a c → Comparison.Matches a c → Covers a ⇔ Covers c
     agreement (single _) (single _) refl = both (λ x → x) (λ x → x)
     agreement (single _) (joint _) ()
@@ -400,6 +455,24 @@ module Examples where
 
   atEveryRow : row (C.numeral 3) (s (j {empty})) ≡ omega
   atEveryRow = refl
+
+  -- Both bounds reduce to single omega, but at 3 the levels are 4 and omega.
+  open import FunctionConversion using (Empty)
+
+  noRowFromBound :
+    ((t u : Table empty) → bound t ≡ bound u → row (C.numeral 3) t ≡ row (C.numeral 3) u) → Empty
+  noRowFromBound infer with infer (s i) (s j) refl
+  ... | ()
+
+  -- The importer supplies f in both the first argument f 3 0 and the cell level.
+  requested : R.Level F
+  requested = row (app (app (var here) (C.numeral 3)) z) source
+
+  firstProjection : R.replay (C.cons (lam (lam (i {empty}))) (λ ())) requested ≡ finite (C.numeral 4)
+  firstProjection = refl
+
+  secondProjection : R.replay (C.cons (lam (lam (j {empty}))) (λ ())) requested ≡ omega
+  secondProjection = refl
 
   slow : use {empty} (R.slowZero i) ≡ single (supNat R.slow)
   slow = refl
