@@ -10,13 +10,12 @@ open import NaturalConversion using (_≈_; chain; flip; numeral; instantiate; w
   Map; lift; fromEq)
 import NaturalConversion as C
 import NaturalNormalForms as N
-open import OpenNaturalConversion using (readNormal; unique; normalize; result; renameEq; parameter;
-  stuckFunction; identity; sameTerm; readRenN; renameN; readNeutral)
+open import OpenNaturalConversion using (readNormal; unique; nf; nfEq; nfSucc; subEq; normalize; result;
+  renameEq; parameter; stuckFunction; identity; sameTerm; readRenN; renameN; readNeutral)
 import LevelModel as L
 open import FunctionChecking using (yes; no; incomplete)
-open import FunctionConversion using (meet; Empty)
+open import FunctionConversion using (Empty)
 open import FunctionNormalization using (absurd)
-import NaturalConfluence as P
 
 private variable
   Γ Δ : Context
@@ -70,8 +69,7 @@ private
   outer (recN a b n) = fixed (recN a b n)
 
 level : Index Γ → Level Γ
-level t with normalize t
-... | result v _ = scan (readNormal v)
+level t = scan (nf t)
 
 normal : ∀ {t : Index Γ} (v : Normal (extend Γ nat) nat) →
          t ≈ readNormal v → level t ≡ scan (readNormal v)
@@ -79,16 +77,10 @@ normal {t = t} v p with normalize t
 ... | result w q = cong scan (unique w v (chain (flip q) p))
 
 stable : ∀ {t u : Index Γ} → t ≈ u → level t ≡ level u
-stable {u = u} p with normalize u
-... | result v q = normal v (chain p q)
+stable p = cong scan (nfEq p)
 
 inside : ∀ (t : Index Γ) → level (s t) ≡ step (level t)
-inside t with normalize t
-... | result v p = normal (N.succ v) (C.succC p)
-
-nf : Term Γ nat → Term Γ nat
-nf t with normalize t
-... | result v _ = readNormal v
+inside t = cong scan (nfSucc t)
 
 -- Completeness for independent terms, including a neutral outer application.
 independent : ∀ {t} (k : Term Γ nat) → t ≈ raise k → level t ≡ finite (nf k)
@@ -102,11 +94,7 @@ assign : Map Term Γ Δ → Index Γ → Index Δ
 assign σ = walk terms (lift terms σ)
 
 transport : (σ : Map Term Γ Δ) {t u : Index Γ} → t ≈ u → assign σ t ≈ assign σ u
-transport σ eq with P.common eq
-... | meet v l r = P.fromCommon (meet (assign σ v) (send l) (send r))
-  where
-  send : ∀ {t u} → P.Steps t u → P.Steps (assign σ t) (assign σ u)
-  send = P.under (assign σ) (P.subStep (λ x → P.stay (lift terms σ x)))
+transport σ = subEq (lift terms σ)
 
 data Rising {Γ : Context} : Index Γ → Set where
   start : Rising (var here)
@@ -206,7 +194,7 @@ import UniverseBounds as U
 open U.JointBounds using (gap)
 
 -- The same symbolic verdict covers two different mathematical bounds.
-slowZero : Index Γ → Index Γ
+slowZero : Term Γ nat → Term Γ nat
 slowZero = recN z (lam (lam (var here)))
 
 slow : Index empty
@@ -215,7 +203,7 @@ slow = s (slowZero parameter)
 slowStays : level slow ≡ supNat slow
 slowStays = refl
 
-slowAtZero : level (s (slowZero {empty} z)) ≡ finite (s z)
+slowAtZero : level (s (slowZero {extend empty nat} z)) ≡ finite (s z)
 slowAtZero = refl
 
 slowLeast : L.Supremum (value slow) (L.fin 1)

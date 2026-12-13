@@ -92,6 +92,13 @@ answerOf : ∀ {t : Term Γ A} → Reducible A t → Answer t
 answerOf {A = nat} r = r
 answerOf {A = A ⇒ B} r = fst r
 
+subEq : (σ : Map Term Γ Δ) {t u : Term Γ A} → t ≈ u → walk terms σ t ≈ walk terms σ u
+subEq σ eq with common eq
+... | meet v l r = P.fromCommon (meet (walk terms σ v) (send l) (send r))
+  where
+  send : ∀ {t u} → Steps t u → Steps (walk terms σ t) (walk terms σ u)
+  send = P.under (walk terms σ) (P.subStep (λ x → P.stay (σ x)))
+
 renameEq : (ρ : Map Var Γ Δ) {t u : Term Γ A} → t ≈ u → walk names ρ t ≈ walk names ρ u
 renameEq ρ same = same
 renameEq ρ (flip p) = flip (renameEq ρ p)
@@ -211,6 +218,17 @@ fundamental (recN b f n) env with fundamental n env
 normalize : (t : Term Γ A) → Answer t
 normalize t = answerOf (expand (fromEq (sym (identitySub (λ _ → refl) t)))
                                (fundamental t (λ x → reflect (N.var x))))
+
+nf : Term Γ A → Term Γ A
+nf t = readNormal (form (normalize t))
+
+nfEq : {t u : Term Γ A} → t ≈ u → nf t ≡ nf u
+nfEq {t = t} {u} p with normalize t | normalize u
+... | result v l | result w r = unique v w (chain (flip l) (chain p r))
+
+nfSucc : (t : Term Γ nat) → nf (s t) ≡ s (nf t)
+nfSucc t with normalize (s t) | normalize t
+... | result v p | result w q = unique v (N.succ w) (chain (flip p) (succC q))
 
 open import FunctionChecking using (Decide; yes; no; incomplete)
 open import FunctionNormalization using (natEq)

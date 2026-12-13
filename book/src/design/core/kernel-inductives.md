@@ -247,7 +247,32 @@ For this example the [level checker](../../examples/UniformFieldLevels.agda) tak
 
 After normalization the fixture handles zero, `u`, and any finite sequence of successors of either. It decides whether `max(0, max(S t, e)) = e` holds for every value of `u`. Each successful comparison supplies a proof. Each failure refutes the bound. For `t = 0` the bound holds at `e = S u` and fails at `e = u` because of the instance `u = 0`. A surviving `len` in `e` fails the scope check. Taking `t = k` would require storing a type at an arbitrarily large level for a fixed `u`.
 
-This check covers `More` with one uniform level parameter. It assumes the recorded split and leaves general field telescopes and levels containing a stuck recursor to the full declaration checker. [Scope of a level in a proof package](../checked-interfaces.md#a-level-that-is-a-term)
+This check assumes the recorded split and the stated field telescope. It treats `u` as an arbitrary natural number. [Scope of a level in a proof package](../checked-interfaces.md#a-level-that-is-a-term)
+
+#### When a stored type’s level uses recursion
+
+The same storage rule works when both levels mention a computation that cannot finish with `u` bound. For example, take [`slowZero`](universes.md#when-a-closed-bound-stays-symbolic) with `slowZero 0 = 0` and `slowZero (S u) = slowZero u`. In `More`, let the family have level `S (slowZero u)` and the field be `A : $ { slowZero (S u) }`. The field needs `S (slowZero (S u))`. One step leaves exactly the declared level.
+
+For a comparison between two finite `Nat` expressions, normalize both in the field’s context. The family level comes from the parameter context, so introducing the field `k` must preserve its references to `u`. The [storage proof](../../examples/NaturalStorage.agda) checks which comparisons follow from the preceding rule for one shared expression.
+
+1. Remove matching leading successors from the field level and the declared level.
+2. Zero fits any remaining level. If the field still starts with a successor and the declared level has none, the comparison fails.
+3. For a neutral field level, strip any remaining successors from the declared level and compare the two terms by conversion. Compare the full recursors, including their branches.
+
+Here `plus` recurses on its first argument, with `plus 0 b = b` and `plus (S a) b = S (plus a b)`. Each row checks the field `A : $ { t }` under the indicated result level.
+
+| Declared level | `t` | Does `S t` fit? |
+| --- | --- | --- |
+| `S (slowZero u)` | `0` | Yes. Removing one successor leaves zero on the left. |
+| `S (slowZero u)` | `S (slowZero u)` | No. The field needs one more successor. |
+| `S (slowZero u)` | `k` | No. The constructor’s length can vary independently of `u`. |
+| `S 0` | `slowZero u` | No. The recursor stays neutral. |
+| `S (S u)` | `plus 1 u` | Yes. The sum reduces to `S u`. |
+| `S (S u)` | `plus u 1` | No. The first argument is still unknown. |
+
+Some failures have a concrete counterexample. Take `u = 0` and `k = 1` in the third row. The field needs level two and the family promises level one. In the fourth and sixth rows, induction proves `slowZero u = 0` and `plus u 1 = S u` for every natural number. The checker needs conversion while `u` is still a parameter. A successful comparison survives any typed assignment. A failed comparison can succeed after specialization, which cannot repair the original declaration.
+
+The proof shows that the procedure accepts exactly the bounds obtained by substituting a common term for the unknown in the preceding storage check. It covers simply typed natural-number recursion. An input level containing a symbolic maximum or supremum falls outside this procedure.
 
 #### A level chosen by two flags
 
