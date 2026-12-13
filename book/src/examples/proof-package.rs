@@ -2,8 +2,7 @@
 //! Test with `rustc --edition=2021 --test proof-package.rs -o check-package`.
 //! As a program it prints the closed identity package: hex by default, or the
 //! term text of the Agda replay fixture with `--agda`.
-// shortcut: the Agda printer pairs leading definition lambdas with explicit products.
-// Extend it when replay can reconstruct annotations for other lambdas.
+// shortcut: pair definition and let lambdas with explicit products until replay can infer other codomains.
 
 include!("cbor-items.rs");
 
@@ -512,6 +511,15 @@ fn agda_text(name: &str) -> String {
 
 const EXPANSION_LIMIT: u64 = 65_536;
 
+// Keep the lambda's written domain. Its let annotation supplies the codomain under the binder.
+fn agda_initializer(ty: &Item, value: &Item, slots: &[Item], locals: u64) -> Checked<String> {
+    if let ([Uint(3), _, codomain], [Uint(4), domain, body]) = (list(ty)?, list(value)?) {
+        return Ok(format!("(Lam {} {} {})", agda_term(domain, slots, locals)?,
+            agda_term(codomain, slots, locals + 1)?, agda_initializer(codomain, body, slots, locals + 1)?));
+    }
+    agda_term(value, slots, locals)
+}
+
 fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     let global = |wanted: &Item| -> Checked<String> {
         let level = slots.iter().position(|s| s == wanted).ok_or("reference without a slot")?;
@@ -524,7 +532,7 @@ fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
             agda_term(domain, slots, locals)?, agda_term(codomain, slots, locals + 1)?),
         [Uint(5), f, a] => format!("(App {} {})", agda_term(f, slots, locals)?, agda_term(a, slots, locals)?),
         [Uint(6), ty, value, body] => format!("(Let {} {} {})",
-            agda_term(ty, slots, locals)?, agda_term(value, slots, locals)?, agda_term(body, slots, locals + 1)?),
+            agda_term(ty, slots, locals)?, agda_initializer(ty, value, slots, locals)?, agda_term(body, slots, locals + 1)?),
         [Uint(1 | 10 | 11), ..] => global(t)?,
         [Uint(18), zero, successor, Uint(n)] if *n <= EXPANSION_LIMIT => {
             let open = format!("(App {} ", agda_term(successor, slots, locals)?);
@@ -924,6 +932,9 @@ fn main() {
         // The family arrives before the split. Under k, u is slot 2 and len is slot 1.
         let e = || app(2, var(1));
         let discard = |x| node(6, vec![var(5), x, var(3)]);
+        let bind_id = |domain, body| node(6, vec![
+            node(3, vec![var(0), var(1)]), node(4, vec![domain, var(0)]), var(body),
+        ]);
         let bind_a = |level, body| node(6, vec![node(2, vec![Uint(level)]), var(0), var(body)]);
         for (name, family) in [
             ("tele", tele(e(), var(2), var(3))),
@@ -940,6 +951,9 @@ fn main() {
             ("teleLargeA", tele(app(2, e()), app(3, var(4)), bind_a(1, 4))),
             ("teleMisreadA", tele(app(2, e()), app(3, var(4)), bind_a(0, 4))),
             ("teleOpenA", tele(e(), var(2), bind_a(0, 4))),
+            ("teleId", tele(e(), var(2), bind_id(var(0), 4))),
+            ("teleIdLen", tele(e(), var(2), bind_id(var(0), 3))),
+            ("teleIdWrong", tele(e(), var(4), bind_id(var(6), 4))),
             ("teleNotNat", tele(e(), var(5), var(3))),
             ("teleHigh", tele(e(), app(3, var(2)), var(3))),
             ("teleDrop", tele(e(), discard(var(1)), var(3))),
@@ -1166,6 +1180,16 @@ mod tests {
         let global = node(10, vec![Uint(0)]);
         let binding = node(6, vec![node(2, vec![Uint(0)]), global.clone(), global.clone()]);
         assert_eq!(agda_term(&binding, &[global], 2).unwrap(), "(Let (U 0) (var 2) (var 3))");
+    }
+
+    #[test]
+    fn nested_initializer_domains() {
+        let g = node(10, vec![Uint(0)]);
+        let x = node(0, vec![Uint(0)]);
+        let ty = node(3, vec![g.clone(), node(3, vec![x.clone(), g.clone()])]);
+        let value = node(4, vec![g.clone(), node(4, vec![x, g.clone()])]);
+        assert_eq!(agda_initializer(&ty, &value, &[g], 2).unwrap(),
+            "(Lam (var 2) (Pi (var 0) (var 4)) (Lam (var 0) (var 4) (var 4)))");
     }
 
     #[test]

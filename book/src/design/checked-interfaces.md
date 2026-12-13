@@ -657,7 +657,21 @@ The tail’s first argument can itself use the stored type. For example, take `p
 
 Raise the declared level to `S (S u)` and the stored type’s level to `S Z`. The field now fits, but the same initializer fails. The local annotation must change to `$ { 1 }`. The checker uses the same normalized level of `A` for this binding and for the storage comparison.
 
-When the tail omits `A`, the fixture can remove its slot and check the argument even at an open level. When the tail uses `A`, the finite checker needs a numeral for its level. Otherwise it reports `unavailable` and leaves the argument’s typing unresolved. The [Agda example](../examples/HeaderBindings.agda) passes the identity function on `A` to a function that ignores it and returns `u`. This works at any finite level in Sigmal. The fixture checks it at level one and leaves it unresolved at `u`.
+#### Checking a tail at an open level
+
+Now let `A : $ { u }`. A tail that omits `A` can drop its slot. A tail that uses `A` can also check before the caller supplies `u`. For instance, take this expression for `p`.
+
+```sigmal
+{ id : A -> A = \ (x : A) -> A = x; u }
+```
+
+The encoding is `[6, [3, [0, 0], [0, 1]], [4, [0, 0], [0, 0]], [0, 4]]`. The reader takes the lambda’s domain from form 4 and the codomain from the declared product under the binder. Changing the written domain to `Nat` makes the initializer ill-typed even though the body of the block ignores `id`. With the original domain the block reduces to `u`, preserving the uniform parameter. Returning `len` instead ends the prefix.
+
+The [Agda proof](../examples/CarrierReplay.agda) uses the finite checker to get a candidate derivation at the level computed for `u = 0`. The variable `u` in the argument stays abstract. The proof then rebuilds the typing of the argument and its normal form for every finite level of `A`. Changing that level preserves the local definitions. One conversion proof therefore relates the argument to that normal form at every level.
+
+Forming `A -> A` only requires a universe for each occurrence of `A`. Its level can vary. Checking an initializer against a specified universe requires that exact level. For example, `{ x : $ { 0 } = A; u }` passes the first check at zero alone. The fixture reports `unavailable` when it cannot rebuild the proof, and `unfinished` when it runs out of reduction steps. Neither result certifies the declaration.
+
+This [family fragment](../examples/HeaderBindings.agda) varies the level of `A` independently of the term `u`. It covers arguments that work at every level without using an equation between the two. The finite checker still cannot express that equation in its context.
 
 #### A compact natural number inside a level
 

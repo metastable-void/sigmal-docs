@@ -547,6 +547,18 @@ cat >> SourceRun.agda <<'AGDA'
   openCarrier : H.Tele.replay 1 teleOpenA ≡ FamilyConstructors.unavailable
   openCarrier = refl
 
+  idAtAnyLevel : H.Tele.replay 1 teleId ≡ H.Tele.replay 0 tele
+  idAtAnyLevel = refl
+
+  idNeedsReduction : H.Tele.replay 0 teleId ≡ FamilyConstructors.unfinished
+  idNeedsReduction = refl
+
+  lengthUnderId : H.Tele.split 1 teleIdLen ≡ ready 0
+  lengthUnderId = refl
+
+  wrongIdDomain : H.Tele.replay 1 teleIdWrong ≡ invalid
+  wrongIdDomain = refl
+
   typeAsLevel : H.Tele.replay 0 teleNotNat ≡ invalid
   typeAsLevel = refl
 

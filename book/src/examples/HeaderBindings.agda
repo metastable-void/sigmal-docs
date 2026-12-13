@@ -132,6 +132,7 @@ module Tele where
   open import ConstructorScope using (smaller)
   open import FamilyConstructors using (fromMaybe)
   import UniformFieldLevels as L
+  import CarrierReplay as R
 
   -- Raw binder order after Nat, Zero, S is (u,len), then k, then A.
   data Source : Set where
@@ -152,8 +153,8 @@ module Tele where
   ... | just a = normal fuel fields (var 5) a >>= prefix 2
   ... | nothing with L.origin h
   ...   | L.fixed _ = normal fuel (param fields (U (L.value h 0))) (var 6) p >>= prefix 3
-  -- An open carrier level leaves even the typing of p unresolved here.
-  ...   | L.varying _ = unavailable
+  ...   | L.varying _ = R.replay (L.value h 0) fuel fields (var 6) p >>= λ proof →
+                        prefix 3 (R.Uniform.value proof)
 
   -- Read t once. Use that height both to bind A and to check storage.
   inspect : Nat → Source → Result (Σ Nat (λ _ → L.Height))
@@ -181,5 +182,32 @@ module Tele where
   fixedCarrier : tail 1 (L.next L.bottom) viaIdentity ≡ ready 1
   fixedCarrier = refl
 
-  openCarrier : tail 1 L.uniform viaIdentity ≡ unavailable
+  openCarrier : tail 1 L.uniform viaIdentity ≡ ready 1
   openCarrier = refl
+
+  acceptsZero : tail 1 L.bottom (Let (U 0) (var 0) (var 4)) ≡ ready 1
+  acceptsZero = refl
+
+  needsZero : tail 1 L.uniform (Let (U 0) (var 0) (var 4)) ≡ unavailable
+  needsZero = refl
+
+  productNeedsZero : tail 1 L.uniform (Let (U 0) (Pi (var 0) (var 1)) (var 4)) ≡ unavailable
+  productNeedsZero = refl
+
+  deltaDomain = Let (U 1) (U 0) (App (Lam (var 0) (var 8) (var 5)) (var 1))
+
+  aliasAtZero : tail 2 L.bottom deltaDomain ≡ ready 1
+  aliasAtZero = refl
+
+  aliasNeedsZero : tail 2 L.uniform deltaDomain ≡ unavailable
+  aliasNeedsZero = refl
+
+  throughProduct : tail 1 (L.next L.uniform) viaIdentity ≡ ready 1
+  throughProduct = refl
+
+  -- Nat -> Nat still lives at zero in the scope of A.
+  fixedProduct = Let (Pi (var 0) (var 1)) (Lam (var 0) (var 1) (var 0))
+                     (Let (U 0) (Pi (var 7) (var 8)) (var 5))
+
+  fixedSort : tail 2 L.uniform fixedProduct ≡ ready 1
+  fixedSort = refl
