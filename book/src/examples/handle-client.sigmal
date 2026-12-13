@@ -1,0 +1,4 @@
+client = \ (Tag : $ { 0 }) (H : $ { 0 }) (tag : H -> Tag) (pass : H -> H)
+           (h : H) (forward : H -> H) -> H =
+    pass (forward h);
+client

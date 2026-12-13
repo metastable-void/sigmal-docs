@@ -1,0 +1,2 @@
+forward = \ (H : $ { 0 }) (access : H -> H) (h : H) -> H = access h;
+forward

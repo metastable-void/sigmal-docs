@@ -294,6 +294,43 @@ Here `.forward` is that checked wrapper, `h` is the caller’s owner, `pass` tak
 
 The fixture checks the producer, the forwarding unit, and each caller with the same ordinary core typing rules. It also checks the two reduction steps that turn the wrapper back into the identity function. Its shared views have explicit scopes, and the conflicting move above has a later use of the view. [Agda fixture](../examples/HandleTransfer.agda)
 
+#### Checking the forwarding chain from source
+
+The [producer](../examples/handle-access.sigmal) takes its handle type explicitly. The [wrapper](../examples/handle-forward.sigmal) takes the producer’s function as `access`. The [client](../examples/handle-client.sigmal) takes the wrapper as `forward`. Supplying these dependencies as parameters lets the fixture check three complete units with the existing [source reader](core/kernel.md#reading-the-proof-from-sigmal-source).
+
+```sigmal
+{{#include ../examples/handle-access.sigmal}}
+```
+
+```sigmal
+{{#include ../examples/handle-forward.sigmal}}
+```
+
+```sigmal
+{{#include ../examples/handle-client.sigmal}}
+```
+
+Run `sh book/src/examples/check-identity-source.sh` from the repository root. The [script](../examples/check-identity-source.sh) checks each complete unit against its expected type, then checks how its body uses the parameters. It supplies the same `H` at each step. The client context includes `tag` so the same context also works for the inspection example above.
+
+The client’s `pass (forward h)` has type `H` under both contracts. When `access` transfers the grant, the wrapper can transfer it to the client. When `access` returns a shared view, the wrapper cannot advertise ownership. Advertising the shared view succeeds, but the client cannot pass it to a function that takes ownership. Changing the wrapper body to `access (access h)` transfers the same grant twice in succession under the owning contract. Changing it to `access access` fails ordinary typing.
+
+#### Lending a view again
+
+Suppose `forward` borrows its argument and returns a shared view. Here the second call lends the first view again.
+
+```sigmal
+v = forward h;
+r = forward v;
+u = pass h;
+tag r
+```
+
+The [Agda check](../examples/HandleTransfer.agda) rejects the move into `u`. If only `tag r` leaves the views’ scope, the caller can then move `h`.
+
+The [Rust caller model](../examples/usage-contracts.rs) holds a loan on `h` for `v` and a loan on `v` for `r`. The caller can read through `r`, release `r`, release `v`, then move `h`. Releasing `v` first would require evidence that `r` can rely directly on the original grant.
+
+Now let the caller own a [write action](region-borrows.md#moving-and-running-a-borrowed-action) that borrows a byte. A function returning that same action must transfer the loan with it. The Agda example checks a promise to return the same grant. The Rust model’s `Move` entry also fits a function that stores its argument elsewhere. The model refuses the call when the destination of the loan is unknown. How to encode the promise in a general contract remains open.
+
 ### Following a returned loan through a wrapper
 
 Suppose `.Views` has two fields, `left` and `right`, both of ordinary type `.H`. A producer exports `\ (p : .Views) -> .H = p.left` as `.pick`. Its safe interface takes the pair by value with a shared view in each field. The two views may refer to different owners or to the same owner. The result borrows from the left field, and the call retains no other access. A second unit exports the following function as `.swapped`.

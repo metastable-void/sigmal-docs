@@ -1173,6 +1173,10 @@ mod tests {
         well_formed(&defer_write).unwrap();
         let (mut caller, _) = owner(&["byte"]).call(&defer_write, &["byte"], "action").unwrap();
         assert_eq!(caller.call(&write, &["byte"], "done").unwrap_err(), "byte is borrowed by action");
+        // A move alone does not say whether the result receives the original action.
+        let take = contract(&[Use::Move], &[]);
+        assert_eq!(caller.call(&take, &["action"], "out").unwrap_err(),
+                   "action needs a transfer contract for its loans");
         caller.rename("action", "next").unwrap();
         assert_eq!(caller.call(&write, &["byte"], "done").unwrap_err(), "byte is borrowed by next");
         assert_eq!(caller.rename("byte", "elsewhere").unwrap_err(), "byte is borrowed by next");
@@ -1211,6 +1215,22 @@ mod tests {
         state.release("next").unwrap();
         assert_eq!((byte, device.len()), (42, 0));
         state.release("byte").unwrap();
+    }
+
+    #[test]
+    fn lending_a_view_keeps_its_source_live_through_both_calls() {
+        let lend = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let pass = contract(&[Use::Move], &[]);
+        let tag = contract(&[borrow(Shared)], &[]);
+        let (first, _) = owner(&["h"]).call(&lend, &["h"], "v").unwrap();
+        let (mut second, _) = first.call(&lend, &["v"], "r").unwrap();
+        assert_eq!(second.call(&pass, &["h"], "u").unwrap_err(), "h is borrowed by v");
+        assert_eq!(second.release("v").unwrap_err(), "v is borrowed by r");
+        second.call(&tag, &["r"], "mark").unwrap();
+        second.release("r").unwrap();
+        assert!(second.call(&pass, &["h"], "u").is_err());
+        second.release("v").unwrap();
+        second.call(&pass, &["h"], "u").unwrap();
     }
 
     #[test]

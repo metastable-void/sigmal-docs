@@ -647,6 +647,91 @@ cat >> SourceRun.agda <<'AGDA'
   sameHeight : (H.inHeader (local 2) H.reversed inValue FamilyConstructors.>>= L.underNat 1) ≡ two
   sameHeight = refl
 AGDA
+
+# Keep the client fixed while the same body exports different usage contracts.
+handle=$examples/handle-forward.sigmal
+sed 's/= access h;/= access (access h);/' "$handle" > twice.sigmal
+sed 's/= access h;/= access access;/' "$handle" > wrong.sigmal
+printf '\nmodule HandleUnits where\n' >> SourceRun.agda
+emit original "$examples/handle-access.sigmal"
+emit wrapper "$handle"
+emit twice twice.sigmal
+emit wrong wrong.sigmal
+emit client "$examples/handle-client.sigmal"
+
+cat >> SourceRun.agda <<'AGDA'
+
+  import HandleTransfer as H
+  module R = H.Reexport
+
+  open import Agda.Builtin.Maybe using (Maybe; nothing)
+
+  -- Check the entire unit, then expose the body under its explicit inputs.
+  beneath : Nat → Term → Maybe Term
+  beneath zero t = just t
+  beneath (suc n) (Lam _ _ t) = beneath n t
+  beneath _ _ = nothing
+
+  exportedBody : Nat → Term → Reading → Maybe Term
+  exportedBody n ty r with checkReadingAt 2 r ty | r
+  ... | ready accepted | reading [] (Let _ t (var zero)) = beneath n t
+  ... | _ | _ = nothing
+
+  accessType = Pi (U 0) (Pi (var 0) (var 1))
+  wrapperType = Pi (U 0) (Pi (Pi (var 0) (var 1)) (Pi (var 1) (var 2)))
+
+  provider : R.Contract → Reading → H.Role
+  provider c r with exportedBody 1 accessType r
+  ... | just t = R.publish c (R.checkFunction c R.types [] (var 0) t)
+  ... | nothing = H.other
+
+  checkWrapper : R.Contract → H.Role → Reading → H.Result
+  checkWrapper c dep r with exportedBody 2 wrapperType r
+  ... | just t = R.checkFunction c R.imports (dep ∷ []) (var 1) t
+  ... | nothing = H.checked H.unsupported
+
+  forward : R.Contract → H.Role → Reading → H.Role
+  forward c dep r = R.publish c (checkWrapper c dep r)
+
+  owned = provider R.owned original
+  shared = provider R.shared original
+
+  moves : forward R.owned owned wrapper ≡ H.transferFn
+  moves = refl
+
+  lends : forward R.shared shared wrapper ≡ H.lendFn
+  lends = refl
+
+  borrowed : checkWrapper R.owned shared wrapper ≡ H.checked H.lent
+  borrowed = refl
+
+  different : forward R.owned shared wrapper ≡ H.other
+  different = refl
+
+  two-calls : exportedBody 2 wrapperType twice ≡
+              just (Lam (var 1) (var 2) (App (var 1) (App (var 1) (var 0))))
+  two-calls = refl
+
+  repeated : forward R.owned owned twice ≡ H.transferFn
+  repeated = refl
+
+  bad : checkReadingAt 2 wrong wrapperType ≡ ready rejected
+  bad = refl
+
+  clientType = Pi (U 0) (Pi (U 0) (Pi (Pi (var 0) (var 2)) (Pi (Pi (var 1) (var 2))
+               (Pi (var 2) (Pi (Pi (var 3) (var 4)) (var 4))))))
+
+  consume : H.Role → Reading → H.Result
+  consume role r with exportedBody 6 clientType r
+  ... | just t = R.clientWith role (var 4) t
+  ... | nothing = H.checked H.unsupported
+
+  accept : consume (forward R.owned owned wrapper) client ≡ H.checked H.transferred
+  accept = refl
+
+  refuse : consume (forward R.shared shared wrapper) client ≡ H.checked H.unavailable
+  refuse = refl
+AGDA
 agda --no-libraries -Werror SourceRun.agda
 
 rustc --edition=2021 -Dwarnings "$examples/read-levels.rs" -o read-levels

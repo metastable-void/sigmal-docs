@@ -335,8 +335,11 @@ module Reexport where
 
   -- Nearest entries: re-exported function, h, pass, tag, H, Tag.
   Γ = param context (Pi (var 3) (var 4))
+  clientWith : Role → Term → Term → Result
+  clientWith role = checkAt Γ (role ∷ handle ∷ transferFn ∷ borrowFn ∷ []) 1
+
   client : Contract → Term → Term → Result
-  client c = checkAt Γ (forward c c ∷ handle ∷ transferFn ∷ borrowFn ∷ []) 1
+  client c = clientWith (forward c c)
   accessH = App (var 0) (var 1)
   passResult = App (var 2) accessH
   -- v = access h; seen = tag h; tag v
@@ -358,6 +361,19 @@ module Reexport where
   moveDuringLoan = refl
   movedTwice : client owned (var 5) useAfterPass ≡ checked unavailable
   movedTwice = refl
+
+  -- v = forward h; r = forward v. Both views depend on h.
+  withViews : Term → Term
+  withViews t = Let (var 4) accessH (Let (var 5) (App (var 1) (var 0)) t)
+
+  duringBoth = withViews (Let (var 6) (App (var 4) (var 3)) (App (var 6) (var 1)))
+  afterBoth = Let (var 5) (withViews (App (var 5) (var 0))) (App (var 3) (var 2))
+
+  moveDuringBoth : client shared (var 5) duringBoth ≡ checked unavailable
+  moveDuringBoth = refl
+
+  moveAfterBoth : client shared (var 4) afterBoth ≡ checked transferred
+  moveAfterBoth = refl
 
   -- local = pass h; access local. Only an owned result can leave this scope.
   takeLocal = Let (var 4) (App (var 2) (var 1)) (App (var 1) (var 0))
