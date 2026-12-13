@@ -172,6 +172,8 @@ The [Agda fixture](../../examples/SiteBindings.agda) checks the whole pair befor
 
 For any ordered tree in this model, successful recognition proves that the table accounts for the entire value and that the brand slot occurs in it. Every table that explains the value maps that slot to the designated site. The family must still pass its own checks. Exchanging the keys of zero and successor fails even with the right brand.
 
+Two different slots can also re-export the same introduction. For `(A, A)` encoded as `(0, 1)`, a client may use either slot to name a field. Using both in one declaration gives a [duplicate field key](kernel-records.md#what-a-comparison-proves-about-local-keys).
+
 The checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
 
 ### Exchanging fields that introduce nominal types

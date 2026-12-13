@@ -315,6 +315,19 @@ The [comparison fixture](../../examples/RecordKeyReplay.agda) also pairs A with 
 
 The fixture proves the slot laws for any finite table, given exact equality of resolved site identities. It starts with elaborated field types and keys in one of the four closed symbol forms. For any two producers that encode the same ordered declarations on each side, it proves that replay gives the same verdict at the same reduction allowance. The field checker can then compare the two sides even when they declare fields in different orders. In one example all keys resolve, but comparing the field types takes two reduction steps. With an allowance of one step the comparison stays incomplete.
 
+#### What a comparison proves about local keys
+
+Suppose the left record has one type field at key A. The right record uses slots 0 and 1 for two type fields. A reader has [checked the slots against an ordered pair of known origins](symbols.md#when-two-declarations-share-a-numbering).
+
+| Origins at slots 0 and 1 | Verdict |
+| --- | --- |
+| `(A, B)` | The records differ. The right record has an extra field at B. |
+| `(A, A)` | The right declaration is invalid. Either slot alone gives a record equal to the left one. Using both repeats key A. |
+
+The [Agda proof](../../examples/SiteBindings.agda) covers any ordered tree of these references. Suppose the comparator returns **equal** or **distinct**. Pick any local field name on either side. Its slot occurs in that side’s encoding, and the supplied table accounts for the whole tree on that side. Every table that explains the tree gives that slot the origin the comparator used. A record with only a text key such as `m` needs no lookup in its local table.
+
+The proof assumes the reader already knows the origins and has all defining occurrences for each numbering. It covers field names only. [Version 1 of the proof package](../checked-interfaces.md#importing-another-package) supplies no evidence for resolving local keys.
+
 ### Comparing records with a reduction limit
 
 For this fragment, increasing the allowance preserves any completed comparison. Its three possible verdicts are equal field types at every key, distinct record types, and invalid input. If normalization terminates on formed types in the finite function kernel, every fixed pair of raw telescopes in a fixed raw context reaches the unrestricted verdict at some finite allowance. The proof takes the maximum needed along the actual comparison. A difference in keys can end the comparison once both records have formed. [Proof for the field comparator](../../examples/RecordComparisonBudget.agda) · [Kernel termination premise](kernel.md#when-a-finite-allowance-settles-the-whole-check)

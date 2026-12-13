@@ -2,15 +2,18 @@
 
 module SiteBindings where
 
-open import Agda.Builtin.Sigma using (_,_)
-open import FunctionTerms using (Nat; suc; Term; _≡_; refl; _∙_; App; var)
+open import Agda.Builtin.Sigma using (Σ; _,_)
+open import Agda.Builtin.Bool using (true; false)
+open import FunctionTyping using (nil)
+open import FunctionTerms using (Nat; suc; List; Term; _≡_; refl; _∙_; App; var)
 open import FunctionConversion using (Both; both)
 open import FunctionChecking using (Decide; yes; no)
 open import FunctionNormalization using (natEq)
 open import LocalSiteReplay using (Value; brand; pair; Anchor; first; module Owner)
-open import ClosedSymbols using (Input; local)
+open import ClosedSymbols using (Input; local; readEvidence; siteValue)
 open import FamilyComparison using (module Declarations)
 open import RecordFieldComparison using (Result; Attempt; done; pending; invalid; stopped; decision)
+import RecordKeyReplay as Rows
 import SymbolBootstrap as S
 import IntegerProfile as P
 import HeaderBindings as H
@@ -56,12 +59,12 @@ module Import (src : Value Origin) (v : Value Nat) (table : Table) where
   module Family = H.WithSites sameOrigin standard supply
 
   -- Every table that accounts for this whole value must agree at the slot.
-  Evidence : Nat → Set
-  Evidence n = Both (Good table) (Both (Occurs v n)
-    (∀ t → Good t → load src t n ≡ done (standard P.natural)))
+  Evidence : Nat → Origin → Set
+  Evidence n s = Both (Good table) (Both (Occurs v n)
+    (∀ t → Good t → load src t n ≡ done s))
 
-  observed : ∀ n → Family.Certified (local n) → Evidence n
-  observed n (both _ ok) with verification | ok
+  supplied : ∀ n {s} → supply n ≡ done s → Evidence n s
+  supplied n ok with verification | ok
   ... | invalid | ()
   ... | stopped _ | ()
   ... | done valid | q with find v n | q
@@ -72,11 +75,38 @@ module Import (src : Value Origin) (v : Value Nat) (table : Table) where
   ...     | done _ | refl = both valid (both (p , used) λ t good →
     Reading.atPath (load src t) v p used good ∙ key)
 
-  witness : ∀ n d {b} → Family.resolve (local n) d ≡ F.ready b → Evidence n
-  witness n d success = observed n (Family.confirmed (local n) d success)
+  witness : ∀ n d {b} → Family.resolve (local n) d ≡ F.ready b → Evidence n (standard P.natural)
+  witness n d success with Family.confirmed (local n) d success
+  ... | both _ ok with readEvidence supply (local n) ok
+  ...   | siteValue p = supplied n p
+
+  Accounted : List (Rows.Entry (Input Nat)) → Set
+  Accounted xs = ∀ n → Rows.Member (local n) (Rows.names xs) →
+                 Σ Origin λ s → Both (supply n ≡ done s) (Evidence n s)
+
+  account : ∀ xs {fs} → Rows.readFields supply xs ≡ done fs → Accounted xs
+  account xs ok n m with Rows.replayed supply xs ok m
+  ... | key , eq with readEvidence supply (local n) eq
+  ...   | siteValue {s = s} p = s , both p (supplied n p)
 
   one : Nat → Declaration → F.Result Term
   one n declaration = Family.inFamily (local n) declaration 0 (H.numeral 1)
+
+module Comparison (src : Value Origin) (v : Value Nat) (t : Table)
+                  (src′ : Value Origin) (v′ : Value Nat) (t′ : Table) where
+  module L = Import src v t
+  module R = Import src′ v′ t′
+
+  checked : ∀ fuel Γ xs ys {b} →
+            Rows.records sameOrigin fuel Γ L.supply R.supply xs ys ≡ done b →
+            Both (L.Accounted xs) (R.Accounted ys)
+  checked fuel Γ xs ys ok
+    with Rows.readFields L.supply xs in l | Rows.readFields R.supply ys in r | ok
+  ... | invalid | _ | ()
+  ... | stopped _ | _ | ()
+  ... | done _ | invalid | ()
+  ... | done _ | stopped _ | ()
+  ... | done _ | done _ | _ = both (L.account xs l) (R.account ys r)
 
 sameNumber : ∀ i → natEq i i ≡ yes refl
 sameNumber 0 = refl
@@ -144,3 +174,23 @@ missing n = infer original n
 
 incomplete : Import.one expected original missing 0 H.numbers ≡ F.unfinished
 incomplete = refl
+
+module Keys where
+  open Rows.Cases using (row; maker; twoTypes)
+  module Copies = Import (pair (owner 3) (owner 3)) original (infer original)
+  compare = Rows.records {R = Nat} sameOrigin 0 nil Original.supply
+
+  firstCopy : compare Copies.supply (row (local 0)) (row (local 0)) ≡ done true
+  firstCopy = refl
+
+  secondCopy : compare Copies.supply (row (local 0)) (row (local 1)) ≡ done true
+  secondCopy = refl
+
+  extraKey : compare Original.supply (row (local 0)) twoTypes ≡ done false
+  extraKey = refl
+
+  duplicate : compare Copies.supply (row (local 0)) twoTypes ≡ invalid
+  duplicate = refl
+
+  textOnly : compare (Import.supply expected original missing) (row maker) (row maker) ≡ done true
+  textOnly = refl

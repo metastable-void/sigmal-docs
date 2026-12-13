@@ -2,6 +2,7 @@
 
 module RecordKeyReplay where
 
+open import Agda.Builtin.Sigma using (Σ; _,_)
 open import Agda.Builtin.Bool using (Bool; false; true)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms using (Nat; zero; suc; List; []; _∷_; _≡_; refl; cong; sym; _∙_; Term; var; Pi; App)
@@ -81,6 +82,18 @@ readFields : ∀ {R S} → (R → Attempt S) → List (Entry (Input R)) → Atte
 readFields load [] = done []
 readFields load (fieldAt k t ∷ fs) = andThen (replay load k) λ key →
   andThen (readFields load fs) λ rest → done (fieldAt key t ∷ rest)
+
+replayed : ∀ {R S} (load : R → Attempt S) xs {fs k} → readFields load xs ≡ done fs →
+           Member k (names xs) → Σ (Key S) λ key → replay load k ≡ done key
+replayed load [] ok ()
+replayed load (fieldAt k t ∷ xs) ok m with replay load k in key | readFields load xs in rest | ok
+... | invalid | _ | ()
+... | pending | _ | ()
+... | done _ | invalid | ()
+... | done _ | pending | ()
+... | done x | done _ | _ with m
+...   | here = x , key
+...   | later p = replayed load xs rest p
 
 records : ∀ {L R S} → ((x y : S) → Decide (x ≡ y)) → Nat → Context →
           (L → Attempt S) → (R → Attempt S) →
