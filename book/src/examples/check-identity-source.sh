@@ -192,36 +192,29 @@ cat >> SourceRun.agda <<'AGDA'
 module PinnedImports where
   import LocalSiteReplay as Local
   import SiteBindings as Bindings
-  import RecordKeyReplay as Rows
+  import RecordIdentity as Identity
   import RecordFieldComparison as Field
-  open import ClosedSymbols using () renaming (local to slot)
+  import ClosedSymbols as Key
   open Local.Owner Nat Nat Local.Anchor using (Origin; at)
-  open Rows.Cases using (row; twoTypes)
 
   site : Nat → Nat → Origin
   site u d = at u d (Local.brand Local.first) Local.first
 
   data Check : Set where
-    outcomes : Field.Attempt Bool → Field.Attempt Bool → Check
+    outcomes : Bool → Field.Attempt Bool → Field.Attempt Bool → FunctionNormalization.Outcome → Check
 
-  -- The first check compares the two records. The second tries both fields in one record.
   compareSites : Origin → Origin → Check
-  compareSites x y = outcomes (compareRows (row (slot 0)) (row (slot 1))) (compareRows twoTypes twoTypes)
+  compareSites x y = outcomes R.verdict R.result R.combined R.replay
     where
-    load : Nat → Field.Attempt Origin
-    load 0 = Field.done x
-    load 1 = Field.done y
-    load _ = Field.invalid
-
-    compareRows = Rows.records Bindings.sameOrigin 0 nil load load
+    module R = Identity.At Bindings.sameOrigin (Key.local x) (Key.local y)
 
   samePath differentUnits direct renumbered differentOwners : Check
 AGDA
 ./proof-package --site-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
 
-  same = outcomes (Field.done true) Field.invalid
-  distinct = outcomes (Field.done false) (Field.done true)
+  same = outcomes true (Field.done true) Field.invalid accepted
+  distinct = outcomes false (Field.done false) (Field.done true) rejected
 
   shared : samePath ≡ same
   shared = refl

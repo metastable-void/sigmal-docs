@@ -365,6 +365,22 @@ The [Agda proof](../../examples/SiteBindings.agda) covers any ordered tree of th
 
 The proof assumes the reader already knows the origins and has all defining occurrences for each numbering. It covers field names only. [Version 1 of the proof package](../checked-interfaces.md#importing-another-package) supplies no evidence for resolving local keys.
 
+#### Returning a record unchanged
+
+Let `R(a)` be the record type with one field at key `a` of type `U 0`. A client offers the identity function on `R(a)` at the type `R(a) → R(b)`. Returning the argument unchanged requires the two record types to convert. Constructing a new record with key `b` and the old field value would be a different function.
+
+The [Agda proof](../../examples/RecordIdentity.agda) compares the two declarations for any pair of resolved keys. The field types already agree. The record checker returns equal exactly when the [generated key terms convert](#from-field-labels-to-kernel-conversion). Putting both fields in a single declaration then gives a duplicate. If the keys differ, the two-field declaration checks.
+
+We can test the same conversion in the finite function checker. In the common key context, assume one fresh type family `D : Key → U 1`. The level matches that of a record storing a type in `U 0`. Check the following term and type.
+
+```text
+λ (r : D a). r    :    D a → D b
+```
+
+The lambda has type `D a → D a`. If the keys convert, so do the two function types. Conversely, if the lambda checks at the displayed type, uniqueness of typing and [product conversion](kernel.md#what-conversion-of-two-products-tells-the-checker) give conversion of `D a` and `D b` under the argument binder. As `D` is an [assumed function](kernel.md#comparing-applications-of-an-assumed-function), its arguments must convert. Removing the two fresh bindings recovers conversion of the keys in the original context.
+
+This proves agreement with the record checker for this shape. A definition that ignores its key could make `D a` and `D b` convert for any two keys. The proof keeps `D` abstract and supplies no general representation of whole records.
+
 ### Comparing records with a reduction limit
 
 For this fragment, increasing the allowance preserves any completed comparison. Its three possible verdicts are equal field types at every key, distinct record types, and invalid input. If normalization terminates on formed types in the finite function kernel, every fixed pair of raw telescopes in a fixed raw context reaches the unrestricted verdict at some finite allowance. The proof takes the maximum needed along the actual comparison. A difference in keys can end the comparison once both records have formed. [Proof for the field comparator](../../examples/RecordComparisonBudget.agda) · [Kernel termination premise](kernel.md#when-a-finite-allowance-settles-the-whole-check)

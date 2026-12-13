@@ -556,7 +556,7 @@ The client imports two results and presents the identity function from the first
 | First declaration in A, with private slots 0 and 7 | Equal | Duplicate field |
 | First and second declarations in A | Distinct | Two valid fields |
 
-The [replay script](../examples/check-identity-source.sh) passes the recovered origins to the [Agda record checker](../examples/RecordKeyReplay.agda) for both comparisons. The Rust tests also reject two introductions sharing a slot, a stale assignment of slots, a changed dependency and an out-of-range export.
+The [replay script](../examples/check-identity-source.sh) uses each recovered pair of origins for four checks. It compares the generated keys, runs the [record checker](../examples/RecordKeyReplay.agda) for both columns above, and checks the [identity function with an abstract type family](core/kernel-records.md#returning-a-record-unchanged). In all five cases the function checker accepts exactly when the two record types agree. The Rust tests also reject two introductions sharing a slot, a stale assignment of slots, a changed dependency and an out-of-range export.
 
 A cache must account for the resolver’s choices. The client digest alone would give the same result for the first two cases. This experiment assumes the resolver identifies the units correctly and checks only the fixed package shapes above. Version 1 still carries no origin evidence.
 
