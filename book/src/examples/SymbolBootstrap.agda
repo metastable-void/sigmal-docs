@@ -306,6 +306,35 @@ module Inference (Slot : Set) (sameSlot : (x y : Slot) → Decide (x ≡ y)) whe
     recover : ∀ v {src} → read resolve v ≡ done src → read (load src (infer v)) v ≡ done src
     recover v {src} ok = sym (agree v {load src (infer v)} (forced v ok)) ∙ ok
 
+  -- Two already checked parts share a numbering. Check agreement only where both use a slot.
+  module Together {K : Set} (f g : Slot → Result Slot K) (a b : Value Slot) {x y : Value K}
+                  (firstOK : read f a ≡ done x) (secondOK : read g b ≡ done y) where
+    Shared = ∀ n → Occurs a n → Occurs b n → f n ≡ g n
+    whole = load (pair x y) (infer (pair a b))
+
+    necessary : ∀ h → read h (pair a b) ≡ done (pair x y) → Shared
+    necessary h ok n (p , s) (q , t) =
+      (Reading.atPath f a p s firstOK ∙ sym (Reading.atPath h (pair a b) (left p) s ok)) ∙
+      (Reading.atPath h (pair a b) (right q) t ok ∙ sym (Reading.atPath g b q t secondOK))
+
+    firstPart : ∀ n → Occurs a n → f n ≡ whole n
+    firstPart n used with find a n
+    ... | yes (p , s) = Reading.atPath f a p s firstOK
+    ... | no miss with miss used
+    ...   | ()
+
+    secondPart : Shared → ∀ n → Occurs b n → g n ≡ whole n
+    secondPart same n used with find a n
+    ... | yes (p , s) = sym (same n (p , s) used) ∙ Reading.atPath f a p s firstOK
+    ... | no _ with find b n
+    ...   | yes (q , t) = Reading.atPath g b q t secondOK
+    ...   | no miss with miss used
+    ...     | ()
+
+    sufficient : Shared → read whole (pair a b) ≡ done (pair x y)
+    sufficient same rewrite sym (Reading.agree f a {whole} firstPart) ∙ firstOK
+                          | sym (Reading.agree g b {whole} (secondPart same)) ∙ secondOK = refl
+
   -- Agreement includes the whole origin, even if the paths differ.
   open Owner Nat Nat Anchor
 

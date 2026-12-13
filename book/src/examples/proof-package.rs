@@ -307,11 +307,13 @@ struct Linked<'a> {
     profile: &'a str,
 }
 
-const MISSING_SITE: &str = "missing local site identity, so replay is incomplete";
+fn missing_site(slot: u64) -> String {
+    format!("missing local site identity for slot {slot}, so replay is incomplete")
+}
 
 fn linked_key(k: &Item) -> Checked<Item> {
     match list(key(k)?)? {
-        [Uint(3), _] => Err(MISSING_SITE.into()),
+        [Uint(3), Uint(slot)] => Err(missing_site(*slot)),
         _ => Ok(k.clone()),
     }
 }
@@ -336,7 +338,7 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
     };
     Ok(match list(t)? {
         [Uint(0 | 2), _] => t.clone(),
-        [Uint(13), Uint(_)] => return Err(MISSING_SITE.into()),
+        [Uint(13), Uint(slot)] => return Err(missing_site(*slot)),
         [Uint(19), ..] => t.clone(),
         [Uint(1), Uint(n)] if *n < own.definitions => node(1, vec![Uint(own.definition + n)]),
         [Uint(16), Uint(i), Uint(n)] if *n < import(i)?.definitions => node(1, vec![Uint(import(i)?.definition + n)]),
@@ -1490,20 +1492,60 @@ mod tests {
     }
 
     #[test]
+    fn forwarding_a_type_keeps_its_local_key_dependency() {
+        let u = |i| node(2, vec![Uint(i)]);
+        let def = |i| node(1, vec![Uint(i)]);
+        let imported = |i| node(16, vec![Uint(i), Uint(0)]);
+        let identity = |domain| node(4, vec![domain, node(0, vec![Uint(0)])]);
+        let arrow = |a, b| node(3, vec![a, b]);
+        let record = |key| node(7, vec![Array(vec![Array(vec![key, u(0)])])]);
+        let package = |inputs: &[&[u8]], definitions, claim, evidence| {
+            let imports = inputs.iter().map(|bytes| Bytes(sha256(bytes).to_vec())).collect();
+            bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("first".into()),
+                              Array(imports), Array(vec![]), Array(definitions), claim, evidence]))
+        };
+        let export = |body| vec![Array(vec![u(1), body])];
+        let link_types = |a, b| {
+            // Different final claims keep the leaf packages distinct even for equal keys.
+            let first = package(&[], export(record(a)), u(1), u(0));
+            let second = package(&[], export(record(b)), u(2), u(1));
+            read(&first).unwrap();
+            read(&second).unwrap();
+            let middle = package(&[&first], export(imported(0)), u(1), u(0));
+            let client = package(&[&middle, &second], vec![],
+                                 arrow(imported(0), imported(1)), identity(imported(0)));
+            link(&client, &|digest| [middle.as_slice(), first.as_slice(), second.as_slice()].into_iter()
+                .find(|p| sha256(p) == digest).map(<[u8]>::to_vec))
+        };
+        let local = |slot| node(3, vec![Uint(slot)]);
+        let text = || node(0, vec![Text("x".into())]);
+        assert_eq!(link_types(local(0), local(0)).unwrap_err(), missing_site(0));
+        assert_eq!(link_types(local(7), text()).unwrap_err(), missing_site(7));
+        assert_eq!(link_types(text(), local(u64::MAX)).unwrap_err(), missing_site(u64::MAX));
+
+        let linked = read(&link_types(text(), text()).unwrap()).unwrap();
+        assert_eq!(linked.definitions.len(), 3);
+        assert_eq!(linked.definitions[1][1], def(0));
+        assert_eq!(linked.claim, arrow(def(1), def(2)));
+        assert_eq!(linked.evidence, identity(def(1)));
+    }
+
+    #[test]
     fn site_numbers_alone_cannot_identify_local_symbols() {
         let (base, client) = split_identity();
         let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
-        let local = Array(vec![Uint(3), Uint(0)]);
+        let local = Array(vec![Uint(3), Uint(42)]);
         let field = Array(vec![local.clone(), node(2, vec![Uint(0)])]);
         let family = node(14, vec![Uint(0), Uint(0)]);
         for term in [
-            node(13, vec![Uint(0)]),
+            node(13, vec![Uint(42)]),
             node(7, vec![Array(vec![field])]),
             node(9, vec![family, local.clone()]),
             node(15, vec![Uint(0), Uint(0), local]),
         ] {
             p[7] = term;
-            assert_eq!(link(&bytes(&Array(p.clone())), &|_| Some(base.clone())).unwrap_err(), MISSING_SITE);
+            assert_eq!(link(&bytes(&Array(p.clone())), &|_| Some(base.clone())).unwrap_err(),
+                       "missing local site identity for slot 42, so replay is incomplete");
         }
     }
 

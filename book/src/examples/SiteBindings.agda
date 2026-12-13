@@ -3,7 +3,7 @@
 module SiteBindings where
 
 open import Agda.Builtin.Sigma using (Σ; _,_)
-open import Agda.Builtin.Bool using (true; false)
+open import Agda.Builtin.Bool using (Bool; true; false)
 open import FunctionTyping using (nil)
 open import FunctionTerms using (Nat; suc; List; Term; _≡_; refl; _∙_; App; var)
 open import FunctionConversion using (Both; both)
@@ -194,3 +194,37 @@ module Keys where
 
   textOnly : compare (Import.supply expected original missing) (row maker) (row maker) ≡ done true
   textOnly = refl
+
+-- The two pairs (0,1) and (1,2) have only slot 1 in common.
+module Overlap where
+  slots = pair original (pair (brand 1) (brand 2))
+  client : Nat → F.Result Term
+  client u = Import.one (pair expected (pair (owner u) (owner 5))) slots (infer slots) 0 H.numbers
+
+  agrees : client 4 ≡ Original.one 0 H.numbers
+  agrees = refl
+
+  -- A conflict at 1 prevents relying even on 0 in this numbering.
+  disagrees : client 3 ≡ F.invalid
+  disagrees = refl
+
+-- Compare the one-field record types after following both re-exports.
+module Forwarded where
+  open Rows.Cases using (row)
+  open import FunctionNormalization using (absurd)
+  open import FunctionConversion using (Empty)
+
+  single = row (local 0)
+  resolve : Nat → Nat → Attempt Origin
+  resolve u = Import.supply (owner u) (brand 0) (infer (brand 0))
+
+  compare : Nat → Nat → Attempt Bool
+  compare u v = Rows.records sameOrigin 0 nil (resolve u) (resolve v) single single
+
+  sameUnit : ∀ u → compare u u ≡ done true
+  sameUnit u rewrite separate u | sameNumber u = refl
+
+  copied : ∀ u v → (u ≡ v → Empty) → compare u v ≡ done false
+  copied u v distinct rewrite separate u | separate v | sameNumber u with natEq v u
+  ... | yes refl = absurd (distinct refl)
+  ... | no _ = refl

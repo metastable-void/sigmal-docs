@@ -176,6 +176,19 @@ Two different slots can also re-export the same introduction. For `(A, A)` encod
 
 The checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
 
+#### Checking two parts of one table
+
+Suppose two declarations use one private numbering. A checker has read them separately and matched each against its independently verified origins. Can it reconstruct a single table for both?
+
+| First declaration | Second declaration | Result |
+| --- | --- | --- |
+| `(0, 1)` means `(A, B)` | `(1, 2)` means `(B, C)` | The two readings agree on slot 1. Slots 0, 1 and 2 stand for `A`, `B` and `C`. |
+| `(0, 1)` means `(A, B)` | `(1, 2)` means `(A, C)` | For distinct `A` and `B`, slot 1 has conflicting meanings. Reject the combined numbering even if the client asks only for slot 0. |
+
+The [proof for ordered trees](../../examples/SymbolBootstrap.agda) gives an exact test. For every slot that occurs in **both** parts, the two readings must give the same completed key. This is necessary because any successful table must reproduce each occurrence. It suffices because the reader can take the first occurrence in the combined tree. If it lies in the other part, agreement on that slot gives the required key. The [family test](../../examples/SiteBindings.agda) checks both rows with `A` as the brand of `Nat`.
+
+An unused entry in the first reader’s table has no bearing on what the second declaration establishes about slot 2. This test reconstructs a table from the occurrences. If the producer supplies a common table, check that table against the whole tree. The test also assumes that the declarations share a numbering. Even complete agreement cannot establish that fact.
+
 ### Exchanging fields that introduce nominal types
 
 Within a record value, locate an introduction by its enclosing declaration, the field’s resolved public key, and the site within that initializer. In nested records the path includes each enclosing field key, so a site in `left.T` differs from one in `right.T`. Two introductions within a single initializer still have separate sites. Resolve the fields in source order before comparing owners. If exchanging independent fields preserves their resolved initializers and dependencies, each brand stays with its key. To justify a longer move by adjacent exchanges, check that condition at each field crossed. [Scope of record initializers](syntax.md#scope-of-record-initializers)

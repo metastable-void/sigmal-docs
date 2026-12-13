@@ -500,7 +500,7 @@ A checker joins the declarations before it checks scopes and types.
 
 1. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.
 2. Check that each import digest is exactly 32 bytes before requesting the package. A malformed digest is an error. Hash the received bytes. Missing bytes or a different hash leave replay incomplete.
-3. Place each package after its imports, once for each digest. Two paths to one digest share the same declarations.
+3. Place each package after its imports, once for each digest. Two paths to one digest share the same declarations. In version 1, a [reference to a local symbol site](#a-local-key-behind-a-re-export) leaves replay incomplete even when the reference occurs only in an import.
 4. Rewrite each own and imported reference to its position in the joined lists. Check each position against its own list before narrowing it to a host index. With just one import, position 2³² is out of range even on a 32-bit host.
 5. Check the scopes of the joined declarations and of each package’s claim and evidence. Then discard all but the root claim and evidence.
 
@@ -511,6 +511,17 @@ For example, a library cannot use variable 0 in a claim with no enclosing binder
 The result of a successful link is a package with no imports. The kernel then checks the declarations, the root claim, and its evidence. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 2 and cannot replay its evidence against the changed definition.
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
+
+#### A local key behind a re-export
+
+Two packages each export a record type with one field of type `U 0`. Both encode the field key as local slot 0. The two packages have different digests because one ends with `U 0 : U 1` and the other with `U 1 : U 2`. A third package forwards the first type through an imported definition. Call the forwarded type `R₁` and the second type `R₂`.
+
+A client offers the identity function on `R₁` at the type `R₁ -> R₂`. Neither the client nor the forwarding package mentions a local slot. The checker still needs to compare the original field keys.
+
+- If both paths lead to the same introduction, the two record types agree.
+- If the introductions belong to distinct logical units, the two record types differ even when both units use the same normalized declaration and binder.
+
+The [Agda comparison](../examples/SiteBindings.agda) proves these outcomes for the example once the checker has the two origins. Version 1 supplies neither origin. The [Rust reader](../examples/proof-package.rs) reports incomplete replay and names the first unresolved slot. With the same text key in both declarations and the imports pinned to the new bytes, linking succeeds. The Rust test checks the linked references in the claim and evidence. It stops before kernel checking.
 
 #### Which claims did replay check?
 
