@@ -232,7 +232,8 @@ impl Caller {
     fn free(&self, owner: &str, wanted: Access, bytes: Option<Range>) -> Result<(), String> {
         let shares_a_byte = |held: Option<Range>| match (held, bytes) {
             (Some(Range::Known(a, b)), Some(Range::Known(c, d))) => a.max(c) < b.min(d),
-            // Two ranges that are not both known conflict unless the caller proved them apart.
+            (Some(Range::Known(a, b)), Some(_)) | (Some(_), Some(Range::Known(a, b))) if a == b => false,
+            // Two possibly nonempty ranges conflict unless the caller proved them apart.
             (Some(a), Some(b)) => !self.disjoint.iter().any(|p| *p == (a, b) || *p == (b, a)),
             _ => true,
         };
@@ -304,7 +305,7 @@ impl Caller {
                         // The producer proved containment. A caller that knows both ranges confirms it.
                         let inner = extent(&Use::Borrow(loan.access, inner))?;
                         if let (Some(Range::Known(i0, i1)), Some(Range::Known(b0, b1))) = (inner, borrowed) {
-                            if i0 < i1 && (i0 < b0 || i1 > b1) {
+                            if i0 < b0 || i1 > b1 {
                                 return Err("a result retains bytes the call did not borrow".into());
                             }
                         }
@@ -595,6 +596,7 @@ mod tests {
         // Without a proof, a second named range may share a byte with the first.
         assert_eq!(first.call(&begin, &["a", "j", "m"], "q").unwrap_err(), "a is borrowed by p");
         assert_eq!(first.call(&begin, &["a", "0", "1"], "q").unwrap_err(), "a is borrowed by p");
+        first.call(&begin, &["a", "0", "0"], "empty").unwrap();
         // The proof names the two ranges, in either order.
         first.disjoint.push((Range::Named("j", "m"), Range::Named("i", "n")));
         let (both, _) = first.call(&begin, &["a", "j", "m"], "q").unwrap();
@@ -888,6 +890,21 @@ mod tests {
         caller.call(&write, &["a", "1", "1"], "w").unwrap();
         let unbound = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }), Use::Copy, Use::Static], &[]);
         assert!(well_formed(&unbound).unwrap_err().contains("byte range"));
+    }
+
+    #[test]
+    fn an_empty_view_still_needs_a_valid_position() {
+        let mut part = contract(&[Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 }),
+                                  Use::Copy, Use::Copy, Use::Copy, Use::Copy], &[]);
+        part.success.retains.push(Loan { from: 0, access: Shared, until: Until::Release,
+            narrowed: Some(Extent::Bytes { start: 3, length: 4 }) });
+        let start = owner(&["a"]);
+        for offset in ["2", "10"] {
+            start.call(&part, &["a", "2", "8", offset, "0"], "view").unwrap();
+        }
+        for offset in ["1", "11"] {
+            assert!(start.call(&part, &["a", "2", "8", offset, "0"], "view").is_err());
+        }
     }
 
     #[test]
