@@ -28,13 +28,20 @@ for target in x86_64-unknown-none wasm32-unknown-unknown; do
     build_reader levels read-levels "$target"
 done
 
-"${CLANG:-clang}" --target=wasm32-unknown-unknown -std=c11 -Oz -ffreestanding \
-    -Wall -Wextra -Werror -c "$examples/check-reader-location.c" -o caller.o
+split-file "$examples/hosted-memory-link.txt" parts
+build_c() {
+    "${CLANG:-clang}" --target=wasm32-unknown-unknown -std=c11 -Oz -ffreestanding \
+        -Wall -Wextra -Werror -c "$1" -o "$2"
+}
+build_c "$examples/check-reader-location.c" caller.o
+build_c parts/row.c row.o
+build_reader delivery borrowed-delivery wasm32-unknown-unknown
 SIGMAL_READER_ORACLE="$PWD/expected.txt" SIGMAL_LEVEL_ORACLE="$1" \
     rustc --edition=2021 -Dwarnings \
     --target wasm32-unknown-unknown --crate-type=cdylib -C opt-level=s -C panic=abort \
     --extern sigmal_reader=libsigmal_reader-wasm32-unknown-unknown.rlib \
     --extern levels=liblevels-wasm32-unknown-unknown.rlib -C link-arg=caller.o \
+    --extern delivery=libdelivery-wasm32-unknown-unknown.rlib -C link-arg=row.o \
     "$examples/check-freestanding-reader.rs" -o reader.wasm
 
 # A separate 32-bit build runs the same package scope checks as the native test.
@@ -74,7 +81,8 @@ check 1 1 1
 check 0 2 1
 check 1 2 1
 
-# All five resolver requests share one instance.
+# One instance for five requests with static inputs, another for six requests through C.
 check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
+check_run 'check_rows() =>' reader.wasm --run-export=check_rows
 check_run 'profile_and_import_positions() =>' package.wasm --run-export=profile_and_import_positions
-printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests and package position checks.'
+printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests, C input tests and package position checks.'

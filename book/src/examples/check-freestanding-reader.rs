@@ -1,5 +1,7 @@
 #![no_std]
 
+extern crate alloc;
+
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::mem::align_of;
@@ -134,4 +136,80 @@ pub extern "C" fn check_units() -> i32 {
         }
     }
     0
+}
+
+#[no_mangle]
+pub extern "C" fn check_rows() {
+    use alloc::{string::String, vec::Vec};
+    use core::cell::OnceCell;
+    use levels::Input;
+
+    #[derive(Debug, PartialEq)]
+    enum Failure {
+        Missing,
+        Provider,
+        Encoding,
+    }
+    use Failure::*;
+
+    let api = include_bytes!("level-api.sigmal");
+    let id = concat!("\u{feff}", include_str!("level-identity.sigmal")).as_bytes();
+    let client = include_str!("level-client.sigmal");
+    let expected = include_str!(env!("SIGMAL_LEVEL_ORACLE"));
+    let mut slot = [0; 5];
+
+    // The provider can fail after delivering every byte. One-byte chunks split the BOM.
+    for (width, api_status, producer, id_status, expected_failure) in [
+        (5, 0, Some(id), 0, None),
+        (5, 4, Some(id), 0, Some(("api", Provider))),
+        (5, 0, None, 0, Some(("id", Missing))),
+        (1, 0, Some(&id[..2]), 0, Some(("id", Encoding))),
+        (1, 0, Some(id), 4, Some(("id", Provider))),
+        (1, 0, Some(id), 0, None),
+    ] {
+        let wrapper = OnceCell::new();
+        let original = OnceCell::new();
+        let mut failure = None;
+        let mut keys = ["std", "api", "id"].into_iter();
+        let root = |key: &str| {
+            assert_eq!(keys.next(), Some(key));
+            let (name, cell, row, status) = match key {
+                "std" => return Some(Input::Standard),
+                "api" => ("api", &wrapper, Some(api.as_slice()), api_status),
+                "id" => ("id", &original, producer, id_status),
+                _ => unreachable!(),
+            };
+            let result = row.ok_or(Missing).and_then(|bytes| {
+                let mut copy = Vec::with_capacity(bytes.len());
+                let rc = delivery::visit_attempt(&mut slot[..width], bytes, status, &mut |chunk| {
+                    copy.extend_from_slice(chunk);
+                    0
+                });
+                assert_eq!(copy, bytes);
+                assert!(slot[..width].iter().all(|b| *b == 0xa5));
+                if rc != 0 {
+                    return Err(Provider);
+                }
+                String::from_utf8(copy).map_err(|_| Encoding)
+            });
+            match result {
+                Ok(text) => {
+                    assert!(cell.set(text).is_ok());
+                    Some(Input::Source(cell.get().unwrap()))
+                }
+                Err(e) => {
+                    failure = Some((name, e));
+                    None
+                }
+            }
+        };
+        let result = levels::read(root, client, false);
+        assert_eq!(keys.next(), (api_status != 0).then_some("id"));
+        assert_eq!(failure, expected_failure);
+        if failure.is_some() {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap().finite(None).unwrap(), expected);
+        }
+    }
 }

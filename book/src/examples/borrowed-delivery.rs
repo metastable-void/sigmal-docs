@@ -14,6 +14,15 @@ unsafe extern "C" {
         context: *mut c_void,
         visit: Visitor,
     ) -> c_int;
+    fn visit_fixture_input(
+        slot: *mut u8,
+        capacity: usize,
+        row: *const u8,
+        offered: usize,
+        final_status: c_int,
+        context: *mut c_void,
+        visit: Visitor,
+    ) -> c_int;
 }
 
 unsafe extern "C" fn visit<F>(context: *mut c_void, data: *const u8, len: usize) -> c_int
@@ -49,6 +58,25 @@ where
     }
 }
 
+pub fn visit_attempt<F>(slot: &mut [u8], bytes: &[u8], status: c_int, consume: &mut F) -> c_int
+where
+    F: for<'row> FnMut(&'row [u8]) -> c_int,
+{
+    // The C provider offers only the supplied bytes and returns status
+    // after the last callback. It retains neither the slot nor the visitor.
+    unsafe {
+        visit_fixture_input(
+            slot.as_mut_ptr(),
+            slot.len(),
+            bytes.as_ptr(),
+            bytes.len(),
+            status,
+            (consume as *mut F).cast(),
+            visit::<F>,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,15 +92,6 @@ mod tests {
 
     unsafe extern "C" {
         fn receive_fixture_output(dest: *mut Destination, bytes: *const u8, len: usize) -> c_int;
-        fn visit_fixture_input(
-            slot: *mut u8,
-            capacity: usize,
-            row: *const u8,
-            offered: usize,
-            final_status: c_int,
-            context: *mut c_void,
-            visit: Visitor,
-        ) -> c_int;
     }
 
     #[test]
@@ -119,25 +138,6 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(last_len, Some(0));
         assert_eq!(slot, [7]);
-    }
-
-    fn visit_attempt<F>(slot: &mut [u8], bytes: &[u8], status: c_int, consume: &mut F) -> c_int
-    where
-        F: for<'row> FnMut(&'row [u8]) -> c_int,
-    {
-        // The C provider offers only the supplied bytes and returns status
-        // after the last callback. It retains neither the slot nor the visitor.
-        unsafe {
-            visit_fixture_input(
-                slot.as_mut_ptr(),
-                slot.len(),
-                bytes.as_ptr(),
-                bytes.len(),
-                status,
-                (consume as *mut F).cast(),
-                visit::<F>,
-            )
-        }
     }
 
     #[test]

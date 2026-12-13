@@ -6,7 +6,7 @@ A hosted process can check which inputs LLVM and LLD obtain from the provider. A
 
 The first of two small Rust readers accepts the closed identity proof as a byte slice and returns its declarations and term in Agda notation. The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
 
-Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
+Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, LLVM’s `split-file`, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
 
 ```sh
 sh book/src/examples/check-freestanding-reader.sh
@@ -25,6 +25,21 @@ sh book/src/examples/check-identity-source.sh --wasm
 ```
 
 The script uses the same generated text for the Wasm comparison and the body of `Full` in `LevelReplay.agda`. Agda checks the result on the development host. Running the [full compiler](compiler-library.md#acceptance-test) from Sigmal source through LLVM and LLD in one freestanding host remains open.
+
+### Reading source from a reusable C buffer
+
+A separate Wasm instance runs six requests through the [C provider](#a-c-provider-with-one-reusable-input-buffer). The test adds a UTF-8 byte order mark to the producer’s source. The provider uses one scratch buffer for the wrapper and producer, overwriting the offered bytes with `0xa5` after each callback returns. The [Rust adapter](../examples/check-freestanding-reader.rs) copies each chunk while it can still read it. It waits for the final status before decoding a unit and keeps the decoded string alive while resolving its imports.
+
+| Input | Expected result |
+| --- | --- |
+| Five-byte chunks | The translation matches the hosted reader’s output. Empty chunks between offers leave the read in progress. |
+| The wrapper arrives in full, then its provider reports failure. | Stop before requesting the producer. |
+| The producer is missing. | Report absence. |
+| The producer ends after two bytes of a UTF-8 byte order mark. | Report invalid encoding. |
+| All producer bytes arrive, then the provider reports failure. | Discard the copy, even though it would parse. |
+| Retry with one byte per callback. | Decode the complete byte order mark and recover the original translation. |
+
+The reader takes a complete string for each source. Its lookup function returns `None` when the adapter has no string to offer. The adapter records the key and reason separately so the test can distinguish absence, [provider failure](compiler-library.md#when-the-provider-cannot-finish-a-lookup) and invalid UTF-8. This checks the adapter’s handling of borrowed storage. The reader itself has no way to distinguish those failures.
 
 ## What the backend tests cover
 

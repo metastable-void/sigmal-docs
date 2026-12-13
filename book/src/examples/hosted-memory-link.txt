@@ -967,15 +967,14 @@ int visit_fixture_input(unsigned char *slot, size_t capacity, const unsigned cha
 #endif
 ;--- row.c
 #include "row.h"
-#include <string.h>
 
 int receive_fixture_output(struct fixture_destination *dest, const unsigned char *bytes, size_t size) {
     ++dest->calls;
     dest->offered = size;
     if (size > dest->capacity)
         return 1;
-    if (size)
-        memcpy(dest->bytes, bytes, size);
+    for (size_t i = 0; i < size; ++i)
+        dest->bytes[i] = bytes[i];
     return 0;
 }
 
@@ -983,11 +982,11 @@ int read_fixture_row(unsigned char *slot, size_t capacity, const unsigned char *
                      size_t length, void *context, row_reader read) {
     if (length > capacity)
         return 1;
-    if (length)
-        memcpy(slot, row, length);
+    for (size_t i = 0; i < length; ++i)
+        slot[i] = row[i];
     int status = read(context, length ? slot : NULL, length);
-    if (length)
-        memset(slot, 0xa5, length);
+    for (size_t i = 0; i < length; ++i)
+        slot[i] = 0xa5;
     return status;
 }
 
