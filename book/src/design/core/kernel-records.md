@@ -350,7 +350,7 @@ Take `d` to be `(rec R [(default, zero), (A, Nat)])`. Substituting into the seco
 Let `P n` stand for `Same Unary Unary.Zero n` using the [identity example’s families](kernel.md#replaying-a-closed-identity-proof). Consider a function with the following type.
 
 ```sigmal
-(n : Unary) -> (r : &{ a : Unary; proof : P a; }) -> P n
+\ (n : Unary) (r : &{ a : Unary; proof : P a; }) -> P n
 ```
 
 The body `r.proof` fails. Its type is `P r.a`. A caller can pass `n = Unary.Next Unary.Zero` and a record with `a = Unary.Zero`. The record can supply a proof about zero regardless of the separate argument `n`. Changing the field type to `P n` lets the body check.

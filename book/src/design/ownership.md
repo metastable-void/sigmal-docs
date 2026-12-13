@@ -208,10 +208,9 @@ On a path that returns the original closure through `keeps`, the producer must s
 
 #### Registering a contract
 
-A producer attaches a contract with a [default registration](core/lexical-defaults.md#lexical-defaults). Here `deferWrite` takes one exclusive borrow and the resulting action holds it until release.
+A producer attaches a contract with a [default registration](core/lexical-defaults.md#lexical-defaults). Suppose the unit has already defined `deferWrite : ByteRef -> WriteAction`. The following contract says that the function borrows its argument exclusively and the resulting action holds the loan until release.
 
 ```sigmal
-deferWrite = \ (target : ByteRef) -> WriteAction = …;
 _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
     Contract.Publish 0 (ByteRef -> WriteAction) deferWrite
         (List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use))

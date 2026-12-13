@@ -159,7 +159,7 @@ The proof checks both directions. A finite result comes with a conversion to the
 For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. Consider the corresponding product with an outer parameter `f : Nat -> Nat -> Nat`.
 
 ```sigmal
-(i : Nat) -> (j : Nat) -> $ { f i j }
+\ (i : Nat) (j : Nat) -> $ { f i j }
 ```
 
 Fix `i`. The inner product has level `supNat(j. S (f i j))`. To check the outer product, first ask whether this level still depends on `i`. If it does, the [unary rule](#checking-a-symbolic-product-level) requires a pointwise finite body.
