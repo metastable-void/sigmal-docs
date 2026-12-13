@@ -12,8 +12,8 @@ open import FunctionBinders using (Header; result; bind; signature; subHeader; s
 open import ConstructorExport using (arity)
 open import LocalDefinitions using (dropRaised)
 open import FunctionConversion using (U; Both; both)
-open import FunctionChildren using (Rec; call; shift; inside; goal; body; sub-inside;
-                                    sub-goal; sub-body; goal-formed; body-typed; call-typed)
+open import FunctionChildren using (Rec; shift; inside; goal; body; sub-inside;
+                                    sub-goal; sub-body; goal-formed; body-typed; call; call-typed)
 open import FunctionNormalization using (termEq)
 open import FunctionChecking using (yes; no; Typed; Applied; callParts; argumentAt)
 open import LocalUnfolding using (plusSuccessor)
@@ -171,9 +171,13 @@ inside-rec : ∀ {Γ T M rec} h ix → Γ ⊢ rec ∶ recTy ix T M →
 inside-rec {T = T} {M} h ix t with weaken h t
 ... | p rewrite sym (placed h (recTy ix T M)) | sub-rec (place h) ix T M | placed h T | placed h M = p
 
+saturated : Header → Term → Term
+saturated (result _) f = f
+saturated (bind _ h) f = saturated h (call f)
+
 leaf : ∀ {Γ f} h → Valid Γ → Γ ⊢ f ∶ signature h →
-       Both (Valid (bodyContext Γ h)) (Typed (bodyContext Γ h) (bodyType h))
-leaf (result _) g v = both g (_ , Formed.formation (typeFormed g v))
+       Both (Valid (bodyContext Γ h)) (bodyContext Γ h ⊢ saturated h f ∶ bodyType h)
+leaf (result _) g v = both g v
 leaf (bind _ h) g v with productParts (Formed.formation (typeFormed g v))
 ... | both (atLevel _ a) _ = leaf h (param✓ g a) (call-typed v)
 
@@ -193,7 +197,7 @@ module Generate {Γ T f} (h ix : Header) (xs : List Term)
   arity-ok = count (place h) ix ∙ length
   applied : Typed (bodyContext Γ h) (at h xs T)
   applied rewrite endpoint-ok with valid
-  ... | both _ p = p
+  ... | both g′ p = _ , Formed.formation (typeFormed g′ p)
 
   formed : ∀ {M j} → Γ ⊢ M ∶ motiveTy ix T j → Formed Γ (hypType h xs M f)
   formed {M} {j} m with valid
@@ -241,15 +245,25 @@ size-map : ∀ σ xs → size (mapList (sub σ) xs) ≡ size xs
 size-map σ [] = refl
 size-map σ (_ ∷ xs) = cong suc (size-map σ xs)
 
--- Rebuild in the new context using the original split, even if T is no longer a variable.
+-- The branch type can be formed before the recursor exists.
+supply : Sub → Header → List Term → Term → Term → Term → Term
+supply σ h xs M f rec = hypTerm (subHeader σ h) (sub-indices σ h xs) (sub σ M) rec (sub σ f)
+
+supply-typed : ∀ {Γ Δ σ T f M rec} h ix xs → Assigns Γ Δ σ → Valid Δ →
+               Γ ⊢ f ∶ signature h → Γ ⊢ T ∶ signature ix → arity ix ≡ size xs →
+               at h xs T ≡ bodyType h → Δ ⊢ rec ∶ sub σ (recTy ix T M) →
+               Δ ⊢ supply σ h xs M f rec ∶ sub σ (hypType h xs M f)
+supply-typed {σ = σ} {T} {f} {M} h ix xs a g v t n e r with substitute a v | substitute a t
+... | v′ | t′ rewrite sub-signature σ h | sub-signature σ ix | sub-rec σ ix T M | sub-type σ h xs M f =
+  Generate.correct (subHeader σ h) (subHeader σ ix) (sub-indices σ h xs) g v′ t′
+    (count σ ix ∙ (n ∙ sym (size-map (underHeader σ h) xs))) (sub-child σ h xs T e)
+    {M = sub σ M} r
+
+-- If the original context already supplies a recursor, specialize that one.
 recheck : ∀ {Γ Δ σ T f M rec} h ix xs → Assigns Γ Δ σ → Valid Δ →
           Γ ⊢ f ∶ signature h → Γ ⊢ T ∶ signature ix → arity ix ≡ size xs →
           at h xs T ≡ bodyType h → Γ ⊢ rec ∶ recTy ix T M →
           Δ ⊢ sub σ (hypTerm h xs M rec f) ∶ sub σ (hypType h xs M f)
 recheck {σ = σ} {T} {f} {M} {rec} h ix xs a g v t n e r
-  with substitute a v | substitute a t | substitute a r
-... | v′ | t′ | r′ rewrite sub-signature σ h | sub-signature σ ix | sub-rec σ ix T M
-                         | sub-term σ h xs M rec f | sub-type σ h xs M f =
-  Generate.correct (subHeader σ h) (subHeader σ ix) (sub-indices σ h xs) g v′ t′
-    (count σ ix ∙ (n ∙ sym (size-map (underHeader σ h) xs))) (sub-child σ h xs T e)
-    {M = sub σ M} r′
+  rewrite sub-term σ h xs M rec f =
+  supply-typed {M = M} h ix xs a g v t n e (substitute a r)

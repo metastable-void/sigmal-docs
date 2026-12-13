@@ -123,7 +123,7 @@ module DependentResult where
 
 -- Both source operands of A -> B were elaborated in the same context.
 module AnonymousArrow where
-  open import FunctionTyping using (maxN; renameTyped; weakenP)
+  open import FunctionTyping using (maxN; renameTyped; weakenP; apply′)
 
   arrow : Term → Term → Term
   arrow A B = Pi A (ren suc B)
@@ -134,6 +134,10 @@ module AnonymousArrow where
 
   result-at : ∀ B a → (ren suc B [ a ]) ≡ B
   result-at B a = subRen (single a) suc var (λ _ → refl) B ∙ subId var (λ _ → refl) B
+
+  applyArrow : ∀ {Γ f x A B} → Γ ⊢ f ∶ arrow A B → Γ ⊢ x ∶ A → Γ ⊢ App f x ∶ B
+  applyArrow {x = x} {B = B} f t with apply′ f t
+  ... | p rewrite result-at B x = p
 
   specializes : ∀ σ A B → sub σ (arrow A B) ≡ arrow (sub σ A) (sub σ B)
   specializes σ A B = cong (Pi (sub σ A))

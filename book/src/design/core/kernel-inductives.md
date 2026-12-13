@@ -526,7 +526,28 @@ The [indexed proof](../../examples/IndexedChildren.agda) uses the [finite functi
 
 For `E : (A : U 0) → (B : U 0) → A → U 0`, fix `A` and `B`. The [replay](../../examples/RecordProjectionReplay.agda) forms the hypothesis type with only the motive in scope. It accepts a callback returning `E A B x` for `x : A`. A callback returning `E B A y` for `y : B` also has a well-formed type, but fails the parameter check.
 
-The [scope proof](#checking-the-split-after-a-change-of-scope) explains why adding the motive and recursor as fresh parameters preserves the occurrence check. Checking the full branch context, generating terms for paths through records and justifying structural recursion remain separate obligations.
+The [scope proof](#checking-the-split-after-a-change-of-scope) explains why adding the motive and recursor as fresh parameters preserves the occurrence check.
+
+#### Assembling a whole branch
+
+Let `Fork : T → Tag → T → T` be a constructor and `M : T → U 1` a motive. The branch has type
+
+```text
+(left : T) → (tag : Tag) → (right : T) →
+M left → M right → M (Fork left tag right)
+```
+
+Keep all three fields in scope. The middle field supplies no hypothesis, but the constructed value still needs its tag. The constructor step calls the branch with five arguments.
+
+```text
+forkBranch left tag right (rec left) (rec right)
+```
+
+A checker that considered only the two child types would miss a swap because both children have type `T`. With an unknown motive, `rec right : M right` cannot fill the position for `M left`. Returning `rec left` directly would also fail. The branch owes a result of type `M (Fork left tag right)`.
+
+The [finite checker](../../examples/ConstructorBranches.agda) starts with the family and its fixed parameters, the remaining index telescope and a constructor signature. It adds the constructor and motive as fresh parameters, then opens the fields in declaration order. Each field position records either evidence that it contains no child or the [checked occurrence](#finding-children-in-a-checked-field-type) at that position. After opening the declared fields, the constructor result must reduce to a direct family application. A remaining function type would still require another argument.
+
+The checker forms the branch type before receiving a recursor. It uses the same field positions to generate the branch call when a recursor is available. The [examples](../../examples/BranchReplay.agda) also cover a constructor with no fields, the length of a vector tail and a callback that selects a child. The proof covers direct children and functions in the finite kernel. Paths through structural records still need a corresponding proof.
 
 ### Recursive children inside nested fields
 
@@ -560,6 +581,8 @@ Fix checked parameters, motive, and branches. Suppose constructor *C* at fields 
 Applying the branch to these fields and hypotheses [substitutes them into its declared result](kernel.md#substitution-in-a-dependent-context). That result is exactly `P j (C v)`, up to conversion. Strict positivity and the permitted child shapes govern which eliminations the computation equation can generate. Checking that both sides have the same type is one part of the argument for a recursor. Termination also requires the structural recursion argument.
 
 For `Vec.Cons A n x xs`, the child call has type `P n xs`. The branch applied to `n`, `x`, `xs`, and that call has type `P (S n) (Vec.Cons A n x xs)`. A branch returning the child result directly would fail for a general motive. The [vector fixture](../../examples/DependentReductions.agda) checks this equation with the motive and both branches left as parameters.
+
+The [branch proof](#assembling-a-whole-branch) checks both sides under a single assignment of actual values to the surrounding declarations and fields. The [closed test](../../examples/BranchReplay.agda) illustrates the limit of this result. It interprets `Fork` as a function that returns its left input, takes the identity function for `rec`, and uses a constant motive. The branch that returns the left hypothesis computes the same value as `rec (Fork left tag right)`. Returning the right hypothesis can compute a different value at the same type. A recursor must also satisfy its computation equations.
 
 ## Comparing separately declared families
 

@@ -6,10 +6,9 @@ open import Agda.Builtin.Sigma using (Σ; _,_)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms hiding (scopes)
 open import FunctionConversion using (U; _≈_; equal; chain; step; zeta; stay; Both; both)
-open import LocalDefinitions using (subConv; In; dropRaised)
+open import LocalDefinitions using (subConv; In)
 open import FunctionTyping using (Context; local; env; Valid; local✓; _⊢_∶_; let′; Formed;
-                                  atLevel; poly; param; param✓; universe′; hereP; skipP; typeFormed; productParts;
-                                  apply′; unique)
+                                  atLevel; poly; param; param✓; universe′; hereP; skipP; typeFormed; productParts; unique)
 open import FunctionChecking using (module Rules; Applied; callParts; argumentAt)
 open import FunctionNormalization using (module WithBudget; module WithNormalForms; complete; exhausted;
                                          next; advance; halt)
@@ -102,13 +101,8 @@ pick budget g target scopes = andThen (firstRegistered budget g target (scopes �
   nothing → invalid
   (just choice) → done choice
 
--- The type constraints in the linked-fields example follow from ordinary applications.
-arrow : Term → Term → Term
-arrow A B = Pi A (ren suc B)
-
-applyArrow : ∀ {Γ f x A B} → Γ ⊢ f ∶ arrow A B → Γ ⊢ x ∶ A → Γ ⊢ App f x ∶ B
-applyArrow {x = x} {B = B} f t with apply′ f t
-... | p rewrite dropRaised x B = p
+import FunctionBinders
+open FunctionBinders.AnonymousArrow using (arrow; applyArrow)
 
 -- If a selector requires D, both arguments of any homogeneous binary function
 -- must check at its carrier T, and D must convert to T.

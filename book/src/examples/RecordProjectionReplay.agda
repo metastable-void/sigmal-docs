@@ -254,21 +254,13 @@ module OpenPositions where
   wrong-child = refl
 
   module Generated where
-    open import FunctionTyping using (Valid; _⊢_∶_; typeFormed; Formed; convert; local)
-    open import FunctionChecking using (yes; no; module ReplayEvidence)
+    open import Agda.Builtin.Nat using (_+_)
+    open import FunctionTyping using (_⊢_∶_; Formed)
+    open import FunctionChecking using (module ReplayEvidence)
     open ReplayEvidence using (checked)
-    open import FunctionNormalization using (answer; complete; exhausted)
+    import ConstructorBranches as B
     import IndexedChildren as H
     import FamilyConstructors as C
-    open import FunctionNormalization using (natEq)
-    open import Agda.Builtin.Nat using (_+_)
-    open import ConstructorExport using (arity)
-
-    -- The fixture takes a parameter context. No local can stand for the family.
-    parameters : Context → Bool
-    parameters nil = true
-    parameters (param Δ _) = parameters Δ
-    parameters (local _ _ _) = false
 
     -- A method type needs only the motive. Supply the recursor at computation time.
     record Hypothesis (Δ : Context) (R : Term) : Set where
@@ -278,34 +270,24 @@ module OpenPositions where
         formed : Formed Δ type
         supply : ∀ {rec} → Δ ⊢ rec ∶ R → Σ Term (λ t → Δ ⊢ t ∶ type)
 
-    build : ∀ {Δ M f F j} → Nat → ∀ p l ix → Valid Δ → Δ ⊢ H.family p l ∶ signature ix →
-            Δ ⊢ M ∶ H.motiveTy ix (H.family p l) j → Δ ⊢ f ∶ F →
-            Attempt (Maybe (Hypothesis Δ (H.recTy ix (H.family p l) M)))
-    build {M = M} {f} {j = j} k p l ix g t m v with WithBudget.service k g (typeFormed g v)
-    ... | exhausted _ = pending
-    ... | complete (answer F sort _ eq) with C.classify (l + p) (p + arity ix) F
-    ...   | no _ = invalid
-    ...   | yes (C.ordinary _) = done nothing
-    ...   | yes (C.recursive {h = h} c) with natEq (C.prefix p l c) p
-    ...     | no _ = invalid
-    ...     | yes same =
-      let xs = H.indices p c
-          module G = H.Generate h ix xs g (convert v sort eq) t
-                       (sym (H.length-indices p (arity ix) c)) (H.endpoint p (arity ix) l c same)
-      in done (just (hypothesis (H.hypType h xs M f) (G.formed {j = j} m)
-                       λ {rec} r → H.hypTerm h xs M rec f , G.correct {M = M} r))
-
     -- The field is newest. The motive precedes it and follows the parameters.
     plan : Nat → ∀ Δ m p ix → Attempt (Maybe (Hypothesis Δ (H.recTy ix (H.family p (suc m)) (var m))))
     plan k Δ zero p ix = invalid
-    plan k Δ m@(suc _) p ix with parameters Δ
+    plan k Δ m@(suc _) p ix with B.rigid (suc (suc m + p)) Δ
     ... | false = invalid
     ... | true =
-      let T = H.family p (suc m)
-      in andThen (decision (WithBudget.replay k Δ (signature ix) T)) λ { (checked g _ t) →
-         andThen (decision (WithBudget.replay k Δ (H.motiveTy ix T 0) (var m))) λ { (checked _ _ motive) →
+      let module S = B.Scan Δ p (suc m) ix
+          M = var m
+      in andThen (decision (WithBudget.replay k Δ (signature ix) S.T)) λ { (checked g _ t) →
+         andThen (decision (WithBudget.replay k Δ (H.motiveTy ix S.T 0) M)) λ { (checked _ _ motive) →
          andThen (decision (WithBudget.infer k g (var 0))) λ { (_ , v) →
-         build {j = 0} k p (suc m) ix g t motive v } } }
+         andThen (S.inspect k g v) λ where
+           (S.ordinary _ _ _) → done nothing
+           (S.recursive {h} o) →
+             let open S.Occurrence o renaming (typed to field-ok)
+                 module G = H.Generate h ix indices g field-ok t count endpoint
+             in done (just (hypothesis (goal M) (G.formed {j = 0} motive)
+                   λ {r} ok → H.hypTerm h indices M r (var 0) , G.correct {M = M} ok)) } } }
 
     -- In the computation test the recursor immediately follows the motive.
     checkIndexed : Nat → Context → Nat → Nat → Header → Term → Attempt (Maybe Bool)
