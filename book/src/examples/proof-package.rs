@@ -17,40 +17,46 @@ struct Scope<'a> {
     locals: u64,
 }
 
+// Only naturals above 2^64 - 1 use a byte string, with no leading zero.
+fn natural(n: &Item) -> bool {
+    match n {
+        Uint(_) => true,
+        Bytes(b) => b.len() > 8 && b[0] != 0,
+        _ => false,
+    }
+}
+
 fn key(item: &Item) -> Checked<&Item> {
     match list(item)? {
-        [Uint(0), Text(_)] | [Uint(1), Uint(_)] | [Uint(2), Bytes(_)] | [Uint(3), Uint(_)] => Ok(item),
-        // A natural-number symbol above 2^64 - 1: its big-endian bytes without a leading zero.
-        [Uint(1), Bytes(b)] if b.len() > 8 && b[0] != 0 => Ok(item),
+        [Uint(0), Text(_)] | [Uint(2), Bytes(_)] | [Uint(3), Uint(_)] => Ok(item),
+        [Uint(1), n] if natural(n) => Ok(item),
         _ => Err("malformed key".into()),
     }
 }
 
 /// Validates the payload of a compact literal against its carrier.
 /// The profile owns the expansion, so a literal refers to nothing in the package.
-// shortcut: a rational beyond 64 bits is not reduced here; add big-number gcd with a fixture.
 fn literal(carrier: &Item, payload: &Item) -> Checked<()> {
-    // A natural number: an unsigned integer, or above 2^64 - 1 its big-endian bytes without a leading zero.
-    let natural = |n: &Item| match n {
-        Uint(_) => true,
-        Bytes(b) => b.len() > 8 && b[0] != 0,
-        _ => false,
-    };
-    // `[0, n]` is n and `[1, n]` is -(n + 1). The magnitude is given when it fits 65 bits.
-    let integer = |i: &Item| -> Checked<Option<u128>> {
+    fn integer(i: &Item) -> Checked<(u64, &Item)> {
         match list(i)? {
-            [Uint(case @ (0 | 1)), Uint(n)] => Ok(Some(u128::from(*n) + u128::from(*case))),
-            [Uint(0 | 1), n] if natural(n) => Ok(None),
+            [Uint(case @ (0 | 1)), n] if natural(n) => Ok((*case, n)),
             _ => Err("integer payload expected".into()),
         }
-    };
+    }
     let valid = match (list(carrier)?, payload) {
         ([Uint(0)], n) => natural(n),
         ([Uint(1)], i) => integer(i).is_ok(),
         ([Uint(2)], Array(pair)) => match &pair[..] {
             [p, Uint(q)] if *q > 0 => {
-                let Some(p) = integer(p)? else { return Err("this reader does not reduce so large a rational".into()) };
-                let (mut a, mut b) = (p, u128::from(*q));
+                let (case, n) = integer(p)?;
+                let mut a = u128::from(*q);
+                // Euclid needs only the remainder. Each byte step fits in 72 bits.
+                let r = match n {
+                    Uint(n) => u128::from(*n),
+                    Bytes(digits) => digits.iter().fold(0u128, |r, &d| (256 * r + u128::from(d)) % a),
+                    _ => unreachable!(),
+                };
+                let mut b = (r + u128::from(case)) % a; // the negative case denotes -(n + 1)
                 while b != 0 {
                     (a, b) = (b, a % b);
                 }
@@ -725,15 +731,19 @@ mod tests {
         assert!(read(&bytes(&Array(package))).unwrap_err().contains("two constructors"));
     }
 
+    // Reading validates the evidence's encoding and scope without checking its type.
+    fn with_evidence(term: Item) -> Checked<Package> {
+        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        package[7] = term.clone();
+        let parsed = read(&bytes(&Array(package)))?;
+        assert_eq!(bytes(&parsed.evidence), bytes(&term));
+        Ok(parsed)
+    }
+
     #[test]
     fn compact_literals() {
         let (accepted, rejected) = literal_cases();
-        // The literal stands where the evidence was. Reading validates it and checks nothing else.
-        let with = |c: &Item, p: &Item| {
-            let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
-            package[7] = node(19, vec![c.clone(), p.clone()]);
-            read(&bytes(&Array(package)))
-        };
+        let with = |c: &Item, p: &Item| with_evidence(node(19, vec![c.clone(), p.clone()]));
         for (c, p) in &accepted {
             let package = with(c, p).unwrap_or_else(|e| panic!("{c:?} {p:?}: {e}"));
             assert!(to_agda(&package).unwrap_err().contains("incomplete"));
@@ -741,6 +751,34 @@ mod tests {
         for (c, p) in &rejected {
             assert!(with(c, p).is_err(), "{c:?} {p:?} was accepted");
         }
+    }
+
+    #[test]
+    fn canonical_rationals_across_the_integer_boundary() {
+        let rat = |case, n, q| {
+            let payload = Array(vec![Array(vec![Uint(case), n]), Uint(q)]);
+            with_evidence(node(19, vec![Array(vec![Uint(2)]), payload])).is_ok()
+        };
+        assert!(!rat(1, Uint(u64::MAX), 2)); // -(2^64) / 2
+        let first = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!rat(0, first.clone(), 2));
+        assert!(rat(1, first, 2)); // -(2^64 + 1) / 2
+        let multiple = Bytes(vec![1, 0, 0, 0, 0, 0, 0, 0, 5]); // 2^64 + 5 is divisible by 7
+        assert!(!rat(0, multiple.clone(), 7));
+        assert!(rat(1, multiple, 7));
+        for size in [16, 32, 1024] {
+            // 2^(8*size) - 1 is divisible by 2^64 - 1. Its successor is coprime.
+            let digits = Bytes(vec![0xff; size]);
+            assert!(!rat(0, digits.clone(), u64::MAX));
+            assert!(rat(1, digits, u64::MAX));
+        }
+        let mut previous = vec![0xff; 16];
+        previous[15] = 0xfe;
+        assert!(!rat(1, Bytes(previous), u64::MAX)); // -(2^128 - 1)
+        assert!(rat(0, Bytes(vec![7; 17]), 1));
+        assert!(!rat(0, Bytes(vec![0; 9]), 1));
+        assert!(!rat(1, Bytes(vec![1; 8]), 1));
+        assert!(!rat(1, Bytes(vec![1; 9]), 0));
     }
 
     #[test]
@@ -754,20 +792,15 @@ mod tests {
 
     #[test]
     fn a_level_that_is_a_term() {
-        let with = |evidence: Item| {
-            let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
-            package[7] = evidence;
-            read(&bytes(&Array(package)))
-        };
         let (unary, bound) = (node(10, vec![Uint(0)]), node(20, vec![node(0, vec![Uint(0)])]));
         // The binder supplies scope. Only a type checker can tell whether it supplies Nat.
-        assert!(with(node(4, vec![unary, bound.clone()])).is_ok());
+        assert!(with_evidence(node(4, vec![unary, bound.clone()])).is_ok());
         let zero = node(11, vec![Uint(0), Array(vec![Uint(0), Text("Zero".into())])]);
-        let closed = with(node(20, vec![zero])).unwrap();
+        let closed = with_evidence(node(20, vec![zero])).unwrap();
         assert!(to_agda(&closed).unwrap_err().contains("requires a numeral level"));
-        assert!(with(bound).unwrap_err().contains("variable out of scope"));
+        assert!(with_evidence(bound).unwrap_err().contains("variable out of scope"));
         let one = node(19, vec![Array(vec![Uint(0)]), Uint(1)]);
-        assert!(with(node(20, vec![one])).unwrap_err().contains("form 2"));
+        assert!(with_evidence(node(20, vec![one])).unwrap_err().contains("form 2"));
     }
 
     #[test]
