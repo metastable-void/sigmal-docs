@@ -136,26 +136,13 @@ A safe caller also needs the provenance of an operation that reaches raw memory.
 
 ### Writing and publishing a usage contract
 
-A usage contract is an ordinary value. The standard ownership library declares its type as an inductive family indexed by the function it describes, so contracts for two functions have different types.
+A usage contract is an ordinary value. The standard ownership library uses one [nominal family](core/kernel-inductives.md#expansion-of-a-nominal-family) for the contract and another for the callbacks it describes. The [declarations](../examples/usage-contracts.sigmal) assume `List`, `Option`, `Nat`, and `Bool` in scope.
 
 ```sigmal
-Access = #{ Shared; Exclusive; };
-Extent = #{ Whole; Bytes(start : Nat)(length : Nat); };
-Use = #{ Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
-Until = #{ Release; Completion; };
-Loan = &{ from : Nat; access : Access; until : Until; narrowed : Option Extent; };
-Outcome = &{ retains : List Loan; keeps : List Nat; };
-Callback = &{ parameter : Nat; supplies : List Use; from : List (Option Nat);
-             repeats : Bool; retains : Retains;
-             functions : List Supplied; };
-Supplied = &{ position : Nat; uses : List Use; success : Outcome; failure : Outcome;
-             callbacks : List Callback; once : Bool; };
-Retains = #{ Never; Kept; Released; };
-Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #{
-    Publish(uses : List Use)(success : Outcome)(failure : Outcome)
-           (callbacks : List Callback);
-};
+{{#include ../examples/usage-contracts.sigmal}}
 ```
+
+The [parameter rule](core/kernel-inductives.md#inferring-the-parameter-prefix) gives `Contract` three source parameters. The result of `Publish` repeats `u`, `A`, and `f` unchanged. A particular `Contract u A f` lives in `$ { 0 }` because each stored field fits there. The type of the whole family ranges over `u` and has [inferred level ω](core/universes.md#functions-over-finite-universe-levels).
 
 `uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A borrow that no outcome retains ends when the call returns.
 
@@ -163,11 +150,47 @@ A borrow covers the whole argument or a byte range inside it. `Bytes` names two 
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
-`callbacks` describes each parameter that is a function. `supplies` says how the callee passes each argument when it runs the function, and `repeats` says whether it may run it more than once. At a call, the caller looks up the contract of the function it passes. That function may need no more than the callee supplies. A moved argument satisfies a function that moves or borrows it. A borrowed argument satisfies a function that borrows it with the same or weaker access. A once-only function fails where the callee may repeat. A function that retains a loan fails where the entry says `Never`. Under `Kept`, `from` names, for each argument, the parameter of the callee it comes from, and both outcomes of the callee must keep a loan on that parameter with at least the supplied access. The caller then sees the loan on the callee’s result, whichever function it passed. Under `Released` the callee ends every such loan before it returns, and the caller sees none. Checking the callee’s body against that promise is the producer’s obligation.
+#### When a callback takes a function
 
-A callback can itself take a function. `functions` lists the arguments of the callback that are functions of the callee. Each entry gives the position, the four fields of that function’s contract, and whether it can run only once. The function the caller passes may run only those arguments, and each of its own callback entries is checked against the supplied contract by the same four rules, to any depth. This is the check that rejects [`consume` as the callback of `twice`](#a-callback-with-the-right-type-and-the-wrong-permissions).
+Suppose `scoped body` calls `body log`, passing its own logging function. Let `c : Callback` describe how `scoped` calls parameter 0, and let `s : Supplied` describe the function it supplies at argument 0 of that call. If `log` invokes no callback, the complete list for `scoped` is
 
-A producer attaches a contract with the existing [default registration](core/lexical-defaults.md#lexical-defaults). No new syntax is involved.
+```sigmal
+Entries.Calls c
+    (Entries.Offers s Entries.NoCallbacks Entries.NoFunctions)
+    Entries.NoCallbacks
+```
+
+The second argument of `Calls` lists the functions passed to the callback. The second argument of `Offers` lists the callbacks the supplied function may invoke. Each third argument continues the current list. In the example, replacing the inner `NoCallbacks` with `NoFunctions` fails at the role index.
+
+This encoding keeps the [recursive fields](core/kernel-inductives.md#checking-a-directly-recursive-declaration) direct. Defining `Callback` with a field of type `List Supplied` and `Supplied` with a field of type `List Callback` would require mutual recursion. Here `r` is an index because the constructors fix it to different roles. The implicit brand is uniform. The [Agda example](../examples/CallbackEntries.agda) counts one top-level entry and two entries in all.
+
+Give one `Calls` entry for each function parameter the callee may invoke. Within that entry, give each supplied function position one `Offers` entry. Count positions from zero in the corresponding parameter list. Reject duplicate positions at any depth. If two offers disagree about whether `log` can run twice, choosing the first one would make the caller’s permissions depend on their order.
+
+`supplies` records how the callee passes each argument. Give one `from` entry per argument. A `Some` names a parameter of the enclosing function. Use `None` when there is no such source, as for a local logging function. Check all positions against the corresponding arity. The producer must justify every invocation with the same entry, including permission to use all the arguments together. Listing one owner twice cannot authorize two overlapping exclusive borrows.
+
+Check the actual function against what the callee supplies. A moved argument permits a move or a borrow. A borrowed argument permits the same or weaker access within the granted range. If `body` runs its argument 0, look up the offer at position 0. Now `body` supplies the arguments and `log` is the function that needs permission to use them. A missing offer fails. The roles switch at each step, and each comparison descends into the two finite lists.
+
+With `Never`, the function must return without retaining a loan. With `Kept`, each supplied borrow needs a source and both outcomes of the callee must keep a loan on that source with at least the supplied access. The caller then sees the loan on the callee’s result. With `Released`, the callee must end every such loan before it returns. Checking the body against that promise is the producer’s obligation.
+
+#### Permission to invoke a callback
+
+The checked interface records the use of the function itself alongside the contract for its arguments and captures. A supplied function carries this use in `invoke`. It must be a borrow of the whole function or a move. Infer it from the [uses of the captures in the body](owned-fields.md#capturing-one-owned-field-in-a-closure), including calls through a captured function. The callee must receive enough authority to make that use.
+
+| Body | Required use of the function | Can it run again? |
+| --- | --- | --- |
+| Reads a captured setting | `Use.Borrow Access.Shared Extent.Whole` | Yes |
+| Writes to an exclusively borrowed log | `Use.Borrow Access.Exclusive Extent.Whole` | Once the previous exclusive use ends |
+| Gives away its captured handle | `Use.Move` | No |
+
+A shared borrow of the second function cannot authorize a write. If the callee borrows it exclusively, the caller checks for conflicting aliases throughout the call and for as long as the result holds that loan.
+
+Set `repeats` when the callee may invoke the same callback more than once. If each invocation supplies a consuming function, the producer must have a live owner to transfer each time. Each invocation uses the function as described above. A callee can take ownership of a logger and borrow it exclusively for each of two successive calls. Invoking a closure that gives away its handle consumes the closure, so a second call fails. Even one call requires the callee to take ownership. Otherwise the caller could lend the same closure for another call after the first loan ended.
+
+On a path that returns the original closure through `keeps`, the producer must still own it intact. Calling a consuming closure spends it even if that call returns an error. If the callee neither invokes nor returns an owned closure, its captures follow the usual [cleanup rules](#scope-exit-cleanup).
+
+#### Registering a contract
+
+A producer attaches a contract with a [default registration](core/lexical-defaults.md#lexical-defaults). Here `deferWrite` takes one exclusive borrow and the resulting action holds it until release.
 
 ```sigmal
 deferWrite = \ (target : ByteRef) -> WriteAction = …;
@@ -179,24 +202,46 @@ _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
                   narrowed = Option.None Extent; } (List.Nil Loan);
            keeps = List.Nil Nat; }
         &{ retains = List.Nil Loan; keeps = List.Nil Nat; }
-        (List.Nil Callback);
+        Entries.NoCallbacks;
 ```
 
-The kernel checks this declaration like any other registration. The ownership checker gives it three further meanings.
+Two functions that convert to each other at the same type also give convertible contract types. Registering both in one scope would violate the [duplicate default rule](core/lexical-defaults.md#lexical-defaults). The ownership checker still needs the link to the checked declaration.
 
-- At the registration it checks the body of the function against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves. A byte range names two copied parameters.
-- A unit that returns the function publishes the registered value in its checked interface, as a closed term of type `Contract u A f` in the same encoding as any other checked value.
-- A call finds the contract by the identity of the function’s declaration. The importing unit writes nothing. A registration for a function defined elsewhere must convert to the published contract. A function with no contract accepts no noncopyable argument from safe code.
+- At registration the producer checks the function body against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves. A byte range names two copied parameters.
+- A unit that returns the function publishes the registered value as a closed term of type `Contract u A f` alongside its invocation and capture information.
+- A call uses the contract of the checked declaration. A transparent alias or re-export preserves that link. A registration for a function defined elsewhere must convert to the published contract. A function with no contract accepts no noncopyable argument from safe code.
 
 A value of type `Contract u A f` therefore grants no authority by itself. Anyone can construct one. Only the registration checked against the body, or a [trusted boundary](#what-a-safe-interface-must-preserve) for a body the checker cannot see, makes it the contract of `f`.
 
-The [Rust model](../examples/usage-contracts.rs) checks straight-line callers against such contracts. A deferred write retains its exclusive loan. A second write through the owner fails while the action lives, also after the action moves to a new binding, and succeeds after its release. A view that names two sources keeps both owners in place until its release, and a view that names one leaves the other free. The model rejects a second move, a copy of a noncopyable handle, and an exclusive and a shared borrow of one binding in a single call. It accepts a type-level mention of a moved handle. After a reserve whose failure outcome keeps its buffer, the caller can use the buffer on the failure path only. Six malformed contracts fail before publication.
+#### Checking callers
 
-Two further tests cover ranges and pending work. While a view holds byte 1 of a buffer, writes to bytes 5 and 2 through 4 pass, and so does a write of zero bytes at offset 1. Writes to any range that includes byte 1 fail, as do a whole-buffer write, a move of the buffer, and a write whose offset the caller cannot evaluate. A started write of bytes 0 through 3 blocks a write to byte 3 and allows one to byte 4. After its handle is dropped, the write to byte 3 still fails until the operation completes. A start that fails retains nothing. Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
+The [Rust model](../examples/usage-contracts.rs) stores the lists as vectors. A contract’s `callbacks` holds its `Calls` entries. A callback’s `functions` holds its `Offers` entries, each with a nested contract. The model checks positions and use modes on supplied contracts. It assumes the producer has checked the body. For a callback’s byte ranges it recognizes containment in a whole argument or an identical range.
 
-A last test passes four functions to `twice`, which runs its callback two times on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. `fire` passes where the callee runs it once. A callee that moves the handle into its callback accepts both `inspect` and `consume`, and the caller has lost the handle afterward. A further test fills up to eight bytes and keeps a shared view of the first two. A write to the other six passes and a write to byte 1 fails until the view is released. A kept range of nine bytes is rejected, and a kept range of zero bytes holds nothing. In the last test, `keep` runs its callback once and returns what the callback returned. Passing `stash` or `inspect` leaves the handle borrowed by the result until its release. A contract that lets the callback retain a loan and drops it on failure is malformed. Two further tests cover the newer fields. `measure` runs `stash` and releases its view, so the handle can move after the call, and the same call fails once the entry says `Never`. `scoped` passes its own `log` function to the callback `work`, which calls it several times. The call fails if `log` can run only once, if `log` needs an exclusive borrow, or if `scoped` supplies a plain value there. A further test joins two paths. A binding stays usable only if both paths left it usable, a name bound on one path alone leaves scope with its loans, and the loans of both paths stay. A view taken from `a` on one path and from `b` on the other therefore holds both owners after the join, as an [either-source contract](#a-shared-view-with-either-of-two-sources) does. The two outcomes of a fallible call join the same way: after a reserve that keeps its buffer only on failure, the buffer counts as moved. A loop is checked the same way. Its body must check in a state that holds before every iteration, which is the first join of the entry state with the state after the body that the body leaves unchanged. Bindings only become unusable and loans only accumulate, so the search ends. A body that moves an outer owner fails on the second pass, and so does a body that starts an exclusive pending write on the same bytes each time. Shared pending reads accumulate, and the owner stays lent after the loop. A caller that knows a range only by the names of its start and length treats it as overlapping every other range of the same owner. A [proof that two ranges share no byte](region-borrows.md#deciding-whether-two-ranges-share-a-byte) lets both be lent, and it speaks for those two ranges only.
+Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
-A closure enters the same check. Forming it lends each owner it borrows until the closure is released, and takes each owner it moves, as the [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure) require. The closure then has a contract for its own parameters like any function. In the model, a closure with an exclusive borrow of `log` keeps `log` lent under a new name and through two runs as a callback, and releasing it frees `log`. A closure that takes `key` and gives it away when it runs can run only once, so `twice` refuses it. The elaborator infers each mode from the body alone. It captures a binding in the strongest mode any use in the body needs: no capture for a use in a type, a copy for a copyable binding, then a shared borrow, an exclusive borrow, and a move. A body that moves a capture out can run only once. Nothing outside the body changes a mode, so returning a closure that borrows a local owner fails and does not become a move. In the model, a body that reads and writes `log` holds it exclusively, two closures that only read it coexist, and a third that writes is refused. A capture is never finer than a record field. A body that uses one element or byte range of an owner captures the whole owner, and a program that wants to lend one part [splits the owner](machine-and-memory.md#checked-ranges-and-disjoint-subregions) first and captures the part. Rust draws the same line: its compiler accepts a closure that writes `p.left` beside a borrow of `p.right` and rejects one that writes `a[0]` beside a borrow of `a[1]`.
+| Call | Caller’s permissions |
+| --- | --- |
+| Defer a write, then move the action to another binding | The exclusive loan lasts until the action is released. A write through the owner fails while either binding holds the loan. |
+| Take a shared view from one of two possible owners | Both owners stay in place until release. A view that names only one source leaves the other free. |
+| Fill up to eight bytes and keep a view of the first two | A write to the other six passes. A write to byte 1 fails until release. Keeping nine bytes fails. Keeping zero holds nothing. |
+| Start a write of bytes 0 through 3 | A write to byte 3 fails even after the handle is dropped, until the operation completes. A write to byte 4 passes. A failed start retains nothing. |
+| Reserve space and keep the buffer only on failure | The caller can use the original buffer on the failure path. After the two outcomes join, it counts as moved. |
+
+A range known only by the names of its start and length may overlap any other range of that owner. A [proof of disjointness](region-borrows.md#deciding-whether-two-ranges-share-a-byte) lets the caller lend the two ranges it covers. The model also checks empty and adjacent ranges, conflicting arguments of one call, a second move, a forbidden copy, and a type-level mention of a moved handle.
+
+The [`twice` example](#a-callback-with-the-right-type-and-the-wrong-permissions) runs its callback twice on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. A callee that takes `fire` and runs it once passes. The caller can no longer run `fire` after either outcome. A callee that moves the handle into its callback can accept either `inspect` or `consume`. The caller loses the handle in both cases.
+
+With `Kept`, passing either `stash` or `inspect` to `keep` leaves the handle borrowed by the result. Dropping the loan on failure would break that contract. With `Released`, `measure` can run `stash` and release its view before returning. The caller can then move the handle. In a nested call, `scoped` passes `log` to `work`, which passes `tap` to `log`. Calling `tap` needs exclusive access. Even if `work` offers that access, `log` must take it to run `tap`.
+
+#### Branches, loops, and closures
+
+At a join a binding stays usable only if both paths left it usable. A name bound on one path alone leaves scope with its loans. For surviving bindings, keep the loans of both paths. A view taken from `a` on one path and from `b` on the other therefore holds both owners after the join, as an [either-source contract](#a-shared-view-with-either-of-two-sources) does.
+
+For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. In the model a binding can only lose usability, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
+
+The [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure) take the strongest use of each binding in the body. A use in a type needs no capture. A copyable binding can be copied. Other uses require a shared borrow, an exclusive borrow, or a move. Returning a closure cannot silently turn a borrow into a move. Capture stops at a record field. To capture only part of a buffer, [split the owner](machine-and-memory.md#checked-ranges-and-disjoint-subregions) first.
+
+In the model, a closure that writes to `log` holds it exclusively, even under a new name. Two closures that only read it can coexist. A third that writes then fails. A closure that gives away `key` can run only once.
 
 ### Re-exporting an owner or a shared view
 

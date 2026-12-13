@@ -2,7 +2,7 @@
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
 // shortcut: a named range conflicts unless the caller lists a disjointness fact;
 // deriving such facts and collecting the uses of a body follow the chapter's rules without a model.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 enum Access {
@@ -60,8 +60,8 @@ struct Callback {
     repeats: bool,      // whether the callee may run it more than once
     from: Vec<Option<usize>>, // the parameter of the callee that each argument comes from
     retains: Retains,   // whether the callback may retain loans, and who ends them
-    /// Arguments that are functions the callee supplies: position, contract, and whether once-only.
-    functions: Vec<(usize, Contract, bool)>,
+    /// Arguments that are functions the callee supplies: position, contract and invocation use.
+    functions: Vec<(usize, Contract, Use)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,13 +76,14 @@ struct Contract {
 fn supports(supplied: Use, needed: Use) -> bool {
     match (supplied, needed) {
         (_, Use::Static) | (Use::Move, Use::Move | Use::Borrow(..)) | (Use::Copy, Use::Copy) => true,
-        (Use::Borrow(have, _), Use::Borrow(want, _)) => want <= have,
+        (Use::Borrow(have, granted), Use::Borrow(want, needed)) =>
+            want <= have && (granted == Extent::Whole || granted == needed),
         _ => false,
     }
 }
 
 /// Whether a function with contract `actual` can stand where a callee describes `entry`.
-fn accepts(entry: &Callback, actual: &Contract, once: bool, name: &str) -> Result<(), String> {
+fn accepts(entry: &Callback, receiver: Use, actual: &Contract, invoke: Use, name: &str) -> Result<(), String> {
     if actual.uses.len() != entry.supplies.len() {
         return Err(format!("{name} takes another number of arguments"));
     }
@@ -92,39 +93,64 @@ fn accepts(entry: &Callback, actual: &Contract, once: bool, name: &str) -> Resul
     if entry.retains == Retains::Never && (!actual.success.retains.is_empty() || !actual.failure.retains.is_empty()) {
         return Err(format!("{name} retains a loan"));
     }
-    if entry.repeats && once {
+    if entry.repeats && invoke == Use::Move {
         return Err(format!("{name} can run only once"));
+    }
+    if !supports(receiver, invoke) {
+        return Err(format!("{name} needs more permission to run"));
     }
     // The function runs its own function parameters, so the callee must supply a function for each.
     for inner in &actual.callbacks {
         let supplied = entry.functions.iter().find(|f| f.0 == inner.parameter);
-        let (_, contract, once) = supplied.ok_or(format!("{name} runs an argument that is not a function"))?;
-        accepts(inner, contract, *once, &format!("argument {} of {name}", inner.parameter))?;
+        let (_, contract, invoke) = supplied.ok_or(format!("{name} runs an argument that is not a function"))?;
+        accepts(inner, actual.uses[inner.parameter], contract, *invoke, &format!("argument {} of {name}", inner.parameter))?;
     }
     Ok(())
 }
 
-/// A producer checks this before it publishes a contract.
+fn callable(c: &Contract, invoke: Use) -> Result<(), &'static str> {
+    match invoke {
+        Use::Move | Use::Borrow(_, Extent::Whole) => well_formed(c),
+        _ => Err("invocation needs a whole borrow or a move"),
+    }
+}
+
+/// Check both published and imported contracts before interpreting positions.
 fn well_formed(c: &Contract) -> Result<(), &'static str> {
-    for usage in &c.uses {
-        if let Use::Borrow(_, Extent::Bytes { start, length }) = usage {
-            if c.uses.get(*start) != Some(&Use::Copy) || c.uses.get(*length) != Some(&Use::Copy) {
+    fn check_ranges(uses: &[Use]) -> Result<(), &'static str> {
+        for usage in uses {
+            let Use::Borrow(_, Extent::Bytes { start, length }) = usage else { continue };
+            if uses.get(*start) != Some(&Use::Copy) || uses.get(*length) != Some(&Use::Copy) {
                 return Err("a byte range needs two copied number parameters");
             }
         }
+        Ok(())
     }
+    check_ranges(&c.uses)?;
+    let mut parameters = BTreeSet::new();
     for callback in &c.callbacks {
-        if !matches!(c.uses.get(callback.parameter), Some(Use::Borrow(..) | Use::Move)) {
-            return Err("a callback names a parameter the call neither borrows nor moves");
+        if !parameters.insert(callback.parameter) {
+            return Err("duplicate callback parameter");
         }
+        if !matches!(c.uses.get(callback.parameter), Some(Use::Borrow(_, Extent::Whole) | Use::Move)) {
+            return Err("a callback needs a whole borrow or a move");
+        }
+        check_ranges(&callback.supplies)?;
         if callback.from.len() != callback.supplies.len() {
             return Err("a callback gives one source for each argument");
         }
-        for (position, contract, _) in &callback.functions {
-            if !matches!(callback.supplies.get(*position), Some(Use::Borrow(..) | Use::Move)) {
-                return Err("a supplied function is an argument the callee borrows or moves");
+        if callback.from.iter().flatten().any(|i| *i >= c.uses.len()) {
+            return Err("a callback source names a missing parameter");
+        }
+        let mut positions = BTreeSet::new();
+        for (position, contract, invoke) in &callback.functions {
+            if !positions.insert(*position) {
+                return Err("duplicate supplied function position");
             }
-            well_formed(contract)?;
+            if !matches!(callback.supplies.get(*position), Some(Use::Borrow(_, Extent::Whole) | Use::Move)) {
+                return Err("a supplied function needs a whole borrow or a move");
+            }
+            callable(contract, *invoke)?;
         }
         // Whatever the callback may keep, the callee's result keeps on success and on failure.
         for (supplied, from) in callback.supplies.iter().zip(&callback.from) {
@@ -185,8 +211,8 @@ struct Caller {
     loans: Vec<Held>,
     /// Pairs of ranges the caller has proved to share no byte.
     disjoint: Vec<(Range, Range)>,
-    /// The published contract of each function value, and whether it can run only once.
-    functions: BTreeMap<&'static str, (Contract, bool)>,
+    /// Each function's contract and the permission needed to invoke it.
+    functions: BTreeMap<&'static str, (Contract, Use)>,
 }
 
 impl Caller {
@@ -222,7 +248,10 @@ impl Caller {
     /// Checks one call and returns the caller's state on success and on failure.
     /// A numeral argument is a number known at the call.
     fn call(&self, c: &Contract, args: &[&'static str], result: &'static str) -> Result<(Caller, Caller), String> {
-        assert_eq!(c.uses.len(), args.len());
+        well_formed(c)?;
+        if c.uses.len() != args.len() {
+            return Err("the contract requires another number of arguments".into());
+        }
         let number = |i: usize| args[i].parse::<u64>().ok();
         let extent = |usage: &Use| match usage {
             Use::Borrow(_, Extent::Bytes { start, length }) => {
@@ -237,8 +266,9 @@ impl Caller {
         };
         for callback in &c.callbacks {
             let name = args[callback.parameter];
-            let (actual, once) = self.functions.get(name).ok_or(format!("{name} has no contract"))?;
-            accepts(callback, actual, *once, name)?;
+            let (actual, invoke) = self.functions.get(name).ok_or(format!("{name} has no contract"))?;
+            callable(actual, *invoke)?;
+            accepts(callback, c.uses[callback.parameter], actual, *invoke, name)?;
         }
         let mut during = self.clone();
         // Check the arguments in order. A loan made for the call lasts until it returns.
@@ -328,7 +358,8 @@ impl Caller {
 
     /// Forms a closure. It holds a loan on each owner it borrows until it is released,
     /// takes each owner it moves, and has `contract` for its own parameters.
-    fn capture(&mut self, name: &'static str, captures: &[(&'static str, Use)], contract: Contract, once: bool) -> Result<(), String> {
+    fn capture(&mut self, name: &'static str, captures: &[(&'static str, Use)], contract: Contract, invoke: Use) -> Result<(), String> {
+        callable(&contract, invoke)?;
         for (owner, usage) in captures {
             self.live(owner)?;
             match usage {
@@ -346,7 +377,7 @@ impl Caller {
             }
         }
         self.own(name);
-        self.functions.insert(name, (contract, once));
+        self.functions.insert(name, (contract, invoke));
         Ok(())
     }
 
@@ -371,8 +402,14 @@ impl Caller {
                 None => captures.push((owner, usage)),
             }
         }
-        let once = captures.iter().any(|c| c.1 == Use::Move);
-        self.capture(name, &captures, contract, once)
+        let invoke = if captures.iter().any(|c| c.1 == Use::Move) {
+            Use::Move
+        } else if captures.iter().any(|c| matches!(c.1, Use::Borrow(Access::Exclusive, _))) {
+            Use::Borrow(Access::Exclusive, Extent::Whole)
+        } else {
+            Use::Borrow(Access::Shared, Extent::Whole)
+        };
+        self.capture(name, &captures, contract, invoke)
     }
 
     /// Moving a value into a new binding carries the loans it holds.
@@ -427,8 +464,8 @@ mod tests {
         well_formed(&keep).unwrap();
         let consume = contract(&[Use::Move], &[]);
         let mut caller = owner(&["h", "stash", "inspect"]);
-        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), false));
-        caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), false));
+        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), borrow(Shared)));
+        caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), borrow(Shared)));
         for function in ["stash", "inspect"] {
             let (mut after, _) = caller.call(&keep, &[function, "h"], "view").unwrap();
             assert_eq!(after.call(&consume, &["h"], "x").unwrap_err(), "h is borrowed by view");
@@ -490,10 +527,22 @@ mod tests {
         let inspect = contract(&[borrow(Shared)], &[]);
         let mut caller = owner(&["log", "h", "key"]);
         // A closure that borrows `log` keeps it lent while the closure lives, also under a new name.
-        caller.capture("f", &[("log", borrow(Exclusive))], inspect.clone(), false).unwrap();
+        caller.capture("f", &[("log", borrow(Exclusive))], inspect.clone(), borrow(Exclusive)).unwrap();
         assert_eq!(caller.call(&inspect, &["log"], "r").unwrap_err(), "log is borrowed by f");
-        assert_eq!(caller.capture("g", &[("log", borrow(Shared))], inspect.clone(), false).unwrap_err(), "log is borrowed by f");
+        assert_eq!(caller.capture("g", &[("log", borrow(Shared))], inspect.clone(), borrow(Shared)).unwrap_err(), "log is borrowed by f");
+        assert_eq!(caller.call(&twice, &["f", "h"], "r").unwrap_err(), "f needs more permission to run");
+        twice.uses[0] = borrow(Exclusive);
         caller.call(&twice, &["f", "h"], "r").unwrap();
+        let mut aliased = twice.clone();
+        let mut other = aliased.callbacks[0].clone();
+        other.parameter = 1;
+        aliased.callbacks.push(other);
+        aliased.uses[1] = borrow(Exclusive);
+        assert_eq!(caller.call(&aliased, &["f", "f"], "r").unwrap_err(), "f is borrowed by the call");
+        twice.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Release, narrowed: None });
+        let (lent, _) = caller.call(&twice, &["f", "h"], "pending").unwrap();
+        assert_eq!(lent.call(&twice, &["f", "h"], "r").unwrap_err(), "f is borrowed by pending");
+        twice.success.retains.clear();
         caller.rename("f", "saved").unwrap();
         assert_eq!(caller.call(&consume, &["log"], "x").unwrap_err(), "log is borrowed by saved");
         caller.call(&twice, &["saved", "h"], "r").unwrap();
@@ -501,10 +550,10 @@ mod tests {
         caller.call(&consume, &["log"], "x").unwrap();
         // A closure that takes `key` leaves the old binding unusable. One that gives the key
         // away when it runs can run only once.
-        caller.capture("spend", &[("key", Use::Move)], inspect.clone(), true).unwrap();
+        caller.capture("spend", &[("key", Use::Move)], inspect.clone(), Use::Move).unwrap();
         assert_eq!(caller.call(&inspect, &["key"], "r").unwrap_err(), "key was moved");
         assert_eq!(caller.call(&twice, &["spend", "h"], "r").unwrap_err(), "spend can run only once");
-        assert_eq!(caller.capture("late", &[("key", borrow(Shared))], inspect, false).unwrap_err(), "key was moved");
+        assert_eq!(caller.capture("late", &[("key", borrow(Shared))], inspect, borrow(Shared)).unwrap_err(), "key was moved");
     }
 
     #[test]
@@ -522,6 +571,8 @@ mod tests {
         // The capture covers the whole owner, so a write to one byte range of it is refused too.
         assert_eq!(caller.call(&contract(&bytes(Exclusive), &[]), &["log", "0", "1"], "w").unwrap_err(), "log is borrowed by f");
         caller.call(&contract(&[Use::Move], &[]), &["shape"], "x").unwrap();
+        assert_eq!(caller.call(&twice, &["f", "h"], "r").unwrap_err(), "f needs more permission to run");
+        twice.uses[0] = borrow(Exclusive);
         caller.call(&twice, &["f", "h"], "r").unwrap();
         // Two shared readers can coexist. A third closure that writes cannot join them.
         let mut readers = owner(&["log"]);
@@ -594,7 +645,7 @@ mod tests {
         });
         well_formed(&measure).unwrap();
         let mut caller = owner(&["h", "stash"]);
-        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), false));
+        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), borrow(Shared)));
         let (after, _) = caller.call(&measure, &["stash", "h"], "n").unwrap();
         after.call(&contract(&[Use::Move], &[]), &["h"], "x").unwrap();
         // Without the promise to release, the same callback is refused.
@@ -606,11 +657,11 @@ mod tests {
     fn a_callback_that_takes_a_function() {
         // `scoped body` runs `body log`, where `log` is a function of the callee.
         let log = contract(&[borrow(Shared)], &[]);
-        let scoped = |log: &Contract, once: bool| {
+        let scoped = |log: &Contract, invoke: Use| {
             let mut scoped = contract(&[borrow(Shared)], &[]);
             scoped.callbacks.push(Callback {
                 parameter: 0, supplies: vec![borrow(Shared)], repeats: false, from: vec![None],
-                retains: Retains::Never, functions: vec![(0, log.clone(), once)],
+                retains: Retains::Never, functions: vec![(0, log.clone(), invoke)],
             });
             well_formed(&scoped).unwrap();
             scoped
@@ -622,16 +673,58 @@ mod tests {
             retains: Retains::Never, functions: vec![],
         });
         let mut caller = owner(&["work"]);
-        caller.functions.insert("work", (work.clone(), false));
-        caller.call(&scoped(&log, false), &["work"], "r").unwrap();
-        assert_eq!(caller.call(&scoped(&log, true), &["work"], "r").unwrap_err(), "argument 0 of work can run only once");
+        caller.functions.insert("work", (work.clone(), borrow(Shared)));
+        caller.call(&scoped(&log, borrow(Shared)), &["work"], "r").unwrap();
+        assert_eq!(caller.call(&scoped(&log, Use::Move), &["work"], "r").unwrap_err(), "argument 0 of work can run only once");
+        let mut single = work.clone();
+        single.callbacks[0].repeats = false;
+        caller.own("single");
+        caller.functions.insert("single", (single.clone(), borrow(Shared)));
+        let mut transfer = scoped(&log, Use::Move);
+        transfer.callbacks[0].supplies[0] = Use::Move;
+        assert_eq!(caller.call(&transfer, &["single"], "r").unwrap_err(), "argument 0 of single needs more permission to run");
+        single.uses[0] = Use::Move;
+        caller.functions.insert("single", (single, borrow(Shared)));
+        caller.call(&transfer, &["single"], "r").unwrap();
+        transfer.callbacks[0].functions[0].2 = Use::Copy;
+        assert_eq!(well_formed(&transfer), Err("invocation needs a whole borrow or a move"));
+
+        // scoped passes log to work, work passes tap to log, then log calls tap.
+        let mut via = work.clone();
+        via.callbacks[0].supplies[0] = borrow(Exclusive);
+        via.callbacks[0].functions.push((0, contract(&[], &[]), borrow(Exclusive)));
+        caller.functions.insert("work", (via, borrow(Shared)));
+        let mut logger = log.clone();
+        logger.callbacks.push(Callback {
+            parameter: 0, supplies: vec![], repeats: false, from: vec![],
+            retains: Retains::Never, functions: vec![],
+        });
+        assert_eq!(caller.call(&scoped(&logger, borrow(Shared)), &["work"], "r").unwrap_err(),
+                   "argument 0 of argument 0 of work needs more permission to run");
+        logger.uses[0] = borrow(Exclusive);
+        caller.call(&scoped(&logger, borrow(Shared)), &["work"], "r").unwrap();
+        caller.functions.insert("work", (work.clone(), borrow(Shared)));
+
+        // Reordering two incompatible offers must not change the answer.
+        let mut ambiguous = scoped(&log, borrow(Shared));
+        ambiguous.callbacks[0].functions.push((0, log.clone(), Use::Move));
+        for _ in 0..2 {
+            assert_eq!(caller.call(&ambiguous, &["work"], "r").unwrap_err(), "duplicate supplied function position");
+            ambiguous.callbacks[0].functions.reverse();
+        }
+        let mut nested = scoped(&log, borrow(Shared));
+        nested.callbacks[0].functions[0].1 = ambiguous.clone();
+        assert_eq!(well_formed(&nested), Err("duplicate supplied function position"));
+        let mut imported = caller.clone();
+        imported.functions.insert("work", (ambiguous, borrow(Shared)));
+        assert_eq!(imported.call(&scoped(&log, borrow(Shared)), &["work"], "r").unwrap_err(), "duplicate supplied function position");
         let exclusive = contract(&[borrow(Exclusive)], &[]);
-        assert_eq!(caller.call(&scoped(&exclusive, false), &["work"], "r").unwrap_err(), "argument 0 of work needs more than the call supplies");
+        assert_eq!(caller.call(&scoped(&exclusive, borrow(Shared)), &["work"], "r").unwrap_err(), "argument 0 of work needs more than the call supplies");
         // A callee that supplies a plain value cannot take a callback that runs it.
-        let mut plain = scoped(&log, false);
+        let mut plain = scoped(&log, borrow(Shared));
         plain.callbacks[0].functions.clear();
         assert_eq!(caller.call(&plain, &["work"], "r").unwrap_err(), "work runs an argument that is not a function");
-        let mut misplaced = scoped(&log, false);
+        let mut misplaced = scoped(&log, borrow(Shared));
         misplaced.callbacks[0].functions[0].0 = 1;
         assert!(well_formed(&misplaced).unwrap_err().contains("supplied function"));
     }
@@ -647,11 +740,11 @@ mod tests {
         let mut hand_over = contract(&[borrow(Shared), Use::Move], &[]);
         hand_over.callbacks.push(Callback { parameter: 0, supplies: vec![Use::Move], repeats: false, from: vec![Some(1)], retains: Retains::Never, functions: vec![] });
         let mut caller = owner(&["h", "inspect", "consume", "stash", "fire", "pair"]);
-        caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), false));
-        caller.functions.insert("consume", (contract(&[Use::Move], &[]), false));
-        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), false));
-        caller.functions.insert("fire", (contract(&[borrow(Shared)], &[]), true));
-        caller.functions.insert("pair", (contract(&[borrow(Shared), borrow(Shared)], &[]), false));
+        caller.functions.insert("inspect", (contract(&[borrow(Shared)], &[]), borrow(Shared)));
+        caller.functions.insert("consume", (contract(&[Use::Move], &[]), borrow(Shared)));
+        caller.functions.insert("stash", (contract(&[borrow(Shared)], &[(0, Shared)]), borrow(Shared)));
+        caller.functions.insert("fire", (contract(&[borrow(Shared)], &[]), Use::Move));
+        caller.functions.insert("pair", (contract(&[borrow(Shared), borrow(Shared)], &[]), borrow(Shared)));
         let (after, _) = caller.call(&twice, &["inspect", "h"], "r").unwrap();
         after.call(&twice, &["inspect", "h"], "again").unwrap();
         for (function, message) in [
@@ -663,7 +756,27 @@ mod tests {
         ] {
             assert_eq!(caller.call(&twice, &[function, "h"], "r").unwrap_err(), message);
         }
-        caller.call(&once, &["fire", "h"], "r").unwrap();
+        let mut duplicate = once.clone();
+        duplicate.callbacks.push(once.callbacks[0].clone());
+        assert_eq!(caller.call(&duplicate, &["fire", "h"], "r").unwrap_err(), "duplicate callback parameter");
+        let mut bad_source = once.clone();
+        bad_source.callbacks[0].from[0] = Some(2);
+        assert_eq!(caller.call(&bad_source, &["fire", "h"], "r").unwrap_err(), "a callback source names a missing parameter");
+        for mode in [borrow(Shared), borrow(Exclusive)] {
+            once.uses[0] = mode;
+            assert_eq!(caller.call(&once, &["fire", "h"], "r").unwrap_err(), "fire needs more permission to run");
+        }
+        once.uses[0] = Use::Move;
+        let (done, failed) = caller.call(&once, &["fire", "h"], "r").unwrap();
+        for after in [done, failed] {
+            assert_eq!(after.call(&once, &["fire", "h"], "again").unwrap_err(), "fire was moved");
+        }
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (lent, _) = caller.call(&view, &["fire"], "alias").unwrap();
+        assert_eq!(lent.call(&once, &["fire", "h"], "r").unwrap_err(), "fire is borrowed by alias");
+        once.callbacks[0].repeats = true;
+        assert_eq!(caller.call(&once, &["fire", "h"], "r").unwrap_err(), "fire can run only once");
+        caller.call(&once, &["inspect", "h"], "r").unwrap();
         // A callee that moves the handle into its callback accepts both kinds of function.
         for function in ["inspect", "consume"] {
             let (after, _) = caller.call(&hand_over, &[function, "h"], "r").unwrap();
@@ -672,6 +785,7 @@ mod tests {
         let mut stray = contract(&[Use::Static], &[]);
         stray.callbacks.push(Callback { parameter: 0, supplies: vec![], repeats: false, from: vec![], retains: Retains::Never, functions: vec![] });
         assert!(well_formed(&stray).unwrap_err().contains("callback"));
+        assert!(caller.call(&twice, &["fire"], "r").unwrap_err().contains("number of arguments"));
     }
 
     fn owner(names: &[&'static str]) -> Caller {
@@ -821,6 +935,10 @@ mod tests {
 
     #[test]
     fn contracts_a_producer_cannot_publish() {
+        let range = Use::Borrow(Shared, Extent::Bytes { start: 1, length: 2 });
+        assert!(!supports(range, borrow(Shared)));
+        assert!(supports(borrow(Shared), range));
+        assert!(supports(range, range));
         let cases = [
             (contract(&[Use::Move], &[(0, Shared)]), "does not borrow"),
             (contract(&[borrow(Shared)], &[(0, Exclusive)]), "more access"),

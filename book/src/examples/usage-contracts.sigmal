@@ -1,0 +1,29 @@
+Access = #@{} { Shared; Exclusive; };
+Extent = #@{} { Whole; Bytes(start : Nat)(length : Nat); };
+Use = #@{} { Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
+Until = #@{} { Release; Completion; };
+Loan = &@{} { from : Nat; access : Access; until : Until; narrowed : Option Extent; };
+Outcome = &@{} { retains : List Loan; keeps : List Nat; };
+Retains = #@{} { Never; Kept; Released; };
+Callback = &@{} {
+    parameter : Nat; supplies : List Use; from : List (Option Nat);
+    repeats : Bool; retains : Retains;
+};
+Supplied = &@{} {
+    position : Nat; uses : List Use; success : Outcome; failure : Outcome;
+    invoke : Use;
+};
+
+Role = #@{} { Callbacks; Functions; };
+Entries = \ (r : Role) -> $ { 0 } = #@{} {
+    NoCallbacks : Entries Role.Callbacks;
+    NoFunctions : Entries Role.Functions;
+    Calls : Callback -> Entries Role.Functions -> Entries Role.Callbacks
+          -> Entries Role.Callbacks;
+    Offers : Supplied -> Entries Role.Callbacks -> Entries Role.Functions
+           -> Entries Role.Functions;
+};
+Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #@{} {
+    Publish(uses : List Use)(success : Outcome)(failure : Outcome)
+           (callbacks : Entries Role.Callbacks);
+};
