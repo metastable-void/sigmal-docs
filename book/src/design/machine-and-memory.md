@@ -211,16 +211,40 @@ A [C fixture](../examples/native-float-contract.c) asserts the evaluation method
 
 An atomic load, store, read-modify-write, or compare-exchange traps in two cases: its address is not a multiple of the access size, or the access leaves the memory. Otherwise it is total. A read-modify-write returns the value it replaced and wraps at the width. A compare-exchange returns the old value and stores only when that value equals the expected one. A narrow form changes its own bytes and returns the old value zero-extended. A one-byte access has no alignment to violate.
 
-The [atomic script](../examples/wasm-atomic-inventory.wast) exercises `i32` and `i64` forms and one 8-bit form on a shared memory page. `spectest-interp` passes its 24 assertions with the threads proposal enabled. Two limits of that interpreter apply. It reports an unaligned address and an address past the memory with one message, so the script confirms both traps without telling them apart. It also does not implement `memory.atomic.wait32` or `memory.atomic.notify`, and their results come from the proposal text alone: a wait returns 0 when woken, 1 when the expected value differs, and 2 on a timeout, and it traps on an unshared memory. A trap message is checked against the script for the integer instructions, where the interpreter’s wording matches. [Threads proposal](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md)
+The [atomic script](../examples/wasm-atomic-inventory.wast) exercises `i32` and `i64` forms and one 8-bit form on a shared memory page. WABT 1.0.36 passes its 24 assertions with threads enabled. Its interpreter reports an unaligned address and an address past the memory with the same message. The script checks that both accesses trap. Wasmtime 48.0.11 also passes the script and distinguishes the two messages.
 
 ```sh
 wast2json --enable-threads wasm-atomic-inventory.wast -o atomics.json
 spectest-interp --enable-threads atomics.json
 ```
 
+### Waiting on an atomic word in wasm32
+
+A handler can execute a wait on a shared word when its host allows the caller to block. Building the request reads no bytes and suspends nobody. A safe interface keeps the word live [while the wait is pending](region-borrows.md#when-a-pending-operation-releases-a-borrow) and permits another caller to notify the same location. A wait can block indefinitely, so running it belongs to the effect handler.
+
+`memory.atomic.wait32` and `memory.atomic.wait64` take an address, an expected value of the indicated width, and a signed `i64` timeout in nanoseconds. A negative timeout never expires. The operation compares the word atomically and returns an `i32`.
+
+| Result | What the caller learns |
+| --- | --- |
+| 1 | The comparison found a different value. This takes precedence over a zero timeout. |
+| 2 | The values matched and the wait timed out. |
+| 0 | A notification woke the caller. The word can still hold the expected value. |
+
+`memory.atomic.notify` wakes callers waiting at the same effective address in the same memory, up to an unsigned `i32` count. It returns the number woken. A notification with no waiters leaves no credit for a future wait. Neither instruction writes the word. A caller waiting for a condition must check it again after waking.
+
+The wait checks four or eight bytes at their natural alignment. Notify checks four bytes even when it wakes a 64-bit waiter. A misaligned or out-of-bounds address traps. Wait also traps on unshared memory. Notify can run there and returns zero in the absence of host waiters. The [WebAssembly threads proposal](https://github.com/WebAssembly/threads/blob/main/proposals/threads/Overview.md#wait-and-notify-operators) also specifies a trap if admitting a waiter would bring the count to 2³².
+
+The [wait script](../examples/wasm-wait.wast) checks both widths at the same address. With only bit 32 set, a zero-timeout wait for zero returns 2 at width 32 and 1 at width 64. A worker then waits on two other words in turn. The notifying instance must wake one waiter each time. Both waits return 0 and both words remain zero. Wasmtime 48.0.11 passed all 25 assertions.
+
+```sh
+wasmtime wast -W threads=y wasm-wait.wast
+```
+
+The notifier retries if it ran too early. Each worker wait has a five-second timeout and the notifier makes at most 5,000 attempts per word. A machine that fails to schedule both actors in time can fail this test. The script makes no timing guarantee and does not exercise an infinite wait or the waiter limit.
+
 ### The same atomic contract on a native target
 
-A native atomic operation returns what the wasm32 instruction returns, with two obligations on the lowering. A misaligned atomic access is undefined on a native target, where Wasm traps, so the lowering tests the address or carries a proof of its alignment. The target must also provide the access width without a lock, since a lock hidden in a runtime library is no atomic access to another program that shares the memory.
+For loads, stores, read-modify-write operations and compare-exchange, the native lowering must preserve the wasm32 result and meet two further obligations. A misaligned atomic access is undefined on a native target, where Wasm traps, so the lowering tests the address or carries a proof of its alignment. The target must also provide the access width without a lock, since a lock hidden in a runtime library is no atomic access to another program that shares the memory.
 
 A [C fixture](../examples/native-atomic-contract.c) asserts lock-free 8-bit, 32-bit, and 64-bit accesses and checks the results of each read-modify-write, of a failed and a successful compare-exchange, and of the alignment test. GCC 15 and Clang 20 build it on x86-64 Linux with the undefined-behavior sanitizer, and it returns zero. It runs in one thread, so it checks results and says nothing about ordering between threads. Clang accepts the assertions for Windows x64, arm64 macOS, AArch64, RISC-V 64, PowerPC64, s390x, 32-bit x86, ARMv7, and wasm32. For 32-bit RISC-V the 64-bit assertion fails, and for ARMv6-M all of them fail. A profile for such a target offers the narrower widths or none.
 
