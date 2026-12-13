@@ -54,12 +54,12 @@ module At {Γ : Context} {T : Term} (g : Valid Γ) (t : Formed Γ T) where
     ... | yes eq with Using.scan source es in tail
     ...   | exhausted _ = λ ()
     ...   | complete (ids , p) = λ { refl →
-        bothAt (answers _ (yes eq) reply) (scan-agrees es (ids , p) tail)
+        bothAt (answers (compareTypes g (lookupFormed g ref) t) (yes eq) reply) (scan-agrees es (ids , p) tail)
                (λ k → scan-hit (dest k) ref es eq ids p) }
     scan-agrees (entry i ref ∷ es) answer | no neq with Using.scan source es in tail
     ... | exhausted _ = λ ()
     ... | complete (ids , p) = λ { refl →
-        bothAt (answers _ (no neq) reply) (scan-agrees es (ids , p) tail)
+        bothAt (answers (compareTypes g (lookupFormed g ref) t) (no neq) reply) (scan-agrees es (ids , p) tail)
                (λ k → scan-miss (dest k) ref es neq ids p) }
 
     lookup-agrees : ∀ scopes (answer : Result scopes) → Using.lookup source scopes ≡ complete answer →

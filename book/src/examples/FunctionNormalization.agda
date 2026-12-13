@@ -217,6 +217,7 @@ module WithNormalForms {E : Set}
   ... | exhausted e | _ = incomplete e
   ... | complete _ | exhausted e = incomplete e
   ... | complete left | complete right = liftDecision (compareAnswers left right)
+  Conversion.asRecord conversion ()
   Conversion.asSort conversion g a with normalType g a
   ... | exhausted e = incomplete e
   ... | complete answer′ = liftDecision (sortAnswer answer′)

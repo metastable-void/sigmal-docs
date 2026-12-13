@@ -510,7 +510,7 @@ The [rebuilding proof](../../examples/RecordReduction.agda) gives three conseque
 
 Conversion can use a reduction backwards, for example to introduce a discarded argument containing a record. If neither endpoint contains records, confluence gives two forward paths to a common reduct. Substitution and reduction preserve the absence of records along both paths. Thus β and `let` alone still suffice to compare the endpoints.
 
-The [finite function checker](kernel.md#checking-raw-input) uses the function-only instance of the grammar. Its [literal checker](#checking-a-literal-before-projecting-from-it) separately rejects any duplicate, including a duplicate of a field the caller never selects.
+The [shared checker](kernel.md#checking-raw-input) has a function-only instance and an [instance with records](#checking-a-complete-record-from-raw-terms). The latter rejects any duplicate, including a duplicate of a field the caller never selects.
 
 ### Comparing literals in different orders
 
@@ -695,4 +695,26 @@ At the literal, each key still selects the same initializer. The proof uses that
 
 The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
 
-This proof keeps record declarations in a fixed order. [Exchanging independent declarations](#exchanging-independent-fields) changes binder positions and needs a separate argument. The executable function checker still uses the function-only rules.
+This proof keeps record declarations in a fixed order. [Exchanging independent declarations](#exchanging-independent-fields) changes binder positions and needs a separate argument.
+
+### Checking a complete record from raw terms
+
+Given a context, a claimed type and a term, the [combined checker](../../examples/RecordChecking.agda) checks all three. For example, take the [three-field record](#typing-the-projection-and-its-reduct) and the call `(λ d : R. d.item) r`. Assume `A : U 0` and `x : A`. The [replay fixture](../../examples/RecordReplay.agda) starts with the raw bindings and terms. It must establish the type of `r` before it can use the [projection rule](#inferring-the-type-of-a-projection).
+
+| Claim | Steps per comparison or inspection | Result |
+| --- | ---: | --- |
+| The literal with annotation `R` has type `R` | 0 | Accept |
+| The same entries with annotation `T = (let S (U 1) R S)` have type `R` | 1 | Accept |
+| The call on the literal annotated with `T` has type `A` | 1 | Incomplete |
+| The same call has type `A` | 2 | Accept |
+| The same call has type `U 0` | 2 | Reject |
+
+For the last three rows, the call’s inferred type is `r.Carrier`. The [comparison procedure](#comparing-terms-after-reduction) first reduces the `let` in the literal’s annotation and then projects `A`. The checker can now compare that type with either claim.
+
+The [inference rules](../../examples/RawChecking.agda) check a declaration under one more assumption per field. The tail must have the syntax of a declaration. A literal’s annotation can compute a declaration. For example, the fixture accepts an annotation that applies `λ X : U 0. { item : X }` to `A`. The [inspection proof](#finding-the-record-type-behind-an-alias) supplies the resulting checked declaration. Its universe agrees with the annotation’s universe because reduction and entry exchange preserve typing and types are unique up to conversion.
+
+The [key checks](../../examples/LiteralInputs.agda) rule out extra entries and require **exactly one** position for each declared key. A second entry for `item` fails even when the first has the right type. Only then does the checker visit initializers in declaration order. It infers each initializer in the surrounding context and substitutes the checked value into the remaining field types. The original literal keeps its entry order. Projecting `item` still requires a well-typed `transform`.
+
+A different typing derivation could expose a different declaration for the same annotation. In this fragment, convertible declarations have the same key sequence. Their field types and tails convert at each step. The checker can therefore transfer the other derivation’s entry checks to the declaration it found. A failed prerequisite refutes every such derivation.
+
+Each conversion request concerns checked types. A completed acceptance or rejection, including its evidence, persists at every larger allowance. The proof applies to [whole replays](kernel.md#when-a-finite-allowance-settles-the-whole-check), including validation of the supplied context. It leaves open whether all well-formed types in the record fragment normalize.

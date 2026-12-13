@@ -42,8 +42,8 @@ needsField h t (get′ _ u f) with follow f h (get′ h t) (unique u t) (raw equ
 Typed : Context → Term → Set
 Typed Γ t = Σ Term (λ A → Γ ⊢ t ∶ A)
 
-lookup : ∀ {Γ r T} → Γ ⊢ r ∶ T → ∀ k → Judgment Limit (Exposes Γ T recordType) →
-         Judgment Limit (Typed Γ (Get on k r))
+lookup : ∀ {E Γ r T} → Γ ⊢ r ∶ T → ∀ k → Judgment E (Exposes Γ T recordType) →
+         Judgment E (Typed Γ (Get on k r))
 lookup t k (incomplete e) = incomplete e
 lookup t k (no n) = no (λ { (_ , p) → n (needsRecord t p) })
 lookup {r = r} t k (yes (declaration {ks} h eq)) with convert t (table′ h) eq

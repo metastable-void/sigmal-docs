@@ -49,15 +49,7 @@ lift-twice : ∀ {P} (d : Decide P) →
 lift-twice (yes _) = refl
 lift-twice (no _) = refl
 
-on-yes : ∀ {E P} (c : Conversion E) q (next : Claim q → Plan P) needed p →
-         query c q ≡ yes p → run c (ask q next needed) ≡ run c (next p)
-on-yes c q next needed p eq with query c q | eq
-... | yes .p | refl = refl
-
-on-no : ∀ {E P} (c : Conversion E) q (next : Claim q → Plan P) needed absent →
-        query c q ≡ no absent → run c (ask q next needed) ≡ no (λ x → absent (needed x))
-on-no c q next needed absent eq with query c q | eq
-... | no .absent | refl = refl
+open Persistence public using (on-yes; on-no; Settled; proved; refuted)
 
 limited : Nat → Conversion Budget
 limited k = WithNormalForms.conversion (WithBudget.service k)
@@ -130,10 +122,6 @@ module Stability (termination : FiniteTermination) where
 
 -- A completed bounded run also persists at larger allowances even
 -- without an external normalization theorem.
-data Settled {P : Set} : Judgment Budget P → Set where
-  proved : ∀ {p} → Settled (yes p)
-  refuted : ∀ {absent} → Settled (no absent)
-
 query-extends : ∀ b k → b ≤ k → (q : Question) →
   Settled (query (limited b) q) → query (limited k) q ≡ query (limited b) q
 query-extends b k le (compareTypes g a a′) with WithBudget.service b g a in left | WithBudget.service b g a′ in right
@@ -149,22 +137,7 @@ query-extends b k le (exposeProduct g a) with WithBudget.service b g a in at-b
 
 run-extends : ∀ {P} b k → b ≤ k → (plan : Plan P) →
   Settled (run (limited b) plan) → run (limited k) plan ≡ run (limited b) plan
-run-extends b k le (prove _) _ = refl
-run-extends b k le (refute _) _ = refl
-run-extends b k le (ask q next needed) settled with query (limited b) q in original
-... | incomplete _ with settled
-...   | ()
-run-extends b k le (ask q next needed) settled | yes p =
-  on-yes (limited k) q next needed p (query-extends b k le q at-b ∙ original)
-  ∙ run-extends b k le (next p) settled
-  where
-    at-b : Settled (query (limited b) q)
-    at-b rewrite original = proved
-run-extends b k le (ask q next needed) settled | no absent =
-  on-no (limited k) q next needed absent (query-extends b k le q at-b ∙ original)
-  where
-    at-b : Settled (query (limited b) q)
-    at-b rewrite original = refuted
+run-extends b k le = Persistence.persist (limited b) (limited k) (query-extends b k le)
 
 -- At one step the checker can expose the function's product type.
 -- Checking its argument needs two steps to unfold B, then A.
