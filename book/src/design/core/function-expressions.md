@@ -110,6 +110,20 @@ Both sides of `A -> B` use the lexical scope at the arrow. Expand it to a depend
 
 In the source fixture, `Constant Nat` is the type of a function taking a small type and returning a natural number. Consequently `seven Bool` returns 7. While checking the definition of `Constant`, the product’s codomain refers to the outer `A`. Accidentally capturing the newly bound type would give `\ (T : $ { 0 }) -> T`. Both products are well formed in `$ { 1 }`, but the latter would require `seven Bool` to produce a Boolean. The [finite-kernel fixture](../../examples/FunctionBinders.agda) checks the two products and rejects the captured type for a function that returns an outer value. It also proves that substituting for an enclosing variable commutes with the arrow expansion.
 
+## Checking an annotation that computes a type
+
+A match can supply a parameter or result type. This function accepts a natural number and returns it.
+
+```sigmal
+&{ Bool; Nat; } = .std.core.prelude;
+take = \ (x : (^ Bool.True { True => Nat; False => Bool; })) -> Nat = x;
+take 7
+```
+
+Both `Nat` and `Bool` inhabit `$ { 0 }`. Once the match checks at that universe, the checker can use `Bool.True` to reduce the parameter type to `Nat`. Changing the second arm to `False => Bool.False;` invalidates the annotation. The constructor `Bool.False` has type `Bool`, so the arms no longer agree. Reducing the match first would hide this error.
+
+The [kernel](kernel.md#checking-raw-input) checks the domain in the enclosing scope and the result annotation in the scope extended by the parameter. For example, in `\ (b : Bool) (x : Pick b) -> Pick b = x`, the [definition of `Pick`](type-system.md#checking-a-match-result) lets the checker establish `Pick b : $ { 0 }` with `b` still unknown. Both occurrences of `Pick b` refer to the same parameter.
+
 ## Expanding a function with several binders
 
 In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](symbols.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.

@@ -71,7 +71,7 @@ The [script](../examples/check-option-source.sh) checks that the wrong error typ
 
 The [common result type rule](core/type-system.md#checking-a-match-result) still applies when the scrutinee is known. For example, `^ (sameByte 0 0) { True => invalid; False => 7; }` reduces to `invalid`. Its two arms would return a result and a byte. The reader rejects the match.
 
-For each definition and the final expression, the reader runs a second check that keeps every arm of an ordinary match even at a known constructor. The two passes use the same type comparison. Only ordinary evaluation supplies values to later definitions, the proof comparison and the generated Rust. Replacing `7` above with `ok none` makes the match check and leaves the generated Rust identical to that for `invalid` alone.
+The reader checks each definition and the final expression in two passes. The first keeps every arm of an ordinary match even at a known constructor. The second evaluates the expression normally. Both passes use the same type comparison. Only ordinary evaluation supplies values to later definitions, the proof comparison and the generated Rust. Replacing `7` above with `ok none` makes the match check and leaves the generated Rust identical to that for `invalid` alone.
 
 ### Checking an argument the function discards
 
@@ -89,7 +89,7 @@ In the decoder’s padding check, `ok` is `Result.Ok MaybeByte Unit` and `none` 
 (^ (sameByte 0 0) { True => ok; False => 7; }) none
 ```
 
-The comparison selects `ok`, but the other arm supplies a byte. In the second pass the reader checks that the alternatives agree on a function type, then checks `none` against the common parameter type. It can infer that function type for a constructor with all its type arguments and one remaining field. Even if the caller discards the result, the call must check.
+The comparison selects `ok`, but the other arm supplies a byte. Before reducing the match, the reader checks that the alternatives agree on a function type, then checks `none` against the common parameter type. It can infer that function type for a constructor with all its type arguments and one remaining field. Even if the caller discards the result, the call must check.
 
 | Alternative to `ok` | Result of checking the call |
 | --- | --- |
@@ -140,7 +140,7 @@ The reader also checks type arguments inside `Option` and `Result`, in record fi
 
 ### Checking a definition before using its value
 
-Move the expression above into the definition of `invalid`. If the reader saved only the reduced result, the decoder would see `Result.Err MaybeByte Unit unit` even with `A = 7` in the other arm. The second check now reports the error at `invalid` before the decoder can use it. This follows the [rule for a closed match](core/kernel-inductives.md#checking-the-branch-a-closed-match-will-skip).
+Move the expression above into the definition of `invalid`. If the reader saved only the reduced result, the decoder would see `Result.Err MaybeByte Unit unit` even with `A = 7` in the other arm. The first pass reports the error at `invalid` before the decoder can use it. This follows the [rule for a closed match](core/kernel-inductives.md#checking-the-branch-a-closed-match-will-skip).
 
 A helper can hide the same error even if nothing calls it.
 
@@ -153,7 +153,29 @@ The reader checks the body at a fresh byte `x` and rejects the `False` arm. It a
 
 Partial application still works. For example, `equalZero = sameByte 0;` checks its first argument immediately. The reader rejects `sameByte unit` at the binding even if the program never supplies the second byte.
 
-The fixture still reduces annotations before checking the resulting signature. For example, replacing the encoder’s result annotation with `(^ (sameByte 0 0) { True => Wire; False => 7; })` hides an invalid arm. A general checker must check the annotation itself. The proof check here covers the requested round trip. It does not validate arbitrary proof definitions.
+### Checking the signature and the claim
+
+Try this [computed annotation](core/function-expressions.md#checking-an-annotation-that-computes-a-type) in place of `Wire` in the encoder’s result type or the decoder’s parameter type.
+
+```sigmal
+(^ (sameByte 0 0) { True => Wire; False => U8; })
+```
+
+Both arms supply types. With the transparent comparison the match reduces to `Wire` and the reader emits the original Rust. Changing `U8` to `7` makes the annotation fail even if the comparison always selects `Wire`. With the opaque comparison the reader still checks both arms. The original match stays stuck, so the reader cannot establish that the signature uses `Wire`.
+
+A parameter can name its universe through a binding. In the following definition, the reader reduces `Small` to determine what kind of argument `select` expects.
+
+```sigmal
+Small = $ { 0 };
+select = \ (A : Small) (x : A) -> A = x;
+saved = select U8 7;
+```
+
+The call returns `7`. Passing `7` as the first argument fails because it is a byte. Passing `Small` there fails because `$ { 0 }` itself lives one level higher.
+
+The same check applies inside `Law`. In `Eq Out (decode (encode x)) (ok x)`, the reader checks that `Out` is a data type and that both endpoints have that type. In `Eq.Refl Out (ok x)`, it checks the type and the single endpoint. Only then does it compare reduced terms for the round trip. Substituting `(^ (sameByte 0 0) { True => ok x; False => 7; })` for `ok x` in the claim fails with either comparison.
+
+The fixture checks the proof of the requested round trip. It does not replay arbitrary additional proofs in the unit.
 
 ### Comparing two encoders under a binder
 

@@ -51,7 +51,7 @@ enum Value {
     SameByte(WireInputs, Vec<Value>),
     Proj(Box<Value>, String),
     Match(Box<Value>, Vec<(&'static str, Vec<String>, Value)>),
-    // Only the ordinary pass emits code. The second pass needs just the call's result type.
+    // When checking all arms, only the call's result type is needed.
     CheckedCall(Box<Value>),
     ConstructorType(Box<Value>, Box<Value>),
     StuckProof, // Its motive and branches are checked separately from first-order conversion.
@@ -173,6 +173,7 @@ impl<'a> Parser<'a> {
                 params.push((name.text.to_string(), self.application()?));
                 self.expect(")")?;
             }
+            if params.is_empty() { return Err(self.current().error("lambda needs a parameter")); }
             self.expect("->")?;
             let result = self.application()?;
             self.expect("=")?;
@@ -238,6 +239,7 @@ fn runtime_type(v: &Value, m: &mut Machine) -> Run<Value> {
     use Value::*;
     match v {
         _ if m.keep_arms && runtime_carrier(v, &m.types) => Ok(Universe),
+        Family(_, _) if m.keep_arms => Err("expected a fully applied data type".into()),
         Neutral(n) if n == "unit" => Ok(Neutral("Unit".into())),
         Neutral(n) => m.types.iter().rev().find(|(x, _)| x == n).map(|p| p.1.clone())
             .ok_or_else(|| format!("unknown runtime variable {n}")),
@@ -311,6 +313,12 @@ fn runtime_carrier(v: &Value, scope: &Env) -> bool {
     }
 }
 
+fn equality_type(v: &Value) -> Run<bool> {
+    let Value::Family("Eq", args) = v else { return Ok(false) };
+    if args.len() != 3 { return Err("equality needs a type and two endpoints".into()); }
+    Ok(true)
+}
+
 fn unary(f: &Value) -> Run<(&Lambda, &Env)> {
     let Value::Closure(lambda, env, next) = f else { return Err("expected an exported function".into()) };
     if lambda.params.len() != 1 || *next != 0 {
@@ -326,8 +334,9 @@ impl Machine {
     }
 
     fn check_value(&mut self, v: &Value, expected: &Value, role: &str) -> Run<()> {
-        // The fixture checks runtime data here and the exported proof in check_round_trip.
-        if matches!(expected, Value::Universe | Value::Family("Eq", _)) { return Ok(()); }
+        // The adapter replays the exported proof in check_round_trip.
+        if equality_type(expected)? { return Ok(()); }
+        if matches!(expected, Value::Universe) && (!self.keep_arms || equality_type(v)?) { return Ok(()); }
         if !agrees(&runtime_type(v, self)?, expected) {
             return Err(format!("wrong {role} type"));
         }
@@ -347,15 +356,14 @@ impl Machine {
     }
 
     fn definition(&mut self, e: &Expr, env: &Env) -> Run<Value> {
-        if let Expr::Lam(lambda) = e { self.open(lambda, env)?; }
-        let value = self.eval(e, env)?;
         // Only the ordinary evaluation supplies values and names to later definitions.
         let mut check = Machine { keep_arms: true, fresh: self.fresh, ..Machine::default() };
         let kept = check.eval(e, env)?;
         if !matches!(kept, Value::Family("Eq", _) | Value::Ctor("Eq", ..) | Value::StuckProof) {
             check.check_initializer(&kept)?;
         }
-        Ok(value)
+        if let Expr::Lam(lambda) = e { self.open(lambda, env)?; }
+        self.eval(e, env)
     }
 
     fn apply(&mut self, f: Value, a: Value) -> Run<Value> {
@@ -373,6 +381,8 @@ impl Machine {
                 self.check_value(&result, &ty, "result")?;
                 result
             }
+            Value::Family("Eq", args) if args.len() >= 3 => return Err("too many arguments to Eq".into()),
+            Value::Ctor("Eq", "Refl", args) if args.len() >= 2 => return Err("too many arguments to Eq.Refl".into()),
             Value::Family(name, mut args) => {
                 args.push(a);
                 Value::Family(name, args)
@@ -408,13 +418,21 @@ impl Machine {
         v
     }
 
+    fn annotation(&mut self, e: &Expr, env: &Env) -> Run<Value> {
+        if self.keep_arms {
+            let v = self.eval(e, env)?;
+            if !matches!(v, Value::Universe) { self.check_value(&v, &Value::Universe, "annotation")?; }
+        }
+        self.reduce(e, env)
+    }
+
     fn type_argument(&mut self, e: &Expr, env: &Env) -> Run<Value> {
         let v = self.eval(e, env)?;
         if !self.keep_arms || runtime_carrier(&v, &self.types) { return Ok(v); }
-        if !matches!(runtime_type(&v, self)?, Value::Universe) {
+        if !matches!(v, Value::Match(..) | Value::Proj(..)) || !matches!(runtime_type(&v, self)?, Value::Universe) {
             return Err("expected a type argument".into());
         }
-        // All alternatives are types. The payload still needs the chosen type.
+        // The caller needs the selected type after every alternative checks.
         self.reduce(e, env)
     }
 
@@ -426,11 +444,21 @@ impl Machine {
             Expr::App(f, a) => {
                 let f = self.eval(f, env)?;
                 let a = match &f {
-                    Value::Family("Eq", _) | Value::Ctor("Eq", ..) => self.reduce(a, env)?,
+                    Value::Family("Eq", args) | Value::Ctor("Eq", _, args) if self.keep_arms && !args.is_empty() => {
+                        let endpoint = self.eval(a, env)?;
+                        self.check_value(&endpoint, &args[0], "equality endpoint")?;
+                        self.reduce(a, env)?
+                    }
                     Value::Ctor(f, _, args) if !has_all_parameters(f, args) => self.type_argument(a, env)?,
                     Value::Family(..) => self.type_argument(a, env)?,
-                    Value::Closure(l, _, n) if matches!(l.params.get(*n), Some((_, Expr::Universe))) =>
-                        self.type_argument(a, env)?,
+                    Value::Closure(l, captured, n) if self.keep_arms => {
+                        let (_, domain) = l.params.get(*n).ok_or("expected a function parameter")?;
+                        if matches!(self.reduce(domain, captured)?, Value::Universe) {
+                            self.type_argument(a, env)?
+                        } else {
+                            self.eval(a, env)?
+                        }
+                    }
                     _ => self.eval(a, env)?,
                 };
                 self.apply(f, a)?
@@ -537,13 +565,13 @@ impl Machine {
     fn open(&mut self, lambda: &Lambda, env: &Env) -> Run<(Env, Value, Value)> {
         let (mut scope, mut params) = (env.clone(), Vec::new());
         for (name, annotation) in &lambda.params {
-            let ty = self.reduce(annotation, &scope)?;
+            let ty = self.annotation(annotation, &scope)?;
             let fresh = self.fresh_name(name);
             self.types.push((fresh.clone(), ty.clone()));
             scope.push((name.clone(), Value::Neutral(fresh.clone())));
             params.push((fresh, ty));
         }
-        let ty = self.reduce(&lambda.result, &scope)?;
+        let ty = self.annotation(&lambda.result, &scope)?;
         let body = self.eval(&lambda.body, &scope)?;
         self.check_value(&body, &ty, "result")?;
         Ok((params, ty, body))
@@ -1007,7 +1035,6 @@ encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
         };
         for (params, call) in [
             ("(a : U8)", "zero unit"),
-            ("(a : Option)", "zero unit"),
             ("(A : $ { 0 }) (a : A)", "zero U8 unit"),
             ("(a : U8) (b : Unit)", "zero unit unit"),
             ("(a : Unit)", "^ (some 3) { None => 0; Some(b) => zero b; }"),
@@ -1015,8 +1042,100 @@ encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
             let error = helper(params, call).unwrap_err();
             assert!(error.contains("encode") && error.contains("argument"), "{call}: {error}");
         }
+        assert_eq!(helper("(a : Option)", "zero unit").unwrap_err(), "zero: expected a fully applied data type");
         let good = "^ (some 3) { None => 0; Some(b) => zero U8 b; }";
         assert!(helper("(A : $ { 0 }) (a : A)", good).is_ok());
+    }
+
+    #[test]
+    fn both_arms_of_an_annotation_must_be_types() {
+        let baseline = translate(SOURCE, false).unwrap();
+        for (from, to, name) in [
+            ("-> Wire =", "-> ANN =", "encode"),
+            ("w : Wire", "w : ANN", "decode"),
+        ] {
+            let source = |other| {
+                let ty = format!("(^ (sameByte 0 0) {{ True => Wire; False => {other}; }})");
+                SOURCE.replacen(from, &to.replace("ANN", &ty), 1)
+            };
+            assert_eq!(translate(&source("U8"), false).unwrap(), baseline);
+            assert_eq!(translate(&source("Wire"), false).unwrap(), baseline);
+            assert!(translate(&source("Wire"), true).unwrap_err().starts_with(&format!("{name}: ")));
+            let ill_typed = source("7");
+            for opaque in [false, true] {
+                let error = translate(&ill_typed, opaque).unwrap_err();
+                assert_eq!(error, format!("{name}: inconsistent result types in Bool match at False"));
+            }
+        }
+        let no_binder = r"False => ^ (sameByte 0 0) { True => invalid; False => (\ -> Out = invalid) 0; };";
+        assert!(changed("False => invalid;", no_binder).unwrap_err().contains("lambda needs a parameter"));
+        let hidden = r"unused = \ (x : U8) (y : (^ (sameByte x 0) { True => U8; False => 7; })) -> U8 = 0;
+encode =";
+        assert_eq!(changed("encode =", hidden).unwrap_err(), "unused: inconsistent result types in Bool match at False");
+    }
+
+    #[test]
+    fn a_universe_alias_still_requires_a_type_argument() {
+        let saved = |call| changed("encode =", &format!(r"Small = $ {{ 0 }};
+select = \ (A : Small) (x : A) -> A = x;
+saved = {call};
+encode ="));
+        let direct = saved("select U8 7").unwrap();
+        assert_eq!(saved("select (^ (sameByte 0 0) { True => U8; False => Unit; }) 7").unwrap(), direct);
+        assert_eq!(saved("select 7").unwrap_err(), "saved: expected a type argument");
+        assert_eq!(saved("select Small").unwrap_err(), "saved: expected a type argument");
+        assert_eq!(saved("select U8 unit").unwrap_err(), "saved: wrong argument type");
+    }
+
+    #[test]
+    fn an_equality_annotation_checks_both_endpoints() {
+        let signature = |ty| changed("encode =", &format!(r"same = \ (A : $ {{ 0 }}) (x : A) -> {ty} = Eq.Refl A x;
+encode ="));
+        assert!(signature("Eq A x x").is_ok());
+        for (ty, reason) in [
+            ("Eq A x", "equality needs a type and two endpoints"),
+            ("Eq A x x x", "too many arguments to Eq"),
+            ("Eq 7 x x", "expected a type argument"),
+            ("Eq A 7 x", "wrong equality endpoint type"),
+            ("Eq A x 7", "wrong equality endpoint type"),
+            ("Eq A x (^ (sameByte 0 0) { True => x; False => 7; })", "inconsistent result types in Bool match at False"),
+        ] {
+            assert_eq!(signature(ty).unwrap_err(), format!("same: {reason}"));
+        }
+    }
+
+    #[test]
+    fn check_the_carrier_and_endpoints_before_replaying_the_proof() {
+        let original = translate(SOURCE, false).unwrap();
+        for (from, selected, other, name) in [
+            ("Eq Out (decode", "Out", "Unit", "Law"),
+            ("(ok x);", "ok x", "invalid", "Law"),
+            ("(ok none);", "ok none", "invalid", "roundTrip"),
+        ] {
+            let replace = |arm| {
+                let choice = format!("(^ (sameByte 0 0) {{ True => {selected}; False => {arm}; }})");
+                SOURCE.replacen(from, &from.replace(selected, &choice), 1)
+            };
+            assert_eq!(translate(&replace(other), false).unwrap(), original);
+            for opaque in [false, true] {
+                let error = translate(&replace("7"), opaque).unwrap_err();
+                assert_eq!(error, format!("{name}: inconsistent result types in Bool match at False"));
+            }
+        }
+    }
+
+    #[test]
+    fn check_type_results_and_refl_arguments() {
+        let bad = r"bad = \ (x : U8) -> $ { 0 } = 7;
+encode =";
+        assert_eq!(changed("encode =", bad).unwrap_err(), "bad: wrong result type");
+        for (proof, error) in [
+            ("Eq.Refl U8 unit", "wrong equality endpoint type"),
+            ("Eq.Refl U8 7 7", "too many arguments to Eq.Refl"),
+        ] {
+            let src = format!("bad = {proof};\nencode =");
+            assert_eq!(changed("encode =", &src).unwrap_err(), format!("bad: {error}"));
+        }
     }
 
     #[test]
@@ -1226,7 +1345,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         assert_eq!(call("unit").unwrap_err(), "decode: inconsistent result types in Bool match at False");
         let dropped = "False => (&{ r = invalid; d = (^ (sameByte 0 0) { True => ok; False => 7; }) none; }).r;";
         assert_eq!(changed("False => invalid;", dropped).unwrap_err(), "decode: inconsistent result types in Bool match at False");
-        let proof = "False => (&{ r = invalid; q = Eq.Refl 7 7; }).r;";
+        let proof = "False => (&{ r = invalid; q = Eq.Refl U8 7; }).r;";
         assert_eq!(changed("False => invalid;", proof).unwrap_err(), "decode: unexpected proof in runtime code");
         let direct = r"False => (&{ f = \ (x : MaybeByte) -> Out = ok x; }).f none;";
         assert!(changed("False => invalid;", direct).is_ok());
@@ -1240,7 +1359,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         for bad in ["7", "unit"] {
             assert_eq!(call(bad).unwrap_err(), "decode: inconsistent result types in Bool match at False");
         }
-        assert_eq!(call("Option").unwrap_err(), "decode: expected a runtime value");
+        assert_eq!(call("Option").unwrap_err(), "decode: expected a fully applied data type");
         let nested = "^ (some 3) { None => Unit; Some(b) => b; }";
         assert_eq!(call(nested).unwrap_err(), "decode: inconsistent result types in Option match at Some");
     }
