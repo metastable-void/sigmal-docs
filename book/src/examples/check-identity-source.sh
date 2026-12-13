@@ -520,7 +520,64 @@ cat >> SourceRun.agda <<'AGDA'
 AGDA
 agda --no-libraries -Werror SourceRun.agda
 
-# Compare resolved calls in Agda. The source reader accepts only level zero.
+rustc --edition=2021 -Dwarnings "$examples/read-levels.rs" -o read-levels
+id_source=$examples/level-identity.sigmal
+api_source=$examples/level-api.sigmal
+client=$examples/level-client.sigmal
+
+# The entry expression and the expected result come from different inputs.
+check_level_source() {
+    cat > LevelSource.agda <<'AGDA'
+{-# OPTIONS --safe --without-K --no-cumulativity #-}
+module LevelSource where
+
+open import Agda.Builtin.Nat using (Nat)
+open import Agda.Builtin.Equality using (_≡_; refl)
+open import UniverseBounds using (asLevel; module ImportedIdentity)
+open ImportedIdentity using (API; module Client; provider)
+
+module Use (given : API) where
+AGDA
+    ./read-levels "$1" "$2" "$3" >> LevelSource.agda
+    if test "$4" = three; then
+        printf '  correct : returned ≡ 3\n  correct = refl\n' >> LevelSource.agda
+    fi
+    if agda --no-libraries -Werror LevelSource.agda > level.log 2>&1; then
+        case $4 in three|prefix) return 0 ;; esac
+    else
+        case $4 in
+            answer)
+                name=$(sed -n 's/^  -- answer = //p' LevelSource.agda)
+                line=$(grep -n "^  $name = " LevelSource.agda | cut -d: -f1)
+                grep -F "LevelSource.agda:$line." level.log | grep -F '[UnequalTerms]' >/dev/null && return 0
+                ;;
+            level) grep -F '[UnequalSorts]' level.log >/dev/null && return 0 ;;
+            value) grep -F '4 != 3' level.log >/dev/null && return 0 ;;
+        esac
+    fi
+    cat level.log >&2
+    printf 'Unexpected verdict for %s %s %s (%s)\n' "$@" >&2
+    exit 1
+}
+check_level_source "$id_source" "$api_source" "$client" three
+sed '/^answer :/,$d' "$client" > prefix.sigmal
+printf 'number\n' >> prefix.sigmal
+check_level_source "$id_source" --abstract prefix.sigmal prefix
+check_level_source "$id_source" --abstract "$client" answer
+sed 's/\.api\./api./g' prefix.sigmal > local-prefix.sigmal
+sed 's/\.api\./api./g' "$client" > local-client.sigmal
+check_level_source "$id_source" --parameter local-prefix.sigmal prefix
+check_level_source "$id_source" --parameter local-client.sigmal answer
+sed 's/0 Count/1 Count/' "$client" > mismatch.sigmal
+check_level_source "$id_source" "$api_source" mismatch.sigmal level
+sed 's/\.id 1 /.id 0 /' "$client" > lowered.sigmal
+check_level_source "$id_source" "$api_source" lowered.sigmal level
+sed 's/{ u }/{ 0 }/' "$id_source" > fixed.sigmal
+check_level_source fixed.sigmal "$api_source" "$client" level
+sed 's/Count 3/Count 4/' "$client" > four.sigmal
+check_level_source "$id_source" "$api_source" four.sigmal value
+
+# These controls add an open level and a request as inputs to the resolved model.
 level_call() {
     cat > LevelCall.agda <<AGDA
 {-# OPTIONS --safe --without-K --no-cumulativity #-}
@@ -530,23 +587,21 @@ open import UniverseBounds using (module ImportedIdentity)
 open ImportedIdentity using (API; module Client; provider)
 open import EmptyAnswer using (Free)
 open import FreeSequencing using (module Counter)
-module Use (api : API) (n : Nat) (request : Free Counter.Op Nat) where
-  open Client $1
+module Use (n : Nat) (request : Free Counter.Op Nat) where
+  open Client provider
   answer : selected
-  answer = $2
+  answer = API.id provider $1 Nat number
 AGDA
     if agda --no-libraries -Werror LevelCall.agda > result.log 2>&1; then
-        test "$3" = accepted && return 0
-    elif grep -F "error: [$3]" result.log >/dev/null; then
+        test "$2" = accepted && return 0
+    elif grep -F "error: [$2]" result.log >/dev/null; then
         return 0
     fi
-    printf 'Expected %s for %s under %s\n' "$3" "$2" "$1" >&2
+    printf 'Expected %s for level %s\n' "$2" "$1" >&2
     cat result.log >&2
     exit 1
 }
-level_call provider number accepted
-level_call api number UnequalTerms
-level_call provider 'API.id provider 0 Nat number' accepted
-level_call provider 'API.id provider 1 Nat number' UnequalSorts
-level_call provider 'API.id provider n Nat number' UnequalSorts
-level_call provider 'API.id provider request Nat number' UnequalTerms
+level_call 0 accepted
+level_call 1 UnequalSorts
+level_call n UnequalSorts
+level_call request UnequalTerms

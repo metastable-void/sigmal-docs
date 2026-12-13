@@ -1,0 +1,6 @@
+&{ Nat = Count; } = .std.core.prelude;
+number = .api.id 0 Count 3;
+Selected = .api.id 1 ($ { 0 }) Count;
+again = .api.id 0 Selected;
+answer : Selected = number;
+again answer

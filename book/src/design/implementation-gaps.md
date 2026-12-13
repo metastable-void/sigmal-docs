@@ -291,7 +291,7 @@ These five fixtures exercise rules from several chapters at once.
 
 | Fixture | What to supply | What to observe |
 | --- | --- | --- |
-| Universe-generic unit | The [identity producer, wrapper and consumer](compile-units.md#using-one-import-at-two-universe-levels) with a shared prelude | Both applications check. The consumer needs the transparent body to check `answer`. A [continuation](effects.md#using-a-reply-as-a-universe-level) can forward `n` at a matching level. Using `Nat` at that level requires `n` to convert to zero. |
+| Universe-generic unit | The [identity producer, wrapper and consumer](compile-units.md#reading-the-three-units-from-source) with a shared prelude | Both calls and the partial application check. The initializer of `answer` needs the transparent definition. A [continuation](effects.md#using-a-reply-as-a-universe-level) can forward `n` at a matching level. Using `Nat` at that level requires `n` to convert to zero. |
 | Conditional proof | The [`fromFacts` producer and consumer](checked-interfaces.md#a-package-with-a-record-premise) and their core declarations | Replay the conditional proof with host code disabled. Accept checked evidence at zero and reject an executable-only claim at one. |
 | Borrowed action | A consuming device model, an owned buffer, and separately checked producer and consumer interfaces | Two successive runs issue two requests. An overlapping exclusive run or premature buffer release is rejected. |
 | Foreign checksum | Complete Sigmal units and build descriptions for bare wasm32 and the x86-64 shared library, plus ordinary foreign callers | Expect `314` for `[17, 42, 255]`, `297` for `[42, 255]`, and `0` for empty input. Compare each target's repeated linked output byte for byte. |
@@ -311,7 +311,7 @@ sh book/src/examples/check-rust-tests.sh
 
 The script finds the Rust examples containing `#[test]` and builds them in a temporary directory. It links the [row provider](embedded-backend-tests.md#borrowing-a-row-in-rust) and [C reader test](compiler-library.md#locating-a-diagnostic-in-source) with their respective Rust fixtures. Set `CC` to select the C compiler.
 
-The [exhaustive binary32 square-root test](core/software-square-root.md#running-the-example) runs separately. The [source proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) and [native and Wasm callers](option-wire.md#running-the-callers-from-the-sigmal-source) also have their own commands.
+The [exhaustive binary32 square-root test](core/software-square-root.md#running-the-example) runs separately. The [source proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) also runs the [three-unit identity test](compile-units.md#reading-the-three-units-from-source). The [native and Wasm callers](option-wire.md#running-the-callers-from-the-sigmal-source) have their own commands.
 
 ## Replaying the proof fixtures
 

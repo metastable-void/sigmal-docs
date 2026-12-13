@@ -24,29 +24,45 @@ A consumer can project `start` and `next` from this value. The binding `zero` is
 
 ## Using one import at two universe levels
 
-A unit can return the [universe-generic identity function](core/universes.md#functions-over-finite-universe-levels) as its final expression.
+The [producer](../examples/level-identity.sigmal) returns the [universe-generic identity function](core/universes.md#functions-over-finite-universe-levels) as its final expression.
 
 ```sigmal
-&{ Nat; } = .std.core.prelude;
-\ (u : Nat) (A : $ { u }) (x : A) -> A = x
+{{#include ../examples/level-identity.sigmal}}
 ```
 
-Supply this unit as `.id`. A second unit whose entire source is `&{ id = .id; }` returns the function in a record. Supply that unit as `.api`. Resolve both prelude references to the same standard record. This check needs no target grants.
+Supply the producer as `.id` and this [wrapper](../examples/level-api.sigmal) as `.api`.
 
 ```sigmal
-&{ Nat = Count; } = .std.core.prelude;
-number = .api.id 0 Count 3;
-Selected = .api.id 1 ($ { 0 }) Count;
-again = .api.id 0 Selected;
-answer : Selected = number;
-again answer
+{{#include ../examples/level-api.sigmal}}
+```
+
+The [consumer](../examples/level-client.sigmal) uses the same prelude as the producer. This check needs no target grants.
+
+```sigmal
+{{#include ../examples/level-client.sigmal}}
 ```
 
 The producer’s `Nat` and the consumer’s `Count` denote the same type. A bare `Nat` in the consumer would need its own binding. The first call returns `3`. The second returns `Count` itself, since `$ { 0 }` lives in `$ { 1 }`. The final expression returns `3`.
 
 Now give the consumer a parameter `api` with the same record type and replace `.api` by `api`. The signature still gives `number : Count` and `Selected : $ { 0 }`, so the partial application `again` has type `Selected -> Selected`. Checking `answer` requires `Count` to convert to `Selected`. The concrete producer supplies that equation by reduction. With an arbitrary parameter the application `api.id 1 ($ { 0 }) Count` stays stuck. The checker must reject the initializer of `answer` even though all three applications check.
 
-The [Agda model](../examples/UniverseBounds.agda) checks these calls after resolution. The [test script](../examples/check-identity-source.sh) checks the initializer with both records and tries three invalid level arguments. The [identity reader](../examples/read-identity.rs) accepts only `$ { 0 }` in universe expressions. Reading these units and resolving their imports together still requires the [general frontend](implementation-gaps.md#conformance-and-scope).
+### Reading the three units from source
+
+The [Rust reader](../examples/read-levels.rs) starts with the consumer. It requests each root key on first use and reads each unit in a fresh scope. The [test script](../examples/check-identity-source.sh) translates the three units to Agda and compares `number`, `Selected` and `again` with the independently written [client](../examples/UniverseBounds.agda). Run it from the repository root with the [proof reader’s prerequisites](core/kernel.md#reading-the-proof-from-sigmal-source).
+
+```sh
+sh book/src/examples/check-identity-source.sh
+```
+
+| Input to the reader | Root keys requested in this run | Result |
+| --- | --- | --- |
+| The three units above | `std`, `api`, `id` | All four bindings agree with the model. The final expression reduces to `3`. |
+| Same consumer, with the resolver supplying an abstract record at `.api` | `std`, `api` | The first three bindings check. The initializer of `answer` fails. |
+| The test supplies a local parameter `api` and removes the leading dot from each `.api` in the consumer | `std` | The first three bindings check. The same initializer fails. |
+
+For both failures the script first checks a shorter consumer ending in `number`, then requires a type mismatch on the line that initializes `answer`. Changing only the wrapper’s field name to `get` fails earlier, at field lookup in Rust. Renaming the projections to match restores the same translation. Changing `3` to `4` keeps the code well typed and fails the comparison with the model.
+
+The reader handles one prelude carrier, one exported identity field and decimal numerals from `0` through `255`. It supplies the parameter’s type directly in the third case. Agda checks types and conversion with cumulativity disabled. Both prelude lookups use Agda’s `Nat`. The [general frontend](implementation-gaps.md#conformance-and-scope) still has to check the [standard carrier](core/kernel.md#recognizing-an-imported-natural-number-type) and infer the product’s [universe bound](core/universes.md#functions-over-finite-universe-levels) from the Sigmal declarations.
 
 ## Where an expected type comes from
 

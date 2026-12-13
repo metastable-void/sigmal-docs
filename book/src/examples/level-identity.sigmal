@@ -1,0 +1,2 @@
+&{ Nat; } = .std.core.prelude;
+\ (u : Nat) (A : $ { u }) (x : A) -> A = x
