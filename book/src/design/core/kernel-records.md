@@ -612,10 +612,24 @@ The first step uses β reduction. The second projects the literal. The last line
 
 The [shared typing rules](../../examples/RawTyping.agda) cover functions, local definitions, finite record types, literals and projections in one judgment. A record type is either empty or a field followed by the rest of the declaration under that field’s binder. The empty record type has level zero. Each extension takes the maximum of the two levels and checks that its key does not occur again. A literal must supply exactly one initializer per declared key and no other entries. Its annotation must live at the declared level and convert to the record type.
 
-The [projection proof](../../examples/RecordTyping.agda) derives the unique position of the requested key from a typing derivation of the projection. It proves that selecting the initializer at that position preserves the projection’s type, even when conversion changed the type of the receiver or the result.
+The [projection proof](../../examples/RawProjection.agda) derives the unique position of the requested key from a typing derivation of the projection. It proves that selecting the initializer at that position preserves the projection’s type, even when conversion changed the type of the receiver or the result.
 
 The difficult case is a field that depends on an earlier one. After checking `Carrier`, the literal rules substitute `A` into the rest of the declaration. The projection rules substitute `r.Carrier` instead. The proof keeps the two remaining declarations **convertible** as it descends. At each field, conversion gives the same key, convertible field types and convertible tails under the binder. Substitution preserves conversion of the tails because the earlier projection reduces to its initializer. This works through any number of fields, including `transform` between `Carrier` and `item`.
 
 The same typing rules give a [unique type up to conversion](kernel.md#preservation-under-every-reduction). For a projection, compare two derivations of the receiver’s type. They give convertible record types. If one lookup stops at the first field and the other continues, both must be looking for the first key. The [freshness check](../../examples/RawTyping.agda) rules out finding that key again in the tail. If both continue, they substitute the same projection into convertible tails. When they stop, the selected field types convert. For record types themselves, the level is unique because every field has a unique level and the empty record type always has level zero.
 
-The proof uses one declaration order and compares terms at fixed literal order. The [exchange theorem](#comparing-literals-in-different-orders) treats permutations separately. The executable function checker still uses the function-only rules. The joint proof covers substitution and the application and projection steps shown here. Reductions inside arbitrary record annotations and entries still need a preservation proof.
+### Reducing an initializer
+
+In the [worked example](../../examples/RecordTyping.agda), replace the last entry of `r` with `Carrier = (let C (U 0) A C)`. Call this literal `s`. Reducing the let changes the types used to check both `transform` and `item`, even though they come first in the entry list.
+
+```text
+s.item  : s.Carrier
+r.item  : s.Carrier
+     x  : s.Carrier
+```
+
+The [preservation proof](../../examples/RawPreservation.agda) follows the declaration in dependency order. At each key it checks whether the step changed that initializer. If so, the new initializer still has its old type. Substituting it into the remaining declaration gives a convertible sequence of field types. The proof transfers the remaining entries to that sequence, even if the changed initializer occurs several times under binders.
+
+Reducing the receiver from `s` to `r` gives the projection type `r.Carrier`. Conversion recovers the original type `s.Carrier`. The proof also covers steps in the literal annotation and in either part of a record type. When a field type changes, the rest of the declaration checks under the new assumption because the old and new field types convert.
+
+The proof fixes the declaration order and compares terms at fixed literal order. The [exchange theorem](#comparing-literals-in-different-orders) treats permutations separately. The executable function checker still uses the function-only rules.

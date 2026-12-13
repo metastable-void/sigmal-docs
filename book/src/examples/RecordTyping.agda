@@ -3,70 +3,21 @@
 module RecordTyping where
 
 open import Agda.Builtin.Bool using (true)
-open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true
 open import RawConversion true
 open import RawDefinitions true
 open import RawTyping true
 
-nilSteps : ∀ {t} → Steps (RNil on) t → t ≡ RNil on
-nilSteps stop = refl
-nilSteps (keep done then ps) = nilSteps ps
-
-disjoint : ∀ {Γ k A B} → In Γ (RNil on) (RCons on k A B) → Empty
-disjoint p with commonReduct (expanded p)
-... | meet _ a b with nilSteps a | consSteps b
-...   | () | parts _ _
-
--- The initializer and the projection can specialize different convertible tails.
-advance : ∀ {Γ js xs k B D} T (p : Select k js) → In (assume Γ) B D →
-          In Γ (B [ pick p xs ]) (D [ Get on k (Rec on js T xs) ])
-advance {js = js} {xs} {k} {D = D} T p eq = trans (substIn (single (pick p xs)) (supply _) eq)
-  (instances (single (pick p xs)) (single (Get on k (Rec on js T xs))) D
-    (λ { zero → raw (back (step (projectβ p (stayFields xs)))) ; (suc _) → raw equal }))
-
-Selection : Context → (js : List Nat) → Fields (slots js) → Nat → Term → Set
-Selection Γ js xs k A = Σ (Select k js) (λ p → Γ ⊢ pick p xs ∶ A)
-
-selected : ∀ {Γ js xs k R S A} T → Entries on Γ js xs R →
-           Field on (Rec on js T xs) k S A → In (env Γ) R S → Formed Γ A →
-           Selection Γ js xs k A
-selected T complete head eq _ with disjoint eq
-... | ()
-selected T complete (next _) eq _ with disjoint eq
-... | ()
-selected T (value q v rest) head eq (atLevel _ a) with splitRow eq
-... | both refl (both types _) = q , convert v a types
-selected {xs = xs} T (value q v rest) (next f) eq a with splitRow eq
-... | both refl (both _ tails) = selected T rest f (advance {xs = xs} T q tails) a
-
--- Peel conversions off the receiver. Its annotation must convert to the row
--- used for checking the entries and to the row used by the projection.
-fromLiteral : ∀ {Γ js xs k R S T A} → Γ ⊢ Rec on js T xs ∶ R →
-              Field on (Rec on js T xs) k S A → In (env Γ) R S → Formed Γ A →
-              Selection Γ js xs k A
-fromLiteral (convert r _ e) f eq a = fromLiteral r f (trans e eq) a
-fromLiteral (literal′ _ _ e _ entries) f eq a = selected _ entries f (trans (reverse e) eq) a
-
-projectionβ : ∀ {Γ js xs k T A} → Γ ⊢ Get on k (Rec on js T xs) ∶ A →
-              Selection Γ js xs k A
-projectionβ (convert t b eq) with projectionβ t
-... | p , v = p , convert v b eq
-projectionβ (get′ h r f) = fromLiteral r f (raw equal) (fieldFormed h (get′ h r) f)
-
-computes : ∀ {Γ js xs k T A} → Γ ⊢ Get on k (Rec on js T xs) ∶ A →
-           Σ Term (λ v → Both (One (Get on k (Rec on js T xs)) v) (Γ ⊢ v ∶ A))
-computes t with projectionβ t
-... | p , v = _ , both (contractGet p) v
-
-preserves : ∀ {Γ js xs k T A} → Γ ⊢ Get on k (Rec on js T xs) ∶ A →
-            (p : Select k js) → Γ ⊢ pick p xs ∶ A
-preserves {xs = xs} t p with projectionβ t
-... | q , v rewrite agrees p q xs = v
+open import RawProjection true public
+open import RawPreservation true using (preserve; preserveSteps; Reduce; asEquation; letR; annotationR;
+                                       entryR; pastEntry; atEntry; receiverR; projectR)
 
 module Example where
   -- A : U 0, x : A. Declare Carrier, transform, item. Supply them in reverse.
   Γ = param (param nil (U 0)) (var 0)
+  valid : Valid Γ
+  valid = param✓ (param✓ nil✓ (universe′ 0)) (variable′ hereP)
+
   R = RCons on 10 (U 0) (RCons on 20 (Pi (var 0) (var 1)) (RCons on 30 (var 1) (RNil on)))
   row : ∀ {Δ} → Row on Δ (10 ∷ 20 ∷ 30 ∷ []) R 1
   row = column (miss (λ ()) (miss (λ ()) none)) (universe′ 0)
@@ -120,8 +71,36 @@ module Example where
                               (get′ row (variable′ hereP) (next (next head)))
 
   after-call : Γ ⊢ var 0 ∶ Get on 10 r
-  after-call = preserves (betaTyped (param✓ (param✓ nil✓ (universe′ 0)) (variable′ hereP))
-                         (apply′ function receiver)) item
+  after-call = preserveSteps valid (apply′ function receiver)
+    (beta (stay _) (stay _) then projectβ item (stayFields xs) then stop)
+
+  -- Reducing the last written entry changes both later declaration types.
+  alias = Let (U 0) (var 1) (var 0)
+  before = Rec on keys annotation (var 0 ▹ idA ▹ alias ▹ end)
+  start : Γ ⊢ before ∶ R
+  start = convert (literal′ row (let′ (universe′ 1) (table′ row) (variable′ hereD)) expose cover
+    (value carrier a (value method m (value item (convert (variable′ hereP) a eq) complete))))
+    (table′ row) expose
+    where
+      a : Γ ⊢ alias ∶ U 0
+      a = let′ (universe′ 0) (variable′ (skipP hereP)) (variable′ hereD)
+      eq : In (env Γ) (var 1) alias
+      eq = reverse (asEquation letR)
+      m : Γ ⊢ idA ∶ Pi alias (ren suc alias)
+      m = convert (lambda (variable′ (skipP hereP)) (variable′ (skipP (skipP hereP))) (variable′ hereP))
+        (product a (renameTyped weakenP a)) (localPi eq (renameIn suc (λ p → unfold (pastVar p)) eq))
+
+  change : Reduce (env Γ) before r
+  change = entryR (pastEntry (pastEntry (atEntry letR)))
+
+  after-entry : Γ ⊢ Get on 30 r ∶ Get on 10 before
+  after-entry = preserve valid (get′ row start (next (next head))) (receiverR change)
+
+  after-lookup : Γ ⊢ var 0 ∶ Get on 10 before
+  after-lookup = preserve valid after-entry (projectR item)
+
+  after-annotation : Γ ⊢ Rec on keys R xs ∶ annotation
+  after-annotation = preserve valid literal-ok (annotationR letR)
 
   duplicate : ∀ {i} → Row on Γ (10 ∷ 10 ∷ [])
     (RCons on 10 (U 0) (RCons on 10 (var 0) (RNil on))) i → Empty
