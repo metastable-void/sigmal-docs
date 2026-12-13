@@ -753,9 +753,34 @@ The selectors are bound variables in the proof. Sigmal code projects directly fr
 
 #### Reading a recursive answer
 
-The [projection proof](../../examples/RecordChildren.agda) works directly on the generated record literal. In `PairTree`, the source path `right.child` corresponds to the answer path `right`. Reading `ih.right` returns `rec f.right.child`. Trying to read `ih.right.child` goes past the answer. When the entire field supplies one direct child, the empty path returns the answer itself.
+To find the hypothesis for a recursive call, walk from the constructor field to the child. At each record, keep the key if at least two fields contribute answers. Omit it if only one contributes. Count the contributing fields at that record, even when one field contains several children.
 
-For any path to an answer, the proof identifies the recursive call and its type at that path. Substituting the caller’s arguments throughout the result and then projecting gives the same term and type as projecting first and substituting into that leaf. The [function example](../../examples/RecordFunctionReplay.agda) supplies `z` for the argument `a` and reads `right`. Writing `r = f z`, the result is `rec (S r.index) r.right`. Both projections use `f z`.
+For example, suppose a frame contains a nonrecursive `tag` and the three children below. Both `left` and `right` contribute. Inside each of them, only `child` contributes.
+
+| Child | Answer |
+| --- | --- |
+| `f.left.child.left` | `ih.left.left` |
+| `f.left.child.right` | `ih.left.right` |
+| `f.right.child` | `ih.right` |
+
+The [lookup proof](../../examples/RecordAnswerPaths.agda) starts at any recursive position selected in the declaration. It computes the answer path and proves that looking up its keys reaches that position. Sibling keys are distinct, so an earlier field cannot hide a later one. Within one record tree, distinct recursive field positions have distinct answer paths. No such path extends another. A function field can select many children at one position, so the [function arguments](#when-a-function-returns-a-record-of-children) still matter. The [tests](../../examples/RecordChildReplay.agda) check the table above as well as the cases of no children and a single child.
+
+The path ends at the recursive result. If the result itself is a record, ordinary projections can continue from there. With the [earlier definitions of `PairTree`, `join` and `add`](#recursive-children-inside-nested-fields), this expression counts three leaves.
+
+```sigmal
+Stats = &{ leaves : Nat; };
+stats = \ (t : PairTree) -> Stats = ^ t {
+    End => &{ leaves = 1; };
+    Branch(f) => &{
+        leaves = add (stats f.left.child).leaves (stats f.right.child).leaves;
+    };
+};
+(stats (join PairTree.End (join PairTree.End PairTree.End))).leaves
+```
+
+In the branch, `(stats f.right.child).leaves` becomes `ih.right.leaves`. The path `right` selects an answer of type `Stats`. Its `leaves` field supplies the number.
+
+The [projection proof](../../examples/RecordChildren.agda) works directly on the generated record literal. Substituting the caller’s arguments throughout the result and then projecting gives the same term and type as projecting first and substituting into that leaf. The [function example](../../examples/RecordFunctionReplay.agda) supplies `z` for the argument `a` and reads `right`. Writing `r = f z`, the result is `rec (S r.index) r.right`. Both projections use `f z`.
 
 This proof covers a fixed tree of fields under the argument binders. The finite function checker still lacks general record terms and conversion rules for projections. An arbitrary alternation of functions and records remains outside this test.
 

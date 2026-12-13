@@ -10,6 +10,7 @@ open import FunctionConversion using (U)
 open import FunctionBinders using (result; bind)
 open import RecordFieldComparison using (Attempt; done; invalid; pending; andThen)
 open import PositiveFields using (left; right; key; tag)
+open import RecordAnswerPaths using (module Search)
 open import RecordChildren using (Frame; leaf; row; apply; select; module Open)
 
 kind = result (U 0)
@@ -96,6 +97,28 @@ module PairTree where
   nested = pair (pair (leaf (var 0)) (leaf (var 1))) (row [])
   nested-bundle : types 0 nested ≡ done (expected (var 2) (var 1) (var 0))
   nested-bundle = refl
+  -- Original path and answer path for each selected position.
+  routes : (a : Frame) → Attempt (List (Search.PathPair base 0 kind 0 a))
+  routes a = andThen (Open.derive base 0 kind 0 a 0) λ d → done (Search.table base 0 kind 0 a d)
+
+  none : routes (one tag (leaf (var 1))) ≡ done []
+  none = refl
+  singleton : routes (one key (leaf (var 0))) ≡ done ((key ∷ [] , []) ∷ [])
+  singleton = refl
+  only-left : routes nested ≡ done
+    (((left ∷ left ∷ []) , left ∷ []) ∷ ((left ∷ right ∷ []) , right ∷ []) ∷ [])
+  only-left = refl
+
+  -- The tag contributes nothing. Both keys repeat below the left field.
+  mixed : Frame
+  mixed = row ((tag , leaf (var 1)) ∷ (left , one key (pair (leaf (var 1)) (leaf (var 2)))) ∷
+               (right , one key (leaf (var 3))) ∷ [])
+  repeated-keys : routes mixed ≡ done
+    (((left ∷ key ∷ left ∷ []) , left ∷ left ∷ []) ∷
+     ((left ∷ key ∷ right ∷ []) , left ∷ right ∷ []) ∷
+     ((right ∷ key ∷ []) , right ∷ []) ∷ [])
+  repeated-keys = refl
+
   negative : types 0 (one key (leaf (Pi (var 0) (var 1)))) ≡ invalid
   negative = refl
   reduced = one key (leaf (App (Lam (U 0) (U 0) (var 0)) (var 0)))
@@ -193,3 +216,22 @@ module Uniform where
   keep-tag = refl
   changed-tag : types 2 ≡ invalid
   changed-tag = refl
+
+-- The path to the right answer ends before the projection on Stats.
+module RecordResult where
+  open import Agda.Builtin.Nat using (_+_)
+  open PositiveFields.PairTree using (Tree; end; join; module Elim)
+
+  record Stats : Set where
+    constructor count
+    field leaves : Nat
+  open Stats
+
+  module Count = Elim (λ _ → Stats) (count 1)
+  open Count.Hypotheses
+
+  stats : Tree → Stats
+  stats = Count.elim (λ _ ih → count (leaves (onLeft ih) + leaves (onRight ih)))
+
+  three : leaves (stats (join end (join end end))) ≡ 3
+  three = refl
