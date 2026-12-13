@@ -426,7 +426,27 @@ After opening `s`, the reference to `r.P` must cross two more binders. Its domai
 
 When a caller supplies a literal, the checker matches its initializers by key. The same lookup that identifies the variable for a key proves which initializer replaces it. Substituting the initializers into the variable’s type gives the field type with every earlier dependency filled in. The proof extends this substitution to any checked client term and its type. It covers outer arguments and references under function binders.
 
-This representation covers direct projections of a record variable at resolved keys. The [nested projection proof](kernel-inductives.md#checking-the-path-to-each-child) opens an entire path to a leaf when generating recursive calls. The finite function checker still has no term for a whole record. It cannot pass `d` on to another function, project from a call result, or compare `d` with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
+This representation covers direct projections of a record variable at resolved keys. The [nested projection proof](kernel-inductives.md#checking-the-path-to-each-child) opens an entire path to a leaf when generating recursive calls.
+
+### Passing an unknown record to a function
+
+Let `f : R → R` and `d, e : R`. What type can a caller give `(f d).default`? The result depends on the record that `f` returns. Even a function of type `R → R` can ignore its argument and return `e`.
+
+The [receiver proof](../../examples/RecordReceivers.agda) takes one checked declaration in a fixed context. It uses the [selector construction for recursive children](kernel-inductives.md#when-a-function-returns-a-record-of-children) with no leading arguments. For this declaration the finite function checker works under three assumptions.
+
+```text
+R        : U 1
+A        : (r : R) → U 0
+default  : (r : R) → A r
+```
+
+For any such finite telescope, assume a carrier at the maximum field level, zero for an empty telescope. Introduce one selector per field in declaration order. Its result type replaces each earlier field with the corresponding selector applied to the same `r`. The proof checks this context and shows that substituting these applications for the [field variables](#checking-projections-before-the-caller-supplies-a-record) preserves typing. A lookup by key picks the same position on both paths. The receiver can be any checked term of the carrier type.
+
+With the three assumptions above, `default y` checks at `A x` exactly when the two records `y` and `x` convert. If `y` and `x` convert, so do `A y` and `A x`. Conversely, if `default y` has both types, uniqueness of types gives the same conversion. Since [`A` is opaque](kernel.md#comparing-applications-of-an-assumed-function), their arguments must convert. So `(f d).default` checks at `(f d).A`. For opaque `f` and distinct variables `d` and `e`, it fails at both `d.A` and `(f e).A`. If `f` is the identity, the check against `d.A` succeeds after one β step.
+
+A definition of `A` can ignore its argument. In that case the types can agree for different receivers. To relate a particular implementation to a literal, the proof requires each selector application to convert to its matching initializer. For example, take `R = U 0`. For each `X : U 0`, let `A X` be `X → X` and `default X` the identity on `X`. Both selectors compute by β reduction. A client checked with the field variables can use the literal’s initializers at the type expressed with these projections, even when the literal lists `default` first.
+
+These assumptions are local to the proof. They give no fresh identity to a structural record type. They do not by themselves implement the [literal reduction rule](#formation-introduction-and-projection) for arbitrary records or equate an unknown receiver with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
 
 ### Checking a function that projects one field
 
