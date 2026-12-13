@@ -262,7 +262,7 @@ A [quoted identifier](core/source-tokens.md#quoted-identifiers) can name a bindi
 
 The model represents a resolved binding and a known number separately. A known number can supply a copied or static argument. For moves and borrows, the model expects the caller to give any temporary a binding so it can track ownership.
 
-For an [immediate borrow of part of an allocation](#checking-the-actual-sources-at-a-call), the model takes the live owner, base and length as `Arg::Window`. The caller establishes permission and bounds for that part. The model checks that each local interval fits before translating it to allocation offsets. This case requires concrete offsets and lengths. For a [separately bound view](#borrowing-through-two-named-views), the model also checks the window against the loan held by that binding.
+For an [immediate borrow of part of an allocation](#checking-the-actual-sources-at-a-call), the model takes the live owner, base and length as `Arg::Window`. The caller establishes permission and bounds for that part. The window has a concrete base and length. A local request can use [a symbolic start or count](#checking-symbolic-byte-offsets). For a [separately bound view](#borrowing-through-two-named-views), the model also checks the window against the loan held by that binding.
 
 The model keeps the owner live until the loan ends, even for a zero-byte view. It also conservatively rejects an exclusive borrow of the whole owner during that time. Dropping a ticket for a pending operation leaves its loan with the executor until completion or confirmed cancellation.
 
@@ -273,6 +273,19 @@ Use `narrowed = Option.None Extent` to retain the entire range the call borrowed
 The [`twice` example](#a-callback-with-the-right-type-and-the-wrong-permissions) runs its callback twice on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. A callee that takes `fire` and runs it once passes. The caller can no longer run `fire` after either outcome. A callee that moves the handle into its callback can accept either `inspect` or `consume`. The caller loses the handle in both cases.
 
 With `Kept`, passing either `stash` or `inspect` to `keep` leaves the handle borrowed by the result. Dropping the loan on failure would break that contract. With `Released`, `measure` can run `stash` and release its view before returning. The caller can then move the handle. In a nested call, `scoped` passes `log` to `work`, which passes `tap` to `log`. Calling `tap` needs exclusive access. Even if `work` offers that access, `log` must take it to run `tap`.
+
+#### Checking symbolic byte offsets
+
+A caller asks for `n` bytes at offset `i` in a five-byte window. Even if the caller knows that the request misses every other loan, it must still establish `i + n ≤ 5`. When `n = 0`, this checks whether the empty interval starts in the window or at its end.
+
+The [caller model](../examples/usage-contracts.rs) checks the sum directly for numerals. Otherwise it looks up a checked bound for that start, count and window length. The caller supplies these arithmetic facts using resolved bindings. A fact about `i` and `n` in a five-byte window applies at any base, provided the window itself fits. A four-byte window needs its own bound.
+
+Now take two such windows in one allocation. A shared loan covers one byte at local offset `i` in the first. A write needs one byte at local offset `j` in the second.
+
+- With the same base, a proof that the two local ranges are disjoint suffices. [Adding the same base](../examples/ViewOffsets.agda) preserves and reflects overlap.
+- With bases 3 and 5, the caller needs evidence about `3 + i` and `5 + j`. The choices `i = 4` and `j = 2` satisfy both bounds and designate byte 7 twice.
+
+The model records the base with each symbolic range, including a narrower loan retained only on failure. It cancels a common base when comparing two symbolic ranges. Otherwise it looks for evidence about the exact translated pair. At a branch join, only facts established on both paths survive.
 
 #### Waiting before returning a view
 
@@ -300,7 +313,7 @@ At a join, keep the permissions both paths establish and the outstanding obligat
 | At the end of the arms | After the join |
 | --- | --- |
 | One path moved a handle | The continuation cannot use that binding. |
-| Only one path established copyability or proved two ranges disjoint | The continuation needs its own evidence to rely on that fact. |
+| Only one path established copyability, a bound, or disjointness | The continuation needs its own evidence to rely on that fact. |
 | A returned view borrows `a` on one path and `b` on the other | Both owners stay lent, as in an [either-source contract](#a-shared-view-with-either-of-two-sources). |
 | A local view leaves scope in one arm | End its release loan when the view is released. |
 | A local handle to a pending write leaves scope in one arm | The executor keeps the loan. The storage must stay live. |
@@ -309,7 +322,7 @@ A callback selected by a branch needs a contract justified on both paths. In the
 
 Completing an operation on just one path leaves a possible pending use. The model tracks live handles individually and groups abandoned operations. It releases the group only when the target establishes [quiescence for the entire group](region-borrows.md#when-a-pending-operation-releases-a-borrow). A real executor can keep the individual requests and release each loan as its request completes.
 
-For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. Compare the entire state, including copy permissions, disjointness evidence, and callback contracts. Losing a callback contract alone can make the next iteration fail. The model uses a fixed set of binding and range identities. Permissions can only disappear, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
+For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. Compare the entire state, including copy permissions, proofs of bounds and disjointness, and callback contracts. Losing a callback contract alone can make the next iteration fail. The model uses a fixed set of binding and range identities. Permissions can only disappear, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
 
 The model can follow [a view into a closure](owned-fields.md#when-a-returned-closure-holds-a-loan) because it knows which value receives the view. For an ordinary call, `keeps` leaves a moved parameter and its loans with the caller on the specified outcome. If the callee takes a ticket, the model transfers the pending loan to the executor. The model rejects moving a view away from the caller or copying it into a call when it cannot track the destination of its loans. A general checker needs the callee’s checked account of where those loans go.
 
@@ -480,7 +493,7 @@ A caller who can establish that the result has at least two bytes may borrow its
 
 The [offset proof](../examples/ViewOffsets.agda) gives the exact bound when the contract permits every subview of either input with at least `n` bytes. Assume at least one result satisfies the contract. A local interval `[i,j)` fits every permitted result exactly when `j ≤ n`. To see why, shorten any permitted result to its first `n` bytes. That prefix still satisfies the contract. With no positive length guarantee, only `[0,0)` fits every possibility. Checking the actual length can establish a stronger bound for one call.
 
-The [Rust model](../examples/usage-contracts.rs) takes the checked two-byte window separately from the two four-byte loans. It assumes that the producer accounted for the actual source. It checks each loan the binding holds, including those retained across a branch join. Each loan must grant the requested access unconditionally until release. For a window `[i,j)`, each retained range must have a known length of at least `j` bytes. That check alone cannot establish the result’s length. These checks can conservatively reject a view with an unrelated retained loan. The model still requires a single loan for an exclusive reborrow.
+The [Rust model](../examples/usage-contracts.rs) takes the checked two-byte window separately from the two four-byte loans. It assumes that the producer accounted for the actual source. It checks each loan the binding holds, including those retained across a branch join. Each loan must grant the requested access unconditionally until release. For a window `[i,j)`, the model requires concrete endpoints for every retained range and a length of at least `j` bytes. That check alone cannot establish the result’s length. These checks can conservatively reject a view with an unrelated retained loan. The model still requires a single loan for an exclusive reborrow.
 
 A further test passes a choice between `a` and `b` to a second chooser along with `c`. Dropping a ticket for a pending read through the second result keeps all three owners live. Once the executor confirms quiescence, the caller can release the views from child to parent.
 

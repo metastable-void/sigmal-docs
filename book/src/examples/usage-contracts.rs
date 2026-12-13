@@ -1,7 +1,6 @@
 //! A call-site model of published usage contracts.
 //! Run with `rustc --edition=2021 --test usage-contracts.rs -o check-usage && ./check-usage`.
-// shortcut: use supplied disjointness facts for possibly nonempty symbolic ranges
-// until the model can derive the facts from the producer and caller.
+// shortcut: take checked arithmetic facts as inputs until the model can derive them.
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,7 +234,8 @@ impl Arg {
 enum Range {
     // Both bounds refer to one owner, even when the call used a local offset.
     Known(u64, u64),
-    Named(Arg, Arg),
+    // Base, local start and count. At least one of the latter two is symbolic.
+    Named(u64, Arg, Arg),
 }
 
 impl Range {
@@ -246,13 +246,19 @@ impl Range {
     fn length(self) -> Option<u64> {
         match self {
             Self::Known(start, end) => Some(end - start),
-            Self::Named(_, Arg::Number(count)) => Some(count),
-            Self::Named(_, _) => None,
+            Self::Named(_, _, Arg::Number(count)) => Some(count),
+            Self::Named(_, _, _) => None,
         }
     }
 }
 
 fn pair(a: Range, b: Range) -> (Range, Range) {
+    // Adding a common base preserves and reflects overlap.
+    let (a, b) = match (a, b) {
+        (Range::Named(x, i, n), Range::Named(y, j, m)) if x == y =>
+            (Range::Named(0, i, n), Range::Named(0, j, m)),
+        pair => pair,
+    };
     (a.min(b), a.max(b))
 }
 
@@ -347,6 +353,8 @@ struct Caller {
     moved: BTreeMap<&'static str, bool>,
     copyable: BTreeSet<&'static str>,
     loans: Vec<Held>,
+    /// Checked inequalities start + count <= window length.
+    fits: BTreeSet<(Arg, Arg, u64)>,
     /// Pairs of ranges the caller has proved to share no byte.
     disjoint: BTreeSet<(Range, Range)>,
     /// Each function's contract and the permission needed to invoke it.
@@ -434,9 +442,12 @@ impl Caller {
                     let (i, n) = match (args[start], args[count]) {
                         (Arg::Number(i), Arg::Number(n)) => (i, n),
                         (Arg::Window { .. }, _) | (_, Arg::Window { .. }) => return Err("a window is not a number"),
-                        // shortcut: symbolic offsets need disjointness evidence relative to the translated base.
-                        _ if length.is_some() => return Err("a window needs concrete offsets"),
-                        (i, n) => return Ok((owner, Some(Range::Named(i, n)))),
+                        (i, n) => {
+                            if length.is_some_and(|size| !self.fits.contains(&(i, n, size))) {
+                                return Err("a symbolic byte range needs a window bound");
+                            }
+                            return Ok((owner, Some(Range::Named(base, i, n))));
+                        }
                     };
                     let end = i.checked_add(n).ok_or("a byte range wraps")?;
                     if length.is_some_and(|size| end > size) { return Err("a byte range exceeds its window"); }
@@ -527,6 +538,7 @@ impl Caller {
             *moved |= other.moved[name];
         }
         state.copyable.retain(|name| state.moved.contains_key(name) && other.copyable.contains(name));
+        state.fits.retain(|p| other.fits.contains(p));
         state.disjoint.retain(|p| other.disjoint.contains(p));
         // shortcut: require identical checked summaries until the model checks common wrappers.
         state.functions.retain(|name, summary| {
@@ -1090,10 +1102,10 @@ mod tests {
         assert_eq!(first.call(&begin, &["a", "j", "m"], "q").unwrap_err(), "a is borrowed by p");
         assert_eq!(first.apply(&begin, &[Binding("a"), Number(0), Number(1)], "q").unwrap_err(), "a is borrowed by p");
         first.apply(&begin, &[Binding("a"), Number(0), Number(0)], "empty").unwrap();
-        first.disjoint.insert(pair(Range::Named(Binding("i"), Binding("n")), Range::Known(0, 1)));
+        first.disjoint.insert(pair(Range::Named(0, Binding("i"), Binding("n")), Range::Known(0, 1)));
         first.apply(&begin, &[Binding("a"), Number(0), Number(1)], "q").unwrap();
         // The proof names the two ranges, in either order.
-        first.disjoint.insert(pair(Range::Named(Binding("j"), Binding("m")), Range::Named(Binding("i"), Binding("n"))));
+        first.disjoint.insert(pair(Range::Named(0, Binding("j"), Binding("m")), Range::Named(0, Binding("i"), Binding("n"))));
         let (both, _) = first.call(&begin, &["a", "j", "m"], "q").unwrap();
         // It says nothing about a third range or about the whole owner.
         assert_eq!(both.call(&begin, &["a", "i", "m"], "r").unwrap_err(), "a is borrowed by p");
@@ -1148,10 +1160,10 @@ mod tests {
         start.copyable.extend(["i", "n", "j", "m"]);
         let mut proven = start.clone();
         proven.copyable.insert("x");
-        proven.disjoint.insert(pair(Range::Named(Binding("i"), Binding("n")), Range::Named(Binding("j"), Binding("m"))));
+        proven.disjoint.insert(pair(Range::Named(0, Binding("i"), Binding("n")), Range::Named(0, Binding("j"), Binding("m"))));
         let mut reversed = proven.clone();
         reversed.disjoint.clear();
-        reversed.disjoint.insert(pair(Range::Named(Binding("j"), Binding("m")), Range::Named(Binding("i"), Binding("n"))));
+        reversed.disjoint.insert(pair(Range::Named(0, Binding("j"), Binding("m")), Range::Named(0, Binding("i"), Binding("n"))));
         assert_eq!(proven.join(&reversed).unwrap(), proven);
         for met in [proven.join(&start).unwrap(), start.join(&proven).unwrap()] {
             assert!(met.call(&contract(&[Use::Copy], &[]), &["x"], "copy").is_err());
@@ -1967,6 +1979,79 @@ mod tests {
         assert!(empty.call(&contract(&[Use::Move], &[]), &["a"], "m").is_err());
         assert!(call(a(4), a(8), 5, 0).is_err());
         assert!(call(a(u64::MAX), a(8), 0, 0).is_err());
+    }
+
+    #[test]
+    fn symbolic_windows_need_containment_even_for_zero_bytes() {
+        let mut caller = owner(&["a", "i", "n"]);
+        caller.copyable.extend(["i", "n"]);
+        let read = contract(&bytes(Shared), &[(0, Shared)]);
+        let (i, n) = (Binding("i"), Binding("n"));
+        let at = |base, length| Arg::Window { owner: "a", base, length };
+        let get = |s: &Caller, length, count| s.apply(&read, &[at(3, length), i, count], "v");
+        let mut checked = caller.clone();
+        checked.fits.insert((i, n, 5));
+        get(&checked, 5, n).unwrap();
+        get(&checked.join(&checked).unwrap(), 5, n).unwrap();
+        assert!(checked.apply(&read, &[at(3, 5), n, i], "v").is_err());
+        assert!(get(&checked, 4, n).is_err());
+        assert!(get(&checked, 5, Number(0)).is_err());
+        assert!(checked.apply(&read, &[at(u64::MAX, 5), i, n], "v").is_err());
+        for joined in [caller.join(&checked), checked.join(&caller)] {
+            assert!(get(&joined.unwrap(), 5, n).is_err());
+        }
+
+        checked.fits.insert((i, Number(0), 5));
+        let (mut empty, _) = get(&checked, 5, Number(0)).unwrap();
+        empty.apply(&contract(&bytes(Exclusive), &[]), &[at(3, 5), Number(0), Number(5)], "w").unwrap();
+        assert!(empty.release("a").is_err());
+    }
+
+    #[test]
+    fn a_common_base_preserves_a_local_proof_but_different_bases_can_alias() {
+        let mut caller = owner(&["a", "i", "j"]);
+        caller.copyable.extend(["i", "j"]);
+        let (i, j, one) = (Binding("i"), Binding("j"), Number(1));
+        caller.fits.extend([(i, one, 5), (j, one, 5)]);
+        let at = |base| Arg::Window { owner: "a", base, length: 5 };
+        let mut read = contract(&bytes(Shared), &[(0, Shared)]);
+        read.failure = read.success.clone();
+        let (mut held, failed) = caller.apply(&read, &[at(3), i, one], "v").unwrap();
+        assert_eq!(held, failed);
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |s: &Caller, b| s.apply(&write, &[at(b), j, one], "w");
+        assert!(put(&held, 3).is_err());
+        // i = 4 and j = 2 satisfy these facts. 3 + i and 5 + j both designate byte 7.
+        let apart = |x, y| pair(Range::Named(x, i, one), Range::Named(y, j, one));
+        held.disjoint.insert(apart(0, 0));
+        put(&held, 3).unwrap();
+        assert!(put(&held, 5).is_err());
+        held.disjoint.insert(apart(3, 6));
+        put(&held, 6).unwrap();
+        assert!(put(&held, 5).is_err());
+        assert_eq!(apart(0, 0), apart(3, 3));
+        let sub = Arg::Window { owner: "v", base: 0, length: 1 };
+        assert!(held.apply(&read, &[sub, Number(0), one], "child").is_err());
+    }
+
+    #[test]
+    fn a_symbolic_result_keeps_its_base_on_failure() {
+        let mut caller = owner(&["a", "i"]);
+        caller.copyable.insert("i");
+        let (i, one) = (Binding("i"), Number(1));
+        let mut keep = contract(&[borrow(Exclusive), Use::Copy, Use::Copy], &[]);
+        keep.failure.retains.push(Loan { from: 0, access: Shared, until: Until::Release,
+            narrowed: Some(Extent::Bytes { start: 1, length: 2 }) });
+        let args = [Arg::Window { owner: "a", base: 3, length: 5 }, i, one];
+        assert!(caller.apply(&keep, &args, "v").is_err());
+        caller.fits.insert((i, one, 5));
+        let (ok, mut fail) = caller.apply(&keep, &args, "v").unwrap();
+        let put = |s: &Caller| s.apply(&contract(&bytes(Exclusive), &[]), &[Binding("a"), Number(2), one], "w");
+        put(&ok).unwrap();
+        fail.disjoint.insert(pair(Range::Named(0, i, one), Range::Known(2, 3)));
+        assert!(put(&fail).is_err());
+        fail.disjoint.insert(pair(Range::Named(3, i, one), Range::Known(2, 3)));
+        put(&fail).unwrap();
     }
 
     #[test]

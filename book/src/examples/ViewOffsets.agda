@@ -2,13 +2,14 @@
 
 module ViewOffsets where
 
-open import WellFounded using (N; _≤_; z≤; s≤; reflexive; transitive; _≡_; refl)
+open import WellFounded using (N; zero; suc; _≤_; z≤; s≤; predecessors; reflexive; transitive; _≡_; refl)
 open WellFounded.DivisionEquation using (_+_)
 open import FunctionConversion using (Empty; Both; both)
 open import FunctionChecking using (Decide; yes; no)
 open import IntegerTails using (left-bound; add-bound)
-open import SignedResidues using (assoc)
-open import ByteRanges using (Range; span; Within; subrange; fromView; decide≤; module ReturnedView)
+open import SignedResidues using (assoc; zeroLeft; succLeft)
+open import ByteRanges using (Range; span; Within; subrange; fromView; decide≤; lengthFits;
+                              Member; inside; Common; byte; module ReturnedView)
 open Range
 open ReturnedView
 open View
@@ -38,6 +39,38 @@ protected r clear source fits = sufficient clear (reborrow r source fits)
 -- Two successive offsets and their sum locate the same storage.
 compose : ∀ v r t → slice (slice v r) t ≡ slice v (fromView (start r) t)
 compose (view o g p) r t rewrite assoc (start p) (start r) (start t) = refl
+
+-- Checking the local end is also necessary. Cancel the common base by
+-- comparing the lengths of the two ranges that begin there.
+localBound : ∀ b n r → Within (fromView b r) (span b n) → end r ≤ n
+localBound b n r (subrange _ hi) rewrite assoc b (start r) (length r) =
+  lengthFits {b} {end r} {b} {n} (subrange (reflexive b) hi)
+
+shiftMember : ∀ b {r i} → Member r i → Member (fromView b r) (b + i)
+shiftMember b {r} {i} (inside lo hi) = inside (add-bound b lo) upper
+  where
+  upper : suc (b + i) ≤ ((b + start r) + length r)
+  upper rewrite assoc b (start r) (length r) = add-bound b hi
+
+shift : ∀ b {r s} → Common r s → Common (fromView b r) (fromView b s)
+shift b (byte i x y) = byte (b + i) (shiftMember b x) (shiftMember b y)
+
+-- Move both ranges and their common byte back one place together.
+back : ∀ b r i → Member (fromView (suc b) r) (suc i) → Member (fromView b r) i
+back b r i (inside lo hi) rewrite succLeft b (start r) | succLeft (b + start r) (length r) =
+  inside (predecessors lo) (predecessors hi)
+
+unshift : ∀ b r s → Common (fromView b r) (fromView b s) → Common r s
+unshift zero r s (byte i (inside a b) (inside c d)) rewrite zeroLeft (start r) | zeroLeft (start s) =
+  byte i (inside a b) (inside c d)
+unshift (suc b) r s (byte zero (inside lo _) _) with transitive (left-bound (suc b) (start r)) lo
+... | ()
+unshift (suc b) r s (byte (suc i) x y) =
+  unshift b r s (byte i (back b r i x) (back b s i y))
+
+sameBase : ∀ {r s} → (Common r s → Empty) →
+           ∀ b → Common (fromView b r) (fromView b s) → Empty
+sameBase {r} {s} apart b c = apart (unshift b r s c)
 
 -- The contract permits any one subview of either source with length at
 -- least n. A single possible result suffices to rule out a vacuous claim.
