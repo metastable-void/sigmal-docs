@@ -71,7 +71,17 @@ The first profile's ASCII ordinary-symbol characters are shown below. A space in
 
 Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. At the start of an operand, a standalone `&`, `#`, `$`, or `@` followed by a brace introduces its specified brace form. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 
-For example, U+2118 (`℘`) is both a mathematical symbol and an `XID_Start` character. Thus `a℘b` is one alphanumeric name, while `+℘b` gives the symbolic name `+` followed by the alphanumeric name `℘b`. U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name. [Unicode 17 identifier data](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [Unicode 17 general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+Three of the 8,617 Unicode 17 symbol characters cannot start or extend a symbolic run. The alphanumeric and quoting rules take priority. [Identifier properties](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) · [General categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+
+| Scalar | Category | Where the token ends |
+| --- | --- | --- |
+| U+2118 `℘` | `Sm` | `a℘b` is one alphanumeric name. In `+℘b` the symbolic name ends after `+`. |
+| U+212E `℮` | `So` | `+℮b` gives `+` and `℮b`. Both `℮` and `℘` can start or continue an alphanumeric name. |
+| U+0060 (backtick) | `Sk` | In `` +`->` `` the `+` ends before the opening backtick. The [quoted name](#quoted-identifiers) is a second token. |
+
+An implementation can check its tables by counting the scalars that can occur in a symbolic run. The 20 ASCII characters above and 8,606 non-ASCII characters give 8,626 in total.
+
+U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name.
 
 Scan the maximal run first. `=`, `->`, and `=>` are reserved only when the whole run has exactly that spelling. The ordinary symbol alphabet includes `=` as a constituent of longer names. A token following an alphanumeric identifier starts its own run.
 

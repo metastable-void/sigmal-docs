@@ -6,7 +6,7 @@ A numeral’s spelling determines its exact magnitude. Its expected type determi
 
 A numeral starts with an ASCII digit. The prefixes `0b`, `0o`, and `0x` select binary, octal, and hexadecimal. Every other numeral starts in decimal. A digit sequence contains at least one digit valid for its base. Hex digits include `a` through `f` and `A` through `F`. A single underscore may separate two digits in the same sequence. Ignore the underscores when computing the value. Leading zeros leave the base unchanged.
 
-Reject a numeral if the next scalar has the `XID_Continue` property and the grammar cannot consume it. In `f 42ms`, the joined suffix makes the numeral malformed. In `f 42 ms`, the call has two arguments. An identifier that starts with a letter can contain digits, as in `x42`. [Identifier properties](source-tokens.md#source-text-and-bare-names)
+Reject a numeral if the next scalar has the `XID_Continue` property and the grammar cannot consume it. In `f 42ms`, the joined suffix makes the numeral malformed. In `f 42 ms`, the call has two arguments. The same test applies to [Unicode symbols that can continue a name](source-tokens.md#classifying-a-symbolic-run). Reject `42℮` as one malformed numeral. In `42⊕`, the numeral ends before `⊕`. An identifier that starts with a letter can contain digits, as in `x42`. [Identifier properties](source-tokens.md#source-text-and-bare-names)
 
 | Source | Interpretation |
 | --- | --- |
