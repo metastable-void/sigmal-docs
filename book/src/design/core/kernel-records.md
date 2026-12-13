@@ -501,7 +501,7 @@ rebuild = \ (r : Packet) -> Packet = make r.n r.items;
 
 Projecting `(rebuild r).n` reduces to `r.n`. Projecting `(rebuild r).items` reduces to `r.items` at type `Vec Nat r.n`. The length and vector can both be unknown. More generally, at each field the rebuilt literal projects to the original initializer `r.key`. Substituting its earlier projections in the field type gives the same type as projecting directly from `r`. The [Agda proof](../../examples/RecordRebuild.agda) checks this for every position in a finite dependent record whose field types live in one universe.
 
-The [joint typing proof](../../examples/RecordCorrespondence.agda) also covers a copy at a different declaration `S`. Suppose every field of `S` has a matching projection from `R` at a fresh receiver. Given `r : R`, a literal that lists those projections of `r` in `S`’s order checks at `S`. This explicit copy may leave out fields. To change only the annotation on an existing literal and keep all its entries, the proof requires [correspondence in both directions](#comparing-declarations-through-a-fresh-receiver). That accounts for every initializer, including any that the caller never projects.
+The [joint typing proof](../../examples/RecordCorrespondence.agda) also covers a copy at a different declaration `S`. Suppose every field of `S` has a matching projection from `R` at a fresh receiver. Given `r : R`, a literal that lists those projections of `r` in `S`’s order checks at `S`. This explicit copy may leave out fields. To change only the annotation on an existing literal and keep all its entries, the proof requires [correspondence in both directions](#comparing-declarations-through-a-fresh-receiver). That accounts for every initializer, including any that the caller never projects. The [ownership checker](../owned-fields.md#moving-one-field-of-a-record) still distinguishes a copy from a move of an owned field.
 
 A client holding `v : F r.n` can return it directly at `F ((rebuild r).n)` for any `F : Nat -> $ { 0 }`. The two lengths convert. Given an arbitrary `P : Packet -> $ { 0 }` and `v : P r`, returning `v` at `P (rebuild r)` fails. Conversion sees an opaque receiver on one side and a literal on the other. A witness of `Eq0 Packet r (rebuild r)` lets the caller transport `v` across that equality. If the receiver is already `make count xs`, both records reduce to literals with the same entries and reflexivity supplies the witness, even for unknown `count` and `xs`. [Sigmal example](../../examples/record-rebuild.sigmal) · [Equality and transport](indexed-elimination.md#equality-and-empty-elimination)
 
@@ -597,6 +597,16 @@ Expanding a local definition keeps the binder positions. Count from the innermos
 After expansion, a visible universe, product or record type answers the question immediately. Even if a field type contains a `let`, recognizing the record or ruling out a product costs zero contractions. For other terms the fixture tries [bounded reduction](#comparing-terms-after-reduction). A `let` that returns `T` needs one contraction in this example. An allowance of zero leaves that check incomplete.
 
 A positive answer supplies the level, the checked product or the checked record declaration, together with conversion from the original type. A negative answer rules out every convertible type of the requested form. Reduction and entry exchange preserve each of these outer forms, so the [conversion criterion](#comparing-literals-in-different-orders) precludes a different one. Both answers persist at larger allowances.
+
+### Comparing computed record types
+
+To compare two computed record types, expose a declaration from each and [match their fields](#comparing-declarations-through-a-fresh-receiver). Take `R = { X : U 0, Y : U 1 }` and `S = { Y : U 1, X : U 0 }`. The [alias fixture](../../examples/CompareAliases.agda) compares `let Z : U 2 = R in Z` with `(λ Z : U 2. Z) S`. At zero steps the check is incomplete. One step per request exposes both declarations, and the comparison succeeds. Exchanging the levels assigned to `X` and `Y` in `S` makes it fail even though the two records still inhabit `U 2`.
+
+The choice of declarations can affect the number of steps. It cannot change a completed verdict. Any two declarations exposed from the same type convert by the existing fixed-order rules. Their projections therefore correspond. If another choice of declarations gave a match, composing these correspondences would also give a match for the declarations the checker found.
+
+On success the original types inhabit the same exact universe. For a literal, the proof constructs a new literal with the other annotation and the same entries. For an arbitrary receiver, it [rebuilds the record](#rebuilding-a-record-from-its-projections) at the other type. The original receiver keeps its type in the fixed-order checker.
+
+A completed negative answer rules out a matching pair of exposed records in the current context. For example, an opaque type parameter `A` converts to itself, but comparing `A` with itself by this test fails because neither occurrence exposes a record.
 
 ## Why literal projection preserves types
 

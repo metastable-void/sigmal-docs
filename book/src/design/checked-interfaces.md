@@ -354,7 +354,7 @@ Suppose a producer supplies a type `T : $ { 1 }`. A consumer claims to return a 
 | Only an opaque assumption `T : $ { 1 }` | Reject the consumer. Its body would have to typecheck for an arbitrary such `T`. |
 | `T : $ { 0 } = $ { 0 };` | Reject the producer’s declaration. Its initializer lives in `$ { 1 }`. |
 
-The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/FunctionChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references.
+The [finite-kernel replay fixture](../examples/FunctionNormalization.agda) checks all four outcomes. Its input is the [ordered context, claimed result type, and result term](../examples/RawChecking.agda). It validates the needed declarations in order, checks that the result type has a universe, then checks the supplied term at that type. Opaque assumptions remain premises of the judgment. The fixture begins after decoding and resolving declaration references. The [record replay fixture](core/kernel-records.md#checking-a-complete-record-from-raw-terms) takes the same three inputs for calls that return a dependent projection.
 
 ### Replaying a product whose universe depends on an import
 
