@@ -420,12 +420,14 @@ module TreeFields where
   data Plain : Set where
     nat : Plain
     sort : Height → Plain
-    path : Nat → List Nat → Plain
+    -- In applied the argument has already checked, and the result level ignores it.
+    path applied : Nat → List Nat → Plain
 
   pattern ref i = path i []
 
   data Field : Set where
     ordinary : Plain → Field
+    family : Plain → Height → Field  -- A → U h
     children : List Plain → Field
     row : List Field → Field
 
@@ -437,15 +439,20 @@ module TreeFields where
   lookup _ _ = invalid
 
   -- Only the outer u occurs in a Height, so no row binder needs substitution.
-  typeAt : List Nat → Field → Result Height
-  typeAt [] (ordinary (sort h)) = ready h
-  typeAt (i ∷ is) (row fs) = lookup fs i >>= typeAt is
-  typeAt _ _ = invalid
+  project : List Nat → Field → Result Field
+  project [] f = ready f
+  project (i ∷ is) (row fs) = lookup fs i >>= project is
+  project _ _ = invalid
 
   levelOf : List Field → Plain → Result Height
   levelOf Γ nat = ready bottom
   levelOf Γ (sort h) = ready (next h)
-  levelOf Γ (path i is) = lookup Γ i >>= typeAt is
+  levelOf Γ (path i is) = lookup Γ i >>= project is >>= λ where
+    (ordinary (sort h)) → ready h
+    _ → invalid
+  levelOf Γ (applied i is) = lookup Γ i >>= project is >>= λ where
+    (family _ h) → ready h
+    _ → invalid
 
   boundedAt : ∀ e h → Result (∀ n → max (value h n) (value e n) ≡ value e n)
   boundedAt e h with bound? h e
@@ -509,6 +516,7 @@ module TreeFields where
   mutual
     fieldLevel : Height → List Field → Field → Result Level
     fieldLevel e Γ (ordinary a) = levelOf Γ a >>= λ h → ready (at h)
+    fieldLevel e Γ (family a h) = levelOf Γ a >>= λ d → ready (together (at d) (at (next h)))
     fieldLevel e Γ (children ds) = domains e Γ ds >>= λ _ → ready (at e)
     fieldLevel e Γ (row fs) = fieldLevels e Γ fs >>= λ hs → ready (maximum hs)
 
@@ -723,3 +731,39 @@ module TreeFields where
 
   misses-shift : levelsIn (next uniform) twoTypes (twice 1) ≡ invalid
   misses-shift = refl
+
+  -- r : { Shape : U u, P : Shape → U u }, s : r.Shape, x : r.P s, choose : r.P s → Self.
+  container = row (ordinary (sort uniform) ∷ family (ref 0) uniform ∷ [])
+  position : Nat → Plain
+  position i = applied i (1 ∷ [])
+  branch = ordinary (projected 0) ∷ ordinary (position 1) ∷ children (position 2 ∷ []) ∷ []
+
+  shared-family : levelsIn uniform (container ∷ onlyU) branch ≡
+                  ready (at uniform ∷ at uniform ∷ at uniform ∷ [])
+  shared-family = refl
+
+  stored-family : levelsIn uniform onlyU (container ∷ branch) ≡ invalid
+  stored-family = refl
+
+  raised-family : ∀ n → measured (next uniform) onlyU (row (container ∷ branch)) n ≡ ready (suc n)
+  raised-family n rewrite LevelModel.max-successor n | absorbs (≤-refl n)
+                      | LevelModel.max-successor n | absorbs (≤-refl n) = refl
+
+  bare-family : levelOf (container ∷ onlyU) (path 0 (1 ∷ [])) ≡ invalid
+  bare-family = refl
+
+  applied-type : levelOf (container ∷ onlyU) (applied 0 (0 ∷ [])) ≡ invalid
+  applied-type = refl
+
+  -- F : Nat → U u needs S u even when its domain lives at zero.
+  small-domain : within uniform onlyU (family nat uniform) ≡ invalid
+  small-domain = refl
+
+  large-domain : within (next uniform) onlyU (family (sort (next uniform)) bottom) ≡ invalid
+  large-domain = refl
+
+  small-result : levelOf (family (sort (next uniform)) bottom ∷ onlyU) (applied 0 []) ≡ ready bottom
+  small-result = refl
+
+  high-result : within uniform (family nat (next uniform) ∷ onlyU) (ordinary (applied 0 [])) ≡ invalid
+  high-result = refl

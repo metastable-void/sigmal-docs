@@ -393,7 +393,28 @@ After the first two arguments to `SplitTree.Step`, the [projection](kernel-recor
 
 The [storage fixture](../../examples/UniformFieldLevels.agda) follows projections from a parameter or earlier field through nested records to a field declared at a universe. In the type of `x`, the nearest binder is `r`. In the type of `choose`, the checker must look past `x` to reach `r`. Each projection uses the position of its key in that particular record. [Exchanging independent fields](kernel-records.md#exchanging-independent-fields) can change these positions.
 
-This check starts after key resolution. It computes a level only. It covers neither applications such as `r.F x` nor [levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record).
+This check starts after key resolution. It computes the level of a type and leaves conversion between types to the kernel.
+
+#### Applying a family from a record
+
+A record can specify a type of shapes `Shape` and a type of positions `P s` for each shape `s`. Here every branch stores a shape, a position in that shape, and a function that selects a child at any such position.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+Tree = \ (u : Nat) (r : &{ Shape : $ { u }; P : Shape -> $ { u }; }) -> $ { u } = #{
+    Leaf;
+    Branch : \ (s : r.Shape) (x : r.P s) (choose : r.P s -> Tree u r) -> Tree u r;
+};
+table = &{ Shape = Nat; P = \ (_s : Nat) -> $ { 0 } = Nat; };
+tree = Tree.Branch 0 table 0 7 (\ (_x : Nat) -> Tree 0 table = Tree.Leaf 0 table);
+^ tree { Leaf => tree; Branch(_, x, choose) => choose x; }
+```
+
+The caller supplies `r` once as a uniform parameter. Projecting `P` substitutes `r.Shape` for the earlier field `Shape`, so `r.P` accepts `s : r.Shape`. The result `r.P s` lives at level `u`. All three fields of `Branch` fit at `u`, including the function at `max(u, u)`. The example returns `Tree.Leaf 0 table`.
+
+If each branch stores its own `r`, the family needs level `S u`. The field `P` itself has type `Shape -> $ { u }` at level `max(u, S u)`, where `S` denotes successor. Even a field `F : Nat -> $ { u }` needs `S u`. In general, storing a function of type `A -> $ { h }` counts both the level of `A` and the successor of `h`.
+
+The [storage fixture](../../examples/UniformFieldLevels.agda) distinguishes a type projection from an application of a unary family. It assumes that the argument has checked and that the result level is independent of the argument. Only the level calculation can omit the argument. To check `choose x`, the kernel still needs the type of `x` to convert to the domain of `choose`. At level zero, for example, `P` could give `Nat` at shape zero and an empty type at shape one. [Levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) require a separate bound.
 
 ### Checking strict positivity
 
