@@ -165,15 +165,14 @@ module Replay (fuel : Nat) (Γ : Context) (family : Header) (p : Nat) (ctors : L
     formed : Formed context type
     formed = A.formed methods target
 
-  check : Result Checked
-  check with C.openCore fuel Γ family p ctors in eq
-  ... | C.invalid = C.invalid
-  ... | unavailable = unavailable
-  ... | unfinished = unfinished
-  ... | ready q =
+  finish : ∀ q → C.openCore fuel Γ family p ctors ≡ ready q → Result Checked
+  finish q eq =
     let module A = All Γ family q j
     in A.prepare fuel >>= λ g →
        A.check fuel ctors >>= λ ms → ready (checked q eq g ms)
+
+  check : Result Checked
+  check = C.withReady (C.openCore fuel Γ family p ctors) finish
 
   -- Each entry still has its own local constructor and motive.
   branch-types : Result (List Term)

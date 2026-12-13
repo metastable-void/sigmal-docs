@@ -567,7 +567,19 @@ The [proof](../../examples/FamilyBranches.agda) fixes the parameters and assumes
 
 Each branch was checked with its own constructor and a motive. Move its type into the common scope by renaming its constructor to the corresponding position and its motive to the shared binder. After the last branch, the eliminator takes the indices and the scrutinee. Recursive calls have this same function type, with the motive and branches already supplied. Check this type and the motive even when there are no constructors.
 
-The proof assumes that the caller has paired branches with constructors by key. Its chain of arrows depends on the order chosen for that list. Sigmal’s `elim` looks up branches by key, so a checker must use the same order for both lists when it makes this translation. For [`D`](#replaying-the-recorded-split), the tests check both `Tip` followed by `Step` and the reverse order. The proof establishes formation of the eliminator type. Its [computation equations](#why-a-constructor-step-preserves-its-motive) require a separate argument.
+The chain of arrows depends on the chosen order. For [`D`](#replaying-the-recorded-split), the tests check both `Tip` followed by `Step` and the reverse order. Sigmal’s `elim` identifies branches by key. Each translation must put its arguments in the order used for its own type.
+
+#### Checking an elimination by key
+
+Take `P : T → U 0`, `a : P L` and `b : P R`. A client supplies `[(R, b), (L, a)]` and asks to eliminate `L`. With the order `L`, `R` above, the application is `elimT P a b L : P L`. With the opposite declaration order, the checker derives a type that takes `M R` first and builds `elimT′ P b a L : P L`.
+
+The [finite checker](../../examples/KeyedElimination.agda) starts from a core declaration with resolved keys. It checks the recorded split and the exported constructor table, including key uniqueness. For a parameterized family, the table contains functions. The checker looks up each constructor by key and applies the caller’s parameters in telescope order. For example, the variable for `Step` in the proof of `D` stands for `D.Step tag` in the client. A [checked substitution](../checked-interfaces.md#replaying-a-function-with-a-transparent-type-dependency) verifies these applications and the parameters they share.
+
+After checking the declaration, remove one matching branch for each constructor. Reject a missing key or any leftover entry. This catches a duplicate even when two branches have identical types. The fixture reports missing branches before it spends any reduction steps on the client’s arguments. The [same argument as for record initializers](kernel-records.md#checking-a-literal-before-projecting-from-it) transports a successful check across any permutation of the resolved entries. The declaration, client context and meaning of the names stay fixed.
+
+Bind a fresh variable at the specialized eliminator type. Shift the caller’s terms past this binder and check the application to the motive, every branch, the indices and the scrutinee. Require exactly the declared number of indices. In the example, giving `a` for both branches fails at `R` even though the scrutinee is `L`. The [tests](../../examples/EliminationReplay.agda) also use a constant motive where either order would type-check. They check the actual argument order.
+
+This proof covers typing one fully applied elimination in the finite function fragment. The fresh variable has no reduction rule, so this fixture cannot compute a motive by eliminating another value. Showing that the [constructor step](#why-a-constructor-step-preserves-its-motive) computes the right branch requires a separate argument.
 
 ### Recursive children inside nested fields
 

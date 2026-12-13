@@ -160,6 +160,13 @@ invalid >>= _ = invalid
 unavailable >>= _ = unavailable
 unfinished >>= _ = unfinished
 
+-- Keep the result tied to its input when a later check needs the same layout.
+withReady : ∀ {A B : Set} (r : Result A) → ((x : A) → r ≡ ready x → Result B) → Result B
+withReady (ready x) f = f x refl
+withReady invalid _ = invalid
+withReady unavailable _ = unavailable
+withReady unfinished _ = unfinished
+
 open ReplayEvidence.Interface using (contextOK; resultTerm)
 
 -- Check the stored field types against the result universe before scanning

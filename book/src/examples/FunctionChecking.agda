@@ -215,12 +215,14 @@ module Rules where
     require (checking g dom (infer g v)) (λ { (local✓ _ _ x) → x }) λ x →
     prove (local✓ g (formation dom) x)
 
-  replay : (Γ : Context) (T t : Term) → Plan (Interface Γ T t)
-  replay Γ T t =
-    require (validateContext Γ) Interface.contextOK λ g →
+  replayIn : ∀ {Γ} → Valid Γ → (T t : Term) → Plan (Interface Γ T t)
+  replayIn g T t =
     require (formationOf g (infer g T)) Interface.resultType λ a →
     require (checking g a (infer g t)) Interface.resultTerm λ p →
     prove (checked g a p)
+
+  replay : (Γ : Context) (T t : Term) → Plan (Interface Γ T t)
+  replay Γ T t = require (validateContext Γ) Interface.contextOK (λ g → replayIn g T t)
 
 module Check {E : Set} (conversion : Conversion E) where
   open ReplayEvidence public

@@ -15,9 +15,11 @@ open import RecordFieldComparison using (Field; labelled; Telescope; end; bind; 
                                          invalid; stopped; done; Attempt; pending; andThen; module Using)
 
 -- Pull one entry from an untrusted list. The path also identifies the entries left behind.
-data Remove (k : Nat) (v : Term) : List Field → List Field → Set where
-  first : ∀ {rest} → Remove k v (labelled k v ∷ rest) rest
-  skip : ∀ {f xs ys} → Remove k v xs ys → Remove k v (f ∷ xs) (f ∷ ys)
+import EntryOrder
+open EntryOrder Field public renaming (Remove to Removing)
+
+Remove : Nat → Term → List Field → List Field → Set
+Remove k v = Removing (labelled k v)
 
 extract : ∀ {E} k xs → Result E (Σ Term (λ v → Σ (List Field) (Remove k v xs)))
 extract k [] = invalid
@@ -198,33 +200,6 @@ at-projection-type : ∀ {Γ Δ σ τ v A} → Formed Γ A → Assigns Γ Δ τ 
                      Δ ⊢ v ∶ sub σ A → Δ ⊢ v ∶ sub τ A
 at-projection-type {σ = σ} {τ} {A = A} (atLevel _ a) m prior typed =
   convert typed (substitute m a) (instances σ τ A prior)
-
--- These permutations act on already resolved input entries. The declaration
--- and its binders stay fixed.
-data Order : List Field → List Field → Set where
-  same : ∀ {xs} → Order xs xs
-  swap : ∀ {f g xs} → Order (f ∷ g ∷ xs) (g ∷ f ∷ xs)
-  under : ∀ {f xs ys} → Order xs ys → Order (f ∷ xs) (f ∷ ys)
-  followedBy : ∀ {xs ys zs} → Order xs ys → Order ys zs → Order xs zs
-
-empty-stays : ∀ {xs} → Order [] xs → [] ≡ xs
-empty-stays same = refl
-empty-stays (followedBy p q) with empty-stays p
-... | refl = empty-stays q
-
--- Removing the same entry on both sides leaves a permutation of the rest.
-move-entry : ∀ {k v xs ys zs} → Order xs zs → Remove k v xs ys →
-             Σ (List Field) (λ ws → Σ (Remove k v zs ws) (λ _ → Order ys ws))
-move-entry same p = _ , p , same
-move-entry swap first = _ , skip first , same
-move-entry swap (skip first) = _ , first , same
-move-entry swap (skip (skip p)) = _ , skip (skip p) , swap
-move-entry (under q) first = _ , first , q
-move-entry (under q) (skip p) with move-entry q p
-... | _ , new , rest = _ , skip new , under rest
-move-entry (followedBy q s) p with move-entry q p
-... | _ , mid , before with move-entry s mid
-...   | _ , new , after = _ , new , followedBy before after
 
 -- The two paths for a field may differ. Their keyed initializer is identical.
 data SameValues {Γ : Context} : (T : Telescope Γ) {xs ys : List Field} →
