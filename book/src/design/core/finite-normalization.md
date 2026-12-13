@@ -60,7 +60,7 @@ The ordinary identity function illustrates what a caller can supply. It takes bo
 
 The same argument rules out a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator) at every fixed finite level. Giving it the identity on `X` would supply the impossible inhabitant. The result still holds after adding opaque declarations with checked witnesses.
 
-The [proof with dependent records](kernel-records.md#why-records-cannot-supply-a-value-of-every-type) reaches the same conclusion in the empty context under a separate premise. It assumes termination of the record checker’s reduction strategy on well-formed types. The translation in this chapter covers the function fragment.
+The [proof with dependent records](kernel-records.md#why-records-cannot-supply-a-value-of-every-type) reaches the same conclusion under a separate premise, including with [joint witnesses for opaque parameters](kernel-records.md#what-opaque-parameters-change). It assumes termination of the record checker’s reduction strategy on well-formed types. The translation in this chapter covers the function fragment.
 
 ## What can a closed polymorphic function return?
 

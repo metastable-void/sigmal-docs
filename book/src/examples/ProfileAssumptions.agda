@@ -4,19 +4,16 @@ module ProfileAssumptions where
 
 open import FunctionTerms
 open import FunctionConversion using (U)
-open import LocalDefinitions using (unfold)
+open import LocalDefinitions using (In; unfold)
 open import FunctionTerms public using () renaming (consSub to extend)
 open import FunctionTyping
 import FunctionNormalization as Normalization
 open Normalization using (outcome; accepted; rejected)
 open Normalization.WithBudget 3 using (replay)
 
--- Add an opaque assumption and give its checked meaning in the base context.
-data Witnesses (Δ : Context) : Context → Ren → Sub → Set where
-  base : Valid Δ → Witnesses Δ Δ (λ i → i) var
-  add : ∀ {Γ ρ σ A i t} → Witnesses Δ Γ ρ σ →
-        Γ ⊢ A ∶ U i → Δ ⊢ t ∶ sub σ A →
-        Witnesses Δ (param Γ A) (λ j → suc (ρ j)) (extend t σ)
+open import Agda.Builtin.Bool using (false)
+open import RawWitnesses false using (module Signature)
+open Signature In public
 
 assignment : ∀ {Δ Γ ρ σ} → Witnesses Δ Γ ρ σ → Assigns Γ Δ σ
 Assigns.typed (assignment (base _)) {A = A} p
@@ -25,17 +22,9 @@ Assigns.equations (assignment (base _)) {v = v} p
   rewrite subId var (λ _ → refl) v = unfold p
 assignment (add w _ x) = assignParam (assignment w) x
 
--- Every variable of the original context retains its meaning.
-originalVariable : ∀ {Δ Γ ρ σ} → Witnesses Δ Γ ρ σ → ∀ i → σ (ρ i) ≡ var i
-originalVariable (base _) i = refl
-originalVariable (add w _ _) i = originalVariable w i
-
 originalClaim : ∀ {Δ Γ ρ σ t} (w : Witnesses Δ Γ ρ σ) (C : Term) →
                 Γ ⊢ t ∶ ren ρ C → Δ ⊢ sub σ t ∶ C
-originalClaim {Δ} {Γ} {ρ} {σ} {t} w C proof = restore (substitute (assignment w) proof)
-  where
-    restore : Δ ⊢ sub σ t ∶ sub σ (ren ρ C) → Δ ⊢ sub σ t ∶ C
-    restore p rewrite subRen σ ρ var (originalVariable w) C | subId var (λ _ → refl) C = p
+originalClaim w C proof = restore w C (substitute (assignment w) proof)
 
 -- T : U 2, x : T. Interpreting T as U 1 makes U 0 a witness for x.
 two = param (param nil (U 2)) (var 0)

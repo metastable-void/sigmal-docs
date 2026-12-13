@@ -74,13 +74,13 @@ verdict : ∀ {P} → (P → Empty) → (j : Judgment Limit P) → Settled j →
 verdict impossible (yes p) proved = absurd (impossible p)
 verdict impossible (no _) refuted = refl
 
-rejects : Halts → ∀ {T} → (∀ {u} → closed ⊢ u ∶ T → Empty) →
-          ∀ t → Eventually (λ k → outcome (Run.replay k closed T t) ≡ rejected)
-rejects h {T} impossible t = mapAt (NestedBudget.replay h closed T t)
-  (λ k → verdict (λ { (checked _ _ p) → impossible p }) (Run.replay k closed T t))
+rejects : Halts → ∀ {Γ T} → (∀ {u} → Γ ⊢ u ∶ T → Empty) →
+          ∀ t → Eventually (λ k → outcome (Run.replay k Γ T t) ≡ rejected)
+rejects h {Γ} {T} impossible t = mapAt (NestedBudget.replay h Γ T t)
+  (λ k → verdict (λ { (checked _ _ p) → impossible p }) (Run.replay k Γ T t))
 
 rejectsFix : Halts → ∀ i t → Eventually (λ k → outcome (Run.replay k closed (fixType i) t) ≡ rejected)
-rejectsFix h i = rejects h {fixType i} (noFix h {i})
+rejectsFix h i = rejects h {closed} {fixType i} (noFix h {i})
 
 module Test where
   open import Agda.Builtin.Sigma using (fst)

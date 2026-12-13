@@ -516,6 +516,14 @@ Inside the body, the only assumption is a type variable. It can serve as a type,
 
 The [proof](../../examples/RecordConsistency.agda) rules out a normal reduct of any closed candidate in this fragment. **If the [termination premise](#why-the-termination-premise-covers-terms-too) holds**, every checked candidate would have such a reduct. This excludes a closed inhabitant and hence a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator). For each proposed operator, the [raw checker](#checking-a-complete-record-from-raw-terms) would eventually reject the claim at every sufficiently large allowance. Exhaustion alone proves no rejection.
 
+### What opaque parameters change
+
+Suppose a client sees `T : U 0` and `x : T`. An implementation can supply the empty record type for `T` and the empty record value for `x`. The [replay example](../../examples/RecordWitnesses.agda) accepts `x` at `T` and rejects it at the empty record type. The client has no equation identifying the two types.
+
+To rule out a proposed fixed-point operator in this context, substitute the [checked witnesses](index.md#justifying-an-opaque-declaration) into its typing derivation. The operator’s type mentions neither parameter, so the result would be a closed operator of the same type. This argument works for any finite sequence of opaque parameters with joint witnesses in the empty context. It also applies to `(A : U i) -> A`. An explicit assumption of either type would let a client use it directly, but that assumption would itself need a witness.
+
+Substitution alone preserves typing. Excluding the resulting closed term still requires the termination premise. To establish eventual rejection by the client’s checker, the proof uses that premise in the context with opaque parameters too. Running the checker on an implementation with its witnesses substituted could give a different verdict, as the example with `x` shows.
+
 ## A projection with a dependent result
 
 Assume checked declarations `Nat : (U 0)` and `zero : Nat`. Let `R` abbreviate this core type. The variable `a` binds the type of the second field.
