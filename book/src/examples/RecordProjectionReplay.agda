@@ -3,7 +3,7 @@
 module RecordProjectionReplay where
 
 open import Agda.Builtin.Bool using (Bool; true; false)
-open import Agda.Builtin.Maybe using (just; nothing)
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms
 open import FunctionTyping using (Context; param)
 open import FunctionNormalization using (module WithBudget)
@@ -252,3 +252,75 @@ module OpenPositions where
 
   wrong-child : check 0 2 ≡ invalid
   wrong-child = refl
+
+  module Generated where
+    open import FunctionTyping using (Valid; _⊢_∶_)
+    open import FunctionChecking using (Typed; module ReplayEvidence)
+    open ReplayEvidence using (checked)
+    open import FunctionConversion using (both)
+    import FunctionChildren as H
+    import PositiveFields as P
+
+    -- A missing route or a shape outside this fragment produces no hypothesis.
+    build : ∀ {Δ T M rec f F} → Valid Δ → Δ ⊢ rec ∶ H.Rec T M → Δ ⊢ f ∶ F →
+            P.Report → Maybe (Σ Term (Typed Δ))
+    build {T = T} {M} {rec} {f} {F} g u v (P.valid (just r)) with H.read T F r
+    ... | just (h , both refl c) = just (H.hypTerm h M rec f , H.hypType h M f ,
+                                         H.correct {M = M} c g u v)
+    ... | nothing = nothing
+    build _ _ _ _ = nothing
+
+    -- The field is newest. The recursor, motive and tree occupy consecutive slots.
+    checkField : Context → Nat → P.Shape → Term → Attempt (Maybe Bool)
+    checkField Δ i shape wanted =
+      let T = var (suc (suc i))
+          M = var (suc i)
+      in andThen (decision (WithBudget.replay 0 Δ (H.Rec T M) (var i))) λ { (checked g _ r) →
+         andThen (decision (WithBudget.infer 0 g (var 0))) λ { (_ , p) →
+         verify (build {M = M} g r p (P.classify shape)) } }
+      where
+        verify : Maybe (Σ Term (Typed Δ)) → Attempt (Maybe Bool)
+        verify nothing = done nothing
+        verify (just (t , A , _)) =
+          andThen (acceptsType 0 Δ A wanted and typed 0 Δ wanted t) λ b → done (just b)
+
+    straight : checkField (param calls (var 2)) 1 P.recursive
+               (App (var 2) (var 0)) ≡ done (just true)
+    straight = refl
+
+    one = P.pi P.ordinary P.recursive
+    selected-position : checkField Γ 3 one (Pi domain (atChild 0)) ≡ done (just true)
+    selected-position = refl
+
+    -- (s : Shape) → P s → T
+    twice = P.pi P.ordinary one
+    pair = param calls (Pi (var 4) (Pi (App (var 4) (var 0)) (var 4)))
+    applied : Nat → Nat → Term
+    applied x y = App (App (var 2) (var x)) (var y)
+    goal : Term → Term
+    goal t = App (var 4) t
+    pairGoal = Pi (var 5) (Pi (App (var 5) (var 0)) (goal (applied 1 0)))
+
+    dependent-arguments : checkField pair 1 twice pairGoal ≡ done (just true)
+    dependent-arguments = refl
+
+    too-short : checkField pair 1 one pairGoal ≡ done nothing
+    too-short = refl
+
+    -- With two arguments of the same type, both orders select a tree.
+    square = param calls (Pi (var 4) (Pi (var 5) (var 4)))
+    squareGoal : Term → Term
+    squareGoal t = Pi (var 5) (Pi (var 6) (goal t))
+
+    in-order : checkField square 1 twice (squareGoal (applied 1 0)) ≡ done (just true)
+    in-order = refl
+
+    swapped = applied 0 1
+    reversedCall = Lam (var 5) (Pi (var 6) (goal swapped))
+                    (Lam (var 6) (goal swapped) (App (var 3) swapped))
+
+    reversed : typed 0 square (squareGoal swapped) reversedCall ≡ done true
+    reversed = refl
+
+    wrong-order : typed 0 square (squareGoal (applied 1 0)) reversedCall ≡ invalid
+    wrong-order = refl

@@ -456,7 +456,23 @@ The check admits `Vec A k` as a direct tail and the frame field `k : X -> Free O
 
 Pass the constructor's original field arguments to its branch in telescope order. Then, in the same order, pass one induction hypothesis per field containing any recursive children. For a direct child `v : D params i`, its hypothesis has type `P i v`. For a function-valued field `f`, abstract over its argument and derive the hypothesis for `f x`. For a record field, project its recursive components from the actual record value, substituting its earlier projections in dependent types. If precisely one component contributes a hypothesis, pass that hypothesis directly. If several contribute, pass a record of hypotheses keyed by those components. This keeps independent record fields reorderable. A field containing no children adds no hypothesis.
 
-In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The `Step` branch below receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
+In the constructor computation equation, construct each such hypothesis by applying the same recursor at the child and its indices, under a lambda or through a record when the shape requires it. The branch result must have the motive instantiated at the constructor's actual result indices and constructed value. A binary tree branch receives both child values followed by their two recursive results. The [`Step` branch of `Free`](#a-continuation-as-a-family-of-children) receives the frame followed by the function of the answer. The kernel has no corresponding reduction that calls the recursor on the parent again.
+
+#### Generating a hypothesis for a function field
+
+Fix the parameters of a family `T` with no indices. Let `M : T → U j` be the motive and take a constructor field `f : (x : A) → B x → T`. When forming the branch type, the checker needs the type of the hypothesis before it has a recursor. It introduces `x`, then `y : B x`, and applies the motive to the selected child.
+
+```text
+(x : A) → (y : B x) → M (f x y)
+```
+
+When the recursor `rec : (t : T) → M t` reduces at that constructor, the branch receives `λ x y → rec (f x y)`. In both constructions, introducing an argument moves references to the surrounding fields under a new binder. Each application supplies the newest variable to the function built so far.
+
+The [Agda proof](../../examples/FunctionChildren.agda) covers any number of arguments, including a direct child with none. It proves that the hypothesis type forms, that the generated term checks at this type, and that substituting earlier fields before generation gives the same type and term as substituting afterwards. The proof uses the [finite function rules](kernel.md#kernel-terms-for-functions-and-local-definitions) with a valid surrounding context.
+
+The [replay examples](../../examples/RecordProjectionReplay.agda) use a path from the [field-shape checker](#recursive-children-inside-nested-fields) and read one product from the checked field type per argument. That path must end at the fixed family application. Even if both arguments have the same type, reversing them can change the result. The checker accepts `λ x y → rec (f y x)` at a type ending in `M (f y x)` and rejects it at a type ending in `M (f x y)` for an unknown motive.
+
+This proof takes the checked shape and exposed field type as inputs. It assumes the same recursor at every child. Checking positivity, justifying recursion and handling paths through record fields are separate steps.
 
 ### Recursive children inside nested fields
 
