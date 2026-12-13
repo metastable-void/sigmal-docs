@@ -92,7 +92,7 @@ A successful byte lookup grants read access to exactly the supplied length. The 
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. Supplying a zero-length buffer for a required relocatable object produces a format diagnostic. [Object input requirements](#when-a-build-requires-a-relocatable-object)
 
-The [C reader test](../examples/check-reader-location.c) checks a present empty source twice, once with a null pointer and once with the address of a nonempty row. Both calls supply length zero. Each delivers the [implicit `Unit` result](core/kernel-inductives.md#checking-an-implicit-result) once and issues no diagnostic.
+The [C reader test](../examples/check-reader-location.c) checks a present empty source twice, once with a null pointer and once with the address of a nonempty row. Both calls supply length zero. Each delivers the [implicit `Unit` result](core/kernel-inductives.md#checking-an-implicit-result) once and issues no diagnostic. The test counts callbacks separately for every call. Two results for the null pointer and none for the other pointer would give the right total and still fail.
 
 The same test supplies four revisions from prefixes of one row without a terminator. The row contains `24 7B 30 7D E2 80 83 FF`. Its first four bytes spell `${0}`, and the next three encode U+2003 EM SPACE.
 
@@ -104,6 +104,8 @@ The same test supplies four revisions from prefixes of one row without a termina
 | 7 | The same universe. The reader skips the trailing space and the invalid byte lies outside the input. |
 
 Each call confirms the end of that revision. The six-byte input is a complete delivery, so the reader must diagnose its truncated scalar. [Reading from C on bare Wasm](embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host)
+
+A second row contains `3A 3A 00 0A 24 7B 30 7D FF`. The first two bytes start a line comment. The zero byte belongs to the comment, which ends at LF. With length eight the reader reaches `${0}` and returns the universe at level zero. With length nine it reports invalid UTF-8 at `[8,9)`. Stopping at the zero byte would give an empty unit in both cases.
 
 A host can also assemble a complete source buffer from several parts before passing it to the compiler. The source fixtures exercise splits inside tokens, a failed read inside a UTF-8 sequence, and a read that stops at an apparent closing fence. [Source partitions](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Comment fences](core/source-tokens.md#a-closing-fence-at-a-chunk-boundary)
 

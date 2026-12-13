@@ -52,13 +52,17 @@ static int excerpt(struct Location loc, struct Source source, const uint8_t *exp
 static int run(struct Host *host, struct Source source)
 {
     host->source = source;
-    return fixture_read_identity(source.bytes, source.len, host, value, diagnostic);
+    host->values = host->diagnostics = 0;
+    int status = fixture_read_identity(source.bytes, source.len, host, value, diagnostic);
+    if (host->mismatch || host->values != (status == 0) || host->diagnostics != (status == 1))
+        return -1;
+    return status;
 }
 
 int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *term, size_t term_len)
 {
     struct Host host = {.expected_term = term, .term_len = term_len};
-    if (run(&host, (struct Source){1, 0, input, len}) != 0 || host.values != 1 || host.diagnostics)
+    if (run(&host, (struct Source){1, 0, input, len}) != 0)
         return 1;
 
     static const uint8_t old[] = "\xef\xbb\xbf" "U = #{ Z; };\r\n" "\xe2\x80\x83" "U.Bad";
@@ -84,14 +88,12 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
         excerpt(saved, latest, latest_key, sizeof latest_key - 1) ||
         excerpt(saved, different_unit, bad_key, sizeof bad_key - 1))
         return 5;
-    if (host.mismatch || host.values != 1 || host.diagnostics != 3)
-        return 1;
 
     // Each call supplies a complete unit from a prefix of one row without a terminator.
     static const uint8_t row[] = {'$', '{', '0', '}', 0xe2, 0x80, 0x83, 0xff};
     static const uint8_t universe[] = "reading [] (U 0)";
     host = (struct Host){.expected_term = universe, .term_len = sizeof universe - 1};
-    if (run(&host, (struct Source){4, 1, row, 4}) != 0 || host.values != 1)
+    if (run(&host, (struct Source){4, 1, row, 4}) != 0)
         return 6;
     if (run(&host, (struct Source){4, 2, row, 6}) != 1 || host.saved.start != 4 || host.saved.end != 6)
         return 7;
@@ -99,13 +101,18 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
         return 8;
     if (run(&host, (struct Source){4, 4, row, 7}) != 0)
         return 9;
-    if (host.mismatch || host.values != 2 || host.diagnostics != 2)
+
+    // A zero byte inside a comment does not end the supplied slice.
+    static const uint8_t comment[] = {':', ':', 0, '\n', '$', '{', '0', '}', 0xff};
+    if (run(&host, (struct Source){5, 1, comment, 8}) != 0)
         return 10;
+    if (run(&host, (struct Source){5, 2, comment, 9}) != 1 || host.saved.start != 8 || host.saved.end != 9)
+        return 11;
 
     static const uint8_t empty_result[] = "reading [] (profileUnit 0)";
     host = (struct Host){.expected_term = empty_result, .term_len = sizeof empty_result - 1};
-    if (run(&host, (struct Source){5, 1, NULL, 0}) != 0 ||
-        run(&host, (struct Source){5, 2, row, 0}) != 0)
-        return 11;
-    return host.mismatch || host.values != 2 || host.diagnostics;
+    if (run(&host, (struct Source){6, 1, NULL, 0}) != 0 ||
+        run(&host, (struct Source){6, 2, row, 0}) != 0)
+        return 12;
+    return 0;
 }
