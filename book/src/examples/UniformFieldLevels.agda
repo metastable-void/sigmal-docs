@@ -7,7 +7,7 @@ open import FunctionConversion using (U; Empty)
 open import FunctionTyping using (Context; nil; param)
 open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
 open import FunctionNormalization using (termEq; bounded; NormalAt; complete; exhausted; module WithBudget)
-open import FamilyConstructors using (Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
+open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
 open import LevelModel using (_≤_; z≤; s≤; ≤-refl; max)
 
@@ -219,13 +219,26 @@ module TwoFlags where
   swapped = App (App (var 3) (var 1)) (var 2)
   raise = App (var 5)
 
-  -- Assume the recursive child has already passed the uniformity check.
-  fields : Nat → Term → Term → Result Checked
-  fields fuel e t =
+  -- This template only takes tail arguments that are independent of A.
+  fieldScope = param params (var 6)
+  left = var 2
+  right = var 1
+
+  store : Term → Term → Term → Term → Result Checked
+  store p q e t with agreement 2 1 (p ∷ q ∷ [])
+  ... | 2 = heightAt 5 expression (ren suc e) >>= λ h →
+            heightAt 5 expression t >>= storeType h
+  ... | _ = invalid
+
+  checkMore : Nat → Term → Term → Term → Term → Result Checked
+  checkMore fuel e t p q =
     dropLast fuel params (var 6) e >>= λ result →
-    normal fuel (param params (var 6)) (var 7) t >>= λ carrier →
-    heightAt 5 expression (ren suc result) >>= λ h →
-    heightAt 5 expression carrier >>= storeType h
+    normal fuel fieldScope (var 4) p >>= λ a →
+    normal fuel fieldScope (var 4) q >>= λ b →
+    normal fuel fieldScope (var 7) t >>= store a b result
+
+  fields : Nat → Term → Term → Result Checked
+  fields fuel e t = checkMore fuel e t left right
 
   good : levels (fields 0 (raise expression) expression) ≡ ready (next uniform ∷ uniform ∷ [])
   good = refl
@@ -246,6 +259,38 @@ module TwoFlags where
 
   escaping : fields 0 (raise k) expression ≡ invalid
   escaping = refl
+
+  -- Constant result level S zero. Both flag orders give that level.
+  fixedLevel = raise (var 6)
+  same-flags : levels (fields 0 fixedLevel (var 6)) ≡ ready (next bottom ∷ bottom ∷ [])
+  same-flags = refl
+
+  exchanged : checkMore 0 fixedLevel (var 6) right left ≡ invalid
+  exchanged = refl
+
+  repeated : checkMore 0 fixedLevel (var 6) left left ≡ invalid
+  repeated = refl
+
+  -- F left left lies outside the storage comparison. The tail still fails.
+  other = App (App (var 3) left) left
+  wrong-tail : checkMore 0 (raise expression) other right left ≡ invalid
+  wrong-tail = refl
+
+  keepLeft = Lam (var 4) (var 5) (var 3)
+
+  flag-alias : checkMore 1 (raise expression) expression (App keepLeft right) right ≡
+               fields 0 (raise expression) expression
+  flag-alias = refl
+
+  flag-budget : checkMore 0 (raise expression) expression (App keepLeft right) right ≡ unfinished
+  flag-budget = refl
+
+  discarded-length : checkMore 1 (raise expression) expression (App keepLeft k) right ≡ invalid
+  discarded-length = refl
+
+  -- The same slot denotes len in the header and k in the constructor.
+  two-scopes : fields 0 (raise k) k ≡ invalid
+  two-scopes = refl
 
   different-base : fields 0 (raise expression) swapped ≡ unavailable
   different-base = refl

@@ -141,7 +141,7 @@ For [inductive families](core/type-system.md#inductive-families-and-elimination)
 **Storage.** A transparent definition can expose a finite universe. A [uniform parameter can determine that level](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters). Every stored field must fit before specialization, including a [constructor field used as a result index](core/kernel-inductives.md#checking-a-directly-recursive-declaration).
 
 - The [storage check for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more) derives and decides bounds under one unknown natural number.
-- For a [level chosen by two flags](core/kernel-inductives.md#a-level-chosen-by-two-flags), check field storage at each pair. Equal maxima over all pairs do not suffice.
+- For a [level chosen by two flags](core/kernel-inductives.md#a-level-chosen-by-two-flags), the recursive tail must pass both parameters in order. Field storage must fit at each pair of flags. Equal maxima over all pairs do not suffice.
 - The [tree example](core/kernel-inductives.md#storing-an-element-or-a-type) checks references to earlier type fields and counts the domain of a function returning a child.
 
 ### K8. Recursors and termination

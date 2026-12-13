@@ -267,7 +267,11 @@ Check storage with both flags fixed. This part of the check works even for param
 
 Changing only the field to `A : $ { F right left }` fails the storage check. With `F` unknown, the two applications do not convert. For example, let `F` return zero when its first argument is false and one when it is true. At `left = Bool.False` and `right = Bool.True`, the declared level is one and the field needs two. Comparing the largest levels over all pairs would miss this error.
 
-The [fixture](../../examples/UniformFieldLevels.agda) assumes the tail has passed the parameter check. It accepts the shared expression `F left right` under `k` and rejects a result level that still mentions `len`. Its comparison handles one shared expression, so it reports `unavailable` for `F right left` and for a field `A : $ { k }`. Separate proofs rule out both declarations. In the second case, take `k` equal to the declared level. The field needs its successor.
+For a tail `Types p q k`, the [fixture](../../examples/UniformFieldLevels.agda) checks both flags at `Bool` and compares their normal forms with the uniform parameters in order. It handles arguments independent of the stored type `A`, so it can check them under `left, right, k`. Swapping the flags or passing `left` twice fails even when the result level is the constant one. A function that discards its argument and returns `left` can supply the first flag. Passing `k` to that function still fails if it expects a Boolean.
+
+The last binder in the header is `len`. The last binder in the type of `A` is `k`. Writing `S len` in the header and `A : $ { k }` in the field can give the two variable references the same numerical position. The checker rejects the header because it cannot remove the index from the level’s scope.
+
+The storage comparison handles one shared expression, so it reports `unavailable` for `F right left` and for a field `A : $ { k }`. Separate proofs rule out both declarations. In the second case, take `k` equal to the declared level. The field needs its successor.
 
 #### Storing an element or a type
 
