@@ -400,7 +400,7 @@ After opening `s`, the reference to `r.P` must cross two more binders. Its domai
 
 When a caller supplies a literal, the checker matches its initializers by key. The same lookup that identifies the variable for a key proves which initializer replaces it. Substituting the initializers into the variable’s type gives the field type with every earlier dependency filled in. The proof extends this substitution to any checked client term and its type. It covers outer arguments and references under function binders.
 
-This representation covers direct projections of a record variable at resolved keys. The finite function checker still has no term for a whole record. It cannot pass `d` on to another function, project from a call result, or compare `d` with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
+This representation covers direct projections of a record variable at resolved keys. The [nested projection proof](kernel-inductives.md#checking-the-path-to-each-child) opens an entire path to a leaf when generating recursive calls. The finite function checker still has no term for a whole record. It cannot pass `d` on to another function, project from a call result, or compare `d` with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
 
 ### Checking a function that projects one field
 

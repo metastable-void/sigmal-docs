@@ -202,6 +202,8 @@ For a call to this definition inside the arm, check its ordinary argument types.
 
 For a function-valued child, apply the hypothesis to the same selector argument. In the `Free` example the result for `f.k answer` is `resume answer`. A branch can put `λ answer. resume answer` in another function or record and still use the ordinary recursor. A bare reference to the function being defined gives no unrestricted recursive value.
 
+For a [child inside a record](kernel-inductives.md#recursive-children-inside-nested-fields), follow the projections from the constructor field. In `PairTree`, `score f.left.child` uses `ih.left` and `score f.right.child` uses `ih.right`. Both children have type `PairTree`. Comparing their types alone would let one call take the other’s result.
+
 After elaboration, the right-hand side contains only the checked recursor, its arguments, and its branches. Binding the resulting function makes it an ordinary first-class value for the rest of the scope. For a vector with elements `a` and `b` in that order, the generated term reduces to `step a (step b seed)`. No target handler or termination assumption enters this calculation.
 
 #### A recursive call with a changing accumulator

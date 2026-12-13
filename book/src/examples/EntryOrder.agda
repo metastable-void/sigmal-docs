@@ -35,3 +35,11 @@ move-entry (under q) (skip p) with move-entry q p
 move-entry (followedBy q s) p with move-entry q p
 ... | _ , mid , before with move-entry s mid
 ...   | _ , new , after = _ , new , followedBy before after
+
+-- A second selection still names the same entry in the original list.
+reinsert : ∀ {x y xs ys zs} → Remove x xs ys → Remove y ys zs →
+           Σ (List Entry) (Remove y xs)
+reinsert first q = _ , skip q
+reinsert (skip p) first = _ , first
+reinsert (skip p) (skip q) with reinsert p q
+... | _ , r = _ , skip r

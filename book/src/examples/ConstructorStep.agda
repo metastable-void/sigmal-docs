@@ -143,17 +143,12 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
   arm head (next {t = t} _ _) = t
   arm (later p) (next _ o) = arm p o
 
-  restore : ∀ {x xs ys} → Remove x xs ys → Order (x ∷ ys) xs
-  restore first = same
-  restore (skip p) = followedBy swap (under (restore p))
-
   -- The selected term was supplied under this very key, even in an unordered list.
   supplied : ∀ {k c cs i bs} (p : At k c cs i) (o : Ordered cs bs) →
              Σ (List (Named Term)) (Remove (keyed k (arm p o)) bs)
   supplied head (next r _) = _ , r
   supplied (later p) (next r o) with supplied p o
-  ... | _ , q with move-entry (restore r) (skip q)
-  ...   | _ , hit′ , _ = _ , hit′
+  ... | _ , q = reinsert r q
 
   private
     front : ∀ {x xs ys} → Remove x xs ys → Order xs (x ∷ ys)

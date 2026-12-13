@@ -547,7 +547,7 @@ A checker that considered only the two child types would miss a swap because bot
 
 The [finite checker](../../examples/ConstructorBranches.agda) starts with the family and its fixed parameters, the remaining index telescope and a constructor signature. It adds the constructor and motive as fresh parameters, then opens the fields in declaration order. Each field position records either evidence that it contains no child or the [checked occurrence](#finding-children-in-a-checked-field-type) at that position. After opening the declared fields, the constructor result must reduce to a direct family application. A remaining function type would still require another argument.
 
-The checker forms the branch type before receiving a recursor. It uses the same field positions to generate the branch call when a recursor is available. The [examples](../../examples/BranchReplay.agda) also cover a constructor with no fields, the length of a vector tail and a callback that selects a child. The proof covers direct children and functions in the finite kernel. Paths through structural records still need a corresponding proof.
+The checker forms the branch type before receiving a recursor. It uses the same field positions to generate the branch call when a recursor is available. The [examples](../../examples/BranchReplay.agda) also cover a constructor with no fields, the length of a vector tail and a callback that selects a child. The proof covers direct children and functions in the finite kernel. For [a nested record](#checking-the-path-to-each-child), the projection path determines which field supplies the child.
 
 The [family checker](../../examples/FamilyBranches.agda) starts from the [recorded split](#replaying-the-recorded-split). It checks the whole declaration before building any branches. For example, a family in `U 0` cannot store a field of type `U 0`, even if the motive returns a type in `U 1`. Choosing a larger motive leaves the storage bound unchanged.
 
@@ -633,6 +633,8 @@ Each head step preserves the scrutinee’s type and gives a conversion from the 
 The two fields named `child` in this declaration belong to different records. Their projections must remain distinct when generating induction hypotheses.
 
 ```sigmal
+&{ Nat; } = .std.core.prelude;
+add = .addNat;
 PairTree = #{
     End;
     Branch : &{
@@ -640,18 +642,61 @@ PairTree = #{
         right : &{ child : PairTree; };
     } -> PairTree;
 };
-PairTree
+score = \ (t : PairTree) -> Nat = ^ t {
+    End => 1;
+    Branch(f) => {
+        l = score f.left.child;
+        add (add l l) (score f.right.child)
+    };
+};
+join = \ (a : PairTree) (b : PairTree) -> PairTree =
+    PairTree.Branch (&{
+        left = &{ tag = 0; child = a; };
+        right = &{ child = b; };
+    });
+both = join PairTree.End PairTree.End;
+&{
+    deeperLeft = score (join both PairTree.End);
+    deeperRight = score (join PairTree.End both);
+}
 ```
 
 For a motive `P`, the `Branch` arm takes the frame `f` and one record of hypotheses. Its type has fields `left : P (f.left.child)` and `right : P (f.right.child)`. The `tag` contributes no child. Each inner record contributes just one, so `ih.left` is already the hypothesis about `f.left.child`. Using the innermost key for both hypotheses would lose which subtree each describes. A checker can enumerate the two independent fields in either order and still build the same record by key.
 
-For example, take a constant `Nat` motive, give `End` the score 1, and compute `2 × ih.left + ih.right` at a branch. A branch over two leaves scores 3. Placing that branch on the left of a new root and a leaf on the right gives 7. Placing it on the right gives 5. The calculation depends on which child each key selects.
+The [recursive calls in the arm](type-system.md#a-recursive-call-in-a-match-arm) become `ih.left` and `ih.right`. The resolver supplies `.addNat : Nat -> Nat -> Nat` as ordinary addition. A branch over two leaves scores 3. Placing that branch on the left gives `deeperLeft = 7`. Placing it on the right gives `deeperRight = 5`. The [Agda example](../../examples/PositiveFields.agda) checks both results.
 
 In `PairTree.Branch`, changing the type of `right` to `&@ Frame { child : PairTree; }` puts the recursive occurrence inside the payload argument of a [nominal record wrapper](#expansion-of-a-nominal-record). The first profile rejects that nested inductive application. A nominal field such as `&@ Meta { tag : Nat; }` is admissible because its payload is free of `PairTree`. The enclosing tree itself can have a brand (`PairTree = #@ Tree { … };`) and still use the original structural frame to expose both children.
 
 Applications and projections can also alternate. For a field `g : Nat -> &{ take : Bool -> D; }` of a family `D`, the hypothesis takes `i : Nat` and `b : Bool` and yields `P (((g i).take) b)`. Construct it by applying `g` to `i`, projecting `take`, and applying the result to `b`. The single recursive component in the record introduces no record wrapper around that hypothesis.
 
 The [checked field-shape algorithm](../../examples/PositiveFields.agda) takes resolved fields after type checking and normalization. For each shape it either proves the occurrence rule above or refutes it. For every admitted shape it proves that the generated hypotheses reach exactly the prescribed paths through applications and projections. It also checks the `PairTree` branch for an arbitrary motive, computes both example scores, and verifies the order of operations in the alternating example. Field types, key distinctness, uniform arguments, and universe levels are premises supplied by the declaration checker.
+
+#### Checking the path to each child
+
+The [hypothesis checker](../../examples/RecordChildren.agda) keeps the tree of resolved field keys. It opens one variable per leaf in declaration order, so a later field type can refer to earlier projections. For the frame `f` in `PairTree.Branch`, the checker uses three variables.
+
+| Projection | Type | Argument for the branch |
+| --- | --- | --- |
+| `f.left.tag` | `Nat` | No hypothesis |
+| `f.left.child` | `PairTree` | `ih.left = rec f.left.child` |
+| `f.right.child` | `PairTree` | `ih.right = rec f.right.child` |
+
+Group the hypotheses from the inside out. If only one component contributes, keep its entire result. For example, suppose `left` has two children and `right` has none. The branch gets the pair of hypotheses from `left`. Both paths to the children still start with `left`, even though the hypothesis has no outer `left` field.
+
+Now suppose `D : N → U 0` and a frame has these fields.
+
+```text
+left  : { tag : N }
+right : { child : D left.tag }
+```
+
+Fix a motive `P` and a recursive function `rec`. The branch needs just one hypothesis. If the caller supplies `right` before `left`, match both entries by key, then check the values in declaration order. An index `x : N` and a child `d : D x` give the call `rec x d : P x d`. Substituting an unrelated `y : N` for the tag fails at `d`. Dropping the tag because it produces no hypothesis would lose the child’s index.
+
+For every selected leaf, the proof traces its variable through the substitution to an initializer at the full key path. The [tests](../../examples/RecordChildReplay.agda) reorder both levels of the frame, exchange children of the same type, and check a function field whose recursive call uses the function argument as its index. A missing field fails even when its type is the empty record.
+
+The checker handles nested literals and leaf types that depend on earlier projections. For an unknown frame `r`, it follows the [open projection rules](kernel-records.md#checking-projections-before-the-caller-supplies-a-record). One test assumes selectors `index : F → N` and `read : (r : F) → D (index r)`. The call `rec (index r) (read r)` checks. Replacing only the first `r` with a different receiver fails.
+
+The proof covers the generated hypotheses. Checking the branch result still requires the original receiver in `P (Branch r)`. [Rebuilding a record](kernel-records.md#rebuilding-a-record-from-its-projections) from the projection variables could change that type. The fixture cannot yet check a later field type that uses an entire nested record or a projection from a function result.
 
 ### Why a constructor step preserves its motive
 
