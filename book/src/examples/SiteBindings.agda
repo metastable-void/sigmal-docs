@@ -8,7 +8,7 @@ open import FunctionTyping using (nil)
 open import FunctionTerms using (Nat; suc; List; Term; _≡_; refl; _∙_; App; var)
 open import FunctionConversion using (Both; both)
 open import FunctionChecking using (Decide; yes; no)
-open import FunctionNormalization using (natEq)
+open import FunctionNormalization using (natEq; absurd)
 open import LocalSiteReplay using (Value; brand; pair; Anchor; first; module Owner)
 open import ClosedSymbols using (Input; local; readEvidence; siteValue)
 open import FamilyComparison using (module Declarations)
@@ -74,6 +74,29 @@ module Import (src : Value Origin) (v : Value Nat) (table : Table) where
   ...     | stopped _ | ()
   ...     | done _ | refl = both valid (both (p , used) λ t good →
     Reading.atPath (load src t) v p used good ∙ key)
+
+  -- A claim about the origin may travel with the bytes or separately.
+  -- In both cases the pinned inputs have to account for the reference.
+  confirm : Nat → Origin → Attempt Origin
+  confirm n claim with supply n
+  ... | invalid = invalid
+  ... | stopped e = stopped e
+  ... | done s with sameOrigin claim s
+  ...   | no _ = invalid
+  ...   | yes _ = done claim
+
+  confirmed : ∀ n claim {s} → confirm n claim ≡ done s → Both (claim ≡ s) (Evidence n s)
+  confirmed n claim ok with supply n in known | ok
+  ... | invalid | ()
+  ... | stopped _ | ()
+  ... | done s | p with sameOrigin claim s | p
+  ...   | no _ | ()
+  ...   | yes refl | refl = both refl (supplied n known)
+
+  accepts : ∀ n claim → supply n ≡ done claim → confirm n claim ≡ done claim
+  accepts n claim p rewrite p with sameOrigin claim claim
+  ... | yes _ = refl
+  ... | no neq = absurd (neq refl)
 
   witness : ∀ n d {b} → Family.resolve (local n) d ≡ F.ready b → Evidence n (standard P.natural)
   witness n d success with Family.confirmed (local n) d success
@@ -211,7 +234,6 @@ module Overlap where
 -- Compare the one-field record types after following both re-exports.
 module Forwarded where
   open Rows.Cases using (row)
-  open import FunctionNormalization using (absurd)
   open import FunctionConversion using (Empty)
 
   single = row (local 0)
@@ -228,3 +250,35 @@ module Forwarded where
   copied u v distinct rewrite separate u | separate v | sameNumber u with natEq v u
   ... | yes refl = absurd (distinct refl)
   ... | no _ = refl
+
+  -- The observation can include the whole client, all import positions and
+  -- every resolved byte string. For this fixed declaration only the unit varies.
+  module Observation {A : Set} (observe : Nat → Nat → A) (decide : A → Attempt Bool)
+                     (exact : ∀ u v → decide (observe u v) ≡ compare u v) where
+    distinguishes : ∀ u v → observe u u ≡ observe u v → u ≡ v
+    distinguishes u v e with natEq u v
+    ... | yes p = p
+    ... | no neq with exact u u | exact u v
+    ...   | alias | copy rewrite sameUnit u | copied u v neq | e | alias with copy
+    ...     | ()
+
+  -- The same origin may have different private numbers in different payloads.
+  natural = standard P.natural
+
+  accepted : Both (Original.confirm 0 natural ≡ done natural) (Renamed.confirm 1 natural ≡ done natural)
+  accepted = both refl refl
+
+  wrongSlot : Renamed.confirm 0 natural ≡ invalid
+  wrongSlot = refl
+
+  copiedClaim : Import.confirm (owner 4) (brand 0) (infer (brand 0)) 0 natural ≡ invalid
+  copiedClaim = refl
+
+  changedOwner : Original.confirm 0 (at 3 8 (brand first) first) ≡ invalid
+  changedOwner = refl
+
+  splitAlias : Keys.Copies.confirm 1 (at 4 7 (brand first) first) ≡ invalid
+  splitAlias = refl
+
+  stillMissing : Import.confirm expected original missing 0 natural ≡ pending
+  stillMissing = refl

@@ -500,7 +500,7 @@ A checker joins the declarations before it checks scopes and types.
 
 1. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.
 2. Check that each import digest is exactly 32 bytes before requesting the package. A malformed digest is an error. Hash the received bytes. Missing bytes or a different hash leave replay incomplete.
-3. Place each package after its imports, once for each digest. Two paths to one digest share the same declarations. In version 1, a [reference to a local symbol site](#a-local-key-behind-a-re-export) leaves replay incomplete even when the reference occurs only in an import.
+3. Place each package after its imports, once for each digest. In a successful link, two paths to one digest share the same declarations. In version 1, a [reference to a local symbol site](#a-local-key-behind-a-re-export) leaves replay incomplete even when the reference occurs only in an import.
 4. Rewrite each own and imported reference to its position in the joined lists. Check each position against its own list before narrowing it to a host index. With just one import, position 2³² is out of range even on a 32-bit host.
 5. Check the scopes of the joined declarations and of each package’s claim and evidence. Then discard all but the root claim and evidence.
 
@@ -522,6 +522,21 @@ A client offers the identity function on `R₁` at the type `R₁ -> R₂`. Neit
 - If the introductions belong to distinct logical units, the two record types differ even when both units use the same normalized declaration and binder.
 
 The [Agda comparison](../examples/SiteBindings.agda) proves these outcomes for the example once the checker has the two origins. Version 1 supplies neither origin. The [Rust reader](../examples/proof-package.rs) reports incomplete replay and names the first unresolved slot. With the same text key in both declarations and the imports pinned to the new bytes, linking succeeds. The Rust test checks the linked references in the claim and evidence. It stops before kernel checking.
+
+#### When two imports have identical bytes
+
+Let a client import a record type from a library and also through a forwarder. The forwarder has one dependency and returns the library’s type unchanged. The client offers the identity function between the two types. The library uses local slot 0 for its field key.
+
+| What the resolver establishes | Expected comparison |
+| --- | --- |
+| Both paths reach the same introduction in unit A. | Equal |
+| The direct path reaches A. The forwarder reaches a copy in unit B. | Distinct |
+
+The library bytes can be identical in both cases. The forwarder then contains the same digest in both cases, so its bytes and the client’s bytes also stay the same. Even a reader that sees every import position and every byte cannot always decide this comparison correctly. Version 1 reports incomplete replay.
+
+The [Rust test](../examples/proof-package.rs) also runs the example with two identical forwarders. Replacing the local key with the text key `x` lets the linker share one copy of each package. With a local key, a reader would need to follow each path back to the [original binding](core/symbols.md#identity-of-a-local-symbol). A table indexed solely by the forwarder’s digest and its import position would conflate the two readings.
+
+The [Agda fixture](../examples/SiteBindings.agda) proves that any checker that always gives the correct comparison must distinguish these inputs (`Forwarded.Observation.distinguishes`). It also tests a proposed origin against independently checked declarations. The same origin can occupy different slots in two encodings. A claim that changes the unit or the owner fails. Missing evidence leaves the comparison pending. The fixture assumes the resolver has already established the origins. How to carry that evidence in a portable package remains open.
 
 #### Which claims did replay check?
 

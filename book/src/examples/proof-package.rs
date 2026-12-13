@@ -1505,18 +1505,21 @@ mod tests {
                               Array(imports), Array(vec![]), Array(definitions), claim, evidence]))
         };
         let export = |body| vec![Array(vec![u(1), body])];
-        let link_types = |a, b| {
-            // Different final claims keep the leaf packages distinct even for equal keys.
-            let first = package(&[], export(record(a)), u(1), u(0));
-            let second = package(&[], export(record(b)), u(2), u(1));
-            read(&first).unwrap();
-            read(&second).unwrap();
-            let middle = package(&[&first], export(imported(0)), u(1), u(0));
-            let client = package(&[&middle, &second], vec![],
+        let leaf = |key, n| {
+            let p = package(&[], export(record(key)), u(n + 1), u(n));
+            read(&p).unwrap();
+            p
+        };
+        let forward = |p: &[u8]| package(&[p], export(imported(0)), u(1), u(0));
+        let compare = |first: &[u8], second: &[u8]| {
+            let middle = forward(first);
+            let client = package(&[&middle, second], vec![],
                                  arrow(imported(0), imported(1)), identity(imported(0)));
-            link(&client, &|digest| [middle.as_slice(), first.as_slice(), second.as_slice()].into_iter()
+            link(&client, &|digest| [middle.as_slice(), first, second].into_iter()
                 .find(|p| sha256(p) == digest).map(<[u8]>::to_vec))
         };
+        // Different final claims keep the leaf packages distinct even for equal keys.
+        let link_types = |a, b| compare(&leaf(a, 0), &leaf(b, 1));
         let local = |slot| node(3, vec![Uint(slot)]);
         let text = || node(0, vec![Text("x".into())]);
         assert_eq!(link_types(local(0), local(0)).unwrap_err(), missing_site(0));
@@ -1528,6 +1531,20 @@ mod tests {
         assert_eq!(linked.definitions[1][1], def(0));
         assert_eq!(linked.claim, arrow(def(1), def(2)));
         assert_eq!(linked.evidence, identity(def(1)));
+
+        // The second path reaches the same bytes directly or through an identical forwarder.
+        let branded = leaf(local(0), 0);
+        for second in [&branded, &forward(&branded)] {
+            assert_eq!(compare(&branded, second).unwrap_err(), missing_site(0));
+        }
+        let plain = leaf(text(), 0);
+        for (second, target) in [(&plain, 0), (&forward(&plain), 1)] {
+            let shared = read(&compare(&plain, second).unwrap()).unwrap();
+            assert_eq!(shared.definitions.len(), 2);
+            assert_eq!(shared.definitions[1][1], def(0));
+            assert_eq!(shared.claim, arrow(def(1), def(target)));
+            assert_eq!(shared.evidence, identity(def(1)));
+        }
     }
 
     #[test]
