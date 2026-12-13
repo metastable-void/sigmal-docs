@@ -433,7 +433,7 @@ The representation [commutes with parallel reduction in both directions](../../e
 
 [Earlier successful comparisons](../../examples/DeclarationOrder.agda) still give conversions here. A completed answer persists at larger allowances. For two well-formed types, the [same termination premise](#checking-a-complete-record-from-raw-terms) suffices for some finite allowance to finish. The [tests](../../examples/NestedExamples.agda) cover a hidden declaration, a reversed arrow, a missing key, and two literals with identical entries whose annotations differ.
 
-The fixture retains all annotations and has no record η rule. It compares terms that the fixed-order checker accepts independently.
+The comparison retains all annotations and has no record η rule. Its inputs need typing derivations in the same valid context. The [raw input checker](#checking-a-complete-record-from-raw-terms) supplies such derivations at fixed declaration order. The [typing proof below](#passing-a-record-without-rebuilding-it) also uses the comparison inside the typing rules.
 
 ### When the result type projects from the argument
 
@@ -443,7 +443,42 @@ The [application proof](../../examples/NestedApplications.agda) separates the tw
 
 In this example both calls return `f`. Each result type takes two projection steps to reach `A -> B`. The [test](../../examples/NestedExamples.agda) reports an incomplete comparison at one step and rejects `B -> A` at two steps when `A` and `B` are distinct parameters. More generally, projecting the same key from two convertible receivers at matching record types gives convertible field types, even when the two lookups cross different fields.
 
-The fixed-order checker still rejects a direct call to the first function with the literal annotated by `S`. It accepts the same entries in the same order with the annotation `R`. The language rule allows the direct call. The remaining proof obligation is to preserve typing when the checker uses the broader conversion rule.
+The fixed-order checker rejects a direct call to the first function with the literal annotated by `S`. It accepts the same entries in the same order with the annotation `R`.
+
+### Passing a record without rebuilding it
+
+The function below accepts an `S` and passes it directly to `extract`, which expects an `R`.
+
+```sigmal
+R = &{ X : $ { 0 }; Y : $ { 0 }; map : X -> Y; };
+S = &{ Y : $ { 0 }; X : $ { 0 }; map : X -> Y; };
+extract = \ (r : R) -> (r.X -> r.Y) = r.map;
+\ (p : S) -> (p.X -> p.Y) = extract p
+```
+
+The call `extract p` has type `p.X -> p.Y`. This matters when the result type refers to the argument itself. If the caller rebuilt `p` as a literal `q`, a result of type `F q` could fail to check at `F p` for an opaque `F`. Sigmal has no rule identifying an unknown record with a copy of its fields.
+
+The [typing rules](../../examples/RawTyping.agda) take conversion as a parameter. With [comparison by key](../../examples/NestedTyping.agda), the conversion rule gives `p` type `R` once we establish that `R` is well formed and that `S` converts to `R`. The application rule then substitutes `p` itself into the result type. The [checked example](../../examples/NestedPreservation.agda) derives the complete function and contracts `extract p` to `p.map` under the lambda. Reversing the arrow in just one declaration fails the comparison.
+
+Two derivations for the same term in a valid context still give convertible types. In particular, two derivations of `p.map` can use different declarations. Comparing the field types at the same receiver accounts for the changed binder positions. At a universe, conversion requires the same finite level.
+
+#### Reduction at the head of a term
+
+The [substitution proof](../../examples/NestedTransport.agda) covers supplying an argument and discharging a local definition. In both cases, expanding after substitution gives the same term as expanding first and then substituting the expanded argument. When a definition itself takes a step, the two results can differ. The proof allows one parallel step from the expansion in the old context to the expansion in the new context. It checks this condition on variables and proves that it survives crossing an assumption or a local definition. The terms substituted into an expanded expression must have [checked representations](../../examples/CheckedCodes.agda). For successive substitutions, apply the theorem once per substitution, checking the one-step condition separately each time.
+
+For a literal projection, keep the **whole literal** as the receiver. Suppose its entries checked in order `X, Y, map` and the projection uses order `Y, X, map`. The [selection proof](../../examples/NestedProjection.agda) locates `map` by key in the declaration used to check the entries. At each earlier field, the projection of the literal reduces to the initializer the checker substituted into the remaining fields. The selected initializer thus has a type convertible to the one the projection promises.
+
+Conversion also requires the promised type to be well formed. The [reduction proof](../../examples/NestedReduction.agda) derives this from the typing judgment by substituting the checked earlier projections into the remaining declaration. It proves that contracting a lambda application, a local definition or a literal projection at the root preserves the assigned type.
+
+#### Reduction inside a term
+
+Assume types `A` and `B` and a function `f : A -> B`. Define `X` locally as the identity function on types applied to `A`. The body can use `f` at type `X -> B` because `X` unfolds and reduces to `A`.
+
+Now reduce the initializer of `X`, leaving the body alone. Every reference to `X` now unfolds directly to `A`. One [parallel step](kernel.md#what-conversion-of-two-products-tells-the-checker) can reduce all the old copies of the initializer in the expanded body. The previous comparison still holds. Confluence joins this step with the reductions that justified the comparison.
+
+The [preservation proof](../../examples/NestedPreservation.agda) also tests the same change in the first field of a literal. Reducing the initializer for `X` changes the type at which the checker must accept the later initializer for `map`. Both remaining declarations come from the same tail, so a parallel step relates corresponding field types in order. Each checked value can keep its place under the new type.
+
+In the finite function and record fragment, every parallel reduction preserves the original assigned type. This covers single contractions anywhere in the term, including under binders and in annotations, and finite sequences of those steps. Preservation alone leaves open whether evaluation finishes or what forms closed results can take. The [raw checker](#checking-a-complete-record-from-raw-terms) and the proof for [exchanging literal entries](#exchanging-entries-in-a-typed-term) still use fixed declaration order.
 
 ## A projection with a dependent result
 
@@ -757,7 +792,7 @@ At the literal, each key still selects the same initializer. The proof uses that
 
 The [shared proof](../../examples/RawPreservation.agda) distinguishes contraction from exchange. Both can occur under binders. An exchange can run in either direction, so counting exchanges as reductions would let a normalizer swap the same two entries forever. The proof decomposes each simultaneous exchange from the [raw conversion criterion](#comparing-literals-in-different-orders) into individual swaps and applies preservation at each one.
 
-This proof keeps record declarations in a fixed order. The [nested comparison](#comparing-nested-declarations-by-key) handles changes in binder positions separately, after checking both terms.
+This proof keeps record declarations in a fixed order. With [comparison by key inside the typing rules](#passing-a-record-without-rebuilding-it), the [preservation proof for reduction](#reduction-inside-a-term) covers every position. Extending the typing proof for literal entry exchange to that comparison remains open.
 
 ### Checking a complete record from raw terms
 

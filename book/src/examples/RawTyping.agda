@@ -45,40 +45,120 @@ subField {e} {r} σ (next {j} {B = B} p) with subField σ p
 ... | q rewrite subSingle σ B (Get e j r) = next q
 
 -- Named rigid declarations can be bound at the outside of a judgment.
-infix 3 _⊢_∶_
-mutual
-  data _⊢_∶_ (Γ : Context) : Term → Term → Set where
-    variable′ : ∀ {i A} → Lookup Γ i A → Γ ⊢ var i ∶ A
-    universe′ : ∀ i → Γ ⊢ U i ∶ U (suc i)
-    product : ∀ {A B i j} → Γ ⊢ A ∶ U i → param Γ A ⊢ B ∶ U j →
-              Γ ⊢ Pi A B ∶ U (maxN i j)
-    lambda : ∀ {A B t i j} → Γ ⊢ A ∶ U i → param Γ A ⊢ B ∶ U j →
-             param Γ A ⊢ t ∶ B → Γ ⊢ Lam A B t ∶ Pi A B
-    apply′ : ∀ {A B f a} → Γ ⊢ f ∶ Pi A B → Γ ⊢ a ∶ A → Γ ⊢ App f a ∶ (B [ a ])
-    let′ : ∀ {A v t B i} → Γ ⊢ A ∶ U i → Γ ⊢ v ∶ A → local Γ A v ⊢ t ∶ B →
-           Γ ⊢ Let A v t ∶ (B [ v ])
-    convert : ∀ {t A B j} → Γ ⊢ t ∶ A → Γ ⊢ B ∶ U j → In (env Γ) A B → Γ ⊢ t ∶ B
-    table′ : ∀ {e ks R i} → Row e Γ ks R i → Γ ⊢ R ∶ U i
-    literal′ : ∀ {e ks R T i js xs} → Row e Γ ks R i → Γ ⊢ T ∶ U i → In (env Γ) T R →
-               Covers ks js → Entries e Γ js xs R → Γ ⊢ Rec e js T xs ∶ T
-    get′ : ∀ {e ks R i r k A} → Row e Γ ks R i → Γ ⊢ r ∶ R → Field e r k R A →
-           Γ ⊢ Get e k r ∶ A
+-- Both comparisons use the same formation, introduction and elimination rules.
+module Judgments (Conversion : Env → Term → Term → Set) where
+  infix 3 _⊢_∶_
+  mutual
+    data _⊢_∶_ (Γ : Context) : Term → Term → Set where
+      variable′ : ∀ {i A} → Lookup Γ i A → Γ ⊢ var i ∶ A
+      universe′ : ∀ i → Γ ⊢ U i ∶ U (suc i)
+      product : ∀ {A B i j} → Γ ⊢ A ∶ U i → param Γ A ⊢ B ∶ U j →
+                Γ ⊢ Pi A B ∶ U (maxN i j)
+      lambda : ∀ {A B t i j} → Γ ⊢ A ∶ U i → param Γ A ⊢ B ∶ U j →
+               param Γ A ⊢ t ∶ B → Γ ⊢ Lam A B t ∶ Pi A B
+      apply′ : ∀ {A B f a} → Γ ⊢ f ∶ Pi A B → Γ ⊢ a ∶ A → Γ ⊢ App f a ∶ (B [ a ])
+      let′ : ∀ {A v t B i} → Γ ⊢ A ∶ U i → Γ ⊢ v ∶ A → local Γ A v ⊢ t ∶ B →
+             Γ ⊢ Let A v t ∶ (B [ v ])
+      convert : ∀ {t A B j} → Γ ⊢ t ∶ A → Γ ⊢ B ∶ U j → Conversion (env Γ) A B → Γ ⊢ t ∶ B
+      table′ : ∀ {e ks R i} → Row e Γ ks R i → Γ ⊢ R ∶ U i
+      literal′ : ∀ {e ks R T i js xs} → Row e Γ ks R i → Γ ⊢ T ∶ U i → Conversion (env Γ) T R →
+                 Covers ks js → Entries e Γ js xs R → Γ ⊢ Rec e js T xs ∶ T
+      get′ : ∀ {e ks R i r k A} → Row e Γ ks R i → Γ ⊢ r ∶ R → Field e r k R A →
+             Γ ⊢ Get e k r ∶ A
 
-  data Row (e : Enabled records) (Γ : Context) : List Nat → Term → Nat → Set where
-    emptyRow : Row e Γ [] (RNil e) 0
-    column : ∀ {k ks A B i j} → Absent k ks → Γ ⊢ A ∶ U i → Row e (param Γ A) ks B j →
-             Row e Γ (k ∷ ks) (RCons e k A B) (maxN i j)
+    data Row (e : Enabled records) (Γ : Context) : List Nat → Term → Nat → Set where
+      emptyRow : Row e Γ [] (RNil e) 0
+      column : ∀ {k ks A B i j} → Absent k ks → Γ ⊢ A ∶ U i → Row e (param Γ A) ks B j →
+               Row e Γ (k ∷ ks) (RCons e k A B) (maxN i j)
 
-  data Entries (e : Enabled records) (Γ : Context) (js : List Nat) (xs : Fields (slots js)) : Term → Set where
-    complete : Entries e Γ js xs (RNil e)
-    value : ∀ {k A B} (p : Select k js) → Γ ⊢ pick p xs ∶ A →
-            Entries e Γ js xs (B [ pick p xs ]) → Entries e Γ js xs (RCons e k A B)
+    data Entries (e : Enabled records) (Γ : Context) (js : List Nat) (xs : Fields (slots js)) : Term → Set where
+      complete : Entries e Γ js xs (RNil e)
+      value : ∀ {k A B} (p : Select k js) → Γ ⊢ pick p xs ∶ A →
+              Entries e Γ js xs (B [ pick p xs ]) → Entries e Γ js xs (RCons e k A B)
 
--- Well-formed starting contexts supply a type for every assumption and definition.
-data Valid : Context → Set where
-  nil✓ : Valid nil
-  param✓ : ∀ {Γ A i} → Valid Γ → Γ ⊢ A ∶ U i → Valid (param Γ A)
-  local✓ : ∀ {Γ A v i} → Valid Γ → Γ ⊢ A ∶ U i → Γ ⊢ v ∶ A → Valid (local Γ A v)
+  -- Well-formed starting contexts supply a type for every assumption and definition.
+  data Valid : Context → Set where
+    nil✓ : Valid nil
+    param✓ : ∀ {Γ A i} → Valid Γ → Γ ⊢ A ∶ U i → Valid (param Γ A)
+    local✓ : ∀ {Γ A v i} → Valid Γ → Γ ⊢ A ∶ U i → Γ ⊢ v ∶ A → Valid (local Γ A v)
+
+module Renaming (C : Env → Term → Term → Set) (Moves : Context → Context → Ren → Set)
+  (pos : ∀ {Γ Δ ρ} → Moves Γ Δ ρ → ∀ {i A} → Lookup Γ i A → Lookup Δ (ρ i) (ren ρ A))
+  (underParam : ∀ {Γ Δ ρ} A → Moves Γ Δ ρ → Moves (param Γ A) (param Δ (ren ρ A)) (liftR inner ρ))
+  (underLocal : ∀ {Γ Δ ρ} A v → Moves Γ Δ ρ →
+                Moves (local Γ A v) (local Δ (ren ρ A) (ren ρ v)) (liftR inner ρ))
+  (preserve : ∀ {Γ Δ ρ t u} → Moves Γ Δ ρ → C (env Γ) t u → C (env Δ) (ren ρ t) (ren ρ u)) where
+  open Judgments C
+
+  mutual
+    renameTyped : ∀ {Γ Δ ρ t T} → Moves Γ Δ ρ → Γ ⊢ t ∶ T → Δ ⊢ ren ρ t ∶ ren ρ T
+    renameTyped m (variable′ p) = variable′ (pos m p)
+    renameTyped m (universe′ i) = universe′ i
+    renameTyped m (product a b) = product (renameTyped m a) (renameTyped (underParam _ m) b)
+    renameTyped m (lambda a b t) = lambda (renameTyped m a) (renameTyped (underParam _ m) b)
+                                          (renameTyped (underParam _ m) t)
+    renameTyped {ρ = ρ} m (apply′ {B = B} {a = a} f x) rewrite renSingle ρ B a =
+      apply′ (renameTyped m f) (renameTyped m x)
+    renameTyped {ρ = ρ} m (let′ {v = v} {B = B} a x t) rewrite renSingle ρ B v =
+      let′ (renameTyped m a) (renameTyped m x) (renameTyped (underLocal _ _ m) t)
+    renameTyped {ρ = ρ} m (convert t b p) =
+      convert (renameTyped m t) (renameTyped m b) (preserve m p)
+    renameTyped m (table′ h) = table′ (renameRow m h)
+    renameTyped {ρ = ρ} m (literal′ h t eq c xs) =
+      literal′ (renameRow m h) (renameTyped m t) (preserve m eq)
+               c (renameEntries m xs)
+    renameTyped m (get′ h r p) = get′ (renameRow m h) (renameTyped m r) (renameField _ p)
+
+    renameRow : ∀ {e Γ Δ ρ ks R i} → Moves Γ Δ ρ → Row e Γ ks R i → Row e Δ ks (ren ρ R) i
+    renameRow m emptyRow = emptyRow
+    renameRow m (column f a b) = column f (renameTyped m a) (renameRow (underParam _ m) b)
+
+    renameEntries : ∀ {e Γ Δ ρ js xs R} → Moves Γ Δ ρ → Entries e Γ js xs R →
+                    Entries e Δ js (renFields ρ xs) (ren ρ R)
+    renameEntries m complete = complete
+    renameEntries {ρ = ρ} {xs = xs} m (value {B = B} p x rest)
+      with renameTyped m x | renameEntries m rest
+    ... | y | ys rewrite renSingle ρ B (pick p xs) | pickWalk names ρ p xs refl = value p y ys
+
+module Substitution (C : Env → Term → Term → Set) (Gives : Context → Context → Sub → Set)
+  (termAt : ∀ {Γ Δ σ} → Gives Γ Δ σ → ∀ {i A} → Lookup Γ i A →
+            Judgments._⊢_∶_ C Δ (σ i) (sub σ A))
+  (underParam : ∀ {Γ Δ σ} A → Gives Γ Δ σ → Gives (param Γ A) (param Δ (sub σ A)) (liftS inner σ))
+  (underLocal : ∀ {Γ Δ σ} A v → Gives Γ Δ σ →
+                Gives (local Γ A v) (local Δ (sub σ A) (sub σ v)) (liftS inner σ))
+  (preserve : ∀ {Γ Δ σ t u} → Gives Γ Δ σ → C (env Γ) t u → C (env Δ) (sub σ t) (sub σ u)) where
+  open Judgments C
+
+  mutual
+    substitute : ∀ {Γ Δ σ t T} → Gives Γ Δ σ → Γ ⊢ t ∶ T → Δ ⊢ sub σ t ∶ sub σ T
+    substitute m (variable′ p) = termAt m p
+    substitute m (universe′ i) = universe′ i
+    substitute m (product a b) = product (substitute m a) (substitute (underParam _ m) b)
+    substitute m (lambda a b t) = lambda (substitute m a) (substitute (underParam _ m) b)
+                                         (substitute (underParam _ m) t)
+    substitute {σ = σ} m (apply′ {B = B} {a = a} f x) rewrite subSingle σ B a =
+      apply′ (substitute m f) (substitute m x)
+    substitute {σ = σ} m (let′ {v = v} {B = B} a x t) rewrite subSingle σ B v =
+      let′ (substitute m a) (substitute m x) (substitute (underLocal _ _ m) t)
+    substitute {σ = σ} m (convert t b p) =
+      convert (substitute m t) (substitute m b) (preserve m p)
+    substitute m (table′ h) = table′ (subRow m h)
+    substitute {σ = σ} m (literal′ h t eq c xs) =
+      literal′ (subRow m h) (substitute m t) (preserve m eq) c (subEntries m xs)
+    substitute m (get′ h r p) = get′ (subRow m h) (substitute m r) (subField _ p)
+
+    subRow : ∀ {e Γ Δ σ ks R i} → Gives Γ Δ σ → Row e Γ ks R i → Row e Δ ks (sub σ R) i
+    subRow m emptyRow = emptyRow
+    subRow m (column f a b) = column f (substitute m a) (subRow (underParam _ m) b)
+
+    subEntries : ∀ {e Γ Δ σ js xs R} → Gives Γ Δ σ → Entries e Γ js xs R →
+                 Entries e Δ js (subFields σ xs) (sub σ R)
+    subEntries m complete = complete
+    subEntries {σ = σ} {xs = xs} m (value {B = B} p x rest)
+      with substitute m x | subEntries m rest
+    ... | y | ys rewrite subSingle σ B (pick p xs) | pickWalk terms σ p xs refl = value p y ys
+
+open Judgments In public
 
 record Renames (Γ Δ : Context) (ρ : Ren) : Set where
   constructor renames
@@ -100,35 +180,8 @@ position (liftD {ρ = ρ} A v m) (skipD {B = B} p) rewrite renWeaken ρ B = skip
 body (liftD {ρ = ρ} A v m) newest rewrite renWeaken ρ v = newest
 body (liftD {ρ = ρ} A v m) (pastDef {v = w} p) rewrite renWeaken ρ w = pastDef (body m p)
 
-mutual
-  renameTyped : ∀ {Γ Δ ρ t T} → Renames Γ Δ ρ → Γ ⊢ t ∶ T → Δ ⊢ ren ρ t ∶ ren ρ T
-  renameTyped m (variable′ p) = variable′ (position m p)
-  renameTyped m (universe′ i) = universe′ i
-  renameTyped m (product a b) = product (renameTyped m a) (renameTyped (liftP _ m) b)
-  renameTyped m (lambda a b t) = lambda (renameTyped m a) (renameTyped (liftP _ m) b)
-                                        (renameTyped (liftP _ m) t)
-  renameTyped {ρ = ρ} m (apply′ {B = B} {a = a} f x) rewrite renSingle ρ B a =
-    apply′ (renameTyped m f) (renameTyped m x)
-  renameTyped {ρ = ρ} m (let′ {v = v} {B = B} a x t) rewrite renSingle ρ B v =
-    let′ (renameTyped m a) (renameTyped m x) (renameTyped (liftD _ _ m) t)
-  renameTyped {ρ = ρ} m (convert t b p) =
-    convert (renameTyped m t) (renameTyped m b) (renameIn ρ (λ q → unfold (body m q)) p)
-  renameTyped m (table′ h) = table′ (renameRow m h)
-  renameTyped {ρ = ρ} m (literal′ h t eq c xs) =
-    literal′ (renameRow m h) (renameTyped m t) (renameIn ρ (λ q → unfold (body m q)) eq)
-             c (renameEntries m xs)
-  renameTyped m (get′ h r p) = get′ (renameRow m h) (renameTyped m r) (renameField _ p)
-
-  renameRow : ∀ {e Γ Δ ρ ks R i} → Renames Γ Δ ρ → Row e Γ ks R i → Row e Δ ks (ren ρ R) i
-  renameRow m emptyRow = emptyRow
-  renameRow m (column f a b) = column f (renameTyped m a) (renameRow (liftP _ m) b)
-
-  renameEntries : ∀ {e Γ Δ ρ js xs R} → Renames Γ Δ ρ → Entries e Γ js xs R →
-                  Entries e Δ js (renFields ρ xs) (ren ρ R)
-  renameEntries m complete = complete
-  renameEntries {ρ = ρ} {xs = xs} m (value {B = B} p x rest)
-    with renameTyped m x | renameEntries m rest
-  ... | y | ys rewrite renSingle ρ B (pick p xs) | pickWalk names ρ p xs refl = value p y ys
+open Renaming In Renames position liftP liftD
+  (λ m → renameIn _ (λ q → unfold (body m q))) public
 
 weakenP : ∀ {Γ A} → Renames Γ (param Γ A) suc
 weakenP = renames skipP pastVar
@@ -180,34 +233,7 @@ typed (underD {σ = σ} A v m) (skipD {B = B} p)
   rewrite expandShift σ (liftS inner σ) (λ i → refl) B = renameTyped weakenD (typed m p)
 equations (underD {σ = σ} A v m) = underDefinition σ v (equations m)
 
-mutual
-  substitute : ∀ {Γ Δ σ t T} → Assigns Γ Δ σ → Γ ⊢ t ∶ T → Δ ⊢ sub σ t ∶ sub σ T
-  substitute m (variable′ p) = typed m p
-  substitute m (universe′ i) = universe′ i
-  substitute m (product a b) = product (substitute m a) (substitute (underP _ m) b)
-  substitute m (lambda a b t) = lambda (substitute m a) (substitute (underP _ m) b)
-                                       (substitute (underP _ m) t)
-  substitute {σ = σ} m (apply′ {B = B} {a = a} f x) rewrite subSingle σ B a =
-    apply′ (substitute m f) (substitute m x)
-  substitute {σ = σ} m (let′ {v = v} {B = B} a x t) rewrite subSingle σ B v =
-    let′ (substitute m a) (substitute m x) (substitute (underD _ _ m) t)
-  substitute {σ = σ} m (convert t b p) =
-    convert (substitute m t) (substitute m b) (substIn σ (equations m) p)
-  substitute m (table′ h) = table′ (subRow m h)
-  substitute {σ = σ} m (literal′ h t eq c xs) =
-    literal′ (subRow m h) (substitute m t) (substIn σ (equations m) eq) c (subEntries m xs)
-  substitute m (get′ h r p) = get′ (subRow m h) (substitute m r) (subField _ p)
-
-  subRow : ∀ {e Γ Δ σ ks R i} → Assigns Γ Δ σ → Row e Γ ks R i → Row e Δ ks (sub σ R) i
-  subRow m emptyRow = emptyRow
-  subRow m (column f a b) = column f (substitute m a) (subRow (underP _ m) b)
-
-  subEntries : ∀ {e Γ Δ σ js xs R} → Assigns Γ Δ σ → Entries e Γ js xs R →
-               Entries e Δ js (subFields σ xs) (sub σ R)
-  subEntries m complete = complete
-  subEntries {σ = σ} {xs = xs} m (value {B = B} p x rest)
-    with substitute m x | subEntries m rest
-  ... | y | ys rewrite subSingle σ B (pick p xs) | pickWalk terms σ p xs refl = value p y ys
+open Substitution In Assigns typed underP underD (λ m → substIn _ (equations m)) public
 
 argument : ∀ {Γ A a} → Γ ⊢ a ∶ A → Assigns (param Γ A) Γ (single a)
 typed (argument {A = A} {a} x) hereP rewrite dropRaised a A = x

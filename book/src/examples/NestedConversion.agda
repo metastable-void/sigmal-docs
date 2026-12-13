@@ -9,12 +9,11 @@ open import RawConversion true using (Both; both; Empty; Steps; stop; _then_; U;
   One; ordinarySteps; fromSteps; piSteps) renaming (product to parts)
 open import RawExchange true using (Converts; Permutes; meet-up-to-order; via; sufficient; components; levels;
   follows; backwards; reduces)
-open import RawDefinitions true using (expand)
-open import RawTyping true using (_⊢_∶_; Valid; env; substitute; atLevel)
+open import RawDefinitions true using (expand; Env)
+open import RawTyping true using (_⊢_∶_; Valid; env; atLevel; module Judgments)
 open import DeclarationCode using (Code; unique; plain; product; sort; _∷′_) renaming (empty to end′)
 open import DeclarationSteps using (forward; reflect)
-open import CheckedCodes using (encode)
-open import RecordHeads using (assignment)
+open import CheckedCodes using (module Encoding)
 open import RecordConversion using (Limit; unfinished; Result; answer; exhausted; run; still; Normal)
 import RecordConversion as C
 import CanonicalEntries as Order
@@ -80,12 +79,13 @@ finish c d (answer x ps n) (answer y qs m) with push c ps | push d qs
 ...   | yes h = yes (join ps e h f qs)
 ...   | no h = no (λ p → h (required c d l r e f n m p))
 
-module Compare {Γ t u T V} (g : Valid Γ) (x : Γ ⊢ t ∶ T) (y : Γ ⊢ u ∶ V) where
+module Compare {C : Env → Term → Term → Set} {Γ t u T V} (g : Judgments.Valid C Γ)
+  (x : Judgments._⊢_∶_ C Γ t T) (y : Judgments._⊢_∶_ C Γ u V) where
   open Agda.Builtin.Sigma using (snd)
   left = sub (expand (env Γ)) t
   right = sub (expand (env Γ)) u
-  c = snd (encode (substitute (assignment g) x))
-  d = snd (encode (substitute (assignment g) y))
+  c = snd (Encoding.expandedTerm C g x)
+  d = snd (Encoding.expandedTerm C g y)
 
   check : Nat → Judgment Limit (Meets left right)
   check n = finish c d (run n left) (run n right)

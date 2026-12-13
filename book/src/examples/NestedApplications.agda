@@ -10,10 +10,9 @@ open import RawConversion true using
 open import RawExchange true using
   (unchanged; instantiate; invert; by-order; reduces; follows; backwards)
 open import RawDefinitions true using (Env; expand; atVariables; substAll; define; expandDischarged; dropRaised)
-open import RawTyping true using (Valid; Row; Field; env; _⊢_∶_; subRow; subField; substitute)
+open import RawTyping true using (module Judgments; Field; env; subField)
 open import LiteralExchange using (field-at)
-open import RecordHeads using (assignment)
-open import CheckedCodes using (encode; declaration)
+open import CheckedCodes using (module Encoding)
 open import NestedFields using (entry; contents)
 open import DeclarationCode using (Code; Table; record′; index; unique; module Substitute)
 open import DeclarationSteps using (singleCode)
@@ -75,11 +74,14 @@ projected {ys = ys} {x = x} {y} h g c d eq v a b with entry h c a | entry g d b
   (follows (substAll (single x) e) (atVariables (single x) (single y)
      (λ { zero → toCodes c d v ; (suc _) → reduces equal }) (pick q ys)))
 
-projection : ∀ {Γ R S ks ls i j r s k A B} → Valid Γ → Row on Γ ks R i → Row on Γ ls S j →
-             Γ ⊢ r ∶ R → Γ ⊢ s ∶ S → In (env Γ) R S → In (env Γ) r s →
-             Field on r k R A → Field on s k S B → In (env Γ) A B
-projection {Γ} g h d r s e v p q
-  with declaration (subRow (assignment g) h) | declaration (subRow (assignment g) d)
-     | encode (substitute (assignment g) r) | encode (substitute (assignment g) s)
-... | _ , a | _ , b | _ , c | _ , f =
-  projected a b c f e v (subField (expand (env Γ)) p) (subField (expand (env Γ)) q)
+module Lookup (C : Env → Term → Term → Set) where
+  open Judgments C
+  open Encoding C
+
+  projection : ∀ {Γ R S ks ls i j r s k A B} → Valid Γ → Row on Γ ks R i → Row on Γ ls S j →
+               Γ ⊢ r ∶ R → Γ ⊢ s ∶ S → In (env Γ) R S → In (env Γ) r s →
+               Field on r k R A → Field on s k S B → In (env Γ) A B
+  projection {Γ} g h d r s e v p q
+    with expandedRow g h | expandedRow g d | expandedTerm g r | expandedTerm g s
+  ... | _ , a | _ , b | _ , c | _ , f =
+    projected a b c f e v (subField (expand (env Γ)) p) (subField (expand (env Γ)) q)
