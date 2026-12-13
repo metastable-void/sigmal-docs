@@ -285,3 +285,47 @@ module PairTree where
 
   deeper-on-right : score (join end (join end end)) ≡ 5
   deeper-on-right = refl
+
+module SelectorTree where
+  open import Agda.Primitive using (Level; lzero; lsuc)
+  open import Agda.Builtin.Nat using (suc)
+
+  -- The keys of B, x, choose are 0, 1, 2. The argument of self is u.
+  selector = row (slot 0 ordinary (slot 1 ordinary
+                 (slot 2 (pi ordinary (self (arg ordinary noArgs))) empty)))
+
+  route : classify selector ≡ valid (just (project 2 (argument child)))
+  route = refl
+
+  record Frame (u : Level) (Child : Set (lsuc u)) : Set (lsuc u) where
+    pattern
+    constructor selection
+    field B : Set u
+          x : B
+          choose : B → Child
+  open Frame
+
+  data Tree (u : Level) : Set (lsuc u) where
+    leaf : Tree u
+    step : Frame u (Tree u) → Tree u
+
+  module Elim {u v} (P : Tree u → Set v) (base : P leaf)
+              (branch : (r : Frame u (Tree u)) → ((b : B r) → P (choose r b)) → P (step r)) where
+    elim : (t : Tree u) → P t
+    elim leaf = base
+    elim (step r@(selection _ _ select)) = branch r (λ b → elim (select b))
+
+  tree : Tree lzero
+  tree = step (selection Nat 7 (λ _ → leaf))
+
+  follow : ∀ {u} → Tree u → Tree u
+  follow {u} = Elim.elim (λ _ → Tree u) leaf (λ r _ → choose r (x r))
+
+  result : follow tree ≡ leaf
+  result = refl
+
+  depth : ∀ {u} → Tree u → Nat
+  depth = Elim.elim (λ _ → Nat) 0 (λ r ih → suc (ih (x r)))
+
+  selected : ∀ {u} (r : Frame u (Tree u)) → depth (step r) ≡ suc (depth (choose r (x r)))
+  selected (selection _ _ _) = refl

@@ -343,6 +343,33 @@ For a sequence of domains whose levels depend only on the uniform parameter, the
 
 A domain level that depends on an earlier function argument needs a separate check. For example, `(v : Nat) -> (B : $ { v }) -> ChoiceTree u` cannot fit any finite result level `e` fixed by the family parameters. Take `v = e`. The second domain alone needs `S e`. The fixture proves this counterexample for every finite `e` in `local-level`. Its field grammar covers only the preceding case where the levels are independent of the local arguments.
 
+#### A record that selects a child
+
+A constructor can store a function and its argument together in one structural record.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+S = .successor;
+StepTree = \ (u : Nat) -> $ { S u } = #{
+    Leaf;
+    Step : &{ B : $ { u }; x : B; choose : B -> StepTree u; } -> StepTree u;
+};
+tree = StepTree.Step 0 (&{
+    B = Nat;
+    x = 7;
+    choose = \ (_x : B) -> StepTree 0 = StepTree.Leaf 0;
+});
+^ tree { Leaf => StepTree.Leaf 0; Step(r) => r.choose r.x; }
+```
+
+In the `Step` arm, `r.x` has type `r.B` and `r.choose` accepts that type. The example returns `StepTree.Leaf 0`. For a motive `P`, the [induction hypothesis](#generating-the-branch-hypotheses) for the whole record takes `b : r.B` and returns a result of type `P (r.choose b)`. The [Agda model](../../examples/PositiveFields.agda) uses this hypothesis at `r.x` to count the steps along the selected path.
+
+The three component types have levels `S u`, `u`, and `max(u, S u)`. Their maximum is `S u`. Lowering the family level to `u` fails because the record stores `B` itself. If a constructor binds the record as `r`, a later field can use `r.B`. The local name `B` ends with the record.
+
+A record without a child can have a lower level. Given uniform parameters `u : Nat` and `A : $ { u }`, the type `&{ x : A; T : $ { 0 }; }` has level `max(u, 1)`. It fits at `S u`. Checking against `u` fails at zero, and checking against one fails at two. The checker keeps the maximum because neither a constant nor a fixed number of successors of `u` gives both answers.
+
+To check `max(a, b)` against a common upper bound `e`, check `a` and `b` separately against `e`. The empty record contributes zero. The [storage fixture](../../examples/UniformFieldLevels.agda) proves both directions of this test for nested maxima. The inputs and bound here are constants or expressions built from `u` by applying successor zero or more times. The fixture resolves earlier type fields in each record and assumes distinct keys and checked recursive applications. Its function fields end in a child. It leaves projections in field types and [levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) to separate checks.
+
 ### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.

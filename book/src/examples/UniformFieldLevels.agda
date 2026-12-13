@@ -7,7 +7,7 @@ open import FunctionTerms
 open import FunctionConversion using (U; Empty; Both; both)
 open import LocalDefinitions using (In; substIn; trans; reverse)
 open import FunctionTyping using (Context; nil; param; env; _⊢_∶_; Assigns; substitute)
-open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
+open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence; module Rules)
 open import FunctionNormalization using (termEq; bounded; NormalAt; Finished; sameNormal; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
@@ -425,6 +425,7 @@ module TreeFields where
   data Field : Set where
     ordinary : Plain → Field
     children : List Plain → Field
+    row : List Field → Field
 
   -- The nearest binder has index zero. Only a binder declared at a sort names a type.
   lookup : List Field → Nat → Result Height
@@ -461,23 +462,71 @@ module TreeFields where
     domains e (ordinary a ∷ Γ) ds >>= λ rest → ready λ n →
       cong (addDomain (value h n)) (rest n) ∙ cong ready (p n)
 
-  within : Height → List Field → Field → Result Height
-  within e Γ (ordinary a) = levelOf Γ a >>= λ h → boundedAt e h >>= λ _ → ready h
-  within e Γ (children ds) = domains e Γ ds >>= λ _ → ready e
+  -- Keep the level of a record even when its maximum is not a single Height.
+  data Level : Set where
+    at : Height → Level
+    together : Level → Level → Level
 
-  levelsIn : Height → List Field → List Field → Result (List Height)
-  levelsIn e Γ [] = ready []
-  levelsIn e Γ (f ∷ fs) = within e Γ f >>= λ h →
-    levelsIn e (f ∷ Γ) fs >>= λ hs → ready (h ∷ hs)
+  eval : Level → Nat → Nat
+  eval (at h) = value h
+  eval (together a b) n = max (eval a n) (eval b n)
+
+  maximum : List Level → Level
+  maximum [] = at bottom
+  maximum (h ∷ hs) = together h (maximum hs)
+
+  join : ∀ {i j k} → i ≤ k → j ≤ k → max i j ≤ k
+  join z≤ q = q
+  join (s≤ p) z≤ = s≤ p
+  join (s≤ p) (s≤ q) = s≤ (join p q)
+
+  split : ∀ i j {k} → max i j ≤ k → Both (i ≤ k) (j ≤ k)
+  split zero j p = both z≤ p
+  split (suc i) zero p = both p z≤
+  split (suc i) (suc j) (s≤ p) with split i j p
+  ... | both l r = both (s≤ l) (s≤ r)
+
+  fits : ∀ h e → Decide (∀ n → eval h n ≤ value e n)
+  fits (at h) e = compare h e
+  fits (together a b) e with fits a e | fits b e
+  ... | yes p | yes q = yes (λ n → join (p n) (q n))
+  ... | no reject | _ = no (λ bound → reject (λ n →
+    Rules.left (split (eval a n) (eval b n) (bound n))))
+  ... | yes _ | no reject = no (λ bound → reject (λ n →
+    Rules.right (split (eval a n) (eval b n) (bound n))))
+
+  -- Keys and self applications have been checked. A record binds one value
+  -- in the enclosing telescope. Projection types are outside Plain.
+  mutual
+    fieldLevel : Height → List Field → Field → Result Level
+    fieldLevel e Γ (ordinary a) = levelOf Γ a >>= λ h → ready (at h)
+    fieldLevel e Γ (children ds) = domains e Γ ds >>= λ _ → ready (at e)
+    fieldLevel e Γ (row fs) = fieldLevels e Γ fs >>= λ hs → ready (maximum hs)
+
+    fieldLevels : Height → List Field → List Field → Result (List Level)
+    fieldLevels e Γ [] = ready []
+    fieldLevels e Γ (f ∷ fs) = fieldLevel e Γ f >>= λ h →
+      fieldLevels e (f ∷ Γ) fs >>= λ hs → ready (h ∷ hs)
+
+  require : Height → Level → Result Level
+  require e h with fits h e
+  ... | yes _ = ready h
+  ... | no _ = invalid
+
+  within : Height → List Field → Field → Result Level
+  within e Γ f = fieldLevel e Γ f >>= require e
+
+  levelsIn : Height → List Field → List Field → Result (List Level)
+  levelsIn e Γ fs = fieldLevels e Γ fs >>= λ hs → require e (maximum hs) >>= λ _ → ready hs
 
   -- u : Nat, A : U u. Parameters do not count as stored fields.
   params = ordinary (sort uniform) ∷ ordinary nat ∷ []
 
-  leaf : levelsIn uniform params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
+  leaf : levelsIn uniform params (ordinary (ref 0) ∷ []) ≡ ready (at uniform ∷ [])
   leaf = refl
 
   fork : levelsIn uniform params (children [] ∷ children (ref 1 ∷ []) ∷ []) ≡
-         ready (uniform ∷ uniform ∷ [])
+         ready (at uniform ∷ at uniform ∷ [])
   fork = refl
 
   wide = children [] ∷ children (sort uniform ∷ []) ∷ []
@@ -485,20 +534,20 @@ module TreeFields where
   too-wide : levelsIn uniform params wide ≡ invalid
   too-wide = refl
 
-  raised : levelsIn (next uniform) params wide ≡ ready (next uniform ∷ next uniform ∷ [])
+  raised : levelsIn (next uniform) params wide ≡ ready (at (next uniform) ∷ at (next uniform) ∷ [])
   raised = refl
 
   -- With only u uniform, the constructor stores B : U u, x : B and a branch B → Self.
   pack = ordinary (sort uniform) ∷ ordinary (ref 0) ∷ children (ref 1 ∷ []) ∷ []
 
   stored : levelsIn (next uniform) (ordinary nat ∷ []) pack ≡
-           ready (next uniform ∷ uniform ∷ next uniform ∷ [])
+           ready (at (next uniform) ∷ at uniform ∷ at (next uniform) ∷ [])
   stored = refl
 
   storing-a-type : levelsIn uniform (ordinary nat ∷ []) pack ≡ invalid
   storing-a-type = refl
 
-  separated : levelsIn (next (next uniform)) params (ordinary (ref 0) ∷ []) ≡ ready (uniform ∷ [])
+  separated : levelsIn (next (next uniform)) params (ordinary (ref 0) ∷ []) ≡ ready (at uniform ∷ [])
   separated = refl
 
   value-as-type : levelsIn uniform params (ordinary (ref 0) ∷ children (ref 0 ∷ []) ∷ []) ≡ invalid
@@ -511,7 +560,7 @@ module TreeFields where
   byType = children (sort uniform ∷ ref 0 ∷ [])
   onlyU = ordinary nat ∷ []
 
-  dependent : levelsIn (next uniform) onlyU (byType ∷ []) ≡ ready (next uniform ∷ [])
+  dependent : levelsIn (next uniform) onlyU (byType ∷ []) ≡ ready (at (next uniform) ∷ [])
   dependent = refl
 
   wide-domain : levelsIn uniform onlyU (byType ∷ []) ≡ invalid
@@ -521,7 +570,7 @@ module TreeFields where
   third : Nat → Field
   third i = children (sort uniform ∷ ref 0 ∷ ref i ∷ [])
 
-  earlier-type : within (next uniform) onlyU (third 1) ≡ ready (next uniform)
+  earlier-type : within (next uniform) onlyU (third 1) ≡ ready (at (next uniform))
   earlier-type = refl
 
   value-as-domain : within (next uniform) onlyU (third 0) ≡ invalid
@@ -532,10 +581,10 @@ module TreeFields where
   late-level : within uniform onlyU later ≡ invalid
   late-level = refl
 
-  late-level-raised : within (next uniform) onlyU later ≡ ready (next uniform)
+  late-level-raised : within (next uniform) onlyU later ≡ ready (at (next uniform))
   late-level-raised = refl
 
-  shifted : within uniform params (children (nat ∷ ref 1 ∷ [])) ≡ ready uniform
+  shifted : within uniform params (children (nat ∷ ref 1 ∷ [])) ≡ ready (at uniform)
   shifted = refl
 
   unshifted : within uniform params (children (nat ∷ ref 0 ∷ [])) ≡ invalid
@@ -543,7 +592,7 @@ module TreeFields where
 
   -- After the field, index one again names A. The inner B is out of scope.
   outer-type : levelsIn (next uniform) params (byType ∷ ordinary (ref 1) ∷ []) ≡
-               ready (next uniform ∷ uniform ∷ [])
+               ready (at (next uniform) ∷ at uniform ∷ [])
   outer-type = refl
 
   escaped-domain : levelsIn (next uniform) onlyU (byType ∷ ordinary (ref 2) ∷ []) ≡ invalid
@@ -555,3 +604,54 @@ module TreeFields where
   -- For (v : Nat) → (B : U v) → Self, take v equal to the proposed finite bound.
   local-level : ∀ e → (∀ v → max (suc v) e ≡ e) → Empty
   local-level e fits = tooHigh (fromMax {suc e} (fits e)) refl
+
+  measured : Height → List Field → Field → Nat → Result Nat
+  measured e Γ f n = within e Γ f >>= λ h → ready (eval h n)
+
+  record-child : ∀ n → measured (next uniform) onlyU (row pack) n ≡ ready (suc n)
+  record-child n rewrite LevelModel.max-successor n | absorbs (≤-refl n) = refl
+
+  record-too-large : within uniform onlyU (row pack) ≡ invalid
+  record-too-large = refl
+
+  oversized-sibling : within uniform onlyU (row (children [] ∷ ordinary (sort uniform) ∷ [])) ≡ invalid
+  oversized-sibling = refl
+
+  mixed = row (ordinary (ref 0) ∷ ordinary (sort bottom) ∷ [])
+
+  mixed-level : ∀ n → measured (next uniform) params mixed n ≡ ready (max n 1)
+  mixed-level n = refl
+
+  mixed-at-zero : within uniform params mixed ≡ invalid
+  mixed-at-zero = refl
+
+  mixed-at-two : within (next bottom) params mixed ≡ invalid
+  mixed-at-two = refl
+
+  -- No single constant or shift of u has both of these values.
+  needs-max : ∀ h → (∀ n → value h n ≡ max n 1) → Empty
+  needs-max bottom eq with eq 0
+  ... | ()
+  needs-max uniform eq with eq 0
+  ... | ()
+  needs-max (next h) eq with origin h
+  ... | varying p = tooHigh (s≤ (p 2)) (eq 2)
+  ... | fixed same with sym (eq 2) ∙ (cong suc (same 2) ∙ eq 0)
+  ...   | ()
+
+  empty-row : within bottom params (row []) ≡ ready (at bottom)
+  empty-row = refl
+
+  -- The inner record sees B. After it, ref 1 still names B and ref 0 names the record.
+  innerRow = row (ordinary (ref 0) ∷ children (ref 1 ∷ []) ∷ [])
+  nested : Nat → Field
+  nested i = row (ordinary (sort uniform) ∷ innerRow ∷ ordinary (ref i) ∷ [])
+
+  nested-level : measured (next uniform) onlyU (nested 1) 3 ≡ ready 4
+  nested-level = refl
+
+  record-as-type : within (next uniform) onlyU (nested 0) ≡ invalid
+  record-as-type = refl
+
+  escaped-field : within (next uniform) onlyU (row (row pack ∷ ordinary (ref 2) ∷ [])) ≡ invalid
+  escaped-field = refl
