@@ -362,7 +362,9 @@ Suppose a producer claims that `.T` lives in `$ { 1 }`. With `F = alwaysZero`, c
 
 Checking more sample calls cannot establish that claim. For any finite list of sampled naturals, choose `m` at least as large as each one. Truncated subtraction `F n = n − m` gives zero on the entire list. Yet for every proposed finite bound `k`, taking `n = m + k` gives codomain level `S k`. This one input refutes the proposed bound. The [Agda fixture](../examples/UniverseBounds.agda) proves agreement through any cutoff and failure of every finite bound.
 
-To classify the product, normalize the body with `n` bound. For the fixture’s definition of subtraction, a cutoff of zero reduces `F n` to `n`, so the product has level ω by conversion. At a positive numeral cutoff, reduction stops at a match on the bound `n`. The level stays symbolic even though the proof establishes unboundedness. The subtraction proof uses Agda’s own recursion and its fixed sort `Setω` for the product declaration. The [Sigmal level check](core/universes.md#specializing-a-checked-product-level) handles functions, applications and local definitions. It can retain an opaque application under the binder but has no natural-number recursor.
+Implement truncated subtraction by applying predecessor `m` times. At cutoff zero the body level is `S n`, so the checker returns ω. At every positive numeral cutoff the innermost predecessor waits for a constructor of `n`. The [recursor fixture](../examples/RecursiveLevels.agda) checks that the level stays symbolic and proves that its least upper bound is ω for this same implementation. Even a [function that always returns zero](core/universes.md#when-a-closed-bound-stays-symbolic) can leave a symbolic level.
+
+The two fixtures exercise different parts of replay. The [import fixture](../examples/ProductLevels.agda) supports outer parameters, functions and local definitions. The recursor fixture normalizes a body with only `n` in scope. Combining both in one checker remains open.
 
 ### When a discarded expression depends on an import
 

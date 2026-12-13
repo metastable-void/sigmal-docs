@@ -93,13 +93,9 @@ Write `supNat(n. L)` in checker notation for the least upper bound of the finite
 | --- | --- |
 | A finite level `k` independent of `n` | `k`. The domain `Nat` is inhabited. The result can still mention outer parameters. |
 | `n`, or a fixed finite number of successors of `n` | ω. These levels exceed every fixed finite bound for some `n`. |
-| A finite level such as `S (f n)` with `f` still a variable | Keep the symbolic supremum. A finite sample of inputs cannot decide whether its range is bounded. |
+| Any other finite level, such as `S (f n)` with `f` still a variable | Keep the symbolic supremum. A finite sample of inputs cannot decide whether its range is bounded. |
 
 Substitute into a symbolic level as into a dependent type, avoiding capture. Reduce again after substitution. To compare two remaining `supNat` forms, use corresponding fresh binders and compare the finite body levels by conversion. Pointwise agreement asserted by a program dictionary adds no equation. An unresolved level may travel through an import or an ordinary type judgment. At a use requiring a particular level, its expression must reduce to or convert to the required one. A [consumer of an imported product](../checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) can check an application at zero while the product’s level remains symbolic.
-
-A closed symbolic level can also remain unresolved. For example, define `slowZero 0 = 0` and `slowZero (S k) = slowZero k` by natural-number recursion. Every numeral gives zero, but the recursor stays neutral at a bound `n`. The profile rules above leave `supNat(n. S (slowZero n))` symbolic. A use requiring level 1 fails this conversion even though a pointwise induction proves the mathematical bound. Every such finite-valued supremum is at most ω. That inequality alone authorizes no exact-level conversion.
-
-The [checked bound example](../../examples/UniverseBounds.agda) proves `slowZero n = 0` by induction. It uses this equality to establish that 1 bounds every `S (slowZero n)`, and instantiates the bound at zero to show that 1 is least. Replacing the induction with reflexivity at an arbitrary `n` fails. The induction establishes a mathematical fact a program can use explicitly. It adds no step to the checker’s conversion procedure.
 
 For fixed product or record levels, use the ordinary maximum, including `max(k, S k) = S k` for finite `k`. Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
 
@@ -107,11 +103,26 @@ A product with domain level ω and a pointwise finite codomain level has level �
 
 Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
 
+### When a closed bound stays symbolic
+
+A product can have no free parameters and still have a symbolic level. Consider two definitions by natural-number recursion.
+
+| Function | At zero | At `S k` | Least upper bound of `S (f n)` |
+| --- | --- | --- | --- |
+| `slowZero` | `0` | `slowZero k` | 1 |
+| `pred` | `0` | `k` | ω |
+
+[Induction](../../examples/UniverseBounds.agda) proves that `slowZero` returns zero at every numeral. For `pred`, the input `S k` gives body level `S k`, exceeding any proposed finite bound `k`. Yet neither recursor can take a step on the bound variable `n`. In both cases the checker retains `supNat(n. S (f n))` with the corresponding recursor in place of `f n`. Neither mathematical proof adds a conversion rule. A use requiring level 1 for the first product or ω for the second fails.
+
+The [recursor fixture](../../examples/RecursiveLevels.agda) checks both results with the [open normalizer](../../examples/OpenNaturalConversion.agda). Convertible inputs give the same result. For each finite or ω result, the proof shows that it is the least upper bound of the levels obtained by substituting numerals. The fixture also checks [repeated predecessor](../checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) for any fixed cutoff.
+
+This proof covers a single natural-number variable in the simply typed fragment with nondependent recursion. In that context a closed natural expression always reduces to a numeral. With outer parameters, an expression independent of `n` can itself be neutral. The [rule for imported functions](#specializing-a-checked-product-level) keeps those references in scope.
+
 ### What a level denotes
 
 A level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by finitely many successors. `supNat(n. L)` denotes the least upper bound of the finite levels `L`. The rules above compute with levels, and this reading says what their results mean.
 
-A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic because no such proof decides it. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
+A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic whenever the normalized body fits neither of the first two rows. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
 
 ### Specializing a checked product level
 

@@ -13,7 +13,7 @@ open import FunctionNormalization using (absurd; termEq; Finished; finished)
 open import FamilyConstructors using (Result; ready; invalid; unfinished; _>>=_)
 open import ConstructorScope using (Preimage; remove; smaller; round-trip)
 open import InferenceScope using (weakenFinished; shiftEquation)
-open import UniformFieldLevels using (normal; completed; sameImage; weaken; tooHigh; standard)
+open import UniformFieldLevels using (normal; completed; sameImage; standard)
 open import HeaderBindings using (build)
 import LevelModel as L
 
@@ -93,15 +93,7 @@ meaning (up p) n = suc (meaning p n)
 
 atLeast : ∀ {i t} (p : Rising i t) n → n L.≤ meaning p n
 atLeast bound n = L.≤-refl n
-atLeast (up p) n = weaken (atLeast p n)
-
-risingLeast : ∀ {i t} (p : Rising i t) → L.Supremum (meaning p) (L.omega+ 0)
-risingLeast p = L.supremum (λ _ → L.fin-omega) least
-  where
-    least : ∀ b → L.Bound (meaning p) b → L.omega+ 0 L.⊑ b
-    least (L.omega+ _) _ = L.omega-omega L.z≤
-    least (L.fin k) cover with cover (suc k)
-    ... | L.fin-fin q = absurd (tooHigh (L.≤-trans (atLeast p (suc k)) q) refl)
+atLeast (up p) n = L.weaken (atLeast p n)
 
 -- Starting with numeral n gives exactly the chain whose length we interpret.
 atNumeral : ∀ {i t} (p : Rising i t) z n →
@@ -113,7 +105,7 @@ omegaLeast : ∀ i t → classify i t ≡ omega →
              Σ (Nat → Nat) (λ f → Both (∀ z n → t [ build z (var i) n ] ≡ build z (var i) (f n))
                                       (L.Supremum f (L.omega+ 0)))
 omegaLeast i t eq with explain i t eq
-... | unbounded p = meaning p , both (atNumeral p) (risingLeast p)
+... | unbounded p = meaning p , both (atNumeral p) (L.cofinal (λ n → n) (atLeast p))
 
 -- A checked assignment sends successor to successor. The new n stays nearest.
 mapped : ∀ {σ i j t} → σ i ≡ var j → Rising i t →

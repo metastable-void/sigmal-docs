@@ -17,6 +17,14 @@ data _≤_ : Nat → Nat → Set where
 ≤-refl zero = z≤
 ≤-refl (suc n) = s≤ (≤-refl n)
 
+≤-trans : ∀ {a b c} → a ≤ b → b ≤ c → a ≤ c
+≤-trans z≤ _ = z≤
+≤-trans (s≤ p) (s≤ q) = s≤ (≤-trans p q)
+
+weaken : ∀ {m n} → m ≤ n → m ≤ suc n
+weaken z≤ = z≤
+weaken (s≤ p) = s≤ (weaken p)
+
 data Lv : Set where
   fin : Nat → Lv
   omega+ : Nat → Lv
@@ -40,22 +48,39 @@ record Supremum (f : Nat → Nat) (b : Lv) : Set where
     bounds : Bound f b
     least : ∀ c → Bound f c → b ⊑ c
 
--- Row 1: a level that ignores the binder is its own supremum, because Nat is inhabited.
-constant : ∀ k → Supremum (λ _ → k) (fin k)
-constant k = supremum (λ _ → fin-fin (≤-refl k)) (λ c bound → bound zero)
+-- Row 1. Every input gives the same level, and Nat has a witness.
+constantAt : ∀ {f k} → (∀ n → f n ≡ k) → Supremum f (fin k)
+constantAt {f} {k} eq = supremum upper least
+  where
+  upper : Bound f (fin k)
+  upper n rewrite eq n = fin-fin (≤-refl k)
 
--- Row 2: the binder plus a fixed number of successors has supremum ω.
-exceeds : ∀ c m → suc (m + c) ≤ m → ⊥
-exceeds c (suc m) (s≤ p) = exceeds c m p
+  least : ∀ b → Bound f b → fin k ⊑ b
+  least b cover with cover zero
+  ... | p rewrite eq zero = p
+
+constant : ∀ k → Supremum (λ _ → k) (fin k)
+constant k = constantAt (λ _ → refl)
+
+-- Row 2. A witness reaching each finite level rules out every finite bound.
+tooLarge : ∀ {m} → suc m ≤ m → ⊥
+tooLarge (s≤ p) = tooLarge p
+
+cofinal : ∀ {f} (w : Nat → Nat) → (∀ k → k ≤ f (w k)) → Supremum f (omega+ zero)
+cofinal {f} w reaches = supremum (λ _ → fin-omega) least
+  where
+  least : ∀ b → Bound f b → omega+ zero ⊑ b
+  least (omega+ k) _ = omega-omega z≤
+  least (fin m) bound with bound (w (suc m))
+  ... | fin-fin p with tooLarge (≤-trans (reaches (suc m)) p)
+  ...   | ()
 
 unbounded : ∀ c → Supremum (λ n → n + c) (omega+ zero)
-unbounded c = supremum (λ _ → fin-omega) least
+unbounded c = cofinal (λ n → n) reaches
   where
-  least : ∀ b → Bound (λ n → n + c) b → omega+ zero ⊑ b
-  least (omega+ k) _ = omega-omega z≤
-  least (fin m) bound with bound (suc m)
-  ... | fin-fin p with exceeds c m p
-  ...   | ()
+  reaches : ∀ n → n ≤ (n + c)
+  reaches zero = z≤
+  reaches (suc n) = s≤ (reaches n)
 
 -- A supremum is unique, so a checker that reports one cannot be contradicted by another.
 ≤-antisym : ∀ {m n} → m ≤ n → n ≤ m → m ≡ n
@@ -95,10 +120,6 @@ max-successor (suc k) with max k (suc k) | max-successor k
 
 -- A row bound can itself be infinite. Grouping finite entries by row
 -- preserves all upper bounds whenever the row suprema exist.
-≤-trans : ∀ {a b c} → a ≤ b → b ≤ c → a ≤ c
-≤-trans z≤ _ = z≤
-≤-trans (s≤ p) (s≤ q) = s≤ (≤-trans p q)
-
 ⊑-trans : ∀ {a b c} → a ⊑ b → b ⊑ c → a ⊑ c
 ⊑-trans (fin-fin p) (fin-fin q) = fin-fin (≤-trans p q)
 ⊑-trans (fin-fin _) fin-omega = fin-omega

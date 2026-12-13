@@ -11,7 +11,7 @@ open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEv
 open import FunctionNormalization using (termEq; bounded; NormalAt; Finished; sameNormal; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
-open import LevelModel using (_≤_; z≤; s≤; ≤-refl; ≤-trans; max)
+open import LevelModel using (_≤_; z≤; s≤; ≤-refl; ≤-trans; max; weaken)
 
 -- Normal levels over one shared expression, with the standard Nat constructors resolved.
 data Height : Set where
@@ -34,10 +34,6 @@ fromMax : ∀ {i j} → max i j ≡ j → i ≤ j
 fromMax {zero} _ = z≤
 fromMax {suc i} {zero} ()
 fromMax {suc i} {suc j} eq = s≤ (fromMax (suc-injective eq))
-
-weaken : ∀ {m n} → m ≤ n → m ≤ suc n
-weaken z≤ = z≤
-weaken (s≤ p) = s≤ (weaken p)
 
 data Origin (e : Height) : Set where
   fixed : (∀ n → value e n ≡ value e 0) → Origin e
