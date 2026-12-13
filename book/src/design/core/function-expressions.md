@@ -28,6 +28,23 @@ In `first r.@ { k }`, the only argument is `r.size`, so the call still expects a
 
 Application associates to the left and binds more tightly than the nondependent function arrow. The arrow associates to the right. Thus `F A -> B -> C` means `(F A) -> (B -> C)`. A trailing dot without a key is a syntax error.
 
+### Passing an empty block to an operator
+
+A function named `&` can take the [unit value](kernel-inductives.md#unit) as its argument. The parentheses in `& ({})` keep the opening brace separate from the operator.
+
+```sigmal
+&{ Nat; Unit; } = .std.core.prelude;
+& = \ (_ : Unit) -> Nat = 7;
+r = &{ & = &; };
+&{ empty = & {}; direct = & ({}); projected = r.& {}; }
+```
+
+The `empty` field holds an [empty record](syntax.md#empty-record-notation). At the start of an operand, `& {}` groups exactly like `&{}`. The other two fields both hold `7`. In `r.& {}` the dot makes `&` the field key. The empty block supplies the argument to the projected function.
+
+After a dot, bare `@` followed by `{` still starts a computed key. The spelling `r.@ {}` lacks the required key expression. To pass an empty block to a field named `@`, write `r.@ ({})`.
+
+The [proof reader](../../examples/read-identity.rs) handles only some brace forms. For example, it accepts `#{}` as a family definition’s body and diagnoses an unsupported `#{}` in an argument. A local function named `#` still takes an empty block in `# ({})`.
+
 ## A lambda as an argument
 
 A backslash can start the last unparenthesized argument of an application. Read its parameter list, result annotation, and optional body. The body extends to the expression’s enclosing delimiter. In `map \ (x : A) -> B = g x`, the call to `g` supplies the body of the function passed to `map`. To give `map` another argument, write `map (\ (x : A) -> B = g x) xs`. To project from the result of the application, close the application first, as in `(f \ (x : A) -> R = g x).field`.

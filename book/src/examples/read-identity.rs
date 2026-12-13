@@ -121,9 +121,14 @@ impl<'a> Parser<'a> {
                 self.integer(0)?;
                 self.expect("}")?;
                 Expr::Term("(U 0)".into())
+            } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
+                return Err(self.current().error("unsupported brace form in an operand"));
             } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
                 let root = self.identifier()?;
                 let key = if self.eat(".") {
+                    if self.brace_form("@") {
+                        return Err(self.current().error("expected a bare constructor key"));
+                    }
                     Some(self.identifier()?)
                 } else {
                     None
@@ -523,6 +528,31 @@ mod constructor_tests {
         assert!(read(b"::[ unfinished").is_err());
         let lambda = read(br"f = \ (unit : $ { 0 }) -> $ { 0 } = {};").unwrap();
         assert_eq!(lambda.matches("(profileUnit 1)").count(), 2);
+    }
+
+    #[test]
+    fn braces_after_an_operator_or_a_projected_key() {
+        for op in ["&", "#", "@", "$"] {
+            let head = format!(r"{op} = \ (A : $ {{ 0 }}) -> $ {{ 0 }} = A; {op}");
+            let grouped = read(format!("{head} ({{}})").as_bytes()).unwrap();
+            assert!(grouped.contains("(App (var 0) (profileUnit 1))"));
+
+            let field = format!("D = #{{ {op}; }}; D.{op}");
+            let projected = read(format!("{field} ({{}})").as_bytes()).unwrap();
+            for gap in ["", " ", "::[gap]::"] {
+                let bare = format!("{head}{gap}{{}}");
+                assert!(read(bare.as_bytes()).is_err(), "{bare}");
+                let argument = format!("{head} {op}{gap}{{}}");
+                assert!(read(argument.as_bytes()).is_err(), "{argument}");
+                let applied = format!("{field}{gap}{{}}");
+                let result = read(applied.as_bytes());
+                if op == "@" {
+                    assert_eq!(result.unwrap_err().range, field.len() - 1..field.len());
+                } else {
+                    assert_eq!(result.unwrap(), projected);
+                }
+            }
+        }
     }
 
     #[test]
