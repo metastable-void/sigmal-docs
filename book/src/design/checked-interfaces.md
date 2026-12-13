@@ -343,13 +343,18 @@ Now check a consumer that uses just one argument.
 
 Unfolding `.T` and substituting zero gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks when `F 0` converts to `H 0`. Forming the consumer’s function type uses the maximum of the level of `.T` and `S (H 0)`, both independent of `g`. Neither step requires a numeral for the level of `.T`. In the table, `id n = n` and `alwaysZero n = 0` are transparent natural-number functions.
 
-| Producer’s `F` | Consumer’s `H` | Judgment |
-| --- | --- | --- |
-| An opaque assumption | A transparent alias of the same assumption | The body checks. Both indices refer to the same application. The product’s level stays symbolic. |
-| An opaque assumption | A distinct opaque assumption | The body fails in this context. The common signature `Nat -> Nat` gives no equation between the indices. A later specialization can make them agree. |
-| `id` | `alwaysZero` | The body checks at zero. Changing both occurrences of `0` in the consumer to `1` makes it fail. |
-| `id` | Natural-number successor | The body fails at zero. Using either function in the producer gives its product level ω by the successor rule. Their indices at zero are 0 and 1. |
-| `alwaysZero` | Natural-number successor | The producer’s type lives in `$ { 1 }`. The body still fails at zero. |
+Compare the level of `.T` with the level of the analogous product formed using `H`. In the table, `B(F)` stands for `supNat(n. S (F n))`. The last column compares the indices at the supplied argument.
+
+| Producer’s `F` | Consumer’s `H` | Level with `F` | Level with `H` | Does the body check? |
+| --- | --- | --- | --- | --- |
+| Opaque parameter | Transparent alias of `F` | `B(F)` | `B(F)` | Yes. Both indices reduce to the same application. |
+| Opaque parameter | Distinct opaque parameter | `B(F)` | `B(H)` | No. The two applications have different heads. |
+| `id` | `alwaysZero` | ω | 1 | Yes at zero. Replacing both occurrences of `0` in the consumer with `1` makes the check fail. |
+| `id` | Successor | ω | ω | No. The indices at zero are 0 and 1. |
+| `alwaysZero` | Successor | 1 | ω | No. The indices at zero are 0 and 1. |
+| `alwaysZero` | `alwaysZero` | 1 | 1 | Yes. Both indices reduce to zero. |
+
+The [replay fixture](../examples/ProductLevels.agda) checks the two product levels and the index comparison in each row. It also checks that assigning `alwaysZero` to both opaque parameters is valid. The second row then becomes the last. A failed comparison in the original context cannot rule out a later specialization. The fixture starts with resolved bindings for the standard natural-number operations and the two functions. It leaves the enclosing consumer’s maximum and the general product judgment to the full checker.
 
 These judgments apply with the imported assumptions in scope. The checker needs a product it can expose, with the binder scoped over the codomain and each surviving dependency identified. If `.T` exposes only an opaque type and its universe, applying `g` fails. A missing body for a promised transparent dependency leaves any check that needs that body unresolved.
 
@@ -357,7 +362,7 @@ Suppose a producer claims that `.T` lives in `$ { 1 }`. With `F = alwaysZero`, c
 
 Checking more sample calls cannot establish that claim. For any finite list of sampled naturals, choose `m` at least as large as each one. Truncated subtraction `F n = n − m` gives zero on the entire list. Yet for every proposed finite bound `k`, taking `n = m + k` gives codomain level `S k`. This one input refutes the proposed bound. The [Agda fixture](../examples/UniverseBounds.agda) proves agreement through any cutoff and failure of every finite bound.
 
-To classify the product, normalize the body with `n` bound. For the fixture’s definition of subtraction, a cutoff of zero reduces `F n` to `n`, so the product has level ω by conversion. At a positive numeral cutoff, reduction stops at a match on the bound `n`. The level stays symbolic even though the proof establishes unboundedness. The Agda fixture also checks the application through an alias and at the shared zero. Its product declaration has the fixed Agda sort `Setω`. Reusing that annotation for Sigmal would lose the level-one specialization of `alwaysZero`.
+To classify the product, normalize the body with `n` bound. For the fixture’s definition of subtraction, a cutoff of zero reduces `F n` to `n`, so the product has level ω by conversion. At a positive numeral cutoff, reduction stops at a match on the bound `n`. The level stays symbolic even though the proof establishes unboundedness. The subtraction proof uses Agda’s own recursion and its fixed sort `Setω` for the product declaration. The [Sigmal level check](core/universes.md#specializing-a-checked-product-level) handles functions, applications and local definitions. It can retain an opaque application under the binder but has no natural-number recursor.
 
 ### When a discarded expression depends on an import
 

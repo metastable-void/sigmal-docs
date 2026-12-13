@@ -113,6 +113,20 @@ A level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by 
 
 A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic because no such proof decides it. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
 
+### Specializing a checked product level
+
+Consider `(n : Nat) -> $ { F n }`. A producer checks `S (F n)` with a fresh `n` in scope. A consumer can replace an outer parameter such as `F` using a [checked assignment](../checked-interfaces.md#interpreting-a-producers-dependency-references). Keep `n` bound while substituting. References to the standard `Nat`, zero and successor must still denote those declarations.
+
+| Producer’s result | What the consumer can reuse |
+| --- | --- |
+| Finite `k` | The body no longer uses `n`. Substitute into `k` in the outer scope and normalize again. The result remains finite. |
+| ω | The normalized body is `n` or a chain of successors of `n`. Substitution leaves this shape intact. |
+| `supNat(n. L)` | Substitute under the binder, normalize and apply the table again. The result can be finite, ω or another symbolic bound. |
+
+The [product-level proof](../../examples/ProductLevels.agda) checks each row for the finite function fragment. A successful binder removal reconstructs the original body by shifting the remaining references back. Substituting any argument for `n` gives the same outer term. For a successor chain, substituting the numeral `m` produces a numeral at least as large as `m`. Taking `m` one above any proposed finite bound rules it out.
+
+For a symbolic bound, the consumer can start with the original body or the producer’s normal form. The [substitution proof](../checked-interfaces.md#reusing-a-computed-result-after-import) gives convertible terms. If both runs finish successfully, uniqueness of normal forms makes their classifications agree. Running out of steps leaves the check unfinished. Only a completed normalization can justify retaining a symbolic bound.
+
 ### Two successive natural-number arguments
 
 For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. Consider the corresponding product with an outer parameter `f : Nat -> Nat -> Nat`.

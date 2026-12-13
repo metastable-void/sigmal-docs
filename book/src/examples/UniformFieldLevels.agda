@@ -5,10 +5,10 @@ module UniformFieldLevels where
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import FunctionTerms
 open import FunctionConversion using (U; Empty; Both; both)
-open import LocalDefinitions using (In; substIn)
+open import LocalDefinitions using (In; substIn; trans; reverse)
 open import FunctionTyping using (Context; nil; param; env; _⊢_∶_; Assigns; substitute)
 open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence)
-open import FunctionNormalization using (termEq; bounded; NormalAt; complete; exhausted; module WithBudget)
+open import FunctionNormalization using (termEq; bounded; NormalAt; Finished; sameNormal; complete; exhausted; module WithBudget)
 open import FamilyConstructors using (agreement; Result; ready; invalid; unfinished; unavailable; _>>=_; fromMaybe)
 open import ConstructorScope using (smaller; suc-injective; module UniformLevelScope)
 open import LevelModel using (_≤_; z≤; s≤; ≤-refl; ≤-trans; max)
@@ -87,16 +87,30 @@ normal fuel ctx ty t with WithBudget.replay fuel ctx ty t
 ...   | exhausted _ = unfinished
 ...   | complete nf = ready (NormalAt.value nf)
 
--- Substitution preserves typing and conversion. The image may reduce further.
-transferResult : ∀ fuel Γ T t {v Δ σ} → Assigns Γ Δ σ → normal fuel Γ T t ≡ ready v →
-                 Both (Δ ⊢ sub σ t ∶ sub σ T) (In (env Δ) (sub σ t) (sub σ v))
-transferResult fuel Γ T t {σ = σ} m with WithBudget.replay fuel Γ T t
+-- A completed run returns a typed input, its conversion and a normal result.
+completed : ∀ fuel Γ T t {v} → normal fuel Γ T t ≡ ready v →
+            Both (Γ ⊢ t ∶ T) (Both (In (env Γ) t v) (Finished (env Γ) v))
+completed fuel Γ T t with WithBudget.replay fuel Γ T t
 ... | no _ = λ ()
 ... | incomplete _ = λ ()
 ... | yes proof with bounded fuel (contextOK proof) (resultTerm proof)
 ...   | exhausted _ = λ ()
-...   | complete nf = λ { refl → both (substitute m (resultTerm proof))
-                                     (substIn σ (Assigns.equations m) (NormalAt.agrees nf)) }
+...   | complete nf = λ { refl → both (resultTerm proof)
+                            (both (NormalAt.agrees nf) (NormalAt.normalForm nf)) }
+
+-- Substitution preserves typing and conversion. The image may reduce further.
+transferResult : ∀ fuel Γ T t {v Δ σ} → Assigns Γ Δ σ → normal fuel Γ T t ≡ ready v →
+                 Both (Δ ⊢ sub σ t ∶ sub σ T) (In (env Δ) (sub σ t) (sub σ v))
+transferResult fuel Γ T t {σ = σ} m done with completed fuel Γ T t done
+... | both p (both eq _) = both (substitute m p) (substIn σ (Assigns.equations m) eq)
+
+-- A normal form of the substituted result must agree with fresh replay.
+sameImage : ∀ {Γ Δ σ T t v u w} k i → Assigns Γ Δ σ →
+            normal k Γ T t ≡ ready v → normal i Δ (sub σ T) (sub σ t) ≡ ready u →
+            In (env Δ) (sub σ v) w → Finished (env Δ) w → u ≡ w
+sameImage {Γ} {Δ} {σ} {T} {t} k i m done again q g
+  with transferResult k Γ T t m done | completed i Δ (sub σ T) (sub σ t) again
+... | both _ eq | both _ (both p f) = sameNormal f g (trans (reverse p) (trans eq q))
 
 -- The successor slot i is followed by zero. The shared term is neutral.
 encode : Nat → Term → Height → Term
