@@ -1,8 +1,7 @@
 //! Hosted driver for the two-byte option source fixture. It normalizes the unit,
 //! checks the exported round-trip claim and its proof arms, and prints Rust for
 //! the exported `encode` and `decode`. Pass `--opaque` to keep `sameByte` stuck.
-// shortcut: this checks the codec template only. Replace structural comparison of
-// stuck matches with kernel conversion in the general frontend.
+// shortcut: compare the codec’s first-order values only until the general kernel checks the unit.
 extern crate alloc;
 #[path = "comment-scanner.rs"]
 mod comments;
@@ -40,7 +39,7 @@ type Run<T> = Result<T, String>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum WireInputs { Transparent, Opaque }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 enum Value {
     Neutral(String),
     Num(u8),
@@ -52,6 +51,46 @@ enum Value {
     SameByte(WireInputs, Vec<Value>),
     Proj(Box<Value>, String),
     Match(Box<Value>, Vec<(&'static str, Vec<String>, Value)>),
+    StuckProof, // Its motive and branches are checked separately from first-order conversion.
+}
+
+// In these four families the checked set of constructor keys determines the family.
+fn agrees(a: &Value, b: &Value) -> bool {
+    fn under<'a>(a: &'a Value, b: &'a Value, bound: &mut Vec<(&'a str, &'a str)>) -> bool {
+        use Value::*;
+        match (a, b) {
+            (Neutral(x), Neutral(y)) => {
+                let left = bound.iter().rposition(|(l, _)| x == l);
+                let right = bound.iter().rposition(|(_, r)| y == r);
+                left == right && (left.is_some() || x == y)
+            }
+            (Num(x), Num(y)) => x == y,
+            (Universe, Universe) => true,
+            (Family(f, xs), Family(g, ys)) if f == g => args(xs, ys, bound),
+            (Ctor(f, c, xs), Ctor(g, d, ys)) if f == g && c == d => args(xs, ys, bound),
+            (SameByte(f, xs), SameByte(g, ys)) if f == g && xs.len() == 2 => args(xs, ys, bound),
+            (Proj(x, k), Proj(y, j)) => k == j && under(x, y, bound),
+            (Record(t, xs), Record(u, ys)) => t == u && xs.len() == ys.len() &&
+                xs.iter().zip(ys).all(|((k, x), (j, y))| k == j && under(x, y, bound)),
+            (Match(x, xs), Match(y, ys)) => under(x, y, bound) && xs.len() == ys.len() &&
+                xs.iter().all(|(key, ls, l)| {
+                    let Some((_, rs, r)) = ys.iter().find(|a| a.0 == *key) else { return false };
+                    if ls.len() != rs.len() { return false; }
+                    let depth = bound.len();
+                    bound.extend(ls.iter().zip(rs).map(|(l, r)| (l.as_str(), r.as_str())));
+                    let equal = under(l, r, bound);
+                    bound.truncate(depth);
+                    equal
+                }),
+            _ => false,
+        }
+    }
+
+    fn args<'a>(xs: &'a [Value], ys: &'a [Value], bound: &mut Vec<(&'a str, &'a str)>) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| under(x, y, bound))
+    }
+
+    under(a, b, &mut Vec::new())
 }
 
 /// Family name, type-parameter count, and each constructor with its field count.
@@ -167,7 +206,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-#[derive(Clone)]
 struct Machine {
     fresh: u32,
     types: Vec<(String, Value)>, // the declared type of each neutral parameter
@@ -287,7 +325,6 @@ impl Machine {
                     let fresh: Vec<Value> = binders.iter().map(|b| self.neutral(b)).collect();
                     let mut scope = env.clone();
                     scope.extend(binders.iter().cloned().zip(fresh.iter().cloned()));
-                    let names = fresh.iter().map(|v| match v { Value::Neutral(n) => n.clone(), _ => unreachable!() }).collect();
                     let result = self.eval(body, &scope)?;
                     if let Some(motive) = motive {
                         // Refine the scrutinee to this constructor and check the arm at its claim.
@@ -305,13 +342,15 @@ impl Machine {
                         let Value::Family("Eq", sides) = &claim else { return Err("the claim is not an equality".into()) };
                         let [ty, left, right] = &sides[..] else { return Err("equality needs a type and two endpoints".into()) };
                         let proof = Value::Ctor("Eq", "Refl", vec![ty.clone(), left.clone()]);
-                        if left != right || result != proof {
+                        if !agrees(left, right) || !agrees(&result, &proof) {
                             return Err(format!("arm {ctor} does not prove its claim"));
                         }
+                    } else {
+                        let names = fresh.iter().map(|v| match v { Value::Neutral(n) => n.clone(), _ => unreachable!() }).collect();
+                        stuck.push((ctor, names, result));
                     }
-                    stuck.push((ctor, names, result));
                 }
-                Value::Match(Box::new(value), stuck)
+                if motive.is_some() { Value::StuckProof } else { Value::Match(Box::new(value), stuck) }
             }
         })
     }
@@ -334,7 +373,7 @@ impl Machine {
                         byte: &Value, input: &Value, out: &Value) -> Run<()> {
         let (lambda, env) = unary(proof)?;
         let (name, domain) = &lambda.params[0];
-        if &self.eval(domain, env)? != input {
+        if !agrees(&self.eval(domain, env)?, input) {
             return Err("wrong roundTrip domain".into());
         }
         let Expr::Match(subject, Some(motive), _) = &lambda.body else {
@@ -350,21 +389,19 @@ impl Machine {
         ] {
             let mut scope = env.clone();
             scope.push((name.clone(), x.clone()));
-            // Start all reductions with the same fresh names for binders in stuck matches.
-            let annotation = self.clone().eval(&lambda.result, &scope)?;
-            let mut branch = self.clone();
-            let law = branch.eval(motive, &scope)?;
-            let claim = branch.apply(law, x.clone())?;
+            let annotation = self.eval(&lambda.result, &scope)?;
+            let law = self.eval(motive, &scope)?;
+            let claim = self.apply(law, x.clone())?;
             let encoded = self.apply(encode.clone(), x.clone())?;
             let decoded = self.apply(decode.clone(), encoded)?;
             let ok = Value::Ctor("Result", "Ok", vec![input.clone(), Value::Neutral("Unit".into()), x.clone()]);
             let expected = Value::Family("Eq", vec![out.clone(), decoded.clone(), ok.clone()]);
-            if annotation != expected || claim != expected {
+            if !agrees(&annotation, &expected) || !agrees(&claim, &expected) {
                 return Err("the exported claim differs from the requested round trip".into());
             }
             if let Value::Ctor(..) = x {
                 let witness = Value::Ctor("Eq", "Refl", vec![out.clone(), ok.clone()]);
-                if decoded != ok || self.apply(proof.clone(), x)? != witness {
+                if !agrees(&decoded, &ok) || !agrees(&self.apply(proof.clone(), x)?, &witness) {
                     return Err("the witness does not prove the requested round trip".into());
                 }
             }
@@ -507,7 +544,7 @@ fn translate_with(source: &str, resolve: impl FnOnce(&str) -> Run<WireInputs>) -
         let (lambda, env) = unary(f)?;
         let (params, annotation, body) = m.open(lambda, env)?;
         let (name, ty) = &params[0];
-        if ty != domain || &annotation != result {
+        if !agrees(ty, domain) || !agrees(&annotation, result) {
             return Err(format!("wrong {key} signature"));
         }
         code += &format!("fn {key}({name}: {}) -> {} {{ {} }}\n", m.rust(domain)?, m.rust(result)?, m.rust(&body)?);
@@ -544,6 +581,92 @@ mod tests {
         let source = SOURCE.replacen(from, to, 1);
         assert_ne!(source, SOURCE);
         translate(&source, false)
+    }
+
+    #[test]
+    fn same_encoder_under_fresh_binders() {
+        let source = SOURCE.replace("Law =", r"copy = \ (y : MaybeByte) -> Wire = ^ y {
+    Some(byte) => &{ payload = byte; tag = 1; };
+    None => &{ tag = 0; payload = 0; };
+};
+Law =").replace("decode (encode x)", "decode (copy x)");
+        assert!(source.contains("decode (copy x)"));
+        translate(&source, false).unwrap();
+    }
+
+    #[test]
+    fn the_claim_still_needs_the_same_decoder() {
+        let source = SOURCE.replace("Law =", r"other = \ (v : Wire) -> Out = ^ (sameByte v.tag 0) {
+    False => ^ (sameByte v.tag 1) {
+        False => invalid;
+        True => ok (some v.payload);
+    };
+    True => ^ (sameByte v.payload 0) {
+        False => invalid;
+        True => ok none;
+    };
+};
+Law =").replace("decode (encode x)", "other (encode x)");
+        translate(&source, false).unwrap();
+        let weaker = source.replace("False => invalid;\n        True => ok (some v.payload);",
+                                    "False => ok none;\n        True => ok (some v.payload);");
+        assert!(translate(&weaker, false).unwrap_err().contains("exported claim"));
+    }
+
+    #[test]
+    fn unused_computation_does_not_change_a_claim() {
+        let source = SOURCE.replace("Law =", r"second = \ (a : Wire) (b : Wire) -> Wire = b;
+Law =").replace("decode (encode x)", "decode (second (encode x) (encode x))");
+        assert!(source.contains("decode (second"));
+        translate(&source, false).unwrap();
+    }
+
+    #[test]
+    fn a_second_match_keeps_its_own_binder() {
+        let body = "Some(b) => &{ tag = 1; payload = b; };";
+        let nested = r"Some(b) => ^ x {
+        None => &{ tag = 0; payload = 0; };
+        Some(_inner) => &{ tag = 1; payload = b; };
+    };";
+        let source = SOURCE.replace(body, nested);
+        let copy = r"copy = \ (y : MaybeByte) -> Wire = ^ y {
+    None => &{ tag = 0; payload = 0; };
+    Some(outer) => ^ y {
+        Some(inner) => &{ tag = 1; payload = outer; };
+        None => &{ tag = 0; payload = 0; };
+    };
+};
+Law =";
+        let source = source.replace("Law =", copy).replace("decode (encode x)", "decode (copy x)");
+        translate(&source, false).unwrap();
+        let captured = source.replace("payload = outer;", "payload = inner;");
+        assert!(translate(&captured, false).unwrap_err().contains("exported claim"));
+    }
+
+    #[test]
+    fn branch_binders_do_not_capture_free_variables() {
+        use Value::*;
+        let variable = |s: &str| Neutral(s.into());
+        let arm = |binder: &str, byte: &str| Match(Box::new(variable("x")), vec![
+            ("None", vec![], Num(0)),
+            ("Some", vec![binder.into()], variable(byte)),
+        ]);
+        assert!(agrees(&arm("i", "b"), &arm("j", "b")));
+        assert!(!agrees(&arm("i", "b"), &arm("j", "c")));
+        assert!(!agrees(&arm("b", "b"), &arm("j", "b")));
+        assert!(!agrees(&arm("j", "b"), &arm("b", "b")));
+    }
+
+    #[test]
+    fn first_order_comparison_excludes_functions_and_stuck_proofs() {
+        let id = Value::Closure(Rc::new(Lambda {
+            params: vec![("x".into(), Expr::Var("U8".into()))],
+            result: Expr::Var("U8".into()),
+            body: Expr::Var("x".into()),
+        }), vec![], vec![]);
+        for v in [id, Value::SameByte(WireInputs::Transparent, vec![Value::Num(1)]), Value::StuckProof] {
+            assert!(!agrees(&v, &v));
+        }
     }
 
     #[test]
@@ -596,6 +719,8 @@ mod tests {
             ("-> Law x =", "-> Unit ="),
             ("-> Law x =", "-> Law none ="),
             ("tag = 1;", "tag = 256;"),
+            ("Some(b) => &{", "Some => &{"),
+            ("Some(b) => &{", "Some() => &{"),
             ("encode = encode; decode = decode;", "encode = decode; decode = encode;"),
             ("decode = decode;", "decode = decode; extra = decode;"),
             ("-> Wire =", "-> Unit ="),

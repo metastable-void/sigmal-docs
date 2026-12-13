@@ -59,7 +59,23 @@ Encoding `Some` with tag 2 and returning `ok none` from the last successful arm 
 
 The reader translates the normal forms of `encode` and `decode` to Rust and appends the adapter with the two C signatures above. With rustc 1.100.0, the C caller returned zero on x86-64 Linux and through the bare Wasm export, whose module has no imports. The script then changes the first `False => invalid;` to `False => ok none;`. The reader accepts this unit, because every encoded value still round-trips. Both callers return 1 at the pair `00 01`. The round-trip proof alone does not make the decoder reject extra encodings.
 
-This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. To compare stuck matches, the reader starts each reduction with the same supply of fresh names and compares the resulting terms structurally. It can reject equivalent terms if their reductions allocate different names for bound variables. A general type checker needs conversion under corresponding binders. The adapter fixes the types at which rustc checks the translated bodies. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. The reader compares first-order values under corresponding binders. It checks the proof’s motive and arms separately. Comparing functions or two stuck proof terms requires a more general checker. The adapter fixes the types at which rustc checks the translated bodies. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+
+### Comparing two encoders under a binder
+
+Suppose the exported encoder stays as written, but `Law` refers to a separately written copy. Replace the original binding of `Law` with these two definitions.
+
+```sigmal
+copy = \ (y : MaybeByte) -> Wire = ^ y {
+    Some(byte) => &{ payload = byte; tag = 1; };
+    None => &{ tag = 0; payload = 0; };
+};
+Law = \ (x : MaybeByte) -> $ { 0 } = Eq Out (decode (copy x)) (ok x);
+```
+
+At an unknown `x`, both encoders leave a match on `x`. The reader pairs the arms by constructor key and the record fields by field key. Inside `Some`, it compares `b` and `byte` as references to the corresponding payload binders. That correspondence ends with the arm. Both definitions give the requested claim.
+
+Now let both encoders match on their argument again inside `Some`. Suppose one returns the outer payload and the other returns the inner payload in the nested `Some` arm. They agree on every input a caller can supply. At the unknown argument, the nested matches still contain references to different binders. The [conversion rule](core/kernel.md#conversion-in-this-fragment) distinguishes them, so the proof of the modified claim cannot stand in for the requested one.
 
 ### Selecting the comparison through the resolver
 
