@@ -2,7 +2,9 @@
 
 When checking a projection such as `r.item`, the [record checker](kernel-records.md#checking-a-complete-record-from-raw-terms) may have to reduce a type that mentions `r`. Even a checker that accepts only closed compile units must handle such open types under binders.
 
-**The open question** is whether the reducer always finishes on a well-formed type. For the finite fragment with functions, local definitions and dependent records at resolved keys, the question has an equivalent form. Does the reducer finish on every `T` with `T : U 1` in the empty context? The equivalence is proved below. The [termination argument for functions](finite-normalization.md) alone does not settle either form.
+**Every well-typed term in this fragment is strongly normalizing.** The [Agda proof](../../examples/RecordNormalization.agda) covers finite universe levels, dependent functions, transparent local definitions and dependent records with resolved keys. It allows β, let and projection contractions anywhere, including inside unused initializers and annotations. Conversion compares records by key at every depth. The checker expands local definitions separately.
+
+The proof first reduces the problem to closed types in `U 1`. It then shows that the representation of each such type used for comparison is strongly normalizing. This gives a [decision procedure for raw interfaces](#deciding-a-raw-claim). Inductive elimination, computed keys and inferred higher levels lie outside this proof.
 
 ## Closing the context
 
@@ -30,7 +32,7 @@ The [reducer](../../examples/RecordConversion.agda) visits the immediate subterm
 
 The [allowance proof](../../examples/InitializerBudget.agda) recovers a finite allowance for every immediate subterm from a successful run on its parent. If all children are already normal, each needs zero steps. Otherwise the first step changes one child, leaving all its siblings untouched. Apply induction to the remaining run. Add one step to the allowance recovered for the changed child. This works because the step inside the child is exactly the one its own reducer would choose.
 
-So a successful run on the unused binding gives one on `C`. Each enclosing product or local binding then gives one on its body, down to the original open `T`. Conversely, termination on all well-formed types already covers the closed ones in `U 1`. The [unused binding argument](kernel-records.md#why-the-termination-premise-covers-terms-too) also covers arbitrary checked terms.
+So a successful run on the unused binding gives one on `C`. Each enclosing product or local binding then gives one on its body, down to the original open `T`. Conversely, termination on all well-formed types already covers the closed ones in `U 1`. The [unused binding argument](kernel-records.md#why-termination-on-types-covers-terms-too) also covers arbitrary checked terms.
 
 ## One reduction order and all reduction orders
 
@@ -64,4 +66,55 @@ The [representation used for comparison](kernel-records.md#comparing-nested-decl
 
 Consequently a term with a representation is strongly normalizing exactly when its representation is. Exchanging entries is part of conversion. Counting exchanges as contractions would let two entries trade places forever.
 
-It would therefore suffice to prove strong normalization for the representations of all closed types in `U 1`. The source typing derivation matters here. The wrapper alone gives no evidence that the original field types formed a valid telescope. This strong-normalization proof remains open.
+It now suffices to prove strong normalization for the representations of closed types in `U 1`. We need the source typing derivation because the wrapper alone gives no evidence that the field types form a valid telescope.
+
+## Interpreting a type
+
+Consider a call `f x`. Knowing that `f` and `x` each terminate tells us too little. In the example above, `D` is already normal, yet `D D` contracts to itself. The proof associates each type with a stronger condition on terms, called a **reducibility candidate**.
+
+Every [candidate](../../examples/RecordCandidates.agda) has three properties.
+
+1. Every member is strongly normalizing.
+2. A strongly normalizing variable, or a strongly normalizing chain of calls and projections headed by a variable, belongs to the candidate. This lets the proof work under binders.
+3. If a strongly normalizing term takes a head step to a member, the original term also belongs. The [head-step lemma](#when-a-head-step-suffices) supplies the required termination evidence from the children and the result.
+
+For a [function](../../examples/ComputableFunctions.agda), require strong normalization and one more property. For every argument in the domain candidate, the call belongs to the candidate for the result type at that argument. For a lambda, the proof checks the body at every such argument and uses the third property to go back from the substituted body to the call.
+
+For a [universe](../../examples/CandidateUniverses.agda), membership means the term is itself a strongly normalizing type with an interpretation. At stage zero the proof interprets no universe constants. Stage `n + 1` adds `U n` using the interpretations built at stage `n`. The proof can reuse an interpretation at a higher Agda level. The Sigmal type keeps its exact universe index.
+
+### A record with two declaration orders
+
+Suppose a function accepts a record of type `S` and its caller supplies a record of type `R`.
+
+```text
+R = { X : U 0, Y : U 0, transform : X → Y }
+S = { Y : U 0, X : U 0, transform : X → Y }
+```
+
+The [record candidate](../../examples/ComputableRows.agda) for `R` requires each projection of `r` to belong to its field’s candidate in declaration order. In particular, `r.transform` must take arguments at `r.X` to results at `r.Y`. At the end of the declaration the remaining obligation is strong normalization of `r` itself. This also covers the empty record.
+
+To use the record at `S`, start with membership for the **whole** record at `R`. Walk `S` in its own order. For each field, [look up the same key](../../examples/CandidateRows.agda) in the complete evidence for `R`. Compare the two field types after substituting the same receiver `r` for both receiver binders. This works even [when a dependency reduces away](kernel-records.md#when-a-field-dependency-reduces-away). The proof never tries to put both declarations in a common dependency order.
+
+The [agreement proof](../../examples/ComputableTypes.agda) shows that two interpretations of convertible types accept the same terms. It compares the derivations directly, including when they use different universe stages. For a record it uses the lookup argument in each direction. For a product it transfers the argument to the other domain and compares the result types at that same argument.
+
+### Checking the initializers first
+
+For a literal, using a projection to justify its own initializer would be circular. The [literal proof](../../examples/ComputableEntries.agda) proceeds in three steps.
+
+1. Use each initializer’s typing derivation, with the preceding values substituted into its expected type. Check the annotation separately. Exact key coverage gives strong normalization of **every** initializer, including any field a later projection discards.
+2. Combine those results to establish strong normalization of the entire literal. Source bindings between initializers have already become [local definitions in written order](kernel-records.md#exchanging-entries-in-a-typed-term).
+3. Establish membership for each projection. It contracts to the selected initializer. Earlier projections in its type contract to the same values used in step 1, so agreement lets the proof use the initializer at the projected type.
+
+## From typing to termination
+
+The [fundamental lemma](../../examples/RecordNormalization.agda) proceeds by induction on the typing derivation. Replace the variables by terms in their assigned candidates. The [substitution](../../examples/ComputableEnvironment.agda) must also respect every local defining equation. The resulting representation belongs to the candidate for its assigned type. This proves termination of the term. Whenever the proof needs termination of an annotation, it uses the annotation’s own typing derivation.
+
+Apply the lemma in the empty context to a closed type in `U 1`. Membership gives strong normalization of its representation. The [simulation](#reductions-in-the-comparison-representation) transfers that result to the source type. Removing the enclosing binders and the unused binding recovers strong normalization of the original open term.
+
+## Deciding a raw claim
+
+A caller may submit an ill-typed term, including one that would loop if evaluated. The [checker](kernel-records.md#checking-a-complete-record-from-raw-terms) asks for reduction only on types it has already established in a valid context. Strong normalization supplies a finite allowance for each such request. The [bound for the whole check](../../examples/NestedBudget.agda) follows the path selected by the answers. Computing this bound can itself require performing the checks.
+
+The [decision procedure](../../examples/RecordDecisions.agda) runs the bounded checker at that allowance. It returns a derivation or a proof that the claim has no derivation. The latter relies on [completeness of the checks](kernel-records.md#why-a-failed-check-rules-out-other-declarations). For example, a literal with the sole field `3 : U 0` containing the empty record type passes a claim that projection `3` has type `U 0`. Changing just the projection key to `4` gives a refutation.
+
+An implementation may still impose a resource limit. Reaching that limit leaves the claim undecided.

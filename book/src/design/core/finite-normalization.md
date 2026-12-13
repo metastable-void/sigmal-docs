@@ -60,7 +60,7 @@ The ordinary identity function illustrates what a caller can supply. It takes bo
 
 The same argument rules out a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator) at every fixed finite level. Giving it the identity on `X` would supply the impossible inhabitant. The result still holds after adding opaque declarations with checked witnesses.
 
-The [proof with dependent records](kernel-records.md#why-records-cannot-supply-a-value-of-every-type) reaches the same conclusion under a separate premise, including with [joint witnesses for opaque parameters](kernel-records.md#what-opaque-parameters-change). It assumes termination of the record checker’s reduction strategy on [closed types in `U 1`](record-normalization.md). The translation in this chapter covers the function fragment.
+The [proof with dependent records](kernel-records.md#why-records-cannot-supply-a-value-of-every-type) reaches the same conclusion, including with [joint witnesses for opaque parameters](kernel-records.md#what-opaque-parameters-change). It proves [strong normalization](record-normalization.md) directly for the finite calculus with resolved record keys. That calculus expands local definitions before comparison. The translation in this chapter also accounts for individual lookup steps.
 
 ## What can a closed polymorphic function return?
 
@@ -74,7 +74,7 @@ right = \ (A : $ { 0 }) (_x : A) (y : A) -> A = y;
 
 To see why the position stays fixed, check the application with a fresh `X : $ { u }` and fresh variables `x : X` and `y : X`. Normalize it in that context. The preceding argument for terms of type `X` now has two additional normal forms, `x` and `y`. Neither variable can serve as the operator of a normal application because its type `X` is rigid. Whichever variable the function returns, substituting the caller’s type and values preserves the conversion. The choice therefore applies even to callers that pass two equal values, where the result alone cannot reveal the selected position. With one value variable only that variable can be returned. [Checked proof and replay cases](../../examples/FunctionSelectors.agda)
 
-The [record proof](kernel-records.md#can-a-record-change-which-argument-a-function-returns) gives the same result for functions that use dependent records internally, assuming termination of the record reducer on well-formed types.
+The [record proof](kernel-records.md#can-a-record-change-which-argument-a-function-returns) gives the same result for functions that use dependent records internally. [Strong normalization](record-normalization.md) supplies a normal form for the call on fresh arguments.
 
 For a particular run, we can stop as soon as the head stops reducing. With any number of value arguments, a stuck application would need a variable of function type at its head. The context has none. The [head evaluator](../../examples/SiteSelection.agda) therefore returns a variable whenever it finishes on a checked body of type `X` in this context. Two such results convert to each other, and distinct variables are distinct normal forms. This proves the selected position is unique without assuming that every run finishes. [Local symbols](symbols.md#where-a-returned-local-key-comes-from) give one use of this result.
 

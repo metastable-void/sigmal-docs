@@ -431,7 +431,7 @@ The [field proof](../../examples/NestedFields.agda) gives an exact test. Each ke
 
 The representation [commutes with parallel reduction in both directions](../../examples/DeclarationSteps.agda). Replacing a field variable by a [projection from a fresh variable](../../examples/RigidSubstitution.agda) cannot enable a new contraction. Once a source term has reached normal form, every forward reduction of its representation ends at that same representation. Together with [confluence up to exchange](#comparing-literals-in-different-orders), this justifies a negative answer. The proof never needs to turn a sorted table back into a declaration.
 
-[Earlier successful comparisons](../../examples/DeclarationOrder.agda) still give conversions here. A completed answer persists at larger allowances. For two well-formed types, the [same termination premise](#checking-a-complete-record-from-raw-terms) suffices for some finite allowance to finish. The [tests](../../examples/NestedExamples.agda) cover a hidden declaration, a reversed arrow, a missing key, and two literals with identical entries whose annotations differ.
+[Earlier successful comparisons](../../examples/DeclarationOrder.agda) still give conversions here. A completed answer persists at larger allowances. For two well-formed types, [strong normalization](record-normalization.md) ensures that some finite allowance suffices. The [tests](../../examples/NestedExamples.agda) cover a hidden declaration, a reversed arrow, a missing key, and two literals with identical entries whose annotations differ.
 
 The comparison retains all annotations and has no record η rule. Its inputs need typing derivations in the same valid context. The [raw checker](#checking-a-complete-record-from-raw-terms) builds those derivations and uses the comparison at each conversion, including inside a [dependent call](#passing-a-record-without-rebuilding-it).
 
@@ -506,7 +506,7 @@ Suppose a checked term in the empty context reduces to a normal form. In this fr
 | Product | A lambda |
 | Record declaration | A record literal |
 
-A normal application would need a normal operator at a product type. That operator would be a lambda, so the application could still reduce. A normal projection would need a literal receiver. The [selection proof](../../examples/NestedProjection.agda) supplies a unique position for the key, even if the projection and the literal used different declarations. The projection could therefore still reduce. These arguments cover any normal reduct and leave open whether one exists.
+A normal application would need a normal operator at a product type. That operator would be a lambda, so the application could still reduce. A normal projection would need a literal receiver. The [selection proof](../../examples/NestedProjection.agda) supplies a unique position for the key, even if the projection and the literal used different declarations. The projection could therefore still reduce. [Strong normalization](record-normalization.md) ensures that every well-typed term in this fragment reaches a normal form.
 
 ### Why records cannot supply a value of every type
 
@@ -514,7 +514,7 @@ Fix a finite level `i`. A closed normal inhabitant of `(A : U i) -> A` would hav
 
 Inside the body, the only assumption is a type variable. It can serve as a type, but it cannot supply a function or a record that would leave an application or projection stuck. The table above therefore gains just one possibility, the variable itself at a universe. None of the possible result types converts to the rigid variable `A`.
 
-The [proof](../../examples/RecordConsistency.agda) rules out a normal reduct of any closed candidate in this fragment. **If the [termination premise](#why-the-termination-premise-covers-terms-too) holds**, every checked candidate would have such a reduct. This excludes a closed inhabitant and hence a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator). For each proposed operator, the [raw checker](#checking-a-complete-record-from-raw-terms) would eventually reject the claim at every sufficiently large allowance. Exhaustion alone proves no rejection.
+The [normal-form proof](../../examples/RecordConsistency.agda) rules out every possible normal reduct of a closed candidate. [Strong normalization](record-normalization.md#from-typing-to-termination) ensures that every checked candidate would have such a reduct. This excludes a closed inhabitant and hence a [general fixed-point operator](index.md#why-pure-code-has-no-general-fixed-point-operator). For each proposed operator, the [raw checker](#checking-a-complete-record-from-raw-terms) rejects the claim at every sufficiently large allowance. Exhaustion alone leaves the claim undecided.
 
 ### What opaque parameters change
 
@@ -522,7 +522,7 @@ Suppose a client sees `T : U 0` and `x : T`. An implementation can supply the em
 
 To rule out a proposed fixed-point operator in this context, substitute the [checked witnesses](index.md#justifying-an-opaque-declaration) into its typing derivation. The operator’s type mentions neither parameter, so the result would be a closed operator of the same type. This argument works for any finite sequence of opaque parameters with joint witnesses in the empty context. It also applies to `(A : U i) -> A`. An explicit assumption of either type would let a client use it directly, but that assumption would itself need a witness.
 
-Substituting checked witnesses preserves typing without a termination assumption. Excluding the resulting closed term still requires the termination premise. To establish eventual rejection by the client’s checker, the proof uses that premise in the context with opaque parameters too. Running the checker on an implementation with its witnesses substituted could give a different verdict, as the example with `x` shows.
+Substituting the witnesses preserves typing. The [rejection proof](../../examples/RecordDecisions.agda) uses termination in the client’s context as well as the empty context. Running the checker only after substituting the witnesses could give a different verdict, as the example with `x` shows.
 
 ### Can a record change which argument a function returns?
 
@@ -536,7 +536,7 @@ pick = \ (A : $ { 0 }) (x : A) (y : A) -> A = {
 pick
 ```
 
-Under the [termination premise](#why-the-termination-premise-covers-terms-too), **every closed function** of type `(A : U i) -> A -> A -> A` in this fragment selects one fixed argument position at all calls. The function may build, pass and project dependent records internally. With just one argument of type `A`, it must return that argument.
+**Every closed function** of type `(A : U i) -> A -> A -> A` in this fragment selects one fixed argument position at all calls. The function may build, pass and project dependent records internally. With just one argument of type `A`, it must return that argument.
 
 The [proof](../../examples/RecordSelectors.agda) reduces the call once with fresh variables `X : U i`, `x : X` and `y : X`. A normal result of type `X` must be `x` or `y`. Neither can hide a stuck projection or application because `X` cannot convert to a record or product type. Two reductions of the same call cannot reach different variables, since the variables have no common reduct.
 
@@ -911,11 +911,11 @@ The [entry proof](../../examples/NestedInputs.agda) uses the **whole literal**. 
 
 The [fixed-order example](../../examples/RecordBudget.agda) checks the call above at every allowance of two or more. With either conversion rule, increasing the allowance preserves each completed verdict. A failed comparison rules out every pair of reduction paths by [confluence up to exchange](#comparing-literals-in-different-orders) and the [correspondence between reductions of terms and their representations](#comparing-nested-declarations-by-key). Exhaustion gives no verdict.
 
-For each **fixed raw input**, [some finite allowance suffices](../../examples/NestedBudget.agda) if the checker’s reduction strategy finishes on every well-formed type in every valid context of the same typing rules. This includes types obtained by substituting an earlier initializer into a later field type. The checker reduces each comparison operand in its own checked form before comparing the field tables. Even on a mismatch, it never needs to reduce a field type under the other declaration’s assumptions. The submitted term itself may be ill typed.
+For each **fixed raw input** to the checker with comparison by key, [some finite allowance suffices](../../examples/NestedBudget.agda). The [termination proof](record-normalization.md) covers every well-formed type in a valid context, including types obtained by substituting an earlier initializer into a later field type. The checker reduces each comparison operand in its own checked form before comparing field tables. Even on a mismatch, it never needs to reduce a field type under the other declaration’s assumptions. The submitted term itself may be ill typed.
 
-As in the [function proof](kernel.md#when-a-finite-allowance-settles-the-whole-check), each comparison operand has its own allowance. Take the maximum needed along the path the checker follows. A negative answer ends that path. A positive answer supplies the same evidence at every larger allowance, so it selects the same continuation. The proof leaves termination of the reduction strategy open. Finding a normal form by some other sequence of reductions would not settle that question.
+As in the [function proof](kernel.md#when-a-finite-allowance-settles-the-whole-check), each comparison operand has its own allowance. Take the maximum needed along the path the checker follows. A negative answer ends that path. A positive answer supplies the same evidence at every larger allowance, so it selects the same continuation. The [decision procedure](record-normalization.md#deciding-a-raw-claim) uses the resulting allowance to return a derivation or a refutation.
 
-### Why the termination premise covers terms too
+### Why termination on types covers terms too
 
 Suppose `t : T`. Add an unused local binding in a type.
 
@@ -925,4 +925,4 @@ let dummy : T = t in U 0
 
 The whole expression has type `U 1`, whatever the finite level of `T`. The [reducer](../../examples/RecordConversion.agda) visits `T` and `t` before it can discard the binding. For example, let `t` project an empty record from a one-field literal. The reducer needs one step for the projection and a second to discard the binding. One step suffices to finish `t` on its own.
 
-The [allowance proof](../../examples/InitializerBudget.agda) extracts a sufficient allowance for `t` from any successful run on the enclosing type. A strategy that discards the binding first could skip `t` entirely. For this reducer, [closing the context](record-normalization.md#closing-the-context) gives an equivalent termination question. Does every closed type in `U 1` finish? Such a type can contain open terms at arbitrarily high finite levels. The question remains open.
+The [allowance proof](../../examples/InitializerBudget.agda) extracts a sufficient allowance for `t` from any successful run on the enclosing type. A strategy that discards the binding first could skip `t` entirely. For this reducer, [closing the context](record-normalization.md#closing-the-context) reduces the problem to closed types in `U 1`. Such a type can contain open terms at arbitrarily high finite levels.
