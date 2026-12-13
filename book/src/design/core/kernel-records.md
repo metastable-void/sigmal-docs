@@ -308,6 +308,26 @@ The first field type belongs to `(U 1)` and the second to `(U 0)`, so `R : (U 1)
 
 Take `d` to be `(rec R [(default, zero), (A, Nat)])`. Substituting into the second field's type gives `Nat`, so the initializer `zero` checks. The projection reduces to `zero`, and its type reduces to `Nat`. Replacing `zero` with `(U 0)` fails the initializer check. Replacing the key `default` with a second `A` fails the key check before projection.
 
+### Checking a function that projects one field
+
+Let `P n` stand for `Same Unary Unary.Zero n` using the [identity example’s families](kernel.md#replaying-a-closed-identity-proof). Consider a function with the following type.
+
+```sigmal
+(n : Unary) -> (r : &{ a : Unary; proof : P a; }) -> P n
+```
+
+The body `r.proof` fails. Its type is `P r.a`. A caller can pass `n = Unary.Next Unary.Zero` and a record with `a = Unary.Zero`. The record can supply a proof about zero regardless of the separate argument `n`. Changing the field type to `P n` lets the body check.
+
+The [replay fixture](../../examples/RecordProjectionReplay.agda) tests functions that take one ordinary argument and a record, project a static key, and have a result type independent of the record. It compares the record in the lambda annotation with the declared domain by key and conversion. It then opens the **declared** fields in order as fresh parameters and checks the resulting [ordinary abstraction](kernel.md#kernel-terms-for-functions-and-local-definitions). For the failing example, the check amounts to typing the following body.
+
+```sigmal
+\ (n : Unary) (a : Unary) (proof : P a) -> P n = proof
+```
+
+The checker moves the result type under both field binders. In `P n`, the reference to `n` must now cross two binders. Moving it past only one would turn the result into `P a` and accept the wrong proof. For independent fields, the annotation may list them in another order. Looking up the projection in that order after opening the declared fields could select a different parameter.
+
+A call still needs a record. Substitute the first argument into the declared record type, keeping the earlier field binders in scope. Compare the literal’s type with that record type and check every initializer before projecting. For instance, a function returning `r.a` must reject a record with `a` equal to one and a proof by reflexivity at zero, even when `proof` arrives first. This check uses the finite function and record rules. Passing the whole record on or returning a type that depends on its fields needs a more general replay fixture.
+
 ## Rebuilding a record from its projections
 
 Suppose a checked interface supplies a record `r` with a length and a vector of that length. The consumer knows the record type but cannot unfold `r`. With `Nat` and `Vec` in scope, it can copy the fields.

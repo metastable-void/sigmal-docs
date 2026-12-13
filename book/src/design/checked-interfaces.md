@@ -109,7 +109,7 @@ The example assumes the symbol carrier and the [resolved brand for `Nat`](core/k
 | An unused local claiming `Eq Nat 0 1` by reflexivity, followed by a valid witness at zero | Reject the local before reducing the initializer. |
 | `p` under the binders `n : Nat` and `p : Eq Nat 0 n` | Return the bound variable at its original type. |
 
-These checks start with resolved declarations and terms. The [linked function example](#a-package-with-a-function-premise) separately exercises the byte format and import resolution.
+These checks start with resolved declarations and terms. A [two-field example](core/kernel-records.md#checking-a-function-that-projects-one-field) distinguishes a proof about a field from a proof about a separate parameter. The [linked function example](#a-package-with-a-function-premise) separately exercises the byte format and import resolution.
 
 ## Checking a separately supplied value
 

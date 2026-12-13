@@ -1,0 +1,126 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module RecordProjectionReplay where
+
+open import Agda.Builtin.Bool using (Bool; true; false)
+open import Agda.Builtin.Maybe using (just; nothing)
+open import FunctionTerms
+open import FunctionTyping using (Context; param)
+open import FunctionNormalization using (module WithBudget; natEq)
+open import FunctionChecking using (yes; no)
+open import FunctionBinders using (Header; result; bind; signature; abstraction)
+open import ConstructorScope using (smaller)
+open import RecordFieldComparison using (Field; labelled; Attempt; done; invalid; pending;
+                                         andThen; decision; compare)
+open import RecordLiteralChecking using (project; Projection)
+open import NominalWrapperReplay using (acceptsType; _and_)
+
+-- Only field types see earlier fields. Keep their binders when substituting.
+instantiate : Sub → List Field → List Field
+instantiate σ [] = []
+instantiate σ (labelled k A ∷ rest) =
+  labelled k (sub σ A) ∷ instantiate (liftS inner σ) rest
+
+width : List Field → Nat
+width [] = 0
+width (_ ∷ rest) = suc (width rest)
+
+-- Unfold only the declared row, in its own order. The result initially sees
+-- the first argument. Each field introduces one more binder.
+curry : List Field → Term → Header
+curry [] B = result B
+curry (labelled _ A ∷ rest) B = bind A (curry rest (ren suc B))
+
+position : Nat → List Field → Attempt Term
+position k [] = invalid
+position k (labelled j _ ∷ rest) with natEq k j
+... | yes _ = done (var (width rest))
+... | no _ = position k rest
+
+typed : Nat → Context → Term → Term → Attempt Bool
+typed fuel Γ A v = andThen (decision (WithBudget.replay fuel Γ A v)) λ _ → done true
+
+-- Input carries the declared function type, both lambda annotations and the key.
+data Selector : Set where
+  selects : Term → List Field → Term → Term → List Field → Nat → Selector
+
+producer : Nat → Context → Selector → Attempt Bool
+producer fuel Γ (selects A fields B T row key) with smaller 0 B
+... | nothing = pending
+... | just C =
+  compare fuel (param Γ A) fields row and
+  (andThen (position key fields) λ v →
+    typed fuel Γ (signature (bind A rest)) (abstraction (bind T rest) v))
+  where rest = curry fields C
+
+-- Both the consumer's literal annotation and the function type must agree.
+call : Nat → Context → Selector → Term → List Field → List Field → Term → Attempt Bool
+call fuel Γ d@(selects A fields B _ _ key) n row xs claim with smaller 0 B
+... | nothing = pending
+... | just C =
+  producer fuel Γ d and
+  typed fuel Γ A n and
+  compare fuel Γ (instantiate (single n) fields) row and
+  (andThen (project fuel Γ row xs key) λ p →
+    typed fuel Γ (C [ n ]) (Projection.value p) and
+    acceptsType fuel Γ (C [ n ]) claim)
+
+module Example where
+  open import ClosedIdentityReplay using (atEndpoints; module UnitReplay)
+  open UnitReplay using (families; exported)
+
+  -- Refl, Same, Next, Zero, Unary.
+  N = var 4
+  z = var 3
+  one = App (var 2) z
+  P = atEndpoints (var 1) N z
+  witness = App (App (var 0) N) z
+  premise = atEndpoints (var 2) (var 5) (var 4) (var 0)
+  row : Nat → Term → List Field
+  row k t = labelled k t ∷ []
+  facts = row 0 premise
+  fromFacts = selects N facts (ren suc premise) N facts 0
+
+  valid : producer 2 families fromFacts ≡ done true
+  valid = refl
+
+  missing-key : producer 2 families (selects N facts (ren suc premise) N facts 1) ≡ invalid
+  missing-key = refl
+
+  atZero : call 2 families fromFacts z (row 0 exported) (row 0 witness) exported ≡ done true
+  atZero = refl
+
+  atOne : call 2 families fromFacts one (row 0 (P one)) (row 0 witness) (P one) ≡ invalid
+  atOne = refl
+
+  false-annotation : call 2 families fromFacts one (row 0 exported) (row 0 witness) exported ≡ done false
+  false-annotation = refl
+
+  -- The second field uses the first, which the projection returns.
+  fields = labelled 0 (var 5) ∷ labelled 1 (atEndpoints (var 3) (var 6) (var 5) (var 0)) ∷ []
+  first = selects N fields (var 6) N fields 0
+  actual = labelled 0 N ∷ labelled 1 premise ∷ []
+  entries : Term → List Field
+  entries t = labelled 1 witness ∷ labelled 0 t ∷ []
+
+  reordered : call 2 families first z actual (entries z) N ≡ done true
+  reordered = refl
+
+  ignored-field : call 2 families first z actual (entries one) N ≡ invalid
+  ignored-field = refl
+
+  -- The proof refers to the stored field a. The requested result mentions n.
+  wrong-endpoint : producer 2 families (selects N fields (ren suc premise) N fields 1) ≡ invalid
+  wrong-endpoint = refl
+
+  -- Match the annotation by key, then find the slot in the declared order.
+  extra = labelled 1 (var 5) ∷ labelled 0 (ren suc premise) ∷ []
+  permuted = labelled 0 premise ∷ labelled 1 (var 6) ∷ []
+  exchange : producer 2 families (selects N extra (ren suc premise) N permuted 0) ≡ done true
+  exchange = refl
+
+  wrong-argument : producer 2 families (selects N facts (ren suc premise) exported facts 0) ≡ invalid
+  wrong-argument = refl
+
+  outside-fragment : producer 2 families (selects N facts (var 0) N facts 0) ≡ pending
+  outside-fragment = refl
