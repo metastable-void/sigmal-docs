@@ -512,6 +512,16 @@ Until the match, both possible loans block conflicting uses. Transferring `r` to
 
 This distinction matters when two calls borrow the same owners. Matching the first result leaves the second result’s loans intact. If `a` and `b` name one owner, either arm still borrows it. A closure that captures the whole result keeps both possible sources live. If a loan carries no condition, the match cannot remove it.
 
+The payload needs a fresh binding identity. Suppose a second call has returned `Err` and still holds a loan on `b`. If the first call’s `Ok(hit)` reused the second result’s identity for `hit`, the match would discard the second loan as well. Shadowing a name is harmless when the checker gives the two bindings distinct identities.
+
+[ResultLoans.agda](../examples/ResultLoans.agda) checks this example and three properties of the loan lists. For the proof, each binding has a known constructor or an unknown one. An unknown constructor keeps both possibilities open.
+
+* `returned` selects exactly the promised loans for the constructor the producer returned.
+* `saved` shows that moving the result to a fresh binding carries its conditions with it.
+* `retained` shows that the caller in a consuming arm keeps every loan consistent with that arm, even if it knows no other result’s constructor.
+
+The proof starts with the producer’s promised loans and assumes that each result keeps its constructor until the match. It leaves checking the producer’s body, intervening operations and the Rust implementation to separate checks.
+
 This experiment covers release loans on shared inputs returned by a two-arm lookup. It assumes the ordinary type checker has resolved the constructors and verified match coverage. Whether to adopt this refinement for stored results, and how to express it for other enums, remain open.
 
 #### Returning a position and borrowing it later

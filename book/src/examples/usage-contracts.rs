@@ -1663,6 +1663,7 @@ mod tests {
         let args = [Binding("a"), Binding("b")];
         let state = lookup.call(&owner(&["a", "b"]), args, "first").unwrap();
         let two = lookup.call(&state, args, "second").unwrap();
+        assert_eq!(two.payload("first", ResultKey::Ok, "second").unwrap_err(), "second is already bound");
         let hit = two.payload("first", ResultKey::Ok, "hit").unwrap();
         let mut both = hit.payload("second", ResultKey::Ok, "again").unwrap();
         both.rename("b", "out").unwrap();
