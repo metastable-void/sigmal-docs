@@ -152,6 +152,16 @@ Collect captures across the whole body, including solved arguments and nested cl
 
 Across a compile-unit boundary the caller needs the closure’s transfer and invocation contract even when the producer hides its environment layout. A function that promises to call a callback twice cannot accept `later` from this example. The planned Rust reference implementation must reuse the same [typed binders and field identities](ownership.md#one-typing-judgment-with-usage-information) as the kernel to establish these facts. Rust’s closure specification also gives examples of field-level capture. [Rust Reference](https://doc.rust-lang.org/reference/types/closure.html#capture-precision)
 
+### When a returned closure holds a loan
+
+Suppose one match arm creates a local action that borrows a byte exclusively. It moves that action into the returned closure. The other arm returns a closure that can run without the byte. At the join the local action’s name has gone out of scope. The result can still write the byte, so the caller cannot free it. Releasing the uncalled closure ends this loan. If the byte itself belongs to a local owner that would disappear on leaving the arm, returning the closure fails.
+
+Track the loan by its holder. Moving a value into a closure changes the holder and preserves the source, access, byte range and end condition. Moving that closure into another does the same. Copying a shared view into a closure gives both the original view and the closure a loan. Either can outlive the other, provided the source stays live. A type that mentions a moved value needs no runtime capture.
+
+The [Rust model](../examples/usage-contracts.rs) checks the captures together. If a later capture conflicts with an earlier one, the caller keeps its original permissions. [Branch joins](ownership.md#branches-loops-and-closures)
+
+A [pending write](region-borrows.md#when-a-pending-operation-releases-a-borrow) needs separate treatment. Renaming its ticket preserves the ticket’s identity. Moving the ticket inside a closure gives the caller no evidence that the write has finished. In the model the executor keeps the pending loan. Releasing the closure or completing an unrelated operation on it cannot free the byte. The executor must confirm that all requests it holds have stopped using the storage.
+
 ### Passing an owned argument before the last call
 
 Suppose `h : H` owns a handle and `token : Tag` is copyable. The first application of `saved` below takes ownership of `h`. It returns a closure whose body will give that handle to whoever supplies the tag.

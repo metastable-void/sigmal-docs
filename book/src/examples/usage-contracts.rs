@@ -331,6 +331,9 @@ impl Caller {
             match usage {
                 Use::Static => continue,
                 Use::Copy if !self.copyable.contains(arg) => return Err(format!("{arg} is not copyable")),
+                // shortcut: refuse a copy here until the call model can locate an escaping view.
+                Use::Copy if during.loans.iter().any(|l| l.holder == Holder::Binding(arg)) =>
+                    return Err(format!("{arg} needs a transfer contract for its loans")),
                 Use::Copy => during.free(arg, Access::Shared, None)?,
                 Use::Borrow(access, _) => {
                     let bytes = extent(usage)?;
@@ -365,8 +368,13 @@ impl Caller {
                 };
                 state.loans.push(Held { owner: args[loan.from], holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
             }
-            for kept in &outcome.keeps {
-                state.moved.insert(args[*kept], false);
+            for (i, (arg, usage)) in args.iter().zip(&c.uses).enumerate() {
+                if *usage != Use::Move { continue; }
+                if outcome.keeps.contains(&i) {
+                    state.moved.insert(arg, false);
+                } else {
+                    state.move_loans(arg, None)?;
+                }
             }
             Ok(state)
         };
@@ -420,24 +428,37 @@ impl Caller {
     /// takes each owner it moves, and has `contract` for its own parameters.
     fn capture(&mut self, name: &'static str, captures: &[(&'static str, Use)], contract: Contract, invoke: Use) -> Result<(), String> {
         callable(&contract, invoke)?;
+        let mut next = self.clone();
         for (owner, usage) in captures {
-            self.live(owner)?;
+            if *usage != Use::Static {
+                next.live(owner)?;
+            }
             match usage {
                 Use::Static => {}
-                Use::Copy if !self.copyable.contains(owner) => return Err(format!("{owner} is not copyable")),
-                Use::Copy => self.free(owner, Access::Shared, None)?,
+                Use::Copy if !next.copyable.contains(owner) => return Err(format!("{owner} is not copyable")),
+                Use::Copy => {
+                    next.free(owner, Access::Shared, None)?;
+                    for loan in self.loans.iter().filter(|l| l.holder == Holder::Binding(owner)) {
+                        if loan.access == Access::Exclusive || loan.until == Until::Completion {
+                            return Err(format!("{owner} holds a loan that cannot be copied"));
+                        }
+                        next.loans.push(Held { holder: Holder::Binding(name), ..loan.clone() });
+                    }
+                }
                 Use::Borrow(access, _) => {
-                    self.free(owner, *access, None)?;
-                    self.loans.push(Held { owner, holder: Holder::Binding(name), access: *access, bytes: None, until: Until::Release });
+                    next.free(owner, *access, None)?;
+                    next.loans.push(Held { owner, holder: Holder::Binding(name), access: *access, bytes: None, until: Until::Release });
                 }
                 Use::Move => {
-                    self.free(owner, Access::Exclusive, None)?;
-                    self.moved.insert(owner, true);
+                    next.free(owner, Access::Exclusive, None)?;
+                    next.move_loans(owner, Some(name))?;
+                    next.moved.insert(owner, true);
                 }
             }
         }
-        self.own(name)?;
-        self.functions.insert(name, (contract, invoke));
+        next.own(name)?;
+        next.functions.insert(name, (contract, invoke));
+        *self = next;
         Ok(())
     }
 
@@ -472,6 +493,19 @@ impl Caller {
         self.capture(name, &captures, contract, invoke)
     }
 
+    /// A captured or consumed ticket leaves its pending loan with the executor.
+    fn move_loans(&mut self, from: &'static str, closure: Option<&'static str>) -> Result<(), String> {
+        for l in self.loans.iter_mut().filter(|l| l.holder == Holder::Binding(from)) {
+            l.holder = match (l.until, closure) {
+                (Until::Completion, _) => Holder::Executor,
+                (Until::Release, Some(name)) => Holder::Binding(name),
+                // shortcut: require a known destination until calls describe transfers of existing loans.
+                (Until::Release, None) => return Err(format!("{from} needs a transfer contract for its loans")),
+            };
+        }
+        Ok(())
+    }
+
     /// Moving a value into a new binding carries the loans it holds.
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
@@ -480,6 +514,9 @@ impl Caller {
         self.moved.insert(from, true);
         self.loans.iter_mut().filter(|l| l.holder == Holder::Binding(from))
             .for_each(|l| l.holder = Holder::Binding(to));
+        if self.copyable.remove(from) {
+            self.copyable.insert(to);
+        }
         if let Some(function) = self.functions.remove(from) {
             self.functions.insert(to, function);
         }
@@ -697,6 +734,85 @@ mod tests {
         assert_eq!(caller.call(&inspect, &["key"], "r").unwrap_err(), "key was moved");
         assert_eq!(caller.call(&twice, &["spend", "h"], "r").unwrap_err(), "spend can run only once");
         assert_eq!(caller.capture("late", &[("key", borrow(Shared))], inspect, borrow(Shared)).unwrap_err(), "key was moved");
+    }
+
+    #[test]
+    fn a_failed_capture_preserves_the_original_loans() {
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (mut state, _) = owner(&["a"]).call(&view, &["a"], "view").unwrap();
+        let before = state.clone();
+        let bad = [("view", Use::Move), ("a", borrow(Exclusive))];
+        assert!(state.close_over("bad", &bad, contract(&[], &[])).is_err());
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn a_copied_view_keeps_its_source_borrowed() {
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (mut state, _) = owner(&["a"]).call(&view, &["a"], "original").unwrap();
+        state.copyable.insert("original");
+        state.rename("original", "view").unwrap();
+        let pass = contract(&[Use::Move], &[]);
+        assert_eq!(state.call(&pass, &["view"], "out").unwrap_err(), "view needs a transfer contract for its loans");
+        assert!(state.call(&contract(&[Use::Copy], &[]), &["view"], "out").is_err());
+        state.close_over("reader", &[("view", borrow(Shared))], contract(&[], &[])).unwrap();
+        let mut other = state.clone();
+        other.release("reader").unwrap();
+        assert_eq!(other.release("a").unwrap_err(), "a is borrowed by view");
+        state.release("view").unwrap();
+        assert_eq!(state.release("a").unwrap_err(), "a is borrowed by reader");
+        state.release("reader").unwrap();
+        state.release("a").unwrap();
+    }
+
+    #[test]
+    fn a_closure_takes_the_loans_held_by_a_moved_capture() {
+        let defer = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        let empty = contract(&[], &[]);
+        let start = owner(&["byte"]);
+        let (mut left, _) = start.call(&defer, &["byte"], "local").unwrap();
+        left.close_over("middle", &[("local", Use::Move)], empty.clone()).unwrap();
+        left.close_over("out", &[("middle", Use::Move)], empty.clone()).unwrap();
+        let mut right = start.clone();
+        right.capture("out", &[], empty, Use::Move).unwrap();
+        let mut joined = left.join(&right).unwrap();
+        assert_eq!(joined.release("byte").unwrap_err(), "byte is borrowed by out");
+        joined.release("out").unwrap();
+        joined.release("byte").unwrap();
+        // If the source was local too, the closure cannot escape at all.
+        assert_eq!(left.join(&owner(&["out"])).unwrap_err(), "a live loan outlasts its owner");
+        left.release("out").unwrap();
+        left.release("byte").unwrap();
+        // Only the type mentions the moved binding.
+        left.close_over("proof", &[("local", Use::Static)], contract(&[], &[])).unwrap();
+    }
+
+    #[test]
+    fn moving_a_ticket_cannot_confirm_completion() {
+        let start = owner(&["byte"]);
+        let mut start_read = contract(&[borrow(Exclusive)], &[(0, Exclusive)]);
+        start_read.success.retains[0].until = Until::Completion;
+        let (mut pending, _) = start.call(&start_read, &["byte"], "ticket").unwrap();
+        let mut accept = contract(&[Use::Move], &[]);
+        accept.failure.keeps.push(0);
+        let (mut sent, mut kept) = pending.call(&accept, &["ticket"], "result").unwrap();
+        sent.complete("result").unwrap();
+        assert!(sent.release("byte").is_err());
+        sent.executor_quiescent();
+        sent.release("byte").unwrap();
+        kept.complete("ticket").unwrap();
+        kept.release("byte").unwrap();
+
+        let mut invalid = pending.clone();
+        invalid.copyable.insert("ticket");
+        assert!(invalid.close_over("copy", &[("ticket", Use::Copy)], contract(&[], &[])).is_err());
+        pending.close_over("later", &[("ticket", Use::Move)], contract(&[], &[])).unwrap();
+        pending.complete("later").unwrap();
+        assert!(pending.release("byte").is_err());
+        pending.release("later").unwrap();
+        assert_eq!(pending.release("byte").unwrap_err(), "byte is borrowed by a pending operation");
+        pending.executor_quiescent();
+        pending.release("byte").unwrap();
     }
 
     #[test]
