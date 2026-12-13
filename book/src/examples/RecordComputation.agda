@@ -6,6 +6,7 @@ open import Agda.Builtin.Bool using (true; false)
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true
 open import RawConversion true
+import LiteralExchange as X
 open import RecordReduction using (Distinct; extend; later-key)
 import RecordReduction as RR
 open import RecordChildren using (seen-now; still-seen)
@@ -123,6 +124,20 @@ agree (entry p rest) r h at-key = agree rest r
   (λ { zero → parallel (at-key (selected p)) ; (suc i) → h i })
   (λ m → at-key (restore p m))
 
+-- Each intermediate list is another permutation of the checked input.
+ordered : ∀ {xs ys} R → L.Order xs ys → (∀ {zs} → L.Order xs zs → Distinct (keys zs)) →
+          X.Permutes (record-at R xs) (record-at R ys)
+ordered R L.same h = stop
+ordered R (L.swap {labelled i v} {labelled j w} {xs}) h with h L.same
+... | extend (miss n _) _ = X.exchange (X.adjacent n) (X.unchanged R)
+    (X.unchanged-fields (values (labelled i v ∷ labelled j w ∷ xs))) then stop
+ordered R (L.under {labelled i v} q) h = X.prefix i (embed v) (ordered R q λ p →
+  tail (h (L.under p)))
+  where
+    tail : ∀ {ks} → Distinct (i ∷ ks) → Distinct ks
+    tail (extend _ d) = d
+ordered R (L.followedBy p q) h = append (ordered R p h) (ordered R q λ e → h (L.followedBy p e))
+
 module Validate (budget : Nat) where
   open Using (WithBudget.service budget) using (check; inspect)
 
@@ -149,6 +164,9 @@ module Validate (budget : Nat) where
     τ = fill σ l
 
     all-keys = distinct (unique-keys g [] fields ok l)
+
+    permutes : ∀ {ys} → L.Order xs ys → X.Permutes r (record-at R ys)
+    permutes q = ordered R q λ e → distinct (unique-keys g [] fields ok (Σ.fst (L.reorder l e)))
 
     reduce : ∀ t → sub π (embed t) ⇒ embed (F.sub τ t)
     reduce = computes (agree l r (λ _ → stay _) (reads R all-keys))

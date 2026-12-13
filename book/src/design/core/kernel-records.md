@@ -510,7 +510,30 @@ The [rebuilding proof](../../examples/RecordReduction.agda) gives three conseque
 
 Conversion can use a reduction backwards, for example to introduce a discarded argument containing a record. If neither endpoint contains records, confluence gives two forward paths to a common reduct. Substitution and reduction preserve the absence of records along both paths. Thus β and `let` alone still suffice to compare the endpoints.
 
-The proof concerns raw reduction at fixed key order. [Comparing literals by key](#structural-comparison) also permits a permutation. The [finite function checker](kernel.md#checking-raw-input) uses the function-only instance of the grammar. Its [literal checker](#checking-a-literal-before-projecting-from-it) separately rejects any duplicate, including a duplicate of a field the caller never selects.
+The [finite function checker](kernel.md#checking-raw-input) uses the function-only instance of the grammar. Its [literal checker](#checking-a-literal-before-projecting-from-it) separately rejects any duplicate, including a duplicate of a field the caller never selects.
+
+### Comparing literals in different orders
+
+Let `x` and `y` be distinct variables of the same type. Consider three literals with the same annotation.
+
+```text
+a = { left = x, right = y }
+b = { right = y, left = x }
+c = { right = x, left = y }
+```
+
+The first two literals convert. Moving the entry for `left` changes its position and keeps its value `x`. The last literal assigns `y` to `left`. The [exchange proof](../../examples/LiteralExchange.agda) rules out conversion between `a` and `c`, even if a proposed conversion takes a detour through applications or local definitions.
+
+An exchange swaps two adjacent entries with distinct, resolved keys. The initializer travels with its key. The [literal checker](../../examples/RecordComputation.agda) proves that any permutation of a checked list of entries gives a sequence of these exchanges. The rule applies to core literals, where initializers have no sibling binders. [Source initializer scope](syntax.md#scope-of-record-initializers), [field declarations](#exchanging-independent-fields) and [ABI layout](../ffi.md#foreign-record-layout) have their own ordering rules.
+
+Suppose two terms differ by exchanges and one takes a parallel reduction step. The other can take a matching step, after which the results still differ only by exchanges. Two cases explain why this works.
+
+- **Projection.** The selected key occurs exactly once. Its new position still points to the corresponding initializer.
+- **Substitution.** A function can use its argument several times, even in an annotation under another binder. The proof allows the same exchange in every copy. It retains the annotation and compares its contents.
+
+Repeat this argument along both reduction paths. Together with [confluence at fixed order](#how-projection-interacts-with-function-reduction), it gives an exact criterion for raw conversion with exchange. Each term can reduce forward to a result that agrees with the other result up to exchanges. Conversely, two such paths and the exchanges between their endpoints give a conversion.
+
+It follows that convertible literals have convertible annotations. For every key occurring exactly once on one side, that key occurs exactly once on the other side and the two initializers convert. This holds in both directions. A free variable still cannot convert to a literal. For two record-free terms the exchanges have no effect, so β and `let` still suffice. [Product injectivity](kernel.md#what-conversion-of-two-products-tells-the-checker) also survives exchanges inside the domain and codomain. The proof supplies no termination bound for finding the two paths.
 
 ## Why literal projection preserves types
 
