@@ -37,21 +37,32 @@ SIGMAL_READER_ORACLE="$PWD/expected.txt" SIGMAL_LEVEL_ORACLE="$1" \
     --extern levels=liblevels-wasm32-unknown-unknown.rlib -C link-arg=caller.o \
     "$examples/check-freestanding-reader.rs" -o reader.wasm
 
-wasm-objdump -h reader.wasm > sections
-if grep -Eq '^[[:space:]]*Import[[:space:]]' sections; then
-    printf '%s\n' 'The reader requested a host import' >&2
-    exit 1
-fi
+# A separate 32-bit build runs the same package scope checks as the native test.
+rustc --edition=2021 -Dwarnings --cfg proof_positions_wasm --target wasm32-unknown-unknown \
+    -C opt-level=s -C panic=abort "$examples/proof-package.rs" -o package.wasm
+for module in reader.wasm package.wasm; do
+    wasm-objdump -h "$module" > sections
+    if grep -Eq '^[[:space:]]*Import[[:space:]]' sections; then
+        printf '%s requested a host import\n' "$module" >&2
+        exit 1
+    fi
+done
 
 # Each run starts a fresh instance. Match the returned value so a trap fails the test.
-check() {
-    actual=$(wasm-interp reader.wasm --run-export=check_reader --argument="i32:$1" --argument="i32:$2")
-    expected="check_reader(i32:$1, i32:$2) => i32:$3"
+check_run() {
+    expected=$1
+    shift
+    actual=$(wasm-interp "$@")
     if [ "$actual" != "$expected" ]; then
         printf 'Expected %s\nReceived %s\n' "$expected" "$actual" >&2
         exit 1
     fi
 }
+check() {
+    check_run "check_reader(i32:$1, i32:$2) => i32:$3" reader.wasm \
+        --run-export=check_reader --argument="i32:$1" --argument="i32:$2"
+}
+
 # API 0 calls Rust directly. API 1 enters through C.
 # Unchanged input and expected term.
 check 0 0 0
@@ -64,9 +75,6 @@ check 0 2 1
 check 1 2 1
 
 # All five resolver requests share one instance.
-actual=$(wasm-interp reader.wasm --run-export=check_units)
-if [ "$actual" != 'check_units() => i32:0' ]; then
-    printf '%s\n' "$actual" >&2
-    exit 1
-fi
-printf '%s\n' 'Bare Wasm passed the Rust and C proof tests and the three-unit resolver tests.'
+check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
+check_run 'profile_and_import_positions() =>' package.wasm --run-export=profile_and_import_positions
+printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests and package position checks.'

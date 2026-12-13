@@ -512,6 +512,18 @@ The result of a successful link is a package with no imports. The kernel then ch
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
 
+#### Checking lengths and positions on a 32-bit host
+
+On wasm32, narrowing `2^32` to the low 32 bits gives zero. An unchecked conversion could silently select the first import. The [package test](../examples/proof-package.rs) runs the same cases on the [development host](implementation-gaps.md#running-the-rust-fixtures) and in [32-bit Wasm](embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host). It first links the identity client and its library and compares the result with the original 195-byte package.
+
+| Input | Accepted control | Rejected change |
+| --- | --- | --- |
+| Imported family `[14, i, 0]` in the client | Import `i = 0` | Import `i = 2^32` is out of scope. |
+| Local family `[10, i]` in the library | Family `i = 0` | Family `i = 2^32` is out of scope. |
+| Byte string carrying the digest | The declared length and the payload are both 32 bytes. | Declaring `2^32 + 32` bytes with the same payload gives a truncated input. |
+
+The two reference cases check scope only. Putting a family reference in the evidence slot does not establish the claim. The [proof replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the original evidence against its type.
+
 #### Checking an import digest
 
 The library in `split_identity` ends with the claim `U 1` and evidence `U 0`. Its full encoding is 132 bytes. An independent implementation can use this input to check its encoder and digest calculation.

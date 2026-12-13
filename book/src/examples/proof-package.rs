@@ -1021,7 +1021,7 @@ fn main() {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, proof_positions_wasm))]
 mod tests {
     use super::*;
 
@@ -1058,6 +1058,7 @@ mod tests {
     }
 
     /// Replaces the first occurrence of one encoded item inside the package.
+    #[cfg(test)]
     fn patched(from: &Item, to: &Item) -> Checked<Package> {
         let (package, from, to) = (closed_identity(), bytes(from), bytes(to));
         let at = package.windows(from.len()).position(|w| w == from).unwrap();
@@ -1125,6 +1126,7 @@ mod tests {
     }
 
     // Reading validates the evidence's encoding and scope without checking its type.
+    #[cfg(test)]
     fn with_evidence(term: Item) -> Checked<Package> {
         let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
         package[7] = term.clone();
@@ -1399,16 +1401,38 @@ mod tests {
         assert!(link(&mixed, &store(vec![other.clone()])).unwrap_err().contains("another kernel profile"));
     }
 
-    #[test]
+    #[cfg(proof_positions_wasm)]
+    const _: () = assert!(usize::BITS == 32);
+
+    #[cfg_attr(test, test)]
+    #[cfg_attr(proof_positions_wasm, no_mangle)]
     fn profile_and_import_positions() {
         let (base, client) = split_identity();
         let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
         let from_base = |_: &[u8]| Some(base.clone());
+        assert_eq!(link(&client, &from_base).unwrap(), closed_identity());
         p[2] = Text(String::new());
         assert!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err().contains("another kernel profile"));
         p[2] = Text("first".into());
+
+        // Each oversized value would name the valid case if narrowed to 32 bits.
+        p[7] = node(14, vec![Uint(0), Uint(0)]);
+        link(&bytes(&Array(p.clone())), &from_base).unwrap();
         p[7] = node(14, vec![Uint(1 << 32), Uint(0)]);
-        assert!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err().contains("import reference"));
+        assert_eq!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err(), "import reference out of scope");
+
+        let Array(mut own) = decode(&base).unwrap() else { unreachable!() };
+        own[7] = node(10, vec![Uint(0)]);
+        read(&bytes(&Array(own.clone()))).unwrap();
+        own[7] = node(10, vec![Uint(1 << 32)]);
+        assert_eq!(read(&bytes(&Array(own))).unwrap_err(), "family reference out of scope");
+
+        let digest = sha256(&base);
+        let mut oversized = vec![0x5b]; // Byte string with an eight-byte length.
+        oversized.extend_from_slice(&((1u64 << 32) + 32).to_be_bytes());
+        oversized.extend_from_slice(&digest);
+        assert_eq!(decode(&oversized).unwrap_err(), "truncated input");
+
         p[3] = Array(vec![Bytes(vec![0; 31])]);
         assert!(link(&bytes(&Array(p)), &|_| panic!("invalid digest reached resolver")).unwrap_err().contains("digest"));
     }
