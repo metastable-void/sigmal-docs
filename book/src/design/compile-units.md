@@ -81,7 +81,7 @@ Removing the annotation makes `answer = 3.0;` a binding at `Rat`. This reader ha
 
 #### Inferring the client’s local types
 
-The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1, including equivalent spellings such as `1e0` and [local names for those levels](#a-local-name-for-a-universe-level). The producer’s body uses only the supplied parameter bindings. The first run assumes the natural-number type, zero and successor.
+The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). This client specializes the producer at levels 0 and 1, including equivalent spellings such as `1e0` and [local names for those levels](#a-local-name-for-a-universe-level). A [second client](#using-the-identity-function-at-level-two) also uses level 2. The first run assumes the natural-number type, zero and successor.
 
 The Rust reader passes each initializer and any written annotation to [Agda](../examples/SourceLets.agda). The finite checker follows the [ordinary local inference rule](core/lexical-defaults.md#inference-at-a-local-definition). It infers an unannotated initializer’s type. For an annotated binding, it checks the type and then the initializer against that type. It extends the context with the checked definition before processing the next binding. The result is an ordinary core `let` for each binding. The kernel checks the whole term at `Count`.
 
@@ -135,7 +135,24 @@ number
 
 The checker must establish that zero has type `Selected` even though the client returns `number` without calling `again`. With both bodies visible the unit returns three. Hiding the level-1 body makes the annotation fail. With both bodies visible and no steps for reduction, checking it remains unfinished. Changing `Selected` to `$ { 0 }` in the annotation fails even with both definitions available.
 
-The direct Agda translation also checks the client when `first = .api.id 0 Count 1;`. With the imported body available, that call reduces to one. The finite translator can follow local numeral aliases, but computing the result of a function call before specialization is outside its scope. It also lacks a level-two specialization for a call such as `.api.id 2 ($ { 1 }) ($ { 0 })`. Both limits belong to the fixture.
+The direct Agda translation also checks the client when `first = .api.id 0 Count 1;`. With the imported body available, that call reduces to one. The finite translator can follow local numeral aliases, but computing the result of a function call before specialization is outside its scope.
+
+#### Using the identity function at level two
+
+Replace the definition of `Selected` in the original client with these four bindings.
+
+```sigmal
+two : Count = 2;
+pick = .api.id two ($ { 1 });
+Small = pick ($ { 0 });
+Selected = .api.id 1 Small Count;
+```
+
+The argument `$ { 1 }` lives in `$ { 2 }`, so `pick` takes and returns a type in `$ { 1 }`. Applying it to `$ { 0 }` gives that universe back. The last call therefore has the same arguments, up to conversion, as in the original client. The full client returns `3`. Changing `two` to either `1` or `3` fails at the call that defines `pick`. [Finite levels are exact](core/universes.md#crossing-finite-universe-levels)
+
+The finite replay fixture keeps levels 0 and 1 in the context so the tests can hide either definition. For higher levels the reader inserts a local definition at the call site. At level `k` it checks the producer’s specialized body against the type `(A : $ { k }) -> A -> A` and returns that binding. The [replay script](../examples/check-identity-source.sh) proves that this term has the indicated type and returns its value argument at every finite level. The proof uses the producer read from source. An unrelated record with a field named `id` supplies no such definition.
+
+Even a discarded call needs that check. The fixture accepts `_ = .api.id 255 ($ { 254 }) ($ { 253 });` and rejects a producer fixed at level zero in its place. The reader’s numeral limit of 255 applies only to this experiment.
 
 ## Where an expected type comes from
 

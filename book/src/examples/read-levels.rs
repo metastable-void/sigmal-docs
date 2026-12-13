@@ -94,6 +94,12 @@ impl Expr {
         let slot = match self {
             Call(f, x) if matches!(f.as_ref(), Field(_)) => {
                 let n = x.numeral(vars).ok_or_else(|| format!("cannot specialize {self} in the finite fixture"))?;
+                // Only the two imports used to test opacity have slots in the replay context.
+                if level.is_none() && n > 1
+                    && vars.iter().any(|(v, _)| matches!(v, Call(g, _) if g == f))
+                {
+                    return Ok(format!("(Let (unaryType {n}) (producer {n}) (var 0))"));
+                }
                 &Call(f.clone(), Box::new(Number(n)))
             }
             _ => self,
@@ -542,7 +548,7 @@ mod tests {
             run(id, Input::Source(API), client, false).1.unwrap().finite()
         };
         assert!(finite(&ID.replace("= x", "= u"), CLIENT).is_err());
-        for arg in ["", " number", " 2"] {
+        for arg in ["", " number"] {
             assert!(finite(ID, &CLIENT.replace(" 0 Selected", arg)).is_err());
         }
         assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).unwrap().contains("(inferred (var 2) "));
@@ -560,7 +566,27 @@ mod tests {
         assert_eq!(literal.finite().unwrap(), aliases.finite().unwrap());
         let value = resolve(&named.replace("k Count 3", "k Count k")).finite().unwrap();
         assert!(value.contains("(App (App (var 4) (var 7)) (var 1))"));
-        assert!(resolve(&named.replace("hi = 1", "hi = 2")).finite().is_err());
+        for n in [2, 3, 255] {
+            let level = format!("hi = {n}");
+            let code = resolve(&named.replace("hi = 1", &level)).finite().unwrap();
+            assert!(code.contains(&format!("(Let (unaryType {n}) (producer {n}) (var 0))")));
+        }
+    }
+
+    #[test]
+    fn level_binders_use_resolved_names() {
+        let changed = ID.replace("(x : A) -> A = x", "(u : A) -> A = u");
+        assert_ne!(ID, changed);
+        let finite = |source: &str| run(source, Input::Source(API), CLIENT, false).1.unwrap().finite();
+        assert_eq!(finite(&changed).unwrap(), finite(ID).unwrap());
+        assert!(finite(&changed.replace("-> A = u", "-> $ { u } = A")).is_err());
+    }
+
+    #[test]
+    fn another_record_cannot_use_the_producer_body() {
+        let client = CLIENT.replace("0 Selected", "0 Selected; _ = api.id 2 ($ { 1 }) ($ { 0 })");
+        let result = run(ID, Input::Source(API), &client, true).1.unwrap();
+        assert!(result.finite().is_err());
     }
 
     #[test]

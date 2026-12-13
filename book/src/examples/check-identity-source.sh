@@ -849,17 +849,25 @@ s/0 Count 3/next Count 3/; s/1 (\$ { 0 })/high ($ { next })/; s/0 Selected/low S
 check_level_source "$id_source" "$api_source" levels.sigmal three
 printf '%s\n' '&{ Nat = Count; } = .std.core.prelude;' 'Nat = 0;' '.api.id Nat Count Nat' > mixed.sigmal
 sed 's/first = 1;/first = .api.id 0 Count 1;/' levels.sigmal > computed-level.sigmal
-sed '/^number =/i\
-two = 2; _ = .api.id two ($ { 1 }) ($ { 0 });
-' "$client" > level-two.sigmal
-for extra in computed-level.sigmal level-two.sigmal; do
-    check_level_source "$id_source" "$api_source" "$extra" three
-    if ./read-levels --finite "$id_source" "$api_source" "$extra" > generated.term 2> diagnostic; then
-        printf 'Expected a specialization limit for %s\n' "$extra" >&2
-        exit 1
-    fi
-    grep -F 'cannot specialize' diagnostic >/dev/null
+check_level_source "$id_source" "$api_source" computed-level.sigmal three
+if ./read-levels --finite "$id_source" "$api_source" computed-level.sigmal > generated.term 2> diagnostic; then
+    printf 'Expected a specialization limit for a computed level\n' >&2
+    exit 1
+fi
+grep -F 'cannot specialize' diagnostic >/dev/null
+sed '/^Selected =/i\
+two : Count = 2; pick = .api.id two ($ { 1 }); Small = pick ($ { 0 });
+s/1 (\$ { 0 }) Count/1 Small Count/' "$client" > level-two.sigmal
+check_level_source "$id_source" "$api_source" level-two.sigmal three
+for n in 1 3; do
+    sed "s/two : Count = 2/two : Count = $n/" level-two.sigmal > "level-wrong-$n.sigmal"
+    check_level_source "$id_source" "$api_source" "level-wrong-$n.sigmal" level
 done
+sed 's/two : Count/two : $ { 0 }/' level-two.sigmal > level-bad-type.sigmal
+sed '/^number =/i\
+_ = .api.id 255 ($ { 254 }) ($ { 253 });
+' "$client" > level-discard.sigmal
+check_level_source "$id_source" "$api_source" level-discard.sigmal three
 sed '/^again =/i\
 k : Selected = 0;
 s/0 Selected/k Selected/' prefix.sigmal > checked-level.sigmal
@@ -907,6 +915,12 @@ finite_client Direct direct.sigmal
 finite_client After after.sigmal
 finite_client Alias alias.sigmal
 finite_client Levels levels.sigmal
+finite_client Higher level-two.sigmal
+finite_client TooLow level-wrong-1.sigmal
+finite_client TooHigh level-wrong-3.sigmal
+finite_client WrongAlias level-bad-type.sigmal
+finite_client Top level-discard.sigmal
+finite_client BadTop level-discard.sigmal fixed.sigmal
 finite_client Mixed mixed.sigmal
 finite_client CheckedLevel checked-level.sigmal
 finite_client WrongLevel wrong-level.sigmal
@@ -923,6 +937,30 @@ open Full
 
 specialized : ∀ u → producer u ≡ identityAt u
 specialized u = refl
+
+module Instance where
+  open import FunctionTyping
+  open import FunctionSelectors using (identityTyped; identityCall)
+  open import FunctionConversion using (equal)
+  open import LocalDefinitions using (raw; trans)
+
+  same-source : Higher.producer ≡ producer
+  same-source = refl
+
+  same-top : Top.producer ≡ producer
+  same-top = refl
+
+  inlineAt : Nat → Term
+  inlineAt u = Let (unaryType u) (producer u) (var 0)
+
+  instance-typed : ∀ {Γ} u → Γ ⊢ inlineAt u ∶ unaryType u
+  instance-typed u = let′ {B = unaryType u}
+    (product (universe′ u) (product (variable′ hereP) (variable′ (skipP hereP))))
+    (identityTyped u) (variable′ hereD)
+
+  returns : ∀ {ρ} u A x → In ρ (App (App (inlineAt u) A) x) x
+  returns u A x = trans (appEq (appEq (asEquation letR) (raw equal)) (raw equal))
+                        (identityCall u A x)
 
 visible = local standard (unaryType 0) (producer 0)
 assumed = param standard (unaryType 0)
@@ -1025,6 +1063,31 @@ aliases-visible = refl
 
 aliases-opaque : run only-small Levels.client ≡ invalid
 aliases-opaque = refl
+
+higher-level : run both Higher.client ≡ ready three
+higher-level = refl
+
+higher-needs-large : run only-small Higher.client ≡ invalid
+higher-needs-large = refl
+
+too-low : run both TooLow.client ≡ invalid
+too-low = refl
+
+bad-level-type : run both WrongAlias.client ≡ invalid
+bad-level-type = refl
+
+too-high : run both TooHigh.client ≡ invalid
+too-high = refl
+
+independent : B.evaluate 20 neither (U 1)
+  (return′ (App (App (Instance.inlineAt 2) (U 1)) (U 0))) ≡ ready (U 0)
+independent = refl
+
+discarded-universe : run both Top.client ≡ ready three
+discarded-universe = refl
+
+discarded-producer : elaborate both BadTop.client ≡ invalid
+discarded-producer = refl
 
 level-and-value : elaborate both Mixed.client ≡
   ready (Let (var 4) (var 3) (App (App (var 2) (var 5)) (var 0)))
