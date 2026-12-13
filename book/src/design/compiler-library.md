@@ -92,6 +92,17 @@ A successful byte lookup grants read access to exactly the supplied length. The 
 
 For a check-only request, put the bytes `34 32 FF` (hex) in the provider. Return only the first two bytes and expect the value `42 : Nat`. Return all three and expect an invalid UTF-8 diagnostic. Return a present source of length zero and expect `unit : Unit`. Omit the logical source instead and expect a resolution error. Supplying a zero-length buffer for a required relocatable object produces a format diagnostic. [Object input requirements](#when-a-build-requires-a-relocatable-object)
 
+The [C reader test](../examples/check-reader-location.c) supplies four revisions from prefixes of one row without a terminator. The row contains `24 7B 30 7D E2 80 83 FF`. Its first four bytes spell `${0}`, and the next three encode U+2003 EM SPACE.
+
+| Supplied length, in call order | Reader result |
+| --- | --- |
+| 4 | The universe at level zero. |
+| 6 | Incomplete UTF-8 scalar at `[4,6)`. |
+| 8 | Invalid byte at `[7,8)`. |
+| 7 | The same universe. The reader skips the trailing space and the invalid byte lies outside the input. |
+
+Each call confirms the end of that revision. The six-byte input is a complete delivery, so the reader must diagnose its truncated scalar. [Reading from C on bare Wasm](embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host)
+
 A host can also assemble a complete source buffer from several parts before passing it to the compiler. The source fixtures exercise splits inside tokens, a failed read inside a UTF-8 sequence, and a read that stops at an apparent closing fence. [Source partitions](core/source-tokens.md#checking-a-source-delivered-in-pieces) · [Comment fences](core/source-tokens.md#a-closing-fence-at-a-chunk-boundary)
 
 A database cursor may have less scratch space than one object requires. In the hosted test, the provider lends at most five bytes at a time and reuses the same slot for the next offer. The adapter knows the row length, allocates one aligned LLVM buffer, and appends each chunk while the borrow is live. It hands the buffer to the driver once the lookup succeeds and the byte count matches. [C provider and linker test](embedded-backend-tests.md#a-c-provider-with-one-reusable-input-buffer)

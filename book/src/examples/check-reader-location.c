@@ -84,5 +84,20 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
         excerpt(saved, latest, latest_key, sizeof latest_key - 1) ||
         excerpt(saved, different_unit, bad_key, sizeof bad_key - 1))
         return 5;
-    return host.mismatch || host.values != 1 || host.diagnostics != 3;
+    if (host.mismatch || host.values != 1 || host.diagnostics != 3)
+        return 1;
+
+    // Each call supplies a complete unit from a prefix of one row without a terminator.
+    static const uint8_t row[] = {'$', '{', '0', '}', 0xe2, 0x80, 0x83, 0xff};
+    static const uint8_t universe[] = "reading [] (U 0)";
+    host = (struct Host){.expected_term = universe, .term_len = sizeof universe - 1};
+    if (run(&host, (struct Source){4, 1, row, 4}) != 0 || host.values != 1)
+        return 6;
+    if (run(&host, (struct Source){4, 2, row, 6}) != 1 || host.saved.start != 4 || host.saved.end != 6)
+        return 7;
+    if (run(&host, (struct Source){4, 3, row, 8}) != 1 || host.saved.start != 7 || host.saved.end != 8)
+        return 8;
+    if (run(&host, (struct Source){4, 4, row, 7}) != 0)
+        return 9;
+    return host.mismatch || host.values != 2 || host.diagnostics != 2;
 }
