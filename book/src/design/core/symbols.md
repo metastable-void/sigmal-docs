@@ -135,6 +135,16 @@ The [conversion proof](../../examples/KeyPayloadConversion.agda) uses the [rule 
 
 This argument covers the encoder’s output in the finite function fragment. An unknown variable of type `Key` supplies no sequence to compare. A different implementation of `TextSym` or `BytesSym` still needs to show that it produces the specified keys.
 
+#### Comparing all four kinds of keys
+
+Suppose [private slots](#when-two-declarations-share-a-numbering) `0` and `1` refer to the same site. If a function takes both as [arguments](#passing-imported-sites-to-a-function), pass it the same variable twice. Giving each slot its own variable would make the two keys fail to convert. Slot `0` in another unit may refer to a different site and need a different variable.
+
+[ResolvedKeyConversion.agda](../../examples/ResolvedKeyConversion.agda) extends the checked context above with any number of variables of the abstract site type. The encoder reuses the text and byte terms, writes each natural as zero followed by successors, and takes each local payload from those variables. All four forms have the same key type. Two generated terms convert exactly when their tags and payloads agree. For local payloads, agreement here means the same variable in this context.
+
+The proof again compares constructor heads and arguments. The heads stay rigid when the context grows. For terms that predate the site variables, substitution can undo the shift in variable numbers. This step uses raw conversion and needs no inhabitant of the site type.
+
+Now replace each variable with its verified origin. This preserves every comparison result if and only if distinct variables have distinct origins. The comparison itself cannot verify the table. Swapping two origins preserves every comparison but can select the wrong field. The proof also gives no guarantee that variables stay distinct under arbitrary substitution.
+
 #### Where a returned local key comes from
 
 Consider a computation that returns one symbol. Collect its site inputs in a list, including its own introductions and sites from imports, arguments and captured values. Keep all other inputs fixed.
