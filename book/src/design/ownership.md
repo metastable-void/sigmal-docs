@@ -244,7 +244,7 @@ The [Rust model](../examples/usage-contracts.rs) stores the lists as vectors. A 
 
 For `Kept`, the model checks each exit independently. It accepts a loan covering the whole borrow or [the exact interval passed to the callback](#keeping-the-range-lent-to-a-callback). Success can retain the interval and failure the whole borrow. The model checks the forwarded positions and assumes the producer proved the storage and offset conditions. Equal numbers in one call cannot justify a different mapping. A callback that keeps only one byte of an eight-byte argument still needs coverage for all eight bytes it was offered.
 
-For `Released`, the model accepts only loans that end on release. The entry alone gives no evidence that the callee waits for a device to stop. To use a pending operation here, a checked adapter can await completion or confirmed cancellation before returning to the callee.
+For `Released`, the model accepts only loans that end on release. The entry alone gives no evidence that the callee waits for a device to stop. A [checked adapter](#waiting-before-returning-a-view) can wait for completion or confirmed cancellation before returning to the callee.
 
 Run `rustc --edition=2021 --test usage-contracts.rs -o check-usage` and `./check-usage` from a copy of the fixture.
 
@@ -267,6 +267,25 @@ Use `narrowed = Option.None Extent` to retain the entire range the call borrowed
 The [`twice` example](#a-callback-with-the-right-type-and-the-wrong-permissions) runs its callback twice on a shared borrow. `inspect` passes. `consume` needs a move, `stash` retains a loan, and `fire` can run only once, so each fails. A callee that takes `fire` and runs it once passes. The caller can no longer run `fire` after either outcome. A callee that moves the handle into its callback can accept either `inspect` or `consume`. The caller loses the handle in both cases.
 
 With `Kept`, passing either `stash` or `inspect` to `keep` leaves the handle borrowed by the result. Dropping the loan on failure would break that contract. With `Released`, `measure` can run `stash` and release its view before returning. The caller can then move the handle. In a nested call, `scoped` passes `log` to `work`, which passes `tap` to `log`. Calling `tap` needs exclusive access. Even if `work` offers that access, `log` must take it to run `tap`.
+
+#### Waiting before returning a view
+
+A ticket can give its holder a shared view of a buffer while a device still reads that buffer. This gives the ticket two loans from the same source. The device needs one until completion. The reader needs the other until release.
+
+Consider an adapter for one known operation. On either success or failure the operation gives the adapter a ticket it can wait on. The adapter cannot handle a failure that leaves work pending but returns only an error with no way to wait.
+
+The callback’s effects must permit a blocking wait. Assume the adapter cannot be abandoned during that wait. Each return from the wait confirms that all operations on that ticket have finished or [acknowledged cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). A timeout gives no such guarantee. Progress depends on the executor. Blocking its only completion thread could prevent the wait from ever returning.
+
+| What the adapter does | What survives the return |
+| --- | --- |
+| Waits and returns the ticket as a view | The view retains the `Release` loan. |
+| Waits and drops the ticket before returning an error | Neither loan remains. |
+| Drops the ticket before confirmation | The executor still holds the `Completion` loan. The adapter cannot publish a plain error with no outstanding access. |
+| Confirms a different reader’s completion and returns the original ticket | Both original loans remain. |
+
+The [Rust example](../examples/usage-contracts.rs) models this adapter’s body directly. It derives the success contract from the first row and the failure contract from the second. It starts with another shared reader to check that the adapter can run with only shared access. At each exit the input and that reader must still be live. The adapter accounts for the result’s loans, preserves the original reader’s loan and leaves no other loans or live local tickets. `complete` records the executor’s confirmation for a particular ticket. The model cannot produce that confirmation itself.
+
+A caller that releases the returned view can use the adapter under `Released`. The same adapter fails under `Never` because its success result still holds a view. Passing the original operation directly fails under `Released` because the caller has no evidence of a wait. Checking a generic wrapper that waits for an arbitrary callback would also require a way to establish that each relevant outcome supplies an awaitable result.
 
 #### Branches, loops, and closures
 

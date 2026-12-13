@@ -1125,6 +1125,96 @@ mod tests {
     }
 
     #[test]
+    fn waiting_for_a_ticket_still_leaves_the_view_on_loan() {
+        // One shared input, no captures. Both exits of start deliver an awaitable ticket.
+        let lend = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let mut start = lend.clone();
+        start.success.retains.push(Loan { from: 0, access: Shared, until: Until::Completion, narrowed: None });
+        start.failure = start.success.clone();
+
+        // A shared caller may already have a reader. The adapter must leave it alone.
+        let (entry, _) = owner(&["h"]).call(&lend, &["h"], "peer").unwrap();
+        type Exit = fn(&mut Caller) -> Result<(), String>;
+        let outcome = |mut state: Caller, finish: Exit| -> Result<Outcome, String> {
+            finish(&mut state)?;
+            state.live("h")?;
+            state.live("peer")?;
+            state.live("out")?;
+            if state.moved.iter().any(|(&id, &moved)| !moved && id != "out" && !entry.moved.contains_key(id)) {
+                return Err("adapter still holds a local".into());
+            }
+            let mut result = Outcome::default();
+            let mut rest = Vec::new();
+            for l in state.loans {
+                if l.holder == Holder::Binding("out") && l.owner == "h" && l.bytes.is_none() {
+                    result.retains.push(Loan { from: 0, access: l.access, until: l.until, narrowed: None });
+                } else {
+                    rest.push(l);
+                }
+            }
+            if rest != entry.loans { return Err("unaccounted loan on return".into()); }
+            Ok(result)
+        };
+        let publish = |f: &Contract, success: Exit, failure: Exit| -> Result<Contract, String> {
+            let (ok, err) = entry.call(f, &["h"], "ticket")?;
+            let c = Contract { uses: lend.uses.clone(), callbacks: vec![],
+                success: outcome(ok, success)?, failure: outcome(err, failure)? };
+            well_formed(&c)?;
+            Ok(c)
+        };
+
+        // complete records the executor's confirmation for this ticket.
+        let forward = |s: &mut Caller| { s.complete("ticket")?; s.rename("ticket", "out") };
+        fn drop_ticket(s: &mut Caller) -> Result<(), String> { s.release("ticket")?; s.own("out") }
+        let discard = |s: &mut Caller| { s.complete("ticket")?; drop_ticket(s) };
+        let adapter = publish(&start, forward, discard).unwrap();
+        assert_eq!(adapter, lend);
+        let (mut held, _) = owner(&["h"]).call(&adapter, &["h"], "view").unwrap();
+        held.call(&contract(&[borrow(Shared)], &[]), &["h"], "read").unwrap();
+        assert_eq!(held.release("h").unwrap_err(), "h is borrowed by view");
+        held.release("view").unwrap();
+        held.release("h").unwrap();
+        assert_eq!(publish(&start, discard, discard).unwrap(), contract(&[borrow(Shared)], &[]));
+
+        for needed in [borrow(Exclusive), Use::Move] {
+            let stronger = contract(&[needed], &[]);
+            owner(&["h"]).call(&stronger, &["h"], "ticket").unwrap();
+            assert_eq!(publish(&stronger, forward, discard).unwrap_err(), "h is borrowed by peer");
+        }
+        assert_eq!(publish(&start, drop_ticket, discard).unwrap_err(), "unaccounted loan on return");
+        assert_eq!(publish(&start, forward, drop_ticket).unwrap_err(), "unaccounted loan on return");
+        let leave = |s: &mut Caller| { s.complete("ticket")?; s.own("out") };
+        assert_eq!(publish(&start, forward, leave).unwrap_err(), "adapter still holds a local");
+        let wrong = publish(&start, discard, |s| {
+            // Confirmation for a different reader discharges nothing on ticket.
+            s.complete("peer")?;
+            s.rename("ticket", "out")
+        }).unwrap();
+        assert_eq!(wrong.failure, start.failure);
+
+        let run = |actual: Contract, retains| {
+            let mut wrapper = contract(&[borrow(Shared), borrow(Shared)], &[]);
+            wrapper.callbacks.push(Callback {
+                parameter: 0, supplies: vec![borrow(Shared)], repeats: false, from: vec![Some(1)],
+                retains, functions: vec![],
+            });
+            let mut caller = owner(&["h", "read"]);
+            caller.functions.insert("read", (actual, borrow(Shared)));
+            caller.call(&wrapper, &["read", "h"], "n")
+        };
+        let on_error = publish(&start, discard, forward).unwrap();
+        for f in [start, wrong] {
+            assert_eq!(run(f, Retains::Released).unwrap_err(), "read needs confirmation of completion");
+        }
+        for f in [adapter.clone(), on_error] {
+            assert_eq!(run(f, Retains::Never).unwrap_err(), "read retains a loan");
+        }
+        let (mut ok, mut err) = run(adapter, Retains::Released).unwrap();
+        ok.release("h").unwrap();
+        err.release("h").unwrap();
+    }
+
+    #[test]
     fn a_callback_that_takes_a_function() {
         // `scoped body` runs `body log`, where `log` is a function of the callee.
         let log = contract(&[borrow(Shared)], &[]);
