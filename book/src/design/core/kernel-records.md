@@ -342,6 +342,16 @@ The [comparison fixture](../../examples/RecordKeyReplay.agda) also pairs A with 
 
 The fixture proves the slot laws for any finite table, given exact equality of resolved site identities. It starts with elaborated field types and keys in one of the four closed symbol forms. For any two producers that encode the same ordered declarations on each side, it proves that replay gives the same verdict at the same reduction allowance. The field checker can then compare the two sides even when they declare fields in different orders. In one example all keys resolve, but comparing the field types takes two reduction steps. With an allowance of one step the comparison stays incomplete.
 
+#### From field labels to kernel conversion
+
+Take the resolved keys `(A, B)` on the left and `(B, A)` on the right. The field checker uses the positions of the first occurrences in `(A, B, B, A)`, so its labels are `(0, 1, 1, 0)`. How do these labels relate to the terms a kernel would compare?
+
+The [Agda proof](../../examples/FieldKeyContext.agda) builds a context for this comparison alone. It scans the resolved keys from right to left. A local key gets a fresh variable of the abstract site type only if its origin has no variable yet. Text, numbers and bytes need none. Thus the context has exactly one site variable for A and one for B, even when several paths lead to A.
+
+Every key in the list gives a [well-typed term](symbols.md#comparing-all-four-kinds-of-keys). Replacing its site variable, if any, with the corresponding origin recovers the resolved key. For any two occurrences in the list, **the field labels agree exactly when the terms convert**. This covers two occurrences on the same side too, so a duplicate stays a duplicate.
+
+The checker can compare the resolved keys directly. The proof needs no persistent table. A fresh comparison can assign a different label or variable number to the same origin.
+
 #### What a comparison proves about local keys
 
 Suppose the left record has one type field at key A. The right record uses slots 0 and 1 for two type fields. A reader has [checked the slots against an ordered pair of known origins](symbols.md#when-two-declarations-share-a-numbering).

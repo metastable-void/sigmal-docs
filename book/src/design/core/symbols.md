@@ -145,6 +145,8 @@ The proof again compares constructor heads and arguments. The heads stay rigid w
 
 Now replace each variable with its verified origin. This preserves every comparison result if and only if distinct variables have distinct origins. The comparison itself cannot verify the table. Swapping two origins preserves every comparison but can select the wrong field. The proof also gives no guarantee that variables stay distinct under arbitrary substitution.
 
+For [field names from two records](kernel-records.md#from-field-labels-to-kernel-conversion), the checker can build this context once it has resolved all the names. The proof starts with closed keys. It does not decide whether an open expression justifies a [generic projection](index.md#generic-projection-keys).
+
 #### Where a returned local key comes from
 
 Consider a computation that returns one symbol. Collect its site inputs in a list, including its own introductions and sites from imports, arguments and captured values. Keep all other inputs fixed.
