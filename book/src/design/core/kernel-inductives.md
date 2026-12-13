@@ -433,7 +433,7 @@ rec (Branch s x choose)
 
 Using `λ y → rec (choose x)` instead always gives a result at `M (choose x)`. A constant motive lets this type-check even when the recursive results differ. For an unknown motive the arm needs `M (choose y)`, and the checker cannot identify the two children.
 
-The [Agda model](../../examples/PositiveFields.agda) checks this equation with a record parameter at an arbitrary universe level. It also derives the example’s `choose x` by ignoring the hypothesis. The [raw term checker](../../examples/RecordProjectionReplay.agda) tests the position and the hypothesis at level zero. It accepts the fixed child when the result explicitly asks for that child and rejects it when the result depends on `y`. This check assumes the types of the projections and the recursor.
+The [Agda model](../../examples/PositiveFields.agda) checks this equation with a record parameter at an arbitrary universe level. It also derives the example’s `choose x` by ignoring the hypothesis. The [raw term checker](../../examples/RecordProjectionReplay.agda) tests the position and the hypothesis at level zero. It accepts the fixed child when the result explicitly asks for that child and rejects it when the result depends on `y`. It [opens the table’s fields](kernel-records.md#checking-projections-before-the-caller-supplies-a-record) from the same declaration as the literal example and assumes the type of the recursor.
 
 ### Checking strict positivity
 

@@ -385,6 +385,23 @@ The first field type belongs to `(U 1)` and the second to `(U 0)`, so `R : (U 1)
 
 Take `d` to be `(rec R [(default, zero), (A, Nat)])`. Substituting into the second field's type gives `Nat`, so the initializer `zero` checks. The projection reduces to `zero`, and its type reduces to `Nat`. Replacing `zero` with `(U 0)` fails the initializer check. Replacing the key `default` with a second `A` fails the key check before projection.
 
+### Checking projections before the caller supplies a record
+
+Suppose a client returns `d.default` at type `d.A`. The [finite checker](../../examples/RecordLiteralChecking.agda) can check this body while both projections are unknown. It checks the full field declaration, then represents the projections by fresh variables in declaration order. For `d` it adds `a : U 0` followed by `v : a`. Looking up `default` yields `v`, and looking up `A` yields the type `a` that the client promised.
+
+The same key on another record can have another type. Take two [tables](kernel-inductives.md#applying-a-family-from-a-record) `r` and `s`. Opening both gives four variables.
+
+```text
+r.Shape : U 0       r.P : r.Shape → U 0
+s.Shape : U 0       s.P : s.Shape → U 0
+```
+
+After opening `s`, the reference to `r.P` must cross two more binders. Its domain remains `r.Shape`. The [replay](../../examples/RecordProjectionReplay.agda) checks both projections and finds that their types differ. Leaving the reference in its old position selects `s.P` and fails the check against the type of `r.P`.
+
+When a caller supplies a literal, the checker matches its initializers by key. The same lookup that identifies the variable for a key proves which initializer replaces it. Substituting the initializers into the variable’s type gives the field type with every earlier dependency filled in. The proof extends this substitution to any checked client term and its type. It covers outer arguments and references under function binders.
+
+This representation covers direct projections of a record variable at resolved keys. The finite function checker still has no term for a whole record. It cannot pass `d` on to another function, project from a call result, or compare `d` with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
+
 ### Checking a function that projects one field
 
 Let `P n` stand for `Same Unary Unary.Zero n` using the [identity example’s families](kernel.md#replaying-a-closed-identity-proof). Consider a function with the following type.
@@ -403,7 +420,7 @@ The [replay fixture](../../examples/RecordProjectionReplay.agda) tests functions
 
 The checker moves the result type under both field binders. In `P n`, the reference to `n` must now cross two binders. Moving it past only one would turn the result into `P a` and accept the wrong proof. For independent fields, the annotation may list them in another order. Looking up the projection in that order after opening the declared fields could select a different parameter.
 
-A call still needs a record. Substitute the first argument into the declared record type, keeping the earlier field binders in scope. Compare the literal’s type with that record type and check every initializer before projecting. For instance, a function returning `r.a` must reject a record with `a` equal to one and a proof by reflexivity at zero, even when `proof` arrives first. The same literal check can [project a family and apply it to an argument](kernel-inductives.md#applying-a-family-from-a-record). Passing the whole record on or returning a type that depends on its fields needs a more general replay fixture.
+A call still needs a record. Substitute the first argument into the declared record type, keeping the earlier field binders in scope. Compare the literal’s type with that record type and check every initializer before projecting. For instance, a function returning `r.a` must reject a record with `a` equal to one and a proof by reflexivity at zero, even when `proof` arrives first. The same literal check can [project a family and apply it to an argument](kernel-inductives.md#applying-a-family-from-a-record). This call fixture keeps the result type independent of the record. The [body check above](#checking-projections-before-the-caller-supplies-a-record) also allows the result type to mention individual projections.
 
 ## Rebuilding a record from its projections
 

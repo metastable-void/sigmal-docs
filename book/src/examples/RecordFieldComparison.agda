@@ -140,12 +140,16 @@ module Using {E : Set} (normalize : Normalizer E) where
     andThen (collect g [] right) λ bs → done (allMatch as bs)
   byKeys _ _ _ _ _ = done false
 
-  compareFields : Context → List Field → List Field → Result E Bool
-  compareFields Γ xs ys =
+  withComparison : ∀ {P} (Γ : Context) → List Field → List Field →
+                   (Telescope Γ → Result E Bool → Result E P) → Result E P
+  withComparison Γ xs ys use =
     andThen (inspect (Rules.validateContext Γ)) λ g →
     andThen (check g [] xs) λ left →
     andThen (check g [] ys) λ right →
-    byKeys g left right (included (keys xs) (keys ys)) (included (keys ys) (keys xs))
+    use left (byKeys g left right (included (keys xs) (keys ys)) (included (keys ys) (keys xs)))
+
+  compareFields : Context → List Field → List Field → Result E Bool
+  compareFields Γ xs ys = withComparison Γ xs ys (λ _ verdict → verdict)
 
 compare : Nat → Context → List Field → List Field → Attempt Bool
 compare k = Using.compareFields (WithBudget.service k)

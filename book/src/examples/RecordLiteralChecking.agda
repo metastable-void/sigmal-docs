@@ -7,7 +7,7 @@ open import FunctionTerms
 open import FunctionConversion using (U)
 open import LocalDefinitions using (In; instances)
 open import FunctionTyping using (Context; nil; param; local; env; Valid; _⊢_∶_; Formed; atLevel; convert;
-                                  Assigns; assignParam; substitute)
+                                  Assigns; assignParam; substitute; param✓; Lookup; skipP; hereP; variable′)
 open import FunctionChecking using (yes; no; module Rules)
 open import FunctionNormalization using (natEq; module WithBudget)
 open import ProfileAssumptions using (assignment; base)
@@ -83,12 +83,78 @@ data Slot (k : Nat) {Γ : Context} (σ : Sub) :
   next : ∀ {j A} {a : Formed Γ A} {tail v xs ys} {p : Remove j v xs ys} {rest : Layout tail ys}
            {w B} → Slot k (consSub v σ) tail rest w B → Slot k σ (bind j a tail) (entry p rest) w B
 
-locate : ∀ {E Γ xs} (k : Nat) (σ : Sub) (T : Telescope Γ) (layout : Layout T xs) →
-         Result E (Σ Term (λ v → Σ Term (Slot k σ T layout v)))
-locate k σ end empty = invalid
-locate k σ (bind j a tail) (entry {v = v} p rest) with natEq k j
-... | yes refl = done (v , _ , head)
-... | no _ = andThen (locate k (consSub v σ) tail rest) λ { (w , B , s) → done (w , B , next s) }
+module Variable where
+  -- Open one opaque receiver as a block of fresh variables in declaration order.
+  opened : ∀ {Γ} → Telescope Γ → Context
+  opened {Γ} end = Γ
+  opened (bind _ _ tail) = opened tail
+
+  valid : ∀ {Γ} (T : Telescope Γ) → Valid Γ → Valid (opened T)
+  valid end g = g
+  valid (bind _ (atLevel _ p) tail) g = valid tail (param✓ g p)
+
+  -- A layout has already matched the caller's entries by key.
+  fill : ∀ {Γ xs} {T : Telescope Γ} → Sub → Layout T xs → Sub
+  fill σ empty = σ
+  fill σ (entry {v = v} _ rest) = fill (consSub v σ) rest
+
+  supply : ∀ {Γ Δ σ xs} {T : Telescope Γ} {l : Layout T xs} →
+           Assigns Γ Δ σ → Checked Δ σ T l → Assigns (opened T) Δ (fill σ l)
+  supply m finished = m
+  supply m (checked p rest) = supply (assignParam m p) rest
+
+  specialize : ∀ {Γ Δ σ xs t A} {T : Telescope Γ} {l : Layout T xs} →
+               Assigns Γ Δ σ → Checked Δ σ T l → opened T ⊢ t ∶ A →
+               Δ ⊢ sub (fill σ l) t ∶ sub (fill σ l) A
+  specialize m full = substitute (supply m full)
+
+  -- Carry a variable and its type past the remaining fields.
+  past : ∀ {Γ} → Telescope Γ → Ren
+  past end i = i
+  past (bind _ _ tail) i = past tail (suc i)
+
+  raise : ∀ {Γ} → Telescope Γ → Term → Term
+  raise end A = A
+  raise (bind _ _ tail) A = raise tail (ren suc A)
+
+  carry : ∀ {Γ i A} (T : Telescope Γ) → Lookup Γ i A → Lookup (opened T) (past T i) (raise T A)
+  carry end p = p
+  carry (bind _ _ tail) p = carry tail (skipP p)
+
+  keeps : ∀ {Γ xs} {T : Telescope Γ} σ (l : Layout T xs) i → fill σ l (past T i) ≡ σ i
+  keeps σ empty i = refl
+  keeps σ (entry {v = v} _ rest) i = keeps (consSub v σ) rest (suc i)
+
+  restores : ∀ {Γ xs} {T : Telescope Γ} σ (l : Layout T xs) A →
+             sub (fill σ l) (raise T A) ≡ sub σ A
+  restores σ empty A = refl
+  restores σ (entry {v = v} _ rest) A =
+    restores (consSub v σ) rest (ren suc A) ∙ subRen (consSub v σ) suc σ (λ _ → refl) A
+
+  -- The same search identifies the fresh variable and the literal slot
+  -- that replaces it for every caller.
+  record Access {Γ : Context} (k : Nat) (T : Telescope Γ) : Set where
+    pattern
+    constructor access
+    field
+      index : Nat
+      type : Term
+      binding : Lookup (opened T) index type
+      literal : ∀ {xs} σ (l : Layout T xs) →
+                Slot k σ T l (fill σ l index) (sub (fill σ l) type)
+
+  select : ∀ {Γ} (k : Nat) (T : Telescope Γ) → Attempt (Access k T)
+  select k end = invalid
+  select k (bind j {A} a tail) with natEq k j
+  ... | yes refl = done (access (past tail 0) (raise tail (ren suc A)) (carry tail hereP) literal)
+    where
+      literal : ∀ {xs} σ (l : Layout (bind k a tail) xs) →
+                Slot k σ (bind k a tail) l (fill σ l (past tail 0)) (sub (fill σ l) (raise tail (ren suc A)))
+      literal σ (entry {v = v} _ rest)
+        rewrite keeps (consSub v σ) rest 0 | restores (consSub v σ) rest (ren suc A)
+              | subRen (consSub v σ) suc σ (λ _ → refl) A = head
+  ... | no _ = andThen (select k tail) λ { (access i B p apply) →
+      done (access i B p (λ { σ (entry _ rest) → next (apply _ rest) })) }
 
 -- For every field position, the reduct comes from the supplied entries and
 -- checks at the type obtained by reducing the earlier literal projections.
@@ -109,9 +175,11 @@ projectionsIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) �
 projectionsIn budget g fields entries =
   andThen (Using.check (WithBudget.service budget) g [] fields) λ T →
   andThen (align T entries) λ layout →
-  andThen (Verify.values budget g (assignment (base g)) T layout) λ full →
-  done λ k → andThen (locate k var T layout) λ { (v , A , s) →
-    done (found v A (source-at s) (preserves full s)) }
+  let m = assignment (base g) in
+  andThen (Verify.values budget g m T layout) λ full →
+  done λ k → andThen (Variable.select k T) λ p →
+    done (found _ _ (source-at (Variable.Access.literal p var layout))
+          (Variable.specialize m full (variable′ (Variable.Access.binding p))))
 
 projectIn : ∀ budget {Γ} → Valid Γ → (fields entries : List Field) (k : Nat) →
             Attempt (Projection Γ k entries)

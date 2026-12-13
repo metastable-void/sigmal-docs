@@ -6,13 +6,13 @@ open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Maybe using (just; nothing)
 open import FunctionTerms
 open import FunctionTyping using (Context; param)
-open import FunctionNormalization using (module WithBudget; natEq)
-open import FunctionChecking using (yes; no)
+open import FunctionNormalization using (module WithBudget)
 open import FunctionBinders using (Header; result; bind; signature; abstraction)
 open import ConstructorScope using (smaller)
 open import RecordFieldComparison using (Field; labelled; Attempt; done; invalid; pending;
-                                         andThen; decision; compare)
-open import RecordLiteralChecking using (project; Projection)
+                                         andThen; decision; compare; module Using)
+open import RecordLiteralChecking using (module Variable; project; Projection)
+open Variable using (select; Access)
 open import NominalWrapperReplay using (acceptsType; _and_)
 
 -- Only field types see earlier fields. Keep their binders when substituting.
@@ -21,21 +21,11 @@ instantiate σ [] = []
 instantiate σ (labelled k A ∷ rest) =
   labelled k (sub σ A) ∷ instantiate (liftS inner σ) rest
 
-width : List Field → Nat
-width [] = 0
-width (_ ∷ rest) = suc (width rest)
-
 -- Unfold only the declared row, in its own order. The result initially sees
 -- the first argument. Each field introduces one more binder.
 curry : List Field → Term → Header
 curry [] B = result B
 curry (labelled _ A ∷ rest) B = bind A (curry rest (ren suc B))
-
-position : Nat → List Field → Attempt Term
-position k [] = invalid
-position k (labelled j _ ∷ rest) with natEq k j
-... | yes _ = done (var (width rest))
-... | no _ = position k rest
 
 typed : Nat → Context → Term → Term → Attempt Bool
 typed fuel Γ A v = andThen (decision (WithBudget.replay fuel Γ A v)) λ _ → done true
@@ -48,9 +38,9 @@ producer : Nat → Context → Selector → Attempt Bool
 producer fuel Γ (selects A fields B T row key) with smaller 0 B
 ... | nothing = pending
 ... | just C =
-  compare fuel (param Γ A) fields row and
-  (andThen (position key fields) λ v →
-    typed fuel Γ (signature (bind A rest)) (abstraction (bind T rest) v))
+  Using.withComparison (WithBudget.service fuel) (param Γ A) fields row λ declared verdict →
+  verdict and (andThen (select key declared) λ p →
+    typed fuel Γ (signature (bind A rest)) (abstraction (bind T rest) (var (Access.index p))))
   where rest = curry fields C
 
 -- Both the consumer's literal annotation and the function type must agree.
@@ -165,10 +155,62 @@ module Example where
 
 module OpenPositions where
   open import FunctionConversion using (U)
-  open import FunctionTyping using (nil)
+  open import FunctionTyping using (nil; nil✓)
+  open import Agda.Builtin.Sigma using (Σ; _,_; fst)
+  open import RecordFieldComparison using (Telescope)
+  open Variable using (opened; valid; past; raise)
+  open Example.Positions using (schema)
 
-  -- Assume the two projections of r, then T = Tree 0 r, M : T → U 0, rec : (t : T) → M t.
-  table = param (param nil (U 0)) (Pi (var 0) (U 0))
+  -- For d : { A : U 0, default : A }, check d.default against d.A.
+  defaults : List Field → List Field
+  defaults tail = labelled 0 (U 0) ∷ labelled 1 (var 0) ∷ tail
+  readDefault : List Field → Attempt Bool
+  readDefault fields =
+    andThen (Using.check (WithBudget.service 0) nil✓ [] fields) λ t →
+    andThen (select 0 t) λ a →
+    andThen (select 1 t) λ x →
+    typed 0 (opened t) (var (Access.index a)) (var (Access.index x))
+
+  dependent : readDefault (defaults []) ≡ done true
+  dependent = refl
+
+  duplicate : readDefault (defaults (labelled 0 (U 0) ∷ [])) ≡ invalid
+  duplicate = refl
+
+  unused : readDefault (defaults (labelled 2 (var 2) ∷ [])) ≡ invalid
+  unused = refl
+
+  checkedTable : Σ (Telescope nil) λ t →
+                 Using.check (WithBudget.service 0) nil✓ [] schema ≡ done t
+  checkedTable = _ , refl
+  row = fst checkedTable
+  table = opened row
+
+  table-context : table ≡ param (param nil (U 0)) (Pi (var 0) (U 0))
+  table-context = refl
+
+  -- The same key on a second receiver names a different variable.
+  second : Nat → (Telescope table → Ren) → Attempt Bool
+  second k shift =
+    andThen (Using.check (WithBudget.service 0) (valid row nil✓) [] schema) λ other →
+    andThen (select 1 row) λ f →
+    andThen (select k other) λ g →
+    let Δ = opened other
+        A = raise other (Access.type f)
+    in typed 0 Δ A (var (shift other (Access.index f))) and
+       typed 0 Δ (Access.type g) (var (Access.index g)) and
+       acceptsType 0 Δ A (Access.type g)
+
+  separate : second 1 past ≡ done false
+  separate = refl
+
+  unshifted : second 1 (λ _ i → i) ≡ invalid
+  unshifted = refl
+
+  absent : second 2 past ≡ invalid
+  absent = refl
+
+  -- Assume T = Tree 0 r, M : T → U 0, rec : (t : T) → M t.
   motives = param (param table (U 0)) (Pi (var 0) (U 0))
   calls = param motives (Pi (var 1) (App (var 1) (var 0)))
 
