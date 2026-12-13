@@ -262,7 +262,7 @@ A [quoted identifier](core/source-tokens.md#quoted-identifiers) can name a bindi
 
 The model represents a resolved binding and a known number separately. A known number can supply a copied or static argument. For moves and borrows, the model expects the caller to give any temporary a binding so it can track ownership.
 
-For an [immediate borrow of part of an allocation](#checking-the-actual-sources-at-a-call), the model takes the live owner, base and length as `Arg::Window`. The caller establishes permission and bounds for that part. The model checks that each local interval fits before translating it to allocation offsets. This case requires concrete offsets and lengths. A separately bound view also needs its own lifetime and origin.
+For an [immediate borrow of part of an allocation](#checking-the-actual-sources-at-a-call), the model takes the live owner, base and length as `Arg::Window`. The caller establishes permission and bounds for that part. The model checks that each local interval fits before translating it to allocation offsets. This case requires concrete offsets and lengths. For a [separately bound view](#borrowing-through-two-named-views), the model also checks the window against the loan held by that binding.
 
 The model keeps the owner live until the loan ends, even for a zero-byte view. It also conservatively rejects an exclusive borrow of the whole owner during that time. Dropping a ticket for a pending operation leaves its loan with the executor until completion or confirmed cancellation.
 
@@ -454,6 +454,23 @@ In a second call the first parameter borrows all of `A[4,8)` exclusively. Succes
 The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
 
 Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. Whether the first profile will publish a more precise borrow contract for each constructor remains open.
+
+#### Borrowing through two named views
+
+Take two exclusive views of one allocation, `left = A[0,4)` and `right = A[4,8)`. The chooser borrows local byte 1 of each view and can return either byte as a shared view. Its result keeps both parents live. The route a caller uses to reach a byte now matters.
+
+| Access while the result is live | Outcome |
+| --- | --- |
+| Write local byte 1 through either parent | Conflicts with a possible result |
+| Write local byte 2 through `left` or `right` | Allowed at allocation byte 2 or 6 respectively |
+| Write byte 2 directly through `A` | Conflicts with the exclusive loan to `left` |
+| Release either parent | Blocked by the result’s loan |
+
+Release the result and the caller can write local byte 1 through `right` again. Releasing `left` then restores direct access to byte 2 of `A`. Byte 5 remains on loan until the caller releases `right`.
+
+The [Rust fixture](../examples/usage-contracts.rs) keeps each loan in its parent’s coordinates. The caller supplies the allocation bounds. The fixture checks the two loans against other uses of `A`. Borrowing their bytes checks the [range and access](region-borrows.md#reborrowing-a-range) against each view. Moving a view to a fresh binding carries its parent loan with it.
+
+The fixture assumes the caller has established which values are byte views. To borrow bytes through a binding that holds a loan, supply an explicit window within one known, unconditional range held until release. A whole-handle borrow gives no byte offsets. A ticket awaiting completion cannot serve as the parent. A result with two possible sources keeps both loans, but this model cannot lend its bytes again until the caller establishes a single source. In the [saved result experiment](#a-saved-result-in-a-consuming-match), a consuming match can identify the source when the producer’s contract assigns a different source to each outcome.
 
 #### When success and failure borrow different inputs
 

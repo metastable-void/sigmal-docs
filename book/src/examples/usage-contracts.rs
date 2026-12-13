@@ -216,8 +216,7 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 enum Arg {
     Binding(&'static str),
     Number(u64),
-    /// An immediate borrow from one owner. The caller has proved the window fits.
-    // shortcut: separately bound views need their own origins and parent lifetimes.
+    /// The caller supplies a checked byte source and proves the root allocation bounds.
     Window { owner: &'static str, base: u64, length: u64 },
 }
 
@@ -403,7 +402,7 @@ impl Caller {
             return Err("the contract requires another number of arguments".into());
         }
         let extent = |arg: Arg, usage: &Use| {
-            let Use::Borrow(_, requested) = usage else { return Ok((arg.binding()?, None)) };
+            let Use::Borrow(access, requested) = usage else { return Ok((arg.binding()?, None)) };
             let (owner, base, length) = match arg {
                 Arg::Window { owner, base, length } => {
                     base.checked_add(length).ok_or("a window wraps")?;
@@ -411,6 +410,20 @@ impl Caller {
                 }
                 _ => (arg.binding()?, 0, None),
             };
+            if length.is_some() || matches!(requested, Extent::Bytes { .. }) {
+                let mut parents = self.loans.iter().filter(|l| l.holder == Holder::Binding(owner));
+                if let Some(parent) = parents.next() {
+                    // shortcut: require one concrete parent until each possible source has a checked offset.
+                    let (Some(size), Some(Range::Known(start, end))) = (length, parent.bytes) else {
+                        return Err("reborrowing bytes needs an explicit window and a known parent range");
+                    };
+                    if parent.until != Until::Release || parent.when.is_some() || parents.next().is_some() {
+                        return Err("reborrowing bytes needs one unconditional release loan");
+                    }
+                    if *access > parent.access { return Err("a reborrow exceeds its parent's access"); }
+                    if base + size > end - start { return Err("a window exceeds its parent view"); }
+                }
+            }
             let bytes = match *requested {
                 Extent::Whole => length.map(|n| Range::Known(base, base + n)),
                 Extent::Bytes { start, length: count } => {
@@ -1716,6 +1729,115 @@ mod tests {
         let (caller, _) = owner(&["a", "b"]).call(&first, &["a", "b"], "view").unwrap();
         caller.call(&consume, &["b"], "gone").unwrap();
         assert_eq!(caller.call(&consume, &["a"], "gone").unwrap_err(), "a is borrowed by view");
+    }
+
+    fn window(caller: &Caller, parent: &'static str, base: u64, length: u64,
+              access: Access, view: &'static str) -> Result<Caller, String> {
+        let lend = contract(&[borrow(access)], &[(0, access)]);
+        let (next, _) = caller.apply(&lend, &[Arg::Window { owner: parent, base, length }], view)?;
+        Ok(next)
+    }
+
+    fn within(owner: &'static str, length: u64) -> Arg {
+        Arg::Window { owner, base: 0, length }
+    }
+
+    #[test]
+    fn named_views_protect_their_own_ranges_and_their_parent() {
+        let left = window(&owner(&["a"]), "a", 0, 4, Exclusive, "l").unwrap();
+        assert!(window(&left, "a", 3, 4, Shared, "overlap").is_err());
+        let both = window(&left, "a", 4, 4, Exclusive, "r").unwrap();
+
+        let at = Use::Borrow(Shared, Extent::Bytes { start: 2, length: 3 });
+        let mut either = contract(&[at, at, Use::Copy, Use::Copy], &[(0, Shared), (1, Shared)]);
+        either.failure = either.success.clone();
+        let (mut ok, err) = both.apply(&either, &[within("l", 4), within("r", 4), Number(1), Number(1)], "v").unwrap();
+        assert_eq!(ok, err);
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |s: &Caller, arg, i| s.apply(&write, &[arg, Number(i), Number(1)], "w");
+        assert!(window(&ok, "v", 0, 1, Shared, "unknown").is_err());
+        for parent in ["l", "r"] {
+            assert!(ok.release(parent).is_err());
+            assert!(put(&ok, within(parent, 4), 1).is_err());
+            put(&ok, within(parent, 4), 2).unwrap();
+        }
+        assert!(put(&ok, Binding("a"), 2).is_err());
+        ok.release("v").unwrap();
+        put(&ok, within("r", 4), 1).unwrap();
+        ok.release("l").unwrap();
+        put(&ok, Binding("a"), 2).unwrap();
+        assert!(put(&ok, Binding("a"), 5).is_err());
+        ok.release("r").unwrap();
+        put(&ok, Binding("a"), 5).unwrap();
+    }
+
+    #[test]
+    fn nested_views_keep_the_weaker_grant_and_local_bounds_after_a_move() {
+        let mut state = window(&owner(&["a"]), "a", 4, 4, Exclusive, "v").unwrap();
+        state.rename("v", "m").unwrap();
+        assert!(window(&state, "m", 3, 2, Shared, "past").is_err());
+        let mut nested = window(&state, "m", 1, 2, Shared, "child").unwrap();
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |s: &Caller, i| s.apply(&write, &[within("m", 4), Number(i), Number(1)], "w");
+        assert!(nested.apply(&write, &[Binding("child"), Number(0), Number(1)], "w").is_err());
+        assert!(state.apply(&write, &[within("m", 5), Number(0), Number(1)], "w").is_err());
+        assert!(window(&nested, "child", 0, 1, Exclusive, "upgrade").is_err());
+        assert!(window(&nested, "child", 3, 0, Shared, "past").is_err());
+        let mut end = window(&nested, "child", 2, 0, Shared, "end").unwrap();
+        assert!(end.release("child").is_err());
+        assert!(end.release("m").is_err());
+        assert!(put(&nested, 1).is_err());
+        put(&nested, 3).unwrap();
+        nested.release("child").unwrap();
+        put(&nested, 1).unwrap();
+    }
+
+    #[test]
+    fn byte_reborrows_need_one_live_unconditional_source() {
+        let caller = owner(&["a", "b"]);
+        let view = window(&caller, "a", 1, 2, Shared, "v").unwrap();
+        let alternate = window(&caller, "b", 1, 2, Shared, "v").unwrap();
+        let joined = view.join(&alternate).unwrap();
+        assert!(window(&joined, "v", 0, 1, Shared, "ambiguous").is_err());
+
+        let lookup = lookup_contract();
+        let choose = ViewLookup::check(&lookup, LOOKUP_EXITS).unwrap();
+        let result = choose.call(&caller, [within("a", 2), within("b", 2)], "r").unwrap();
+        assert!(window(&result, "r", 0, 1, Shared, "before").is_err());
+        let hit = result.payload("r", ResultKey::Ok, "hit").unwrap();
+        window(&hit, "hit", 0, 1, Shared, "after").unwrap();
+
+        let mut request = contract(&[borrow(Shared)], &[(0, Shared)]);
+        request.success.retains[0].until = Until::Completion;
+        let (pending, _) = caller.apply(&request, &[within("a", 2)], "ticket").unwrap();
+        assert!(window(&pending, "ticket", 0, 1, Shared, "early").is_err());
+    }
+
+    #[test]
+    fn local_byte_checks_agree_with_positions_in_an_eight_byte_allocation() {
+        let root = owner(&["a"]);
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |s: &Caller, arg, i| s.apply(&write, &[arg, Number(i), Number(1)], "w").is_ok();
+        let intervals = |max: u64| (0..=max).flat_map(move |i| (i..=max).map(move |j| (i, j)));
+        for (start, end) in intervals(8) {
+            let len = end - start;
+            for grant in [Shared, Exclusive] {
+                let parent = window(&root, "a", start, len, grant, "v").unwrap();
+                for (base, limit) in intervals(9) {
+                    let absolute = start + base..start + limit;
+                    for access in [Shared, Exclusive] {
+                        let got = window(&parent, "v", base, limit - base, access, "child");
+                        assert_eq!(got.is_ok(), absolute.end <= end && (access == Shared || grant == Exclusive));
+                        let Ok(state) = got else { continue };
+                        for i in 0..8 {
+                            assert_eq!(put(&state, Binding("a"), i), !(start..end).contains(&i));
+                            let allowed = grant == Exclusive && i < len && !absolute.contains(&(start + i));
+                            assert_eq!(put(&state, within("v", len), i), allowed);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
