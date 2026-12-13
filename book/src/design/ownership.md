@@ -262,6 +262,8 @@ A [quoted identifier](core/source-tokens.md#quoted-identifiers) can name a bindi
 
 The model represents a resolved binding and a known number separately. A known number can supply a copied or static argument. For moves and borrows, the model expects the caller to give any temporary a binding so it can track ownership.
 
+For an [immediate borrow of part of an allocation](#checking-the-actual-sources-at-a-call), the model takes the live owner, base and length as `Arg::Window`. The caller establishes permission and bounds for that part. The model checks that each local interval fits before translating it to allocation offsets. This case requires concrete offsets and lengths. A separately bound view also needs its own lifetime and origin.
+
 The model keeps the owner live until the loan ends, even for a zero-byte view. It also conservatively rejects an exclusive borrow of the whole owner during that time. Dropping a ticket for a pending operation leaves its loan with the executor until completion or confirmed cancellation.
 
 The model assumes the caller has checked that the borrowed range fits its owner. It checks containment of a retained range when it knows all four endpoints. For example, an empty view of `[2,10)` may start at 2 or 10. Starting it at 1 or 11 fails. When only the lengths are known, retaining three bytes from a loan of two still fails. If the original loan is empty, the model requires a known zero count for the retained range. It relies on the producer’s containment proof for any remaining bounds.
@@ -444,6 +446,10 @@ Keep each possible source together with its byte range. For example, suppose the
 | The same two ranges of `A` | `A[3,4)` | Allowed. Neither possible result covers byte 3. |
 
 A wrapper can carry the chooser’s source guarantee across the call. To justify a write, establish disjointness at the actual arguments or supply evidence that the call preserves an earlier disjointness proof. Two parameter names cannot establish distinct storage. Translate each view’s local offsets before comparing ranges. A view based at byte 4 of `A` lends `A[5,6)` when it lends its local byte 1. A write that takes an exclusive loan of the whole allocation would conflict even if it ultimately stores only to byte 3. [Checking byte ranges](region-borrows.md#deciding-whether-two-ranges-share-a-byte) · [Permissions on a reborrow](region-borrows.md#reborrowing-a-range)
+
+The [Rust caller model](../examples/usage-contracts.rs) checks all four rows with a single offset argument shared by both parameters. The caller lends two four-byte ranges directly from their owners. Both parameters use local offset 1 and count 1. The model adds each base separately, checks the call and keeps both possible loans on each exit. Changing the shared offset itself would shift the first loan too.
+
+In a second call the first parameter borrows all of `A[4,8)` exclusively. Success releases it. Failure retains shared access to local `[1,2)`, so the caller can write byte 5 on success but must wait on failure. A result retaining local `[0,8)` would exceed that argument. The empty interval at local offset 4 fits and keeps `A` live. The empty interval at 5 fails even if the next byte belongs to the same allocation.
 
 The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
 

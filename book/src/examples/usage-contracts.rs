@@ -212,12 +212,13 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A byte range of an owner: half-open bounds known at the call, or the names of the
-/// start and length arguments when the caller knows them only as variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Arg {
     Binding(&'static str),
     Number(u64),
+    /// An immediate borrow from one owner. The caller has proved the window fits.
+    // shortcut: separately bound views need their own origins and parent lifetimes.
+    Window { owner: &'static str, base: u64, length: u64 },
 }
 
 impl Arg {
@@ -225,12 +226,14 @@ impl Arg {
         match self {
             Self::Binding(name) => Ok(name),
             Self::Number(_) => Err("a move or borrow needs a binding in this model"),
+            Self::Window { .. } => Err("a window needs a byte or whole borrow"),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Range {
+    // Both bounds refer to one owner, even when the call used a local offset.
     Known(u64, u64),
     Named(Arg, Arg),
 }
@@ -244,7 +247,7 @@ impl Range {
         match self {
             Self::Known(start, end) => Some(end - start),
             Self::Named(_, Arg::Number(count)) => Some(count),
-            Self::Named(_, Arg::Binding(_)) => None,
+            Self::Named(_, _) => None,
         }
     }
 }
@@ -346,21 +349,37 @@ impl Caller {
     }
 
     /// Checks one call and returns the caller's state on success and on failure.
-    /// The model gives each borrowed or moved temporary its own binding.
+    /// A temporary needs a binding. A window borrows its existing owner directly.
     fn apply(&self, c: &Contract, args: &[Arg], result: &'static str) -> Result<(Caller, Caller), String> {
         well_formed(c)?;
         if c.uses.len() != args.len() {
             return Err("the contract requires another number of arguments".into());
         }
-        let extent = |usage: &Use| match usage {
-            Use::Borrow(_, Extent::Bytes { start, length }) => {
-                let (Arg::Number(start), Arg::Number(length)) = (args[*start], args[*length]) else {
-                    return Ok(Some(Range::Named(args[*start], args[*length])));
-                };
-                let end = start.checked_add(length).ok_or("a byte range wraps")?;
-                Ok::<_, String>(Some(Range::Known(start, end)))
-            }
-            _ => Ok(None),
+        let extent = |arg: Arg, usage: &Use| {
+            let Use::Borrow(_, requested) = usage else { return Ok((arg.binding()?, None)) };
+            let (owner, base, length) = match arg {
+                Arg::Window { owner, base, length } => {
+                    base.checked_add(length).ok_or("a window wraps")?;
+                    (owner, base, Some(length))
+                }
+                _ => (arg.binding()?, 0, None),
+            };
+            let bytes = match *requested {
+                Extent::Whole => length.map(|n| Range::Known(base, base + n)),
+                Extent::Bytes { start, length: count } => {
+                    let (i, n) = match (args[start], args[count]) {
+                        (Arg::Number(i), Arg::Number(n)) => (i, n),
+                        (Arg::Window { .. }, _) | (_, Arg::Window { .. }) => return Err("a window is not a number"),
+                        // shortcut: symbolic offsets need disjointness evidence relative to the translated base.
+                        _ if length.is_some() => return Err("a window needs concrete offsets"),
+                        (i, n) => return Ok((owner, Some(Range::Named(i, n)))),
+                    };
+                    let end = i.checked_add(n).ok_or("a byte range wraps")?;
+                    if length.is_some_and(|size| end > size) { return Err("a byte range exceeds its window"); }
+                    Some(Range::Known(base + i, base + end))
+                }
+            };
+            Ok::<_, &'static str>((owner, bytes))
         };
         for callback in &c.callbacks {
             let name = args[callback.parameter].binding()?;
@@ -374,7 +393,7 @@ impl Caller {
             if matches!((arg, usage), (Arg::Number(_), Use::Copy | Use::Static)) {
                 continue;
             }
-            let arg = arg.binding()?;
+            let (arg, bytes) = extent(*arg, usage)?;
             match usage {
                 Use::Static => continue,
                 Use::Copy if !self.copyable.contains(arg) => return Err(format!("{arg} is not copyable")),
@@ -383,7 +402,6 @@ impl Caller {
                     return Err(format!("{arg} needs a transfer contract for its loans")),
                 Use::Copy => during.free(arg, Access::Shared, None)?,
                 Use::Borrow(access, _) => {
-                    let bytes = extent(usage)?;
                     during.free(arg, *access, bytes)?;
                     during.loans.push(Held { owner: arg, holder: Holder::Call, access: *access, bytes, until: Until::Release });
                 }
@@ -399,12 +417,13 @@ impl Caller {
             let mut state = during.clone();
             state.own(result)?;
             for loan in &outcome.retains {
-                let borrowed = extent(&c.uses[loan.from])?;
+                let arg = args[loan.from];
+                let (owner, borrowed) = extent(arg, &c.uses[loan.from])?;
                 let bytes = match loan.narrowed {
                     None => borrowed,
                     Some(inner) => {
                         // The producer proves containment. Check the endpoints or lengths we know.
-                        let inner = extent(&Use::Borrow(loan.access, inner))?;
+                        let (_, inner) = extent(arg, &Use::Borrow(loan.access, inner))?;
                         let fits = match (borrowed, inner) {
                             (None, _) => true,
                             (Some(_), None) => false,
@@ -419,7 +438,7 @@ impl Caller {
                         inner
                     }
                 };
-                state.loans.push(Held { owner: args[loan.from].binding()?, holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
+                state.loans.push(Held { owner, holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
             }
             for (i, (arg, usage)) in args.iter().zip(&c.uses).enumerate() {
                 if *usage != Use::Move { continue; }
@@ -1497,6 +1516,77 @@ mod tests {
         let (caller, _) = owner(&["a", "b"]).call(&first, &["a", "b"], "view").unwrap();
         caller.call(&consume, &["b"], "gone").unwrap();
         assert_eq!(caller.call(&consume, &["a"], "gone").unwrap_err(), "a is borrowed by view");
+    }
+
+    #[test]
+    fn one_offset_can_refer_to_two_different_bytes() {
+        // Both parameters borrow [start, start+count) in their own coordinates.
+        let at = Use::Borrow(Shared, Extent::Bytes { start: 2, length: 3 });
+        let mut either = contract(&[at, at, Use::Copy, Use::Copy], &[(0, Shared), (1, Shared)]);
+        either.failure = either.success.clone();
+        let write = contract(&bytes(Exclusive), &[]);
+        let a = |base| Arg::Window { owner: "a", base, length: 4 };
+        let b = Arg::Window { owner: "b", base: 4, length: 4 };
+        let caller = owner(&["a", "b"]);
+        let pick = |other| {
+            let (ok, err) = caller.apply(&either, &[a(0), other, Number(1), Number(1)], "v").unwrap();
+            assert_eq!(ok, err);
+            ok
+        };
+        let put = |state: &Caller, name, i| state.apply(&write, &[Binding(name), Number(i), Number(1)], "w");
+        let apart = pick(b);
+        put(&apart, "a", 5).unwrap();
+        assert!(put(&apart, "a", 1).is_err());
+        assert!(put(&apart, "b", 5).is_err());
+        let mut same = pick(a(4));
+        put(&same, "a", 3).unwrap();
+        assert!(put(&same, "a", 5).is_err());
+        same.release("v").unwrap();
+        put(&same, "a", 5).unwrap();
+    }
+
+    #[test]
+    fn overlapping_views_use_the_same_origin_during_and_after_the_call() {
+        let a = |base| Arg::Window { owner: "a", base, length: 4 };
+        let caller = owner(&["a"]);
+        let mut keep = contract(&[borrow(Exclusive), borrow(Shared), Use::Copy, Use::Copy], &[]);
+        keep.failure.retains.push(Loan { from: 0, access: Shared, until: Until::Release,
+            narrowed: Some(Extent::Bytes { start: 2, length: 3 }) });
+        let call = |x, y, i, n| caller.apply(&keep, &[x, y, Number(i), Number(n)], "v");
+        assert!(call(a(4), a(7), 1, 1).is_err());
+        let (ok, fail) = call(a(4), a(8), 1, 1).unwrap();
+        let write = contract(&bytes(Exclusive), &[]);
+        let put = |state: &Caller, i| state.apply(&write, &[Binding("a"), Number(i), Number(1)], "w");
+        put(&ok, 5).unwrap();
+        put(&fail, 1).unwrap();
+        assert!(put(&fail, 5).is_err());
+        put(&fail, 6).unwrap();
+        assert!(call(a(4), a(8), 0, 8).is_err());
+        let (_, empty) = call(a(4), a(8), 4, 0).unwrap();
+        put(&empty, 7).unwrap();
+        assert!(empty.call(&contract(&[Use::Move], &[]), &["a"], "m").is_err());
+        assert!(call(a(4), a(8), 5, 0).is_err());
+        assert!(call(a(u64::MAX), a(8), 0, 0).is_err());
+    }
+
+    #[test]
+    fn a_window_only_borrows_its_live_owner() {
+        let w = Arg::Window { owner: "a", base: 4, length: 4 };
+        let write = contract(&bytes(Exclusive), &[]);
+        let mut caller = owner(&["a", "i"]);
+        caller.copyable.insert("i");
+        let put = |state: &Caller, start| state.apply(&write, &[w, start, Number(1)], "w");
+        put(&caller, Number(3)).unwrap();
+        assert!(put(&caller, Number(4)).is_err());
+        assert!(put(&caller, Binding("i")).is_err());
+        assert!(caller.apply(&write, &[Binding("a"), w, Number(1)], "w").is_err());
+        assert!(caller.apply(&contract(&[Use::Move], &[]), &[w], "m").is_err());
+        let read = contract(&bytes(Shared), &[(0, Shared)]);
+        let (lent, _) = caller.apply(&read, &[Binding("a"), Number(7), Number(1)], "v").unwrap();
+        assert_eq!(put(&lent, Number(3)).unwrap_err(), "a is borrowed by v");
+        put(&lent, Number(2)).unwrap();
+        caller.rename("a", "b").unwrap();
+        assert_eq!(put(&caller, Number(3)).unwrap_err(), "a was moved");
     }
 
     #[test]
