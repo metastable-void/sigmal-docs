@@ -352,6 +352,24 @@ Every key in the list gives a [well-typed term](symbols.md#comparing-all-four-ki
 
 The checker can compare the resolved keys directly. The proof needs no persistent table. A fresh comparison can assign a different label or variable number to the same origin.
 
+#### Renumbering resolved fields
+
+Suppose one checker labels the fields `X`, `Y` and `map` with 0, 1 and 2. A second checker uses 1, 0 and 2. Both should accept a call whose result is `r.X -> r.Y` and reject the claim `r.Y -> r.X` when the two types are distinct.
+
+The [replay proof](../../examples/LabelReplay.agda) covers any bijection of natural-number labels in the finite record fragment. First resolve each producer’s private slots in its own table. Apply one renumbering throughout the resulting context, claimed type and term. The [renaming](../../examples/FieldLabels.agda) changes declaration keys, literal keys and projections together. Variable indices and universe levels stay put.
+
+The [conversion proof](../../examples/LabelConversion.agda) follows reduction and exchange through that change. In the [comparison representation](#comparing-nested-declarations-by-key), a declaration’s wrapper carries an internal zero. That zero stays fixed even when a field numbered zero moves to one. The actual keys occur in the enclosed table and in projections from its receiver. The proof checks this distinction recursively, including in annotations.
+
+Any injective renumbering [preserves a typing derivation](../../examples/LabelTyping.agda). For a bijection, the inverse recovers the original derivation’s judgment. Thus unrestricted replay gives the same verdict in both numberings, including for rejected claims. Sorting by the new numbers can change the order of entries. Compare sorted representations only after bringing both sides into one numbering.
+
+The [finite table proof](../../examples/FiniteLabels.agda) constructs this bijection for two temporary tables. List the resolved keys used anywhere in the judgment. Each must occur in both tables. The proof maps its first position in one table to its first position in the other. Repeated keys already match, and a swap for a new key leaves the earlier matches intact.
+
+The proof pairs two copies of the same judgment, keeping binders and fields in the same order. At each declaration, literal entry or projection, the two labels must come from the same occurrence in the list. Induction on these pairs shows that the bijection carries the entire first judgment to the second. Only the temporary tables can change order in this argument.
+
+For example, take the tables `(X, X, item)` and `(item, X)`. In `r : &{ X : $ { 0 }; item : X; }`, the judgment `r.item : r.X` uses labels 2 and 0 in the first table and 0 and 1 in the second. The proof checks that renumbering the whole first judgment gives the second. Leaving 0 in the claimed type would give `r.item : r.item`, which fails.
+
+**Equal verdicts cannot establish key identity.** Change the declaration to `&{ X : $ { 0 }; item : $ { 0 }; }`. Now projection 0 has type `$ { 0 }` under either numbering. It selects `X` with the first table and `item` with the second. A consumer must still [check the private slots against their origins](symbols.md#recovering-the-meaning-of-a-private-slot). Merging both keys into label 0 would instead make the checker reject the duplicate declaration.
+
 #### What a comparison proves about local keys
 
 Suppose the left record has one type field at key A. The right record uses slots 0 and 1 for two type fields. A reader has [checked the slots against an ordered pair of known origins](symbols.md#when-two-declarations-share-a-numbering).

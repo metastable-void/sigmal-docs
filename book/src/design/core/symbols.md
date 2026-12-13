@@ -155,7 +155,7 @@ The [renaming proof](../../examples/SiteRenaming.agda) uses the same checked con
 
 This renaming preserves typing in the finite function fragment. **Two terms convert after renaming exactly when they converted before.** For the reverse direction, undo the renaming on all the original positions. Extra site variables have no definitions to unfold. The inverse can map them to the position of the abstract site type for the raw conversion proof. That inverse need not preserve typing.
 
-Renaming a generated key gives exactly the term the destination would build from the resolved key. Moving a term through the second context in the example gives the same term as going directly to the third, even if the two paths use different occurrences of A. Both choose the unique variable for A.
+Renaming a generated key gives exactly the term the destination would build from the resolved key. Moving a term through the second context in the example gives the same term as going directly to the third, even if the two paths use different occurrences of A. Both choose the unique variable for A. A separate [renumbering proof](kernel-records.md#renumbering-resolved-fields) covers the labels used for resolved fields, including inside nested records.
 
 These results require consistent origins across reads. A change that makes two formerly distinct sites aliases requires a fresh check. Supplying the same value for two [formal parameters](../checked-interfaces.md#interpreting-a-producers-dependency-references) can also make two previously distinct terms convert.
 
