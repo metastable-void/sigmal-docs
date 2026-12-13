@@ -140,7 +140,8 @@ giveEq : ∀ {Γ Δ σ t u} → Gives Γ Δ σ → In (env Γ) t u → In (env �
 giveEq {t = t} {u} m p = reverse (alongConversion (commute m u)
   (reverse (alongConversion (commute m t) (replace (proper m) p))))
 
-open Substitution In Gives typed giveP giveD (λ {t = t} {u} m → giveEq {t = t} {u} m) public
+open Substitution In Gives typed (λ m _ → giveP _ m) (λ m _ _ → giveD _ _ m)
+  (λ {t = t} {u} m _ _ → giveEq {t = t} {u} m) public
 
 argument : ∀ {Γ A x} → Valid Γ → Γ ⊢ x ∶ A → Gives (param Γ A) Γ (single x)
 typed (argument {A = A} {x} g t) hereP rewrite dropRaised x A = t

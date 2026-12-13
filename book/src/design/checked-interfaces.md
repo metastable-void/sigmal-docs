@@ -237,7 +237,30 @@ For the original claim `x : chosen`, substitution gives the caller `y : s.X`. Th
 
 The [decision procedure](core/record-normalization.md#deciding-a-raw-claim) also covers this sequence of checks. With a step limit of zero, the request `s.X` succeeds but `let Z : U 0 = s.X in Z` remains pending. One step suffices for the latter. Each operand has its own reduction allowance. An implementation can also limit the space used to expand definitions. If it runs out, replay remains incomplete.
 
-This proof covers the finite function and record fragment after [resolving field keys](core/kernel-records.md#renumbering-resolved-fields) and dependency references. It uses each translated definition body directly. The proof leaves out the [alternative that checks a cached replacement against the body](#interpreting-a-producers-dependency-references).
+This proof covers the finite function and record fragment after [resolving field keys](core/kernel-records.md#renumbering-resolved-fields) and dependency references. It uses each translated definition body directly.
+
+#### Reusing a cached definition
+
+Suppose the producer defines `R : U 1` and a caller already has a type `S`.
+
+```text
+R = { X : U 0, Y : U 0, map : X → Y }
+S = { Y : U 0, X : U 0, map : X → Y }
+```
+
+Can the caller use `S` wherever the producer refers to `R`? **Yes, once the checker verifies both the type and the defining equation.** The [replacement check](../examples/CachedDefinitions.agda) first checks `S : U 1`. It then [compares the two types by key](core/kernel-records.md#normal-forms-for-checked-terms). A later parameter of type `R` can now take a caller variable of type `S`. A function that takes `r : R` and returns `r.map` still has result type `r.X → r.Y` when its domain becomes `S`.
+
+| Proposed replacement | Outcome |
+| --- | --- |
+| A transparent alias for `S` | Both checks pass after unfolding the alias. |
+| The same fields with `map : Y → X` | The type checks at `U 1`, but the equation fails. |
+| The empty record type | Its exact level is zero, so the first check fails. |
+
+The same two checks apply to a cached value. An opaque parameter of empty record type has the right type to replace the empty literal. The equation fails because [record conversion has no eta rule](core/kernel-records.md#rebuilding-a-record-from-its-projections). Failure rules out that replacement. The caller can still use the translated body.
+
+For a chain of definitions, compare two [assignments](../examples/CachedAssignments.agda) with the same parameter arguments. The first uses the bodies directly. The second checks each replacement against the type and body obtained with the **earlier replacements**. The [substitution proof](../examples/EquivalentImages.agda) shows that both assignments give convertible results for every checked producer term and its type. Under a binder each assignment extends its own context. For example, the two copies of a local definition can have different field orders. The proof compares their expanded representations using substitution on [comparison codes](core/kernel-records.md#comparing-nested-declarations-by-key). Only the producer’s typing evidence is needed to build the code for the term being translated.
+
+For any fixed request `B` in the caller’s context, **one translation checks at `B` exactly when the other does**. If one checks, uniqueness of typing makes its translated type convertible to `B`. The other translated type then converts to `B` as well. This argument uses the finite fragment’s exact universes and annotated core terms. It assumes the same resolved dependencies throughout.
 
 ### A family whose imports occupy different slots
 

@@ -133,33 +133,37 @@ module Renaming (C : Env → Term → Term → Set) (Moves : Context → Context
 module Substitution (C : Env → Term → Term → Set) (Gives : Context → Context → Sub → Set)
   (termAt : ∀ {Γ Δ σ} → Gives Γ Δ σ → ∀ {i A} → Lookup Γ i A →
             Judgments._⊢_∶_ C Δ (σ i) (sub σ A))
-  (underParam : ∀ {Γ Δ σ} A → Gives Γ Δ σ → Gives (param Γ A) (param Δ (sub σ A)) (liftS inner σ))
-  (underLocal : ∀ {Γ Δ σ} A v → Gives Γ Δ σ →
+  (underParam : ∀ {Γ Δ σ A i} → Gives Γ Δ σ → Judgments._⊢_∶_ C Γ A (U i) →
+                Gives (param Γ A) (param Δ (sub σ A)) (liftS inner σ))
+  (underLocal : ∀ {Γ Δ σ A v i} → Gives Γ Δ σ →
+                Judgments._⊢_∶_ C Γ A (U i) → Judgments._⊢_∶_ C Γ v A →
                 Gives (local Γ A v) (local Δ (sub σ A) (sub σ v)) (liftS inner σ))
-  (preserve : ∀ {Γ Δ σ t u} → Gives Γ Δ σ → C (env Γ) t u → C (env Δ) (sub σ t) (sub σ u)) where
+  (preserve : ∀ {Γ Δ σ t u x i} → Gives Γ Δ σ →
+              Judgments._⊢_∶_ C Γ x t → Judgments._⊢_∶_ C Γ u (U i) →
+              C (env Γ) t u → C (env Δ) (sub σ t) (sub σ u)) where
   open Judgments C
 
   mutual
     substitute : ∀ {Γ Δ σ t T} → Gives Γ Δ σ → Γ ⊢ t ∶ T → Δ ⊢ sub σ t ∶ sub σ T
     substitute m (variable′ p) = termAt m p
     substitute m (universe′ i) = universe′ i
-    substitute m (product a b) = product (substitute m a) (substitute (underParam _ m) b)
-    substitute m (lambda a b t) = lambda (substitute m a) (substitute (underParam _ m) b)
-                                         (substitute (underParam _ m) t)
+    substitute m (product a b) = product (substitute m a) (substitute (underParam m a) b)
+    substitute m (lambda a b t) = lambda (substitute m a) (substitute (underParam m a) b)
+                                         (substitute (underParam m a) t)
     substitute {σ = σ} m (apply′ {B = B} {a = a} f x) rewrite subSingle σ B a =
       apply′ (substitute m f) (substitute m x)
     substitute {σ = σ} m (let′ {v = v} {B = B} a x t) rewrite subSingle σ B v =
-      let′ (substitute m a) (substitute m x) (substitute (underLocal _ _ m) t)
+      let′ (substitute m a) (substitute m x) (substitute (underLocal m a x) t)
     substitute {σ = σ} m (convert t b p) =
-      convert (substitute m t) (substitute m b) (preserve m p)
+      convert (substitute m t) (substitute m b) (preserve m t b p)
     substitute m (table′ h) = table′ (subRow m h)
-    substitute {σ = σ} m (literal′ h t eq c xs) =
-      literal′ (subRow m h) (substitute m t) (preserve m eq) c (subEntries m xs)
+    substitute {σ = σ} m lit@(literal′ h t eq c xs) =
+      literal′ (subRow m h) (substitute m t) (preserve m lit (table′ h) eq) c (subEntries m xs)
     substitute m (get′ h r p) = get′ (subRow m h) (substitute m r) (subField _ p)
 
     subRow : ∀ {e Γ Δ σ ks R i} → Gives Γ Δ σ → Row e Γ ks R i → Row e Δ ks (sub σ R) i
     subRow m emptyRow = emptyRow
-    subRow m (column f a b) = column f (substitute m a) (subRow (underParam _ m) b)
+    subRow m (column f a b) = column f (substitute m a) (subRow (underParam m a) b)
 
     subEntries : ∀ {e Γ Δ σ js xs R} → Gives Γ Δ σ → Entries e Γ js xs R →
                  Entries e Δ js (subFields σ xs) (sub σ R)
@@ -243,7 +247,8 @@ typed (underD {σ = σ} A v m) (skipD {B = B} p)
   rewrite expandShift σ (liftS inner σ) (λ i → refl) B = renameTyped weakenD (typed m p)
 equations (underD {σ = σ} A v m) = underDefinition σ v (equations m)
 
-open Substitution In Assigns typed underP underD (λ m → substIn _ (equations m)) public
+open Substitution In Assigns typed (λ m _ → underP _ m) (λ m _ _ → underD _ _ m)
+  (λ m _ _ → substIn _ (equations m)) public
 
 argument : ∀ {Γ A a} → Γ ⊢ a ∶ A → Assigns (param Γ A) Γ (single a)
 typed (argument {A = A} {a} x) hereP rewrite dropRaised a A = x
