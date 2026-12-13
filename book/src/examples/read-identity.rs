@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
             } else if self.brace_form("$") {
                 self.expect("$")?;
                 self.expect("{")?;
-                self.whole(0)?;
+                self.integer(0)?;
                 self.expect("}")?;
                 Expr::Term("(U 0)".into())
             } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
@@ -372,11 +372,53 @@ mod constructor_tests {
     use super::*;
 
     #[test]
+    fn numeral_boundaries() {
+        for (s, expected) in [
+            ("-1.25E-2", &["-", "1.25E-2"][..]),
+            ("1e+1_0", &["1e+1_0"]),
+            ("1.0.1", &["1.0", ".", "1"]),
+            ("x.0.1", &["x", ".", "0.1"]),
+            ("1e3.5", &["1e3", ".", "5"]),
+            ("1.e3", &["1", ".", "e3"]),
+            ("1...3", &["1", "...", "3"]),
+            ("1.size", &["1", ".", "size"]),
+            ("1._0", &["1", ".", "_0"]),
+            ("1 . 0", &["1", ".", "0"]),
+            ("0x1.0", &["0x1", ".", "0"]),
+            ("0x1e+3", &["0x1e", "+", "3"]),
+            ("42::[]::ms", &["42", "ms"]),
+        ] {
+            let spellings: Vec<_> = tokens(s).unwrap().iter().map(|t| t.text).collect();
+            assert_eq!(spellings, expected);
+        }
+        for bad in [
+            "0b", "0b102", "0X10", "0xfacez", "1__0", "1_", "0x_ff", "0b1_2", "1e", "1e+", "1e_3",
+            "1e+x", "1e2ms", "1.0_", "1.2E-3z", "42ms",
+        ] {
+            let error = tokens(&format!("f {bad};")).unwrap_err();
+            assert_eq!(error.range, 2..2 + bad.len(), "{bad}");
+        }
+        for (s, bad) in [("1e--3", "1e-"), ("1__0.5", "1__0"), ("0b1e+3", "0b1e")] {
+            assert_eq!(tokens(s).unwrap_err().range, 0..bad.len(), "{s}");
+        }
+    }
+
+    #[test]
     fn universe_zero_uses_the_value_of_the_numeral() {
         let unit = include_str!("closed-identity.sigmal");
         let annotated = |n: &str| read(unit.replace("{ 0 }", &format!("{{ {n} }}")).as_bytes());
         assert_eq!(annotated("0x0_0").unwrap(), read(unit.as_bytes()).unwrap());
-        for nonzero in ["0b1", "0x100", "4294967296", "18446744073709551616"] {
+        assert_eq!(
+            annotated("0.0e+1000").unwrap(),
+            read(unit.as_bytes()).unwrap()
+        );
+        for nonzero in [
+            "1e-1000",
+            "0b1",
+            "0x100",
+            "4294967296",
+            "18446744073709551616",
+        ] {
             assert!(annotated(nonzero).is_err());
         }
         for bad in ["0o", "0x_0", "0__0", "0_", "00ms", "0b2", "0X0"] {

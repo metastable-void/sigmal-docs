@@ -188,20 +188,27 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
     }
 
     fn expr(&mut self, p: &mut Parser<'_>, scope: &Scope) -> Checked<Expr> {
+        self.expr_at(p, scope, false)
+    }
+
+    fn expr_at(&mut self, p: &mut Parser<'_>, scope: &Scope, level: bool) -> Checked<Expr> {
         let mut expr = None;
         loop {
             let t = p.current();
             let atom = if p.eat("(") {
-                let arg = self.expr(p, scope)?;
+                let arg = self.expr_at(p, scope, level && expr.is_none())?;
                 p.expect(")")?;
                 arg
             } else if p.eat("$") {
                 p.expect("{")?;
-                let level = self.expr(p, scope)?;
+                let level = self.expr_at(p, scope, true)?;
                 p.expect("}")?;
                 Universe(Box::new(level))
             } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
-                Number(p.whole(u8::MAX.into())? as u8)
+                if t.is_decimal() && !(level && expr.is_none()) {
+                    return Err(t.error("this reader handles decimals only as literal universe levels"));
+                }
+                Number(p.integer(u8::MAX.into())? as u8)
             } else {
                 let value = if expr.is_none() && p.eat(".") {
                     self.lookup(p.identifier()?)?
@@ -406,14 +413,20 @@ mod tests {
     }
 
     #[test]
-    fn whole_numbers_in_a_client() {
+    fn numerals_in_a_client() {
         let client = CLIENT
             .replace("0 Count 3", "0x0 Count 0b0_11")
-            .replace("1 ($ { 0 })", "0o1 ($ { 0_0 })");
+            .replace("1 ($ { 0 })", "0o1 ($ { (0.0e2) })");
         let expected = run(ID, Input::Source(API), CLIENT, false).1.unwrap();
         let actual = run(ID, Input::Source(API), &client, false).1.unwrap();
         assert_eq!(actual.native(), expected.native());
         assert_eq!(actual.finite().unwrap(), expected.finite().unwrap());
+        for n in ["2.5", "25.6e1"] {
+            let bad = CLIENT.replace("$ { 0 }", &format!("$ {{ {n} }}"));
+            assert!(run(ID, Input::Source(API), &bad, false).1.is_err());
+        }
+        let untyped = CLIENT.replace("number =", "untyped = 3.0; number =");
+        assert!(run(ID, Input::Source(API), &untyped, false).1.is_err());
         let too_large = CLIENT.replace("Count 3", "Count 0x100");
         assert!(run(ID, Input::Source(API), &too_large, false).1.is_err());
     }

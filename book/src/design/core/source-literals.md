@@ -75,11 +75,21 @@ u
 
 With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128.
 
-### Whole numerals in the source readers
+<a id="whole-numerals-in-the-source-readers"></a>
 
-Four examples share a [reader for whole numerals](../../examples/reader-tokens.rs). It reads binary, octal, decimal and hexadecimal digits. If the magnitude grows too large, it still checks the remaining digits and separators. For instance, `0x1_0000_0000` exceeds `U32`, while the trailing `z` in `0x1_0000_0000z` makes the numeral malformed.
+### Reading a numeral at an expected integer type
 
-The [checksum](../compilation.md#running-the-checksum-from-sigmal-source) uses a `U32` seed. The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) takes byte tags, and the [level client](../compile-units.md#reading-the-three-units-from-source) handles values through 255. The codec and the [closed proof](kernel.md#reading-the-proof-from-sigmal-source) accept only level zero in universe annotations. Writing `$ { 0x0_0 }` there produces the same output as `$ { 0 }`. These examples omit fractions and exponents. Their size limits apply only to the fixtures.
+The [shared scanner](../../examples/reader-tokens.rs) finds the end of each numeral and checks the spelling before any example applies a size limit. In `0x1_0000_0000z`, the final `z` makes the whole token malformed. Removing it gives a valid numeral that exceeds `U32`. The scanner recognizes the ASCII subset of the identifier rules.
+
+For an expected integer type, the reader can test integrality without building a large power of ten. Take `42949672950e-1` as a [checksum seed](../compilation.md#running-the-checksum-from-sigmal-source). The coefficient on its own exceeds `U32`. Removing one trailing zero cancels the negative exponent and leaves 4294967295, which fits exactly.
+
+For any nonzero decimal coefficient, let `t` count its trailing zeros. Removing those zeros leaves a coefficient whose last digit is nonzero. If `e` is the written exponent and `f` counts the fractional digits, the adjusted exponent is `e − f + t`. A negative result means the number has a fractional part. If the exponent is ten or more, the value exceeds `U32`. For exponents zero through nine, the reader checks the remaining coefficient and the multiplication by the power of ten against its limit. The all-zero coefficient gives zero at every exponent.
+
+The reader can stop accumulating the exponent once its magnitude reaches the largest signed 128-bit integer. For any input whose length fits in 64 bits, the adjustment `t − f` cannot bring such an exponent back into range. This shortcut applies only to the bounded integer checks below.
+
+- The checksum checks an argument of `widen` at `U8` and the seed at `U32`. Thus `widen 2.55e2` works, but `widen 2.56e2` fails before the call.
+- The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) and the [closed proof](kernel.md#reading-the-proof-from-sigmal-source) accept only level zero. Writing `$ { 0.0e200 }` gives the same output as `$ { 0 }`. The [level client](../compile-units.md#reading-the-three-units-from-source) handles literal levels through 255.
+- The codec and level client accept only whole-number spellings outside universe expressions. These fixtures do not implement the general rule that an unconstrained decimal infers `Rat`.
 
 ## Recognizing the expected carrier
 

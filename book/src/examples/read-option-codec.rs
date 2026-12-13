@@ -137,7 +137,7 @@ impl<'a> Parser<'a> {
             e
         } else if self.eat("$") {
             self.expect("{")?;
-            self.whole(0)?;
+            self.integer(0)?;
             self.expect("}")?;
             Expr::Universe
         } else if self.eat("&") {
@@ -145,7 +145,10 @@ impl<'a> Parser<'a> {
             let is_type = self.rest.get(1).is_some_and(|t| t.text == ":");
             self.fields(is_type)?
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
-            Expr::Num(self.whole(u8::MAX.into())? as u8)
+            if site.is_decimal() {
+                return Err(site.error("this codec reader requires whole byte literals"));
+            }
+            Expr::Num(self.integer(u8::MAX.into())? as u8)
         } else {
             Expr::Var(self.word()?.text.into())
         };
@@ -796,7 +799,9 @@ mod tests {
         let original = translate(SOURCE, false).unwrap();
         assert_eq!(changed("tag = 1", "tag = 0b0_1").unwrap(), original);
         assert_eq!(changed("$ { 0 }", "$ { 0o0 }").unwrap(), original);
+        assert_eq!(changed("$ { 0 }", "$ { 0.0 }").unwrap(), original);
         assert!(changed("$ { 0 }", "$ { 0x1 }").is_err());
+        assert!(changed("tag = 1", "tag = 1.0").is_err());
         for tag in ["0x100", "0x1_0000_0000_0000_0000"] {
             let error = changed("tag = 0", &format!("tag = {tag}")).unwrap_err();
             assert!(error.contains("exceeds 255"));

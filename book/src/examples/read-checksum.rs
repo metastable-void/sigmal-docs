@@ -112,7 +112,7 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             v
         } else if site.text.starts_with(|c: char| c.is_ascii_digit()) {
-            Value::Numeral(self.whole(u32::MAX)?)
+            Value::Numeral(self.integer(u32::MAX)?)
         } else {
             let key = self.word_name()?;
             scope
@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn seed_accepts_whole_numerals_within_u32() {
+    fn seed_requires_an_exact_u32() {
         let seed = |n: &str| {
             let unit = SOURCE.replace("step 0 input", &format!("step {n} input"));
             translate(&unit, inputs())
@@ -266,11 +266,50 @@ mod tests {
         assert_eq!(seed("0xfFfF_FfFf").unwrap(), seed("4_294_967_295").unwrap());
         assert_eq!(seed("0o12").unwrap(), seed("010").unwrap());
         assert_eq!(seed("0x1e").unwrap(), seed("30").unwrap());
-        let error = |n| seed(n).unwrap_err().message;
+        let error = |n: &str| seed(n).unwrap_err().message;
         assert!(error("0x1_0000_0000").contains("exceeds 4294967295"));
         assert!(error("4294967296x").contains("malformed"));
-        for decimal in ["1e3", "1E-2", "1.0"] {
-            assert!(error(decimal).contains("only whole numerals"));
+        for n in [
+            "2.0",
+            "20e-1",
+            "0.2e1",
+            &format!("0_0.0_2E+{}2", "0".repeat(2048)),
+        ] {
+            assert_eq!(seed(n).unwrap(), seed("2").unwrap());
+        }
+        assert_eq!(seed("1e3").unwrap(), seed("1_000").unwrap());
+        assert_eq!(
+            seed("4_294_967.295e+3").unwrap(),
+            seed("0xffffffff").unwrap()
+        );
+        assert_eq!(seed("100.000E-2").unwrap(), seed("1").unwrap());
+        assert!(error("1E-2").contains("exact integer"));
+        assert!(error("4294967296.1").contains("exact integer"));
+        assert!(error("4294967296.0").contains("exceeds"));
+        let zeros = "0".repeat(200);
+        assert_eq!(
+            seed(&format!("4294967295{zeros}e-2_00")).unwrap(),
+            seed("0xffffffff").unwrap()
+        );
+        assert_eq!(
+            seed(&format!("0.{zeros}1e201")).unwrap(),
+            seed("1").unwrap()
+        );
+        let huge = "9".repeat(200);
+        assert_eq!(seed(&format!("0.0e{huge}")).unwrap(), seed("0").unwrap());
+        assert!(error(&format!("1e-{huge}")).contains("exact integer"));
+        assert!(error(&format!("1e{huge}")).contains("exceeds"));
+    }
+
+    #[test]
+    fn check_the_argument_at_u8_before_widening() {
+        let widen = |n: &str| {
+            let unit = SOURCE.replace("widen byte", &format!("widen {n}"));
+            translate(&unit, inputs())
+        };
+        assert_eq!(widen("2.55e2").unwrap(), widen("0xff").unwrap());
+        for n in ["2.56e2", "25.51e1"] {
+            assert!(widen(n).is_err());
         }
     }
 
