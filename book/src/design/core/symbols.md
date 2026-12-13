@@ -55,7 +55,22 @@ In a [model of closed keys](../../examples/SymbolBootstrap.agda), the numeric pa
 
 For each of the four cases, converting an input to a key and back preserves the input. Converting a key to its input and back also preserves the key. Text and byte strings enter the model with their sequences already checked. The local case takes the identity of an existing introduction. Recovering the input in this proof gives no source operation for constructing a site from a number.
 
-The [first kernel profile](index.md#the-primitive-signature-of-the-first-profile) still needs to check the actual declarations. In particular, the model uses Agda’s constructor names. A Sigmal checker must account for the keys of the first constructors before it can check `TextSym` itself.
+### Checking the first constructor names
+
+How can a checker read the name `S` before it can check `TextSym "S"`? In a [checked example](../../examples/FirstLabels.agda), the declaration already carries a closed text key with the single scalar U+0053. Its tag and scalar are part of the input, just as the level in [`(U 0)`](kernel.md#checking-nat-before-elaborating-source-numerals) is part of a core term. Neither requires a source lookup.
+
+Starting in the empty context, check these two structural families in order. All four constructor names stand for closed text keys.
+
+```text
+Count    : (U 0)    Z : Count       S : Count -> Count
+Sequence : (U 0)    E : Sequence    C : Count -> Sequence -> Sequence
+```
+
+The first family lets the checker express 83 as 83 applications of `S` to `Z`. Call that term `n`. The second gives `C n E` the type `Sequence`. Reading this sequence back as text must recover the key used for `S`. A sequence containing 0xD800 also has type `Sequence`, but fails the scalar check.
+
+The proof covers every finite list of counts. It constructs a well-typed term for the list and shows that reading it through the model’s text constructor agrees with checking the original text key, including on invalid input. The example also checks that reordering the constructors preserves `S Z`. Swapping their keys alone changes the family. Repeating a key makes the declaration invalid.
+
+These two families illustrate one possible dependency order. The [first kernel profile](index.md#the-primitive-signature-of-the-first-profile) still needs checked definitions of `Sym` and `TextSym`, including an account of how a local key refers to a verified site. The proof uses the model above for the public text constructor.
 
 ## Identity of a local symbol
 

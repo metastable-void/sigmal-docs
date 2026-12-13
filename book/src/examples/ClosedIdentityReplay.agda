@@ -156,11 +156,7 @@ module UnitReplay where
   -- Interpret each declaration before adding its family and constructors to
   -- the context used by later declarations and the final annotated term.
   module SourceKeys = Declarations.Using String primStringEquality
-  contextAfter : Nat → Context → List Declaration → Families.Result Context
-  contextAfter fuel Γ [] = Families.ready Γ
-  contextAfter fuel Γ (d ∷ ds) = SourceKeys.prepare fuel Γ d Families.>>= λ where
-    (Declarations.checked h _ cs) →
-      contextAfter fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds
+  open SourceKeys public using (contextAfter)
 
   -- Outside the source bindings, nearest first: unit constructor, family, brand, Sym.
   profileUnit : Nat → Term

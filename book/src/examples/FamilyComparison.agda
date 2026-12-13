@@ -117,6 +117,11 @@ module Declarations (Key : Set) where
     bindConstructors self (keyed _ t ∷ xs) =
       param (bindConstructors self xs) (raiseBy (length xs) t)
 
+    contextAfter : Nat → Context → List Declaration → Result Context
+    contextAfter fuel Γ [] = ready Γ
+    contextAfter fuel Γ (d ∷ ds) = prepare fuel Γ d >>= λ where
+      (checked h _ cs) → contextAfter fuel (bindConstructors (param Γ (signature h)) cs) ds
+
     outerImages : Context → Nat → List Term
     outerImages nil _ = []
     outerImages (param Γ _) i = var i ∷ outerImages Γ (suc i)
