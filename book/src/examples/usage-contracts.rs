@@ -4,7 +4,7 @@
 // deriving such facts and collecting the uses of a body follow the chapter's rules without a model.
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Access {
     Shared,
     Exclusive,
@@ -25,7 +25,7 @@ enum Use {
     Move,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Until {
     Release,    // the caller releases the result
     Completion, // the operation completes or confirms its cancellation
@@ -186,38 +186,73 @@ fn well_formed(c: &Contract) -> Result<(), &'static str> {
 
 /// A byte range of an owner: half-open bounds known at the call, or the names of the
 /// start and length arguments when the caller knows them only as variables.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Range {
     Known(u64, u64),
     Named(&'static str, &'static str),
 }
 
+fn pair(a: Range, b: Range) -> (Range, Range) {
+    (a.min(b), a.max(b))
+}
+
+// Model inputs use fresh resolved binding IDs. No binding denotes the call or executor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Holder {
+    Binding(&'static str),
+    Call,
+    Executor,
+}
+
+impl Holder {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Binding(id) => id,
+            Self::Call => "the call",
+            Self::Executor => "a pending operation",
+        }
+    }
+}
+
 /// A live loan in the caller. `bytes` is `None` for the whole owner.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Held {
     owner: &'static str,
-    holder: &'static str,
+    holder: Holder,
     access: Access,
     bytes: Option<Range>,
     until: Until,
 }
 
-const EXECUTOR: &str = "a pending operation";
+impl Held {
+    /// A disappearing handle can end only a release loan.
+    fn survives_drop(&mut self) -> bool {
+        if self.until == Until::Release {
+            return false;
+        }
+        self.holder = Holder::Executor;
+        true
+    }
+}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Caller {
     moved: BTreeMap<&'static str, bool>,
-    copyable: Vec<&'static str>,
+    copyable: BTreeSet<&'static str>,
     loans: Vec<Held>,
     /// Pairs of ranges the caller has proved to share no byte.
-    disjoint: Vec<(Range, Range)>,
+    disjoint: BTreeSet<(Range, Range)>,
     /// Each function's contract and the permission needed to invoke it.
     functions: BTreeMap<&'static str, (Contract, Use)>,
 }
 
 impl Caller {
-    fn own(&mut self, name: &'static str) {
+    fn own(&mut self, name: &'static str) -> Result<(), String> {
+        if self.moved.contains_key(name) {
+            return Err(format!("{name} is already bound"));
+        }
         self.moved.insert(name, false);
+        Ok(())
     }
 
     fn live(&self, name: &str) -> Result<(), String> {
@@ -234,14 +269,14 @@ impl Caller {
             (Some(Range::Known(a, b)), Some(Range::Known(c, d))) => a.max(c) < b.min(d),
             (Some(Range::Known(a, b)), Some(_)) | (Some(_), Some(Range::Known(a, b))) if a == b => false,
             // Two possibly nonempty ranges conflict unless the caller proved them apart.
-            (Some(a), Some(b)) => !self.disjoint.iter().any(|p| *p == (a, b) || *p == (b, a)),
+            (Some(a), Some(b)) => !self.disjoint.contains(&pair(a, b)),
             _ => true,
         };
         let conflict = |l: &&Held| {
             l.owner == owner && (wanted == Access::Exclusive || l.access == Access::Exclusive) && shares_a_byte(l.bytes)
         };
         match self.loans.iter().find(conflict) {
-            Some(l) => Err(format!("{owner} is borrowed by {}", l.holder)),
+            Some(l) => Err(format!("{owner} is borrowed by {}", l.holder.label())),
             None => Ok(()),
         }
     }
@@ -284,7 +319,7 @@ impl Caller {
                 Use::Borrow(access, _) => {
                     let bytes = extent(usage)?;
                     during.free(arg, *access, bytes)?;
-                    during.loans.push(Held { owner: arg, holder: "the call", access: *access, bytes, until: Until::Release });
+                    during.loans.push(Held { owner: arg, holder: Holder::Call, access: *access, bytes, until: Until::Release });
                 }
                 Use::Move => during.free(arg, Access::Exclusive, None)?,
             }
@@ -293,10 +328,10 @@ impl Caller {
                 during.moved.insert(*arg, true);
             }
         }
-        during.loans.retain(|l| l.holder != "the call");
+        during.loans.retain(|l| l.holder != Holder::Call);
         let after = |outcome: &Outcome| -> Result<Caller, String> {
             let mut state = during.clone();
-            state.own(result);
+            state.own(result)?;
             for loan in &outcome.retains {
                 let borrowed = extent(&c.uses[loan.from])?;
                 let bytes = match loan.narrowed {
@@ -312,7 +347,7 @@ impl Caller {
                         inner
                     }
                 };
-                state.loans.push(Held { owner: args[loan.from], holder: result, access: loan.access, bytes, until: loan.until });
+                state.loans.push(Held { owner: args[loan.from], holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
             }
             for kept in &outcome.keeps {
                 state.moved.insert(args[*kept], false);
@@ -323,16 +358,31 @@ impl Caller {
     }
 
     /// The state where two branches meet. A binding is usable only if both paths left it
-    /// usable, a name bound on one path alone leaves scope, and the loans of both paths stay.
-    fn join(&self, other: &Caller) -> Caller {
+    /// usable. The loans of both paths remain after each arm releases its local handles.
+    fn join(&self, other: &Caller) -> Result<Caller, String> {
         let mut state = self.clone();
         state.moved.retain(|name, _| other.moved.contains_key(name));
         for (name, moved) in &mut state.moved {
             *moved |= other.moved[name];
         }
+        state.copyable.retain(|name| state.moved.contains_key(name) && other.copyable.contains(name));
+        state.disjoint.retain(|p| other.disjoint.contains(p));
+        // shortcut: require identical checked summaries until the model checks common wrappers.
+        state.functions.retain(|name, summary| {
+            state.moved.contains_key(name) && other.functions.get(name) == Some(summary)
+        });
         state.loans.extend(other.loans.iter().cloned());
-        state.loans.retain(|l| l.holder == EXECUTOR || state.moved.contains_key(l.holder));
-        state
+        state.loans.retain_mut(|loan| match loan.holder {
+            Holder::Binding(id) if !state.moved.contains_key(id) => loan.survives_drop(),
+            Holder::Binding(id) if state.moved[id] && loan.until == Until::Completion => loan.survives_drop(),
+            _ => true,
+        });
+        if state.loans.iter().any(|l| !state.moved.contains_key(l.owner)) {
+            return Err("a live loan outlasts its owner".into());
+        }
+        state.loans.sort_unstable();
+        state.loans.dedup();
+        Ok(state)
     }
 
     /// Checks a loop that may run any number of times. `body` takes the state at the top
@@ -341,16 +391,9 @@ impl Caller {
     fn repeat(&self, body: impl Fn(&Caller) -> Result<Caller, String>) -> Result<Caller, String> {
         let mut entry = self.clone();
         loop {
-            let mut next = entry.join(&body(&entry)?);
-            let mut distinct: Vec<Held> = Vec::new();
-            for loan in next.loans.drain(..) {
-                if !distinct.contains(&loan) {
-                    distinct.push(loan);
-                }
-            }
-            next.loans = distinct;
-            // Bindings only become unusable and loans only accumulate, so this ends.
-            if next.moved == entry.moved && next.loans == entry.loans {
+            let next = entry.join(&body(&entry)?)?;
+            // Loans and moves only accumulate. Evidence can only disappear.
+            if next == entry {
                 return Ok(next);
             }
             entry = next;
@@ -369,7 +412,7 @@ impl Caller {
                 Use::Copy => self.free(owner, Access::Shared, None)?,
                 Use::Borrow(access, _) => {
                     self.free(owner, *access, None)?;
-                    self.loans.push(Held { owner, holder: name, access: *access, bytes: None, until: Until::Release });
+                    self.loans.push(Held { owner, holder: Holder::Binding(name), access: *access, bytes: None, until: Until::Release });
                 }
                 Use::Move => {
                     self.free(owner, Access::Exclusive, None)?;
@@ -377,7 +420,7 @@ impl Caller {
                 }
             }
         }
-        self.own(name);
+        self.own(name)?;
         self.functions.insert(name, (contract, invoke));
         Ok(())
     }
@@ -417,9 +460,10 @@ impl Caller {
     fn rename(&mut self, from: &'static str, to: &'static str) -> Result<(), String> {
         self.live(from)?;
         self.free(from, Access::Exclusive, None)?;
+        self.own(to)?;
         self.moved.insert(from, true);
-        self.own(to);
-        self.loans.iter_mut().filter(|l| l.holder == from).for_each(|l| l.holder = to);
+        self.loans.iter_mut().filter(|l| l.holder == Holder::Binding(from))
+            .for_each(|l| l.holder = Holder::Binding(to));
         if let Some(function) = self.functions.remove(from) {
             self.functions.insert(to, function);
         }
@@ -431,14 +475,20 @@ impl Caller {
         self.live(name)?;
         self.free(name, Access::Exclusive, None)?;
         self.moved.insert(name, true);
-        self.loans.retain(|l| l.holder != name || l.until == Until::Completion);
-        self.loans.iter_mut().filter(|l| l.holder == name).for_each(|l| l.holder = EXECUTOR);
+        self.loans.retain_mut(|l| l.holder != Holder::Binding(name) || l.survives_drop());
         Ok(())
     }
 
     /// The operation completed, or its cancellation was confirmed.
-    fn complete(&mut self, holder: &str) {
-        self.loans.retain(|l| l.holder != holder || l.until != Until::Completion);
+    fn complete(&mut self, holder: &'static str) -> Result<(), String> {
+        self.live(holder)?;
+        self.loans.retain(|l| l.holder != Holder::Binding(holder) || l.until != Until::Completion);
+        Ok(())
+    }
+
+    /// Only after the target confirms quiescence for every request the executor took.
+    fn executor_quiescent(&mut self) {
+        self.loans.retain(|l| l.holder != Holder::Executor);
     }
 }
 
@@ -563,7 +613,7 @@ mod tests {
         twice.callbacks.push(Callback { parameter: 0, supplies: vec![borrow(Shared)], repeats: true, from: vec![Some(1)], retains: Retains::Never, functions: vec![] });
         let inspect = contract(&[borrow(Shared)], &[]);
         let mut caller = owner(&["log", "key", "count", "shape", "h"]);
-        caller.copyable.push("count");
+        caller.copyable.insert("count");
         // One read and one write of `log` need an exclusive borrow. `shape` appears in a type only.
         let body = [("log", borrow(Shared)), ("log", borrow(Exclusive)), ("count", Use::Move), ("shape", Use::Static)];
         caller.close_over("f", &body, inspect.clone()).unwrap();
@@ -598,13 +648,118 @@ mod tests {
         assert_eq!(first.call(&begin, &["a", "0", "1"], "q").unwrap_err(), "a is borrowed by p");
         first.call(&begin, &["a", "0", "0"], "empty").unwrap();
         // The proof names the two ranges, in either order.
-        first.disjoint.push((Range::Named("j", "m"), Range::Named("i", "n")));
+        first.disjoint.insert(pair(Range::Named("j", "m"), Range::Named("i", "n")));
         let (both, _) = first.call(&begin, &["a", "j", "m"], "q").unwrap();
         // It says nothing about a third range or about the whole owner.
         assert_eq!(both.call(&begin, &["a", "i", "m"], "r").unwrap_err(), "a is borrowed by p");
         assert_eq!(both.call(&contract(&[Use::Move], &[]), &["a"], "x").unwrap_err(), "a is borrowed by p");
         // A range is never apart from itself.
         assert_eq!(both.call(&begin, &["a", "i", "n"], "r").unwrap_err(), "a is borrowed by p");
+    }
+
+    #[test]
+    fn a_join_cannot_choose_the_weaker_callback() {
+        let mut run = contract(&[borrow(Shared)], &[]);
+        run.callbacks.push(Callback {
+            parameter: 0, supplies: vec![], from: vec![], repeats: false,
+            retains: Retains::Never, functions: vec![],
+        });
+        let mut read = owner(&["f"]);
+        read.functions.insert("f", (contract(&[], &[]), borrow(Shared)));
+        let mut spend = owner(&["f"]);
+        spend.functions.insert("f", (contract(&[], &[]), Use::Move));
+        let met = read.join(&spend).unwrap();
+        assert_eq!(met, spend.join(&read).unwrap());
+        assert_eq!(met.join(&met).unwrap(), met);
+        assert!(met.call(&run, &["f"], "result").is_err());
+        read.join(&read).unwrap().call(&run, &["f"], "result").unwrap();
+
+        // Losing the common summary cannot release either closure's borrow.
+        let mut left = owner(&["a", "b"]);
+        let mut right = left.clone();
+        left.close_over("cb", &[("a", borrow(Shared))], contract(&[Use::Move], &[])).unwrap();
+        right.close_over("cb", &[("b", borrow(Shared))], contract(&[borrow(Shared)], &[])).unwrap();
+        let mut met = left.join(&right).unwrap();
+        assert!(!met.functions.contains_key("cb"));
+        let take = contract(&[Use::Move], &[]);
+        for name in ["a", "b"] {
+            assert!(met.call(&take, &[name], "gone").is_err());
+        }
+        met.release("cb").unwrap();
+        for name in ["a", "b"] {
+            met.call(&take, &[name], "gone").unwrap();
+        }
+        // Losing only the summary still requires another check of the loop body.
+        let result = read.repeat(|top| {
+            top.call(&run, &["f"], "result")?;
+            Ok(spend.clone())
+        });
+        assert_eq!(result.unwrap_err(), "f has no contract");
+    }
+
+    #[test]
+    fn branch_local_evidence_cannot_escape() {
+        let mut start = owner(&["x", "a", "i", "n", "j", "m"]);
+        start.copyable.extend(["i", "n", "j", "m"]);
+        let mut proven = start.clone();
+        proven.copyable.insert("x");
+        proven.disjoint.insert(pair(Range::Named("i", "n"), Range::Named("j", "m")));
+        let mut reversed = proven.clone();
+        reversed.disjoint.clear();
+        reversed.disjoint.insert(pair(Range::Named("j", "m"), Range::Named("i", "n")));
+        assert_eq!(proven.join(&reversed).unwrap(), proven);
+        for met in [proven.join(&start).unwrap(), start.join(&proven).unwrap()] {
+            assert!(met.call(&contract(&[Use::Copy], &[]), &["x"], "copy").is_err());
+            assert!(met.disjoint.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_branch_local_handle_does_not_end_pending_work() {
+        let mut begin = contract(&[borrow(Exclusive)], &[]);
+        begin.success.retains.push(Loan { from: 0, access: Exclusive, until: Until::Completion, narrowed: None });
+        let start = owner(&["b"]);
+        let (started, _) = start.call(&begin, &["b"], "local").unwrap();
+        let mut met = start.join(&started).unwrap();
+        let take = contract(&[Use::Move], &[]);
+        assert_eq!(met, started.join(&start).unwrap());
+        assert_eq!(met.call(&take, &["b"], "gone").unwrap_err(), "b is borrowed by a pending operation");
+        assert_eq!(met.complete("local").unwrap_err(), "local is not bound");
+        assert_eq!(started.join(&Caller::default()).unwrap_err(), "a live loan outlasts its owner");
+        met.executor_quiescent();
+        met.call(&take, &["b"], "gone").unwrap();
+
+        // Completion on only one path leaves a possible pending request.
+        let mut finished = started.clone();
+        finished.complete("local").unwrap();
+        assert!(finished.join(&started).unwrap().call(&take, &["b"], "x").is_err());
+        let mut renamed = started.clone();
+        renamed.rename("local", "next").unwrap();
+        assert!(renamed.complete("local").is_err());
+        renamed.complete("next").unwrap();
+        renamed.call(&take, &["b"], "x").unwrap();
+
+        // No explicit drop is needed at the end of the loop body.
+        let repeated = start.repeat(|top| Ok(top.call(&begin, &["b"], "local")?.0));
+        assert_eq!(repeated.unwrap_err(), "b is borrowed by a pending operation");
+    }
+
+    #[test]
+    fn a_binding_cannot_name_an_internal_holder() {
+        let start = owner(&["a", "b", "x"]);
+        let view = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let mut begin = contract(&[borrow(Shared)], &[]);
+        begin.success.retains.push(Loan { from: 0, access: Shared, until: Until::Completion, narrowed: None });
+        let take = contract(&[Use::Move], &[]);
+        let (state, _) = start.call(&view, &["x"], "the call").unwrap();
+        let (mut state, _) = state.call(&begin, &["a"], "handle").unwrap();
+        assert!(state.call(&take, &["x"], "gone").is_err());
+        state.release("handle").unwrap();
+        let (mut state, _) = state.call(&begin, &["b"], "a pending operation").unwrap();
+        state.complete("a pending operation").unwrap();
+        state.call(&take, &["b"], "gone").unwrap();
+        assert!(state.call(&take, &["a"], "gone").is_err());
+        assert!(state.call(&begin, &["b"], "handle").is_err());
     }
 
     #[test]
@@ -615,7 +770,7 @@ mod tests {
         // One arm views `a` and the other views `b`. After the join the view holds both.
         let (left, _) = start.call(&view, &["a"], "v").unwrap();
         let (right, _) = start.call(&view, &["b"], "v").unwrap();
-        let mut met = left.join(&right);
+        let mut met = left.join(&right).unwrap();
         for name in ["a", "b"] {
             assert_eq!(met.call(&consume, &[name], "x").unwrap_err(), format!("{name} is borrowed by v"));
         }
@@ -623,18 +778,18 @@ mod tests {
         met.call(&consume, &["a"], "x").unwrap();
         // A move on one path leaves the binding unusable after the join.
         let (moved, _) = start.call(&consume, &["a"], "x").unwrap();
-        let met = moved.join(&start);
+        let met = moved.join(&start).unwrap();
         assert_eq!(met.call(&view, &["a"], "v").unwrap_err(), "a was moved");
         met.call(&view, &["b"], "v").unwrap();
         // A view bound in one arm alone ends with that arm.
         let (local, _) = start.call(&view, &["a"], "inner").unwrap();
-        local.join(&start).call(&consume, &["a"], "x").unwrap();
+        local.join(&start).unwrap().call(&consume, &["a"], "x").unwrap();
         // The two outcomes of a fallible call are two paths: only the failure kept the buffer.
         let mut reserve = contract(&[Use::Move], &[]);
         reserve.failure.keeps = vec![0];
         let (ok, failed) = start.call(&reserve, &["a"], "r").unwrap();
         failed.call(&consume, &["a"], "x").unwrap();
-        assert_eq!(ok.join(&failed).call(&consume, &["a"], "x").unwrap_err(), "a was moved");
+        assert_eq!(ok.join(&failed).unwrap().call(&consume, &["a"], "x").unwrap_err(), "a was moved");
     }
 
     #[test]
@@ -680,7 +835,7 @@ mod tests {
         assert_eq!(caller.call(&scoped(&log, Use::Move), &["work"], "r").unwrap_err(), "argument 0 of work can run only once");
         let mut single = work.clone();
         single.callbacks[0].repeats = false;
-        caller.own("single");
+        caller.own("single").unwrap();
         caller.functions.insert("single", (single.clone(), borrow(Shared)));
         let mut transfer = scoped(&log, Use::Move);
         transfer.callbacks[0].supplies[0] = Use::Move;
@@ -792,7 +947,7 @@ mod tests {
 
     fn owner(names: &[&'static str]) -> Caller {
         let mut caller = Caller::default();
-        names.iter().for_each(|n| caller.own(n));
+        names.iter().for_each(|n| caller.own(n).unwrap());
         caller
     }
 
@@ -846,7 +1001,7 @@ mod tests {
         let twice = contract(&[Use::Copy, Use::Copy], &[]);
         assert_eq!(owner(&["h"]).call(&twice, &["h", "h"], "r").unwrap_err(), "h is not copyable");
         let mut stamps = owner(&["s"]);
-        stamps.copyable.push("s");
+        stamps.copyable.insert("s");
         let (after, _) = stamps.call(&twice, &["s", "s"], "r").unwrap();
         after.call(&twice, &["s", "s"], "again").unwrap();
     }
@@ -884,7 +1039,7 @@ mod tests {
         assert_eq!(caller.call(&whole, &["a"], "w").unwrap_err(), "a is borrowed by v");
         assert_eq!(caller.rename("a", "b").unwrap_err(), "a is borrowed by v");
         // A range known only by name conflicts until the caller proves it apart.
-        caller.copyable.push("n");
+        caller.copyable.insert("n");
         assert_eq!(caller.call(&write, &["a", "n", "1"], "w").unwrap_err(), "a is borrowed by v");
         caller.release("v").unwrap();
         caller.call(&write, &["a", "1", "1"], "w").unwrap();
@@ -944,9 +1099,10 @@ mod tests {
         let mut dropped = caller.clone();
         dropped.release("pending").unwrap();
         assert_eq!(dropped.call(&write, &["a", "3", "1"], "w").unwrap_err(), "a is borrowed by a pending operation");
-        dropped.complete(EXECUTOR);
+        assert!(dropped.complete("pending").is_err());
+        dropped.executor_quiescent();
         dropped.call(&write, &["a", "3", "1"], "w").unwrap();
-        caller.complete("pending");
+        caller.complete("pending").unwrap();
         caller.call(&write, &["a", "3", "1"], "w").unwrap();
     }
 

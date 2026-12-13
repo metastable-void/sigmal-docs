@@ -235,9 +235,21 @@ With `Kept`, passing either `stash` or `inspect` to `keep` leaves the handle bor
 
 #### Branches, loops, and closures
 
-At a join a binding stays usable only if both paths left it usable. A name bound on one path alone leaves scope with its loans. For surviving bindings, keep the loans of both paths. A view taken from `a` on one path and from `b` on the other therefore holds both owners after the join, as an [either-source contract](#a-shared-view-with-either-of-two-sources) does.
+At a join, keep the permissions both paths establish and the outstanding obligations of either path. Match bindings by resolved identity. Two local variables with the same spelling in separate arms remain separate.
 
-For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. In the model a binding can only lose usability, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
+| At the end of the arms | After the join |
+| --- | --- |
+| One path moved a handle | The continuation cannot use that binding. |
+| Only one path established copyability or proved two ranges disjoint | The continuation needs its own evidence to rely on that fact. |
+| A returned view borrows `a` on one path and `b` on the other | Both owners stay lent, as in an [either-source contract](#a-shared-view-with-either-of-two-sources). |
+| A local view leaves scope in one arm | End its release loan when the view is released. |
+| A local handle to a pending write leaves scope in one arm | The executor keeps the loan. The storage must stay live. |
+
+A callback selected by a branch needs a contract justified on both paths. In the [Rust model](../examples/usage-contracts.rs), only identical contracts with the same invocation use survive the join. If one alternative spends a capture, selecting the other arm’s shared borrow would let the caller spend that capture twice. Losing the common contract leaves the captures’ loans and cleanup obligations intact. A producer can check a wrapper on each path against a common contract.
+
+Completing an operation on just one path leaves a possible pending use. The model tracks live handles individually and groups abandoned operations. It releases the group only when the target establishes [quiescence for the entire group](region-borrows.md#when-a-pending-operation-releases-a-borrow). A real executor can keep the individual requests and release each loan as its request completes.
+
+For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. Compare the entire state, including copy permissions, disjointness evidence, and callback contracts. Losing a callback contract alone can make the next iteration fail. The model uses a fixed set of binding and range identities. Permissions can only disappear, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
 
 The [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure) take the strongest use of each binding in the body. A use in a type needs no capture. A copyable binding can be copied. Other uses require a shared borrow, an exclusive borrow, or a move. Returning a closure cannot silently turn a borrow into a move. Capture stops at a record field. To capture only part of a buffer, [split the owner](machine-and-memory.md#checked-ranges-and-disjoint-subregions) first.
 
