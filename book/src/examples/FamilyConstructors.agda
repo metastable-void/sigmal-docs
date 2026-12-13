@@ -6,13 +6,15 @@ open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Nat using (_+_)
 open import Agda.Builtin.Sigma using (_,_)
 open import FunctionTerms
-open import FunctionConversion using (U)
+open import FunctionConversion using (U; Both; Empty) renaming (both to pair)
 open import FunctionTyping using (Context; nil; param; param✓; atLevel)
 open import FunctionBinders using (Header; bind; result; signature; bodyContext; bodyType; subHeader)
-open import FunctionChecking using (yes; no; incomplete; module ReplayEvidence; module Check; module Conversion)
+open import FunctionChecking using (Decide; yes; no; incomplete; module ReplayEvidence; module Check; module Conversion)
 open import FunctionNormalization using
   (termEq; natEq; bounded; NormalAt; complete; exhausted; module WithBudget)
-open import ConstructorScope using (smaller)
+open import ConstructorScope using (Preimage; remove; under-skip; skip; suc-injective; varIndex;
+                                   firstField; laterFields; nodeFields)
+import PositiveFields as P
 open import ConstructorExport using (arity; constructorType)
 open import ReplayBudget using (limited)
 
@@ -21,16 +23,31 @@ minimum zero _ = zero
 minimum (suc _) zero = zero
 minimum (suc n) (suc m) = suc (minimum n m)
 
--- The term is in normal form. Peel applications to the rigid self binder.
--- Every argument must also be free of self.
-spine : Nat → Nat → Term → List Term → Maybe (List Term)
-spine self zero (var i) args with natEq self i
-... | yes _ = just args
-... | no _ = nothing
-spine self (suc n) (App f a) args with smaller self a
-... | nothing = nothing
-... | just _ = spine self n f (a ∷ args)
-spine _ _ _ _ = nothing
+-- Constructors and induction hypotheses use the same recovered arguments.
+data Spine (self : Nat) : Nat → Term → Set where
+  head : Spine self 0 (var self)
+  more : ∀ {n f a} → Spine self n f → Preimage self a → Spine self (suc n) (App f a)
+
+spine : ∀ self n t → Decide (Spine self n t)
+spine self zero (var i) with natEq self i
+... | yes refl = yes head
+... | no bad = no λ { head → bad refl }
+spine _ zero (node _ _) = no λ ()
+spine self (suc n) (App f a) with remove self a
+... | no bad = no λ { (more _ p) → bad p }
+... | yes p with spine self n f
+...   | yes s = yes (more s p)
+...   | no bad = no λ { (more s _) → bad s }
+spine _ (suc _) (var _) = no λ ()
+spine _ (suc _) (node (constant _) _) = no λ ()
+spine _ (suc _) (node (universe _) _) = no λ ()
+spine _ (suc _) (node pi _) = no λ ()
+spine _ (suc _) (node lam _) = no λ ()
+spine _ (suc _) (node def _) = no λ ()
+
+arguments : ∀ {i n t} → Spine i n t → List Term → List Term
+arguments head xs = xs
+arguments (more {a = a} s _) xs = arguments s (a ∷ xs)
 
 -- spine has checked the arity. Compare arguments from left to right; the
 -- preceding arguments agree whenever a dependent position is reached.
@@ -40,6 +57,67 @@ agreement (suc n) locals (a ∷ rest) with termEq a (var (locals + n))
 ... | no _ = 0
 agreement _ _ _ = 0
 
+-- The domain and every argument of self must be free of recursive occurrences.
+data Child (i width : Nat) : Header → Set where
+  direct : ∀ {F} → Spine i width F → Child i width (result F)
+  under : ∀ {A h} → Preimage i A → Child (suc i) width h → Child i width (bind A h)
+
+data Admitted (i width : Nat) : Term → Set where
+  ordinary : ∀ {F} → Preimage i F → Admitted i width F
+  recursive : ∀ {h} → Child i width h → Admitted i width (signature h)
+
+-- A recursive field cannot also be classified as ordinary.
+miss : ∀ i j → skip i j ≡ i → Empty
+miss zero j ()
+miss (suc i) zero ()
+miss (suc i) (suc j) eq = miss i j (suc-injective eq)
+
+needs-head : ∀ {i w F} → Spine i w F → Preimage i F → Empty
+needs-head {i} head p with varIndex {k = i} p
+... | j , eq = miss i j eq
+needs-head {i} (more s _) p = needs-head s (firstField {k = i} (nodeFields {k = i} p))
+
+needs-self : ∀ {i w h} → Child i w h → Preimage i (signature h) → Empty
+needs-self (direct s) p = needs-head s p
+needs-self {i} (under _ c) p =
+  needs-self c (firstField {k = i} (laterFields {k = i} (nodeFields {k = i} p)))
+
+parts : ∀ {i w F A B} → Admitted i w F → F ≡ Pi A B →
+        Both (Preimage i A) (Admitted (suc i) w B)
+parts {i} (ordinary (Pi a b , refl)) refl =
+  pair (a , refl) (ordinary (b , sym (under-skip inner i b)))
+parts (recursive (direct head)) ()
+parts (recursive (direct (more _ _))) ()
+parts (recursive (under p c)) refl = pair p (recursive c)
+
+other : ∀ i w F → (∀ A B → F ≡ Pi A B → Empty) → Decide (Admitted i w F)
+other i w F notPi with remove i F | spine i w F
+... | yes p | _ = yes (ordinary p)
+... | no _ | yes s = yes (recursive (direct s))
+... | no bad | no missing = no (refute refl)
+  where
+    refute : ∀ {G} → F ≡ G → Admitted i w G → Empty
+    refute refl (ordinary p) = bad p
+    refute refl (recursive (direct s)) = missing s
+    refute e (recursive (under _ _)) = notPi _ _ e
+
+classify : ∀ i w F → Decide (Admitted i w F)
+classify i w (Pi A B) with P.checkBoth (remove i A) (classify (suc i) w B)
+... | no bad = no λ x → bad (parts x refl)
+... | yes (pair p (recursive c)) = yes (recursive (under p c))
+... | yes (pair (A′ , a) (ordinary (B′ , b))) =
+  yes (ordinary (Pi A′ B′ , cong₂ Pi a (under-skip inner i B′ ∙ b)))
+classify i w F@(var _) = other i w F λ _ _ ()
+classify i w F@(node (universe _) _) = other i w F λ _ _ ()
+classify i w F@(node (constant _) _) = other i w F λ _ _ ()
+classify i w F@(node lam _) = other i w F λ _ _ ()
+classify i w F@(node app _) = other i w F λ _ _ ()
+classify i w F@(node def _) = other i w F λ _ _ ()
+
+prefix : ∀ {i w h} → Nat → Nat → Child i w h → Nat
+prefix p l (direct s) = agreement p l (arguments s [])
+prefix p l (under _ c) = prefix p (suc l) c
+
 both : Maybe Nat → Maybe Nat → Maybe Nat
 both (just i) (just j) = just (minimum i j)
 both _ _ = nothing
@@ -48,17 +126,15 @@ both _ _ = nothing
 -- scope here can be forwarded as uniform parameters.
 module Occurrences (width visible : Nat) where
   atSelf : Nat → Term → Maybe Nat
-  atSelf locals t with spine (locals + visible) width t []
-  ... | just args = just (agreement visible locals args)
-  ... | nothing = nothing
+  atSelf locals t with spine (locals + visible) width t
+  ... | yes s = just (agreement visible locals (arguments s []))
+  ... | no _ = nothing
 
   fieldPrefix : Nat → Term → Maybe Nat
-  fieldPrefix locals (Pi A B) with smaller (locals + visible) A
-  ... | just _ = fieldPrefix (suc locals) B
-  ... | nothing = nothing
-  fieldPrefix locals t with smaller (locals + visible) t
-  ... | just _ = just visible
-  ... | nothing = atSelf locals t
+  fieldPrefix locals t with classify (locals + visible) width t
+  ... | no _ = nothing
+  ... | yes (ordinary _) = just visible
+  ... | yes (recursive c) = just (prefix visible locals c)
 
   -- A product inside a field stays one function-valued field.
   inspect : Nat → Nat → Term → Maybe Nat
@@ -306,8 +382,10 @@ module RecordedParameters where
 
   -- Within the callback: x, tag, self, z, N. The stored callback returns
   -- a child at x. The constructor result uses z as its index.
+  stepField : Nat → Term
+  stepField p = Pi (var 3) (at 2 p 0)
   step : Nat → Header
-  step p = bind (Pi (var 3) (at 2 p 0)) (result (at 2 1 3))
+  step p = bind (stepField p) (result (at 2 1 3))
   stepType = Pi (var 2) (Pi (Pi (var 3) (at 2 1 0)) (at 2 1 3))
   run : Header → Result Callables
   run c = replayCore 0 inputs h 1 (c ∷ [])

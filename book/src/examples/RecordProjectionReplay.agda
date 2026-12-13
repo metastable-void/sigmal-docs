@@ -254,11 +254,15 @@ module OpenPositions where
   wrong-child = refl
 
   module Generated where
-    open import FunctionTyping using (Valid; _⊢_∶_; typeFormed; convert; local)
-    open import FunctionChecking using (Typed; yes; no; module ReplayEvidence)
+    open import FunctionTyping using (Valid; _⊢_∶_; typeFormed; Formed; convert; local)
+    open import FunctionChecking using (yes; no; module ReplayEvidence)
     open ReplayEvidence using (checked)
     open import FunctionNormalization using (answer; complete; exhausted)
-    import FunctionChildren as H
+    import IndexedChildren as H
+    import FamilyConstructors as C
+    open import FunctionNormalization using (natEq)
+    open import Agda.Builtin.Nat using (_+_)
+    open import ConstructorExport using (arity)
 
     -- The fixture takes a parameter context. No local can stand for the family.
     parameters : Context → Bool
@@ -266,32 +270,60 @@ module OpenPositions where
     parameters (param Δ _) = parameters Δ
     parameters (local _ _ _) = false
 
-    build : ∀ {Δ i M rec f F} → Nat → Valid Δ → Δ ⊢ rec ∶ H.Rec (var i) M → Δ ⊢ f ∶ F →
-            Attempt (Maybe (Σ Term (Typed Δ)))
-    build {i = i} {M} {rec} {f} k g u v with WithBudget.service k g (typeFormed g v)
-    ... | exhausted _ = pending
-    ... | complete (answer F p _ eq) with H.classify i F
-    ...   | no _ = invalid
-    ...   | yes (H.ordinary _) = done nothing
-    ...   | yes (H.recursive {h = h} c _) =
-      done (just (H.hypTerm h M rec f , H.hypType h M f ,
-                  H.correct {M = M} c g u (convert v p eq)))
+    -- A method type needs only the motive. Supply the recursor at computation time.
+    record Hypothesis (Δ : Context) (R : Term) : Set where
+      constructor hypothesis
+      field
+        type : Term
+        formed : Formed Δ type
+        supply : ∀ {rec} → Δ ⊢ rec ∶ R → Σ Term (λ t → Δ ⊢ t ∶ type)
 
-    -- The field is newest. The recursor, motive and tree occupy consecutive slots.
-    checkField : Nat → Context → Nat → Term → Attempt (Maybe Bool)
-    checkField k Δ i wanted with parameters Δ
+    build : ∀ {Δ M f F j} → Nat → ∀ p l ix → Valid Δ → Δ ⊢ H.family p l ∶ signature ix →
+            Δ ⊢ M ∶ H.motiveTy ix (H.family p l) j → Δ ⊢ f ∶ F →
+            Attempt (Maybe (Hypothesis Δ (H.recTy ix (H.family p l) M)))
+    build {M = M} {f} {j = j} k p l ix g t m v with WithBudget.service k g (typeFormed g v)
+    ... | exhausted _ = pending
+    ... | complete (answer F sort _ eq) with C.classify (l + p) (p + arity ix) F
+    ...   | no _ = invalid
+    ...   | yes (C.ordinary _) = done nothing
+    ...   | yes (C.recursive {h = h} c) with natEq (C.prefix p l c) p
+    ...     | no _ = invalid
+    ...     | yes same =
+      let xs = H.indices p c
+          module G = H.Generate h ix xs g (convert v sort eq) t
+                       (sym (H.length-indices p (arity ix) c)) (H.endpoint p (arity ix) l c same)
+      in done (just (hypothesis (H.hypType h xs M f) (G.formed {j = j} m)
+                       λ {rec} r → H.hypTerm h xs M rec f , G.correct {M = M} r))
+
+    -- The field is newest. The motive precedes it and follows the parameters.
+    plan : Nat → ∀ Δ m p ix → Attempt (Maybe (Hypothesis Δ (H.recTy ix (H.family p (suc m)) (var m))))
+    plan k Δ zero p ix = invalid
+    plan k Δ m@(suc _) p ix with parameters Δ
     ... | false = invalid
     ... | true =
-      let T = var (suc (suc i))
-          M = var (suc i)
-      in andThen (decision (WithBudget.replay k Δ (H.Rec T M) (var i))) λ { (checked g _ r) →
-         andThen (decision (WithBudget.infer k g (var 0))) λ { (_ , p) →
-         andThen (build {M = M} k g r p) verify } }
+      let T = H.family p (suc m)
+      in andThen (decision (WithBudget.replay k Δ (signature ix) T)) λ { (checked g _ t) →
+         andThen (decision (WithBudget.replay k Δ (H.motiveTy ix T 0) (var m))) λ { (checked _ _ motive) →
+         andThen (decision (WithBudget.infer k g (var 0))) λ { (_ , v) →
+         build {j = 0} k p (suc m) ix g t motive v } } }
+
+    -- In the computation test the recursor immediately follows the motive.
+    checkIndexed : Nat → Context → Nat → Nat → Header → Term → Attempt (Maybe Bool)
+    checkIndexed k Δ zero p ix wanted = invalid
+    checkIndexed k Δ i@(suc _) p ix wanted =
+      andThen (decision (WithBudget.replay k Δ R (var i))) λ { (checked _ _ r) →
+      andThen (plan k Δ (suc i) p ix) (verify r) }
       where
-        verify : Maybe (Σ Term (Typed Δ)) → Attempt (Maybe Bool)
-        verify nothing = done nothing
-        verify (just (t , A , _)) =
-          andThen (acceptsType k Δ A wanted and typed k Δ wanted t) λ b → done (just b)
+        R = H.recTy ix (H.family p (suc (suc i))) (var (suc i))
+        verify : Δ ⊢ var i ∶ R → Maybe (Hypothesis Δ R) → Attempt (Maybe Bool)
+        verify _ nothing = done nothing
+        verify r (just h) =
+          let t = fst (Hypothesis.supply h r)
+          in andThen (acceptsType k Δ (Hypothesis.type h) wanted and typed k Δ wanted t)
+               λ b → done (just b)
+
+    checkField : Nat → Context → Nat → Term → Attempt (Maybe Bool)
+    checkField k Δ i = checkIndexed k Δ i 0 (result (U 0))
 
     directGoal = App (var 2) (var 0)
     straight : checkField 0 (param calls (var 2)) 1 directGoal ≡ done (just true)
@@ -359,5 +391,94 @@ module OpenPositions where
     double-negative : checkField 0 (param calls double) 1 directGoal ≡ invalid
     double-negative = refl
 
-    nested-family : checkField 0 (param family nested) 2 directGoal ≡ invalid
+    nested-family : checkField 0 (param family nested) 2 (App (var 3) (var 0)) ≡ invalid
     nested-family = refl
+
+    distinct-slots : checkField 0 (param calls (var 2)) 0 directGoal ≡ invalid
+    distinct-slots = refl
+
+    module TwoParameters where
+      -- D : (A B : U 0) → A → U 0. No recursor is present.
+      d = Pi (U 0) (Pi (U 0) (Pi (var 1) (U 0)))
+      base = param (param (param nil d) (U 0)) (U 0)
+      ix : Nat → Header
+      ix a = bind (var a) (result (U 0))
+      withM = param base (H.motiveTy (ix 1) (H.family 2 0) 0)
+      callback : Nat → Nat → Term
+      callback a b = Pi (var a) (App (App (App (var 4) (var (suc a))) (var (suc b))) (var 0))
+      expected = Pi (var 3) (App (App (var 2) (var 0)) (child 0))
+      method : Nat → Nat → Attempt Bool
+      method a b =
+        let Δ = param withM (callback a b)
+        in andThen (plan 0 Δ 1 2 (ix 3)) λ where
+          nothing → invalid
+          (just h) → acceptsType 0 Δ (Hypothesis.type h) expected
+
+      ordered : method 2 1 ≡ done true
+      ordered = refl
+      swapped-forms : typed 0 withM (U 0) (callback 1 2) ≡ done true
+      swapped-forms = refl
+      swapped-parameters : method 1 2 ≡ invalid
+      swapped-parameters = refl
+
+    module Tagged where
+      open C.RecordedParameters using (tagScope; at; stepField)
+      index : Nat → Header
+      index n = bind (var n) (result (U 0))
+
+      -- D tag : N → U 0. The parent is at z, the callback returns a child at k.
+      withM = param tagScope (H.motiveTy (index 3) (H.family 1 0) 0)
+      withRec = param withM (H.recTy (index 4) (H.family 1 1) (var 0))
+      callback : Nat → Attempt (Maybe Bool)
+      callback p = checkIndexed 0 (param withRec (ren suc (ren suc (stepField p)))) 1 1 (index 6)
+                     (Pi (var 6) (App (App (var 3) (var 0)) (child 0)))
+
+      at-k : callback 1 ≡ done (just true)
+      at-k = refl
+
+      changed-tag : callback 0 ≡ invalid
+      changed-tag = refl
+
+      -- When inferring the split, D k k prevents even tag from being uniform.
+      changing : C.Occurrences.fieldPrefix 2 2 0 (ren suc (stepField 0)) ≡ just 0
+      changing = refl
+
+      missing-index : C.Occurrences.fieldPrefix 2 1 0 (App (var 1) (var 0)) ≡ nothing
+      missing-index = refl
+
+      -- Even an index of the right type cannot mention D.
+      withPack = param withRec (Pi (Pi (var 5) (Pi (var 6) (U 0))) (var 6))
+      hidden = App (App (var 4) (var 3)) (App (var 0) (var 4))
+      well-typed : typed 0 withPack (U 0) hidden ≡ done true
+      well-typed = refl
+      hiddenGoal = App (App (var 3) (App (var 1) (var 5))) (var 0)
+      self-in-index : checkIndexed 0 (param withPack hidden) 2 1 (index 7) hiddenGoal ≡ invalid
+      self-in-index = refl
+
+      -- An earlier constructor field k supplies the index of a direct child.
+      direct = param (param withRec (var 5)) (at 4 3 0)
+      at-earlier-field : checkIndexed 0 direct 2 1 (index 7) (App (App (var 3) (var 1)) (var 0))
+                         ≡ done (just true)
+      at-earlier-field = refl
+
+    module Dependent where
+      -- D : (s : Shape) → P s → U 0. Both indices are bound by the callback.
+      ix : Nat → Header
+      ix n = bind (var n) (bind (App (var n) (var 0)) (result (U 0)))
+      withD = param table (signature (ix 1))
+      withM = param withD (H.motiveTy (ix 2) (var 0) 0)
+      withRec = param withM (H.recTy (ix 3) (var 1) (var 0))
+      fieldType = Pi (var 4) (Pi (App (var 4) (var 0)) (C.RecordedParameters.at 4 1 0))
+      expected = Pi (var 5) (Pi (App (var 5) (var 0))
+                   (App (C.RecordedParameters.at 4 1 0) (applied 1 0)))
+      two-indices : checkIndexed 0 (param withRec fieldType) 1 0 (ix 5) expected ≡ done (just true)
+      two-indices = refl
+
+    module Substitution where
+      open FunctionBinders using (subHeader)
+      -- Replacing T by D tag keeps only k in the index list of T k.
+      callback = bind (var 3) (result (App (var 1) (var 0)))
+      replaceT = single (App (var 1) (var 0))
+      still-one : H.at (subHeader replaceT callback) (var 0 ∷ []) (App (var 1) (var 0))
+                  ≡ C.RecordedParameters.at 2 1 0
+      still-one = H.sub-child replaceT callback (var 0 ∷ []) (var 0) refl

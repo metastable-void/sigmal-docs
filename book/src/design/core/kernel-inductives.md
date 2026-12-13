@@ -464,9 +464,11 @@ The [finite replay](../../examples/RecordProjectionReplay.agda) keeps `T` as a f
 | `(λ X → Shape) T` | `Shape` | No hypothesis |
 | `(λ X → (X → X)) T` | `T → T` | Invalid domain |
 
-With no reduction steps available, the first check stays unfinished. For each product the [decision procedure](../../examples/FunctionChildren.agda) proves that the whole domain can be written without the variable `T`, then checks the codomain under the binder. The final result must either omit `T` too or be exactly `T`. These cases are disjoint. Both `(T → Shape) → T` and `G T` for an unknown type constructor `G` fail, even though both can be well-formed types.
+With no reduction steps available, the first check stays unfinished. For each product the [field checker](../../examples/FamilyConstructors.agda) proves that the whole domain omits the family variable, then checks the codomain under the binder. Both `(T → Shape) → T` and `G T` for an unknown type constructor `G` fail, even though both can be well-formed types.
 
-The fixture binds only parameters and works at fixed finite universe levels. The declaration checker must still verify the uniform arguments and identify the family binder. Field types containing structural records or indexed children need the corresponding rules above.
+For an indexed family, the same check ends in one of two ways. A result that omits the family gives no child. A recursive result must apply the family variable to exactly the arguments required by the header. Each argument must itself omit the family. The checker compares the leading arguments with the parameters in scope. When inferring the split, the first disagreement limits the uniform prefix. When replaying a recorded split, any disagreement within that prefix invalidates the declaration.
+
+The finite replay keeps the family variable rigid in a context of parameters. It checks the supplied split at each recursive occurrence and uses the remaining arguments as the [child’s indices](#which-indices-reach-the-hypothesis). For example, even if `pack D : Nat`, the field type `D tag (pack D)` fails because its index mentions `D`.
 
 ### Generating the branch hypotheses
 
@@ -484,11 +486,27 @@ Fix the parameters of a family `T` with no indices. Let `M : T → U j` be the m
 
 When the recursor `rec : (t : T) → M t` reduces at that constructor, the branch receives `λ x y → rec (f x y)`. In both constructions, introducing an argument moves references to the surrounding fields under a new binder. Each application supplies the newest variable to the function built so far.
 
-The [Agda proof](../../examples/FunctionChildren.agda) covers any number of arguments, including a direct child with none. It proves that the hypothesis type forms, that the generated term checks at this type, and that substituting earlier fields before generation gives the same type and term as substituting afterwards. The proof uses the [finite function rules](kernel.md#kernel-terms-for-functions-and-local-definitions) with a valid surrounding context.
+The [function proof](../../examples/FunctionChildren.agda) handles any number of arguments, including a direct child with none. Even if two arguments have the same type, reversing them can change the result. The [replay](../../examples/RecordProjectionReplay.agda) accepts `λ x y → rec (f y x)` at a type ending in `M (f y x)` and rejects it at a type ending in `M (f x y)` for an unknown motive.
 
-The checker [derives the argument list](#finding-children-in-a-checked-field-type) from the normalized field type. Even if both arguments have the same type, reversing them can change the result. The [replay](../../examples/RecordProjectionReplay.agda) accepts `λ x y → rec (f y x)` at a type ending in `M (f y x)` and rejects it at a type ending in `M (f x y)` for an unknown motive.
+#### Which indices reach the hypothesis?
 
-The typing proof assumes the same recursor at every child. The checker tests positivity at the declaration while the family binder is still rigid. The substitution proof carries the generated type and term into the new context. Justifying structural recursion and handling paths through record fields are separate steps.
+In [`D.Step`](#replaying-the-recorded-split), the field `children : (k : Nat) → D tag k` gives a child at each `k`. The constructor itself returns a value at zero. Fix `tag` in the motive `M` and recursor `rec`.
+
+| Part of the branch | After fixing `tag` |
+| --- | --- |
+| Hypothesis type | `(k : Nat) → M k (children k)` |
+| Argument supplied by the recursor | `λ k → rec k (children k)` |
+| Branch conclusion | `M 0 (D.Step tag children)` |
+
+Read the indices from the [checked occurrence](#finding-children-in-a-checked-field-type) under all the field’s argument binders. Pass them in order to the motive or recursor before passing the child. For example, if a callback for another family returns `F s x` where `s : Shape` and `x : P s` are both indices, supplying `s` determines the type expected for `x`. The typing of the family application justifies both arguments.
+
+Keep the split when substituting earlier fields. If `T k` has one index and a substitution replaces `T` by `D tag`, the result `D tag k` still has just `k` as its index. Apply the substitution to each saved index under the field’s argument binders. Recounting applications in the result could pass `tag` to the motive a second time.
+
+The [indexed proof](../../examples/IndexedChildren.agda) uses the [finite function rules](kernel.md#kernel-terms-for-functions-and-local-definitions). Given a well-typed motive, it proves that the hypothesis type forms. Given a recursor of the required type, it proves that the generated term checks at that type. Both constructions commute with substitution. The proof assumes a valid context and a checked split.
+
+For `E : (A : U 0) → (B : U 0) → A → U 0`, fix `A` and `B`. The [replay](../../examples/RecordProjectionReplay.agda) forms the hypothesis type with only the motive in scope. It accepts a callback returning `E A B x` for `x : A`. A callback returning `E B A y` for `y : B` also has a well-formed type, but fails the parameter check.
+
+The declaration and branch checks each examine the normalized field type in their own context. They share the occurrence check. A general proof relating the two contexts after removing the source index binders and inserting the motive remains open. Generating terms for paths through records and justifying structural recursion are separate obligations.
 
 ### Recursive children inside nested fields
 

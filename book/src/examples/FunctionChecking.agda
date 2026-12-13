@@ -72,6 +72,13 @@ callParts : ∀ {Γ f a T} → Γ ⊢ App f a ∶ T → Applied Γ f a
 callParts (apply′ f x) = call _ _ f x
 callParts (convert p _ _) = callParts p
 
+-- Recover the argument at the domain of any checked type of the operator.
+argumentAt : ∀ {Γ f x A B R i} → Γ ⊢ A ∶ U i → Γ ⊢ f ∶ Pi A B →
+             Γ ⊢ App f x ∶ R → Γ ⊢ x ∶ A
+argumentAt a f p with callParts p
+... | call _ _ op x with localPiInjective (unique op f)
+...   | both eq _ = convert x a eq
+
 record LetParts (Γ : Context) (A v t : Term) : Set where
   pattern
   constructor definition
@@ -160,12 +167,8 @@ module Rules where
   checkArgument {Γ} {f} {a} {A} g opProof possible with productParts (formation (typeFormed g opProof))
   ... | both dom _ = require (checking g dom possible) needed (λ x → prove (_ , apply′ opProof x))
     where
-      convertArgument : Applied Γ f a → Γ ⊢ a ∶ A
-      convertArgument (call _ _ h x) with localPiInjective (unique h opProof)
-      ... | both eq _ = convert x (formation dom) eq
-
       needed : Typed Γ (App f a) → Γ ⊢ a ∶ A
-      needed (_ , p) = convertArgument (callParts p)
+      needed (_ , p) = argumentAt (formation dom) opProof p
 
   left : ∀ {A B : Set} → Both A B → A
   left (both a b) = a

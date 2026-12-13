@@ -11,7 +11,7 @@ Fix `A : (U 0)`. For `n : Nat` and `xs : Vec A n`, let `P n xs : (U ℓ)`. Each 
 | `Nil` | `P 0 Nil` |
 | `Cons` | For `k : Nat`, `a : A`, `tail : Vec A k`, and `ih : P k tail`, return `P (S k) (Cons k a tail)`. |
 
-With these branches, write `V n xs` for the eliminator. Its type is `P n xs`.
+With these branches, write `V n xs` for the eliminator. Its type is `P n xs`. The field type `Vec A k` supplies `k` to the recursive call. Only the branch conclusion uses `S k`. The same [index rule](kernel-inductives.md#which-indices-reach-the-hypothesis) applies when a callback selects the child.
 
 ```text
 V 0 Nil                    → nilBranch
