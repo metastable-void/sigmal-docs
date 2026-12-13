@@ -174,6 +174,21 @@ cat >> SourceRun.agda <<'AGDA'
   wrong-domain : replayReading zeroFirst 3 changed same-declarations ≡ just rejected
   wrong-domain = refl
 
+module ImportClaims where
+  badWitness unused badBody : Reading
+AGDA
+./proof-package --import-checks >> SourceRun.agda
+cat >> SourceRun.agda <<'AGDA'
+
+  wrong-witness : checkReadingAt 3 badWitness (U 1) ≡ ready rejected
+  wrong-witness = refl
+
+  unused-control : checkReadingAt 3 unused (U 1) ≡ ready accepted
+  unused-control = refl
+
+  unused-body : checkReadingAt 3 badBody (U 1) ≡ ready rejected
+  unused-body = refl
+
 module Premises where
   given function guessed narrowed omitted zeroUse oneUse : Reading
 AGDA

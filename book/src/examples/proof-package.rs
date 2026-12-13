@@ -454,6 +454,12 @@ fn app(f: Item, args: Vec<Item>) -> Item {
     args.into_iter().fold(f, |f, a| node(5, vec![f, a]))
 }
 
+fn bytes(item: &Item) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode(item, &mut out);
+    out
+}
+
 /// The closed identity proof as a library package and a client that imports it.
 fn split_identity() -> (Vec<u8>, Vec<u8>) {
     let Array(mut library) = decode(&closed_identity()).unwrap() else { unreachable!() };
@@ -844,6 +850,47 @@ fn literal_checks() -> String {
     module
 }
 
+// The root keeps its own claim and evidence, and every imported declaration.
+fn import_checks() {
+    let (base, client) = split_identity();
+    let Array(mut lib) = decode(&base).unwrap() else { unreachable!() };
+    let Array(mut root) = decode(&client).unwrap() else { unreachable!() };
+    let pin = |root: &[Item], source: &[u8]| {
+        let mut pinned = root.to_vec();
+        pinned[3] = Array(vec![Bytes(sha256(source).to_vec())]);
+        bytes(&Array(pinned))
+    };
+    let emit = |name: &str, input: &[u8]| {
+        println!("  {name} = {}", to_agda(&read(input).unwrap()).unwrap());
+    };
+
+    // Same claim U 1. Replace the final witness U 0 by U 1.
+    let mut wrong = lib.clone();
+    wrong[7] = wrong[6].clone();
+    let wrong = bytes(&Array(wrong));
+    assert!(link(&client, &|_| Some(wrong.clone())).unwrap_err().contains("digest differs"));
+    emit("badWitness", &link(&wrong, &|_| None).unwrap());
+    let used = link(&pin(&root, &wrong), &|_| Some(wrong.clone())).unwrap();
+    assert_eq!(used, closed_identity());
+
+    // The client now proves U 0 : U 1 without mentioning identity.
+    root[6..].clone_from_slice(&lib[6..]);
+    let unused = |name, source: &[u8]| {
+        let middle = pin(&root, source);
+        let top = pin(&root, &middle);
+        let resolve = |digest: &[u8]| [middle.as_slice(), source].into_iter()
+            .find(|b| sha256(b) == digest).map(<[u8]>::to_vec);
+        let joined = link(&middle, &resolve).unwrap();
+        assert_eq!(joined, source);
+        assert_eq!(link(&top, &resolve).unwrap(), joined);
+        emit(name, &joined);
+    };
+    unused("unused", &base);
+    let Array(changed) = decode(&identity_with_domain(1)).unwrap() else { unreachable!() };
+    lib[5] = changed[5].clone();
+    unused("badBody", &bytes(&Array(lib)));
+}
+
 // Pass a local definition to the imported theorem, then check the joined claim.
 fn premise_clients(producer: &[u8]) {
     let family = |i| node(14, vec![Uint(0), Uint(i)]);
@@ -878,6 +925,9 @@ fn premise_clients(producer: &[u8]) {
 mod records;
 
 fn main() {
+    if std::env::args().any(|a| a == "--import-checks") {
+        return import_checks();
+    }
     if std::env::args().any(|a| a == "--record-checks") {
         return records::checks();
     }
@@ -1024,12 +1074,6 @@ fn main() {
 #[cfg(any(test, proof_positions_wasm))]
 mod tests {
     use super::*;
-
-    fn bytes(item: &Item) -> Vec<u8> {
-        let mut out = Vec::new();
-        encode(item, &mut out);
-        out
-    }
 
     #[test]
     fn one_encoding_for_each_value() {

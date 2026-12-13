@@ -512,6 +512,23 @@ The result of a successful link is a package with no imports. The kernel then ch
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
 
+#### Which claims did replay check?
+
+A successful replay establishes the [requested theorem](#checking-the-theorem-the-caller-asked-for) for the root package. It checks every declaration in the joined lists, even one that the root never uses. To give clients a theorem they can refer to, export it as a definition with a checked body. An import’s final claim and evidence pass the scope check and then drop out of the linked package.
+
+Consider the identity library. Its own final claim is `U 1`, with evidence `U 0`. Keep the claim fixed and change only the evidence to `U 1`. The new term is closed, but `U 1` has type `U 2`. The library fails replay as a root. A client pinned to the new digest can still use `identity`. Linking produces the same 195 bytes as the original closed proof. Replaying those bytes says nothing about the library’s separate final claim.
+
+| Change to the library | Where the change matters |
+| --- | --- |
+| An unbound variable in the final claim | The scope check fails even through an intermediate import. |
+| The well-scoped evidence `U 1` for the claim `U 1` | Replaying the library rejects the evidence. The identity client still checks. |
+| [Omit the body](#when-a-library-omits-a-definitions-body) of `identity` | Linking succeeds. The first profile lacks evidence for a closed replay. |
+| Change the first lambda’s domain in `identity` to `U 1` and keep its declared type | The kernel rejects the definition, even in a client that never calls it. |
+
+In each case the importer pins the new library digest. Supplying the changed bytes under the old digest stops replay at the digest check.
+
+For the last case the [Rust fixture](../examples/proof-package.rs) links a client whose entire proof is `U 0 : U 1`. It checks that direct and indirect imports give identical linked bytes. The [Agda replay](core/kernel.md#reading-the-proof-from-sigmal-source) accepts this client with the original definition and rejects it with the changed domain. The requested type stays `U 1` in both runs.
+
 #### Checking lengths and positions on a 32-bit host
 
 On wasm32, narrowing `2^32` to the low 32 bits gives zero. An unchecked conversion could silently select the first import. The [package test](../examples/proof-package.rs) runs the same cases on the [development host](implementation-gaps.md#running-the-rust-fixtures) and in [32-bit Wasm](embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host). It first links the identity client and its library and compares the result with the original 195-byte package.
