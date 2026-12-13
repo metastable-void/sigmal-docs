@@ -4,7 +4,7 @@ open import Agda.Builtin.Bool using (Bool)
 module RawTyping (records : Bool) where
 
 open import RawTerms records
-open import RawConversion records using (U; Both; both; equal; universeInjective; Absent; Select; pick; pickWalk)
+open import RawConversion records using (U; Both; both; equal; universeInjective; Empty; Absent; miss; Select; pick; pickWalk)
 open import RawDefinitions records
 
 data Context : Set where
@@ -284,3 +284,59 @@ betaTyped {a = a} g (apply′ f x) with lambdaParts f | productParts (formation 
 ... | both domains codomains = convert
   (substitute (argument (convert x sortA (reverse domains))) t)
   (substitute (argument x) sortD) (substIn (single a) (supply a) codomains)
+
+-- A row with distinct keys cannot select the same key again in its tail.
+absentField : ∀ {e h Γ r k ks R i A} → Row h Γ ks R i →
+              (∀ {j B} → Field e r j R B → Γ ⊢ Get e j r ∶ B) →
+              Field e r k R A → Absent k ks → Empty
+absentField (column _ _ _) typed head (miss n _) = n refl
+absentField (column _ _ b) typed (next p) (miss _ a) =
+  absentField (subRow (argument (typed head)) b) (λ q → typed (next q)) p a
+
+uniqueField : ∀ {e h h′ Γ r k ks js R S i j A B} →
+              Row h Γ ks R i → (∀ {l C} → Field e r l R C → Γ ⊢ Get e l r ∶ C) → Field e r k R A →
+              Row h′ Γ js S j → (∀ {l C} → Field e r l S C → Γ ⊢ Get e l r ∶ C) → Field e r k S B →
+              In (env Γ) R S → In (env Γ) A B
+uniqueField _ _ head _ _ head eq with splitRow eq
+... | both _ (both types _) = types
+uniqueField _ _ head (column n _ b) t (next q) eq with splitRow eq
+... | both refl _ with absentField (subRow (argument (t head)) b) (λ p → t (next p)) q n
+...   | ()
+uniqueField (column n _ b) t (next p) _ _ head eq with splitRow eq
+... | both refl _ with absentField (subRow (argument (t head)) b) (λ q → t (next q)) p n
+...   | ()
+uniqueField (column _ _ b) t (next p) (column _ _ d) u (next q) eq with splitRow eq
+... | both refl (both _ tails) =
+  uniqueField (subRow (argument (t head)) b) (λ v → t (next v)) p
+              (subRow (argument (u head)) d) (λ v → u (next v)) q
+              (substIn (single _) (supply _) tails)
+
+-- For this annotated grammar every term has at most one type up to conversion.
+lookupUnique : ∀ {Γ i A B} → Lookup Γ i A → Lookup Γ i B → A ≡ B
+lookupUnique hereP hereP = refl
+lookupUnique hereD hereD = refl
+lookupUnique (skipP p) (skipP q) = cong (ren suc) (lookupUnique p q)
+lookupUnique (skipD p) (skipD q) = cong (ren suc) (lookupUnique p q)
+
+mutual
+  unique : ∀ {Γ t A B} → Γ ⊢ t ∶ A → Γ ⊢ t ∶ B → In (env Γ) A B
+  unique (convert p _ eq) q = trans (reverse eq) (unique p q)
+  unique p (convert q _ eq) = trans (unique p q) eq
+  unique (variable′ p) (variable′ q) = raw (equality (lookupUnique p q))
+  unique (universe′ _) (universe′ _) = raw equal
+  unique (product a b) (product c d)
+    with universeInjective (expanded (unique a c)) | universeInjective (expanded (unique b d))
+  ... | refl | refl = raw equal
+  unique (lambda _ _ _) (lambda _ _ _) = raw equal
+  unique (apply′ {a = a} f _) (apply′ g _) with localPiInjective (unique f g)
+  ... | both _ results = substIn (single a) (supply a) results
+  unique (let′ {v = v} _ _ t) (let′ _ _ u) = substIn (single v) (discharge v) (unique t u)
+  unique (literal′ _ _ _ _ _) (literal′ _ _ _ _ _) = raw equal
+  unique (get′ h r p) (get′ g s q) = uniqueField h (get′ h r) p g (get′ g s) q (unique r s)
+  unique (table′ h) (table′ g) with uniqueLevel h g
+  ... | refl = raw equal
+
+  uniqueLevel : ∀ {e h Γ ks js R i j} → Row e Γ ks R i → Row h Γ js R j → i ≡ j
+  uniqueLevel emptyRow emptyRow = refl
+  uniqueLevel (column _ a b) (column _ c d) =
+    cong₂ maxN (universeInjective (expanded (unique a c))) (uniqueLevel b d)

@@ -9,15 +9,6 @@ open import RawConversion true
 open import RawDefinitions true
 open import RawTyping true
 
--- A declaration can reduce inside the field type or under its binder.
-data FromCons (k : Nat) (A B : Term) : Term → Set where
-  parts : ∀ {C D} → Steps A C → Steps B D → FromCons k A B (RCons on k C D)
-
-consSteps : ∀ {k A B t} → Steps (RCons on k A B) t → FromCons k A B t
-consSteps stop = parts stop stop
-consSteps (keep (p ▸ q ▸ done) then ps) with consSteps ps
-... | parts a b = parts (p then a) (q then b)
-
 nilSteps : ∀ {t} → Steps (RNil on) t → t ≡ RNil on
 nilSteps stop = refl
 nilSteps (keep done then ps) = nilSteps ps
@@ -26,14 +17,6 @@ disjoint : ∀ {Γ k A B} → In Γ (RNil on) (RCons on k A B) → Empty
 disjoint p with commonReduct (expanded p)
 ... | meet _ a b with nilSteps a | consSteps b
 ...   | () | parts _ _
-
-split : ∀ {Γ k j A B C D} → In Γ (RCons on k A B) (RCons on j C D) →
-        Both (k ≡ j) (Both (In Γ A C) (In (assume Γ) B D))
-split {Γ} p with commonReduct (expanded p)
-... | meet _ a b with consSteps a | consSteps b
-...   | parts a b | parts c d = both refl
-  (both (fromExpanded (chain (fromSteps a) (back (fromSteps c))))
-        (fromExpanded {Γ = assume Γ} (chain (fromSteps b) (back (fromSteps d)))))
 
 -- The initializer and the projection can specialize different convertible tails.
 advance : ∀ {Γ js xs k B D} T (p : Select k js) → In (assume Γ) B D →
@@ -52,9 +35,9 @@ selected T complete head eq _ with disjoint eq
 ... | ()
 selected T complete (next _) eq _ with disjoint eq
 ... | ()
-selected T (value q v rest) head eq (atLevel _ a) with split eq
+selected T (value q v rest) head eq (atLevel _ a) with splitRow eq
 ... | both refl (both types _) = q , convert v a types
-selected {xs = xs} T (value q v rest) (next f) eq a with split eq
+selected {xs = xs} T (value q v rest) (next f) eq a with splitRow eq
 ... | both refl (both _ tails) = selected T rest f (advance {xs = xs} T q tails) a
 
 -- Peel conversions off the receiver. Its annotation must convert to the row

@@ -232,3 +232,20 @@ localLam {Γ} {A} {B} {t} {C} {D} p q r = fromExpanded
                          (λ z → keep (stay _ ▸ stay _ ▸ z ▸ done)) (expanded r))))
   where
     insideTerm = sub (expand (assume Γ))
+
+-- A declaration can reduce inside the field type or under its binder.
+data FromCons (e : Enabled records) (k : Nat) (A B : Term) : Term → Set where
+  parts : ∀ {C D} → Steps A C → Steps B D → FromCons e k A B (RCons e k C D)
+
+consSteps : ∀ {e k A B t} → Steps (RCons e k A B) t → FromCons e k A B t
+consSteps stop = parts stop stop
+consSteps (keep (p ▸ q ▸ done) then ps) with consSteps ps
+... | parts a b = parts (p then a) (q then b)
+
+splitRow : ∀ {Γ e h k j A B C D} → In Γ (RCons e k A B) (RCons h j C D) →
+        Both (k ≡ j) (Both (In Γ A C) (In (assume Γ) B D))
+splitRow {Γ} p with commonReduct (expanded p)
+... | meet _ a b with consSteps a | consSteps b
+...   | parts a b | parts c d = both refl
+  (both (fromExpanded (chain (fromSteps a) (back (fromSteps c))))
+        (fromExpanded {Γ = assume Γ} (chain (fromSteps b) (back (fromSteps d)))))

@@ -9,7 +9,8 @@ open import LocalDefinitions
 open import Agda.Builtin.Bool using (false)
 open import RawTyping false public hiding (Covers; Field; head; next; renameField; subField; Row; emptyRow;
                                           column; Entries; complete; value; table′; literal′; get′;
-                                          renameRow; renameEntries; subRow; subEntries; fieldFormed)
+                                          renameRow; renameEntries; subRow; subEntries; fieldFormed;
+                                          absentField; uniqueField; uniqueLevel)
 open Assigns
 open Formed
 
@@ -122,26 +123,6 @@ preserve g l@(let′ {B = B} a x t) (letValue p) = convert
   (let′ a (preserve g x p) (changeLocal a (raw equal) (asEquation p) t))
   (formation (typeFormed g l)) (instantiateEq B (reverse (asEquation p)))
 preserve g (let′ a x t) (insideLet p) = let′ a x (preserve (local✓ g a x) t p)
-
--- For this annotated grammar every term has at most one type up to conversion.
-lookupUnique : ∀ {Γ i A B} → Lookup Γ i A → Lookup Γ i B → A ≡ B
-lookupUnique hereP hereP = refl
-lookupUnique hereD hereD = refl
-lookupUnique (skipP p) (skipP q) = cong (ren suc) (lookupUnique p q)
-lookupUnique (skipD p) (skipD q) = cong (ren suc) (lookupUnique p q)
-
-unique : ∀ {Γ t A B} → Γ ⊢ t ∶ A → Γ ⊢ t ∶ B → In (env Γ) A B
-unique (convert p _ eq) q = trans (reverse eq) (unique p q)
-unique p (convert q _ eq) = trans (unique p q) eq
-unique (variable′ p) (variable′ q) = raw (equality (lookupUnique p q))
-unique (universe′ _) (universe′ _) = raw equal
-unique (product a b) (product c d)
-  with universeInjective (expanded (unique a c)) | universeInjective (expanded (unique b d))
-... | refl | refl = raw equal
-unique (lambda _ _ _) (lambda _ _ _) = raw equal
-unique (apply′ {a = a} f _) (apply′ g _) with localPiInjective (unique f g)
-... | both _ results = substIn (single a) (supply a) results
-unique (let′ {v = v} _ _ t) (let′ _ _ u) = substIn (single v) (discharge v) (unique t u)
 
 -- Under A : U 0, instantiate a dependent result and retain its outer A.
 smallIdentityType : Term
