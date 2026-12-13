@@ -174,6 +174,7 @@ impl<'a> Scope<'a> {
 
 #[derive(Debug)]
 struct Package {
+    profile: String,
     families: Vec<Vec<Item>>,
     definitions: Vec<Vec<Item>>,
     claim: Item,
@@ -182,7 +183,7 @@ struct Package {
 
 fn read(bytes: &[u8]) -> Checked<Package> {
     let package = decode(bytes)?;
-    let [Text(magic), Uint(1), Text(_profile), imports, families, definitions, claim, evidence] = list(&package)? else {
+    let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(&package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
@@ -217,7 +218,7 @@ fn read(bytes: &[u8]) -> Checked<Package> {
     }
     closed.term(claim)?;
     closed.term(evidence)?;
-    Ok(Package { families: seen, definitions: bodies, claim: claim.clone(), evidence: evidence.clone() })
+    Ok(Package { profile: profile.clone(), families: seen, definitions: bodies, claim: claim.clone(), evidence: evidence.clone() })
 }
 
 fn node(form: u64, fields: Vec<Item>) -> Item {
@@ -268,11 +269,20 @@ struct Base {
 }
 
 #[derive(Default)]
-struct Linked {
+struct Linked<'a> {
     families: Vec<Item>,
     definitions: Vec<Item>,
     placed: Vec<([u8; 32], Base)>,
-    profile: String,
+    profile: &'a str,
+}
+
+const MISSING_SITE: &str = "missing local site identity, so replay is incomplete";
+
+fn linked_key(k: &Item) -> Checked<Item> {
+    match list(key(k)?)? {
+        [Uint(3), _] => Err(MISSING_SITE.into()),
+        _ => Ok(k.clone()),
+    }
 }
 
 /// Rewrites a term's own and imported references to positions in the linked lists.
@@ -281,19 +291,21 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
     let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
     let entries = |items: &Item| -> Checked<Item> {
         let entry = |e: &Item| match list(e)? {
-            [k, t] => Ok(Array(vec![k.clone(), go(t)?])),
+            [k, t] => Ok(Array(vec![linked_key(k)?, go(t)?])),
             _ => Err("keyed entry expected".to_string()),
         };
         Ok(Array(list(items)?.iter().map(entry).collect::<Checked<_>>()?))
     };
-    let import = |i: &u64| imports.get(*i as usize).copied().ok_or("import reference out of scope".to_string());
+    let import = |i: &u64| usize::try_from(*i).ok().and_then(|n| imports.get(n)).copied()
+        .ok_or_else(|| "import reference out of scope".to_string());
     let family = |b: Base, n: &u64| if *n < b.families { Ok(Uint(b.family + n)) } else { Err("family reference out of scope".to_string()) };
     let eliminator = |f: Item, rest: &[Item]| -> Checked<Item> {
         let [level, parameters, motive, branches, indices, scrutinee] = rest else { return Err("eliminator expected".into()) };
         Ok(node(12, vec![f, level.clone(), each(parameters)?, go(motive)?, entries(branches)?, each(indices)?, go(scrutinee)?]))
     };
     Ok(match list(t)? {
-        [Uint(0 | 2 | 13), _] => t.clone(),
+        [Uint(0 | 2), _] => t.clone(),
+        [Uint(13), Uint(_)] => return Err(MISSING_SITE.into()),
         [Uint(19), ..] => t.clone(),
         [Uint(1), Uint(n)] if *n < own.definitions => node(1, vec![Uint(own.definition + n)]),
         [Uint(16), Uint(i), Uint(n)] if *n < import(i)?.definitions => node(1, vec![Uint(import(i)?.definition + n)]),
@@ -301,44 +313,46 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
         [Uint(form @ (3 | 4 | 5 | 6 | 20)), rest @ ..] => node(*form, rest.iter().map(go).collect::<Checked<_>>()?),
         [Uint(7), fields] => node(7, vec![entries(fields)?]),
         [Uint(8), ty, fields] => node(8, vec![go(ty)?, entries(fields)?]),
-        [Uint(9), record, k] => node(9, vec![go(record)?, k.clone()]),
+        [Uint(9), record, k] => node(9, vec![go(record)?, linked_key(k)?]),
         [Uint(18), zero, successor, n] => node(18, vec![go(zero)?, go(successor)?, n.clone()]),
         [Uint(10), Uint(n)] => node(10, vec![family(own, n)?]),
-        [Uint(11), Uint(n), k] => node(11, vec![family(own, n)?, k.clone()]),
+        [Uint(11), Uint(n), k] => node(11, vec![family(own, n)?, linked_key(k)?]),
         [Uint(12), Uint(n), rest @ ..] => eliminator(family(own, n)?, rest)?,
         [Uint(14), Uint(i), Uint(n)] => node(10, vec![family(import(i)?, n)?]),
-        [Uint(15), Uint(i), Uint(n), k] => node(11, vec![family(import(i)?, n)?, k.clone()]),
+        [Uint(15), Uint(i), Uint(n), k] => node(11, vec![family(import(i)?, n)?, linked_key(k)?]),
         [Uint(17), Uint(i), Uint(n), rest @ ..] => eliminator(family(import(i)?, n)?, rest)?,
         _ => return Err("unknown term form".into()),
     })
 }
 
-impl Linked {
+impl Linked<'_> {
     /// Places a package after its imports, once for each digest, and returns
     /// its base with its relinked claim and evidence.
-    fn place(&mut self, bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<(Base, Item, Item)> {
-        let package = decode(bytes)?;
-        let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(&package)? else {
+    fn place(&mut self, package: &Item, resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<(Base, Item, Item)> {
+        let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
             return Err("package header expected".into());
         };
         if magic != "sigmal-proof" {
             return Err("package header expected".into());
         }
-        if self.profile.is_empty() {
-            self.profile = profile.clone();
-        }
-        if *profile != self.profile {
+        if profile != self.profile {
             return Err("an import names another kernel profile".into());
         }
         let mut bases = Vec::new();
         for digest in list(imports)? {
             let Bytes(digest) = digest else { return Err("import digest expected".into()) };
-            let found = self.placed.iter().find(|p| p.0[..] == digest[..]).map(|p| p.1);
+            let digest: &[u8; 32] = digest.as_slice().try_into().map_err(|_| "expected a 32-byte import digest")?;
+            let found = self.placed.iter().find(|p| &p.0 == digest).map(|p| p.1);
             bases.push(match found {
                 Some(base) => base,
                 None => {
-                    let imported = resolve(digest).filter(|b| sha256(b)[..] == digest[..]);
-                    self.place(&imported.ok_or("an import is missing, so replay is incomplete")?, resolve)?.0
+                    let imported = resolve(digest).ok_or("an import is missing, so replay is incomplete")?;
+                    if sha256(&imported) != *digest {
+                        return Err("the import digest differs, so replay is incomplete".into());
+                    }
+                    let base = self.place(&decode(&imported)?, resolve)?.0;
+                    self.placed.push((*digest, base));
+                    base
                 }
             });
         }
@@ -356,24 +370,25 @@ impl Linked {
             let mut relinked = Vec::new();
             for constructor in list(constructors)? {
                 let [k, fields, result] = list(constructor)? else { return Err("constructor expected".into()) };
-                relinked.push(Array(vec![k.clone(), each(fields)?, go(result)?]));
+                relinked.push(Array(vec![linked_key(k)?, each(fields)?, go(result)?]));
             }
             self.families.push(Array(vec![each(binders)?, go(result)?, Array(relinked)]));
         }
         for definition in definitions {
             self.definitions.push(each(definition)?);
         }
-        self.placed.push((sha256(bytes), own));
         Ok((own, go(claim)?, go(evidence)?))
     }
 }
 
 /// Joins a package and its transitive imports into one package without imports.
 fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec<u8>> {
-    let mut linked = Linked::default();
-    let (_, claim, evidence) = linked.place(bytes, resolve)?;
+    let root = decode(bytes)?;
+    let Some(Text(profile)) = list(&root)?.get(2) else { return Err("package header expected".into()) };
+    let mut linked = Linked { profile, ..Linked::default() };
+    let (_, claim, evidence) = linked.place(&root, resolve)?;
     let package = Array(vec![
-        Text("sigmal-proof".into()), Uint(1), Text(linked.profile), Array(vec![]),
+        Text("sigmal-proof".into()), Uint(1), Text(profile.clone()), Array(vec![]),
         Array(linked.families), Array(linked.definitions), claim, evidence,
     ]);
     let mut out = Vec::new();
@@ -460,6 +475,9 @@ fn identity_with_domain(level: u64) -> Vec<u8> {
 
 /// Prints the package as the term text that the Agda replay fixture reads.
 fn to_agda(p: &Package) -> Checked<String> {
+    if p.profile != "first" {
+        return Err("unknown kernel profile, so replay is incomplete".into());
+    }
     // Global slots in declaration order: each family, then its constructors, then the definitions.
     let mut slots: Vec<Item> = Vec::new();
     fn term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
@@ -801,6 +819,46 @@ mod tests {
                                       Array(vec![]), Array(vec![]), kind.clone(), small.clone()]));
         let mixed = importing(vec![&other], kind, small);
         assert!(link(&mixed, &store(vec![other.clone()])).unwrap_err().contains("another kernel profile"));
+    }
+
+    #[test]
+    fn profile_and_import_positions() {
+        let (base, client) = split_identity();
+        let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
+        let from_base = |_: &[u8]| Some(base.clone());
+        p[2] = Text(String::new());
+        assert!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err().contains("another kernel profile"));
+        p[2] = Text("first".into());
+        p[7] = node(14, vec![Uint(1 << 32), Uint(0)]);
+        assert!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err().contains("import reference"));
+        p[3] = Array(vec![Bytes(vec![0; 31])]);
+        assert!(link(&bytes(&Array(p)), &|_| panic!("invalid digest reached resolver")).unwrap_err().contains("digest"));
+    }
+
+    #[test]
+    fn replay_requires_the_named_profile() {
+        let Array(mut p) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        p[2] = Text("second".into());
+        let other = read(&bytes(&Array(p))).unwrap();
+        assert!(to_agda(&other).unwrap_err().contains("profile"));
+    }
+
+    #[test]
+    fn site_numbers_alone_cannot_identify_local_symbols() {
+        let (base, client) = split_identity();
+        let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
+        let local = Array(vec![Uint(3), Uint(0)]);
+        let field = Array(vec![local.clone(), node(2, vec![Uint(0)])]);
+        let family = node(14, vec![Uint(0), Uint(0)]);
+        for term in [
+            node(13, vec![Uint(0)]),
+            node(7, vec![Array(vec![field])]),
+            node(9, vec![family, local.clone()]),
+            node(15, vec![Uint(0), Uint(0), local]),
+        ] {
+            p[7] = term;
+            assert_eq!(link(&bytes(&Array(p.clone())), &|_| Some(base.clone())).unwrap_err(), MISSING_SITE);
+        }
     }
 
     #[test]
