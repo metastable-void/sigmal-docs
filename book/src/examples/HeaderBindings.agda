@@ -1,0 +1,124 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module HeaderBindings where
+
+open import Agda.Builtin.Bool using (true; false)
+open import FunctionTerms
+open import FunctionConversion using (U)
+open import FunctionTyping using (Context; param; Assigns; underP; substitute; _⊢_∶_)
+open import FunctionBinders using (Header; signature; result; bind)
+open import FunctionNormalization using (natEq)
+open import FamilyComparison using (module Declarations)
+open import FamilyConstructors using (Result; ready; invalid; unfinished; unavailable; _>>=_;
+                                      replayCore; family; Callables)
+open import ClosedSymbols using (Input; local; bytes)
+open import UniformFieldLevels using (standard; shared; z; normal)
+open import RecordKeyReplay using () renaming (fieldAt to at)
+import InterfaceSubstitution as Transfer
+import RecordFieldComparison as Attempt
+import IntegerProfile as P
+open Declarations (Input Nat)
+module Roles = P.FromInterface natEq P.site P.profile P.load
+
+-- Form 20 under Nat, Zero, S, u, len. Expand in those coordinates first.
+data Fragment : Set where
+  ordinary : Term → Fragment
+  numeral : Nat → Fragment
+  apply : Fragment → Fragment → Fragment
+  bindAt : Fragment → Fragment → Fragment → Fragment
+
+build : Term → Term → Nat → Term
+build Z S zero = Z
+build Z S (suc n) = App S (build Z S n)
+
+expand : Term → Term → Fragment → Term
+expand Z S (ordinary t) = t
+expand Z S (numeral n) = build Z S n
+expand Z S (apply f a) = App (expand Z S f) (expand Z S a)
+expand Z S (bindAt A v t) =
+  Let (expand Z S A) (expand Z S v) (expand (ren suc Z) (ren suc S) t)
+
+record Bindings : Set where
+  constructor bindings
+  field
+    Δ : Context
+    σ : Sub
+    fits : Assigns standard Δ σ
+
+  -- Lift the assignment through u and len without changing their order.
+  header = param (param Δ (σ 2)) (ren suc (σ 2))
+  move = liftS inner (liftS inner σ)
+
+  preserves : ∀ {t T} → param shared (var 3) ⊢ t ∶ T → header ⊢ sub move t ∶ sub move T
+  preserves = substitute (underP (var 3) (underP (var 2) fits))
+
+require : ∀ {A : Set} → Attempt.Attempt A → Result A
+require (Attempt.done a) = ready a
+require Attempt.invalid = invalid
+require (Attempt.stopped _) = unfinished
+
+-- Oldest first: Sym, D, the two constructors in declaration order, b : Sym.
+-- The images for the abstract context are newest first: S b, Zero b, D b.
+install : Context → P.Role → Result Bindings
+install Δ role = order role >>= λ xs →
+  require (Transfer.assignment 0 standard Δ xs) >>= λ p → ready (bindings Δ (Transfer.images xs) p)
+  where
+    specialize = λ i → App (var i) (var 0)
+    order : P.Role → Result (List Term)
+    order P.zeroK = ready (specialize 1 ∷ specialize 2 ∷ specialize 3 ∷ [])
+    order P.succK = ready (specialize 2 ∷ specialize 1 ∷ specialize 3 ∷ [])
+    order _ = invalid
+
+-- Resolution supplies the family applied to this brand reference.
+module Import (brand : Input Nat) (declaration : Declaration) where
+  check : Header → Input Nat → Input Nat → Callables → Result Bindings
+  check h k l (family n (a ∷ b ∷ [])) =
+    require (Roles.matches 0 P.natural brand n (signature h) (at k a ∷ at l b ∷ [])) >>= λ where
+      false → invalid
+      true → require (Roles.role P.natural k) >>= install Δ
+    where
+      self = param (P.outer P.natural) (signature h)
+      Δ = param (param (param self a) (ren suc b)) (var 3)
+  check _ _ _ _ = invalid
+
+  resolve : Declaration → Result Bindings
+  resolve (coreDecl h n (keyed k a ∷ keyed l b ∷ [])) =
+    replayCore 0 (P.outer P.natural) h n (a ∷ b ∷ []) >>= check h k l
+  resolve (coreDecl _ _ _) = invalid
+  resolve (decl _ _) = unavailable
+
+  -- Storage compares levels in the original context. The second check
+  -- normalizes with the actual family and constructors in scope.
+  inHeader : Fragment → Result Term
+  inHeader t = resolve declaration >>= λ _ → ready (expand z (var 2) t)
+
+  inFamily : Nat → Fragment → Result Term
+  inFamily fuel t = resolve declaration >>= λ b →
+    normal fuel (Bindings.header b) (Bindings.move b 4) (sub (Bindings.move b) (expand z (var 2) t))
+
+open Import public using (inHeader; inFamily)
+
+zeroCase = result (App (var 1) (var 0))
+stepCase = bind (App (var 1) (var 0)) (result (App (var 2) (var 1)))
+natHeader = bind (var 0) (result (U 0))
+Z = keyed (P.spell "Zero") zeroCase
+S = keyed (P.spell "S") stepCase
+numbers = coreDecl natHeader 1 (Z ∷ S ∷ [])
+reversed = coreDecl natHeader 1 (S ∷ Z ∷ [])
+swapped = coreDecl natHeader 1 (keyed (P.spell "Zero") stepCase ∷ keyed (P.spell "S") zeroCase ∷ [])
+byteKey = coreDecl natHeader 1 (Z ∷ keyed (bytes (83 ∷ [])) stepCase ∷ [])
+
+readAt : Nat → Fragment → Result Term
+readAt slot = inHeader (local slot) numbers
+
+as-written : inFamily (local 1) numbers 0 (numeral 1) ≡ ready (App (App (var 3) (var 2)) (App (var 4) (var 2)))
+as-written = refl
+
+exchanged : inFamily (local 2) reversed 0 (numeral 1) ≡ ready (App (App (var 4) (var 2)) (App (var 3) (var 2)))
+exchanged = refl
+
+wrong-role : inFamily (local 1) swapped 0 (numeral 1) ≡ invalid
+wrong-role = refl
+
+wrong-tag : inFamily (local 1) byteKey 0 (numeral 1) ≡ invalid
+wrong-tag = refl

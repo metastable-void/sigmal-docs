@@ -339,35 +339,3 @@ module TreeFields where
 
   outside : levelsIn uniform params (children (ref 2) ∷ []) ≡ invalid
   outside = refl
-
--- Decoded form 20 under the five supplied binders Nat, Z, S, u, len.
-module HeaderLiteral where
-  open import Agda.Builtin.Bool using (true; false)
-  open import ClosedSymbols using (local)
-  import IntegerProfile as Profile
-  import RecordFieldComparison as Attempt
-
-  data Fragment : Set where
-    ordinary : Term → Fragment
-    numeral : Nat → Fragment
-    apply : Fragment → Fragment → Fragment
-    bindAt : Fragment → Fragment → Fragment → Fragment
-
-  build : Term → Term → Nat → Term
-  build Z S zero = Z
-  build Z S (suc n) = App S (build Z S n)
-
-  expand : Term → Term → Fragment → Term
-  expand Z S (ordinary t) = t
-  expand Z S (numeral n) = build Z S n
-  expand Z S (apply f a) = App (expand Z S f) (expand Z S a)
-  expand Z S (bindAt A v t) =
-    Let (expand Z S A) (expand Z S v) (expand (ren suc Z) (ren suc S) t)
-
-  -- The harness supplies the constructor slots for the resolved carrier.
-  readAt : Nat → Fragment → Result Term
-  readAt slot t with Profile.candidate (local slot)
-  ... | Attempt.done true = ready (expand z (var 2) t)
-  ... | Attempt.done false = invalid
-  ... | Attempt.invalid = invalid
-  ... | Attempt.stopped _ = unfinished

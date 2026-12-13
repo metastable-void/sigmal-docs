@@ -420,7 +420,8 @@ stale-body = refl
 module HeaderLevels where
   open import FunctionTyping using (_⊢_∶_; universe′)
   import UniformFieldLevels as L
-  module H = L.HeaderLiteral
+  import HeaderBindings as H
+  open import ClosedSymbols using (local)
   open import ConstructorScope using (module UniformLevelScope)
 AGDA
 ./proof-package --level-checks >> SourceRun.agda
@@ -493,6 +494,29 @@ cat >> SourceRun.agda <<'AGDA'
 
   unresolved : H.readAt 3 inValue ≡ FamilyConstructors.unfinished
   unresolved = refl
+
+  asApplied = λ i → App (var i) (var 2)
+  twice = λ s z → App (asApplied s) (App (asApplied s) (asApplied z))
+
+  inOrder : H.inFamily (local 1) H.numbers 1 inValue ≡ ready (twice 3 4)
+  inOrder = refl
+
+  exchanged : H.inFamily (local 2) H.reversed 1 inBody ≡ ready (twice 4 3)
+  exchanged = refl
+
+  recheck : H.inFamily (local 1) H.numbers 1 wrongAnnotation ≡ invalid
+  recheck = refl
+
+  keepsParameter : H.inFamily (local 1) H.numbers 0 (H.ordinary atParameter) ≡
+                   ready (App (asApplied 3) (var 1))
+  keepsParameter = refl
+
+  keepsIndex : H.inFamily (local 1) H.numbers 0 (H.ordinary atIndex) ≡
+               ready (App (asApplied 3) (var 0))
+  keepsIndex = refl
+
+  sameHeight : (H.inHeader (local 2) H.reversed inValue FamilyConstructors.>>= L.underNat 1) ≡ two
+  sameHeight = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda
 
