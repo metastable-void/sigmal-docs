@@ -579,7 +579,26 @@ This representation covers direct projections of a record variable at resolved k
 
 Let `f : R → R` and `d, e : R`. What type can a caller give `(f d).default`? The result depends on the record that `f` returns. Even a function of type `R → R` can ignore its argument and return `e`.
 
-The [receiver proof](../../examples/RecordReceivers.agda) takes one checked declaration in a fixed context. It uses the [selector construction for recursive children](kernel-inductives.md#when-a-function-returns-a-record-of-children) with no leading arguments. For this declaration the finite function checker works under three assumptions.
+The [record checker](../../examples/ProjectionIdentity.agda) derives `(f d).A` by substituting the entire call `f d` for the receiver. Assume that `d` and `e` are distinct variables. Here is what happens when the caller supplies an expected type for `(f d).default`.
+
+| Definition of `f` | Expected type | Result |
+| --- | --- | --- |
+| Opaque | `(f d).A` | Accept |
+| Opaque | `d.A` | Reject |
+| Opaque | `(f e).A` | Reject |
+| Identity | `d.A` | Incomplete at zero steps, accept at one |
+
+Projecting the same key from convertible receivers always gives convertible results. When can the checker infer the converse? Expand local definitions first. If **neither receiver can reduce to a literal**, two projections convert exactly when their keys agree and their receivers convert. A record variable and a call to an opaque function both meet this condition. Reducing the projections can only reduce their receivers. Comparing the [codes of the reducts](#comparing-nested-declarations-by-key) preserves the outer projection and its key, so the comparison also relates their receivers.
+
+The condition matters on both sides. Rebuild `d` with `copy : R = &{ default = d.default; A = d.A; };`. Both projections of this literal reduce to the corresponding projections of `d`. The literal and `d` [still differ under conversion](#rebuilding-a-record-from-its-projections).
+
+Comparing `(f d).A` and `(f e).A` involves a second step. For an opaque parameter `f`, conversion of `f d` and `f e` requires conversion of the arguments. The [application proof](../../examples/ProjectionIdentity.agda) follows the reduction inside each argument. For instance, `f (id d)` converts to `f d` when `id` unfolds to the identity. If the caller supplies `f` as a function that always returns the literal above, both projections instead reduce to `d.A` even when `d` and `e` differ.
+
+These deductions explain the replay results. The checker need only run [bounded conversion](#comparing-nested-declarations-by-key). Running out of steps gives no evidence that a receiver can never expose a literal.
+
+### Representing fields by selector functions
+
+A separate [proof in the function fragment](../../examples/RecordReceivers.agda) takes one checked declaration in a fixed context. It uses the [selector construction for recursive children](kernel-inductives.md#when-a-function-returns-a-record-of-children) with no leading arguments. For this declaration the finite function checker works under three assumptions.
 
 ```text
 R        : U 1
@@ -589,11 +608,11 @@ default  : (r : R) → A r
 
 For any such finite telescope, assume a carrier at the maximum field level, zero for an empty telescope. Introduce one selector per field in declaration order. Its result type replaces each earlier field with the corresponding selector applied to the same `r`. The proof checks this context and shows that substituting these applications for the [field variables](#checking-projections-before-the-caller-supplies-a-record) preserves typing. A lookup by key picks the same position on both paths. The receiver can be any checked term of the carrier type.
 
-With the three assumptions above, `default y` checks at `A x` exactly when the two records `y` and `x` convert. If `y` and `x` convert, so do `A y` and `A x`. Conversely, if `default y` has both types, uniqueness of types gives the same conversion. Since [`A` is opaque](kernel.md#comparing-applications-of-an-assumed-function), their arguments must convert. So `(f d).default` checks at `(f d).A`. For opaque `f` and distinct variables `d` and `e`, it fails at both `d.A` and `(f e).A`. If `f` is the identity, the check against `d.A` succeeds after one β step.
+With the three assumptions above, `default y` checks at `A x` exactly when the two records `y` and `x` convert. If `y` and `x` convert, so do `A y` and `A x`. Conversely, if `default y` has both types, uniqueness of types gives the same conversion. Since [`A` is opaque](kernel.md#comparing-applications-of-an-assumed-function), their arguments must convert.
 
 A definition of `A` can ignore its argument. In that case the types can agree for different receivers. To relate a particular implementation to a literal, the proof requires each selector application to convert to its matching initializer. For example, take `R = U 0`. For each `X : U 0`, let `A X` be `X → X` and `default X` the identity on `X`. Both selectors compute by β reduction. A client checked with the field variables can use the literal’s initializers at the type expressed with these projections, even when the literal lists `default` first.
 
-These assumptions are local to the proof. They give no fresh identity to a structural record type. They do not by themselves implement the [literal reduction rule](#formation-introduction-and-projection) for arbitrary records or equate an unknown receiver with a [record rebuilt from its fields](#rebuilding-a-record-from-its-projections).
+The selector assumptions belong to this proof alone. They give no fresh identity to the record. The [record checker](#passing-an-unknown-record-to-a-function) uses the ordinary [literal reduction rule](#formation-introduction-and-projection).
 
 ### Checking a function that projects one field
 
