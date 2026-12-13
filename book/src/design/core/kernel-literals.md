@@ -116,6 +116,8 @@ ByteString = &@{} { octets : List (Fin 256); };
 
 These example names stand for checked declarations in a profile. `Holds` and `Scalar` here are local helper families. The two public carriers wrap their checked lists at distinct standard brands. For each scalar number `n`, the decoder checks `validScalar n`. On success, `Holds.Yes` supplies the witness for `Scalar.Make n`. The expansion uses this constructor even if a producer can prove validity some other way. For each byte, the decoder checks the number against the bound 256 and retains the resulting finite index. One invalid element rejects the whole payload, even after a valid prefix.
 
+The [symbol bootstrap example](symbols.md#keeping-invalid-payloads-out-of-keys) represents the same scalar values before these public carriers are available. Its private type has two alternatives separated by the surrogate gap.
+
 | Carrier | Logical payload (hexadecimal numbers) | Result |
 | --- | --- | --- |
 | `Text` | `FEFF 0000 10FFFF` | Three scalars, including the leading U+FEFF and the NUL. |

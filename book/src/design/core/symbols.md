@@ -102,7 +102,28 @@ Let `Z` be the zero of `Count`. The checker accepts `N t b s Z` and rejects `L t
 
 Once the checker has [verified the origins](#checking-the-local-references-in-an-interface), it can renumber sites. The fixture proves that a map between site representations preserves every closed key comparison exactly when the map is injective. This applies to the sites themselves. Several private slots can still name one site.
 
-The [profile](index.md#the-primitive-signature-of-the-first-profile) still needs concrete text and byte carriers, a way to bind the verified sites of separately checked units, and checked definitions of `Sym` and `TextSym`. Comparing resolved keys in the checker gives a program no new reduction rule for equality on an abstract type.
+The [profile](index.md#the-primitive-signature-of-the-first-profile) still needs to bind verified sites across compile units and check the definitions of `Sym` and `TextSym` together. Comparing resolved keys in the checker gives a program no new reduction rule for equality on an abstract type.
+
+#### Keeping invalid payloads out of keys
+
+The raw `Sequence` above can store the count 256 even when its reader expects bytes. Could the type of the payload itself rule that out before the checker has the branded `Nat` or `ByteString`?
+
+The [constructor fixture](../../examples/KeyPayloads.agda) checks four more structural families after `Key`. `One` has one nullary constructor. `Double A` has two constructors, each taking an `A`. `Sum A B` takes either an `A` or a `B`. `List A` is the usual empty list or a head and tail. These are private helpers in this experiment. The [public carriers](kernel-literals.md#replaying-text-and-byte-strings) keep their standard brands.
+
+Write `Bits n` here for the type expression obtained by applying `Double` to `One` exactly *n* times. In `Double A` the outer constructor selects the most significant bit. The key `"0"` selects the lower half and `"1"` the upper half. In `Sum A B`, the right branch starts after all the values of the left branch. Constructor keys determine these roles regardless of declaration order.
+
+Use `List (Bits 8)` for the byte payload. For text, take a list of scalars. The scalar type splits at the surrogate gap. Each side is a sum associated to the right, with alternatives in the order shown.
+
+| Scalar range | Alternatives | Number of values |
+| --- | --- | ---: |
+| U+0000 through U+D7FF | `Bits 15`, `Bits 14`, `Bits 12`, `Bits 11` | 55,296 |
+| U+E000 through U+10FFFF | `Bits 13`, `Bits 20` | 1,056,768 |
+
+For example, the first alternative on the upper side covers U+E000 through U+FFFF. The second starts at U+10000. Setting all 20 bits to one gives U+10FFFF. No choice reaches a surrogate.
+
+The [finite sum proof](../../examples/FiniteSums.agda) assigns each constructor tree a number starting at zero. It proves the number is in range and each number in range has exactly one tree. The [scalar proof](../../examples/ScalarRanges.agda) adds the offset 0xE000 on the upper side. Converting between these trees and the existing validated scalar type preserves the value in both directions.
+
+The fixture counts the alternatives in the emitted types and replays selected terms with the site type still abstract. It accepts U+10FFFF and byte `0xFF`. It rejects seven or nine bits for a byte, a raw count in a byte list, and an empty scalar list in a byte key. The proofs cover the mathematical representations. Checking the translation of every tree into a core term and connecting it to the public constructors remain open.
 
 #### Where a returned local key comes from
 
