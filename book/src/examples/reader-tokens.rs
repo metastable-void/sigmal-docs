@@ -1,4 +1,4 @@
-use crate::comments::{FenceError, Source};
+use crate::comments::{FenceError, Kind, Source};
 use alloc::{format, string::String, vec::Vec};
 use core::ops::Range;
 
@@ -10,7 +10,7 @@ pub struct Diagnostic {
 
 pub(crate) type Checked<T> = Result<T, Diagnostic>;
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Token<'a> {
     pub(crate) text: &'a str,
     pub(crate) start: usize,
@@ -39,6 +39,14 @@ pub(crate) fn name(token: &str) -> bool {
 }
 
 pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
+    scan(input, |_, _| {})
+}
+
+/// A doc comment precedes the token at the reported index, or the end of the unit.
+pub(crate) fn scan(
+    input: &str,
+    mut doc: impl FnMut(usize, Range<usize>),
+) -> Checked<Vec<Token<'_>>> {
     let mut out = Vec::new();
     let mut source = input.strip_prefix('\u{feff}').unwrap_or(input);
     while let Some(c) = source.chars().next() {
@@ -52,7 +60,7 @@ pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
                 chars: source.chars().map(Ok::<_, FenceError>).peekable(),
                 offset: start,
             };
-            comment.at_colon().map_err(|error| Diagnostic {
+            let (kind, text) = comment.at_colon().map_err(|error| Diagnostic {
                 range: start..comment.offset,
                 message: match error {
                     FenceError::Unterminated => "unterminated block comment",
@@ -60,6 +68,9 @@ pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
                 }
                 .into(),
             })?;
+            if matches!(kind, Kind::DocLine | Kind::DocBlock) {
+                doc(out.len(), text);
+            }
             source = &input[comment.offset..];
             continue;
         }
@@ -72,7 +83,7 @@ pub(crate) fn tokens(input: &str) -> Checked<Vec<Token<'_>>> {
                 .count()
         } else if c.is_ascii() && symbol_byte(c as u8) {
             source.bytes().take_while(|b| symbol_byte(*b)).count()
-        } else if c.is_ascii() && b"\\.{}():;".contains(&(c as u8)) {
+        } else if c.is_ascii() && b"\\.{}():;,".contains(&(c as u8)) {
             1
         } else {
             return Err(Token {

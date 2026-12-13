@@ -189,7 +189,16 @@ Shape = \ (A : $ { 0 }) -> $ { 0 } = #{
 
 Here `Empty` and `Box` each receive one comment. Nothing else takes documentation. A doc comment before a match arm, a wildcard `...`, a discard, a default registration, a destructuring binding, or a final expression describes no item. Tools still retain its text and location. To document a compile unit’s result, bind it to a name and return that name.
 
-The [Rust fixture](../../examples/doc-attachment.rs) reads the two-binding unit and a longer unit containing this `Shape` with the shared comment scanner. It lists the two `b` bindings with their comments in order and gets the same lists after moving the first comment onto its own line. In the longer unit it attaches comments to a definition, a field of a record type, two constructors, a nominal record’s `Wrap` field, a literal’s field, and a local definition inside a match arm. Four further comments, before an arm, a closing brace, a discard, and the final expression, attach to nothing. Run `rustc --edition=2021 --test doc-attachment.rs -o check-docs` and `./check-docs` from a copy of the fixture and its two neighbors, `comment-scanner.rs` and `binding-docs.sigmal`.
+A documentation tool can record the index of the next token as it scans each comment. After parsing, attach the comment only if that index starts a named definition or keyed entry. In `&{ x = local; } = r;`, the `=` after the closing brace makes `x` a [selector](syntax.md#parsing-a-block-or-compile-unit). In the final expression `&{ x = local; }`, the same token starts a field. In `^ r.& { C => 7; }`, the [projection takes the `&`](matches.md#where-a-match-header-ends), so `C` starts an arm.
+
+The [Rust fixture](../../examples/doc-attachment.rs) uses the [same tokenizer](../../examples/reader-tokens.rs) as the proof reader. It checks the two bindings of `b` before and after moving the first comment onto its own line. It also checks symbolic and injected names, the constructors of `Shape`, and the original byte ranges of attached and unattached comments. The fixture covers bare ASCII names and symbols. The [quoted token tests](source-literals.md#looking-up-a-field-whose-name-contains-a-delimiter) cover scanning inside backticks.
+
+Run the following commands in `book/src/examples/` with `reader-tokens.rs`, `comment-scanner.rs`, and `binding-docs.sigmal` beside the fixture.
+
+```sh
+rustc --edition=2021 --test doc-attachment.rs -o check-docs
+./check-docs
+```
 
 A formatter may move the first `:::` onto its own line after `a = 1;`. Formatting must preserve the binding each comment describes and the order of comments on that binding. Compare the two lists for `b` before and after formatting. Comparing the unit’s value alone would miss a misplaced comment.
 

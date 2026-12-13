@@ -1,115 +1,110 @@
 //! Attaches doc comments to definitions, record fields, and constructors.
 //! Run with `rustc --edition=2021 --test doc-attachment.rs -o check-docs && ./check-docs`.
-// shortcut: reads bare ASCII names, symbol runs, and delimiters only; use the
-// frontend's lexer for quoted names and string literals.
+extern crate alloc;
 #[path = "comment-scanner.rs"]
 mod comments;
-use comments::{FenceError, Kind, Source};
+#[allow(dead_code)]
+#[path = "reader-tokens.rs"]
+mod lexer;
 
-#[derive(Debug, PartialEq)]
-enum Lexeme<'a> {
-    Token(&'a str),
-    Doc(&'a str),
-}
+use lexer::{name, scan, Checked, Token};
+use std::ops::Range;
 
-fn lex(input: &str) -> Vec<Lexeme<'_>> {
-    let symbol = |b: u8| b"!#$%&'*+-/<=>?@[]^|~".contains(&b);
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let (mut out, mut at) = (Vec::new(), 0);
-    while let Some(&b) = input.as_bytes().get(at) {
-        let rest = &input[at..];
-        let run = |f: &dyn Fn(u8) -> bool| rest.bytes().take_while(|b| f(*b)).count();
-        let n = if b.is_ascii_whitespace() {
-            1
-        } else if rest.starts_with("::") {
-            let mut src = Source { chars: rest.chars().map(Ok::<_, FenceError>).peekable(), offset: at };
-            let Ok((kind, text)) = src.at_colon() else { panic!("unterminated comment") };
-            if matches!(kind, Kind::DocLine | Kind::DocBlock) {
-                out.push(Lexeme::Doc(input[text].trim()));
-            }
-            src.offset - at
-        } else {
-            let n = if rest.starts_with("...") {
-                3
-            } else if word(b) {
-                run(&word)
-            } else if symbol(b) {
-                run(&symbol)
-            } else {
-                assert!(b"\\.{}():;,".contains(&b), "unsupported byte {b}");
-                1
-            };
-            out.push(Lexeme::Token(&rest[..n]));
-            n
-        };
-        at += n;
-    }
-    out
+#[derive(Debug)]
+struct Doc<'a> {
+    text: Range<usize>,
+    item: Option<Token<'a>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Brace {
-    Body,    // a block: named definitions take documentation
-    Entries, // a record or inductive body: every keyed entry takes documentation
-    Other,   // match arms, symbol injections, and universe levels
+enum Scope {
+    Body,
+    Constructors,
+    Selection,
 }
 
-/// Returns each documented item's name with its comments in source order.
-fn attach(input: &str) -> Vec<(String, Vec<String>)> {
-    let lexemes = lex(input);
-    let tokens: Vec<&str> = lexemes.iter().filter_map(|l| match l { Lexeme::Token(t) => Some(*t), _ => None }).collect();
-    let name = |t: &str| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && t != "_";
-    let (mut out, mut pending, mut index) = (Vec::new(), Vec::new(), 0usize);
-    let mut stack = vec![Brace::Body];
-    let (mut item_start, mut match_headers, mut nominal) = (true, Vec::new(), false);
-    for lexeme in &lexemes {
-        let token = match lexeme {
-            Lexeme::Doc(text) => {
-                pending.push(text.to_string());
-                continue;
-            }
-            Lexeme::Token(token) => *token,
-        };
-        let (previous, next) = (index.checked_sub(1).map(|i| tokens[i]), tokens.get(index + 1).copied());
-        index += 1;
-        let documented = item_start && name(token) && match stack.last() {
-            Some(Brace::Body) => matches!(next, Some(":" | "=")),
-            Some(Brace::Entries) => true,
-            _ => false,
-        };
-        if documented && !pending.is_empty() {
-            out.push((token.to_string(), std::mem::take(&mut pending)));
-        }
-        pending.clear();
-        item_start = false;
-        match token {
-            "^" => match_headers.push(stack.len()),
-            "&@" | "#@" => nominal = true,
-            "{" => {
-                let arms = match_headers.last() == Some(&stack.len());
-                stack.push(match previous {
-                    Some("&" | "#") => Brace::Entries,
-                    Some("@" | "$" | "&@" | "#@") => Brace::Other,
-                    _ if nominal => Brace::Entries,
-                    _ if arms => Brace::Other,
-                    _ => Brace::Body,
-                });
-                if arms && *stack.last().unwrap() == Brace::Other && !matches!(previous, Some("@" | "$")) {
-                    match_headers.pop();
-                }
-                if *stack.last().unwrap() == Brace::Entries {
-                    nominal = false;
-                }
-                item_start = true;
-            }
+fn closing_braces(tokens: &[Token<'_>]) -> Checked<Vec<usize>> {
+    let mut close = vec![0; tokens.len()];
+    let mut stack = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match t.text {
+            "{" => stack.push(i),
             "}" => {
-                stack.pop();
+                let open = stack
+                    .pop()
+                    .ok_or_else(|| t.error("unexpected closing brace"))?;
+                close[open] = i;
             }
-            ";" => item_start = true,
             _ => {}
         }
     }
-    out
+    if let Some(open) = stack.pop() {
+        return Err(tokens[open].error("unclosed brace"));
+    }
+    Ok(close)
+}
+
+// shortcut: recognize item starts in these bare ASCII examples until a full parser supplies them.
+fn items(tokens: &[Token<'_>]) -> Checked<Vec<bool>> {
+    let close = closing_braces(tokens)?;
+    let at = |i| tokens.get(i).map(|t: &Token| t.text);
+    let after_key = |i| {
+        if at(i) == Some("@") && at(i + 1) == Some("{") {
+            close[i + 1] + 1
+        } else {
+            i + 1
+        }
+    };
+    let mut starts = vec![false; tokens.len()];
+    let mut scopes = vec![Scope::Body; tokens.len()];
+    let mut stack = vec![Scope::Body];
+    for (i, t) in tokens.iter().enumerate() {
+        let prev = i.checked_sub(1).and_then(at);
+        let first = matches!(prev, None | Some("{" | ";"));
+        let scope = *stack.last().unwrap();
+        if first
+            && name(t.text)
+            && scope != Scope::Selection
+            && (scope == Scope::Constructors || matches!(at(after_key(i)), Some(":" | "=")))
+        {
+            starts[i] = true;
+            continue;
+        }
+        match t.text {
+            "{" => stack.push(scopes[i]),
+            "}" => {
+                stack.pop();
+            }
+            "&" if first && at(i + 1) == Some("{") && at(close[i + 1] + 1) == Some("=") => {
+                scopes[i + 1] = Scope::Selection;
+            }
+            "#" | "#@" if prev != Some(".") => {
+                let body = match (t.text, at(i + 1)) {
+                    ("#", _) => i + 1,
+                    ("#@", Some("{")) => close[i + 1] + 1,
+                    _ => after_key(i + 1),
+                };
+                if at(body) == Some("{") {
+                    scopes[body] = Scope::Constructors;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(starts)
+}
+
+fn attach(input: &str) -> Checked<Vec<Doc<'_>>> {
+    let mut docs = Vec::new();
+    let tokens = scan(input, |index, text| docs.push((index, text)))?;
+    let starts = items(&tokens)?;
+    Ok(docs
+        .into_iter()
+        .map(|(i, text)| Doc {
+            text,
+            item: tokens.get(i).filter(|_| starts[i]).copied(),
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -117,18 +112,41 @@ mod tests {
     use super::*;
 
     fn docs(input: &str) -> Vec<(String, Vec<String>)> {
-        attach(input)
+        let mut groups = Vec::new();
+        let mut last = None;
+        for doc in attach(input).unwrap() {
+            let Some(t) = doc.item else { continue };
+            if last != Some(t.start) {
+                groups.push(item(t.text, &[]));
+                last = Some(t.start);
+            }
+            groups
+                .last_mut()
+                .unwrap()
+                .1
+                .push(input[doc.text].trim().into());
+        }
+        groups
     }
 
     fn item(name: &str, comments: &[&str]) -> (String, Vec<String>) {
-        (name.into(), comments.iter().map(|c| c.to_string()).collect())
+        (
+            name.into(),
+            comments.iter().map(|c| c.to_string()).collect(),
+        )
     }
 
     #[test]
     fn two_bindings_with_one_name() {
         let found = docs(include_str!("binding-docs.sigmal"));
         let expected = [
-            item("b", &["Result of the inner calculation.", "Uses the inner binding of `a`."]),
+            item(
+                "b",
+                &[
+                    "Result of the inner calculation.",
+                    "Uses the inner binding of `a`.",
+                ],
+            ),
             item("b", &["Local copy of `a`."]),
         ];
         assert_eq!(found, expected);
@@ -184,7 +202,114 @@ mod tests {
 
     #[test]
     fn retained_text() {
-        let all = lex(TYPES).into_iter().filter(|l| matches!(l, Lexeme::Doc(_))).count();
+        let all = attach(TYPES).unwrap().len();
         assert_eq!(all, 11);
+    }
+
+    #[test]
+    fn bare_symbols() {
+        assert_eq!(
+            docs("::: add\n+ = f; ::: other\n->> = g; ::: key\n^ = k;"),
+            [
+                item("+", &["add"]),
+                item("->>", &["other"]),
+                item("^", &["key"])
+            ]
+        );
+    }
+
+    #[test]
+    fn pattern_and_match_arms_are_not_fields() {
+        let input = "&{ ::: selector\nx; } = r; ^ r.& { ::: arm\nC => 7; }";
+        assert!(docs(input).is_empty());
+    }
+
+    #[test]
+    fn misplaced_marker_and_unterminated_block() {
+        for input in ["\u{feff}\u{feff}x", "x \u{feff} y", "::: doc\n\u{feff}name"] {
+            let error = attach(input).unwrap_err();
+            assert_eq!(error.range.start, input.rfind('\u{feff}').unwrap());
+            assert_eq!(&input[error.range], "\u{feff}");
+        }
+        let input = "x = 1; ::[[ unfinished";
+        let error = attach(input).unwrap_err();
+        assert_eq!(error.message, "unterminated block comment");
+        assert_eq!(&input[error.range], "::[[ unfinished");
+    }
+
+    #[test]
+    fn exact_comment_and_binding_locations() {
+        let input = "\u{feff}:::µ🦀\r\nb = 1; ::[[ \u{feff}µ\r\n ]]:: b ::: tail";
+        let docs = attach(input).unwrap();
+        assert_eq!(docs.len(), 3);
+        assert_eq!(docs[0].text, 6..12);
+        assert_eq!(docs[0].item.unwrap().start, 14);
+        assert_eq!(&input[docs[1].text.clone()], " \u{feff}µ\r\n ");
+        assert_eq!(&input[docs[2].text.clone()], " tail");
+        assert!(docs[1..].iter().all(|d| d.item.is_none()));
+    }
+
+    #[test]
+    fn unicode_whitespace() {
+        let spaces = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\
+            \u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+        for c in spaces.chars() {
+            let input = format!("\u{feff}:::x\u{85}\u{2028}\u{2029}y\r{c}f{c}x");
+            let mut doc = None;
+            let ts = scan(&input, |i, text| doc = Some((i, &input[text]))).unwrap();
+            assert_eq!(doc, Some((0, "x\u{85}\u{2028}\u{2029}y")));
+            assert_eq!(ts.len(), 2);
+            assert_eq!((ts[0].text, ts[1].text), ("f", "x"));
+            assert_eq!(
+                docs(&format!("::: name\n{c}f = x;")),
+                [item("f", &["name"])]
+            );
+        }
+    }
+
+    #[test]
+    fn binding_or_selection() {
+        let input = "::: destructure\n&{ ::: selector\nx = local; } = r;
+                     ::: wildcard\n&{ ... } = r; ::: ctor\nWrap(v) = r;
+                     ::: default\n_ (T) = v; ::: injected\n@{ k } = v;
+                     &{ ::: field\nx = local; }";
+        assert_eq!(
+            docs(input),
+            [item("@", &["injected"]), item("x", &["field"])]
+        );
+    }
+
+    #[test]
+    fn keys_and_nominal_bodies() {
+        let input = "::: bind\n&@ = f; ::: tag\n#@ = g;
+                     S = &@{} { ::: field\n#@ : Nat; };
+                     T = #@ Tag { ::: ctor\nReady; };
+                     U = #@{} { ::: another\n^; };
+                     V = #@ @{ key } { ::: last\nDone; };
+                     ^ r.#@ { ::: arm\nC => { ::: inner\nx = 1; x }; }";
+        assert_eq!(
+            docs(input),
+            [
+                item("&@", &["bind"]),
+                item("#@", &["tag"]),
+                item("#@", &["field"]),
+                item("Ready", &["ctor"]),
+                item("^", &["another"]),
+                item("Done", &["last"]),
+                item("x", &["inner"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn unsupported_or_unbalanced_input() {
+        for (input, bad) in [
+            ("x = }", "}"),
+            ("x = &{ y = 2;", "{"),
+            ("a \u{200b} b", "\u{200b}"),
+            ("x = \"x\"", "\""),
+        ] {
+            assert_eq!(&input[attach(input).unwrap_err().range], bad);
+        }
     }
 }

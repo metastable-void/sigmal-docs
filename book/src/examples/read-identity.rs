@@ -432,6 +432,14 @@ mod constructor_tests {
         let error = read(bad_name.as_bytes()).unwrap_err();
         assert_eq!(error.range, bad_name.rfind("No").unwrap()..bad_name.len());
 
+        for input in ["\u{feff}\u{feff}{}", "{}\u{feff}"] {
+            let error = read(input.as_bytes()).unwrap_err();
+            let start = input.rfind('\u{feff}').unwrap();
+            assert_eq!(error.range, start..start + 3);
+        }
+        let comma = read(b"D = #{ Z, S; }; D.Z").unwrap_err();
+        assert_eq!(comma.range, 8..9);
+
         let tail = "::[é]:::";
         let unit = format!("D = #{{ Z; }}; D.Z{tail}");
         let error = read(unit.as_bytes()).unwrap_err();
