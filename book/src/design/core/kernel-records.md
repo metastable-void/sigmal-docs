@@ -403,7 +403,7 @@ The [replay fixture](../../examples/RecordProjectionReplay.agda) tests functions
 
 The checker moves the result type under both field binders. In `P n`, the reference to `n` must now cross two binders. Moving it past only one would turn the result into `P a` and accept the wrong proof. For independent fields, the annotation may list them in another order. Looking up the projection in that order after opening the declared fields could select a different parameter.
 
-A call still needs a record. Substitute the first argument into the declared record type, keeping the earlier field binders in scope. Compare the literal’s type with that record type and check every initializer before projecting. For instance, a function returning `r.a` must reject a record with `a` equal to one and a proof by reflexivity at zero, even when `proof` arrives first. This check uses the finite function and record rules. Passing the whole record on or returning a type that depends on its fields needs a more general replay fixture.
+A call still needs a record. Substitute the first argument into the declared record type, keeping the earlier field binders in scope. Compare the literal’s type with that record type and check every initializer before projecting. For instance, a function returning `r.a` must reject a record with `a` equal to one and a proof by reflexivity at zero, even when `proof` arrives first. The same literal check can [project a family and apply it to an argument](kernel-inductives.md#applying-a-family-from-a-record). Passing the whole record on or returning a type that depends on its fields needs a more general replay fixture.
 
 ## Rebuilding a record from its projections
 

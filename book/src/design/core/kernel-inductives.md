@@ -414,7 +414,11 @@ The caller supplies `r` once as a uniform parameter. Projecting `P` substitutes 
 
 If each branch stores its own `r`, the family needs level `S u`. The field `P` itself has type `Shape -> $ { u }` at level `max(u, S u)`, where `S` denotes successor. Even a field `F : Nat -> $ { u }` needs `S u`. In general, storing a function of type `A -> $ { h }` counts both the level of `A` and the successor of `h`.
 
-The [storage fixture](../../examples/UniformFieldLevels.agda) distinguishes a type projection from an application of a unary family. It assumes that the argument has checked and that the result level is independent of the argument. Only the level calculation can omit the argument. To check `choose x`, the kernel still needs the type of `x` to convert to the domain of `choose`. At level zero, for example, `P` could give `Nat` at shape zero and an empty type at shape one. [Levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) require a separate bound.
+The [storage fixture](../../examples/UniformFieldLevels.agda) computes the level of `r.P s` after `s` has checked. It can omit `s` because the result level is independent of the argument. [Levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) require a separate bound.
+
+The [projection fixture](../../examples/RecordProjectionReplay.agda) checks the arguments at level zero using [unary numbers](kernel.md#replaying-a-closed-identity-proof). It supplies `P` before `Shape` in the literal, projects `P` by key and applies it to zero. With the constant family, one beta step exposes `Unary`. The unary numeral for seven checks at that type, and the domain of `choose` must convert to it. Even though the family ignores its argument, a proof in place of zero fails the application.
+
+Now take `P s = Same Unary Unary.Zero s`. At shape zero, reflexivity at zero supplies a position. At shape one, the same witness fails. Both position types live at level zero. The level alone cannot tell the checker whether `choose x` is well typed.
 
 ### Checking strict positivity
 

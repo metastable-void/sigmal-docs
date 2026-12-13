@@ -124,3 +124,41 @@ module Example where
 
   outside-fragment : producer 2 families (selects N facts (var 0) N facts 0) ≡ pending
   outside-fragment = refl
+
+  module Positions where
+    open import FunctionConversion using (U)
+
+    -- Shape : U 0, P : Shape → U 0. Supply P first in the literal.
+    schema = labelled 0 (U 0) ∷ labelled 1 (Pi (var 0) (U 0)) ∷ []
+    table : Term → List Field
+    table body = labelled 1 (Lam N (U 0) body) ∷ labelled 0 N ∷ []
+
+    -- x : table.P s, and choose has domain D.
+    arguments : Nat → Term → Term → Term → Term → Attempt Bool
+    arguments fuel body s x D = andThen (project fuel families schema (table body) 1) λ p →
+      let A = App (Projection.value p) s in
+      typed fuel families A x and acceptsType fuel families A D
+
+    alwaysN = ren suc N
+    numeral : Nat → Term
+    numeral zero = z
+    numeral (suc n) = App (var 2) (numeral n)
+
+    selected : arguments 1 alwaysN z (numeral 7) N ≡ done true
+    selected = refl
+
+    needs-beta : arguments 0 alwaysN z (numeral 7) N ≡ pending
+    needs-beta = refl
+
+    discarded-argument : arguments 1 alwaysN witness (numeral 7) N ≡ invalid
+    discarded-argument = refl
+
+    wrong-domain : arguments 1 alwaysN z (numeral 7) (P z) ≡ done false
+    wrong-domain = refl
+
+    -- P s = Same Unary Zero s. Refl at zero fails at the successor.
+    at-zero : arguments 1 premise z witness (P z) ≡ done true
+    at-zero = refl
+
+    at-one : arguments 1 premise one witness (P one) ≡ invalid
+    at-one = refl
