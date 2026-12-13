@@ -585,7 +585,38 @@ Key uniqueness also connects the [permutation proof for record initializers](ker
 
 Bind a fresh variable at the specialized eliminator type. Shift the caller’s terms past this binder and check the application to the motive, every branch, the indices and the scrutinee. Require exactly the declared number of indices. In the example, giving `a` for both branches fails at `R` even though the scrutinee is `L`. The [tests](../../examples/EliminationReplay.agda) also use a constant motive where either order would type-check. They check the actual argument order.
 
-This proof covers typing one fully applied elimination in the finite function fragment. The fresh variable has no reduction rule, so this fixture cannot compute a motive by eliminating another value. Showing that the [constructor step](#why-a-constructor-step-preserves-its-motive) computes the right branch requires a separate argument.
+#### Computing one constructor step
+
+Both `elimT P a b L` and `elimT′ P b a L` step to `a`. Now take the constant motive `M t = T` and supply `L` for the left arm and `R` for the right arm. Either answer has type `T`. The key determines which answer the caller gets.
+
+The [step checker](../../examples/ConstructorStep.agda) first checks the whole application. It reads the scrutinee’s head and collects its arguments in application order. Lookup finds a visible constructor under any number of local bindings. Its position selects the checked branch type and the caller’s term. The proof shows that the caller supplied this term under the constructor’s key and that no other entry has that key.
+
+Here the parent has index zero and its child has index seven.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+Chain = \ (i : Nat) -> $ { 0 } = #{
+    Tip : \ (k : Nat) -> Chain k;
+    Node : \ (k : Nat) (child : Chain k) -> Chain 0;
+};
+last = \ (i : Nat) (c : Chain i) -> Nat = ^ c {
+    Tip(k) => k;
+    Node(k, child) => last k child;
+};
+last 0 (Chain.Node 7 (Chain.Tip 7))
+```
+
+Write `rec` for the eliminator with the motive and both branches supplied. The [recursive call in the arm](type-system.md#a-recursive-call-in-a-match-arm) makes the `Node` branch `node = λ k child ih. ih`. The [direct child test](../../examples/EliminationReplay.agda) checks the following step for arbitrary parent and child indices in place of zero and seven.
+
+```text
+rec 0 (Node 7 (Tip 7))  ↦  node 7 (Tip 7) (rec 7 (Tip 7))
+```
+
+This step builds the call on the child. Evaluating the branch returns that call, and the `Tip` branch then returns seven. For the [function field](#which-indices-reach-the-hypothesis) `children` of `D.Step`, the branch receives `λ x. rec x (children x)`.
+
+The checker counts the parameters and fields before applying the [branch proof](#assembling-a-whole-branch). The parameters specialize the constructor. The branch receives the fields followed by their recursive results. To check the step, reconstruct the call at the constructor’s result indices. Compare the original and reconstructed result types by conversion, then compare the calls at that common type. In the equality example, a local definition that reduces to `x` can stand for `x` in `Refl A x`. Exhausting the reduction allowance leaves the check unfinished.
+
+The fixture checks one step at the outermost elimination. An unknown variable of type `Chain 0` selects no branch. A constructor hidden behind a local definition also gives no step here, though unfolding the definition can expose it. For each successful step, the [type preservation proof](#why-a-constructor-step-preserves-its-motive) gives the result the original call’s type in the scope of the fresh eliminator variable. Recursive calls still refer to that variable. The finite function checker cannot yet use the constructor equation during conversion.
 
 ### Recursive children inside nested fields
 

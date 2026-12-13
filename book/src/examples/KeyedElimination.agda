@@ -109,10 +109,11 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
       self = param Γ (signature h)
       client = bindConstructors self table
 
+      baseImages : List Term → List Term → List Term
+      baseImages locals ps = prepend ps (outerImages self (length locals + length table))
+
       mapping : List Term → List Term → Result (List Term)
-      mapping locals ps =
-        let n = length locals
-        in references cs table n ps (prepend ps (outerImages self (n + length table)))
+      mapping locals ps = references cs table (length locals) ps (baseImages locals ps)
 
     same-layout : ∀ {q r : C.Prefix p} → ready q ≡ ready r → q ≡ r
     same-layout refl = refl
@@ -156,8 +157,10 @@ module Using {S : Set} (sameSite : (x y : S) → Decide (x ≡ y)) where
         -- Weaken the caller's terms once, reserving slot zero for the eliminator.
         supply : Term → List Term → Term
         supply t xs = H.apps t (C.mapList (ren suc) xs)
+        recursor : List Term → Term
+        recursor bs = supply (App (var 0) (ren suc M)) bs
         term : List Term → Term
-        term bs = App (supply (supply (App (var 0) (ren suc M)) bs) ix) (ren suc v)
+        term bs = App (supply (recursor bs) ix) (ren suc v)
 
         record Application (branches : List (Named Term)) : Set where
           constructor application

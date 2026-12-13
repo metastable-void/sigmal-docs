@@ -2,6 +2,7 @@
 
 module EliminationReplay where
 
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import FunctionTerms
 open import FunctionBinders using (bind; result)
 open import FunctionTyping using (nil; param; local)
@@ -10,6 +11,8 @@ open import FunctionNormalization using (natEq)
 open import ClosedSymbols using (natural; bytes) renaming (local to site)
 open import FamilyConstructors using (Result; ready; invalid; unavailable; unfinished; _>>=_)
 open import KeyedElimination using (module Using)
+import ConstructorStep
+open ConstructorStep.Using natEq using (module Run)
 import ConstructorSlots
 module Slots = ConstructorSlots.Using natEq
 open Using natEq
@@ -53,9 +56,35 @@ module Twins where
   new-order : run 0 nil kind 0 rl 0 new-locals [] (var 2) arms [] (var 3) ≡ ready (exact 1 2 4)
   new-order = refl
 
+  step : ∀ v bs → Result (Maybe Term)
+  step v bs = Run.run 0 nil kind 0 lr 0 locals [] (var 2) [] v bs
+  first-arm : step (var 4) reversed ≡ ready (just (var 2))
+  first-arm = refl
+  second-arm : step (var 3) arms ≡ ready (just (var 1))
+  second-arm = refl
+  moved-declaration : Run.run 0 nil kind 0 rl 0 new-locals [] (var 2) [] (var 3) arms
+                      ≡ ready (just (var 2))
+  moved-declaration = refl
+
+  hidden = Let (var 5) (var 4) (var 0)
+  behind-let : Run.run 4 nil kind 0 lr 0 locals [] (var 2) [] hidden arms ≡ ready nothing
+  behind-let = refl
+
+  delayed = Let (App (var 2) (var 3)) (var 0) (var 0)
+  delayed-arms = keyed left (var 1) ∷ keyed right delayed ∷ []
+  checked-first : call delayed-arms ≡ ready (App (App (App (App (var 0) (var 3)) (var 2))
+                                             (ren suc delayed)) (var 5))
+  checked-first = refl
+  during-step : step (var 4) delayed-arms ≡ unfinished
+  during-step = refl
+  with-budget : Run.run 1 nil kind 0 lr 0 locals [] (var 2) [] (var 4) delayed-arms ≡ ready (just (var 2))
+  with-budget = refl
+
   wrong = keyed left (var 1) ∷ keyed right (var 1) ∷ []
   skipped : call wrong ≡ invalid
   skipped = refl
+  check-before-step : step (var 4) wrong ≡ invalid
+  check-before-step = refl
   missing : call (keyed left (var 1) ∷ []) ≡ invalid
   missing = refl
   extra : call (keyed other (var 1) ∷ arms) ≡ invalid
@@ -102,11 +131,45 @@ module Twins where
     ready (App (App (App (App (var 0) (ren suc constantM)) (var 2)) (var 1)) (var 2))
   abstract-reference = refl
 
+  -- Both results inhabit T. Selecting the other branch would still type-check.
+  fixed-step : ∀ k v → Result (Maybe Term)
+  fixed-step k v = Run.run k alias kind 0 lr 0 [] [] constantM [] v reversed
+  left-value : fixed-step 4 (var 1) ≡ ready (just (var 2))
+  left-value = refl
+  right-value : fixed-step 4 (var 0) ≡ ready (just (var 1))
+  right-value = refl
+  -- A newer binding t : T has the same type as the two constructors.
+  local-value : Run.run 4 nil kind 0 lr 0 (var 2 ∷ []) [] (ren suc constantM) [] (var 0)
+    (keyed right (var 1) ∷ keyed left (var 2) ∷ []) ≡ ready nothing
+  local-value = refl
+  stopped : fixed-step 0 (var 1) ≡ unfinished
+  stopped = refl
+
   duplicate-key : Replay.prepare 0 nil kind 0 (keyed left tip ∷ keyed left tip ∷ []) 0 ≡ invalid
   duplicate-key = refl
   duplicate-different : Replay.prepare 0 nil kind 0
     (keyed left tip ∷ keyed left (bind (var 0) (result (var 1))) ∷ []) 0 ≡ invalid
   duplicate-different = refl
+
+module Cycle where
+  cs = keyed left tip ∷ keyed right tip ∷ keyed other tip ∷ []
+  -- In the client, newest first: C, B, A, T. Supply B ↦ C, C ↦ A, A ↦ B.
+  motive = Lam (var 3) (U 0) (var 4)
+  arms = keyed right (var 0) ∷ keyed other (var 2) ∷ keyed left (var 1) ∷ []
+  select : Term → Result (Maybe Term)
+  select v = Run.run 4 nil kind 0 cs 0 [] [] motive [] v arms
+  a : select (var 2) ≡ ready (just (var 2))
+  a = refl
+  b : select (var 1) ≡ ready (just (var 1))
+  b = refl
+  c : select (var 0) ≡ ready (just (var 3))
+  c = refl
+  duplicate : Run.run 4 nil kind 0 cs 0 [] [] motive [] (var 0) (keyed left (var 0) ∷ arms) ≡ invalid
+  duplicate = refl
+  family-head : select (var 3) ≡ invalid
+  family-head = refl
+  unbound : select (var 4) ≡ invalid
+  unbound = refl
 
 module Equality where
   h = bind (U 0) (bind (var 0) (bind (var 1) kind))
@@ -127,6 +190,21 @@ module Equality where
   module Client = Replay.Client 4 nil h 2 cs 0 locals ps
   instantiated : ∀ a → Client.Instance.σ a 0 ≡ proof
   instantiated a = Slots.Actual.at-slot a Slots.head
+
+  -- Each spelling of x can differ from the one supplied to the eliminator.
+  alias = Let (var 2) (var 1) (var 0)
+  eliminate : ∀ t i → Result (Maybe Term)
+  eliminate t i = Run.run 8 nil h 2 cs 0 locals ps motive (i ∷ [])
+    (App (App (var 3) (var 2)) t) (keyed left (var 1) ∷ [])
+  convertible : eliminate alias alias ≡ ready (just (var 2))
+  convertible = refl
+  beta = App (Lam (var 2) (var 3) (var 0)) (var 1)
+  via-beta : eliminate beta (var 1) ≡ ready (just (var 2))
+  via-beta = refl
+  wrong-parameter : eliminate (var 0) (var 0) ≡ invalid
+  wrong-parameter = refl
+  wrong-result : eliminate (var 1) (var 0) ≡ invalid
+  wrong-result = refl
 
   wrong-index : call ps (var 0 ∷ []) ≡ invalid
   wrong-index = refl
@@ -149,6 +227,8 @@ module Empty where
   call p bs = run 2 nil h p [] 0 locals (var 1 ∷ []) motive bs [] (var 0)
   none-needed : call 1 [] ≡ ready (App (App (var 0) (ren suc motive)) (var 1))
   none-needed = refl
+  neutral : Run.run 2 nil h 1 [] 0 locals (var 1 ∷ []) motive [] (var 0) [] ≡ ready nothing
+  neutral = refl
   stray : call 1 (keyed left (var 0) ∷ []) ≡ invalid
   stray = refl
   indexed : call 0 [] ≡ unavailable
@@ -180,3 +260,55 @@ module Recursive where
   -- The child itself has type D z z. Only its recursive result has type N.
   child : call (branch (App (var 1) (var 5))) ≡ invalid
   child = refl
+
+  -- The recursive hypothesis calls the same eliminator at x, on Tip z x.
+  rec = App (App (App (var 0) (ren suc motive)) (ren suc base)) (ren suc use)
+  tips = App (var 2) (var 4)
+  at-x : Term → Term
+  at-x f = App (App (ren suc f) (var 0)) (App (ren suc tips) (var 0))
+  hypothesis = Lam (var 5) (at-x (ren suc motive)) (at-x rec)
+  callback : Run.run 8 Signal.inputs h 1 cs 0 [] (z ∷ []) motive (z ∷ []) value
+    (keyed right use ∷ keyed left base ∷ []) ≡ ready (just (App (App (ren suc use) tips) hypothesis))
+  callback = refl
+
+module Direct where
+  open import FamilyConstructors using (module Signal)
+  -- Tip k : D k, Node k (d : D k) : D z. The child index need not be z.
+  family = App (var 1) (var 0)
+  cs = keyed left (bind (var 2) (result family)) ∷
+       keyed right (bind (var 2) (bind family (result (App (var 2) (var 3))))) ∷ []
+  -- In the client, newest first: y, Node, Tip, D, z, N.
+  at-k = App (var 4) (var 0)
+  motive = Lam (var 5) (Pi at-k (U 0)) (Lam at-k (U 0) (var 7))
+  base = Lam (var 5) (var 6) (var 0)
+  tail = Pi (var 7) (var 8)
+  use = Lam (var 5) (Pi at-k tail) (Lam at-k tail (Lam (var 7) (var 8) (var 0)))
+  child = App (var 2) (var 0)
+  value = App (App (var 1) (var 0)) child
+  rec = App (App (App (var 0) (ren suc motive)) (ren suc base)) (ren suc use)
+  supply : Term → Term
+  supply f = App (App f (var 1)) (ren suc child)
+
+  child-index : Run.run 8 Signal.inputs Signal.h 0 cs 0 (var 4 ∷ []) [] motive (var 4 ∷ []) value
+    (keyed left base ∷ keyed right use ∷ []) ≡ ready (just (App (supply (ren suc use)) (supply rec)))
+  child-index = refl
+
+module TwoFields where
+  -- Pair A has a constructor taking two values of A.
+  h = bind (U 0) kind
+  pair = bind (var 0) (bind (var 1) (result (App (var 3) (var 2))))
+  cs = keyed left pair ∷ []
+  -- Under Pair and its constructor, add A : U 0, x : A, y : A.
+  locals = U 0 ∷ var 0 ∷ var 1 ∷ []
+  motive = Lam (App (var 4) (var 2)) (U 0) (var 3)
+  branch = Lam (var 2) (Pi (var 3) (var 4)) (Lam (var 3) (var 4) (var 1))
+  apply : Term → Result (Maybe Term)
+  apply v = Run.run 4 nil h 1 cs 0 locals (var 2 ∷ []) motive [] v (keyed left branch ∷ [])
+  partial = App (App (var 3) (var 2)) (var 1)
+  full = App partial (var 0)
+  ordered : apply full ≡ ready (just (App (App (ren suc branch) (var 2)) (var 1)))
+  ordered = refl
+  too-few : apply partial ≡ invalid
+  too-few = refl
+  too-many : apply (App full (var 0)) ≡ invalid
+  too-many = refl
