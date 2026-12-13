@@ -544,8 +544,24 @@ When replaying a literal from untrusted input, check every initializer before ac
 
 The fixture checks the raw context and record declaration, then removes one initializer for each declared key. A missing entry or a nonempty remainder makes the literal invalid. This catches duplicates and extra keys before spending any allowance on initializer conversion. For example, a one-field literal takes one step to unfold a type alias. At allowance zero the check is unfinished. Adding an extra key gives an invalid literal at that same allowance. [Executable literal checker](../../examples/RecordLiteralChecking.agda)
 
-For each field, the proof identifies its initializer in the supplied list and derives its type with the earlier values substituted. Given well-typed earlier projections and their computation equations, conversion also gives the initializer the type written with those projections. The fixture checks literal receivers with resolved keys and uses the finite function fragment for field types and initializers.
+For each field, the proof identifies its initializer in the supplied list and derives its type with the earlier values substituted. Field types and initializers may use any term in the finite function fragment.
 
 The proof transports a typing derivation through any permutation of the resolved entries. [Removing the same entry](../../examples/EntryOrder.agda) from both lists leaves a permutation of the remaining entries. The [branch checker](kernel-inductives.md#checking-an-elimination-by-key) uses this fact too. Each field keeps its initializer and instantiated type. The declaration stays fixed throughout. Exchanging source initializers before name resolution can change which binding they use. [Scope of record initializers](syntax.md#scope-of-record-initializers)
 
 Substitution must also respect a field type’s own binders. With `Carrier = A`, a field declared as `method : \ (T : $ { 0 }) -> Carrier` accepts the initializer `\ (_ : $ { 0 }) -> A = x`. The caller’s `A` stays in scope under `T`. Changing the field’s result type to `T` asks the same initializer to return a value of every small type and fails.
+
+### Relating a projection step to a checked initializer
+
+In `readBack`, the literal lists `payload` first. The type of that field still depends on `Family` and `item`. The [Agda proof](../../examples/RecordComputation.agda) connects three facts about this lookup.
+
+| Judgment | Result for `payload` |
+| --- | --- |
+| One raw projection step | `d.payload` reduces to `y` once `d` stands for the literal. |
+| Typing in the caller’s context | The initializer `y` checks at `P x`. |
+| Reduction in the projected type | `d.Family d.item` reduces to `P x` in one [parallel step](#how-projection-interacts-with-function-reduction). |
+
+The raw step requires exactly one occurrence of the requested key. The declaration checker rejects a key it has seen before. The layout check removes one initializer per declared field and requires an empty remainder. Together these checks imply that the supplied entries have distinct keys. Permuting the entries changes where the step finds `y`, but it still selects `y`.
+
+To see why the projected type reduces, substitute projections of the literal for the field variables in any expression. One parallel step replaces every such projection with its initializer, including occurrences under binders. In the field type `Family item`, this replaces the two projections with `P` and `x`. The same argument applies to a checked client and its type, giving the [substitution of checked initializers](#checking-projections-before-the-caller-supplies-a-record) in both.
+
+The raw step works for any literal annotation. The typing proof uses the separately checked declaration. A general preservation proof must still check the annotation against that declaration and type the projection itself in a calculus that includes record terms.

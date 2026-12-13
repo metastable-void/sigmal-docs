@@ -103,17 +103,17 @@ mutual
   keys (at {k} pos) = k ∷ path pos
   keys (later pos) = keys pos
 
+seen-now : ∀ k seen → contains k (k ∷ seen) ≡ true
+seen-now k seen with natEq k k
+... | yes _ = refl
+... | no neq = absurd (neq refl)
+
+still-seen : ∀ k j seen → contains k seen ≡ true → contains k (j ∷ seen) ≡ true
+still-seen k j seen p with natEq k j
+... | yes _ = refl
+... | no _ = p
+
 private
-  seen-now : ∀ k seen → contains k (k ∷ seen) ≡ true
-  seen-now k seen with natEq k k
-  ... | yes _ = refl
-  ... | no neq = absurd (neq refl)
-
-  still-seen : ∀ k j seen → contains k seen ≡ true → contains k (j ∷ seen) ≡ true
-  still-seen k j seen p with natEq k j
-  ... | yes _ = refl
-  ... | no _ = p
-
   fresh-key : ∀ {seen ts xs tail i k ks} → Aligned seen ts xs → (a : InRow ts tail i) →
               keys a ≡ k ∷ ks → contains k seen ≡ true → Empty
   fresh-key (take fresh _ _ _) (at p) refl eq rewrite fresh = conflict eq
