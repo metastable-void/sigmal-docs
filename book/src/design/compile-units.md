@@ -64,9 +64,31 @@ For both failures the script first checks a shorter consumer ending in `number`,
 
 The reader handles one prelude carrier, one exported identity field and decimal numerals from `0` through `255`. It supplies the parameter’s type directly in the third case. Agda checks types and conversion with cumulativity disabled. Both prelude lookups use Agda’s `Nat`. The [general frontend](implementation-gaps.md#conformance-and-scope) still has to check the [standard carrier](core/kernel.md#recognizing-an-imported-natural-number-type) and infer the product’s [universe bound](core/universes.md#functions-over-finite-universe-levels) from the Sigmal declarations.
 
-The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1 and keeps all four local definitions. The first run assumes the natural-number type, zero and successor. It supplies the first three bindings’ types from the model and reads the annotation on `answer` from source. The checker verifies each initializer.
+#### Inferring the client’s local types
 
-To isolate that annotation, the script changes the last line to `number`. With the level-1 body hidden, the checker still rejects the unit. Removing just the `answer` binding makes it pass. With only the level-0 body hidden, the whole unit checks but the two value calls remain unreduced. Hiding one specialization at a time is a test of the checker. The source imports a single function.
+The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1. The first run assumes the natural-number type, zero and successor.
+
+The Rust reader passes each initializer and any written annotation to [Agda](../examples/SourceLets.agda). The finite checker follows the [ordinary local inference rule](core/lexical-defaults.md#inference-at-a-local-definition). It infers an unannotated initializer’s type. For an annotated binding, it checks the type and then the initializer against that type. It extends the context with the checked definition before processing the next binding. The result is an ordinary core `let` for each binding. The kernel checks the whole term at `Count`.
+
+The script compares the inferred types of `number`, `Selected` and `again` with the model. All three bindings check with either, both or neither of the identity bodies visible. To isolate the fourth binding, change the final expression to `number`.
+
+| Fourth binding | Both identity bodies hidden |
+| --- | --- |
+| `answer = number;` | Infer `Count`. The unit checks. |
+| `answer : Selected = number;` | Reject. Checking the initializer requires `Count` to convert to `Selected`. |
+
+In the first row, returning `again answer` instead moves the conversion to that call. It still fails with both bodies hidden. Exposing the level-1 body makes both versions check. Without the level-0 body the value calls remain unreduced. The script hides individual specializations to isolate these dependencies. The source imports one function.
+
+With both bodies present and [zero steps per reduction request](core/kernel.md#checking-raw-input), the first three bindings still check. The annotated fourth binding leaves the check unfinished. At an allowance of 20 it passes.
+
+Now omit `answer`, return `number`, and insert two discards after `Selected`.
+
+```sigmal
+_ = .api.id 0 Count number;
+_ = .api.id 0 Selected number;
+```
+
+Neither statement introduces a name. The first checks with both bodies hidden. The second needs the same conversion as the annotated `answer`. Changing the second call to `.api.id 0 Count Selected` fails even with both bodies present. The argument is a type where the call requires a natural number. [Dependencies of discarded expressions](checked-interfaces.md#when-a-discarded-expression-depends-on-an-import)
 
 The [import check](checked-interfaces.md#reusing-a-computed-result-after-import) replaces the three assumed bindings with the checked natural-number family and its constructors. The resolver still supplies the family and its brand together. By this point the reader has specialized the producer at `0` and `1`. The check covers the client’s `3` and leaves the producer’s original `Nat` lookup to the frontend.
 

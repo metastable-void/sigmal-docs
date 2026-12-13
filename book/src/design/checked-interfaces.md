@@ -173,7 +173,7 @@ Suppose the finite checker validates `t : T` and computes a normal form `v`. Und
 
 The [three-unit test](compile-units.md#reading-the-three-units-from-source) first computes `S (S (S Zero))` with abstract bindings for `Nat`, `Zero` and `S`. It then [checks an imported natural-number family](#a-compact-natural-number-inside-a-level) and substitutes the family and constructors applied to the designated brand. Both local identity definitions stay in scope. The proof transfers the client’s type and its equation with three through this assignment.
 
-The [script](../examples/check-identity-source.sh) also checks the translated client from scratch. It spells out the expected representation of `3` in the new context, independently of the assignment. Reversing the constructor declarations exchanges the positions of `S` and `Zero`. The result still has three applications of the successor to zero. Initializing `answer` with the type `Count` instead of the value `number` fails in this context too.
+The [script](../examples/check-identity-source.sh) also [infers the local types again](compile-units.md#inferring-the-clients-local-types) in the imported context. It checks that the resulting term agrees exactly with the term obtained by substituting into the original core input. This comparison covers both orders of the constructor declarations. Exchanging the positions of `S` and `Zero` still gives three applications of the successor to zero. Initializing `answer` with the type `Count` instead of the value `number` fails during source checking. The test also sends the corresponding malformed core term directly to replay, which rejects it.
 
 ### Checking the theorem the caller asked for
 
@@ -383,7 +383,7 @@ A cached **source check** must account for the inputs its verdict relied on. Her
 
 A resolver can independently supply the closed core input `U 0 : U 1`. Checking it needs no lookup of `.T`. To use it as a cached result of the source above, the cache must also associate that value with the successful source check. The alternative result `$ { 0 } -> $ { 0 }` passes the very same exported type check. A client can tell the two values apart. Given the producer as `.result`, the function `\ (x : .result) -> $ { 0 } = x` checks for the original result and fails for the alternative.
 
-The [finite-kernel fixture](../examples/FunctionNormalization.agda) checks all three provider bodies, both closed candidates, and the client. The raw `let` step that drops the unused function is the same in every context.
+The [finite-kernel fixture](../examples/FunctionNormalization.agda) checks all three provider bodies, both closed candidates, and the client. The raw `let` step that drops the unused function is the same in every context. The [source reader](compile-units.md#inferring-the-clients-local-types) checks two consecutive discards and distinguishes a missing import from a cycle when the discarded calls are the only uses of that import.
 
 ### Replaying a proof about a target-sized word
 

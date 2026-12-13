@@ -796,6 +796,23 @@ sed 's/^again answer$/number/' "$client" > annotated.sigmal
 sed 's/0 Count/1 Count/; s/\.id 1 (/.id 0 (/; s/0 Selected/1 Selected/' "$client" > swapped.sigmal
 sed 's/: Selected = number/: Selected = Count/' "$client" > wrong-value.sigmal
 sed 's/: Selected = number/: $ { 0 } = number/' "$client" > wrong-type.sigmal
+sed 's/^answer : Selected/answer/' annotated.sigmal > inferred.sigmal
+sed 's/^answer : Selected/answer/' "$client" > inferred-call.sigmal
+sed 's/^number$/Selected/' prefix.sigmal > wrong-result.sigmal
+printf '%s\n' '&{ Nat = Count; } = .std.core.prelude;' '.api.id 0 Count 3' > direct.sigmal
+printf '%s\n' '&{ Nat = Count; } = .std.core.prelude;' 'x : Count = .api.id 0 Count 3;' 'y = x;' y > after.sigmal
+sed '/^number =/i\
+Alias = Count;
+s/0 Count 3/0 Alias 3/' "$client" > alias.sigmal
+sed '/^again =/i\
+_ = .api.id 0 Count number;\
+_ = .api.id 0 Selected number;
+' prefix.sigmal > discard.sigmal
+sed '/0 Selected number/d' discard.sigmal > single-discard.sigmal
+sed 's/0 Selected number/0 Count Selected/' discard.sigmal > bad-discard.sigmal
+check_level_source "$id_source" --abstract inferred.sigmal prefix
+check_level_source "$id_source" "$api_source" alias.sigmal three
+check_level_source "$id_source" "$api_source" discard.sigmal three
 cat > LevelReplay.agda <<'AGDA'
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 module LevelReplay where
@@ -807,7 +824,9 @@ open import LocalDefinitions using (In)
 open import FunctionBinders using (abstraction; bind; result)
 open import FunctionSelectors using (unaryType; identityAt)
 open import UniformFieldLevels using (normal; standard; transferResult)
-open import FamilyConstructors using (Result; ready; invalid; _>>=_)
+open import FamilyConstructors using (Result; ready; invalid; unfinished; _>>=_)
+open import SourceLets using (Body; inferred; written; return′; assign; module Using)
+open Using 20 using (elaborate)
 import HeaderBindings as H
 import ClosedSymbols as Symbols
 
@@ -827,6 +846,15 @@ finite_client Lowered lowered.sigmal
 finite_client Swapped swapped.sigmal
 finite_client WrongValue wrong-value.sigmal
 finite_client WrongType wrong-type.sigmal
+finite_client NoAnnotation inferred.sigmal
+finite_client InferredCall inferred-call.sigmal
+finite_client WrongResult wrong-result.sigmal
+finite_client Direct direct.sigmal
+finite_client After after.sigmal
+finite_client Alias alias.sigmal
+finite_client Discard discard.sigmal
+finite_client SingleDiscard single-discard.sigmal
+finite_client BadDiscard bad-discard.sigmal
 finite_client Four four.sigmal
 finite_client Fixed "$client" fixed.sigmal
 cat >> LevelReplay.agda <<'AGDA'
@@ -843,8 +871,8 @@ only-large = local assumed (unaryType 1) (producer 1)
 only-small = param visible (unaryType 1)
 neither = param assumed (unaryType 1)
 
-run : Context → Term → Result Term
-run Γ = normal 20 Γ (var 4)
+run : Context → Body → Result Term
+run Γ b = elaborate Γ b >>= normal 20 Γ (var 4)
 three = threeAt (var 3) (var 2)
 call = App (App (var 1) (var 4))
 
@@ -869,13 +897,24 @@ expected t =
 
 bind-answer = Let (var 1) (var 2)
 
-same-client : client ≡ expected (bind-answer (App (var 1) (var 0)))
+checkedClient = expected (bind-answer (App (var 1) (var 0)))
+
+same-client : elaborate both client ≡ ready checkedClient
 same-client = refl
 
-same-prefix : Prefix.client ≡ expected (var 2)
+same-prefix : elaborate neither Prefix.client ≡ ready (expected (var 2))
 same-prefix = refl
 
-same-annotation : Annotated.client ≡ expected (bind-answer (var 3))
+prefix-visible : elaborate both Prefix.client ≡ ready (expected (var 2))
+prefix-visible = refl
+
+prefix-small : elaborate only-small Prefix.client ≡ ready (expected (var 2))
+prefix-small = refl
+
+prefix-large : elaborate only-large Prefix.client ≡ ready (expected (var 2))
+prefix-large = refl
+
+same-annotation : elaborate both Annotated.client ≡ ready (expected (bind-answer (var 3)))
 same-annotation = refl
 
 -- Returning number makes the result type independent of Selected.
@@ -890,6 +929,51 @@ needs-large = refl
 
 enough : run only-large Annotated.client ≡ ready (call three)
 enough = refl
+
+-- Removing the requested type removes the need to unfold Selected.
+inferred-answer : run neither NoAnnotation.client ≡ ready (call three)
+inferred-answer = refl
+
+-- The last call still needs the conversion, even after inferring answer.
+inferred-call : elaborate neither InferredCall.client ≡
+  ready (expected (Let (var 7) (var 2) (App (var 1) (var 0))))
+inferred-call = refl
+
+call-needs-conversion : run neither InferredCall.client ≡ invalid
+call-needs-conversion = refl
+
+direct : run both Direct.client ≡ ready three
+direct = refl
+
+after-annotation : run both After.client ≡ ready three
+after-annotation = refl
+
+good-bindings : elaborate both WrongResult.client ≡ ready (expected (var 1))
+good-bindings = refl
+
+wrong-result : run both WrongResult.client ≡ invalid
+wrong-result = refl
+
+alias-before-import : run both Alias.client ≡ ready three
+alias-before-import = refl
+
+discard-both : run both Discard.client ≡ ready three
+discard-both = refl
+
+single-discard : run neither SingleDiscard.client ≡ ready (call three)
+single-discard = refl
+
+discard-stuck : run neither Discard.client ≡ invalid
+discard-stuck = refl
+
+discard-invalid : run both BadDiscard.client ≡ invalid
+discard-invalid = refl
+
+prefix-without-reduction : Using.elaborate 0 both Prefix.client ≡ ready (expected (var 2))
+prefix-without-reduction = refl
+
+needs-conversion : Using.elaborate 0 both Annotated.client ≡ unfinished
+needs-conversion = refl
 
 wrong-level : run both Lowered.client ≡ invalid
 wrong-level = refl
@@ -922,19 +1006,19 @@ Transferred : H.Bindings → Term → Term → Set
 Transferred b t v = Both (linked (Δ b) ⊢ sub (move b) t ∶ move b 4)
                          (In (env (linked (Δ b))) (sub (move b) t) (sub (move b) v))
 
-transport : ∀ b t v → run both t ≡ ready v → Transferred b t v
+transport : ∀ b t v → normal 20 both (var 4) t ≡ ready v → Transferred b t v
 transport b t v = transferResult 20 both (var 4) t {v} (transfer b)
 
-imported : ∀ b → Transferred b client three
-imported b = transport b client three value
+imported : ∀ b → Transferred b checkedClient three
+imported b = transport b checkedClient three value
 
 -- In the imported context the brand occupies slot 2 after adding f and g.
 atBrand : Nat → Term
 atBrand i = App (var i) (var 2)
 
-fromImport : Result H.Bindings → Term → Result Term
+fromImport : Result H.Bindings → Body → Result Term
 fromImport resolved t = resolved >>= λ b →
-  normal 20 (linked (Δ b)) (atBrand 5) (sub (move b) t)
+  elaborate (linked (Δ b)) (assign (move b) t) >>= normal 20 (linked (Δ b)) (atBrand 5)
 
 original = H.resolve (Symbols.local 1) H.numbers
 reordered = H.resolve (Symbols.local 2) H.reversed
@@ -945,8 +1029,23 @@ ordinary-order = refl
 other-order : fromImport reordered client ≡ ready (threeAt (atBrand 3) (atBrand 4))
 other-order = refl
 
+fresh carried : Result H.Bindings → Result Term
+fresh resolved = resolved >>= λ b → elaborate (linked (Δ b)) (assign (move b) client)
+carried resolved = resolved >>= λ b → ready (sub (move b) checkedClient)
+
+retranslated : fresh reordered ≡ carried reordered
+retranslated = refl
+
+same-order : fresh original ≡ carried original
+same-order = refl
+
 bad-client : fromImport reordered WrongValue.client ≡ invalid
 bad-client = refl
+
+-- A malformed core input can also bypass source elaboration and reach replay directly.
+bad-core : (reordered >>= λ b → normal 20 (linked (Δ b)) (atBrand 5)
+            (sub (move b) (expected (Let (var 1) (var 7) (App (var 1) (var 0)))))) ≡ invalid
+bad-core = refl
 AGDA
 agda --no-libraries -Werror LevelReplay.agda
 

@@ -129,23 +129,18 @@ impl Resolved {
 
         let at = |n| Call(Box::new(Field(api.clone())), Box::new(Number(n)));
         let mut vars = vec![at(0), at(1)];
-        // shortcut: use the model's three local types until the reader infers unannotated lets.
-        let inferred = ["(var 4)", "(U 0)", "(Pi (var 0) (var 1))"];
-        if !(3..=4).contains(&lets.len()) {
-            return Err("expected the client or its three-binding prefix".into());
-        }
         code += "client = ";
-        for (i, decl) in lets.iter().enumerate() {
+        for decl in lets {
             let Decl::Let(v, ty, value) = decl else { return Err("expected a local".into()) };
-            let ty = match (inferred.get(i), ty) {
-                (Some(t), None) => t.to_string(),
-                (None, Some(t)) => t.term(&vars, None)?,
-                _ => return Err("unexpected or missing client annotation".into()),
-            };
-            code += &format!("(Let {ty} {} ", value.term(&vars, None)?);
+            if let Some(ty) = ty {
+                code += &format!("(written {} ", ty.term(&vars, None)?);
+            } else {
+                code += "(inferred ";
+            }
+            code += &format!("{} ", value.term(&vars, None)?);
             vars.push(Name(v.clone()));
         }
-        Ok(code + &self.returned.term(&vars, None)? + &")".repeat(lets.len()) + "\n")
+        Ok(code + "(return′ " + &self.returned.term(&vars, None)? + &")".repeat(lets.len() + 1) + "\n")
     }
 }
 
@@ -276,21 +271,27 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             scope.insert(name.text.into(), Value::Term(Name("Nat".into())));
         }
 
+        // Imports can first appear after a local. Emit dependencies before this unit's bindings.
+        let mut locals = Vec::new();
         while p.rest.get(1).is_some_and(|t| matches!(t.text, ":" | "=")) {
-            let name = p.identifier()?;
-            let ty = if p.eat(":") { Some(self.expr(p, scope)?) } else { None };
+            let name = if p.eat("_") { None } else { Some(p.identifier()?) };
+            let ty = if name.is_some() && p.eat(":") { Some(self.expr(p, scope)?) } else { None };
             p.expect("=")?;
             let body = self.expr(p, scope)?;
             p.expect(";")?;
             let v = self.fresh();
-            if scope.insert(name.text.into(), Value::Term(Name(v.clone()))).is_some() {
-                return Err(name.error("duplicate binding"));
+            if let Some(name) = name {
+                if scope.insert(name.text.into(), Value::Term(Name(v.clone()))).is_some() {
+                    return Err(name.error("duplicate binding"));
+                }
             }
-            self.decls.push(Decl::Let(v, ty, body));
+            locals.push(Decl::Let(v, ty, body));
         }
 
         if !p.eat("\\") {
-            return self.expr(p, scope).map(Value::Term);
+            let result = self.expr(p, scope)?;
+            self.decls.extend(locals);
+            return Ok(Value::Term(result));
         }
         let v = self.fresh();
         let mut binders = Vec::new();
@@ -311,6 +312,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         let result = self.expr(p, scope)?;
         p.expect("=")?;
         let body = self.expr(p, scope)?;
+        self.decls.extend(locals);
         self.decls.push(Decl::Lambda(v.clone(), binders, result, body));
         Ok(Value::Term(Name(v)))
     }
@@ -455,7 +457,25 @@ mod tests {
         for arg in ["", " number", " 2"] {
             assert!(finite(ID, &CLIENT.replace(" 0 Selected", arg)).is_err());
         }
-        assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).is_err());
+        assert!(finite(ID, &CLIENT.replace(": Selected ", " ")).unwrap().contains("(inferred (var 2) "));
+    }
+
+    #[test]
+    fn discarded_calls_still_request_their_imports() {
+        let client = "&{ Nat = Count; } = .std.core.prelude;
+            _ = .api.id 0 Count 4;
+            _ = .api.id 0 Count 5;
+            3";
+        let (log, result) = run(ID, Input::Source(API), client, false);
+        assert_eq!(log, ["std", "api", "id"]);
+        let result = result.unwrap();
+        assert_eq!(result.scope.len(), 1);
+        assert!(result.scope.contains_key("Count"));
+        assert_eq!(result.finite().unwrap().matches("(inferred ").count(), 2);
+        let (_, missing) = run(ID, Input::Source(API), &client.replace(".api", ".other"), false);
+        assert_eq!(missing.err().unwrap().message, "missing unit .other");
+        let (_, cycle) = run(".api.id", Input::Source(API), client, false);
+        assert!(cycle.err().unwrap().message.contains(".api: .id: cycle at .api"));
     }
 
     #[test]
