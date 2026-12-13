@@ -658,6 +658,16 @@ The difficult case is a field that depends on an earlier one. After checking `Ca
 
 The same typing rules give a [unique type up to conversion](kernel.md#preservation-under-every-reduction). For a projection, compare two derivations of the receiver’s type. They give convertible record types. If one lookup stops at the first field and the other continues, both must be looking for the first key. The [freshness check](../../examples/RawTyping.agda) rules out finding that key again in the tail. If both continue, they substitute the same projection into convertible tails. When they stop, the selected field types convert. For record types themselves, the level is unique because every field has a unique level and the empty record type always has level zero.
 
+### Inferring the type of a projection
+
+Given a checked receiver `r : T` and a resolved key, [projection inference](../../examples/ProjectionInference.agda) first asks whether `T` [exposes a record declaration](#finding-the-record-type-behind-an-alias). If so, it checks the list of keys before substituting into any field type.
+
+Take the three-field declaration above. Looking for `item`, the checker passes `Carrier` and substitutes `r.Carrier` into both later types. It then passes `transform` and finds `item : r.Carrier`. Looking for `transform` instead gives `r.Carrier → r.Carrier`. The second occurrence still refers to `r` under the function’s parameter. Each lookup visits fewer keys at the next step, even when substitution makes the remaining types larger.
+
+If the key is absent, the checker can reject the projection without specializing any field types. A different derivation would have to give the same receiver a [convertible type](kernel.md#preservation-under-every-reduction). The [lookup proof](../../examples/RawPreservation.agda) transports its field selection to the declaration just searched. This would put the missing key in that declaration.
+
+If the checker runs out of steps before it exposes the record, even a request for a missing key stays incomplete. For an annotation that takes one `let` step to expose this declaration, zero steps leave both `r.item` and `r.missing` undecided. One step suffices to infer the first type and reject the second projection. Larger allowances preserve either completed result.
+
 ### Reducing an initializer
 
 In the [worked example](../../examples/RecordTyping.agda), replace the last entry of `r` with `Carrier = (let C (U 0) A C)`. Call this literal `s`. Reducing the let changes the types used to check both `transform` and `item`, even though they come first in the entry list.
