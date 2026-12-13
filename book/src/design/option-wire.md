@@ -175,7 +175,19 @@ The call returns `7`. Passing `7` as the first argument fails because it is a by
 
 The same check applies inside `Law`. In `Eq Out (decode (encode x)) (ok x)`, the reader checks that `Out` is a data type and that both endpoints have that type. In `Eq.Refl Out (ok x)`, it checks the type and the single endpoint. Only then does it compare reduced terms for the round trip. Substituting `(^ (sameByte 0 0) { True => ok x; False => 7; })` for `ok x` in the claim fails with either comparison.
 
-The fixture checks the proof of the requested round trip. It does not replay arbitrary additional proofs in the unit.
+### Checking equality proofs in helpers
+
+Try adding this definition before `encode` in the unit.
+
+```sigmal
+bad = \ (u : Unit) -> Eq U8 0 1 = Eq.Refl U8 0;
+```
+
+The reader rejects `bad` even if the encoder never calls it. The witness proves `Eq U8 0 0`. Changing the last endpoint of the result type to `0` fixes the definition. Replacing its body with the byte `0` fails again. Both endpoints now agree, but a byte cannot serve as evidence.
+
+The reader checks proof arguments the same way. A proof variable carries its declared equality. For an annotated match, each arm must prove its own case by reflexivity. The reader also applies the motive to the original variable and compares that claim with the expected equality. This catches a change to the motive that preserves every constructor case but changes the claim at an unknown input.
+
+A call can change which equality a helper proves. Suppose `refl` takes `b : U8` and returns `Eq.Refl U8 b`. In `refl (^ (sameByte 0 0) { True => 0; False => 1; })`, the reader checks both arms at `U8` before substituting `0` for `b`. The result proves `Eq U8 0 0`. Putting `unit` in the `False` arm fails the argument check before the match reduces.
 
 ### Comparing two encoders under a binder
 

@@ -54,7 +54,7 @@ enum Value {
     // When checking all arms, only the call's result type is needed.
     CheckedCall(Box<Value>),
     ConstructorType(Box<Value>, Box<Value>),
-    StuckProof, // Its motive and branches are checked separately from first-order conversion.
+    StuckProof(Box<Value>), // A checked match carries its claim at the original scrutinee.
 }
 
 // In these four families the checked set of constructor keys determines the family.
@@ -321,6 +321,12 @@ fn equality_type(v: &Value) -> Run<bool> {
     Ok(true)
 }
 
+fn proves_by_refl(proof: &Value, claim: &Value) -> bool {
+    let (Value::Ctor("Eq", "Refl", args), Value::Family("Eq", sides)) = (proof, claim) else { return false };
+    matches!((&args[..], &sides[..]), ([carrier, x], [ty, left, right])
+        if agrees(ty, carrier) && agrees(left, x) && agrees(right, x))
+}
+
 fn unary(f: &Value) -> Run<(&Lambda, &Env)> {
     let Value::Closure(lambda, env, next) = f else { return Err("expected an exported function".into()) };
     if lambda.params.len() != 1 || *next != 0 {
@@ -336,8 +342,15 @@ impl Machine {
     }
 
     fn check_value(&mut self, v: &Value, expected: &Value, role: &str) -> Run<()> {
-        // The adapter replays the exported proof in check_round_trip.
-        if equality_type(expected)? { return Ok(()); }
+        if equality_type(expected)? {
+            let proves = match v {
+                Value::StuckProof(claim) => agrees(expected, claim),
+                Value::Neutral(_) => agrees(expected, &runtime_type(v, self)?),
+                _ => proves_by_refl(v, expected),
+            };
+            if !proves { return Err(format!("wrong equality proof for {role}")); }
+            return Ok(());
+        }
         if matches!(expected, Value::Universe) && (!self.keep_arms || equality_type(v)?) { return Ok(()); }
         if !agrees(&runtime_type(v, self)?, expected) {
             return Err(format!("wrong {role} type"));
@@ -361,7 +374,7 @@ impl Machine {
         // Only the ordinary evaluation supplies values and names to later definitions.
         let mut check = Machine { keep_arms: true, fresh: self.fresh, ..Machine::default() };
         let kept = check.eval(e, env)?;
-        if !matches!(kept, Value::Family("Eq", _) | Value::Ctor("Eq", ..) | Value::StuckProof) {
+        if !matches!(kept, Value::Family("Eq", _) | Value::Ctor("Eq", ..) | Value::StuckProof(_)) {
             check.check_initializer(&kept)?;
         }
         if let Expr::Lam(lambda) = e { self.open(lambda, env)?; }
@@ -428,6 +441,13 @@ impl Machine {
         self.reduce(e, env)
     }
 
+    // Check every arm, then substitute the reduced argument into dependent results.
+    fn checked_argument(&mut self, e: &Expr, env: &Env, ty: &Value, role: &str) -> Run<Value> {
+        let value = self.eval(e, env)?;
+        self.check_value(&value, ty, role)?;
+        self.reduce(e, env)
+    }
+
     fn type_argument(&mut self, e: &Expr, env: &Env) -> Run<Value> {
         let v = self.eval(e, env)?;
         if !self.keep_arms || runtime_carrier(&v, &self.types) { return Ok(v); }
@@ -447,18 +467,15 @@ impl Machine {
                 let f = self.eval(f, env)?;
                 let a = match &f {
                     Value::Family("Eq", args) | Value::Ctor("Eq", _, args) if self.keep_arms && !args.is_empty() => {
-                        let endpoint = self.eval(a, env)?;
-                        self.check_value(&endpoint, &args[0], "equality endpoint")?;
-                        self.reduce(a, env)?
+                        self.checked_argument(a, env, &args[0], "equality endpoint")?
                     }
                     Value::Ctor(f, _, args) if !has_all_parameters(f, args) => self.type_argument(a, env)?,
                     Value::Family(..) => self.type_argument(a, env)?,
                     Value::Closure(l, captured, n) if self.keep_arms => {
                         let (_, domain) = l.params.get(*n).ok_or("expected a function parameter")?;
-                        if matches!(self.reduce(domain, captured)?, Value::Universe) {
-                            self.type_argument(a, env)?
-                        } else {
-                            self.eval(a, env)?
+                        match self.reduce(domain, captured)? {
+                            Value::Universe => self.type_argument(a, env)?,
+                            ty => self.checked_argument(a, env, &ty, "argument")?,
                         }
                     }
                     _ => self.eval(a, env)?,
@@ -547,10 +564,8 @@ impl Machine {
                         args.extend(fresh);
                         let motive = self.eval(motive, env)?;
                         let claim = self.apply(motive, Value::Ctor(head, ctor, args))?;
-                        let Value::Family("Eq", sides) = &claim else { return Err("the claim is not an equality".into()) };
-                        let [ty, left, right] = &sides[..] else { return Err("equality needs a type and two endpoints".into()) };
-                        let proof = Value::Ctor("Eq", "Refl", vec![ty.clone(), left.clone()]);
-                        if !agrees(left, right) || !agrees(&result, &proof) {
+                        if !equality_type(&claim)? { return Err("the claim is not an equality".into()); }
+                        if !proves_by_refl(&result, &claim) {
                             return Err(format!("arm {ctor} does not prove its claim"));
                         }
                     } else {
@@ -558,7 +573,14 @@ impl Machine {
                     }
                     self.types.truncate(base);
                 }
-                if motive.is_some() { Value::StuckProof } else { Value::Match(Box::new(value), stuck) }
+                if let Some(motive) = motive {
+                    let law = self.eval(motive, env)?;
+                    let claim = self.apply(law, value)?;
+                    if !equality_type(&claim)? { return Err("the claim is not an equality".into()); }
+                    Value::StuckProof(Box::new(claim))
+                } else {
+                    Value::Match(Box::new(value), stuck)
+                }
             }
         })
     }
@@ -890,7 +912,7 @@ Law =";
             body: Expr::Var("x".into()),
         }), vec![], 0);
         let call = Value::CheckedCall(Box::new(Value::Family("Option", vec![Value::Neutral("U8".into())])));
-        for v in [id, Value::SameByte(WireInputs::Transparent, vec![Value::Num(1)]), call, Value::StuckProof] {
+        for v in [id, Value::SameByte(WireInputs::Transparent, vec![Value::Num(1)]), call, Value::StuckProof(Box::new(Value::Universe))] {
             assert!(!agrees(&v, &v));
         }
     }
@@ -973,7 +995,7 @@ Law =";
         assert!(law_alias.contains("alias = Law;"));
         assert!(translate(&law_alias, false).is_ok());
         let other = law_alias.replace("alias = Law;", r"alias = \ (x : MaybeByte) -> $ { 0 } = Eq Out (ok x) (ok x);");
-        assert!(translate(&other, false).unwrap_err().contains("exported claim"));
+        assert_eq!(translate(&other, false).unwrap_err(), "roundTrip: wrong equality proof for result");
         let alias = "other = encode;\n&{ encode = other;";
         assert!(changed("&{ encode = encode;", alias).is_ok());
         let wrong = r"other = \ (x : MaybeByte) -> Wire = &{ tag = 2; payload = 0; };
@@ -1118,6 +1140,52 @@ encode ="));
         ] {
             assert_eq!(signature(ty).unwrap_err(), format!("same: {reason}"));
         }
+    }
+
+    #[test]
+    fn equality_results_require_evidence_at_the_declared_endpoints() {
+        let helper = |body: &str| changed("encode =", &format!("helper = {body};\nencode ="));
+        for invalid in [
+            r"\ (u : Unit) -> Eq U8 0 0 = 1",
+            r"\ (u : Unit) -> Eq U8 0 1 = Eq.Refl U8 0",
+            r"\ (u : Unit) -> Eq U8 0 0 = Eq.Refl U8 1",
+            r"\ (u : Unit) -> Eq U8 0 0 = Eq.Refl Unit unit",
+            r"\ (p : Eq U8 0 0) -> Eq U8 1 1 = p",
+        ] {
+            assert_eq!(helper(invalid).unwrap_err(), "helper: wrong equality proof for result");
+        }
+        let wrong = r"\ (u : Unit) -> Eq U8 unit unit = Eq.Refl U8 unit";
+        assert_eq!(helper(wrong).unwrap_err(), "helper: wrong equality endpoint type");
+        assert!(helper(r"\ (p : Eq U8 0 0) -> Eq U8 0 0 = p").is_ok());
+        let fake = SOURCE.replace("encode =", r"fake = \ (u : Unit) -> Eq U8 0 0 = 1;
+encode =").replace("tag = 1;", "tag = fake unit;");
+        assert_eq!(translate(&fake, false).unwrap_err(), "fake: wrong equality proof for result");
+        let call = |arg: &str| helper(&format!(r"(\ (p : Eq U8 0 0) -> U8 = 1) {arg}"));
+        assert!(call("(Eq.Refl U8 0)").is_ok());
+        for invalid in ["1", "(Eq.Refl U8 1)"] {
+            assert_eq!(call(invalid).unwrap_err(), "helper: wrong equality proof for argument");
+        }
+    }
+
+    #[test]
+    fn a_proof_uses_the_checked_argument_after_reduction() {
+        let check = |yes, no| changed("encode =", &format!(r"refl = \ (b : U8) -> Eq U8 b b = Eq.Refl U8 b;
+need = \ (p : Eq U8 0 0) -> Unit = unit;
+saved = need (refl (^ (sameByte 0 0) {{ True => {yes}; False => {no}; }}));
+encode ="));
+        assert!(check("0", "1").is_ok());
+        assert_eq!(check("1", "0").unwrap_err(), "saved: wrong equality proof for argument");
+        assert_eq!(check("0", "unit").unwrap_err(), "saved: inconsistent result types in Bool match at False");
+    }
+
+    #[test]
+    fn an_extra_match_proves_its_own_motive() {
+        let check = |n| changed("encode =", &format!(r"claim = \ (x : MaybeByte) -> $ {{ 0 }} = Eq U8 1 1;
+helper = \ (x : MaybeByte) -> Eq U8 {n} {n} =
+    ^ x : claim {{ None => Eq.Refl U8 1; Some(b) => Eq.Refl U8 1; }};
+encode ="));
+        assert!(check(1).is_ok());
+        assert_eq!(check(0).unwrap_err(), "helper: wrong equality proof for result");
     }
 
     #[test]
@@ -1421,6 +1489,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             ("Some(b) => Eq.Refl Out (ok (some b));", "Some(b) => Eq.Refl Out (ok none);", "arm Some does not prove"),
             ("None => Eq.Refl Out (ok none);", "None => Eq.Refl MaybeByte none;", "arm None does not prove"),
             ("    None => Eq.Refl Out (ok none);\n", "", "arms do not cover one family"),
+            ("^ x : Law {", "^ x : Law { None => Eq.Refl Out (ok none);", "duplicate arm"),
             ("^ x : Law {", "^ (encode x) : Law {", "needs a variable scrutinee"),
             ("sameByte w.tag 1", "sameByte w.kind 1", "no field kind"),
         ] {
