@@ -942,6 +942,28 @@ The underlying family has one uniform parameter and no indices. Both source cons
 
 The [checked Boolean model](../../examples/DependentReductions.agda) in `StandardFlags` fixes the brand, converts both constructors of a separate enum, and proves by cases that converting a standard value out and back preserves it. A direct return of the other enum, or of the same family at a different brand, fails at the result type.
 
+### Checking the standard Boolean and unit declarations
+
+Suppose the profile designates the two sites in this [compile unit](../../examples/bool-unit-profile.sigmal) as the standard brands. Its three exports can supply the corresponding [prelude fields](../compile-units.md#which-names-a-prelude-version-exports). Copying the source into another logical unit creates two fresh brands.
+
+```sigmal
+{{#include ../../examples/bool-unit-profile.sigmal}}
+```
+
+The [import fixture](../../examples/NullaryProfile.agda) starts with the resolved origins of `Sym` and the brands. It checks each expanded family separately, then compares constructor values across producer and consumer contexts. The checker [matches constructors by key](#comparing-separately-declared-families) and [maps each dependency](../checked-interfaces.md#a-family-whose-imports-occupy-different-slots) to the consumer’s slot for that origin.
+
+Suppose a producer keeps the standard brand and lists `True` before `False` in its checked declaration. The client requests the specific value `Bool.False`. Both constructors have type `Bool`, so checking the type alone would accept either one.
+
+| Producer supplies | Result |
+| --- | --- |
+| The second constructor, keyed by the text `False` | Matches `Bool.False` |
+| The first constructor, keyed by the text `True` | Matches `Bool.True` and fails the request for `Bool.False` |
+| The same family at a fresh brand | The type differs |
+| The key `False` twice | The declaration is invalid |
+| The bytes of `True` in place of its text key | The constructor sets differ |
+
+With `Unit`, the checker also has to verify that the symbol is a uniform parameter. A family indexed by a symbol could give its sole constructor a stored symbol and return the family at that index. The callable would still take one symbol and return the family applied to it. The [parameter split](#replaying-the-recorded-split) distinguishes the families. The fixture rejects the stored field and accepts a transparent alias of the standard `Unit.unit` once it can reduce the alias.
+
 ## Unit
 
 The first profile supplies the nominal inductive `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. For the underlying family `Dᵤ` and the standard brand `υ`, `Unit` is `Dᵤ υ` and its constructor is `(app (ctor Dᵤ unit) υ)`.

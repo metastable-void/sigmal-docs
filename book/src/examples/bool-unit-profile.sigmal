@@ -1,0 +1,4 @@
+Bool = #@{} { False; True; };
+Unit = #@{} { unit; };
+unit : Unit = Unit.unit;
+&{ Bool = Bool; Unit = Unit; unit = unit; }
