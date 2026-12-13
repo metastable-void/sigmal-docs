@@ -8,15 +8,13 @@ open import RawTerms true
 open import RawConversion true using (U; both; Steps; One; Empty; inside; here; later; stop)
 open import RawTyping true using (env; param; hereP; skipP) renaming (nil to closed)
 open import RecordConversion using (Normal; run; answer; exhausted; Limit)
-open import RecordReduction using (variable-only)
-open import RecordHeads using (shape)
-open import NestedApplications using (In; compose; reverse)
+import RecordHeads
+open import NestedApplications using (In; reverse)
 open import NestedConversion using (productParts)
 open import NestedTyping hiding (productParts)
 open import NestedTransport using (moveEq; weakerP; renameTyped)
 open import NestedReduction using (body; checked)
 open import NestedPreservation using (many)
-open import NestedHeads using (forced)
 open import NestedBudget using (Halts)
 open import NestedChecking using (module Run; module Persistence; module ReplayEvidence)
 open import RecordReplay using (outcome; rejected)
@@ -28,8 +26,9 @@ open import InitializerBudget using (termBudget; restrict)
 open import ClosedRecords
 
 -- A lambda's domain annotation need only convert to the requested universe.
-parameter : ∀ {A i} → In (env closed) A (U i) → TypeVariables (param closed A)
-parameter {A} {i} p hereP = i , moveEq {closed} {param closed A} {suc} {A} {U i} weakerP p
+parameter : ∀ {A i} → In (env closed) A (U i) → Inputs (param closed A)
+parameter {A} {i} p hereP =
+  canonical refl (moveEq {closed} {param closed A} {suc} {A} {U i} weakerP p) (abstractType hereP)
 
 every : Nat → Term
 every i = Pi (U i) (var 0)
@@ -38,11 +37,9 @@ noNormal : ∀ {i t} → closed ⊢ t ∶ every i → Normal One t → Empty
 noNormal {i} p n with atHead refl (closedForm p n)
 ... | function {A} with body p
 ...   | checked a b t with productParts (unique nil✓ (lambda a b t) p)
-...     | both dom cod with classify (param✓ nil✓ a) (parameter {A} {i} dom) t
-  (λ step → n (inside (later (later (here step)))))
-...       | canonical h eq _ with forced {x = var 0} stop (λ q → cong shape (variable-only q)) h
-  (compose (reverse cod) eq)
-...         | ()
+...     | both dom cod with atVariable {n = 0} (reverse cod)
+  (classify (param✓ nil✓ a) (parameter {A} {i} dom) t (λ step → n (inside (later (later (here step))))))
+...       | selects ()
 
 noNormalReduct : ∀ {i t u} → closed ⊢ t ∶ every i → Steps t u → Normal One u → Empty
 noNormalReduct p steps = noNormal (many nil✓ p steps)

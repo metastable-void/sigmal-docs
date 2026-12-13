@@ -522,7 +522,25 @@ Suppose a client sees `T : U 0` and `x : T`. An implementation can supply the em
 
 To rule out a proposed fixed-point operator in this context, substitute the [checked witnesses](index.md#justifying-an-opaque-declaration) into its typing derivation. The operator’s type mentions neither parameter, so the result would be a closed operator of the same type. This argument works for any finite sequence of opaque parameters with joint witnesses in the empty context. It also applies to `(A : U i) -> A`. An explicit assumption of either type would let a client use it directly, but that assumption would itself need a witness.
 
-Substitution alone preserves typing. Excluding the resulting closed term still requires the termination premise. To establish eventual rejection by the client’s checker, the proof uses that premise in the context with opaque parameters too. Running the checker on an implementation with its witnesses substituted could give a different verdict, as the example with `x` shows.
+Substituting checked witnesses preserves typing without a termination assumption. Excluding the resulting closed term still requires the termination premise. To establish eventual rejection by the client’s checker, the proof uses that premise in the context with opaque parameters too. Running the checker on an implementation with its witnesses substituted could give a different verdict, as the example with `x` shows.
+
+### Can a record change which argument a function returns?
+
+Here the record lists its entries in the reverse of the declaration order. Projecting `first` returns `x`.
+
+```sigmal
+pick = \ (A : $ { 0 }) (x : A) (y : A) -> A = {
+    pair : &{ first : A; second : A; } = &{ second = y; first = x; };
+    pair.first
+};
+pick
+```
+
+Under the [termination premise](#why-the-termination-premise-covers-terms-too), **every closed function** of type `(A : U i) -> A -> A -> A` in this fragment selects one fixed argument position at all calls. The function may build, pass and project dependent records internally. With just one argument of type `A`, it must return that argument.
+
+The [proof](../../examples/RecordSelectors.agda) reduces the call once with fresh variables `X : U i`, `x : X` and `y : X`. A normal result of type `X` must be `x` or `y`. Neither can hide a stuck projection or application because `X` cannot convert to a record or product type. Two reductions of the same call cannot reach different variables, since the variables have no common reduct.
+
+Substitute the caller’s type and arguments into the entire reduction. Every step remains valid, so the call reduces to the same argument position. The evaluator may take other steps first, for example if the supplied type itself reduces. The proof needs the function’s definition. If the client sees only an opaque parameter `f`, the call `f X x y` is already a normal form.
 
 ## A projection with a dependent result
 
