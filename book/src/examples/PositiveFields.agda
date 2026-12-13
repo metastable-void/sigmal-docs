@@ -329,3 +329,35 @@ module SelectorTree where
 
   selected : ∀ {u} (r : Frame u (Tree u)) → depth (step r) ≡ suc (depth (choose r (x r)))
   selected (selection _ _ _) = refl
+
+module TableTree where
+  open import Agda.Primitive using (Level; lsuc)
+
+  record Table (u : Level) : Set (lsuc u) where
+    field
+      S : Set u
+      P : S → Set u
+
+  module WithTable {u} (r : Table u) where
+    open Table r
+
+    data Tree : Set u where
+      leaf : Tree
+      branch : (s : S) → P s → (P s → Tree) → Tree
+
+    module Elim {v} (M : Tree → Set v) (base : M leaf)
+                (arm : (s : S) (x : P s) (choose : P s → Tree) →
+                       ((y : P s) → M (choose y)) → M (branch s x choose)) where
+      elim : (t : Tree) → M t
+      elim leaf = base
+      elim (branch s x choose) = arm s x choose (λ y → elim (choose y))
+
+      step : ∀ s x choose → elim (branch s x choose) ≡
+             arm s x choose (λ y → elim (choose y))
+      step s x choose = refl
+
+    follow : Tree → Tree
+    follow t = Elim.elim (λ _ → Tree) t (λ _ x choose _ → choose x) t
+
+    selected : ∀ s x choose → follow (branch s x choose) ≡ choose x
+    selected s x choose = refl

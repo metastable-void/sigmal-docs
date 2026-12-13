@@ -162,3 +162,51 @@ module Example where
 
     at-one : arguments 1 premise one witness (P one) ≡ invalid
     at-one = refl
+
+module OpenPositions where
+  open import FunctionConversion using (U)
+  open import FunctionTyping using (nil)
+
+  -- Assume the two projections of r, then T = Tree 0 r, M : T → U 0, rec : (t : T) → M t.
+  table = param (param nil (U 0)) (Pi (var 0) (U 0))
+  motives = param (param table (U 0)) (Pi (var 0) (U 0))
+  calls = param motives (Pi (var 1) (App (var 1) (var 0)))
+
+  -- Extend by s : Shape, x : P s, choose : P s → T.
+  positions = param (param calls (var 4)) (App (var 4) (var 0))
+  Γ = param positions (Pi (App (var 5) (var 1)) (var 5))
+  -- From nearest to farthest the binders are choose, x, s, rec, M, T, P, Shape.
+  domain = App (var 6) (var 2)
+
+  selected : typed 0 Γ (var 5) (App (var 0) (var 1)) ≡ done true
+  selected = refl
+
+  position-as-shape : typed 0 Γ (U 0) (App (var 6) (var 1)) ≡ invalid
+  position-as-shape = refl
+
+  -- Add s′ and x′ : P s′. The domain of choose remains P s.
+  other = param (param Γ (var 7)) (App (var 7) (var 0))
+  original-shape : typed 0 other (var 7) (App (var 2) (var 3)) ≡ done true
+  original-shape = refl
+
+  other-shape : typed 0 other (var 7) (App (var 2) (var 0)) ≡ invalid
+  other-shape = refl
+
+  -- Under y : P s, index 0 denotes y and 2 denotes x.
+  child : Nat → Term
+  child i = App (var 1) (var i)
+  atChild : Nat → Term
+  atChild i = App (var 5) (child i)
+  -- Check λ y → rec (choose j) against (y : P s) → M (choose i).
+  check : Nat → Nat → Attempt Bool
+  check i j = typed 0 Γ (Pi domain (atChild i))
+                (Lam domain (atChild i) (App (var 4) (child j)))
+
+  each-child : check 0 0 ≡ done true
+  each-child = refl
+
+  only-x : check 2 2 ≡ done true
+  only-x = refl
+
+  wrong-child : check 0 2 ≡ invalid
+  wrong-child = refl

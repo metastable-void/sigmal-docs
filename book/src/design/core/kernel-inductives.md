@@ -420,6 +420,21 @@ The [projection fixture](../../examples/RecordProjectionReplay.agda) checks the 
 
 Now take `P s = Same Unary Unary.Zero s`. At shape zero, reflexivity at zero supplies a position. At shape one, the same witness fails. Both position types live at level zero. The level alone cannot tell the checker whether `choose x` is well typed.
 
+#### Which child does the induction hypothesis describe?
+
+Keep the table `r` abstract. A match can return `choose x` because `x` has type `r.P s`. A position `x′ : r.P s′` works only if its type converts to `r.P s`. The checker cannot assume that `r.P` ignores its argument.
+
+For a motive `M`, the [branch hypothesis](#generating-the-branch-hypotheses) must give a result for **each** position `y`. Write `rec` for the same recursor with the motive and both arms fixed. Its computation at a branch is
+
+```text
+rec (Branch s x choose)
+  ↦ arm s x choose (λ y → rec (choose y))
+```
+
+Using `λ y → rec (choose x)` instead always gives a result at `M (choose x)`. A constant motive lets this type-check even when the recursive results differ. For an unknown motive the arm needs `M (choose y)`, and the checker cannot identify the two children.
+
+The [Agda model](../../examples/PositiveFields.agda) checks this equation with a record parameter at an arbitrary universe level. It also derives the example’s `choose x` by ignoring the hypothesis. The [raw term checker](../../examples/RecordProjectionReplay.agda) tests the position and the hypothesis at level zero. It accepts the fixed child when the result explicitly asks for that child and rejects it when the result depends on `y`. This check assumes the types of the projections and the recursor.
+
 ### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
