@@ -511,6 +511,12 @@ A reader rejects a description that cannot describe an object.
 - A flexible array is the last member of a top-level struct and starts at or after the end of every earlier member.
 - The members of a struct occupy disjoint bits. Two bit-fields can share a byte. The members of a union may overlap.
 
+Check sizes and offsets as exact counts. In an eight-byte record, an array with two elements of stride 2⁶³ cannot fit. Wrapping the product to zero would hide the error. Check the member offset against the record size first, then compare the full array size with the remaining space. For a bit-field, check that its width fits the span before subtracting the width to find the last possible starting bit.
+
+A flexible array contributes no bytes to the fixed size. Its starting position still matters. If a byte member sits at offset 3, a final flexible array at offset 1 fails even though its fixed extent is empty. An offset of 4 passes that check. Form 8 can only appear as the final direct member of the top-level struct.
+
+The [fixture reader](../examples/layout-description.rs) stores bit positions in 64 bits. It leaves a check incomplete if the top-level byte size or a separately checked array stride exceeds ⌊(2⁶⁴ − 1) / 8⌋. It also allows 4,096 array elements per check, counting each level of nesting. A flat array of 4,096 bytes fits this allowance. Two arrays of 2,048 bytes each need two more entries for the outer array. These are limits of the fixture.
+
 The [Rust fixture](../examples/layout-description.rs) serializes ten C types, among them [`struct Sparse`](#padding-bits-beside-a-bit-field) and [`union Cell`](#borrowing-a-c-union). `struct Wide` holds an `unsigned long`, an array of three `int16_t`, and an inline `struct Header`. Its description gives size 32 on x86-64 System V and size 24 on wasm32. `struct Node` holds two pointers, a `double`, and a `float`. The description of `struct Header` takes 49 bytes. From the decoded bytes alone, the fixture prints a C file. Static assertions compare each size, alignment, scalar offset, and scalar size with the compiler. A run-time check stores all ones in each leaf member of a zeroed object and compares the bytes with the described bits, ignoring padding. It also checks the sign of the value read back. A pointer member receives an all-ones address. A floating-point member receives −1, and the check requires only that no other member changes.
 
 ```sh

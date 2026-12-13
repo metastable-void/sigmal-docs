@@ -20,14 +20,23 @@ fn uint(item: &Item) -> Checked<u64> {
 /// 8 flexible array), and the stride of a flexible array.
 type Leaf = (String, bool, u64, u64, u64, u64);
 
+const MAX_BYTES: u64 = u64::MAX / 8;
+const ARRAY_ALLOWANCE: u64 = 4096;
+
 /// Validates `[kind, size, align, members]` and lists its leaves.
-fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool) -> Checked<u64> {
+fn record(
+    item: &Item, base: u64, room: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool, left: &mut u64,
+) -> Checked<u64> {
     let [Uint(kind @ (0 | 1)), Uint(size), Uint(align), members] = list(item)? else {
         return Err("record expected".into());
     };
     if !align.is_power_of_two() || size % align != 0 {
         return Err("size is not a multiple of a power-of-two alignment".into());
     }
+    if *size > room {
+        return Err("record ends past its enclosing object".into());
+    }
+    let mut high = 0;
     let (mut keys, first) = (Vec::new(), leaves.len());
     for member in list(members)? {
         let [Text(key), Uint(offset), rep] = list(member)? else { return Err("member expected".into()) };
@@ -39,13 +48,24 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool)
         if leaves[first..].iter().any(|l| l.4 == 8) {
             return Err("a member follows the flexible array".into());
         }
-        if matches!(list(rep)?, [Uint(8), ..]) && (*kind == 1 || !path.is_empty()) {
-            return Err("a flexible array ends a top-level struct".into());
+        let room = size.checked_sub(*offset).ok_or("member ends past its record")?;
+        let name = format!("{path}{key}");
+        if let [Uint(8), Uint(stride), element] = list(rep)? {
+            if *kind == 1 || !path.is_empty() {
+                return Err("a flexible array ends a top-level struct".into());
+            }
+            if *offset < high {
+                return Err("flexible array overlaps an earlier member".into());
+            }
+            check_element(element, *stride, &name, big, left)?;
+            leaves.push((name, false, (base + offset) * 8, 0, 8, *stride));
+            continue;
         }
-        let end = offset + representation(rep, base + offset, &format!("{path}{key}"), leaves, big)?;
-        if end > *size {
+        let length = representation(rep, base + offset, room, &name, leaves, big, left)?;
+        if length > room {
             return Err(format!("member {key} ends past its record"));
         }
+        high = high.max(offset + length);
         // Struct members occupy disjoint bits. Union members may share them.
         let (earlier, new) = leaves[first..].split_at(before - first);
         if *kind == 0 && new.iter().any(|n| earlier.iter().any(|e| n.2 < e.2 + e.3 && e.2 < n.2 + n.3)) {
@@ -55,8 +75,21 @@ fn record(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool)
     Ok(*size)
 }
 
+// A flexible or empty array has no in-place element to validate.
+fn check_element(element: &Item, stride: u64, path: &str, big: bool, left: &mut u64) -> Checked<()> {
+    if stride > MAX_BYTES {
+        return Err("stride exceeds the fixture's bit range, check incomplete".into());
+    }
+    if representation(element, 0, stride, path, &mut Vec::new(), big, left)? > stride {
+        return Err("array element exceeds its stride".into());
+    }
+    Ok(())
+}
+
 /// Returns the size in bytes that the representation occupies from its offset.
-fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool) -> Checked<u64> {
+fn representation(
+    item: &Item, base: u64, room: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool, left: &mut u64,
+) -> Checked<u64> {
     match list(item)? {
         [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
             leaves.push((path.into(), *signed == 1, base * 8, bytes * 8, 0, 0));
@@ -77,7 +110,7 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, bi
             Ok(*bytes)
         }
         [Uint(1), Uint(span), Uint(first), Uint(width), Uint(signed @ (0 | 1))] => {
-            if *width == 0 || first + width > span * 8 {
+            if *span > room || *width == 0 || *width > span * 8 || *first > span * 8 - width {
                 return Err("bit-field leaves its span".into());
             }
             // Count object bits from the low bit of byte 0, or on a big-endian target from
@@ -87,25 +120,23 @@ fn representation(item: &Item, base: u64, path: &str, leaves: &mut Vec<Leaf>, bi
             Ok(*span)
         }
         [Uint(2), Uint(count), Uint(stride), element] => {
+            let bytes = count.checked_mul(*stride).filter(|n| *n <= room).ok_or("array ends past its record")?;
+            if *count == 0 {
+                check_element(element, *stride, path, big, left)?;
+            }
+            *left = left.checked_sub(*count).ok_or("array expansion limit, check incomplete")?;
             for i in 0..*count {
-                let size = representation(element, base + i * stride, &format!("{path}[{i}]"), leaves, big)?;
+                let size = representation(element, base + i * stride, *stride, &format!("{path}[{i}]"), leaves, big, left)?;
                 if size > *stride {
                     return Err("array element exceeds its stride".into());
                 }
             }
-            Ok(count * stride)
+            Ok(bytes)
         }
-        [Uint(3), inner] => record(inner, base, &format!("{path}."), leaves, big),
-        // A flexible array adds no bytes to its record. Its elements are checked alone.
-        [Uint(8), Uint(stride), element] => {
-            if representation(element, 0, "", &mut Vec::new(), big)? > *stride {
-                return Err("array element exceeds its stride".into());
-            }
-            leaves.push((path.into(), false, base * 8, 0, 8, *stride));
-            Ok(0)
-        }
+        [Uint(3), inner] => record(inner, base, room, &format!("{path}."), leaves, big, left),
+        [Uint(8), ..] => Err("a flexible array must be a direct member".into()),
         // A volatile scalar keeps the placement of the scalar it wraps.
-        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, path, leaves, big),
+        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, room, path, leaves, big, left),
         _ => Err("unknown representation".into()),
     }
 }
@@ -128,7 +159,12 @@ fn read(bytes: &[u8]) -> Checked<Layout> {
         return Err("layout header expected".into());
     }
     let mut leaves = Vec::new();
-    let size = record(top, 0, "", &mut leaves, *order == 1)?;
+    // Every nested byte range must fit before we convert its offsets to bits.
+    if matches!(list(top)?, [_, Uint(size), ..] if *size > MAX_BYTES) {
+        return Err("layout exceeds the fixture's bit range, check incomplete".into());
+    }
+    let mut left = ARRAY_ALLOWANCE;
+    let size = record(top, 0, MAX_BYTES, "", &mut leaves, *order == 1, &mut left)?;
     let fields = list(top)?;
     Ok(Layout { target: target.clone(), big: *order == 1, union: fields[0] == Uint(1), size, align: uint(&fields[2])?, leaves })
 }
@@ -366,6 +402,34 @@ mod tests {
             ("v", 32, Array(vec![Uint(2), Uint(4), Uint(4), float(4)])),
         ])).unwrap();
         assert_eq!(wave.leaves.len(), 7);
+    }
+
+    #[test]
+    fn layout_bounds() {
+        let array = |n, stride, item| Array(vec![Uint(2), Uint(n), Uint(stride), item]);
+        let tail = |stride| Array(vec![Uint(8), Uint(stride), int(1, 0)]);
+        let field = |size, offset, item| make(0, size, 1, vec![("x", offset, item)]);
+        let byte = int(1, 0);
+        for (top, message) in [
+            (field(8, u64::MAX, byte.clone()), "ends past"),
+            (field(8, 0, Array(vec![Uint(1), Uint(1), Uint(u64::MAX), Uint(2), Uint(0)])), "span"),
+            (field(8, 0, array(2, 1 << 63, byte.clone())), "ends past"),
+            (field(8, 1, array(8, 1, byte.clone())), "ends past"),
+            (field(8, 0, array(u64::MAX, 0, byte.clone())), "incomplete"),
+            (field(4096, 0, array(2, 2048, array(2048, 1, byte.clone()))), "incomplete"),
+            (field(8, 0, array(1, 1, tail(1))), "direct member"),
+            (field(8, 0, array(0, 1, int(2, 0))), "stride"),
+            (field(8, 0, tail(u64::MAX)), "incomplete"),
+            (field(MAX_BYTES + 1, 0, byte.clone()), "incomplete"),
+            (make(0, 8, 1, vec![("tag", 3, byte.clone()), ("data", 1, tail(1))]), "overlaps"),
+        ] {
+            let error = check(top).err().expect(message);
+            assert!(error.contains(message), "{error}");
+        }
+        check(field(4096, 0, array(4096, 1, byte.clone()))).unwrap();
+        let at_limit = check(field(MAX_BYTES, MAX_BYTES - 1, byte.clone())).unwrap();
+        assert_eq!(at_limit.leaves[0].2, (MAX_BYTES - 1) * 8);
+        check(make(0, 8, 4, vec![("tag", 3, byte), ("data", 4, tail(1))])).unwrap();
     }
 
     #[test]
