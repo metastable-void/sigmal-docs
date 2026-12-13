@@ -47,6 +47,16 @@ Suppose two checked interfaces use private tables. The left table’s slot 0 des
 
 The [Agda fixture](../../examples/ClosedSymbols.agda) takes a decision procedure for the identity of already resolved sites. For closed keys it returns either an equality witness or a refutation. It proves that replay succeeds exactly for payloads and references representing the recovered key. Supplying missing evidence preserves every completed comparison when earlier resolutions stay fixed. The fixture checks malformed scalars and oversized octets, and distinguishes an empty text key from an empty byte key. This establishes the comparison law for these four closed forms. Checking a generic projection still requires the appropriate [evidence about its key](index.md#generic-projection-keys).
 
+### A natural number inside a symbol
+
+The standard `Nat` needs a brand of type `Sym`. Must the checker already have `Nat` to describe the numeric case of `Sym`?
+
+In a [model of closed keys](../../examples/SymbolBootstrap.agda), the numeric payload counts successors. The model first forms keys using this count, validated scalar and byte sequences, and resolved sites. It can then use a local key as the brand of the public natural-number family. To interpret `NatSym`, count the successors in that family. For example, two successors of its zero give the numeric key 2. Rebuilding the branded number from the count recovers the original by induction. At an unknown number, the round trip needs that proof. It supplies no new [conversion rule](type-system.md#conversion-and-proofs).
+
+For each of the four cases, converting an input to a key and back preserves the input. Converting a key to its input and back also preserves the key. Text and byte strings enter the model with their sequences already checked. The local case takes the identity of an existing introduction. Recovering the input in this proof gives no source operation for constructing a site from a number.
+
+The [first kernel profile](index.md#the-primitive-signature-of-the-first-profile) still needs to check the actual declarations. In particular, the model uses Agda’s constructor names. A Sigmal checker must account for the keys of the first constructors before it can check `TextSym` itself.
+
 ## Identity of a local symbol
 
 A [named `key = @{};` definition](syntax.md#declaring-a-local-unique-symbol) or the [anonymous identity of a nominal type expression](syntax.md#nominal-type-expressions) introduces a site `s`. The core value `(localSym s)` refers to that particular site. A local site belongs to its resolved logical unit. Distinct introduction sites in that unit are distinct even when they have the same source spelling in different scopes. Two different logical units containing identical source introduce different local symbols. Loading the same pinned unit through two aliases or storage backends preserves its sites. An interface returning a symbol retains the producer's site reference as a dependency.
@@ -77,6 +87,8 @@ Normalize the body with a bound reference for each introduction. In this example
 This construction assumes the checker has tracked each reference to its introduction. A producer can store the template once and use private slot numbers for its references. A consumer that renumbers the slots must preserve which binder each slot denotes. Sharing identical subtrees preserves that correspondence only if their bound references agree. References to opaque declarations outside the owner retain their checked identities as usual.
 
 The [Agda fixture](../../examples/LocalSiteReplay.agda) checks this construction for local sites, pairs, variables, and let bindings. It proves that filling the normalized template with completed keys gives the same result as evaluating the original body with those keys. It also checks that changing the normalized body while retaining the unit, owner, and binder can change the key. [Cross-unit replay example](../checked-interfaces.md#replaying-two-nominal-types-with-the-same-payload)
+
+For example, let two units re-export the same producer’s keys. One assigns slots 1 and 0 to introductions A and B. The other assigns them slots 0 and 1. Each path must resolve its slot for A to the same producer, owner, normalized template, and binder. Swapping only the decoder on one path still preserves equality between every pair of slots on that path, but it redirects a client from A to B. The [two-path replay proof](../../examples/SymbolBootstrap.agda) checks both paths for one template, rejects the decoder swap, and distinguishes a copy in another logical unit. [Looking up an imported local symbol](../compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol)
 
 ### Exchanging fields that introduce nominal types
 

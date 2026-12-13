@@ -167,7 +167,7 @@ In each row, `.again` selects `KeysA`. Each result column checks a separate clie
 | A unit forwarding `KeysB.second` as `first` and `KeysA.first` as `second` | 13 | 7 | 7 |
 | A unit supplying `TextSym "first"` in both fields | 17 | 17 | 7 |
 
-The forwarded field retains its original symbol even though its public name and position changed. A resolver can use private handles for the producer and its sites if both ends of the lookup agree on their meanings. Replaying a checked unit in a fresh request must recover the same logical keys under that request's mapping. [Separate checking](checked-interfaces.md#checking-a-separately-supplied-value)
+The forwarded field retains its original symbol even though its public name and position changed. A resolver can use private handles for the producer and its sites if both ends of the lookup agree on their meanings. Replaying a checked unit in a fresh request must recover the same logical keys under that request's mapping. [Two paths to one introduction](core/symbols.md#referring-to-a-site-in-its-own-normalized-declaration) · [Separate checking](checked-interfaces.md#checking-a-separately-supplied-value)
 
 Suppose `.pick` selects `KeysB` and the provider confirms that the root lacks the local key returned by `.pick.first`. The client reports a missing key, even with the text field `first` present. A provider unable to answer that lookup leaves it unresolved. Retrying with a complete answer can still yield 9. A reproducible request pins the selection at `.pick`, the producer inputs it uses, and the lookup under the resulting key. [Provider failures](compiler-library.md#when-the-provider-cannot-finish-a-lookup) · [Build snapshots](compilation.md#comparing-build-inputs)
 
