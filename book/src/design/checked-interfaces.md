@@ -446,7 +446,15 @@ For example, a library cannot use variable 0 in a claim with no enclosing binder
 
 The result of a successful link is a package with no imports. The kernel then checks the declarations, the root claim, and its evidence. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 2 and cannot replay its evidence against the changed definition.
 
-The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A library that makes `identity` opaque is itself well formed. The client rejects it under its own digest, and also when a resolver returns it for the old digest. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
+The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
+
+### When a library omits a definition’s body
+
+Replace the definition of `identity` in that library with its signature alone. This changes the digest. A client pinned to the old digest reports incomplete replay if the old bytes are missing or the resolver returns the new bytes in their place.
+
+A client pinned to the **new** digest can link the library and check scopes. That establishes which declaration the client means. It supplies no proof of that declaration. The [first profile](core/index.md#the-primitive-signature-of-the-first-profile) trusts no opaque constant. The Rust fixture requires bodies for every definition in the joined package and stops before it emits input for Agda. It does so even if a client ignores the declaration or imports it indirectly.
+
+For example, the simpler claim `identity Unary Unary.Zero : Unary` needs no reduction of `identity`. Its type follows from the signature *if* the caller supplies such a function. This client also stops at the missing body. To prove a conditional theorem, [bind the premise explicitly](#importing-a-theorem).
 
 ### A numeral in a package
 

@@ -593,7 +593,7 @@ fn to_agda(p: &Package) -> Checked<String> {
     }
     let (mut lets, mut close) = (String::new(), String::new());
     for (n, definition) in p.definitions.iter().enumerate() {
-        let [ty, body] = &definition[..] else { return Err("opaque definition without a replay spelling".into()) };
+        let [ty, body] = &definition[..] else { return Err("opaque definition supplies no evidence for closed replay under first".into()) };
         // Peel one product for each leading lambda to recover the annotated abstraction.
         let (mut binders, mut result, mut inner) = (Vec::new(), ty, body);
         let mut written = Vec::new();
@@ -1046,6 +1046,20 @@ mod tests {
         };
         let (kind, small) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
         let unary = |i| node(14, vec![Uint(i), Uint(0)]);
+        // Link against the new digest. The second client would check with just
+        // the signature if the printer silently trusted the missing body.
+        let Array(mut repinned) = decode(&client).unwrap() else { unreachable!() };
+        repinned[3] = Array(vec![Bytes(sha256(&changed).to_vec())]);
+        let f = node(16, vec![Uint(0), Uint(0)]);
+        let z = node(15, vec![Uint(0), Uint(0), node(0, vec![Text("Zero".into())])]);
+        let use_id = importing(vec![&changed], unary(0), node(5, vec![node(5, vec![f, unary(0)]), z]));
+        let unused = importing(vec![&changed], small.clone(), unary(0));
+        let via = importing(vec![&use_id], kind.clone(), small.clone());
+        let resolve = store(vec![changed, use_id.clone()]);
+        for root in [bytes(&Array(repinned)), use_id, unused, via] {
+            let joined = read(&link(&root, &resolve).unwrap()).unwrap();
+            assert_eq!(to_agda(&joined).unwrap_err(), "opaque definition supplies no evidence for closed replay under first");
+        }
         // A malformed claim or evidence fails the same scope check in a dependency.
         for (i, term) in [
             (6, node(0, vec![Uint(0)])),
