@@ -31,6 +31,8 @@ Should `(i : Nat) -> (j : Nat) -> $ { f i j }` check for an arbitrary static `f 
 
 One option is to reuse the [joint bound for record fields](core/kernel-records.md#a-level-depending-on-two-stored-fields) for the whole product. The type must keep the two arguments in order. Partial application at `i` must still give the inner product its own level. For example, take `f 0 j = 0` and `f (S k) j = j`. The whole product would need ω, while its first row needs only level 1. A rule would have to preserve conversion when substitution removes a binder or reduces a bound to ω. Moving a successor through a supremum can change the level.
 
+For two independent natural numbers the [record calculation](core/kernel-records.md#specializing-a-bound-over-two-natural-numbers) survives substitution for outer parameters. Applying the first argument requires the [inner product’s own bound](core/universes.md#the-level-after-the-first-argument). The experiment verifies these level calculations in a simply typed fragment. It leaves open the formation rule for a dependent product whose rows can have both finite and infinite levels.
+
 ### Marking a binder as erased
 
 The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) keep every value a run-time result depends on, and the checker infers which those are. The proposal adds a mark on a binder that asks for erasure. A marked variable may appear in types and in arguments to other marked binders. Any other use is an error at the binder, where inference would silently keep the value.

@@ -96,6 +96,20 @@ The same formation rule covers any finite number of independent selectors. Each 
 
 A joint bound ranges over every combination of selector values. After normalization, discard unused binders, since every admitted domain is inhabited. With no binders left, return the body level. With one, use the existing unary rules. Otherwise retain a symbolic bound. It is finite if all remaining domains are finite enumerations, and is at most ω if a natural-number domain remains. Specializing `f` to the constant 7 gives the record level 8. Specializing `f` to `λ i j. i` drops the column binder and gives level ω. Neither simplification requires visiting the possible values of a selector.
 
+#### Specializing a bound over two natural numbers
+
+An imported definition can reveal which selectors a field needs. Suppose `h : Nat -> Nat` and `n : Nat` are outer parameters. Let `f i j` return `h j` when `n` is zero and `i` when `n` is a successor. Both selectors occur in the result of normalizing `S (f i j)` while `n` is unknown.
+
+| What the client supplies | Level of the field type `$ { f i j }` | Bound over the selectors |
+| --- | --- | --- |
+| `n = 0` | `S (h j)` | `supNat(j. S (h j))` |
+| `n = 1` | `S i` | ω |
+| `n = 0` and `h` constantly 7 | 8 | 8 |
+
+A selector that has dropped out stays absent when an outer parameter is replaced. The replacement comes from outside both binders. If both selectors remain, substitute under both, normalize again and repeat the dependency check. The [Agda proof](../../examples/JointNaturalLevels.agda) shows that reusing the checked bound this way agrees with checking the substituted expression from scratch. It covers two independent natural numbers and [simply typed recursion](universes.md#does-the-level-use-the-bound-variable).
+
+The proof uses the [one-variable test](universes.md#does-the-level-use-the-bound-variable) in each position. Once conversion shows that one selector is unused, feeding the same variable to both positions leaves every possible input to the surviving selector. Doing this before checking independence can lose an entire row. Take `f 0 j = j` and `f (S k) j = 0`. Every diagonal level `S (f i i)` equals 1, yet row zero contains `S j` for every `j`.
+
 #### Comparing joint bounds
 
 After dropping unused binders, compare two retained bounds by looking for a bijection between their bound variables. Paired domains must convert. Rename the bound variables simultaneously and compare the finite body levels by conversion with all outer bindings held fixed. This permutation applies inside the level bound. Products in a checked field type retain their own binder scopes.

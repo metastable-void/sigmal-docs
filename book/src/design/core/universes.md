@@ -176,6 +176,17 @@ For example, take `f 0 j = 0` and `f (S k) j = j`. At `i = 0`, every universe in
 
 The [level model](../../examples/LevelModel.agda) proves these bounds. It also shows that for any table of finite levels, given a least upper bound for each row, a level bounds all the entries exactly when it bounds all the row bounds. The two calculations therefore have the same least upper bound whenever one exists. Extending [joint bounds to products](../open-questions.md#joint-bounds-for-successive-arguments) remains open.
 
+#### The level after the first argument
+
+A bound on the whole product does not determine the level of a particular row. Consider the two functions `f i j = i` and `g i j = j`. The corresponding products in the table both have level ω. After applying the first argument `3`, their result types have different levels.
+
+| Result type | Level |
+| --- | --- |
+| `(j : Nat) -> $ { 3 }` | 4 |
+| `(j : Nat) -> $ { j }` | ω |
+
+Keep the inner product in the scope of `i`. To find the level at an argument, substitute it for `i` while keeping `j` bound. The [two-variable proof](../../examples/JointNaturalLevels.agda) checks that specializing the inner bound agrees with checking that row afresh. For the mixed example above, the calculation gives 1 at zero and ω at one. These row calculations work even though the first profile still cannot form the whole product in that example.
+
 ### A symbolic bound over a finite enumeration
 
 Let `D` be a checked inductive type with a finite, nonempty set of constructors, no indices, and no stored constructor fields. Its uniform parameters, if any, are fixed. For a product over `x : D` whose codomain has pointwise finite level `L`, retain the bound `sup(D; x. L)` in the checker. This is the same binding operation written `supNat` for a natural-number domain. The product's level is the maximum of the domain level and this bound. The bound over a finite enumeration is itself finite, but it may have no numeral normal form in the checker. A finite-enumeration bound can therefore serve as the finite body of another such bound, as in [a family with two flags](kernel-inductives.md#a-level-chosen-by-two-flags). An unresolved `supNat` need not be finite and cannot qualify as a pointwise finite body on that basis alone.
