@@ -103,6 +103,16 @@ Suppose the layout gives each slot a stride of `d` bytes and the grant covers ev
 
 For a positive stride, a byte check can establish the element bounds and disjointness when all three ranges represent whole slots. With four-byte slots, checking `[0,4)` and `[8,12)` against `[0,12)` establishes that the first and third elements fit separately. Checking against the full allocation `[0,16)` would also admit the uninitialized fourth slot. The [Agda proof](../examples/ArenaGrants.agda) uses the first byte of a shared element to show why a positive stride suffices. It assumes the same layout and origin for both views.
 
+### Splitting a view inside a buffer
+
+Take an exclusive view of elements `[5,8)`. A [cut](collections.md#checking-an-element-index-or-a-split-point) counts elements from the start of the view. Cut 1 gives `[5,6)` and `[6,8)`. Cut 0 leaves an empty piece at 5, and cut 3 leaves one at 8. Cut 4 fails even if the buffer has room for another element. The caller keeps the original view on failure.
+
+For a view `[a,a+n)`, check the requested cut `c ≤ n` before adding the offset. The left piece must be `[a,a+c)` and the right piece `[a+c,a+n)`. Checking containment and disjointness alone would admit a gap. Even checking that every element belongs to exactly one piece would allow the two pieces to be exchanged.
+
+The [Agda fixture](../examples/ArenaGrants.agda) checks both outcomes for an arbitrary request in `SlotRanges.Cuts`. The proof `exact` fixes the boundary at `a+c` and `tooFar` rules out success past the end. For each valid cut, `At.fits` proves containment and disjointness and `At.covers` accounts for every parent element. If a caller splits one piece again, [`narrowPair`](../examples/ByteRanges.agda) shows that each smaller piece stays disjoint from the untouched one.
+
+At stride `d`, the pieces meet at byte offset `d·(a+c) = d·a + d·c`. Both byte ranges stay within the parent’s extent, even at zero stride. The proof uses natural numbers and assumes a live grant. The implementation still has to preserve the loan on failure and check that the target can represent the offsets it computes.
+
 ## Elements with zero storage stride
 
 Suppose a target stores the sole `Unit` value in zero bytes and assigns an array of those values a stride of zero bytes. A slice of three initialized elements then occupies zero payload bytes. A fold that adds one to its seed for each element returns three from seed zero. Index two is in bounds and index three is out of bounds, even when their calculated byte offsets are identical.

@@ -74,7 +74,7 @@ readAt = \ (n : Nat) (xs : Vec Nat n) (requested : Nat) -> Result Nat BoundsErro
 
 For the two-element table above, requesting 1 returns `Ok 42`. Requesting 2 returns the bounds error. The error arm makes no call to `lookup`. A checked slice read tests its element bound before issuing a load. [Bounded-region reads](machine-and-memory.md#bounded-region-reads)
 
-Splitting admits one more position than indexing. For `n` initialized elements there are `n + 1` places to cut, from before the first element through after the last. A checked cut can therefore take type `Fin (S n)`. A raw `c : Nat` is a valid cut exactly when `c ≤ n`. The pieces have lengths `c` and `n − c`. Spare capacity beyond `n` belongs to neither piece. At `n = 0`, zero is the sole cut and both pieces are empty. The same zero cannot index an element. [Checked position laws](../examples/VectorLookup.agda)
+Splitting admits one more position than indexing. For `n` initialized elements there are `n + 1` places to cut, from before the first element through after the last. A checked cut can therefore take type `Fin (S n)`. A raw `c : Nat` is a valid cut exactly when `c ≤ n`. The pieces have lengths `c` and `n − c`. Spare capacity beyond `n` belongs to neither piece. At `n = 0`, zero is the sole cut and both pieces are empty. The same zero cannot index an element. [Checked position laws](../examples/VectorLookup.agda) [Splitting a view inside a buffer](buffers.md#splitting-a-view-inside-a-buffer)
 
 An element has a cut on each side. For an index with numeric value `i`, choose cut `i` to put that element in the right piece or cut `S i` to put it in the left. At position one in the example table, both cuts are valid and only the second includes `42` in the left piece.
 

@@ -264,3 +264,79 @@ module SlotRanges where
 
   lost-endpoint : fits? (bytes 0 parent) (bytes 0 parent) (bytes 0 spare) ≡ true
   lost-endpoint = refl
+
+  module Cuts where
+    open import FunctionTerms using (cong; _∙_)
+    open import OptionWire using (Fin)
+    open import IntegerConversions using (magnitude; within; withinValue)
+    open import SignedResidues using (boundedIndex; indexValue)
+    open import IntegerTails using (bound; gap; fill)
+    open import VectorLookup using (module CheckedPositions)
+    open CheckedPositions using (BoundsError; outOfBounds)
+    open import ErrorContinuation using (Result; ok; err)
+    open import Agda.Builtin.Sigma using (Σ)
+    open ByteRanges.ReturnedView using (Either; left; right)
+
+    -- The cut counts elements from the start of this view.
+    module At (a : N) {n : N} (c : Fin (suc n)) where
+      prefix = span a (magnitude c)
+      suffix = span (end prefix) (gap c)
+
+      last : end suffix ≡ end (span a n)
+      last rewrite assoc a (magnitude c) (gap c) | fill c = refl
+
+      fits : FitsPair (span a n) prefix suffix
+      fits = fitsPair (subrange (reflexive a) (add-bound a (bound c)))
+                      (subrange (left-bound a (magnitude c)) ends)
+                      (λ h → pastItself _ (transitive (upper (inLeft h)) (lower (inRight h))))
+        where
+        ends : end suffix ≤ end (span a n)
+        ends rewrite last = reflexive _
+
+      covers : ∀ {i} → ByteRanges.Member (span a n) i →
+               Either (ByteRanges.Member prefix i) (ByteRanges.Member suffix i)
+      covers {i} (inside lo hi) with decide≤ (suc i) (end prefix)
+      ... | yes before = left (inside lo before)
+      ... | no after = right (inside (opposite i (end prefix) after) upperBound)
+        where
+        upperBound : i < end suffix
+        upperBound rewrite last = hi
+
+      meeting : ∀ d → start (bytes d suffix) ≡ end (bytes d prefix)
+      meeting d = sym (endBytes d prefix)
+
+      loans : ∀ d {grant} → Within (bytes d (span a n)) grant →
+              FitsPair grant (bytes d prefix) (bytes d suffix)
+      loans d coversGrant = toBytes d (span a n) prefix suffix coversGrant fits
+
+    pieces : ∀ a {n} → Fin (suc n) → Σ Range (λ _ → Range)
+    pieces a c = At.prefix a c , At.suffix a c
+
+    split : N → N → N → Result (Σ Range (λ _ → Range)) BoundsError
+    split a n requested = CheckedPositions.checked (suc n) requested (pieces a)
+
+    exact : ∀ a n r (p : r ≤ n) → split a n r ≡
+            ok (span a r , span (a + r) (gap (boundedIndex p)))
+    exact a n r p = CheckedPositions.inBounds (pieces a) p ∙
+      cong (λ i → ok (span a i , span (a + i) (gap (boundedIndex p)))) (indexValue p)
+
+    tooFar : ∀ a n r → n < r → split a n r ≡ err outOfBounds
+    tooFar a n r outside with within (suc n) r in test
+    ... | nothing = refl
+    ... | just c rewrite sym (withinValue (suc n) r test) =
+      absurd (pastItself n (transitive outside (bound c)))
+
+    emptyCut : split 5 0 0 ≡ ok (span 5 0 , span 5 0)
+    emptyCut = refl
+
+    startCut : split 5 3 0 ≡ ok (span 5 0 , span 5 3)
+    startCut = refl
+
+    interior : split 5 3 1 ≡ ok (span 5 1 , span 6 2)
+    interior = refl
+
+    endCut : split 5 3 3 ≡ ok (span 5 3 , span 8 0)
+    endCut = refl
+
+    pastEnd : split 5 3 4 ≡ err outOfBounds
+    pastEnd = refl
