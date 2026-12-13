@@ -62,11 +62,26 @@ sh book/src/examples/check-identity-source.sh
 
 For both failures the script first checks a shorter consumer ending in `number`, then requires a type mismatch on the line that initializes `answer`. Changing only the wrapper’s field name to `get` fails earlier, at field lookup in Rust. Renaming the projections to match restores the same translation. Changing `3` to `4` keeps the code well typed and fails the comparison with the model.
 
-The reader handles one prelude carrier, one exported identity field and [whole numerals](core/source-literals.md#reading-a-numeral-at-an-expected-integer-type) from `0` through `255` in all four bases. Replacing `0 Count 3` with `0x0 Count 0b0_11` leaves both translations unchanged. Inside `$ { … }`, a decimal also checks at the expected type `Nat` if its value is an integer in that range. The reader rejects decimals elsewhere. In the third case the reader supplies the parameter’s type directly. Agda checks types and conversion with cumulativity disabled. Both prelude lookups use Agda’s `Nat`. The [general frontend](implementation-gaps.md#conformance-and-scope) still has to check the [standard carrier](core/kernel.md#recognizing-an-imported-natural-number-type) and infer the product’s [universe bound](core/universes.md#functions-over-finite-universe-levels) from the Sigmal declarations.
+In the third row, the reader supplies the parameter’s type directly. The reader handles one prelude carrier, one exported identity field and [numerals](core/source-literals.md#reading-a-numeral-at-an-expected-integer-type) from `0` through `255`. Replacing `0 Count 3` with `0x0 Count 0b0_11` leaves both translations unchanged. Agda checks types and conversion with cumulativity disabled. Both prelude lookups use Agda’s `Nat`. The [general frontend](implementation-gaps.md#conformance-and-scope) still has to check the [standard carrier](core/kernel.md#recognizing-an-imported-natural-number-type) and infer the product’s [universe bound](core/universes.md#functions-over-finite-universe-levels) from the Sigmal declarations.
+
+#### When an imported type determines a decimal’s meaning
+
+Try changing two bindings in the client.
+
+```sigmal
+number = .api.id (0e0) Count 30e-1;
+answer : Selected = (3.0);
+```
+
+The first parameter of `id` expects a natural number, so `0e0` selects level zero. The second argument fixes the third argument’s type at `Count`, the client’s name for `Nat`. The exact value of `30e-1` is three. The reader rejects `3.1` at this argument because it has a fractional part and `2.56e2` because it exceeds 255. Both translations give the same call as `.api.id 0 Count 3`.
+
+The annotation on `answer` requires another check. The reader supplies the candidate natural number `3`. The checker must [establish by conversion](core/source-literals.md#recognizing-the-expected-carrier) that `Selected` is `Nat`. With the producer visible the binding checks. An abstract record gives the checker enough information to accept the first call, but the annotation fails. Changing the annotation to `$ { 0 }` fails even with the producer visible.
+
+Removing the annotation makes `answer = 3.0;` a binding at `Rat`. This reader handles only `Nat` as a numeric carrier. It rejects an unconstrained decimal even under parentheses, in a discard or as a unit’s final expression. A consumer’s expected result type cannot change what a separately checked producer exports.
 
 #### Inferring the client’s local types
 
-The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at levels 0 and 1. The first run assumes the natural-number type, zero and successor.
+The same reader also sends the resolved expressions to [Sigmal’s finite function checker](core/finite-normalization.md#which-call-needs-the-definition). It specializes the producer at literal levels 0 and 1, including equivalent spellings such as `1e0`. The finite translation requires the level at each call to be a literal and the producer’s body to use only the available parameter bindings. A local alias `k = 0;` at a call like `.api.id k Count 3` works in the direct Agda translation, but the finite translator cannot specialize that call. The first run assumes the natural-number type, zero and successor.
 
 The Rust reader passes each initializer and any written annotation to [Agda](../examples/SourceLets.agda). The finite checker follows the [ordinary local inference rule](core/lexical-defaults.md#inference-at-a-local-definition). It infers an unannotated initializer’s type. For an annotated binding, it checks the type and then the initializer against that type. It extends the context with the checked definition before processing the next binding. The result is an ordinary core `let` for each binding. The kernel checks the whole term at `Count`.
 

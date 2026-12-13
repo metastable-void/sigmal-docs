@@ -817,6 +817,10 @@ sed 's/{ u }/{ 0 }/' "$id_source" > fixed.sigmal
 check_level_source fixed.sigmal "$api_source" "$client" level
 sed 's/Count 3/Count 4/' "$client" > four.sigmal
 check_level_source "$id_source" "$api_source" four.sigmal value
+sed 's/0 Count 3/(0e0) Count 30e-1/; s/: Selected = number;/: Selected = (3.0);/' "$client" > decimal.sigmal
+check_level_source "$id_source" "$api_source" decimal.sigmal three
+check_level_source "$id_source" --abstract decimal.sigmal answer
+sed 's/: Selected = (3.0);/: $ { 0 } = (3.0);/' decimal.sigmal > decimal-type.sigmal
 
 # Send the same resolved uses through the finite checker after specialization.
 sed 's/^again answer$/number/' "$client" > annotated.sigmal
@@ -885,6 +889,8 @@ finite_client Discard discard.sigmal
 finite_client SingleDiscard single-discard.sigmal
 finite_client BadDiscard bad-discard.sigmal
 finite_client Four four.sigmal
+finite_client Decimal decimal.sigmal
+finite_client DecimalType decimal-type.sigmal
 finite_client Fixed "$client" fixed.sigmal
 cat >> LevelReplay.agda <<'AGDA'
 
@@ -1025,6 +1031,18 @@ wrong-value = refl
 
 wrong-annotation : run both WrongType.client ≡ invalid
 wrong-annotation = refl
+
+decimal : run both Decimal.client ≡ ready three
+decimal = refl
+
+decimal-opaque : elaborate only-small Decimal.client ≡ invalid
+decimal-opaque = refl
+
+decimal-visible : run only-large Decimal.client ≡ ready (call three)
+decimal-visible = refl
+
+decimal-type : elaborate both DecimalType.client ≡ invalid
+decimal-type = refl
 
 changed : run both Four.client ≡ ready (App (var 2) three)
 changed = refl

@@ -191,12 +191,14 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         self.expr_at(p, scope, false)
     }
 
-    fn expr_at(&mut self, p: &mut Parser<'_>, scope: &Scope, level: bool) -> Checked<Expr> {
+    fn expr_at(&mut self, p: &mut Parser<'_>, scope: &Scope, expected: bool) -> Checked<Expr> {
         let mut expr = None;
         loop {
             let t = p.current();
+            // An explicit domain can supply an expected type. Replay must still establish Nat.
+            let checked = expected || expr.is_some();
             let atom = if p.eat("(") {
-                let arg = self.expr_at(p, scope, level && expr.is_none())?;
+                let arg = self.expr_at(p, scope, checked)?;
                 p.expect(")")?;
                 arg
             } else if p.eat("$") {
@@ -205,8 +207,8 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
                 p.expect("}")?;
                 Universe(Box::new(level))
             } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
-                if t.is_decimal() && !(level && expr.is_none()) {
-                    return Err(t.error("this reader handles decimals only as literal universe levels"));
+                if t.is_decimal() && !checked {
+                    return Err(t.error("a decimal needs a numeric context in this Nat reader"));
                 }
                 Number(p.integer(u8::MAX.into())? as u8)
             } else {
@@ -233,6 +235,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             };
             expr = Some(match expr {
                 None => atom,
+                Some(Number(_)) => return Err(t.error("a numeral cannot take an argument")),
                 Some(head) => Call(Box::new(head), Box::new(atom)),
             });
         }
@@ -283,7 +286,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
             let name = if p.eat("_") { None } else { Some(p.identifier()?) };
             let ty = if name.is_some() && p.eat(":") { Some(self.expr(p, scope)?) } else { None };
             p.expect("=")?;
-            let body = self.expr(p, scope)?;
+            let body = self.expr_at(p, scope, ty.is_some())?;
             p.expect(";")?;
             let v = self.fresh();
             if let Some(name) = name {
@@ -317,7 +320,7 @@ impl<'a, F: FnMut(&str) -> Option<Input<'a>>> Reader<F> {
         p.expect("->")?;
         let result = self.expr(p, scope)?;
         p.expect("=")?;
-        let body = self.expr(p, scope)?;
+        let body = self.expr_at(p, scope, true)?;
         self.decls.extend(locals);
         self.decls.push(Decl::Lambda(v.clone(), binders, result, body));
         Ok(Value::Term(Name(v)))
@@ -425,10 +428,54 @@ mod tests {
             let bad = CLIENT.replace("$ { 0 }", &format!("$ {{ {n} }}"));
             assert!(run(ID, Input::Source(API), &bad, false).1.is_err());
         }
-        let untyped = CLIENT.replace("number =", "untyped = 3.0; number =");
-        assert!(run(ID, Input::Source(API), &untyped, false).1.is_err());
         let too_large = CLIENT.replace("Count 3", "Count 0x100");
         assert!(run(ID, Input::Source(API), &too_large, false).1.is_err());
+    }
+
+    #[test]
+    fn checked_decimals_match_their_whole_number_spelling() {
+        let read_client = |client: &str| run(ID, Input::Source(API), client, false).1.unwrap();
+        for (from, whole, decimal) in [
+            ("0 Count 3", "0 Count 3", "(0.0) Count ((30e-1))"),
+            ("1 ($ { 0 })", "1 ($ { 0 })", "1E+0 ($ { 0.0 })"),
+            ("0 Count 3", "0 Count 255", "0e999999999 Count 25.5e1"),
+            ("Selected = number;", "Selected = 3;", "Selected = (3.0);"),
+            ("again answer", "again 3", "again (0.03E2)"),
+        ] {
+            let expected = read_client(&CLIENT.replace(from, whole));
+            let changed = CLIENT.replace(from, decimal);
+            assert_ne!(CLIENT, changed);
+            let actual = read_client(&changed);
+            assert_eq!(actual.native(), expected.native());
+            assert_eq!(actual.finite().unwrap(), expected.finite().unwrap());
+        }
+    }
+
+    #[test]
+    fn decimal_context_stops_at_bindings_and_imports() {
+        let error = |client: &str| run(ID, Input::Source(API), client, false).1.err().unwrap();
+        for unit in [
+            "x = (3.0); x", "_ = ((3e0)); 3", "((3.0))", "x : 3.0 = 3; x",
+            r"\ (n : $ { 0 }) -> 3.0 = n",
+        ] {
+            assert!(error(unit).message.contains("needs a numeric context"));
+        }
+        let later = CLIENT.replace("answer : Selected = number;", "answer = 3.0;");
+        assert!(error(&later).message.contains("needs a numeric context"));
+        let imported = run("3.0", Input::Source(API), CLIENT, false).1.err().unwrap();
+        assert!(imported.message.contains(".api: .id: a decimal needs a numeric context"));
+        for unit in ["$ { (1.0) 0 }", "x : $ { 0 } = 3.0 4; x"] {
+            assert_eq!(error(unit).message, "a numeral cannot take an argument");
+        }
+        for (n, reason) in [
+            ("3.1", "expected an exact integer"), ("5e-1", "expected an exact integer"),
+            ("2.56e2", "exceeds 255"), ("1e999999999", "exceeds 255"),
+        ] {
+            let client = CLIENT.replace("Count 3", &format!("Count ({n})"));
+            let err = error(&client);
+            assert!(err.message.contains(reason));
+            assert_eq!(&client[err.range], n);
+        }
     }
 
     #[test]
