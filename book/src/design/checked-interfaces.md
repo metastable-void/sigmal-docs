@@ -512,6 +512,32 @@ The result of a successful link is a package with no imports. The kernel then ch
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
 
+#### Checking an import digest
+
+The library in `split_identity` ends with the claim `U 1` and evidence `U 0`. Its full encoding is 132 bytes. An independent implementation can use this input to check its encoder and digest calculation.
+
+```text
+88 6c 73 69 67 6d 61 6c 2d 70 72 6f 6f 66 01 65
+66 69 72 73 74 80 82 83 80 82 02 00 82 83 82 00
+64 5a 65 72 6f 80 82 0a 00 83 82 00 64 4e 65 78
+74 81 82 0a 00 82 0a 00 83 83 82 02 00 82 00 00
+82 00 01 82 02 00 81 83 82 00 64 52 65 66 6c 80
+83 05 83 05 83 05 82 0a 01 82 00 02 82 00 01 82
+00 01 81 82 83 03 82 02 00 83 03 82 00 00 82 00
+01 83 04 82 02 00 83 04 82 00 00 82 00 00 82 02
+01 82 02 00
+```
+
+Hashing those bytes gives the following import digest. The client stores the 32 bytes directly.
+
+```text
+1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
+```
+
+The fixture uses the fixed SHA-256 words from [FIPS 180-4, sections 4.2.2 and 5.3.3](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf). It checks the [one-block and two-block examples](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf) as well as this library.
+
+Change the library’s final judgment to `U 1 : U 2` and keep all its declarations. A client that requests the original digest cannot use the changed library. After updating just the import digest in the client, linking produces the same bytes as before. The library’s final judgment supplies no declaration.
+
 ### When a library omits a definition’s body
 
 Replace the definition of `identity` in that library with its signature alone. This changes the digest. A client pinned to the old digest reports incomplete replay if the old bytes are missing or the resolver returns the new bytes in their place.
