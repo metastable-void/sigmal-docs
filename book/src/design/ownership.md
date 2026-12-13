@@ -483,7 +483,36 @@ Even disjoint bytes can belong to one allocation. In that case neither arm can m
 
 The [Rust caller model](../examples/usage-contracts.rs) checks these permissions from the supplied outcomes. In the [separate Rust crates](../examples/returned-view.txt), giving the two inputs separate lifetimes permits both moves. A wrapper that ties both inputs and both payloads to one lifetime makes the same client fail.
 
-The open question is how the usage checker establishes which outcome an arm represents, especially when a caller saves a result before matching it. The model starts with the two exit states. A constructor name alone gives no such evidence.
+#### A saved result in a consuming match
+
+Suppose the caller saves the result and moves an unrelated handle `z` before matching. Here is the same lookup with the error arm first.
+
+```sigmal
+r = lookup a b;
+saved = r;
+moved = pass z;
+^ saved {
+    Err(miss) => &{ owner = pass a; mark = tag miss; spare = moved; };
+    Ok(hit) => &{ owner = pass b; mark = tag hit; spare = moved; };
+}
+```
+
+The [Rust experiment](../examples/usage-contracts.rs) keeps both possible loans in the caller’s current state. Each carries a condition on the constructor of the result that holds it. The ordinary checker supplies the resolved constructors of the standard `Result` family. The model uses those identities even when the two payload types agree. A different family with the same constructor names gives no such evidence.
+
+| Program point | Loan on `a` | Loan on `b` | Where the third handle lives |
+| --- | --- | --- | --- |
+| After the call | Held by `r` on `Ok` | Held by `r` on `Err` | `z` |
+| Before the match | Held by `saved` on `Ok` | Held by `saved` on `Err` | `moved` |
+| In `Err(miss)` | None | Held by `miss` | `moved` |
+| In `Ok(hit)` | Held by `hit` | None | `moved` |
+
+The checker compares each returning arm of the producer with its [published contract](#registering-a-contract). For example, returning `entry` in `Ok` requires the success contract to cover the loan from parameter 0. The model takes two typed exits as input and checks the source of each returned view. It rejects an unidentified constructor or a source missing from the corresponding outcome. The caller uses the checked contract without inspecting the producer’s body.
+
+Until the match, both possible loans block conflicting uses. Transferring `r` to `saved` carries both conditions. A live borrow of `saved` blocks the consuming match. Each arm consumes `saved`, transfers its matching loans to the payload and forgets their conditions. Only a loan held by `saved` and conditioned on the other constructor can disappear. All intervening moves still count. In particular, using `z` in either arm fails. The [ordinary join](#branches-loops-and-closures) applies to the states that leave the arms.
+
+This distinction matters when two calls borrow the same owners. Matching the first result leaves the second result’s loans intact. If `a` and `b` name one owner, either arm still borrows it. A closure that captures the whole result keeps both possible sources live. If a loan carries no condition, the match cannot remove it.
+
+This experiment covers release loans on shared inputs returned by a two-arm lookup. It assumes the ordinary type checker has resolved the constructors and verified match coverage. Whether to adopt this refinement for stored results, and how to express it for other enums, remain open.
 
 #### Returning a position and borrowing it later
 

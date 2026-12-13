@@ -274,11 +274,57 @@ impl Holder {
     }
 }
 
+/// Resolved constructors of the standard Result family. Spelling alone cannot supply a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ResultKey { Ok, Err }
+
+/// A two-arm producer returning one borrowed parameter on each path.
+#[derive(Debug)]
+struct ViewLookup<'a>(&'a Contract);
+
+impl<'a> ViewLookup<'a> {
+    // The ordinary checker supplies both exits of this typed match. An unknown
+    // constructor or a different family gives no evidence for this refinement.
+    fn check(c: &'a Contract, exits: [(Option<ResultKey>, usize); 2]) -> Result<Self, String> {
+        well_formed(c)?;
+        let shared = Use::Borrow(Access::Shared, Extent::Whole);
+        if c.uses != [shared, shared] || !c.callbacks.is_empty() {
+            return Err("expected two shared input views".into());
+        }
+        for (key, from) in exits {
+            let out = match key {
+                Some(ResultKey::Ok) => &c.success,
+                Some(ResultKey::Err) => &c.failure,
+                None => return Err("missing checked Result constructor".into()),
+            };
+            let covers = |l: &Loan| l.from == from && l.until == Until::Release
+                && matches!(l.narrowed, None | Some(Extent::Whole));
+            if !out.retains.iter().any(covers) {
+                return Err("the outcome omits the returned view's source".into());
+            }
+        }
+        Ok(Self(c))
+    }
+
+    fn call(&self, caller: &Caller, args: [Arg; 2], result: &'static str) -> Result<Caller, String> {
+        let (mut ok, mut err) = caller.apply(self.0, &args, result)?;
+        for (state, key) in [(&mut ok, ResultKey::Ok), (&mut err, ResultKey::Err)] {
+            for loan in &mut state.loans {
+                if loan.holder == Holder::Binding(result) && loan.until == Until::Release {
+                    loan.when = Some(key);
+                }
+            }
+        }
+        ok.join(&err)
+    }
+}
+
 /// A live loan in the caller. `bytes` is `None` for the whole owner.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Held {
     owner: &'static str,
     holder: Holder,
+    when: Option<ResultKey>, // conditional only while held by this Result
     access: Access,
     bytes: Option<Range>,
     until: Until,
@@ -290,6 +336,7 @@ impl Held {
         if self.until == Until::Release {
             return false;
         }
+        self.when = None;
         self.holder = Holder::Executor;
         true
     }
@@ -403,7 +450,7 @@ impl Caller {
                 Use::Copy => during.free(arg, Access::Shared, None)?,
                 Use::Borrow(access, _) => {
                     during.free(arg, *access, bytes)?;
-                    during.loans.push(Held { owner: arg, holder: Holder::Call, access: *access, bytes, until: Until::Release });
+                    during.loans.push(Held { when: None, owner: arg, holder: Holder::Call, access: *access, bytes, until: Until::Release });
                 }
                 Use::Move => during.free(arg, Access::Exclusive, None)?,
             }
@@ -438,7 +485,7 @@ impl Caller {
                         inner
                     }
                 };
-                state.loans.push(Held { owner, holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
+                state.loans.push(Held { when: None, owner, holder: Holder::Binding(result), access: loan.access, bytes, until: loan.until });
             }
             for (i, (arg, usage)) in args.iter().zip(&c.uses).enumerate() {
                 if *usage != Use::Move { continue; }
@@ -515,12 +562,12 @@ impl Caller {
                         if loan.access == Access::Exclusive || loan.until == Until::Completion {
                             return Err(format!("{owner} holds a loan that cannot be copied"));
                         }
-                        next.loans.push(Held { holder: Holder::Binding(name), ..loan.clone() });
+                        next.loans.push(Held { when: None, holder: Holder::Binding(name), ..loan.clone() });
                     }
                 }
                 Use::Borrow(access, _) => {
                     next.free(owner, *access, None)?;
-                    next.loans.push(Held { owner, holder: Holder::Binding(name), access: *access, bytes: None, until: Until::Release });
+                    next.loans.push(Held { when: None, owner, holder: Holder::Binding(name), access: *access, bytes: None, until: Until::Release });
                 }
                 Use::Move => {
                     next.free(owner, Access::Exclusive, None)?;
@@ -569,6 +616,7 @@ impl Caller {
     /// A captured or consumed ticket leaves its pending loan with the executor.
     fn move_loans(&mut self, from: &'static str, closure: Option<&'static str>) -> Result<(), String> {
         for l in self.loans.iter_mut().filter(|l| l.holder == Holder::Binding(from)) {
+            l.when = None;
             l.holder = match (l.until, closure) {
                 (Until::Completion, _) => Holder::Executor,
                 (Until::Release, Some(name)) => Holder::Binding(name),
@@ -577,6 +625,16 @@ impl Caller {
             };
         }
         Ok(())
+    }
+
+    /// Enter one arm of an already checked consuming match, using the current state.
+    fn payload(&self, result: &'static str, key: ResultKey, name: &'static str) -> Result<Caller, String> {
+        let mut arm = self.clone();
+        arm.rename(result, name)?;
+        arm.loans.retain_mut(|loan| {
+            loan.holder != Holder::Binding(name) || loan.when.take().is_none_or(|k| k == key)
+        });
+        Ok(arm)
     }
 
     /// Moving a value into a new binding carries the loans it holds.
@@ -1499,14 +1557,25 @@ mod tests {
         second.call(&pass, &["h"], "u").unwrap();
     }
 
-    #[test]
-    fn a_lookup_borrows_the_entry_on_success_and_the_key_on_failure() {
+    fn lookup_contract() -> Contract {
         let mut lookup = contract(&[borrow(Shared), borrow(Shared)], &[(0, Shared)]);
         lookup.failure = contract(&lookup.uses, &[(1, Shared)]).success;
+        lookup
+    }
+
+    const LOOKUP_EXITS: [(Option<ResultKey>, usize); 2] =
+        [(Some(ResultKey::Ok), 0), (Some(ResultKey::Err), 1)];
+
+    #[test]
+    fn a_lookup_borrows_the_entry_on_success_and_the_key_on_failure() {
+        let c = lookup_contract();
+        let lookup = ViewLookup::check(&c, LOOKUP_EXITS).unwrap();
         let take = contract(&[Use::Move], &[]);
         let inspect = contract(&[borrow(Shared)], &[]);
         let caller = owner(&["entry", "key"]);
-        let (ok, err) = caller.call(&lookup, &["entry", "key"], "view").unwrap();
+        let state = lookup.call(&caller, [Binding("entry"), Binding("key")], "result").unwrap();
+        let err = state.payload("result", ResultKey::Err, "view").unwrap();
+        let ok = state.payload("result", ResultKey::Ok, "view").unwrap();
         for (arm, borrowed, free) in [(&ok, "entry", "key"), (&err, "key", "entry")] {
             assert_eq!(arm.call(&take, &[borrowed], "m").unwrap_err(), format!("{borrowed} is borrowed by view"));
             let (after, _) = arm.call(&take, &[free], "m").unwrap();
@@ -1523,9 +1592,11 @@ mod tests {
         joined.call(&take, &["key"], "m").unwrap();
 
         // A successful reborrow keeps both possible sources of the entry in play.
-        let either = contract(&lookup.uses, &[(0, Shared), (1, Shared)]);
+        let either = contract(&c.uses, &[(0, Shared), (1, Shared)]);
         let (state, _) = owner(&["a", "b", "key"]).call(&either, &["a", "b"], "entry").unwrap();
-        let (mut ok, mut err) = state.call(&lookup, &["entry", "key"], "view").unwrap();
+        let state = lookup.call(&state, [Binding("entry"), Binding("key")], "result").unwrap();
+        let mut ok = state.payload("result", ResultKey::Ok, "view").unwrap();
+        let mut err = state.payload("result", ResultKey::Err, "view").unwrap();
         assert_eq!(ok.release("entry").unwrap_err(), "entry is borrowed by view");
         err.release("entry").unwrap();
         for name in ["a", "b"] {
@@ -1535,9 +1606,95 @@ mod tests {
 
         // Disjoint bytes still belong to one owner.
         let at = |base| Arg::Window { owner: "entry", base, length: 1 };
-        let (ok, err) = caller.apply(&lookup, &[at(0), at(1)], "view").unwrap();
-        for arm in [ok, err] {
+        let state = lookup.call(&caller, [at(0), at(1)], "result").unwrap();
+        for key in [ResultKey::Ok, ResultKey::Err] {
+            let arm = state.payload("result", key, "view").unwrap();
             assert_eq!(arm.call(&take, &["entry"], "m").unwrap_err(), "entry is borrowed by view");
+        }
+    }
+
+    #[test]
+    fn only_a_checked_constructor_can_justify_an_outcome() {
+        let c = lookup_contract();
+        let [ok, err] = LOOKUP_EXITS;
+        ViewLookup::check(&c, [err, ok]).unwrap();
+        assert!(ViewLookup::check(&c, [(ok.0, 1), err]).is_err());
+        assert!(ViewLookup::check(&c, [ok, (None, 1)]).is_err());
+
+        // No constructor evidence travels with a join of unmarked exits.
+        let (a, b) = owner(&["a", "b"]).call(&c, &["a", "b"], "r").unwrap();
+        let mut state = a.join(&b).unwrap().payload("r", ResultKey::Ok, "hit").unwrap();
+        assert!(state.rename("b", "out").is_err());
+    }
+
+    #[test]
+    fn matching_a_saved_result_does_not_restore_a_moved_binding() {
+        let c = lookup_contract();
+        let lookup = ViewLookup::check(&c, LOOKUP_EXITS).unwrap();
+        let mut state = lookup.call(&owner(&["a", "b", "z"]), [Binding("a"), Binding("b")], "r").unwrap();
+        state.rename("r", "saved").unwrap();
+        state.rename("z", "moved").unwrap();
+        assert!(state.rename("a", "out").is_err());
+        assert!(state.rename("b", "out").is_err());
+        assert!(state.payload("r", ResultKey::Ok, "hit").is_err());
+
+        // A live view of the saved result prevents consuming it to get the payload.
+        let hold = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let (mut holding, _) = state.call(&hold, &["saved"], "loan").unwrap();
+        assert!(holding.payload("saved", ResultKey::Ok, "hit").is_err());
+        holding.release("loan").unwrap();
+
+        let mut ok = holding.payload("saved", ResultKey::Ok, "hit").unwrap();
+        assert!(ok.loans.iter().all(|l| l.when.is_none()));
+        assert!(ok.live("z").is_err());
+        ok.live("moved").unwrap();
+        assert!(ok.payload("saved", ResultKey::Err, "miss").is_err());
+        ok.rename("b", "out").unwrap();
+        let err = holding.payload("saved", ResultKey::Err, "miss").unwrap();
+        let joined = ok.join(&err).unwrap();
+        assert!(joined.live("b").is_err());
+        assert!(joined.live("z").is_err());
+    }
+
+    #[test]
+    fn a_match_only_refines_loans_held_by_its_scrutinee() {
+        let c = lookup_contract();
+        let lookup = ViewLookup::check(&c, LOOKUP_EXITS).unwrap();
+        let args = [Binding("a"), Binding("b")];
+        let state = lookup.call(&owner(&["a", "b"]), args, "first").unwrap();
+        let two = lookup.call(&state, args, "second").unwrap();
+        let hit = two.payload("first", ResultKey::Ok, "hit").unwrap();
+        let mut both = hit.payload("second", ResultKey::Ok, "again").unwrap();
+        both.rename("b", "out").unwrap();
+        let mut miss = hit.payload("second", ResultKey::Err, "miss").unwrap();
+        assert_eq!(miss.rename("b", "out").unwrap_err(), "b is borrowed by miss");
+        miss.release("miss").unwrap();
+        miss.rename("b", "out").unwrap();
+
+        let aliased = lookup.call(&owner(&["a"]), [Binding("a"); 2], "r").unwrap();
+        for key in [ResultKey::Ok, ResultKey::Err] {
+            let mut arm = aliased.payload("r", key, "view").unwrap();
+            assert!(arm.rename("a", "out").is_err());
+            arm.release("view").unwrap();
+            arm.rename("a", "out").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_closure_keeps_both_possible_sources_of_a_captured_result() {
+        let c = lookup_contract();
+        let lookup = ViewLookup::check(&c, LOOKUP_EXITS).unwrap();
+        for usage in [Use::Copy, Use::Move] {
+            let mut state = lookup.call(&owner(&["a", "b"]), [Binding("a"), Binding("b")], "r").unwrap();
+            state.copyable.insert("r");
+            state.capture("f", &[("r", usage)], contract(&[], &[]), borrow(Shared)).unwrap();
+            assert!(state.loans.iter().filter(|l| l.holder == Holder::Binding("f")).all(|l| l.when.is_none()));
+            if usage == Use::Copy {
+                state = state.payload("r", ResultKey::Ok, "hit").unwrap();
+            }
+            assert!(state.rename("b", "out").is_err());
+            state.release("f").unwrap();
+            state.rename("b", "out").unwrap();
         }
     }
 
