@@ -4,7 +4,7 @@ A hosted process can check which inputs LLVM and LLD obtain from the provider. A
 
 ## Reading Sigmal source in a bare Wasm host
 
-The first of two small Rust readers accepts the closed identity proof as a byte slice and returns its declarations and term in Agda notation. The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
+The first of two small Rust readers accepts the closed identity proof as a byte slice. It can return the resolved term for independent replay or [check it in the guest](#checking-a-proof-without-a-backend). The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
 
 Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, LLVM’s `split-file`, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
 
@@ -25,6 +25,26 @@ sh book/src/examples/check-identity-source.sh --wasm
 ```
 
 The script uses the same generated text for the Wasm comparison and the body of `Full` in `LevelReplay.agda`. Agda checks the result on the development host. Running the [full compiler](compiler-library.md#acceptance-test) from Sigmal source through LLVM and LLD in one freestanding host remains open.
+
+### Checking a proof without a backend
+
+The Wasm export `check_proof` calls [`replay::check`](../examples/replay-identity.rs) from Rust and [`fixture_check_identity`](../examples/check-reader-location.c) from C. The guest checks the [closed identity proof](core/kernel.md#checking-the-identity-proof-in-rust) without importing a checker, code generator or linker. Rust accepts a byte slice. C takes a pointer and a byte count. The C entry point checks the endpoint selector first, then validates UTF-8 before checking the source size. Selector 0 requests zero and 1 requests its successor. Each C call invokes one receiver with borrowed bytes. On success it receives the complete reading, a newline and the checked type in the scope of the two families and their constructors. On failure it receives the diagnostic name.
+
+| Request from C, in order | [Status](compiler-library.md#what-a-request-returns) and result |
+| --- | --- |
+| Check the original proof at zero with no work allowance. | 2, `Incomplete` |
+| Request the successor theorem from that same source. | 1, `WrongClaim` |
+| Change just the annotation’s final endpoint to the successor. | 1, `IllTyped` |
+| Request endpoint 2. | 5, `Unsupported` |
+| Supply an invalid UTF-8 byte. | 1, `InvalidUtf8` |
+| Supply 513 bytes of valid UTF-8. | 5, `FixtureLimit` |
+| Retry the original request with 1,024 visits. | 0, the same checked term and type as in Rust |
+
+All calls in this test share one Wasm instance. The guest compares the returned term with the hosted reader’s bytes and checks the returned type against the zero claim written independently in the test host.
+
+The [combined test](../examples/check-identity-source.sh) checks both constructor orders and a successful successor proof. In the returned type, slots 0, 1 and 4 refer to `Refl`, `Same` and `Unary`. If `Zero` precedes `Next` in the source, `Zero` occupies slot 3 and `Next` slot 2. Reversing the two exchanges their slots. A different declaration gives `Declarations` with status 1. The checker reports `Unsupported` for a reader error after UTF-8 validation or when it needs the profile’s `Unit` constructor.
+
+The [Rust tests](../examples/read-identity.rs) exercise the fixture’s limits of 512 source bytes, 160 tokens and 1,024 visits. Exceeding any of these gives `FixtureLimit`. When the caller’s own smaller allowance runs out, the caller can retry with more work. Neither result settles the theorem. The arena retains every allocation until the instance exits. A host that keeps retrying in the same instance can exhaust the arena and trap.
 
 ### Reading source from a reusable C buffer
 

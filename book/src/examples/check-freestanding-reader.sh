@@ -82,6 +82,7 @@ check 0 2 1
 check 1 2 1
 
 # Keep requests in each series on the same instance.
+check_run 'check_proof() =>' reader.wasm --run-export=check_proof
 check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
 check_run 'check_rows() =>' reader.wasm --run-export=check_rows
 check_run 'check_resume() =>' reader.wasm --run-export=check_resume

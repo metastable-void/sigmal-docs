@@ -60,6 +60,14 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 extern "C" {
+    fn check_identity_replay(
+        input: *const u8,
+        len: usize,
+        bad: *const u8,
+        bad_len: usize,
+        pair: *const u8,
+        pair_len: usize,
+    ) -> i32;
     fn check_identity_reader(input: *const u8, len: usize, term: *const u8, term_len: usize)
         -> i32;
 }
@@ -95,6 +103,35 @@ pub extern "C" fn check_reader(api: u32, change: u32) -> i32 {
         },
         _ => -1,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn check_proof() {
+    use sigmal_reader::replay::{check, Endpoint::*, Failure::*};
+
+    let bad = include_str!("closed-identity.sigmal")
+        .replace(") Unary.Zero =", ") (Unary.Next Unary.Zero) =");
+    assert_eq!(check(SOURCE, Zero, 0), Err(Incomplete));
+    assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(IllTyped));
+    assert_eq!(check(SOURCE, Successor, 1024), Err(WrongClaim));
+    let pair = check(SOURCE, Zero, 1024).unwrap();
+    assert_eq!(
+        pair.as_bytes().strip_prefix(ORACLE).unwrap(),
+        b"(App (App (App (var 1) (var 4)) (var 3)) (var 3))"
+    );
+    assert_eq!(
+        unsafe {
+            check_identity_replay(
+                SOURCE.as_ptr(),
+                SOURCE.len(),
+                bad.as_ptr(),
+                bad.len(),
+                pair.as_ptr(),
+                pair.len(),
+            )
+        },
+        0
+    );
 }
 
 #[no_mangle]

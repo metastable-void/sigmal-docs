@@ -297,17 +297,17 @@ There is a second test for clients of a checked interface. Give the client an op
 
 ### Reading the proof from Sigmal source
 
-Run the following command from the repository root with Rust, a C11 compiler, and Agda 2.8.0 available. It reads the checked-in source on each run. The Rust fixture reads a byte slice. Its command-line driver supplies standard input, and its C entry point accepts a pointer and length. Both emit the two family declarations and the complete term, including the annotations on the local definitions. Agda checks the result against a claim supplied by the consumer. [Source reader](../../examples/read-identity.rs) · [Replay script](../../examples/check-identity-source.sh)
+Run the following command from the repository root with Rust, a C11 compiler, and Agda 2.8.0 available. It reads the checked-in source on each run. The Rust fixture reads a byte slice. Its command-line driver supplies standard input, and its C entry point accepts a pointer and length. Both can emit the two family declarations and the complete term, including the annotations on the local definitions. Agda and a [small Rust checker](#checking-the-identity-proof-in-rust) check the same reading against a claim supplied by the consumer. [Source reader](../../examples/read-identity.rs) · [Replay script](../../examples/check-identity-source.sh)
 
 ```sh
 sh book/src/examples/check-identity-source.sh
 ```
 
-For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The replay fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
+For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The Agda fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
 
 | Change to the producer | What the fixture checks |
 | --- | --- |
-| Use the original source | The body agrees with the independently written core term. Replay accepts it at allowance 3 and reports an unfinished check at 0. |
+| Use the original source | The body agrees with the independently written core term. Agda accepts it at allowance 3 and reports an unfinished check at 0. |
 | Remove the documentation line before `proof` | Both sources produce identical declarations and the same term. The consumer checks the original source against its independently written claim. |
 | Declare `Next` before `Zero` | The reader emits the constructors in that order. The consumer still checks the proof at `Unary.Zero`. Pairing the reordered declarations with the original body fails because its constructor references still use the old slots. |
 | Rename the type parameter of `identity` to `Unary` | The parameter shadows the outer family. The resolved declarations and body stay identical. A separate use of `Unary.Zero` through that parameter fails in the reader. |
@@ -321,9 +321,35 @@ In `Stamp`, the family parameter and the field of `Mark(tag : Unary);` have the 
 
 For proof exchange, the script combines each source-read body with the core family declarations and an explicit producer claim. It checks the term at that claim before comparing it with the caller’s requested theorem. [Checking the requested theorem](../checked-interfaces.md#checking-the-theorem-the-caller-asked-for)
 
-The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. Success here means the reader produced terms for replay. Agda supplies the typing verdict. A separate fixture runs both reader interfaces in a bare Wasm host that supplies its own allocator. [Freestanding reader](../embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host) · [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
+The C host compares the delivered term with the Rust result and retains a diagnostic location across calls. To build the hosted reader as a static library, run `rustc --edition=2021 --cfg identity_reader_library --crate-type=staticlib read-identity.rs` in the examples directory. The entry point `fixture_read_identity` returns the reading. Use `fixture_check_identity` to request a typing verdict. Both run in a bare Wasm host that supplies its own allocator. [Freestanding reader](../embedded-backend-tests.md#reading-sigmal-source-in-a-bare-wasm-host) · [C callback declarations](../../examples/check-reader-location.c) · [Source locations](../compiler-library.md#locating-a-diagnostic-in-source)
 
 The reader handles the subset used by these fixtures, including bare ASCII names, named and anonymous product binders, constructor shorthand, and qualified constructor references. The fixture fixes the meaning of `$ { 0 }` and text-derived names. For an empty block or an [implicit result](kernel-inductives.md#checking-an-implicit-result), the reader emits `profileUnit n`. This Agda expression builds the ordinary constructor application under `n` source bindings. Its replay uses the supplied profile context. The closed identity proof still starts from the empty context. A general frontend must implement profile lookup and the full source grammar. The script also reads the [version 1 proof package](../checked-interfaces.md#a-portable-proof-package) and checks that it produces the same Agda input as the source. The package covers a subset of checked interfaces. [Source syntax](syntax.md)
+
+### Checking the identity proof in Rust
+
+A host can ask for a proof of `Same Unary z z` with either `z = Unary.Zero` or `z = Unary.Next Unary.Zero`. The [Rust checker](../../examples/replay-identity.rs) needs only the source bytes, the choice of endpoint and a work allowance. To try the two requests from the examples directory, run the following commands. The first prints the checked unit and its type. The second reports `WrongClaim` and exits with status 1.
+
+```sh
+rustc --edition=2021 read-identity.rs -o read-identity
+./read-identity --check-zero < closed-identity.sigmal
+./read-identity --check-one < closed-identity.sigmal
+```
+
+The checker requires exactly the two resolved family signatures above. It uses the constructor keys to locate `Zero` and `Next`. Both signatures refer to `Unary` in the same scope. Entering the second constructor in the context shifts its references past the first. The checker uses the known parameter split of `Same` to give `Refl` its two arguments. It builds the requested type in this context before checking any local definitions.
+
+For each definition the checker forms the annotation and checks the initializer, even if the rest of the unit ignores the binding. It keeps the normal type and value together. A reference under further binders shifts both by the number of slots crossed. Application checks the argument before substituting it into the result type and reducing the call. If substitution puts a lambda at the head of another application, reduction continues there. Products take the maximum of the two levels. Comparison preserves exact levels and includes every lambda’s result annotation.
+
+The [replay script](../../examples/check-identity-source.sh) runs both checkers in both constructor orders. On success it checks that Rust returned the entire input reading and that the returned type agrees with Agda’s independently constructed claim. The cases below exercise the body checker while keeping the declarations fixed.
+
+| Change | Why it matters |
+| --- | --- |
+| Replace the first endpoint with `apply (identity Unary) Unary.Zero`, where `apply f x` returns `f x`. | Substituting the first argument exposes a call to the identity. The endpoint reduces to zero. |
+| Use `pick Unary.Zero (Unary.Next Unary.Zero)`, where `pick x y` returns `x`. | The first argument stays bound to zero under the binder for `y`. |
+| Introduce `T : $ { 0 } = Unary;` and `id : T -> T = identity T;`, then use `id Unary.Zero`. | Both the type alias and the local function unfold. |
+| Insert an unused `bad : $ { 0 } = $ { 0 };`. | The initializer lives one level too high. |
+| Try to prove `Same Unary (f Unary.Zero) Unary.Zero` by reflexivity inside a function taking any `f : Unary -> Unary`. | The parameter has no definition to unfold. |
+
+The two checkers count work differently. Agda bounds contractions per normalization. Rust counts visits during inference, lifting and substitution across the request. The tests compare completed judgments and check exhaustion separately. The [bare Wasm test](../embedded-backend-tests.md#checking-a-proof-without-a-backend) exercises retry through both language interfaces.
 
 ### Replaying reflexivity with distinct variables
 
@@ -336,7 +362,7 @@ keep = \ (n : Unary) (m : Unary) -> Same Unary (first Unary n m) n =
 keep
 ```
 
-Check the body of `keep` with fresh `n` and `m`. The expected type reduces to `Same Unary n n`. Changing only its last endpoint to `m` fails. Changing only the proof to `Same.Refl Unary m` also fails, as does exchanging the arguments in `first Unary m n` while keeping the rest of the original definition. A test that supplies zero for both variables would accept all three changes.
+Check the body of `keep` with fresh `n` and `m`. The expected type reduces to `Same Unary n n`. Changing only its last endpoint to `m` fails. Changing only the proof to `Same.Refl Unary m` also fails, as does exchanging the arguments in `first Unary m n` while keeping the rest of the original definition. A test that substitutes zero for both variables before checking the body would accept all three changes. The [Rust test](../../examples/read-identity.rs) keeps the two family declarations, defines `first` and `keep`, and returns `keep Unary.Zero Unary.Zero`. It checks `keep` under distinct binders before checking the call, so all three changes fail.
 
 More generally, take a witness already checked at `Same A x x` and a well-formed claim `Same A l r` with the same resolved family and carrier. To reuse that witness, conversion must identify `x` with each of `l` and `r`. The head of the applied family stays rigid, so conversion compares the corresponding arguments. Conversely, those two conversions suffice to check the witness at the claimed type. A caller can still supply a parameter `p : Same A l r` and return `p` directly when `l` and `r` are distinct variables. Its declared type already matches the claim. [Conversion of neutral applications](#comparing-applications-of-an-assumed-function)
 

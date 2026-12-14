@@ -5,6 +5,8 @@ typedef void (*Value)(void *, const uint8_t *, size_t);
 typedef void (*Diagnostic)(void *, size_t, size_t, const uint8_t *, size_t);
 extern int32_t fixture_read_identity(const uint8_t *, size_t, void *, Value, Diagnostic);
 
+extern int32_t fixture_check_identity(const uint8_t *, size_t, uint32_t, uint32_t, void *, Value);
+
 struct Source { unsigned unit, revision; const uint8_t *bytes; size_t len; };
 struct Location { unsigned unit, revision; size_t start, end; };
 struct Host {
@@ -114,5 +116,39 @@ int32_t check_identity_reader(const uint8_t *input, size_t len, const uint8_t *t
     if (run(&host, (struct Source){6, 1, NULL, 0}) != 0 ||
         run(&host, (struct Source){6, 2, row, 0}) != 0)
         return 12;
+    return 0;
+}
+
+int32_t check_identity_replay(const uint8_t *input, size_t len,
+                              const uint8_t *bad, size_t bad_len,
+                              const uint8_t *pair, size_t pair_len)
+{
+    static const uint8_t limit[] = "Incomplete", ill[] = "IllTyped", wrong[] = "WrongClaim";
+    static const uint8_t unsupported[] = "Unsupported", invalid[] = "InvalidUtf8", broken[] = {0xff};
+    static const uint8_t too_big[513] = {0}, bound[] = "FixtureLimit";
+    const struct Trial {
+        const uint8_t *source;
+        size_t len;
+        uint32_t endpoint, allowance;
+        int32_t status;
+        const uint8_t *expected;
+        size_t size;
+    } trials[] = {
+        {input, len, 0, 0, 2, limit, sizeof limit - 1},
+        {input, len, 1, 1024, 1, wrong, sizeof wrong - 1},
+        {bad, bad_len, 0, 1024, 1, ill, sizeof ill - 1},
+        {input, len, 2, 1024, 5, unsupported, sizeof unsupported - 1},
+        {broken, sizeof broken, 0, 1024, 1, invalid, sizeof invalid - 1},
+        {too_big, sizeof too_big, 0, UINT32_MAX, 5, bound, sizeof bound - 1},
+        {input, len, 0, 1024, 0, pair, pair_len},
+    };
+    for (size_t i = 0; i < sizeof trials / sizeof trials[0]; ++i) {
+        const struct Trial *t = &trials[i];
+        struct Host host = {.expected_term = t->expected, .term_len = t->size};
+        int32_t status = fixture_check_identity(t->source, t->len, t->endpoint,
+                                                t->allowance, &host, value);
+        if (status != t->status || host.mismatch || host.values != 1)
+            return (int32_t)i + 1;
+    }
     return 0;
 }

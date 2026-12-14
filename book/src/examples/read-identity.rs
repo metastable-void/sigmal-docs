@@ -6,6 +6,8 @@ extern crate alloc;
 mod comments;
 #[path = "reader-tokens.rs"]
 mod reader_tokens;
+#[path = "replay-identity.rs"]
+pub mod replay;
 pub use reader_tokens::Diagnostic;
 use reader_tokens::{name, tokens, Checked, Parser, Token};
 
@@ -396,11 +398,11 @@ pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
 
 fn parse(input: &[u8]) -> Checked<Reading> {
     let tokens = tokens(input)?;
-    Parser {
-        rest: &tokens,
-        end: input.len(),
-    }
-    .unit()
+    parse_tokens(&tokens, input.len())
+}
+
+fn parse_tokens(rest: &[Token<'_>], end: usize) -> Checked<Reading> {
+    Parser { rest, end }.unit()
 }
 
 /// Calls one receiver with the parsed term or a source diagnostic.
@@ -652,10 +654,119 @@ mod constructor_tests {
     }
 }
 
+#[cfg(test)]
+mod replay_tests {
+    use super::replay::{check, Endpoint::*, Failure::*};
+
+    const SOURCE: &str = include_str!("closed-identity.sigmal");
+
+    #[test]
+    fn incomplete_checks_can_finish_either_way() {
+        let bad = SOURCE.replace(") Unary.Zero =", ") (Unary.Next Unary.Zero) =");
+        for source in [SOURCE, &bad] {
+            let run = |n| check(source.as_bytes(), Zero, n);
+            let answer = run(1024);
+            if source == SOURCE {
+                assert!(answer.is_ok());
+            } else {
+                assert_eq!(answer, Err(IllTyped));
+            }
+            let first = (0..=1024).find(|n| run(*n) != Err(Incomplete)).unwrap();
+            assert!(first > 0);
+            assert_eq!(run(first), answer);
+            assert_eq!(run(first + 1), answer);
+        }
+        assert_eq!(check(SOURCE.as_bytes(), Successor, 1024), Err(WrongClaim));
+    }
+
+    #[test]
+    fn guard_the_fragment_before_checking() {
+        assert_eq!(check(&[0xff], Zero, 1024), Err(InvalidUtf8));
+        assert_eq!(
+            check(
+                SOURCE.trim_end().strip_suffix("proof").unwrap().as_bytes(),
+                Zero,
+                1024
+            ),
+            Err(Unsupported)
+        );
+        assert_eq!(check(&[0xff; 513], Zero, u32::MAX), Err(InvalidUtf8));
+        assert_eq!(
+            check(format!("{SOURCE:513}").as_bytes(), Zero, u32::MAX),
+            Err(FixtureLimit)
+        );
+        assert_eq!(check(&[b'('; 161], Zero, u32::MAX), Err(FixtureLimit));
+
+        let big = SOURCE.replace("proof :", concat!(
+            r"twice = \ (f : Unary -> Unary) (x : Unary) -> Unary = f (f x); ",
+            "x : Unary = twice (twice (twice (twice (twice (twice Unary.Next))))) Unary.Zero; proof :"
+        ));
+        assert_eq!(check(big.as_bytes(), Zero, 256), Err(Incomplete));
+        assert_eq!(check(big.as_bytes(), Zero, u32::MAX), Err(FixtureLimit));
+    }
+
+    #[test]
+    fn a_call_with_two_zeros_still_checks_distinct_binders() {
+        let (families, _) = SOURCE.split_once("identity =").unwrap();
+        let program = format!(
+            r"{families}
+            first = \ (A : $ {{ 0 }}) (a : A) (b : A) -> A = a;
+            keep = \ (n : Unary) (m : Unary) -> Same Unary (first Unary n m) n =
+                Same.Refl Unary n;
+            keep Unary.Zero Unary.Zero"
+        );
+        assert!(check(program.as_bytes(), Zero, 1024).is_ok());
+        for bad in [
+            program.replace("m) n =", "m) m ="),
+            program.replace("Refl Unary n", "Refl Unary m"),
+            program.replace("first Unary n m", "first Unary m n"),
+        ] {
+            assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(IllTyped));
+        }
+    }
+
+    #[test]
+    fn check_unused_bindings_and_calls_under_binders() {
+        let extra = |decl| {
+            check(
+                SOURCE
+                    .replace("proof :", &format!("{decl} proof :"))
+                    .as_bytes(),
+                Zero,
+                1024,
+            )
+        };
+        for bad in [
+            "bad : $ { 0 } = $ { 0 };",
+            r"bad = \ (A : $ { 0 }) -> A = A A;",
+            r"bad = \ (A : $ { 0 }) (x : A) -> Same A x x = Same.Refl A A;",
+            "bad : Unary = identity Unary Same;",
+        ] {
+            assert_eq!(extra(bad), Err(IllTyped), "{bad}");
+        }
+        for good in [
+            "Alias : $ { 0 } = Unary; z : Alias = Unary.Zero;",
+            r"same = \ (A : $ { 0 }) (x : A) -> Same A (identity A x) x = Same.Refl A x;",
+            r"compose = \ (f : Unary -> Unary) (x : Unary) -> Unary = f (f x);",
+        ] {
+            let outcome = extra(good);
+            assert!(outcome.is_ok(), "{good} {outcome:?}");
+        }
+    }
+}
+
 #[cfg(all(test, c_reader_test))]
 #[test]
 fn c_host_reads_the_same_term_and_keeps_the_diagnostic_location() {
     extern "C" {
+        fn check_identity_replay(
+            input: *const u8,
+            len: usize,
+            bad: *const u8,
+            bad_len: usize,
+            pair: *const u8,
+            pair_len: usize,
+        ) -> i32;
         fn check_identity_reader(
             input: *const u8,
             len: usize,
@@ -665,6 +776,22 @@ fn c_host_reads_the_same_term_and_keeps_the_diagnostic_location() {
     }
     let input = include_bytes!("closed-identity.sigmal");
     let term = read(input).unwrap();
+    let bad = include_str!("closed-identity.sigmal")
+        .replace(") Unary.Zero =", ") (Unary.Next Unary.Zero) =");
+    let pair = replay::check(input, replay::Endpoint::Zero, 1024).unwrap();
+    assert_eq!(
+        unsafe {
+            check_identity_replay(
+                input.as_ptr(),
+                input.len(),
+                bad.as_ptr(),
+                bad.len(),
+                pair.as_ptr(),
+                pair.len(),
+            )
+        },
+        0
+    );
     assert_eq!(
         unsafe { check_identity_reader(input.as_ptr(), input.len(), term.as_ptr(), term.len()) },
         0
@@ -691,8 +818,23 @@ fn main() -> Result<(), String> {
     io::stdin()
         .read_to_end(&mut input)
         .map_err(|e| e.to_string())?;
-    let reading = read(&input)
-        .map_err(|e| format!("bytes {}..{}: {}", e.range.start, e.range.end, e.message))?;
-    println!("{reading}");
+    let endpoint = match std::env::args().nth(1).as_deref() {
+        None => {
+            let reading = read(&input)
+                .map_err(|e| format!("bytes {}..{}: {}", e.range.start, e.range.end, e.message))?;
+            println!("{reading}");
+            return Ok(());
+        }
+        Some("--check-zero") => replay::Endpoint::Zero,
+        Some("--check-one") => replay::Endpoint::Successor,
+        _ => return Err("expected --check-zero or --check-one".into()),
+    };
+    match replay::check(&input, endpoint, 1024) {
+        Ok(pair) => println!("{pair}"),
+        Err(error) => {
+            eprintln!("{error:?}");
+            std::process::exit(error.status());
+        }
+    }
     Ok(())
 }

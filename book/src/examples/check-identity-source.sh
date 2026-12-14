@@ -56,6 +56,15 @@ sed '/^Unary = /s/Next : Unary -> Unary; //' "$source_unit" > missing.sigmal
 sed '/^Unary = /s/};/Other; };/' "$source_unit" > extra.sigmal
 sed '/^Unary = /s/Zero; Next : Unary -> Unary;/Zero : Unary -> Unary; Next;/' "$source_unit" > signatures.sigmal
 
+sed 's/^proof :/apply = \\ (f : Unary -> Unary) (x : Unary) -> Unary = f x; proof :/
+s/identity Unary Unary.Zero/apply (identity Unary) Unary.Zero/' "$source_unit" > higher.sigmal
+sed 's/^proof :/pick = \\ (x : Unary) (y : Unary) -> Unary = x; proof :/
+s/identity Unary Unary.Zero/pick Unary.Zero (Unary.Next Unary.Zero)/' "$source_unit" > capture.sigmal
+sed 's/^proof :/bad : $ { 0 } = $ { 0 }; proof :/' "$source_unit" > unused.sigmal
+sed 's/^proof :/bad = \\ (f : Unary -> Unary) -> Same Unary (f Unary.Zero) Unary.Zero = Same.Refl Unary Unary.Zero; proof :/' "$source_unit" > neutral.sigmal
+sed 's/^proof :/T : $ { 0 } = Unary; id : T -> T = identity T; proof :/
+s/identity Unary Unary.Zero/id Unary.Zero/' "$source_unit" > alias.sigmal
+
 for control in ./*.sigmal; do
     if cmp -s "$source_unit" "$control"; then
         printf 'Mutation did not change %s\n' "$control" >&2
@@ -95,30 +104,69 @@ case_source() {
 }
 emit() {
     printf '\n  %s : Reading\n  %s = ' "$1" "$1" >> SourceRun.agda
-    ./read-identity < "$2" >> SourceRun.agda
+    ./read-identity < "$2" > reading.term
+    cat reading.term >> SourceRun.agda
+}
+# Each completed Rust check returns a reading and its type, or a reason for rejection.
+check_proof() {
+    if ./read-identity "--check-$2" < case.sigmal > pair 2> failure; then
+        [ "$3" = accepted ]
+        [ "$(wc -l < pair)" -eq 2 ]
+        sed -n '1p' pair > checked.term
+        cmp reading.term checked.term
+        expected='zeroRef order'
+        if [ "$2" = one ]; then expected='App (nextRef order) (zeroRef order)'; fi
+        cat >> SourceRun.agda <<AGDA
+  $1-$2-type : $(sed -n '2p' pair) ≡ claimAt ($expected)
+  $1-$2-type = refl
+AGDA
+    else
+        [ "$?" -eq 1 ]
+        [ "$3" != accepted ]
+        [ ! -s pair ]
+        if ! grep -Fx "$3" failure >/dev/null; then
+            printf 'Unexpected result for %s at %s, expected %s\n' "$1" "$2" "$3" >&2
+            cat failure >&2
+            exit 1
+        fi
+    fi
 }
 emit_identity() {
     case_source "$2" > case.sigmal
     emit "$1" case.sigmal
+    check_proof "$1" zero "$3"
+    case "$3" in
+        Declarations) return ;;
+        accepted) verdict=accepted ;;
+        IllTyped|WrongClaim) verdict=rejected ;;
+        *) exit 1 ;;
+    esac
+    cat >> SourceRun.agda <<AGDA
+  $1-at-zero : replayReading order ${4-3} $1 refl ≡ just $verdict
+  $1-at-zero = refl
+AGDA
 }
 for order in zeroFirst nextFirst; do
     printf '\nmodule Cases-%s where\n  order = %s\n' "$order" "$order" >> SourceRun.agda
-    emit_identity original "$source_unit"
-    emit_identity renamed renamed.sigmal
-    emit_identity endpoint endpoint.sigmal
-    emit_identity successor successor.sigmal
-    emit_identity changedKey key.sigmal
-    emit_identity changedFamily family.sigmal
-    emit_identity missingKey missing.sigmal
-    emit_identity extraKey extra.sigmal
-    emit_identity swappedSignatures signatures.sigmal
+    emit_identity original "$source_unit" accepted
+    emit_identity renamed renamed.sigmal accepted
+    emit_identity endpoint endpoint.sigmal IllTyped
+    emit_identity successor successor.sigmal WrongClaim
+    check_proof successor one accepted
+    emit_identity higher higher.sigmal accepted 8
+    emit_identity capture capture.sigmal accepted 8
+    emit_identity unused unused.sigmal IllTyped 8
+    emit_identity neutral neutral.sigmal IllTyped 8
+    emit_identity alias alias.sigmal accepted 8
+    emit_identity changedKey key.sigmal Declarations
+    emit_identity changedFamily family.sigmal Declarations
+    emit_identity missingKey missing.sigmal Declarations
+    emit_identity extraKey extra.sigmal Declarations
+    emit_identity swappedSignatures signatures.sigmal Declarations
 
     cat >> SourceRun.agda <<'AGDA'
   renamed-binders : renamed ≡ original
   renamed-binders = refl
-
-  positive : replayReading order 3 original refl ≡ just accepted
-  positive = refl
 
   with-recorded-roles : checkReadingAt 3 (reading (coreDeclarations order) (Reading.body original))
                           (claimAt (zeroRef order)) ≡ ready accepted
@@ -130,12 +178,6 @@ for order in zeroFirst nextFirst; do
 
   insufficient-fuel : replayReading order 0 original refl ≡ just unfinished
   insufficient-fuel = refl
-
-  bad-annotation : replayReading order 3 endpoint refl ≡ just rejected
-  bad-annotation = refl
-
-  other-claim : replayReading order 3 successor refl ≡ just rejected
-  other-claim = refl
 
   valid-at-one : replayUnit 3 (claimAt (App (nextRef order) (zeroRef order)))
                    (Reading.body successor) (unaryConstructors order) ≡ just accepted
