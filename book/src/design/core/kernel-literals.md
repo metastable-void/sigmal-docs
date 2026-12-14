@@ -392,7 +392,27 @@ To check a step inside the body, the [extension proof](../../examples/Arithmetic
 
 The [reflexivity example](../../examples/DependentFold.agda) uses the stronger comparison to reduce a fold in a proof argument. With `n` bound by a lambda, the result annotation still mentions `r (Nat.S n)` twice. The same step works when a local definition supplies `n`. The result type of the whole expression then substitutes the initializer for every use of `n`.
 
-These proofs hold the annotations and initializer fixed. Preservation for steps that change either one under arithmetic conversion remains open.
+#### When a binding’s type or value changes
+
+Suppose `n : Nat` is unknown. Write `m` for the expression `magnitude (Int.NegativeStep n)` and `s` for `Nat.S n`. Consider this body.
+
+```sigmal
+x = magnitude (Int.NegativeStep n);
+y = x;
+Eq.Refl Nat y
+```
+
+While both names are in scope, the [alias example](../../examples/ChangedBinding.agda) checks the last line at `Eq Nat y m`. The checker can unfold `y` to `x` and then to `m`. If the first initializer reduces to `s`, unfolding the same names now yields `s`. The checker needs the equation between `s` and `m` to recover the original claim.
+
+**The proof requires two facts about a replacement.** The new expression must keep every type assigned to the original, and their raw terms must convert. The [stronger comparison](#applying-an-equation-to-a-new-variable) supplies the equation between `m` and `s` even for a fresh `n`. The [constructor proof](#which-conversions-preserve-the-result-type) supplies preservation. Replacing `m` with `n` would also give a natural number, but it fails the comparison.
+
+The [binder proof](../../examples/ArithmeticBinders.agda) keeps each variable at its original position. Each must still check at its old type, and its old and new expansions must be convertible. When the proof reaches `y = x;`, comparing the two expansions of `y` uses the comparison already established for `x`. This lets the proof carry the typing of the body across the change. Substituting the new initializer gives the whole expression type `Eq Nat s m`, which converts back to `Eq Nat m m`. The whole expression therefore retains the claim about `m`.
+
+When both initializers change, the proof checks the inner change in the original scope. For example, it can unfold `x` in `y = x;` while reducing the initializer of `x` to `s`. The new definition of `y` contains `m`, the value that `x` had when the proof unfolded it.
+
+The same proof covers changes to annotations. Let `P = Eq Nat m m` and `Q = Eq Nat s s`. A function that takes `p : P` and returns `p` at `P` can change its parameter annotation to `Q`. The body uses conversion to return `p` at `P`. The [function example](../../examples/ChangedBinding.agda) checks this change under the binder for `n` and retains the original function type.
+
+The binder proof covers applications, products, lambdas and local definitions. Either arithmetic comparison works if the caller supplies both proofs for each change. The examples with a fresh `n` use the stronger one. Deciding arithmetic conversion and extending preservation to dependent records remain open.
 
 ### When two signed pairs represent the same rational
 
