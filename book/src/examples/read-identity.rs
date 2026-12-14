@@ -35,37 +35,31 @@ impl<'a> Token<'a> {
 #[derive(Clone)]
 enum Slot {
     Local(String),
+    Alias(String, Rc<Term>),
     Family(String),
     Constructor { owner: usize, key: String },
     Anonymous,
 }
 
-fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<Term> {
-    let head = scope
+impl Slot {
+    fn named(&self, name: &str) -> bool {
+        matches!(self, Self::Local(n) | Self::Family(n) | Self::Alias(n, _) if n == name)
+    }
+}
+
+fn variable(scope: &[Slot], root: Token<'_>) -> Checked<Term> {
+    scope
         .iter()
-        .rposition(|s| match s {
-            Slot::Local(n) | Slot::Family(n) => n == root.key(),
-            _ => false,
-        })
-        .ok_or_else(|| root.error(format!("unknown name {}", root.text)))?;
-    let slot = if let Some(key) = key {
-        scope
-            .iter()
-            .rposition(|s| {
-                matches!(s,
-                    Slot::Constructor { owner, key: k } if *owner == head && k == key.key()
-                )
-            })
-            .ok_or_else(|| {
-                key.error(format!(
-                    "no constructor {}.{} in this scope",
-                    root.text, key.text
-                ))
-            })?
-    } else {
-        head
-    };
-    Ok(Term::Var(scope.len() - 1 - slot))
+        .rev()
+        .position(|s| s.named(root.key()))
+        .map(Term::Var)
+        .ok_or_else(|| root.error(format!("unknown name {}", root.text)))
+}
+
+struct Qualification {
+    family: usize,
+    supplied: usize,
+    key: core::ops::Range<usize>,
 }
 
 // Big-endian decimal digits, with no leading zero. Share them across substitutions.
@@ -198,7 +192,7 @@ struct Family {
     constructors: Vec<(String, Header)>,
 }
 
-struct Definition(Header, Term);
+struct Definition(Header, Rc<Term>);
 
 enum Declaration {
     Family(Family),
@@ -206,6 +200,7 @@ enum Declaration {
 }
 
 struct Reading {
+    qualifications: Vec<Qualification>,
     declarations: Vec<Declaration>,
     // Bindings after the last family stay in the body as nested lets.
     definitions: Vec<Definition>,
@@ -289,52 +284,135 @@ impl Display for Reading {
     }
 }
 
-impl<'a> Parser<'a> {
+const COPY_LIMIT: &str = "constructor alias expansion exceeds the fixture limit";
+
+struct Reader<'a> {
+    tokens: Parser<'a>,
+    qualifications: Vec<Qualification>,
+    copies: replay::Budget,
+}
+
+impl<'a> Reader<'a> {
+    fn new(rest: &'a [Token<'a>], end: usize) -> Self {
+        Self {
+            tokens: Parser { rest, end },
+            qualifications: Vec::new(),
+            copies: replay::Budget(replay::WORK_LIMIT),
+        }
+    }
+
+    // Retain the receiver's arguments in place. Only the head becomes a constructor.
+    fn qualify(&mut self, scope: &[Slot], mut receiver: Term, key: Token<'_>) -> Checked<Term> {
+        let mut head = &mut receiver;
+        let mut supplied = 0;
+        loop {
+            match head {
+                Term::App(f, _) => {
+                    head = f;
+                    supplied += 1;
+                }
+                Term::Var(i) => {
+                    let owner = scope.len() - 1 - *i;
+                    if let Slot::Alias(_, value) = &scope[owner] {
+                        *head = value
+                            .relocate(0, 0, *i + 1, &mut self.copies)
+                            .map_err(|_| key.error(COPY_LIMIT))?;
+                        continue;
+                    }
+                    let root = match &scope[owner] {
+                        Slot::Family(name) => name,
+                        Slot::Local(name) => {
+                            return Err(key.error(format!(
+                                "no constructor {name}.{} in this scope (expected a family or a direct alias)",
+                                key.text
+                            )));
+                        }
+                        _ => break,
+                    };
+                    let slot = scope
+                        .iter()
+                        .rev()
+                        .position(|s| match s {
+                            Slot::Constructor { owner: id, key: k } => {
+                                *id == owner && k == key.key()
+                            }
+                            _ => false,
+                        })
+                        .ok_or_else(|| {
+                            key.error(format!("no constructor {root}.{} in this scope", key.text))
+                        })?;
+                    if supplied != 0 {
+                        let family = scope[..owner]
+                            .iter()
+                            .filter(|s| matches!(s, Slot::Family(_)))
+                            .count();
+                        self.qualifications.push(Qualification {
+                            family,
+                            supplied,
+                            key: key.start..key.start + key.text.len(),
+                        });
+                    }
+                    *i = slot;
+                    return Ok(receiver);
+                }
+                _ => break,
+            }
+        }
+        Err(key.error("expected a family as the constructor receiver"))
+    }
+
     fn brace_form(&self, prefix: &str) -> bool {
-        self.peek() == prefix && self.rest.get(1).is_some_and(|t| t.text == "{")
+        self.tokens.peek() == prefix && self.tokens.rest.get(1).is_some_and(|t| t.text == "{")
     }
 
     fn application(&mut self, scope: &[Slot]) -> Checked<Term> {
         let mut term: Option<Term> = None;
         loop {
-            let arg = if self.eat("(") {
+            let mut arg = if self.tokens.eat("(") {
                 let t = self.expr(scope)?;
-                self.expect(")")?;
+                self.tokens.expect(")")?;
                 t
-            } else if self.eat("{") {
-                self.expect("}")?;
+            } else if self.tokens.eat("{") {
+                self.tokens.expect("}")?;
                 Term::ProfileUnit(scope.len())
             } else if self.brace_form("$") {
-                self.expect("$")?;
-                self.expect("{")?;
-                let i = Level::read(self.current())?;
-                self.rest = &self.rest[1..];
-                self.expect("}")?;
+                self.tokens.expect("$")?;
+                self.tokens.expect("{")?;
+                let i = Level::read(self.tokens.current())?;
+                self.tokens.rest = &self.tokens.rest[1..];
+                self.tokens.expect("}")?;
                 Term::U(i)
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
-                return Err(self.current().error("unsupported brace form in an operand"));
-            } else if self.current().is_name() && !matches!(self.peek(), "^" | "&@" | "#@") {
-                let root = self.identifier()?;
-                let key = if self.eat(".") {
-                    if self.brace_form("@") {
-                        return Err(self.current().error("expected a bare constructor key"));
-                    }
-                    Some(self.identifier()?)
-                } else {
-                    None
-                };
-                variable(scope, root, key)?
+                return Err(self
+                    .tokens
+                    .current()
+                    .error("unsupported brace form in an operand"));
+            } else if self.tokens.current().is_name()
+                && !matches!(self.tokens.peek(), "^" | "&@" | "#@")
+            {
+                variable(scope, self.tokens.identifier()?)?
             } else {
                 break;
             };
+            if self.tokens.eat(".") {
+                if self.brace_form("@") {
+                    return Err(self
+                        .tokens
+                        .current()
+                        .error("expected a bare constructor key"));
+                }
+                let key = self.tokens.identifier()?;
+                arg = self.qualify(scope, arg, key)?;
+            }
             term = Some(match term {
                 None => arg,
                 Some(f) => f.app(arg),
             });
         }
         term.ok_or_else(|| {
-            self.current()
-                .error(format!("expected a term, found {:?}", self.peek()))
+            self.tokens
+                .current()
+                .error(format!("expected a term, found {:?}", self.tokens.peek()))
         })
     }
 
@@ -344,14 +422,14 @@ impl<'a> Parser<'a> {
 
     // At annotation depth the enclosing definition or function owns the next '='.
     fn expression(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
-        if self.eat("\\") {
+        if self.tokens.eat("\\") {
             return self.abstraction(scope, annotation);
         }
         let head = self.application(scope)?;
-        if self.eat("\\") {
+        if self.tokens.eat("\\") {
             return Ok(head.app(self.abstraction(scope, annotation)?));
         }
-        if !self.eat("->") {
+        if !self.tokens.eat("->") {
             return Ok(head);
         }
         let mut inner = scope.to_vec();
@@ -362,7 +440,7 @@ impl<'a> Parser<'a> {
     fn abstraction(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
         let mut inner = scope.to_vec();
         let h = self.lambda_header(&mut inner)?;
-        if !annotation && self.eat("=") {
+        if !annotation && self.tokens.eat("=") {
             return Ok(Term::Lam(Box::new(h), Box::new(self.expr(&inner)?)));
         }
         Ok(h.signature())
@@ -371,17 +449,17 @@ impl<'a> Parser<'a> {
     fn binders(&mut self, scope: &mut Vec<Slot>) -> Checked<Vec<Term>> {
         let mut domains = Vec::new();
         loop {
-            self.expect("(")?;
-            let binding = if self.eat("_") {
+            self.tokens.expect("(")?;
+            let binding = if self.tokens.eat("_") {
                 Slot::Anonymous
             } else {
-                Slot::Local(self.identifier()?.key().into())
+                Slot::Local(self.tokens.identifier()?.key().into())
             };
-            self.expect(":")?;
+            self.tokens.expect(":")?;
             domains.push(self.expr(scope)?);
-            self.expect(")")?;
+            self.tokens.expect(")")?;
             scope.push(binding);
-            if self.peek() != "(" {
+            if self.tokens.peek() != "(" {
                 return Ok(domains);
             }
         }
@@ -389,16 +467,16 @@ impl<'a> Parser<'a> {
 
     fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<Header> {
         let domains = self.binders(scope)?;
-        self.expect("->")?;
+        self.tokens.expect("->")?;
         let result = self.expression(scope, true)?;
         Ok(Header { domains, result })
     }
 
     fn constructor(&mut self, scope: &[Slot], header_arity: usize) -> Checked<Header> {
-        if self.eat(":") {
+        if self.tokens.eat(":") {
             return Ok(self.expr(scope)?.constructor_header());
         }
-        let fields = if self.peek() == "(" {
+        let fields = if self.tokens.peek() == "(" {
             self.binders(&mut scope.to_vec())?
         } else {
             Vec::new()
@@ -428,14 +506,14 @@ impl<'a> Parser<'a> {
         inner.insert(owner, Slot::Family(key.into()));
         let header_arity = inner.len() - owner - 1;
         let mut constructors: Vec<(String, Header)> = Vec::new();
-        self.expect("{")?;
-        while !self.eat("}") {
-            let k = self.identifier()?;
+        self.tokens.expect("{")?;
+        while !self.tokens.eat("}") {
+            let k = self.tokens.identifier()?;
             if constructors.iter().any(|(name, _)| name == k.key()) {
                 return Err(k.error(format!("duplicate constructor {key}.{}", k.text)));
             }
             let signature = self.constructor(&inner, header_arity)?;
-            self.expect(";")?;
+            self.tokens.expect(";")?;
             constructors.push((k.key().into(), signature));
         }
         scope.push(Slot::Family(key.into()));
@@ -449,67 +527,73 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn unit(&mut self) -> Checked<Reading> {
-        let mut scope = Vec::new();
+    fn unit(mut self) -> Checked<Reading> {
+        let mut scope = Vec::<Slot>::new();
         let mut declarations = Vec::new();
         let mut definitions = Vec::new();
-        while self.current().is_name()
-            && matches!(self.rest.get(1).map(|t| t.text), Some(":" | "="))
+        while self.tokens.current().is_name()
+            && matches!(self.tokens.rest.get(1).map(|t| t.text), Some(":" | "="))
         {
-            let key = self.identifier()?;
-            if scope
-                .iter()
-                .any(|slot| matches!(slot, Slot::Local(n) | Slot::Family(n) if n == key.key()))
-            {
+            let key = self.tokens.identifier()?;
+            if scope.iter().any(|slot| slot.named(key.key())) {
                 return Err(key.error(format!("duplicate unit binding {}", key.text)));
             }
-            let typed = self.eat(":");
+            let typed = self.tokens.eat(":");
             let local = if typed {
                 let ty = self.expression(&scope, true)?;
-                self.expect("=")?;
-                Some(Definition(Header::plain(ty), self.expr(&scope)?))
+                self.tokens.expect("=")?;
+                Some((Header::plain(ty), self.expr(&scope)?))
             } else {
-                self.expect("=")?;
+                self.tokens.expect("=")?;
                 let mut inner = scope.clone();
-                let lambda = self.eat("\\");
+                let lambda = self.tokens.eat("\\");
                 let h = if lambda {
                     let h = self.lambda_header(&mut inner)?;
-                    self.expect("=")?;
+                    self.tokens.expect("=")?;
                     h
                 } else {
                     Header::plain(Term::U(Level::default()))
                 };
                 if self.brace_form("#") {
-                    self.expect("#")?;
+                    self.tokens.expect("#")?;
                     let family = self.family(key.key(), &mut scope, inner, h)?;
                     declarations.extend(definitions.drain(..).map(Declaration::Define));
                     declarations.push(Declaration::Family(family));
                     None
                 } else if lambda {
-                    Some(Definition(h, self.expr(&inner)?))
+                    Some((h, self.expr(&inner)?))
                 } else if let Term::Lam(h, body) = self.expr(&scope)? {
-                    Some(Definition(*h, *body))
+                    Some((*h, *body))
                 } else {
                     return Err(key.error("this fixture needs a lambda or an annotated value"));
                 }
             };
-            if let Some(definition) = local {
-                definitions.push(definition);
-                scope.push(Slot::Local(key.key().into()));
+            if let Some((h, value)) = local {
+                let value = Rc::new(value);
+                let name = key.key().into();
+                let alias = h.domains.is_empty() && matches!(&*value, Term::Var(_) | Term::App(..));
+                scope.push(if alias {
+                    Slot::Alias(name, value.clone())
+                } else {
+                    Slot::Local(name)
+                });
+                definitions.push(Definition(h, value));
             }
-            self.expect(";")?;
+            self.tokens.expect(";")?;
         }
-        let body = if self.rest.is_empty() {
+        let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
         } else {
             self.expr(&scope)?
         };
-        if !self.rest.is_empty() {
-            return Err(self
-                .current()
-                .error(format!("unexpected trailing token {:?}", self.peek())));
+        if !self.tokens.rest.is_empty() {
+            return Err(self.tokens.current().error(format!(
+                "unexpected trailing token {:?}",
+                self.tokens.peek()
+            )));
         }
         Ok(Reading {
+            qualifications: self.qualifications,
             declarations,
             definitions,
             body,
@@ -518,7 +602,9 @@ impl<'a> Parser<'a> {
 }
 
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
-    parse(input).map(|unit| format!("{unit}"))
+    let unit = parse(input)?;
+    unit.check_receivers()?;
+    Ok(format!("{unit}"))
 }
 
 fn parse(input: &[u8]) -> Checked<Reading> {
@@ -560,7 +646,7 @@ fn proof_tokens<'a>(input: &'a str, names: &'a mut Vec<String>) -> Checked<Vec<T
 }
 
 fn parse_tokens(rest: &[Token<'_>], end: usize) -> Checked<Reading> {
-    Parser { rest, end }.unit()
+    Reader::new(rest, end).unit()
 }
 
 /// Calls one receiver with the parsed term or a source diagnostic.
@@ -687,15 +773,12 @@ mod constructor_tests {
         let mut scope = vec![Slot::Local("A".into()), Slot::Local("F".into())];
         let input = "(x : A)(y : F x)";
         let ts = tokens(input).unwrap();
-        let mut parser = Parser {
-            rest: &ts,
-            end: input.len(),
-        };
+        let mut parser = Reader::new(&ts, input.len());
         assert_eq!(
             parser.binders(&mut scope).unwrap(),
             [Term::Var(1), Term::Var(1).app(Term::Var(0))]
         );
-        assert!(parser.rest.is_empty());
+        assert!(parser.tokens.rest.is_empty());
     }
 
     #[test]
@@ -1003,6 +1086,115 @@ mod replay_tests {
 
         let extra = SOURCE.replace("Same =", "N : $ { 0 } = Unary; Same =");
         assert_eq!(check(extra.as_bytes(), Zero, 1024), Err(Declarations));
+    }
+
+    #[test]
+    fn qualification_stops_before_the_first_index() {
+        use super::{parse, read, replay::check_at, Term::Var as v};
+        // Mark, Indexed, Mark, Fixed, Next, Zero, Unary.
+        let source = include_str!("qualified-constructors.sigmal");
+        let run = |s: &str| {
+            check_at(
+                &parse(s.as_bytes()).unwrap(),
+                &v(1).app(v(6)).app(v(5)),
+                1024,
+            )
+        };
+        let plain = source
+            .replace("(Fixed Unary z).Mark", "Fixed.Mark Unary z")
+            .replace("J.Mark z", "Indexed.Mark Unary z");
+        let emitted = read(plain.as_bytes()).unwrap();
+        for call in ["J.Mark z", "(J).Mark z", "(Indexed Unary).Mark z"] {
+            let s = source.replace("J.Mark z", call);
+            assert_eq!(read(s.as_bytes()).unwrap(), emitted);
+            assert_eq!(run(&s), Ok(()));
+        }
+        for call in [
+            "(Indexed Unary z).Mark",
+            "(J z).Mark",
+            "K : $ { 0 } = J z; K.Mark",
+            "unused : Indexed Unary z = (J z).Mark; J.Mark z",
+        ] {
+            let s = source.replace("J.Mark z", call);
+            let error = read(s.as_bytes()).unwrap_err();
+            let start = source.find("J.Mark z").unwrap() + call.find(".Mark").unwrap() + 1;
+            assert_eq!(error.range, start..start + 4);
+            assert_eq!(run(&s), Err(IllTyped));
+        }
+        let wrong_alias = source.replace("J : Unary -> $ { 0 }", "J : Unary -> $ { 1 }");
+        assert_eq!(run(&wrong_alias), Err(IllTyped));
+    }
+
+    #[test]
+    fn qualifiers_retain_their_original_bindings() {
+        use super::{parse, read, replay::check_at, Term::Var as v};
+        let source = include_str!("qualified-constructors.sigmal");
+        let call = |s: &str| source.replace("J.Mark z", s);
+        let shadow = call(
+            r"K : Unary -> $ { 0 } = J;
+            make = \ (Unary : Unary) -> J Unary = K.Mark Unary;
+            make z",
+        );
+        let claim = v(1).app(v(6)).app(v(5));
+        assert_eq!(
+            check_at(&parse(shadow.as_bytes()).unwrap(), &claim, 1024),
+            Ok(())
+        );
+        let arg = call(r"f = \ (_ : Fixed Unary z) -> J z = J.Mark z; f (Fixed Unary z).Mark");
+        assert_eq!(
+            check_at(&parse(arg.as_bytes()).unwrap(), &claim, 1024),
+            Ok(())
+        );
+        let alias = include_str!("ordered-family.sigmal");
+        assert_eq!(
+            read(alias.as_bytes()).unwrap(),
+            read(alias.replace("N.Zero", "(Unary).Zero").as_bytes()).unwrap()
+        );
+        for s in [
+            r"bad = \ (J : $ { 0 }) -> $ { 0 } = J.Mark; J.Mark z",
+            "(Unary.Zero).Zero",
+            "(Fixed Unary z).Unknown",
+        ] {
+            assert!(read(call(s).as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn diagnose_an_index_before_checking_the_next_family() {
+        let source = r"Unary = #{ Zero; Next : Unary -> Unary; };
+            At = \ (i : Unary) -> $ { 0 } = #{ Here : At Unary.Zero; };
+            bad : At Unary.Zero = (At Unary.Zero).Here;
+            Box = \ (A : $ { 0 }) -> $ { 0 } = #{ Wrap(x : A); };
+            (Box Unary).Wrap Unary.Zero";
+        let error = super::read(source.as_bytes()).unwrap_err();
+        assert_eq!(&source[error.range], "Here");
+        assert!(error.message.contains("index"));
+    }
+
+    #[test]
+    fn copying_an_alias_has_a_separate_bound() {
+        use super::{proof_tokens, Reader, COPY_LIMIT};
+        let source = include_str!("qualified-constructors.sigmal");
+        let mut names = Vec::new();
+        let tokens = proof_tokens(source, &mut names).unwrap();
+        let mut reader = Reader::new(&tokens, source.len());
+        reader.copies = super::replay::Budget(1);
+        let error = reader.unit().err().unwrap();
+        assert_eq!(error.message, COPY_LIMIT);
+        assert_eq!(&source[error.range], "Mark");
+    }
+
+    #[test]
+    fn a_qualified_proof_keeps_the_requested_declarations() {
+        use super::read;
+        let source = SOURCE.replace("Same.Refl Unary Unary.Zero", "(Same Unary Unary.Zero).Refl");
+        assert_eq!(
+            check(source.as_bytes(), Zero, 1024),
+            check(SOURCE.as_bytes(), Zero, 1024)
+        );
+        let wrong = source.replace("Unary.Zero).Refl", "Unary.Zero Unary.Zero).Refl");
+        assert!(read(wrong.as_bytes()).is_err());
+        assert_eq!(check(wrong.as_bytes(), Zero, 1024), Err(IllTyped));
     }
 
     #[test]

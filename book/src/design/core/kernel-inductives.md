@@ -61,7 +61,7 @@ The result of `Wrap` uses the function `I`. Its definition determines whether `A
 {{#include ../../examples/ordered-family.sigmal}}
 ```
 
-Check `I` before checking `Box`. Unfolding `I` and taking one beta step reduces `I A` to the header variable `A`. That makes `A` a uniform parameter. The call supplies `N` for the parameter and `z` for the field. Its type `Box (I N)` converts to `Box Unary`.
+Check `I` before checking `Box`. Unfolding `I` and taking one beta step reduces `I A` to the header variable `A`. That makes `A` a uniform parameter. The definition of `z` uses `N.Zero`, which selects `Unary.Zero` through the alias `N`. The call supplies `N` for the parameter and `z` for the field. Its type `Box (I N)` converts to `Box Unary`.
 
 Change the body of `I` to `T -> T`. Now `I A` reduces to `A -> A`, so `A` becomes an index. The field still has type `A`, but the index binder is out of scope in the field declaration. The [constructor check](#checking-constructor-types-from-source) reports `unavailable`.
 
@@ -150,14 +150,15 @@ rustc --edition=2021 read-identity.rs -o read-identity
 
 The [Rust fixture](../../examples/replay-identity.rs) parses the unit and checks its family declarations. The output begins with `ready (installed (0 ∷ 1 ∷ [])`. Here `Unary` has no uniform parameters and `D` has one. The rest is the typing context in Agda notation. Each constructor type refers to the family from its own position in that context. For example, `Step` must refer past `Tip` to reach `D`.
 
-The command `--derive` parses the whole unit and type-checks through the last family. It checks every earlier definition in order, including unused ones. Each adds its type and value to the context and leaves the list of parameter counts unchanged. For example, [the unit with `I` and `Box`](#using-an-earlier-definition-in-a-constructor) also gives counts `0 ∷ 1 ∷ []`. Its context contains `I` and `N`. The final definition of `z` belongs to the body.
+The command `--derive` parses the whole unit and type-checks through the last family. It also checks [how many parameters a constructor receiver supplies](matches.md#checking-a-qualified-call-from-source) wherever the qualification occurs. It checks every earlier definition in order, including unused ones. Each adds its type and value to the context and leaves the list of parameter counts unchanged. For example, [the unit with `I` and `Box`](#using-an-earlier-definition-in-a-constructor) also gives counts `0 ∷ 1 ∷ []`. Its context contains `I` and `N`. The final definition of `z` belongs to the body.
 
 The [replay script](../../examples/check-identity-source.sh) compares the counts and the entire context against [Agda’s replay](../../examples/ClosedIdentityReplay.agda) of the same resolved syntax. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the body at a type supplied in that context. For example, moving an ill-typed definition from just before the last family to just after it moves the failure from declaration checking to body checking.
 
-| Change to a declaration | Result from `--derive` |
+| Source change | Result from `--derive` |
 | --- | --- |
 | Replace `D tag k` with `D tag i` inside the callback. | `unavailable`. The constructor would need the removed header index `i`. |
 | Give a field the type `D -> Unary` in a family `D` with no arguments. | `invalid`. The field takes a recursive value as input. |
+| In [the `Mark` example](matches.md#checking-a-qualified-call-from-source), write `(J z).Mark` in the final call. | `invalid`. The receiver supplies an index before the dot. |
 | In [`Transfer`](#deriving-a-constructors-callable-type), return `Transfer tag mark k k`. | `invalid`. The last argument needs type `F k`. The field `k` has type `T`. |
 
 The command emits an Agda term. A zero exit status means it produced that term. Only `ready` supplies a checked context. Here `unavailable` means a signature that checked in the full header scope still referred to an index after the split. Unsupported syntax and [fixture limits](../embedded-backend-tests.md#checking-a-proof-without-a-backend) stop the command with a nonzero status.
@@ -172,7 +173,7 @@ The constructor returns `Box B` where the header has `Box A`, so `Box` has zero 
 
 Compare [`Lift01`](universes.md#a-lift-as-an-ordinary-library-type). Its constructor takes the type `A` as a uniform parameter and stores only a value of that type. The storage bound applies to fields. A field of function type counts its domain as well as its result, so storing `$ { 1 } -> Unary` requires level two.
 
-The Rust reader handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. For constructor lookup it requires the declared family name. In the `Box` example, write `Unary.Zero` even though `N` unfolds to `Unary`. A function call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+The Rust reader handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. A function call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
 
 ### When reduction hides an index
 

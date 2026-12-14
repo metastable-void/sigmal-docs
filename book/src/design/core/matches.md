@@ -92,6 +92,28 @@ Qualification uses the producer’s checked parameter and index telescopes. If t
 
 If a consumer flattens both constructor signatures to `(A : U 0) → (z : A) → D A z` under a shared family head `D`, it loses the distinction. Assigning `i` to a variable of type `Fixed Nat 7` must fail the [structural family comparison](kernel-inductives.md#comparing-separately-declared-families). The [qualification fixture](../../examples/ConstructorScope.agda) uses that same flattened signature for both inputs. It checks the qualified calls and the branch types. For a constant motive returning `A`, the kernel expects a branch of type `A` for `Fixed` and `A -> A` for `Indexed`.
 
+### Checking a qualified call from source
+
+This [standalone unit](../../examples/qualified-constructors.sigmal) uses the same two families. It names the partially applied family `Indexed Unary` before calling its constructor.
+
+```sigmal
+{{#include ../../examples/qualified-constructors.sigmal}}
+```
+
+The [reader](../../examples/read-identity.rs) resolves the receiver in the surrounding scope and looks up `Mark` in that family’s constructor table. It counts the arguments supplied before the dot, including any supplied by an alias. As soon as the [declaration checker](kernel-inductives.md#checking-constructor-types-from-source) infers the family’s uniform prefix, it checks that every receiver fits within it.
+
+| Source | Arguments before the dot | Expansion or error |
+| --- | --- | --- |
+| `(Fixed Unary z).Mark` | `Unary`, `z` | `Fixed.Mark Unary z` |
+| `J.Mark z` | `Unary` | `Indexed.Mark Unary z` |
+| `(J z).Mark` | `Unary`, `z` | `z` supplies an index. Reject the qualification at `Mark`. |
+
+In the last row, moving both arguments after `Mark` would turn the index into a field argument and produce a well-typed call. A consumer of that term cannot recover where the dot was. The reader therefore checks the boundary before returning the term, even for a call inside an unused definition.
+
+The [replay test](../../examples/check-identity-source.sh) compares the first two expansions with the ordinary calls byte for byte. Agda independently derives the two parameter counts, applies the qualification rule to the same pair of arguments and checks the returned value at `Indexed Unary Unary.Zero`. The expansion retains the binding of `J`, so changing its result universe to `$ { 1 }` still fails when the checker reaches the alias.
+
+The fixture follows annotated aliases whose right sides are family names, applications of those families, or chains of such aliases. An argument keeps the bindings it had at the definition of the alias. The [Rust tests](../../examples/read-identity.rs) use `J` through a second alias inside a function whose argument shadows `Unary`. Discovering a family by evaluating a function or projecting a record field still needs a more general elaborator.
+
 ## Binding constructor fields
 
 In a match arm, write the key alone for a nullary constructor, as in `unit => 7;`. A standalone binding needs parentheses, as in `unit() = v;`, since `unit = v;` defines an ordinary name. Either pattern can eliminate a value of standard `Unit`, which has just that one constructor. [Destructuring bindings](syntax.md#destructuring-bindings)

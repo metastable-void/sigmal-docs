@@ -52,7 +52,7 @@ enum Change<'a> {
     Replace(&'a Normal),
 }
 
-struct Budget(u32);
+pub(super) struct Budget(pub(super) u32);
 impl Budget {
     fn step(&mut self) -> Result<()> {
         self.0 = self.0.checked_sub(1).ok_or(Incomplete)?;
@@ -212,40 +212,56 @@ impl Normal {
 
 // Move the original syntax. Reduction may discard a reference to an index.
 impl Term {
-    fn relocate(&self, depth: usize, remove: usize, add: usize) -> Result<Term> {
-        let here = |t: &Term| t.relocate(depth, remove, add);
+    pub(super) fn relocate(
+        &self,
+        depth: usize,
+        remove: usize,
+        add: usize,
+        budget: &mut Budget,
+    ) -> Result<Term> {
+        budget.step()?;
+        let mut here = |t: &Term| t.relocate(depth, remove, add, budget);
         Ok(match self {
             Self::Var(i) if *i < depth => Self::Var(*i),
             Self::Var(i) if *i < depth + remove => return Err(EscapingIndex),
             Self::Var(i) => Self::Var(i - remove + add),
             Self::U(i) => Self::U(i.clone()),
+            Self::ProfileUnit(n) if remove == 0 => Self::ProfileUnit(n + add),
             Self::ProfileUnit(_) => return Err(Unsupported),
             Self::App(f, a) => here(f)?.app(here(a)?),
-            Self::Pi(a, b) => Self::pi(here(a)?, b.relocate(depth + 1, remove, add)?),
+            Self::Pi(a, b) => Self::pi(here(a)?, b.relocate(depth + 1, remove, add, budget)?),
             Self::Lam(h, body) => Self::Lam(
-                Box::new(h.relocate(depth, remove, add)?),
-                Box::new(body.relocate(depth + h.domains.len(), remove, add)?),
+                Box::new(h.relocate(depth, remove, add, budget)?),
+                Box::new(body.relocate(depth + h.domains.len(), remove, add, budget)?),
             ),
         })
     }
 }
 
 impl Header {
-    fn relocate(&self, depth: usize, remove: usize, add: usize) -> Result<Self> {
+    fn relocate(
+        &self,
+        depth: usize,
+        remove: usize,
+        add: usize,
+        budget: &mut Budget,
+    ) -> Result<Self> {
         let mut domains = Vec::new();
         for (i, a) in self.domains.iter().enumerate() {
-            domains.push(a.relocate(depth + i, remove, add)?);
+            domains.push(a.relocate(depth + i, remove, add, budget)?);
         }
-        let result = self.result.relocate(depth + domains.len(), remove, add)?;
+        let result = self
+            .result
+            .relocate(depth + domains.len(), remove, add, budget)?;
         Ok(Self { domains, result })
     }
 
-    fn callable(&self, params: usize, ctor: &Header) -> Result<Term> {
+    fn callable(&self, params: usize, ctor: &Header, budget: &mut Budget) -> Result<Term> {
         let mut ty = ctor
-            .relocate(0, self.domains.len() - params, 0)?
+            .relocate(0, self.domains.len() - params, 0, budget)?
             .signature();
         for (i, a) in self.domains[..params].iter().enumerate().rev() {
-            ty = Term::pi(a.relocate(i, 0, 1)?, ty);
+            ty = Term::pi(a.relocate(i, 0, 1, budget)?, ty);
         }
         Ok(ty)
     }
@@ -263,12 +279,13 @@ impl Budget {
 
     fn derive(
         &mut self,
-        declarations: &[Declaration],
+        unit: &Reading,
+        through: Option<usize>,
         mut installed: impl FnMut(&str, &dyn core::fmt::Display),
-    ) -> Result<(Vec<Binding>, Vec<usize>)> {
+    ) -> core::result::Result<(Vec<Binding>, Vec<usize>), InstallError> {
         let mut ctx = Vec::new();
         let mut splits = Vec::new();
-        for entry in declarations {
+        for entry in &unit.declarations {
             let family = match entry {
                 Declaration::Define(d) => {
                     self.define(&mut ctx, d)?;
@@ -282,25 +299,24 @@ impl Budget {
             let (_, kind) = self.formation(&mut ctx, &signature)?;
             let mut header = self.change(&kind, 0, Change::Lift(1))?;
             ctx.push(Binding::opaque(kind));
-            installed("param", &signature);
             let base = ctx.len();
             let width = h.domains.len();
             for _ in 0..width {
                 let Pi(a, b) = header else {
-                    return Err(IllTyped);
+                    return Err(IllTyped.into());
                 };
                 ctx.push(Binding::opaque(*a));
                 header = *b;
             }
             let U(result_level) = header else {
-                return Err(IllTyped);
+                return Err(IllTyped.into());
             };
             let mut params = width;
             for (_, ctor) in &family.constructors {
                 for (i, field) in ctor.domains.iter().enumerate() {
                     let (level, ty) = self.formation(&mut ctx, field)?;
                     if level > result_level {
-                        return Err(IllTyped);
+                        return Err(IllTyped.into());
                     }
                     params = params.min(ty.prefix(width, i, true)?);
                     ctx.push(Binding::opaque(ty));
@@ -310,20 +326,79 @@ impl Budget {
                 ctx.truncate(base + width);
             }
 
+            let ordinal = splits.len();
+            if let Some(q) = unit
+                .qualifications
+                .iter()
+                .find(|q| q.family == ordinal && q.supplied > params)
+            {
+                return Err(InstallError::Receiver(q.key.clone()));
+            }
+            installed("param", &signature);
+
             // Derive in the scope of self, then shift past earlier constructors.
             ctx.truncate(base);
             for (i, (_, ctor)) in family.constructors.iter().enumerate() {
-                let mut callable = h.callable(params, ctor)?;
+                let mut callable = h.callable(params, ctor, self)?;
                 if i != 0 {
-                    callable = callable.relocate(0, 0, i)?;
+                    callable = callable.relocate(0, 0, i, self)?;
                 }
                 let (_, ty) = self.formation(&mut ctx, &callable)?;
                 ctx.push(Binding::opaque(ty));
                 installed("param", &callable);
             }
             splits.push(params);
+            if through == Some(ordinal) {
+                break;
+            }
         }
         Ok((ctx, splits))
+    }
+}
+
+enum InstallError {
+    Declaration(Failure),
+    Receiver(core::ops::Range<usize>),
+}
+
+impl From<Failure> for InstallError {
+    fn from(reason: Failure) -> Self {
+        Self::Declaration(reason)
+    }
+}
+
+impl Reading {
+    // A printed application loses the dot. Check its boundary before exposing it.
+    pub(super) fn check_receivers(&self) -> super::Checked<()> {
+        let Some(last) = self.qualifications.iter().max_by_key(|q| q.family) else {
+            return Ok(());
+        };
+        match Budget(WORK_LIMIT).derive(self, Some(last.family), |_, _| {}) {
+            Ok(_) => Ok(()),
+            Err(InstallError::Receiver(range)) => Err(super::Diagnostic {
+                range,
+                message: "constructor receiver supplies an index or too many arguments".into(),
+            }),
+            Err(InstallError::Declaration(reason)) => Err(super::Diagnostic {
+                range: last.key.clone(),
+                message: format!(
+                    "cannot check declarations needed for this constructor ({reason:?})"
+                ),
+            }),
+        }
+    }
+
+    fn install(
+        &self,
+        budget: &mut Budget,
+        installed: impl FnMut(&str, &dyn core::fmt::Display),
+    ) -> Result<(Vec<Binding>, Vec<usize>)> {
+        budget
+            .derive(self, None, installed)
+            .map_err(|error| match error {
+                InstallError::Receiver(_) => IllTyped,
+                InstallError::Declaration(reason) => reason,
+            })
     }
 }
 
@@ -371,7 +446,7 @@ fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
 // The claim sees everything through the last family, before the trailing lets.
 pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<()> {
     let mut budget = Budget(allowance);
-    let (mut ctx, _) = budget.derive(&unit.declarations, |_, _| {})?;
+    let (mut ctx, _) = unit.install(&mut budget, |_, _| {})?;
     let (_, expected) = budget.formation(&mut ctx, claim)?;
     for d in &unit.definitions {
         budget.define(&mut ctx, d)?;
@@ -383,7 +458,7 @@ pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<(
     Ok(())
 }
 
-const WORK_LIMIT: u32 = 1024;
+pub(super) const WORK_LIMIT: u32 = 1024;
 
 fn read_bounded(input: &[u8]) -> Result<Reading> {
     let text = core::str::from_utf8(input).map_err(|_| InvalidUtf8)?;
@@ -396,7 +471,7 @@ fn read_bounded(input: &[u8]) -> Result<Reading> {
         return Err(FixtureLimit);
     }
     super::parse_tokens(&stream, input.len()).map_err(|e| {
-        if e.message == super::LEVEL_LIMIT {
+        if matches!(e.message.as_str(), super::LEVEL_LIMIT | super::COPY_LIMIT) {
             FixtureLimit
         } else {
             Unsupported
@@ -421,7 +496,7 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
 pub(super) fn declarations(input: &[u8]) -> Result<String> {
     let unit = read_bounded(input)?;
     let mut context = String::from("nil");
-    let (_, splits) = match Budget(WORK_LIMIT).derive(&unit.declarations, |op, entry| {
+    let (_, splits) = match unit.install(&mut Budget(WORK_LIMIT), |op, entry| {
         context = format!("({op} {context} {entry})")
     }) {
         Err(IllTyped) => return Ok("invalid".into()),

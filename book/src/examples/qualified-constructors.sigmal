@@ -1,0 +1,9 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Fixed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{ Mark; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+J : Unary -> $ { 0 } = Indexed Unary;
+z : Unary = Unary.Zero;
+p : Fixed Unary z = (Fixed Unary z).Mark;
+J.Mark z

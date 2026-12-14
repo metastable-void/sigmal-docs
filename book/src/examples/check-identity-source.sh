@@ -659,6 +659,44 @@ cat >> SourceRun.agda <<'AGDA'
   negative-through-definition : Tables.derive 4 nil (Reading.declarations hiddenDomain) ≡ invalid
   negative-through-definition = refl
 AGDA
+qualified=$examples/qualified-constructors.sigmal
+check_table qualified "$qualified" 4
+sed 's/(Fixed Unary z)\.Mark/Fixed.Mark Unary z/; s/J\.Mark z/Indexed.Mark Unary z/' "$qualified" > explicit-mark.sigmal
+./read-identity < explicit-mark.sigmal > explicit-mark.term
+cmp reading.term explicit-mark.term
+sed 's/J\.Mark z/(Indexed Unary z).Mark/' "$qualified" > indexed-mark.sigmal
+if ./read-identity < indexed-mark.sigmal > bad.term 2> bad.error; then
+    printf 'Carried a receiver index into a constructor field\n' >&2
+    exit 1
+fi
+test ! -s bad.term
+grep -F 'receiver supplies an index' bad.error >/dev/null
+test "$(./read-identity --derive < indexed-mark.sigmal)" = invalid
+sed 's/^J : Unary -> [$] { 0 }/J : Unary -> $ { 1 }/' "$qualified" > wrong-alias.sigmal
+emit wrongAlias wrong-alias.sigmal
+cat >> SourceRun.agda <<'AGDA'
+  open import Agda.Builtin.Maybe using (nothing)
+  open import ConstructorScope using (module Qualification)
+  -- Nearest first: Mark, Indexed, Mark, Fixed, Next, Zero, Unary.
+  arguments = var 6 ∷ var 5 ∷ []
+  boundary : Tables.Installed → Bool
+  boundary (installed (0 ∷ f ∷ i ∷ []) Γ)
+      with Qualification.qualify f (var 2) arguments | Qualification.qualify i (var 0) arguments
+  ... | just (App (App (var 2) (var 6)) (var 5)) | nothing = true
+  ... | _ | _ = false
+  boundary _ = false
+
+  stop-before-index : (Tables.derive 4 nil (Reading.declarations qualified)
+                       FamilyConstructors.>>= λ t → ready (boundary t)) ≡ ready true
+  stop-before-index = refl
+
+  atZero = App (App (var 1) (var 6)) (var 5)
+  qualified-call : checkReadingAt 4 qualified atZero ≡ ready accepted
+  qualified-call = refl
+
+  check-alias : checkReadingAt 4 wrongAlias atZero ≡ ready rejected
+  check-alias = refl
+AGDA
 table_case otherHead 'D = #{ C : Unary; };'
 table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'
 table_case dependent 'F = \ (x : Unary) -> $ { 0 } = #{};

@@ -150,6 +150,23 @@ pub extern "C" fn check_levels() {
     assert_eq!(reading.matches("(Let ").count(), 1);
     assert_eq!(check(mixed, Zero, 1024), Err(Declarations));
 
+    let qualified = include_str!("qualified-constructors.sigmal");
+    let reading = sigmal_reader::read(qualified.as_bytes()).unwrap();
+    assert_eq!(
+        unsafe {
+            check_identity_reader(
+                qualified.as_ptr(),
+                qualified.len(),
+                reading.as_ptr(),
+                reading.len(),
+            )
+        },
+        0
+    );
+    let indexed = qualified.replace("J.Mark z", "(J z).Mark");
+    let error = sigmal_reader::read(indexed.as_bytes()).unwrap_err();
+    assert_eq!(&indexed[error.range], "Mark");
+
     let (binding, _) = include_str!("wide-universe.sigmal")
         .split_once(';')
         .unwrap();

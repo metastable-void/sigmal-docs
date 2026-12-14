@@ -50,7 +50,9 @@ The [combined test](../examples/check-identity-source.sh) checks both constructo
 
 The guest also reads [a unit with definitions between families](core/kernel-inductives.md#using-an-earlier-definition-in-a-constructor) and finds two definitions in the declaration list and one in the body. The identity request rejects that unit because its declarations differ from the requested pair.
 
-The [Rust tests](../examples/read-identity.rs) exercise the fixture’s limits of 512 source bytes, 160 tokens, 640 decimal digits per decoded level and 1,024 visits. Exceeding any of these gives `FixtureLimit`. When the caller’s own smaller allowance runs out, the caller can retry with more work. Neither result settles the theorem. The arena retains every allocation until the instance exits. A host that keeps retrying in the same instance can exhaust the arena and trap.
+For [qualified constructor calls](core/matches.md#checking-a-qualified-call-from-source), the C callback receives the same resolved term as the Rust caller. Replacing `J.Mark z` with `(J z).Mark` makes the Rust reader report the byte range of `Mark`. The receiver has already supplied the index.
+
+The [Rust tests](../examples/read-identity.rs) exercise the proof checker’s limits of 512 source bytes, 160 tokens, 640 decimal digits per decoded level and 1,024 visits. The reader separately allows 1,024 term visits across the unit to copy constructor alias arguments into the scope of each use. The proof checker reports `FixtureLimit` if either stage exceeds its limits. When the caller’s own smaller allowance runs out, the caller can retry with more work. Neither result settles the theorem. The arena retains every allocation until the instance exits. A host that keeps retrying in the same instance can exhaust the arena and trap.
 
 ### Reading source from a reusable C buffer
 
