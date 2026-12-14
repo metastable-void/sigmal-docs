@@ -11,6 +11,7 @@ import RawDefinitions true as D
 import StringKeyAdapter as Adapter
 import PreludeExports as P
 import PreludeRationals as L
+open import ArithmeticScope using (module J; copy; ordinary)
 import RationalWitness as W
 import ArithmeticSeparation as S
 open import TargetEmbedding using (embed)
@@ -32,7 +33,6 @@ functionType : Γ₁ ⊢ signature (var 0) ∶ U 0
 functionType = product Local.formed (renameTyped weakenP Local.formed)
 
 module Body = Later 31 Γ₂ W.Standard.installed
-open Body using (module J; module E; copy)
 
 raise : Term → Term
 raise t = ren suc (ren suc t)
@@ -72,7 +72,7 @@ module Literal (n : Signed) (d : Nat) where
   module Valid (valid : Canonical n d) where
     argument : Γ₂ J.⊢ raise literal ∶ carrier (var 1)
     argument = useAt (two (S.literal n d)) (J.convert (Body.build n d valid)
-      (copy (renameTyped weakenD Local.formed)) (E.ordinary (D.reverse agreement)))
+      (copy (renameTyped weakenD Local.formed)) (ordinary (D.reverse agreement)))
 
     call : Γ₂ J.⊢ App (var 0) (raise literal) ∶ carrier (var 1)
     call = J.apply′ (J.variable′ hereD) argument

@@ -14,6 +14,7 @@ import RawExchange true as X
 open import FunctionConversion using (Empty)
 import PreludeExports as P
 import PreludeRationals as L
+open import ArithmeticScope using (module J; copy; ordinary; cast)
 import RationalWitness as W
 open import TargetEmbedding using (embed; rename)
 import PreludeSites as Sites
@@ -85,7 +86,7 @@ module Use (Γ : Context) (included : P.before 29 Γ ≡ just A.Δ)
 
   checked : ∀ n d → Canonical n d → Γ J.⊢ value n d ∶ carrier p
   checked n d c = J.convert (cast same (build n d c)) (copy Client.formed)
-    (E.ordinary (reverse (raw (step eq))))
+    (ordinary (reverse (raw (step eq))))
 
   received : ∀ n d → Canonical n d → Γ J.⊢ App (pass p) (value n d) ∶ carrier p
   received n d c = cast (dropRaised (value n d) (carrier p))
@@ -105,7 +106,7 @@ module Use (Γ : Context) (included : P.before 29 Γ ≡ just A.Δ)
       atHead = cong (sub S.θ) (keep 29 Γ included j) ∙ rigid
       inferred = Calls.unique (applied (applied (applied (applied (variableHead 29)))))
         (build n d (necessary n d t)) t
-      selected = sound (E.ordinary (raw (step projection)))
+      selected = sound (ordinary (raw (step projection)))
 
   notNatural : Get on 0 p ⇒ Sites.branded (Sites.row Sites.natural) →
     ∀ n d → Γ J.⊢ value n d ∶ Get on 0 p → Empty
@@ -117,10 +118,10 @@ module Use (Γ : Context) (included : P.before 29 Γ ≡ just A.Δ)
 
 module Installed = Use L.Δ W.Standard.installed L.prelude L.exports read
 
-half : L.Δ Installed.J.⊢ App (pass L.prelude) (Installed.value (nonnegative 1) 2) ∶ Rat
+half : L.Δ J.⊢ App (pass L.prelude) (Installed.value (nonnegative 1) 2) ∶ Rat
 half = Installed.received (nonnegative 1) 2 (valid-sound _ _ refl)
 
-asNat : ∀ n d → L.Δ Installed.J.⊢ Installed.value n d ∶ Get on 0 L.prelude → Empty
+asNat : ∀ n d → L.Δ J.⊢ Installed.value n d ∶ Get on 0 L.prelude → Empty
 asNat = Installed.notNatural readNat
-asInt : ∀ n d → L.Δ Installed.J.⊢ Installed.value n d ∶ Get on 1 L.prelude → Empty
+asInt : ∀ n d → L.Δ J.⊢ Installed.value n d ∶ Get on 1 L.prelude → Empty
 asInt = Installed.notSigned readInt

@@ -10,8 +10,8 @@ open import RawConversion true using (U; equal; Neutral; variableHead; applied)
 open import RawTyping true using (Context; param; local; nil; env; _⊢_∶_; substitute; module Assigns)
 import RawDefinitions true as D
 import RawExchange true as X
-import FunctionTerms as F
 import ArithmeticConversion as A
+open import ArithmeticScope using (module J; copy; cast; Compare; scoped; recover; placed; module Transport)
 import ArithmeticSeparation as S
 import RationalWitness as W
 open import RationalLiteral using (Canonical)
@@ -40,23 +40,6 @@ respects (suc k) (local Γ A v) p D.newest
 respects (suc k) (local Γ A v) p (D.pastDef {v = w} q)
   rewrite subRen (drop (suc k) (local Γ A v)) suc (drop k Γ) (λ _ → refl) w = respects k Γ p q
 
--- Moving a comparison requires both the ordinary definitions and the
--- installed equations to have the same images in the destination.
-module Transport {a b : D.Env} {f g : F.Term → Term} (σ : Sub)
-    (defs : D.Respects a b σ) (place : ∀ t → sub σ (f t) ≡ g t) where
-  module From = A.Closure a f
-  module To = A.Closure b g
-
-  ordinary : ∀ {e t u} → e ≡ a → D.In e t u → To.Compare b (sub σ t) (sub σ u)
-  ordinary refl p = To.ordinary (D.substIn σ defs p)
-
-  move : ∀ {e t u} → e ≡ a → From.Compare e t u → To.Compare b (sub σ t) (sub σ u)
-  move eq (From.ordinary p) = ordinary eq p
-  move eq (From.generated {x} {y} p) rewrite place x | place y = To.generated p
-  move eq (From.app p q) = To.app (move eq p) (move eq q)
-  move eq (From.reverse p) = To.reverse (move eq p)
-  move eq (From.trans p q) = To.trans (move eq p) (move eq q)
-
 open W.Standard using (firstThree; evaluate; yes; returns; accepts; types)
 
 module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
@@ -67,15 +50,8 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
   restore : ∀ t → sub ρ (sub σ t) ≡ t
   restore t = subSub ρ σ var (keep k Γ pfx) t ∙ subId var (λ _ → refl) t
 
-  placed : F.Term → Term
-  placed t = sub σ (A.here t)
-  module E = A.Closure (env Γ) placed
-  module Up = Transport {A.site} {env Γ} {A.here} {placed} σ (Assigns.equations m) (λ _ → refl)
-  module Down = Transport {env Γ} {A.site} {placed} {A.here} ρ (respects k Γ pfx) (λ t → restore (A.here t))
-  open W.Extend {E.Compare} E.ordinary public
-
-  cast : ∀ {t A B} → A ≡ B → Γ J.⊢ t ∶ A → Γ J.⊢ t ∶ B
-  cast refl p = p
+  module Up = Transport {A.site} {env Γ} {A.here} {placed k} σ (Assigns.equations m) (λ _ → refl)
+  module Down = Transport {env Γ} {A.site} {placed k} {A.here} ρ (respects k Γ pfx) (λ t → restore (A.here t))
 
   applyAt : ∀ {h A B x C D} →
     A.Δ ⊢ h ∶ Pi A B → A.Δ ⊢ A ∶ U 0 → A.Δ ⊢ x ∶ C → A.Compare A.site C A → B [ x ] ≡ D →
@@ -83,7 +59,7 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
   applyAt {B = B} {x} f a w e r =
     cast (sym (subSingle σ B x) ∙ cong (sub σ) r)
       (J.apply′ (copy (substitute m f)) (J.convert (copy (substitute m w))
-        (copy (substitute m a)) (Up.move refl e)))
+        (copy (substitute m a)) (scoped k Γ pfx refl (Up.move refl e))))
 
   build : ∀ p q → Canonical p q → Γ J.⊢ sub σ (S.literal p q) ∶ sub σ (embed W.rat)
   build p q c = applyAt (firstThree p q) (W.left (types (evaluate p q)))
@@ -96,11 +72,11 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
   fuse : ∀ t → sub S.θ (sub ρ t) ≡ sub image t
   fuse = subSub S.θ ρ image (λ _ → refl)
 
-  sound : ∀ {t u} → E.Compare (env Γ) t u → X.Converts (sub image t) (sub image u)
+  sound : ∀ {t u} → Compare (env Γ) t u → X.Converts (sub image t) (sub image u)
   sound {t} {u} e = X.follows (X.reduces (D.equality (sym (fuse t))))
-    (X.follows (S.interpret refl (Down.move refl e)) (X.reduces (D.equality (fuse u))))
+    (X.follows (S.interpret refl (Down.move refl (recover k Γ pfx e))) (X.reduces (D.equality (fuse u))))
 
-  module Calls = S.Spines Γ image {E.Compare} {E.Compare} sound sound
+  module Calls = S.Spines Γ image {Compare} {Compare} sound sound
 
   old : ∀ t → sub image (sub σ t) ≡ sub S.θ t
   old t = sym (fuse (sub σ t)) ∙ cong (sub S.θ) (restore t)

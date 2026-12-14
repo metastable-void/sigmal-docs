@@ -102,6 +102,8 @@ For the concrete finite-level rules, follow the typing derivation together with 
 
 A local definition needs a slightly different premise. Given `Γ ⊢ v : A` and `Γ, x : A = v, Δ ⊢ t : T`, discharge *x* by substituting its checked body *v* throughout the judgment. Any conversion in the derivation that unfolded *x* to *v* then compares the substituted body with itself. Substituting an arbitrary value of type *A* for this definition could invalidate such a conversion.
 
+The [rational client](kernel-literals.md#inlining-with-arithmetic-equations-in-scope) exercises this rule with four generated arithmetic equations. Substitution changes the positions of the declarations used in each equation. The proof tracks those positions through an application, under a function parameter and across two adjacent local definitions.
+
 ### Why the application and let equations preserve types
 
 For the application of a lambda at its declared product, the lambda rule already checks `Γ, x : A ⊢ t : B`. The application checks `Γ ⊢ a : A` and has type `B[a/x]`. Substitution with an empty Δ gives the reduct `t[a/x]` that same type. The let rule checks its body under the actual local definition and assigns the whole expression type `B[v/x]`. Discharging that definition gives the same type for `t[v/x]`.

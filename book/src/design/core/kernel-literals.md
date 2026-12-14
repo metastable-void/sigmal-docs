@@ -209,7 +209,7 @@ The prelude adds 29 declarations after `Make`. The [weakening proof](../../examp
 
 With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators. The expanded literal never checks at `p.Nat` or `p.Int`. Their family heads differ from the head of `p.Rat`, even when the rational represents an integer. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
 
-This result uses the four equations inside applications, with inputs from the earlier arithmetic context. It leaves open what happens when conversion may also use those equations under binders or inside records.
+This result uses the four equations inside applications, with inputs from the earlier arithmetic context. The [inlining proof](#inlining-with-arithmetic-equations-in-scope) explains how to use those equations in an extended context. Rewriting inside a lambda or a record during conversion remains a separate question.
 
 #### Reading the rational client from source
 
@@ -240,13 +240,40 @@ The [binding proof](../../examples/RationalBindings.agda) checks the prelude sig
 
 At the call, the number of declarations since `Make` has grown from 29 to 31. Shifting the literal by 29 and then past the two bindings gives the same term as shifting it by 31. To compare the argument type with `p.Rat`, the proof unfolds `p` past the binding of `pass` and projects field 2. Both types now name the same branded family.
 
-The [conversion rule](../../examples/ArithmeticConversion.agda) for a generated equation names the environment where it applies. For the unit with both bindings, the proof uses `Body.J`. Its four equations apply in the body, with 31 declarations after `Make`. Neither binding needs these equations to check its own definition.
+One typing judgment covers the whole unit and the inlined application. The [arithmetic equations](#using-the-generated-equations-for-conversion) refer to the same declarations at each depth. Neither binding needs these equations to check its own definition.
 
 **In this judgment the unit has a type exactly when the expanded pair is canonical.** For a canonical pair, the argument proof gives a typing of the call. Two uses of the ordinary `Let` rule give the whole unit type `p.Rat` with the concrete prelude substituted for `p`.
 
 For the converse, any conversion at the outside of a `Let` still requires a typing of that `Let`. The proof peels off such conversions and follows each binding into its body. At the application it recovers the typing of the argument. The [canonicality proof in that context](../../examples/PreludeArithmetic.agda) rules out `2/4` regardless of the proposed type for the unit.
 
-The [inlined client](#passing-a-rational-to-a-client) and its result check separately in `Installed.J`, where the equations apply 29 declarations after `Make`. Both derivations give the same result type. A general proof of preservation under inlining would need to relate those uses of the equations across contexts.
+#### Inlining with arithmetic equations in scope
+
+The index of `Make` changes twice when the client inlines its definitions. In each row, index 0 names the most recent declaration.
+
+| Expression being checked | Declarations after `Make` | Index of `Make` |
+| --- | --- | --- |
+| `pass 0.5` | The rest of the prelude, `p` and `pass` | 31 |
+| The application after substituting for `pass` | The rest of the prelude and `p` | 30 |
+| The application after substituting for `p` | The rest of the prelude | 29 |
+
+If the checker kept index 31 at the second step, the literal would refer to the declaration before `Make`. The [scope proof](../../examples/ArithmeticScope.agda) shifts the four equations by the same amount as the literal. The shift is unique because each declaration increases the depth by one.
+
+**The checker must verify the typed context through `Make`.** In the fixture, `Prefix k Γ` says that removing the last *k* declarations from Γ recovers that context exactly. The conversion environment records definitions and parameter positions but omits their declared types. In the [signature test](../../examples/SavedLiteral.agda), replacing the type of `Make` with `U 0` leaves this environment unchanged. The separate `Prefix` check rejects the replacement. The typing judgment alone cannot certify the prelude.
+
+The [substitution proof](../../examples/ArithmeticSubstitution.agda) allows the later declarations to change. Suppose their count changes from *k* to *j*. Each original reference *k* + *i* must become *j* + *i*. Each variable must receive a term of the substituted type. The substitution must also respect local definitions under ordinary record conversion. With these conditions, substituting on either side of a generated equation gives the corresponding side in the new context.
+
+**Inlining a local definition preserves the type of the whole `Let` expression in this fragment.** The proof substitutes the actual initializer, so each use of the local unfolding equation now compares the initializer with itself. When two definitions are adjacent, the proof first substitutes the inner definition and then the outer one. The [client replay](../../examples/RationalSource.agda) uses this result to derive the type of the inlined call from the typing of the whole unit.
+
+The initializer itself can need arithmetic conversion. Consider this function in a scope where `Rat` names the prelude type.
+
+```sigmal
+half : Rat = 0.5;
+\ (x : Rat) -> Rat = half
+```
+
+The [capture example](../../examples/SavedLiteral.agda) checks the function before and after inlining `half`. Moving the literal under `x` increases each of its variable indices by one. This keeps the references to earlier declarations intact. Two negative tests rule out keeping the old indices after removing a definition and removing `Make` itself.
+
+The proof fixes the declarations through `Make`. It covers the four equations on inputs from the original arithmetic context. Applying an equation to a newly bound variable would require a more general rule.
 
 ### When two signed pairs represent the same rational
 
