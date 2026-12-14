@@ -383,6 +383,14 @@ The parser produces one empty-record expression for `&{}`. In a type position or
 | `{}` | Returns the nullary inductive constructor of `Unit`. |
 | `r : R = {};` or `u : Unit = &{};` with the empty record type `R` above | Both fail. The inductive type `Unit` and the structural record type `R` have distinct type constructors. |
 
+An annotation can name a universe indirectly, as in this [compile unit](../../examples/empty-record.sigmal).
+
+```sigmal
+{{#include ../../examples/empty-record.sigmal}}
+```
+
+`Small` reduces to `$ { 0 }`, so `R` names a type. In the next binding, `R` reduces to the empty record type, so `r` is its value. The [source replay](kernel-records.md#checking-an-empty-record) checks both bindings and the returned value.
+
 For a nonempty record, `:` introduces a field type and `=` introduces a field value. A single literal mixing field types and initializers has neither form and is rejected. A value can itself be a type, as in `&{ elementType = Nat; }`.
 
 ### Scope of record initializers

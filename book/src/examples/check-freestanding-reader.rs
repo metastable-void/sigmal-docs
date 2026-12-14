@@ -158,6 +158,7 @@ pub extern "C" fn check_levels() {
         include_str!("record-factory.sigmal"),
         include_str!("record-inference.sigmal"),
         include_str!("nested-factory.sigmal"),
+        include_str!("empty-record.sigmal"),
     ] {
         let reading = sigmal_reader::read(source.as_bytes()).unwrap();
         assert_eq!(

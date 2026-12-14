@@ -93,9 +93,9 @@ cat > SourceRun.agda <<'AGDA'
 module SourceRun where
 
 module Records where
-  open import RecordSource using (module Prefix; Input; recordReading; check; _∷_; []; _≡_; refl)
+  open import RecordSource using (module Prefix; Input; recordReading; check; checkWithUnit; _∷_; []; _≡_; refl)
   open import RecordReplay using (accepted; rejected; pending)
-  open import FamilyConstructors using (ready; invalid)
+  open import FamilyConstructors using (ready; invalid; unfinished)
   open import Agda.Builtin.Bool using (true)
   import RawTerms true as R
   import RawConversion true as C
@@ -119,6 +119,8 @@ module Records where
   indexedAt i = R.RCons R.on 0 (R.var 4)
     (R.RCons R.on 1 (R.App (R.App (R.var 2) (R.var 5)) i) (R.RNil R.on))
   fixedIndex = indexedAt (R.var 4)
+  emptyType = R.RNil R.on
+  unitType = R.App (R.var 1) (R.var 2)
 
   -- Adding Other, Mark and Extra shifts the first family back three slots.
   firstZero = R.ren (λ i → R.suc (R.suc (R.suc i))) atZero
@@ -206,6 +208,27 @@ record_case() {
     read_record "$1" "$2"
     printf '  %s-result : check 8 %s %s ≡ ready %s\n  %s-result = refl\n' "$1" "$1" "${4:-atZero}" "$3" "$1" >> SourceRun.agda
 }
+printf '%s\n' 'R : (\ (T : $ { 1 }) -> $ { 1 } = T) ($ { 0 }) = &{}; R' > computed-empty.sigmal
+printf '%s\n' '&{}' > empty-value.sigmal
+printf '%s\n' 'r : &{} = &{}; r' > empty-annotation.sigmal
+printf '%s\n' 'R : $ { 1 } = &{}; R' > high-empty.sigmal
+printf '%s\n' 'r = &{}; r.absent' > empty-key.sigmal
+printf '%s\n' 'r : &{} = &{ a = $ { 0 }; }; &{}' > extra-entry.sigmal
+printf '%s\n' 'r : &{ a : $ { 1 }; } = &{}; &{}' > missing-entry.sigmal
+printf '%s\n' 'R = &{}; r : R = &{}; r' > value-as-type.sigmal
+printf '%s\n' 'r = &{}; {}' > after-empty.sigmal
+printf '%s\n' 'r : &{} = {}; r' > unit-as-record.sigmal
+record_case emptyAlias "$examples/empty-record.sigmal" accepted emptyType
+record_case computedEmpty computed-empty.sigmal accepted '(C.U 0)'
+record_case emptyValue empty-value.sigmal accepted emptyType
+record_case emptyAnnotation empty-annotation.sigmal accepted emptyType
+record_case highEmpty high-empty.sigmal rejected '(C.U 1)'
+record_case emptyKey empty-key.sigmal rejected emptyType
+read_record extraEntry extra-entry.sigmal
+read_record missingEntry missing-entry.sigmal
+read_record valueAsType value-as-type.sigmal
+read_record afterEmpty after-empty.sigmal
+read_record unitAsRecord unit-as-record.sigmal
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -234,6 +257,34 @@ record_case absentAlias absent-alias.sigmal rejected unary
 record_case finalLiteral inferred-index.sigmal accepted fixedIndex
 read_record badField invalid-field.sigmal
 cat >> SourceRun.agda <<'AGDA'
+
+  no-keys : Input.keys emptyAlias ≡ []
+  no-keys = refl
+
+  unknown-head : check 0 computedEmpty (C.U 0) ≡ unfinished
+  unknown-head = refl
+
+  value-by-default : check 8 emptyValue (C.U 0) ≡ ready rejected
+  value-by-default = refl
+
+  invalid-annotation : check 8 valueAsType emptyType ≡ invalid
+  invalid-annotation = refl
+
+  -- Building the final literal checks the preceding context, including unused r.
+  extra-entry : check 8 extraEntry emptyType ≡ invalid
+  extra-entry = refl
+
+  missing-entry : check 8 missingEntry emptyType ≡ invalid
+  missing-entry = refl
+
+  unit-after-record : checkWithUnit 8 afterEmpty unitType ≡ ready accepted
+  unit-after-record = refl
+
+  unit-as-record : checkWithUnit 8 unitAsRecord emptyType ≡ ready rejected
+  unit-as-record = refl
+
+  record-as-unit : checkWithUnit 8 emptyValue unitType ≡ ready rejected
+  record-as-unit = refl
 
   bad-initializer : check 8 badField fixed ≡ invalid
   bad-initializer = refl

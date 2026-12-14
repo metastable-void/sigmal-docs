@@ -246,7 +246,7 @@ enum Declaration {
 struct Reading {
     qualifications: Vec<Qualification>,
     needs_inference: bool,
-    record_keys: Vec<String>,
+    record_keys: Option<Vec<String>>,
     // One source range per binding, followed by the final expression.
     spans: Vec<core::ops::Range<usize>>,
     declarations: Vec<Declaration>,
@@ -335,7 +335,7 @@ impl Display for Definition {
 
 impl Display for Reading {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let records = !self.record_keys.is_empty();
+        let records = self.record_keys.is_some();
         f.write_str(if records {
             "recordReading (let open Prefix in "
         } else {
@@ -351,9 +351,9 @@ impl Display for Reading {
                 f.write_char(')')
             }
         })?;
-        if records {
+        if let Some(keys) = &self.record_keys {
             f.write_str(") ")?;
-            list(f, &self.record_keys, |f, k| f.write_str(&agda_text(k)))?;
+            list(f, keys, |f, k| f.write_str(&agda_text(k)))?;
             f.write_str(" (let open RecordSource in")?;
         }
         for d in &self.definitions {
@@ -390,7 +390,7 @@ struct Reader<'a> {
     tokens: Parser<'a>,
     qualifications: Vec<Qualification>,
     rust_site: Option<core::ops::Range<usize>>,
-    record_keys: Vec<String>,
+    record_keys: Option<Vec<String>>,
     whole_records: bool,
     copies: replay::Budget,
 }
@@ -401,7 +401,7 @@ impl<'a> Reader<'a> {
             tokens: Parser { rest, end },
             qualifications: Vec::new(),
             rust_site: None,
-            record_keys: Vec::new(),
+            record_keys: None,
             whole_records: false,
             copies: replay::Budget::new(replay::WORK_LIMIT),
         }
@@ -409,11 +409,12 @@ impl<'a> Reader<'a> {
 
     // Raw record keys are small naturals. Intern decoded names once for the entire body.
     fn record_key(&mut self, key: &str) -> usize {
-        if let Some(i) = self.record_keys.iter().position(|k| k == key) {
+        let keys = self.record_keys.get_or_insert_default();
+        if let Some(i) = keys.iter().position(|k| k == key) {
             return i;
         }
-        self.record_keys.push(key.into());
-        self.record_keys.len() - 1
+        keys.push(key.into());
+        keys.len() - 1
     }
 
     // Follow a projection back to a family without reducing a call or guessing a key.
@@ -569,7 +570,14 @@ impl<'a> Reader<'a> {
         self.tokens.peek() == prefix && self.tokens.rest.get(1).is_some_and(|t| t.text == "{")
     }
 
+    fn empty_record(&self) -> bool {
+        self.brace_form("&") && self.tokens.rest.get(2).is_some_and(|t| t.text == "}")
+    }
+
     fn record_form(&self, separator: &str) -> bool {
+        if self.empty_record() {
+            return separator == "=";
+        }
         self.brace_form("&") && self.tokens.rest.get(3).is_some_and(|t| t.text == separator)
     }
 
@@ -664,7 +672,11 @@ impl<'a> Reader<'a> {
         if self.tokens.eat("\\") {
             return self.abstraction(scope, annotation);
         }
-        let head = self.application(scope)?;
+        let head = if annotation && self.empty_record() {
+            Term::Row(self.keyed_fields(scope, ":")?)
+        } else {
+            self.application(scope)?
+        };
         if self.tokens.eat("\\") {
             return Ok(head.app(self.abstraction(scope, annotation)?));
         }
@@ -774,6 +786,9 @@ impl<'a> Reader<'a> {
     fn fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<(Token<'a>, Rc<Term>)>> {
         self.tokens.expect("&")?;
         self.tokens.expect("{")?;
+        if self.tokens.eat("}") {
+            return Ok(Vec::new());
+        }
         let mut inner = scope.to_vec();
         let mut fields = Vec::new();
         loop {
@@ -801,6 +816,8 @@ impl<'a> Reader<'a> {
 
     fn keyed_fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<Field>> {
         let fields = self.fields(scope, separator)?;
+        // An empty record still needs the record replay even though it interns no keys.
+        self.record_keys.get_or_insert_default();
         Ok(fields
             .into_iter()
             .map(|(k, v)| (self.record_key(k.key()), v))
@@ -827,7 +844,11 @@ impl<'a> Reader<'a> {
             };
             self.tokens.expect("=")?;
             if self.record_form("=") {
-                if annotation.is_some() || self.whole_records || !self.record_keys.is_empty() {
+                if self.empty_record()
+                    || annotation.is_some()
+                    || self.whole_records
+                    || self.record_keys.is_some()
+                {
                     let fields: Rc<[Field]> = self.keyed_fields(&scope, "=")?.into();
                     definitions.push(Definition::Packed(
                         annotation.map(|h| h.result),
@@ -867,7 +888,7 @@ impl<'a> Reader<'a> {
                     self.tokens.expect("#")?;
                     let h = h.unwrap_or_else(|| Header::plain(Term::U(Level::default())));
                     let family = self.family(key.key(), &mut scope, inner, h)?;
-                    if !self.record_keys.is_empty() {
+                    if self.record_keys.is_some() {
                         return Err(
                             key.error("whole records must follow the last family in this fixture")
                         );
@@ -928,7 +949,7 @@ impl<'a> Reader<'a> {
                 self.tokens.peek()
             )));
         }
-        let needs_inference = if self.record_keys.is_empty() {
+        let needs_inference = if self.record_keys.is_none() {
             self.rust_site.is_some() || definitions.iter().any(inferred)
         } else {
             if let Some(range) = self.rust_site.take() {
@@ -1225,7 +1246,13 @@ mod constructor_tests {
             let projected = read(format!("{field} ({{}})").as_bytes()).unwrap();
             for gap in ["", " ", "::[gap]::"] {
                 let bare = format!("{head}{gap}{{}}");
-                assert!(read(bare.as_bytes()).is_err(), "{bare}");
+                if op == "&" {
+                    assert!(read(bare.as_bytes())
+                        .unwrap()
+                        .contains("(synthesize [] (end)"));
+                } else {
+                    assert!(read(bare.as_bytes()).is_err(), "{bare}");
+                }
                 let argument = format!("{head} {op}{gap}{{}}");
                 assert!(read(argument.as_bytes()).is_err(), "{argument}");
                 let applied = format!("{field}{gap}{{}}");
@@ -1578,6 +1605,27 @@ mod replay_tests {
             let error = read(s.as_bytes()).unwrap_err();
             assert_eq!(&s[error.range], key, "{s}");
         }
+    }
+
+    #[test]
+    fn empty_records_keep_their_binding_and_their_empty_key_table() {
+        use super::read;
+        let source = include_str!("empty-record.sigmal");
+        let raw = read(source.as_bytes()).unwrap();
+        assert!(raw.starts_with("recordReading (let open Prefix in []) [] "));
+        assert_eq!(raw.matches("(pack (var 0) [] (end)").count(), 2);
+        assert_eq!(read(b"&{}").unwrap(), read(b"r = &{}; r").unwrap());
+        assert_ne!(read(b"&{}").unwrap(), read(b"{}").unwrap());
+        assert_eq!(read(b"r = &{};").unwrap(), read(b"r = &{}; {}").unwrap());
+        // The fixture cannot use the token after an empty argument as a field separator.
+        for bad in [
+            r"f = \ (T : $ { 0 }) -> $ { 0 } = T; x = f &{} : T; x",
+            "r = (&{}); r",
+        ] {
+            assert_eq!(&bad[read(bad.as_bytes()).unwrap_err().range], "&");
+        }
+        let late = "R : $ { 0 } = &{}; D = #{ K; }; D.K";
+        assert_eq!(&late[read(late.as_bytes()).unwrap_err().range], "D");
     }
 
     #[test]

@@ -10,6 +10,8 @@ open import RawTerms true public
 open import RawTyping true using (Context; local)
 open import RawChecking true using (yes; no; incomplete)
 open import NestedChecking using (module Run)
+open import RecordHeads using (sort)
+import NestedHeads as Heads
 open import NestedTyping using (Valid; local✓; module Formed)
 open import NestedReduction using (validType)
 open import NestedReplay using (replay)
@@ -66,8 +68,19 @@ assemble annotation ks vs rest b Γ with Run.validateContext b Γ
     (row , wrap) → let A = annotation row
                    in assign A (wrap (Rec on ks (ren (count ks +_) A) (refs ks))) rest b Γ
 
+-- Only a universe expectation selects the type reading of &{}.
 pack : Term → (ks : List Nat) → Fields (slots ks) → Body → Body
-pack A = assemble (λ _ → A)
+pack A [] end rest b Γ with Run.validateContext b Γ
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes g with Run.formationOf b g (Run.infer b g A)
+...   | no _ = invalid
+...   | incomplete _ = unfinished
+...   | yes a with Heads.expose b g a sort
+...     | incomplete _ = unfinished
+...     | yes _ = assign A (RNil on) rest b Γ
+...     | no _ = assign A (Rec on [] (RNil on) end) rest b Γ
+pack A (k ∷ ks) vs rest b Γ = assemble (λ _ → A) (k ∷ ks) vs rest b Γ
 
 synthesize : (ks : List Nat) → Fields (slots ks) → Body → Body
 synthesize = assemble (λ R → R)
@@ -80,10 +93,16 @@ record Input : Set where
     keys : List String
     body : Body
 
-check : Nat → Input → Term → Result Verdict
-check b (recordReading ds _ body) expected =
-  UnitReplay.contextAfter b F.nil ds >>= λ Δ →
+checkIn : F.Context → Nat → Input → Term → Result Verdict
+checkIn Γ b (recordReading ds _ body) expected =
+  UnitReplay.contextAfter b Γ ds >>= λ Δ →
   body b (context Δ) >>= λ t → ready (replay b (context Δ) expected t)
+
+check : Nat → Input → Term → Result Verdict
+check = checkIn F.nil
+
+checkWithUnit : Nat → Input → Term → Result Verdict
+checkWithUnit b input expected = UnitReplay.unitProfile b >>= λ Γ → checkIn Γ b input expected
 
 open import RawConversion true public using (U)
 open import FunctionBinders using (module Syntax)

@@ -202,9 +202,11 @@ module UnitReplay where
   checkReadingAt = checkIn nil
 
   -- Assume the profile's Sym and brand, then check the nominal declaration itself.
+  unitProfile : Nat → Families.Result Context
+  unitProfile b = contextAfter b (param (param nil (U 0)) (var 0)) (unitDeclaration ∷ [])
+
   checkWithUnitAt : Reading → Term → Families.Result Outcome
-  checkWithUnitAt (reading ds body) = checkIn (param (param nil (U 0)) (var 0)) 1
-    (reading (unitDeclaration ∷ ds) body)
+  checkWithUnitAt input expected = unitProfile 1 Families.>>= λ Γ → checkIn Γ 1 input expected
 
   replayReading : (order : UnaryOrder) → Nat → (input : Reading) →
                   Reading.declarations input ≡ expectedDeclarations order → Maybe Outcome
