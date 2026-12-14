@@ -934,6 +934,15 @@ The [finite replay fixture](../../examples/NominalWrapperReplay.agda) checks the
 
 Unwrapping a constructor application returns its supplied payload. For an unknown `x : Id`, a match on `x` proves that `Id.Wrap (unwrap x)` equals `x`. In the sole arm both sides reduce to `Id.Wrap r`, so reflexivity suffices. Conversion alone leaves the match on an unknown `x` stuck. The [value model](../../examples/DependentReductions.agda) checks this round trip and the dependent payload projection.
 
+#### Projecting after the `Wrap` branch
+
+Why does `(unwrap explicit).Wrap` return 11? The match first selects the branch for the constructor named `Wrap`. Only then can the projection read the field named `Wrap`. Two fixtures check where these steps meet.
+
+1. [WrapperStep.agda](../../examples/WrapperStep.agda) starts with an arbitrary `R : $ { 0 }`, a payload `r : R` and two distinct brand variables `b` and `c`. It derives the eliminator for `W b R` and checks the [constructor step](#computing-one-constructor-step). The result is the identity branch applied to `r`. Supplying `Wrap` at brand `c` to the same eliminator fails.
+2. [WrapperProjection.agda](../../examples/WrapperProjection.agda) takes `x` and `y` of the same type `A`. It [translates](kernel-records.md#can-records-change-a-comparison-of-function-terms) the checked context and both sides of the step, then supplies `R = &{ Wrap : A; }` and `r = &{ Wrap = x; }` through the same [dependency assignment](../checked-interfaces.md#importing-a-value-at-a-projected-type). Both projections have type `A`. On the branch side, function application and literal projection reduce the result to `x`. It fails to convert to `y`.
+
+The record checker alone treats the eliminator as a parameter. Without the first step, even the projection from this known constructor stays stuck in that checker. Replaying the whole expression in one conversion judgment remains open.
+
 ### Destructuring at a fixed brand
 
 For a nominal record with underlying record type `R`, let `payload u` abbreviate elimination on `u` at its checked family and brand. The motive returns `R` and the sole branch returns its payload argument. On a wrapped record `r`, this reduces to `r`. For an unknown `u`, `payload u` still has type `R`. A field projection elaborates to `(get (payload u) k)`. A wildcard binds its right-hand side once and expands to these same field projections. Dependent fields use projections from that same payload. For fields `A : U 0` and `x : A`, the extracted `x` has type `(get (payload u) A)`.
