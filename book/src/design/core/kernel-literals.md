@@ -147,6 +147,23 @@ The table begins after any decoding required by the interface’s storage format
 
 The [Agda fixture](../../examples/SequenceLiterals.agda) models the list payload and proves that replaying an encoding recovers the whole list, including the scalar witnesses. In the other direction, re-encoding any successful replay recovers exactly the supplied numbers in order. The profile expansion wraps the verified list once in the designated carrier. The proof uses the sole constructor of `Holds` and the ordinary [bounded-natural check](../collections.md#checking-an-element-index-or-a-split-point). A checker using packed storage must preserve these values in each supported operation. For instance, exposing the head of the text containing U+1F600 gives one scalar with that number, even on a host that uses two UTF-16 code units to store it.
 
+### Checking a scalar number
+
+The [branch function](symbols.md#choosing-a-subtree-by-structural-recursion) can decide whether a natural number represents a Unicode scalar. Write `choose x g k` for `cut k` with result type `Bool` and branches `x` and `g`. On an input below `k` it returns `x`. Otherwise it passes the remaining offset to `g`.
+
+```sigmal
+reject = \ (_n : Nat) -> Bool = Bool.False;
+upper = choose Bool.True reject 0x102000;
+afterLower = choose Bool.False upper 0x800;
+validScalar = choose Bool.True afterLower 0xD800;
+```
+
+Each threshold counts from the start of its own range. For 0xD800 the first branch passes zero to `afterLower`, which rejects it. For 0xE000 the first branch passes 0x800, so `upper` receives zero and accepts. At 0x110000 the offset into the upper range is exactly 0x102000 and the test rejects.
+
+The [Agda proof](../../examples/ScalarValidity.agda) checks the function at `Nat -> Bool` using the public brands of both types. At each split it proves that testing the remaining offset against a length gives the same answer as testing the original number against the end of the range. For every scalar the reader accepts, the function computes `Bool.True` on its number. For every number the reader rejects, it computes `Bool.False`.
+
+Computing the Boolean is one part of checking `Scalar.Make n Holds.Yes`. The witness has type `Holds Bool.True`, while the constructor expects `Holds (validScalar n)`. To use the witness, the checker must also account for that computation [inside the expected type](kernel-inductives.md#when-the-constructor-step-also-appears-in-the-type). A checker that treats the eliminator as an opaque variable cannot complete this comparison.
+
 ## The terminator in a C string
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.

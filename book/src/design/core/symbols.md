@@ -242,7 +242,7 @@ The call `cut k n c n` first selects a function. Below the threshold it gives `l
 
 The [natural-number check](../../examples/ScalarInstall.agda) supplies the same family, brand and eliminator as `NatSym`. The [typing proof](../../examples/ScalarTyping.agda) checks the function and both ends of the calculation. It also checks that exchanging the two `Double` tags preserves the type. The calculation follows the two checked constructor steps through substitution, then reduces inside the selected tag. By induction on the tree layout, the result for every validated scalar is exactly the reader’s term.
 
-The generated function takes a natural number. It assumes the caller has checked the [scalar witness](kernel-literals.md#replaying-text-and-byte-strings). In particular, obtaining a tree from this function cannot establish that its input is a valid scalar.
+The generated function takes a natural number. The caller must supply a [validated scalar number](kernel-literals.md#checking-a-scalar-number). Even an invalid number produces some tree, so the result alone cannot certify the input.
 
 #### Encoding one byte
 
