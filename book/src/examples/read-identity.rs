@@ -14,6 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_void;
+use core::fmt::{self, Display, Formatter, Write};
 
 #[derive(Clone)]
 enum Slot {
@@ -23,7 +24,7 @@ enum Slot {
     Anonymous,
 }
 
-fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<String> {
+fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<Term> {
     let head = scope
         .iter()
         .rposition(|s| match s {
@@ -48,56 +49,130 @@ fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<
     } else {
         head
     };
-    Ok(format!("(var {})", scope.len() - 1 - slot))
+    Ok(Term::Var(scope.len() - 1 - slot))
 }
 
-// Constructor keys are bare ASCII names in this reader. Their alphabets exclude
-// the string delimiter and backslash in the Agda output.
-fn list(items: &[String]) -> String {
-    if items.is_empty() {
-        "[]".into()
-    } else {
-        format!("({} ∷ [])", items.join(" ∷ "))
+#[derive(Debug, PartialEq)]
+enum Term {
+    Var(usize),
+    U,
+    ProfileUnit(usize),
+    Pi(Box<Term>, Box<Term>),
+    App(Box<Term>, Box<Term>),
+}
+
+impl Term {
+    fn app(self, argument: Self) -> Self {
+        Self::App(Box::new(self), Box::new(argument))
+    }
+
+    fn pi(domain: Self, result: Self) -> Self {
+        Self::Pi(Box::new(domain), Box::new(result))
+    }
+
+    // Only outer products bind constructor fields. Parentheses preserve them.
+    fn constructor_header(self) -> Header {
+        let mut domains = Vec::new();
+        let mut result = self;
+        while let Self::Pi(domain, rest) = result {
+            domains.push(*domain);
+            result = *rest;
+        }
+        Header { domains, result }
     }
 }
 
-fn header(domains: &[String], result: String) -> String {
-    domains
-        .iter()
-        .rev()
-        .fold(format!("(result {result})"), |h, a| {
-            format!("(bind {a} {h})")
-        })
+#[derive(PartialEq)]
+struct Header {
+    domains: Vec<Term>,
+    result: Term,
 }
 
-// Preserve an outer product through parentheses. In a constructor signature
-// its binders are stored fields. In a field's domain it is one function type.
-enum Expr {
-    Term(String),
-    Product(String, Box<Expr>),
-}
-
-impl Expr {
-    fn term(self) -> String {
-        match self {
-            Self::Term(t) => t,
-            Self::Product(domain, result) => format!("(Pi {domain} {})", result.term()),
+impl Header {
+    fn plain(result: Term) -> Self {
+        Self {
+            domains: Vec::new(),
+            result,
         }
     }
+}
 
-    fn constructor_header(self) -> String {
+struct Family {
+    header: Header,
+    constructors: Vec<(String, Header)>,
+}
+
+struct Reading {
+    families: Vec<Family>,
+    definitions: Vec<(Header, Term)>,
+    body: Term,
+}
+
+impl Display for Term {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Term(t) => format!("(result {t})"),
-            Self::Product(domain, result) => {
-                format!("(bind {domain} {})", result.constructor_header())
+            Self::Var(i) => write!(f, "(var {i})"),
+            Self::U => f.write_str("(U 0)"),
+            Self::ProfileUnit(n) => write!(f, "(profileUnit {n})"),
+            Self::Pi(a, b) => write!(f, "(Pi {a} {b})"),
+            Self::App(t, u) => write!(f, "(App {t} {u})"),
+        }
+    }
+}
+
+impl Display for Header {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        for domain in &self.domains {
+            write!(f, "(bind {domain} ")?;
+        }
+        write!(f, "(result {})", self.result)?;
+        for _ in &self.domains {
+            f.write_char(')')?;
+        }
+        Ok(())
+    }
+}
+
+fn list<T>(
+    f: &mut Formatter<'_>,
+    items: &[T],
+    item: impl Fn(&mut Formatter<'_>, &T) -> fmt::Result,
+) -> fmt::Result {
+    if items.is_empty() {
+        return f.write_str("[]");
+    }
+    f.write_char('(')?;
+    for x in items {
+        item(f, x)?;
+        f.write_str(" ∷ ")?;
+    }
+    f.write_str("[])")
+}
+
+impl Display for Reading {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("reading ")?;
+        list(f, &self.families, |f, family| {
+            write!(f, "(decl {} ", family.header)?;
+            list(f, &family.constructors, |f, (key, signature)| {
+                // Bare ASCII keys exclude the string delimiter and backslash.
+                write!(f, "(keyed \"{key}\" {signature})")
+            })?;
+            f.write_char(')')
+        })?;
+        for (h, value) in &self.definitions {
+            if h.domains.is_empty() {
+                write!(f, " (Let {} {value}", h.result)?;
+            } else {
+                write!(f, " (Let (signature {h}) (abstraction {h} {value})")?;
             }
         }
+        write!(f, " {}", self.body)?;
+        for _ in &self.definitions {
+            f.write_char(')')?;
+        }
+        Ok(())
     }
-}
-
-// The replay context supplies the profile constructor outside all source bindings.
-fn profile_unit(scope: &[Slot]) -> String {
-    format!("(profileUnit {})", scope.len())
 }
 
 impl<'a> Parser<'a> {
@@ -105,8 +180,8 @@ impl<'a> Parser<'a> {
         self.peek() == prefix && self.rest.get(1).is_some_and(|t| t.text == "{")
     }
 
-    fn application(&mut self, scope: &[Slot]) -> Checked<Expr> {
-        let mut term: Option<Expr> = None;
+    fn application(&mut self, scope: &[Slot]) -> Checked<Term> {
+        let mut term: Option<Term> = None;
         loop {
             let arg = if self.eat("(") {
                 let t = self.expr(scope)?;
@@ -114,13 +189,13 @@ impl<'a> Parser<'a> {
                 t
             } else if self.eat("{") {
                 self.expect("}")?;
-                Expr::Term(profile_unit(scope))
+                Term::ProfileUnit(scope.len())
             } else if self.brace_form("$") {
                 self.expect("$")?;
                 self.expect("{")?;
                 self.integer(0)?;
                 self.expect("}")?;
-                Expr::Term("(U 0)".into())
+                Term::U
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
                 return Err(self.current().error("unsupported brace form in an operand"));
             } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
@@ -133,13 +208,13 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
-                Expr::Term(variable(scope, root, key)?)
+                variable(scope, root, key)?
             } else {
                 break;
             };
             term = Some(match term {
                 None => arg,
-                Some(f) => Expr::Term(format!("(App {} {})", f.term(), arg.term())),
+                Some(f) => f.app(arg),
             });
         }
         term.ok_or_else(|| {
@@ -148,7 +223,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn expr(&mut self, scope: &[Slot]) -> Checked<Expr> {
+    fn expr(&mut self, scope: &[Slot]) -> Checked<Term> {
         if self.eat("\\") {
             let mut inner = scope.to_vec();
             let domains = self.binders(&mut inner)?;
@@ -157,7 +232,7 @@ impl<'a> Parser<'a> {
             return Ok(domains
                 .into_iter()
                 .rev()
-                .fold(result, |rest, domain| Expr::Product(domain, Box::new(rest))));
+                .fold(result, |rest, domain| Term::pi(domain, rest)));
         }
         let domain = self.application(scope)?;
         if !self.eat("->") {
@@ -165,10 +240,10 @@ impl<'a> Parser<'a> {
         }
         let mut inner = scope.to_vec();
         inner.push(Slot::Anonymous);
-        Ok(Expr::Product(domain.term(), Box::new(self.expr(&inner)?)))
+        Ok(Term::pi(domain, self.expr(&inner)?))
     }
 
-    fn binders(&mut self, scope: &mut Vec<Slot>) -> Checked<Vec<String>> {
+    fn binders(&mut self, scope: &mut Vec<Slot>) -> Checked<Vec<Term>> {
         let mut domains = Vec::new();
         loop {
             self.expect("(")?;
@@ -178,7 +253,7 @@ impl<'a> Parser<'a> {
                 Slot::Local(self.identifier()?.text.into())
             };
             self.expect(":")?;
-            domains.push(self.expr(scope)?.term());
+            domains.push(self.expr(scope)?);
             self.expect(")")?;
             scope.push(binding);
             if self.peek() != "(" {
@@ -187,15 +262,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<String> {
+    fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<Header> {
         let domains = self.binders(scope)?;
         self.expect("->")?;
-        let result = self.expr(scope)?.term();
+        let result = self.expr(scope)?;
         self.expect("=")?;
-        Ok(header(&domains, result))
+        Ok(Header { domains, result })
     }
 
-    fn constructor(&mut self, scope: &[Slot], header_arity: usize) -> Checked<String> {
+    fn constructor(&mut self, scope: &[Slot], header_arity: usize) -> Checked<Header> {
         if self.eat(":") {
             return Ok(self.expr(scope)?.constructor_header());
         }
@@ -207,11 +282,14 @@ impl<'a> Parser<'a> {
         // The implicit result uses self and the original header variables.
         // Each stored field pushes those slots one position farther away.
         let self_slot = fields.len() + header_arity;
-        let mut result = format!("(var {self_slot})");
+        let mut result = Term::Var(self_slot);
         for i in (fields.len()..self_slot).rev() {
-            result = format!("(App {result} (var {i}))");
+            result = result.app(Term::Var(i));
         }
-        Ok(header(&fields, result))
+        Ok(Header {
+            domains: fields,
+            result,
+        })
     }
 
     fn family(
@@ -219,37 +297,38 @@ impl<'a> Parser<'a> {
         key: &str,
         scope: &mut Vec<Slot>,
         mut inner: Vec<Slot>,
-        h: &str,
-    ) -> Checked<String> {
+        header: Header,
+    ) -> Checked<Family> {
         let owner = scope.len();
         // The family is in scope in constructor signatures, outside the header binders.
         inner.insert(owner, Slot::Family(key.into()));
         let header_arity = inner.len() - owner - 1;
-        let mut ctors = Vec::new();
-        let mut keys = Vec::new();
+        let mut constructors: Vec<(String, Header)> = Vec::new();
         self.expect("{")?;
         while !self.eat("}") {
             let k = self.identifier()?;
-            if keys.contains(&k.text) {
+            if constructors.iter().any(|(name, _)| name == k.text) {
                 return Err(k.error(format!("duplicate constructor {key}.{}", k.text)));
             }
             let signature = self.constructor(&inner, header_arity)?;
             self.expect(";")?;
-            ctors.push(format!("(keyed \"{}\" {signature})", k.text));
-            keys.push(k.text);
+            constructors.push((k.text.into(), signature));
         }
         scope.push(Slot::Family(key.into()));
-        scope.extend(keys.into_iter().map(|key| Slot::Constructor {
+        scope.extend(constructors.iter().map(|(key, _)| Slot::Constructor {
             owner,
-            key: key.into(),
+            key: key.clone(),
         }));
-        Ok(format!("(decl {h} {})", list(&ctors)))
+        Ok(Family {
+            header,
+            constructors,
+        })
     }
 
-    fn unit(&mut self) -> Checked<String> {
+    fn unit(&mut self) -> Checked<Reading> {
         let mut scope = Vec::new();
         let mut families = Vec::new();
-        let mut lets = Vec::new();
+        let mut definitions = Vec::new();
         while name(self.peek()) && matches!(self.rest.get(1).map(|t| t.text), Some(":" | "=")) {
             let key = self.identifier()?;
             if scope
@@ -260,9 +339,9 @@ impl<'a> Parser<'a> {
             }
             let typed = self.eat(":");
             let local = if typed {
-                let ty = self.expr(&scope)?.term();
+                let ty = self.expr(&scope)?;
                 self.expect("=")?;
-                Some((ty, self.expr(&scope)?.term()))
+                Some((Header::plain(ty), self.expr(&scope)?))
             } else {
                 self.expect("=")?;
                 let mut inner = scope.clone();
@@ -270,51 +349,52 @@ impl<'a> Parser<'a> {
                 let h = if lambda {
                     self.lambda_header(&mut inner)?
                 } else {
-                    "(result (U 0))".into()
+                    Header::plain(Term::U)
                 };
                 if self.brace_form("#") {
                     self.expect("#")?;
-                    if !lets.is_empty() {
+                    if !definitions.is_empty() {
                         return Err(
                             key.error("this fixture needs families before local definitions")
                         );
                     }
-                    families.push(self.family(key.text, &mut scope, inner, &h)?);
+                    families.push(self.family(key.text, &mut scope, inner, h)?);
                     None
                 } else if lambda {
-                    let value = self.expr(&inner)?.term();
-                    Some((
-                        format!("(signature {h})"),
-                        format!("(abstraction {h} {value})"),
-                    ))
+                    Some((h, self.expr(&inner)?))
                 } else {
                     return Err(key.error("this fixture needs a lambda or an annotated value"));
                 }
             };
             if let Some(definition) = local {
-                lets.push(definition);
+                definitions.push(definition);
                 scope.push(Slot::Local(key.text.into()));
             }
             self.expect(";")?;
         }
-        let mut body = if self.rest.is_empty() {
-            profile_unit(&scope)
+        let body = if self.rest.is_empty() {
+            Term::ProfileUnit(scope.len())
         } else {
-            self.expr(&scope)?.term()
+            self.expr(&scope)?
         };
         if !self.rest.is_empty() {
             return Err(self
                 .current()
                 .error(format!("unexpected trailing token {:?}", self.peek())));
         }
-        for (ty, value) in lets.into_iter().rev() {
-            body = format!("(Let {ty} {value} {body})");
-        }
-        Ok(format!("reading {} {body}", list(&families)))
+        Ok(Reading {
+            families,
+            definitions,
+            body,
+        })
     }
 }
 
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
+    parse(input).map(|unit| format!("{unit}"))
+}
+
+fn parse(input: &[u8]) -> Checked<Reading> {
     let tokens = tokens(input)?;
     Parser {
         rest: &tokens,
@@ -449,7 +529,7 @@ mod constructor_tests {
         };
         assert_eq!(
             parser.binders(&mut scope).unwrap(),
-            ["(var 1)", "(App (var 1) (var 0))"]
+            [Term::Var(1), Term::Var(1).app(Term::Var(0))]
         );
         assert!(parser.rest.is_empty());
     }
