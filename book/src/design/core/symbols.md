@@ -193,7 +193,7 @@ The checker derives the eliminator for a branded list and checks the `Nil` branc
 
 For empty text and empty bytes, the tagged results agree with the independent key reader. For any finite chain of `Cons` ending in `Nil`, the [constructor steps](kernel-inductives.md#computing-one-constructor-step) preserve the order of the elements. For example, the text key for two elements `x` and `y` reduces to `T (C (encode x) (C (encode y) E))`, omitting the uniform parameters of `T`. A variable tail leaves the recursive call waiting. A variable head stays under `encode`.
 
-The list proof takes the public element type and its encoder as parameters. The next example checks a byte encoder. A complete `BytesSym` still has to connect the branded field projection, the list conversion and this encoder in one checked definition. `TextSym` also needs a checked scalar encoder.
+The list proof takes the public element type and its encoder as parameters. For bytes, we can supply `Fin 256` and the function below.
 
 #### Encoding one byte
 
@@ -218,6 +218,20 @@ The [digit functions](../../examples/DigitCases.agda) use the private `Double` f
 The [byte check](../../examples/OctetKeys.agda) supplies the digit functions and the [checked natural-number constructors](kernel.md#recognizing-an-imported-natural-number-type) to the bounded-index computation. For **every** `i : Fin 256`, the resulting tree is exactly the one the key reader builds for `i`. Both trees have the same number, and at a fixed width each number in range has exactly one tree.
 
 This reference computation can take 255 increments for a single byte. An implementation can use a packed byte directly when it preserves the checked result.
+
+#### Encoding a list of bytes
+
+Consider the key for `b"\x00\x00\xff"`. Write `B` for the byte tag. After the list traversal, each head still holds a call to `digits 256`. Computing those calls gives the same term as the [key reader](#comparing-the-generated-text-and-byte-keys).
+
+```text
+B (C 00000000 (C 00000000 (C 11111111 E)))
+```
+
+The digits here stand for trees. Each zero byte occupies its own list position. Even the empty input keeps the byte tag and gives `B E`.
+
+The [composition proof](../../examples/ByteSequence.agda) covers every finite list built with the public constructors. At each `Cons`, the call left by the list traversal has the same bound and argument as the call in the single-byte proof. Replace that call with the reader’s tree for the head, then apply the induction hypothesis to the tail. The final comparison includes the tag.
+
+This proof starts with the list in `ByteString.octets`. It joins the computation steps of two separately checked functions. A complete `BytesSym` still needs a single typing derivation that includes the branded field projection and both functions. `TextSym` also needs a checked scalar encoder.
 
 #### Moving site references between comparisons
 
