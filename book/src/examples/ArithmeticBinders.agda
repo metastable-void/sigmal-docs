@@ -15,7 +15,6 @@ open import ArithmeticScope using (Prefix; module With; placed)
 open import ArithmeticSubstitution using (module Under)
 import ArithmeticProducts as P
 import ArithmeticTyping as Typing
-open import ArithmeticSeparation using (named)
 
 module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
   open With Law
@@ -95,6 +94,10 @@ module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
     where
       restore : Δ J.⊢ sub var t ∶ sub var T → Δ J.⊢ t ∶ T
       restore p rewrite subId var (λ _ → refl) t | subId var (λ _ → refl) T = p
+
+  retypeRow : ∀ {e Γ Δ ks R i} → Change Γ Δ var → J.Row e Γ ks R i → J.Row e Δ ks R i
+  retypeRow {R = R} m h with Map.subRow m h
+  ... | h′ rewrite subId var (λ _ → refl) R = h′
 
   -- Conversion compares raw terms. Check preservation separately.
   record Replacement (Γ : Context) (t u : Term) : Set where
@@ -178,7 +181,7 @@ module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
       Replacement (local Γ A v) (var 0) (ren suc v)
     equation (unfold a x) = ordinary (D.unfold D.newest)
     preserves (unfold {A} {v} a x) = Check.In.atType (suc n) (local Γ A v) p
-      (Under.extend Law {n} p g a) (named 0) (J.variable′ hereD)
+      (Under.extend Law {n} p g a) (J.variable′ hereD)
       (renameTyped (weakerD {n} p) x)
 
     module Binding {A A′ v w t u} (annotation : Replacement Γ A A′) (value : Replacement Γ v w)

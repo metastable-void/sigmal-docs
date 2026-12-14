@@ -357,7 +357,7 @@ The arithmetic step relies on evidence of conversion. The proof leaves open how 
 
 **Under either comparison, each constructor step of the natural fold or `magnitude` preserves every type assigned to the call.** This holds even when an argument, a partial application or the complete call needs arithmetic conversion. The [typing proof](../../examples/ArithmeticTyping.agda) requires the checked prelude prefix and a well-formed type for every variable in scope. Those types can themselves require arithmetic conversion. The [dependent motive](#when-the-fold-result-depends-on-the-input) may vary with the natural input.
 
-The [proof for applications](../../examples/ArithmeticSpines.agda) follows the operator through its successive applications. At each call it compares the function type used by the caller with the one obtained from the declaration. The [function type result](#why-arithmetic-conversion-respects-function-types) justifies checking the argument at either domain. Substituting that argument gives convertible result types. This recovers the types of the branches directly from a typing of the complete call.
+The [proof for applications](../../examples/ArithmeticTyping.agda) follows the operator through its successive applications. At each call it compares the function type used by the caller with the one obtained from the declaration. The [function type result](#why-arithmetic-conversion-respects-function-types) justifies checking the argument at either domain. Substituting that argument gives convertible result types. This recovers the types of the branches directly from a typing of the complete call.
 
 In a second [rational example](../../examples/RationalFold.agda), the base of the fold is the validity witness itself. Let `T` be `Eq Bool Bool.True Bool.True` and `X` the equality that `Make` requires. The caller can convert `Nat -> T` to `Nat -> X` before passing `Nat.Zero`, or convert `T` to `X` afterwards. In both cases the returned `Refl` checks at `X`.
 
@@ -412,7 +412,41 @@ When both initializers change, the proof checks the inner change in the original
 
 The same proof covers changes to annotations. Let `P = Eq Nat m m` and `Q = Eq Nat s s`. A function that takes `p : P` and returns `p` at `P` can change its parameter annotation to `Q`. The body uses conversion to return `p` at `P`. The [function example](../../examples/ChangedBinding.agda) checks this change under the binder for `n` and retains the original function type.
 
-The binder proof covers applications, products, lambdas and local definitions. Either arithmetic comparison works if the caller supplies both proofs for each change. The examples with a fresh `n` use the stronger one. Deciding arithmetic conversion and extending preservation to dependent records remain open.
+The binder proof covers applications, products, lambdas and local definitions. Either arithmetic comparison works if the caller supplies both proofs for each change. The examples with a fresh `n` use the stronger one.
+
+#### When a record field changes
+
+Keep `m` and `s` from the [binding example](#when-a-bindings-type-or-value-changes). Suppose `count` reduces from `m` to `s` while the proof still mentions `m`. Can we keep the same record type?
+
+```sigmal
+Packet = &{ count : Nat; proof : Eq Nat count count; };
+r : Packet = &{ proof = Eq.Refl Nat m; count = m; };
+r.proof
+```
+
+**Yes.** The [record example](../../examples/ChangedRecord.agda) uses the stronger comparison and projects directly from the annotated core literal. We use `Packet` and `r` here to name the type and the literal. The proof follows the declaration in dependency order and finds `count` by key in the second position. With the old initializer, `proof` must have type `Eq Nat m m`. With the new one, it must have type `Eq Nat s s`. The same proof term works because the checker can convert both occurrences of `m` to `s`. The [scope of names in source](syntax.md#scope-of-record-initializers) still follows the written order.
+
+Call the updated record `r2`. The projection `r2.proof` has type `Eq Nat r2.count r2.count`. The proof recovers the old result type `Eq Nat r.count r.count` and retains it when the projection reduces to the `proof` initializer.
+
+The [shared lookup proof](../../examples/RawRecordTransport.agda) works with [ordinary conversion](kernel-records.md#reducing-an-initializer) and both arithmetic comparisons. For arithmetic lookup, the context must begin with the checked declarations through `Make`. The [preservation proof](../../examples/ArithmeticRows.agda) also requires a well-formed type for each variable.
+
+**The arithmetic proof fixes declaration order.** Conversion can exchange entries in a literal. The proof of an initializer change keeps those entries in place. Within this fragment, two convertible nonempty declarations start with the same key. Their first types convert, and the remaining fields convert under the first binder. The [proof of type uniqueness](../../examples/ArithmeticUniqueness.agda) derives these facts from a common reduct and rules out conversion between empty and nonempty declarations. Sigmal’s [structural comparison](kernel-records.md#structural-comparison) also matches independent declarations in different orders. That case needs a [separate proof](kernel-records.md#exchanging-independent-fields).
+
+A field type can also change. Let `P = Eq Nat m m` and `Q = Eq Nat s s`. In `&{ p : P; same : Eq P p p; }`, change the first field to `p : Q`. The second field still uses `P`. The example checks that the new record type still inhabits `$ { 0 }`. Conversion lets the checker use the new `p : Q` at `P` in the second field.
+
+The rule for changing a field type keeps the rest of the declaration in record syntax. This matters even at the last field. An empty literal can have an annotation that reduces to the empty record type. The formation rule for the end of a declaration requires the empty record type itself.
+
+#### Can the same term have two different types?
+
+**In the annotated fragment, any two types of the same term convert.** Fix the context, the arithmetic declarations through `Make`, and one of the two comparisons. The [uniqueness proof](../../examples/ArithmeticUniqueness.agda) covers both choices separately. It compares two derivations for a single core term. It says nothing about two ways to fill a source hole.
+
+For example, take `r2.proof` from the [record example](#when-a-record-field-changes). The preservation proof gives it a type that mentions `r.count`. Direct lookup gives it a type that mentions `r2.count`. We could compare those types by reducing both projections. The [Agda example](../../examples/ChangedRecord.agda) gets the same result by applying uniqueness to the two derivations.
+
+Why does this work for a projection? The two derivations might use different declarations for the receiver. By induction, those declarations convert. The proof transfers the first lookup to the second declaration. Now both lookups must stop at the same field. If one passed that key, it could find it again only if the declaration admitted a duplicate.
+
+The same induction fixes the universe of a record type in this fragment. Each field type has a unique finite level. The record takes their maximum, starting at zero. The updated declaration with fields `p` and `same` checks at `$ { 0 }`. Given a second derivation at `$ { 1 }`, the [level proof](../../examples/ArithmeticProducts.agda) would force `0` and `1` to agree. The [example’s `wrongLevel` proof](../../examples/ChangedRecord.agda) rules out that equality.
+
+This result covers fixed declaration order and finite numeral levels. Extending it to the full structural comparison and symbolic levels remains open. We also need a decision procedure for arithmetic conversion.
 
 ### When two signed pairs represent the same rational
 

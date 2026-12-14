@@ -8,7 +8,8 @@ open import RawTerms records
 open import RawConversion records
 open import RawDefinitions records
 open import RawTyping records
-open import RawProjection records using (preserves; disjoint)
+open import RawProjection records using (preserves; module Basic)
+open import RawProjection records public using (instantiateEq)
 open import RawExchange records using (Converts; follows; Across; Pairs; node′; _∥_; unchanged; unchanged-fields)
                                 renaming (nil to end′)
 import RawExchange records as X
@@ -49,13 +50,6 @@ mutual
 
 Reduce : Env → Term → Term → Set
 Reduce Γ = Move Γ contract
-
-instantiateEq : ∀ {Γ a b} (t : Term) → In Γ a b → In Γ (t [ a ]) (t [ b ])
-instantiateEq {Γ} {a} {b} t p = instances (single a) (single b) t same
-  where
-    same : ∀ i → In Γ (single a i) (single b i)
-    same zero = p
-    same (suc i) = raw equal
 
 appEq : ∀ {Γ f g a b} → In Γ f g → In Γ a b → In Γ (App f a) (App g b)
 appEq {Γ} {f} {g} {a} {b} p q = fromFull (follows
@@ -168,35 +162,7 @@ module Swapping (C : Env → Term → Term → Set) where
 
 open Swapping In public
 
--- When an initializer changes, its successors see a convertible row.
-retarget : ∀ {e h Γ js xs R S ks i} → Entries e Γ js xs R → Row h Γ ks S i →
-           In (env Γ) R S → Entries h Γ js xs S
-retarget complete emptyRow eq = complete
-retarget complete (column _ _ _) eq with disjoint eq
-... | ()
-retarget (value _ _ _) emptyRow eq with disjoint (reverse eq)
-... | ()
-retarget (value p x rest) (column _ a b) eq with splitRow eq
-... | both refl (both types tails) =
-  let y = convert x a types in
-  value p y (retarget rest (subRow (argument y) b) (substIn (single _) (supply _) tails))
-
--- A new receiver specializes each later field by its own projections.
-follow : ∀ {Γ e r s ks R S i k A} → Field e r k R A → Row e Γ ks S i →
-         (∀ {j B} → Field e s j S B → Γ ⊢ Get e j s ∶ B) →
-         In (env Γ) R S → In (env Γ) r s →
-         Σ Term (λ B → Both (Field e s k S B) (In (env Γ) A B))
-follow head emptyRow eq p q with disjoint (reverse p)
-... | ()
-follow (next _) emptyRow eq p q with disjoint (reverse p)
-... | ()
-follow head (column _ _ _) typed p q with splitRow p
-... | both refl (both types _) = _ , both head types
-follow {e = e} {r} (next {j} f) (column {B = B} _ _ b) typed p q with splitRow p
-... | both refl (both _ tails)
-  with follow f (subRow (argument (typed head)) b) (λ g → typed (next g))
-    (trans (substIn (single (Get e j r)) (supply _) tails) (instantiateEq B (getEq {e = e} {j} q))) q
-...   | _ , both g eq = _ , both (next g) eq
+open Basic public using (retarget; follow)
 
 changeRow : ∀ {e Γ A C B ks i j} → Γ ⊢ A ∶ U i → In (env Γ) A C →
             Row e (param Γ A) ks B j → Row e (param Γ C) ks B j
