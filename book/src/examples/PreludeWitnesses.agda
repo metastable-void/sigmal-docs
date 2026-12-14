@@ -121,41 +121,68 @@ import ResolvedKeyConversion as V
 
 lower : Sub
 lower i = var (i - depth)
+
+-- Keep later uses of a checked key from expanding the whole prelude again.
+abstract
+  meanings : Sub
+  meanings = expand (env target)
+
 unfoldKey : Term → Term
-unfoldKey t = sub lower (sub (expand (env target)) t)
+unfoldKey t = sub lower (sub meanings t)
 
 atSite : Role → F.Term
 atSite r = F.App (W.appliedTag 12) (count (binder r))
 
-open import KeyPayloads using (instanceAt)
+open import KeyPayloads using (instanceAt; carrier; seq)
+import FiniteSums as Layout
 open import Agda.Builtin.Nat using (_+_)
 
-headAt : unfoldKey (embed (F.ren (λ j → depth + j) (instanceAt 12))) ≡ embed (W.appliedTag 12)
-headAt = refl
+-- Prove the scalar and byte cases once for every finite layout.
+abstract
+  layout : ∀ a → unfoldKey (embed (F.ren (λ j → depth + j) (carrier a))) ≡ embed (carrier a)
+  layout Layout.single = refl
+  layout (Layout.double a) = cong₂ App refl (layout a)
+  layout (Layout.plus a b) = cong₂ App (cong₂ App refl (layout a)) (layout b)
 
-payloadAt : ∀ r → sub lower (expand (env target) (binder r)) ≡ embed (count (binder r))
-payloadAt natural = refl
-payloadAt signed = refl
-payloadAt rational = refl
-payloadAt boolean = refl
-payloadAt singleton = refl
-payloadAt unit = refl
-payloadAt text = refl
-payloadAt bytes = refl
-payloadAt terminated = refl
-payloadAt sequence = refl
-payloadAt bounded = refl
-payloadAt copy = refl
+  listAt : ∀ a → unfoldKey (embed (F.ren (λ j → depth + j) (seq (carrier a)))) ≡ embed (seq (carrier a))
+  listAt a = cong₂ App refl (layout a)
+
+  localAt : unfoldKey (var (depth + 12)) ≡ var 12
+  localAt = refl
+
+  siteType : unfoldKey (var depth) ≡ var 22
+  siteType = refl
+
+  payloadAt : ∀ r → unfoldKey (var (binder r)) ≡ embed (count (binder r))
+  payloadAt natural = refl
+  payloadAt signed = refl
+  payloadAt rational = refl
+  payloadAt boolean = refl
+  payloadAt singleton = refl
+  payloadAt unit = refl
+  payloadAt text = refl
+  payloadAt bytes = refl
+  payloadAt terminated = refl
+  payloadAt sequence = refl
+  payloadAt bounded = refl
+  payloadAt copy = refl
+
+  wrapperAt : unfoldKey (var 19) ≡ var 0
+  wrapperAt = refl
+
+  view : ∀ {t u a b} → unfoldKey t ≡ embed a → unfoldKey u ≡ embed b →
+         In (env target) t u → D.In (T.env K.Γ) a b
+  view {a = a} {b} p q h = D.raw (E.reflect a b (move p q (substAll lower (fullExpansion h))))
+    where
+      move : ∀ {t u v w} → t ≡ v → u ≡ w → Converts t u → Converts v w
+      move refl refl z = z
+
+headAt : unfoldKey (embed (F.ren (λ j → depth + j) (instanceAt 12))) ≡ embed (W.appliedTag 12)
+headAt = cong₂ App (cong₂ App (cong₂ App localAt (listAt (Layout.plus Layout.lower Layout.upper)))
+  (listAt Layout.octet)) siteType
 
 checked : ∀ r → unfoldKey (key (binder r)) ≡ embed (atSite r)
 checked r = cong₂ App headAt (payloadAt r)
-
-view : ∀ {t u a b} → unfoldKey t ≡ embed a → unfoldKey u ≡ embed b →
-       In (env target) t u → D.In (T.env K.Γ) a b
-view {a = a} {b} p q h = D.raw (E.reflect a b (move p q (substAll lower (fullExpansion h))))
-  where
-    move : ∀ {t u v w} → t ≡ v → u ≡ w → Converts t u → Converts v w
-    move refl refl z = z
 
 samePayload : ∀ r s → D.In (T.env K.Γ) (atSite r) (atSite s) → binder r ≡ binder s
 samePayload r s e = last (W.parts 12 12 refl refl e)
@@ -276,7 +303,7 @@ module CString where
       asApp : Role → F.Term
       asApp r = F.App (F.var 0) (atSite r)
       expanded : ∀ r → unfoldKey (App (var 19) (key (binder r))) ≡ embed (asApp r)
-      expanded r = cong (App (var 0)) (checked r)
+      expanded r = cong₂ App wrapperAt (checked r)
       heads : D.In (T.env K.Γ) (asApp terminated) (asApp copy)
       heads = view {branded (row terminated)} {branded (row copy)}
         {asApp terminated} {asApp copy} (expanded terminated) (expanded copy) h
