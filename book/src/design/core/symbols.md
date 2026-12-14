@@ -127,7 +127,7 @@ Let `Z` be the zero of `Count`. The checker accepts `N t b s Z` and rejects `L t
 
 Once the checker has [verified the origins](#checking-the-local-references-in-an-interface), it can renumber sites. The fixture proves that a map between site representations preserves every closed key comparison exactly when the map is injective. This applies to the sites themselves. Several private slots can still name one site.
 
-The [profile](index.md#the-primitive-signature-of-the-first-profile) still needs to bind verified sites across compile units and check the definitions of `Sym` and `TextSym` together. Comparing resolved keys in the checker gives a program no new reduction rule for equality on an abstract type.
+An importer must [recover the original sites](../checked-interfaces.md#following-a-local-reference-across-imports) before it can use these variables. The [first profile](index.md#the-primitive-signature-of-the-first-profile) still needs a joint check of its declarations. Comparing resolved keys in the checker gives a program no new reduction rule for equality on an abstract type.
 
 #### Keeping invalid payloads out of keys
 
@@ -171,6 +171,26 @@ The proof again compares constructor heads and arguments. The heads stay rigid w
 Now replace each variable with its verified origin. This preserves every comparison result if and only if distinct variables have distinct origins. The comparison itself cannot verify the table. Swapping two origins preserves every comparison but can select the wrong field. The [Boolean and unit declarations](kernel-inductives.md#checking-both-families-with-a-definition-of-sym) show what happens if two site variables become one. A constructor that failed at the requested brand can then pass.
 
 For [field names from two records](kernel-records.md#from-field-labels-to-kernel-conversion), the checker can build this context once it has resolved all the names. The proof starts with closed keys. It does not decide whether an open expression justifies a [generic projection](index.md#generic-projection-keys).
+
+#### Witnesses for the site parameters
+
+Suppose a record uses two different local symbols as field names. Can the checker justify its assumptions about the sites while keeping the two fields distinct?
+
+Start with the checked declarations through the [private list type](#keeping-invalid-payloads-out-of-keys). The [Agda proof](../../examples/SiteWitnesses.agda) gives [witnesses](index.md#justifying-an-opaque-declaration) for the abstract type `X : U 0` and any finite list of site variables of type `X`. Use the earlier `Count` for `X` and a count for each site. This works before the declaration of the public `Nat`. The substitution leaves all earlier declarations in place.
+
+For example, suppose two paths lead to site A and a third leads to B. Choose zero for A and one for B. Here `Z` and `S` are the zero and successor constructors of `Count`. The table omits the common type arguments.
+
+| Key | Term after substitution |
+| --- | --- |
+| A through either path | `L Z` |
+| B | `L (S Z)` |
+| The numeric key zero | `N Z` |
+
+If A and B both receive zero, each key still has the expected type, but the two field names become duplicates. For **all generated keys**, conversion agrees before and after substitution exactly when distinct site variables receive distinct counts. The constructor distinguishes `L Z` from `N Z` even though their payloads now agree. The text and byte payloads use only earlier declarations.
+
+The proof applies this result to the [field comparison](kernel-records.md#from-field-labels-to-kernel-conversion). Number the verified sites in one shared context. Two field labels agree exactly when the substituted key terms convert. Aliases share one variable. A later comparison may number its variables differently.
+
+The witnesses belong to the proof. Clients still see an abstract site type. In particular, `X` and `Count` are distinct before substitution and identical afterward. Using this interpretation to decide arbitrary type comparisons would let a client pass a count as a site. The proof assumes [verified origins](../checked-interfaces.md#following-a-local-reference-across-imports) and leaves the runtime representation of symbols open.
 
 #### Reading a key payload from a record
 

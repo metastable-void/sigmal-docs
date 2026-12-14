@@ -370,7 +370,7 @@ The [Agda proof](../../examples/FieldKeyContext.agda) builds a context for this 
 
 Every key in the list gives a [well-typed term](symbols.md#comparing-all-four-kinds-of-keys). Replacing its site variable, if any, with the corresponding origin recovers the resolved key. For any two occurrences in the list, **the field labels agree exactly when the terms convert**. This covers two occurrences on the same side too, so a duplicate stays a duplicate.
 
-The checker can compare the resolved keys directly. The proof needs no persistent table. A fresh comparison can assign a different label or variable number to the same origin.
+The same equivalence holds after [supplying witnesses for all the site variables](symbols.md#witnesses-for-the-site-parameters). The checker can compare the resolved keys directly. The proof needs no persistent table. A fresh comparison can assign a different label or variable number to the same origin.
 
 #### Renumbering resolved fields
 
