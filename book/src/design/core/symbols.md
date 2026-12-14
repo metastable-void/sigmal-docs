@@ -193,7 +193,31 @@ The checker derives the eliminator for a branded list and checks the `Nil` branc
 
 For empty text and empty bytes, the tagged results agree with the independent key reader. For any finite chain of `Cons` ending in `Nil`, the [constructor steps](kernel-inductives.md#computing-one-constructor-step) preserve the order of the elements. For example, the text key for two elements `x` and `y` reduces to `T (C (encode x) (C (encode y) E))`, omitting the uniform parameters of `T`. A variable tail leaves the recursive call waiting. A variable head stays under `encode`.
 
-The public element type and its encoder remain parameters. A complete `TextSym` or `BytesSym` must also read the designated branded field and supply a checked encoder that agrees with the [literal reader](#comparing-the-generated-text-and-byte-keys) on each element.
+The list proof takes the public element type and its encoder as parameters. The next example checks a byte encoder. A complete `BytesSym` still has to connect the branded field projection, the list conversion and this encoder in one checked definition. `TextSym` also needs a checked scalar encoder.
+
+#### Encoding one byte
+
+The byte case needs a function from `Fin 256` to `Bits 8`. The key reader builds a tree from the byte’s numeric value. A Sigmal function can compute the same tree by matching on [the bounded index](../collections.md#indexing-a-vector-with-a-bounded-natural). Write `P` for `Bits 8`, `zeroBits` for eight zero digits and `bump` for an increment that keeps the low eight bits.
+
+```sigmal
+digits = \ (n : Nat) (i : Fin n) -> P = ^ i {
+    First(_k) => zeroBits;
+    Next(k, j) => bump (digits k j);
+};
+digits 256
+```
+
+The [eliminator check](../../examples/FinEncoding.agda) keeps `P` fixed while the bound changes. In the second branch `j` has type `Fin k`. Its recursive result already has type `P`. Passing `j` directly to `bump` fails. For a chain of constructors the call reduces to one increment per `Next`, even when the bound of the innermost `First` is unknown. When `i` itself is a variable, the match waits.
+
+To check the arithmetic, keep one extra digit during each increment. For example, `01111111` becomes `0 10000000`. Incrementing `11111111` would produce `1 00000000`. Dropping that leading one would change the value.
+
+The [arithmetic proof](../../examples/OctetEncoding.agda) works at any width `w`. It shows that incrementing with the extra digit gives exactly the successor. If the original index has value less than `2^w`, so does every predecessor. Each increment on the way back therefore has a zero carry. At width zero the sole in-range value is zero and its digit sequence is empty.
+
+The [digit functions](../../examples/DigitCases.agda) use the private `Double` family. Incrementing the empty sequence gives a single one. For a nonempty sequence, match on the leading bit and increment the shorter sequence to its right, keeping the carry. If the original leading bit was zero, prepend a zero to that result. If the leading bit was one, replace a carry of zero with `01` and a carry of one with `10`. Leave the remaining bits in place. The [computation proof](../../examples/DigitCalculation.agda) follows the two constructor equations and ordinary function applications, including a match on the result of another match.
+
+The [byte check](../../examples/OctetKeys.agda) supplies the digit functions and the [checked natural-number constructors](kernel.md#recognizing-an-imported-natural-number-type) to the bounded-index computation. For **every** `i : Fin 256`, the resulting tree is exactly the one the key reader builds for `i`. Both trees have the same number, and at a fixed width each number in range has exactly one tree.
+
+This reference computation can take 255 increments for a single byte. An implementation can use a packed byte directly when it preserves the checked result.
 
 #### Moving site references between comparisons
 
