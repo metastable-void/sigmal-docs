@@ -511,7 +511,7 @@ Keep the Boolean family and both its constructor names, but give it the brand of
 
 The [combined fixture](../examples/PreludeDeclarations.agda) starts from the [key family and four resolved sites](core/symbols.md#comparing-all-four-kinds-of-keys), one for each of `Bool`, `Unit`, `Nat` and `Int`. It checks the [Boolean and unit families](core/kernel-inductives.md#checking-both-families-with-a-definition-of-sym), the [natural and signed families](core/kernel-literals.md#checking-a-signed-value-against-a-request), and the [body of `NatSym`](core/symbols.md#checking-the-conversion-from-nat-to-a-numeric-key) with the derived natural-number eliminator. The signed constructors take a payload of the designated `Nat` type.
 
-A fifth site supplies the brand for [the rational family](core/kernel-literals.md#checking-the-rational-constructor). Its constructor takes an `Int` numerator, a `Nat` denominator and a proof about that pair. The fixture checks `Eq` and `Refl` and uses the original `Bool.True` in the proof type. Changing the candidate’s `Bool` field later leaves this reference intact. The check takes the predicate `valid : Int -> Nat -> Bool` and five exports as inputs. Those exports are `Text`, `ByteString`, `CString`, `TextSym` and `BytesSym`.
+A fifth site supplies the brand for [the rational family](core/kernel-literals.md#checking-the-rational-constructor). Its constructor takes an `Int` numerator, a `Nat` denominator and a proof about that pair. The fixture checks `Eq` and `Refl` and uses the original `Bool.True` in the proof type. Changing the candidate’s `Bool` field later leaves this reference intact. At this stage the check takes the predicate `valid : Int -> Nat -> Bool` and five exports as inputs. Those exports are `Text`, `ByteString`, `CString`, `TextSym` and `BytesSym`.
 
 First check all thirteen initializers at the dependent record type. Then, for each key, compare the projected field’s type with the type in the independent profile. Compare the two values when their types agree.
 
@@ -523,6 +523,16 @@ First check all thirteen initializers at the dependent record type. Then, for ea
 | Exchange both brands and rebuild `unit` at the new type | Yes | `Bool`, `Unit`, `unit` |
 
 In the last row, the candidate’s `unit` still comes from the one constructor named `unit`. Its type differs from the type of the profile’s value. The schema requires only that `unit` belong to the candidate’s `Unit`.
+
+#### Linking the C string declaration
+
+A client can use `c"\xff"` at the type it reads from `.std.core.prelude.CString`. The expansion stores index 254 in a [payload of type `Fin 255`](core/kernel-literals.md#checking-the-payload-type-of-more). The number 255 must use the same `Nat` as the rest of the prelude.
+
+The [linking fixture](../examples/PreludeLink.agda) checks that the numeric and string declarations share a context through `Nat.S`. It keeps the numeric declarations and adds the string declarations in order, adjusting references to the shared context. The byte library’s local name for `Nat` still unfolds to the prelude’s type. Both encoders build the same term for every natural number.
+
+The fixture looks up `CString` by key in the checked prelude. It substitutes the branded string type for the open input in both the field’s type and its value. The field has type `$ { 0 }`. Every decoded C string checks at the type the client receives.
+
+Two changes fail in the combined context. Widening `Fin 255` to `Fin 256` changes the signature of `More`. Giving a copy of the family a second brand variable makes its `End` fail at the exported type, even though it checks at the copy’s own type. The brand variables do not convert here. A closed profile must still give distinct types distinct sites. Supplying the same symbol twice would erase the distinction.
 
 #### Exchanging two carriers and their symbol constructors
 
