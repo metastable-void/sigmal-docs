@@ -4,7 +4,7 @@ module ProductExamples where
 
 open import Agda.Builtin.List using ([]; _∷_)
 open import FunctionTerms using (_≡_; refl)
-open import FunctionConversion using (Empty; both)
+open import FunctionConversion using (Empty; Both; both)
 open import NaturalNormalForms using (Context; empty; extend; nat; _⇒_; here; there)
 open import NaturalEvaluation using (Term; s; z; var)
 import NaturalEvaluation as N
@@ -38,16 +38,12 @@ checks k = intro (whole (s k)) (intro (row (s k))
   (cast (small (universe k)) (index (normal (s k)))))
 
 module Client (k : Table Γ) (a b : Term Γ nat) where
-  inputs = family k ∷ []
-  supplied : Supplies inputs [] (λ _ → implementation k)
-  supplied first = checks k
-
   request = (Π (U (s k))) [ a ]
-  firstCall : inputs ⊢ app (ref 0) a ∶ request
+  firstCall : Consumer.Body (family k) request (app (ref 0) a)
   firstCall = call (given first (whole (s k))) a
 
   linked : [] ⊢ app (implementation k) a ∶ request
-  linked = link supplied firstCall
+  linked = Consumer.apply firstCall (checks k)
 
   afterOne : [] ⊢ send (cons a var) (lam (type (U k))) ∶ request
   afterOne = beta linked
@@ -284,3 +280,46 @@ module Import where
 
   differentHead : use unknown z (N.app (var (there here)) z) ≡ false
   differentHead = refl
+
+  open Consumer.Maximum using (CoversArrow; direct)
+
+  fixedZero : Ty empty
+  fixedZero = Π (U z)
+
+  identityLevel : Ty empty
+  identityLevel = Π (U (var here))
+
+  -- The domain has level 1 and the requested result U 1 has level 2.
+  two : ∀ b → Both (CoversArrow b var fixedZero (U (s z)) → L.fin 2 L.⊑ b)
+                   (L.fin 2 L.⊑ b → CoversArrow b var fixedZero (U (s z)))
+  two b = both (λ { (both _ (Closed.pair h)) → h })
+    (λ h → both (Closed.pair (L.⊑-trans (L.fin-fin (L.s≤ L.z≤)) h)) (Closed.pair h))
+
+  -- With the identity index the domain already has level ω.
+  unbounded : ∀ b → Both (CoversArrow b var identityLevel (U (s z)) → L.omega+ 0 L.⊑ b)
+                         (L.omega+ 0 L.⊑ b → CoversArrow b var identityLevel (U (s z)))
+  unbounded b = both (λ { (both (Closed.pair h) _) → h })
+    (λ h → both (Closed.pair h) (Closed.pair (L.⊑-trans L.fin-omega h)))
+
+  fixedMismatch : use {empty} z z (s z) ≡ false
+  fixedMismatch = refl
+
+  unboundedMismatch : use {empty} (var here) z (s z) ≡ false
+  unboundedMismatch = refl
+
+  -- The first argument also uses f. The theorem holds before we
+  -- know whether specializing f drops the two remaining binders.
+  remaining = (Π (Π (U abstractIndex))) [ a ]
+
+  takeOne : Consumer.Body abstractThree remaining (app (ref 0) a)
+  takeOne = call (given first beforeImport) a
+
+  sameBounds : ∀ b (σ : Map Term F empty) →
+               Both (CoversArrow b σ abstractThree remaining →
+                     Closed.Covers b (Close.replay σ (outer (joint (s abstractIndex)))))
+                    (Closed.Covers b (Close.replay σ (outer (joint (s abstractIndex)))) →
+                     CoversArrow b σ abstractThree remaining)
+  sameBounds b σ = direct b σ takeOne
+
+  smaller : Forms (sub (supply i) remaining) (single (finite (numeral 4)))
+  smaller = specialize (supply i) (specialize (cons a var) (whole abstractIndex))

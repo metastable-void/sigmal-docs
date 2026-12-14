@@ -4,11 +4,11 @@ module ProductTyping where
 
 open import Agda.Builtin.List using (List; []; _∷_)
 open import Agda.Builtin.Nat using (Nat; suc)
-open import Agda.Builtin.Sigma using (Σ; _,_)
+open import Agda.Builtin.Sigma using (Σ; _,_; fst; snd)
 open import FunctionTerms using (_≡_; refl; sym; _∙_)
-open import NaturalNormalForms using (Context; nat; there)
+open import NaturalNormalForms using (Context; nat; there; empty)
 open import NaturalEvaluation using (Term; var)
-open import NaturalConversion using (Map; terms; walk; lift; cons)
+open import NaturalConversion using (Map; terms; walk; lift; cons; answer; numeral; convertsToAnswer)
 import NaturalConversion as C
 open import JointNaturalLevels using (More; module Products)
 open Products using (shift)
@@ -17,7 +17,9 @@ open import FunctionChecking using (Decide; yes; no)
 open import JointLevelComparison using (mapDecision)
 open import OpenNaturalConversion using (compareOpen)
 open import ProductFormation
-open import ProductClosure using (Bound; single; joint; outer; normal; weaken)
+open import ProductClosure using (Bound; single; joint; outer; normal; weaken; replay; module Meaning)
+open import FunctionConversion using (Both; both)
+import LevelModel as L
 
 private variable
   Γ Δ : Context
@@ -174,3 +176,58 @@ valueAt xs A k with infer A
 ... | l , p with finite? l
 ...   | yes (_ , refl) = atUniverse (small p) k
 ...   | no n = no (λ q → n (required p q))
+
+-- A nondependent consumer D → B has one additional parameter slot.
+-- D and B form independently of the body and of the slot's contents.
+module Consumer where
+  Body : Ty Γ → Ty Γ → Expr Γ → Set
+  Body D B t = (D ∷ []) ⊢ t ∶ B
+
+  apply : ∀ {xs : Signature Γ} {D B t f} → Body D B t →
+          xs ⊢ f ∶ D → xs ⊢ replace (λ _ → f) t ∶ B
+  apply {xs = xs} {D} {f = f} p q = link installed p
+    where
+    installed : Supplies (D ∷ []) xs (λ _ → f)
+    installed first = q
+
+  level : Ty Γ → Bound Γ
+  level A = fst (infer A)
+
+  fresh : (σ : Map Term Γ Δ) (A : Ty Γ) → replay σ (level A) ≡ level (sub σ A)
+  fresh σ A = exact (specialize σ (snd (infer A))) (snd (infer (sub σ A)))
+
+  module Maximum (b : L.Lv) where
+    open Meaning {empty} var b using (Covers; correct)
+
+    -- A bound on a maximum must cover both operands.
+    CoversArrow : Map Term Γ empty → Ty Γ → Ty Γ → Set
+    CoversArrow σ D B = Both (Covers (replay σ (level D))) (Covers (replay σ (level B)))
+
+    recompute : (σ : Map Term Γ empty) (D B : Ty Γ) →
+                CoversArrow σ D B ≡ Both (Covers (level (sub σ D))) (Covers (level (sub σ B)))
+    recompute σ D B rewrite fresh σ D | fresh σ B = refl
+
+    private
+      transport : ∀ {a c} → a ≡ c → Covers a → Covers c
+      transport refl h = h
+
+      -- The bound covers every numeral. Convert the closed argument
+      -- to its numeral, then compare the two typings of the same call.
+      result : ∀ {xs : Signature empty} {t a R B l k} →
+               Forms (Π R) l → Forms B k →
+               xs ⊢ t ∶ Π R → xs ⊢ app t a ∶ B → Covers l → Covers k
+      result {a = a} (over {l = l} p) q f g h with correct l
+      ... | both each _ = transport (exact (convert eq (specialize (cons n var) p)) q) (each h (answer a))
+        where
+        n = numeral {empty} (answer a)
+        eq = unique (call f n) (argument g (convertsToAnswer a))
+
+    -- The conclusion concerns upper bounds only.
+    direct : (σ : Map Term Γ empty) → ∀ {R B a} → Body (Π R) B (app (ref 0) a) →
+             Both (CoversArrow σ (Π R) B → Covers (replay σ (level (Π R))))
+                  (Covers (replay σ (level (Π R))) → CoversArrow σ (Π R) B)
+    direct σ {R} {B} p = both (λ { (both h _) → h }) (λ h → both h
+      (result (specialize σ domain) (specialize σ (snd (infer B)))
+              (substitute σ (given first domain)) (substitute σ p) h))
+      where
+      domain = snd (infer (Π R))

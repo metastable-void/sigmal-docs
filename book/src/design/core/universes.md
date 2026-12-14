@@ -86,6 +86,8 @@ Let `G` stand for the full type of the universe-generic identity above. The chec
 
 Given `api : R`, the field `api.id` still has type `G`. Applying it at finite levels zero and one does not change the type of the stored field between calls. No entry in the table requires a source spelling for the universe at ω.
 
+For an [imported function used at one argument](../checked-interfaces.md#the-level-of-a-consumer-that-returns-a-call), the domain can contribute ω even when the call returns a function whose type lives at level 4.
+
 ### A function with an empty domain
 
 Suppose `Empty : $ { 0 }` has no constructors. The type `Empty -> $ { 1 }` lives in `$ { 2 }`. The ordinary product rule takes the maximum of zero for the domain type and two for the constant codomain type. Checking that rule requires no value of `Empty`. A program can define a function of this type by eliminating its argument.

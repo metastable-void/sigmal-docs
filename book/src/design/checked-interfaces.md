@@ -416,24 +416,36 @@ Now check a consumer that uses just one argument.
 \ (g : .T) -> $ { .clientLevel 0 } = g 0
 ```
 
-Unfolding `.T` and substituting zero gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks exactly when `F 0` converts to `H 0`. Forming the consumer’s function type uses the maximum of the level of `.T` and `S (H 0)`, both independent of `g`. Neither step requires a numeral for the level of `.T`. In the table, `id n = n` and `alwaysZero n = 0` are transparent natural-number functions.
+Unfolding `.T` gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks exactly when `F 0` converts to `H 0`.
 
-Compare the level of `.T` with the level of the analogous product formed using `H`. In the table, `B(F)` stands for `supNat(n. S (F n))`. The last column compares the indices at the supplied argument.
+Write `B(F)` for the level of `.T` and `B(H)` for the level of the analogous product over `H`. The consumer promises a result only at zero. Its function type has level `max(B(F), S (H 0))` because the result type is independent of `g`. For example, when `H` is successor, `B(H)` is ω but the result type `$ { 1 }` contributes only 2.
 
-| Producer’s `F` | Consumer’s `H` | Level with `F` | Level with `H` | Does the body check? |
-| --- | --- | --- | --- | --- |
-| Opaque parameter | Transparent alias of `F` | `B(F)` | `B(F)` | Yes. Both indices reduce to the same application. |
-| Opaque parameter | Distinct opaque parameter | `B(F)` | `B(H)` | No. The two applications have different heads. |
-| `id` | `alwaysZero` | ω | 1 | Yes at zero. Replacing both occurrences of `0` in the consumer with `1` makes the check fail. |
-| `id` | Successor | ω | ω | No. The indices at zero are 0 and 1. |
-| `alwaysZero` | Successor | 1 | ω | No. The indices at zero are 0 and 1. |
-| `alwaysZero` | `alwaysZero` | 1 | 1 | Yes. Both indices reduce to zero. |
+In the table, `id n = n` and `alwaysZero n = 0` are transparent definitions. The declared function type has a level even in the rows where its body fails.
 
-The [replay fixture](../examples/ProductLevels.agda) checks the two product levels and the index comparison in each row. It also checks that assigning `alwaysZero` to both opaque parameters is valid. The second row then becomes the last. A failed comparison in the original context cannot rule out a later specialization. The fixture starts with resolved bindings for the standard natural-number operations and the two functions. It leaves the enclosing consumer’s maximum and the general product judgment to the full checker.
+| Producer’s `F` | Consumer’s `H` | `B(F)` | `B(H)` | Consumer’s type level | Body at zero |
+| --- | --- | --- | --- | --- | --- |
+| Opaque | Alias of `F` | `B(F)` | `B(F)` | `max(B(F), S (F 0))` | Pass |
+| Opaque | Distinct opaque | `B(F)` | `B(H)` | `max(B(F), S (H 0))` | Fail |
+| `id` | `alwaysZero` | ω | 1 | ω | Pass |
+| `id` | Successor | ω | ω | ω | Fail |
+| `alwaysZero` | Successor | 1 | ω | 2 | Fail |
+| `alwaysZero` | `alwaysZero` | 1 | 1 | 1 | Pass |
 
-The [typing proof](../examples/ProductTyping.agda) starts after the checker exposes `.T`. Given `g` at that product type, application derives `g a : $ { F a }`. The proof `atUniverse` uses uniqueness of typing to show that any other accepted universe for this term must have an index convertible to `F a`. Conversely, conversion suffices. The proof treats `g` as an entry in the signature and binds only natural numbers in products.
+The [replay fixture](../examples/ProductLevels.agda) checks `B(F)`, `B(H)` and the index comparison in each row. It starts with resolved bindings for the standard natural-number operations and the two functions. Assigning `alwaysZero` to both opaque parameters takes the second row to the last. A failed comparison in the original context cannot rule out a later specialization.
 
-These judgments apply with the imported assumptions in scope. The checker needs a product it can expose, with the binder scoped over the codomain and each surviving dependency identified. If `.T` exposes only an opaque type and its universe, applying `g` fails. A missing body for a promised transparent dependency leaves any check that needs that body unresolved.
+The [typing proof](../examples/ProductTyping.agda) starts after the checker exposes `.T`. Given `g` at that product type, application derives `g a : $ { F a }`. The proof `atUniverse` uses uniqueness of typing to show that any other accepted universe for this term must have an index convertible to `F a`. Conversely, conversion suffices.
+
+#### The level of a consumer that returns a call
+
+The proof models a consumer `D -> B` by checking its body with one entry `g : D` in the signature. Supplying a checked argument for that entry preserves the result type. To interpret the [maximum](core/universes.md#maximum-of-two-levels), the proof asks whether a proposed upper bound covers both `D` and `B`. Replaying their inferred levels after an import gives the same answer as checking both types again.
+
+Suppose the body is exactly `g a` for a natural number `a` and the body checks. Under any closing assignment, `a` reduces to a numeral. Every upper bound for the level of `D` covers the result at that numeral. Since the call checks at `B`, it covers `B` too. The proof `Consumer.Maximum.direct` shows that the consumer’s type and `D` have the same upper bounds. This fact adds no conversion rule for the symbolic maximum in the first row.
+
+The [examples](../examples/ProductExamples.agda) verify the two rows where `H` is successor. The maximum is ω in one case and 2 in the other. Both bodies fail. They also cover a [partial application with three natural arguments](core/universes.md#when-three-or-more-arguments-matter). With index `f m (f i j)` and `f` the first projection, the domain has level ω. Applying `g` to `f 3 0` leaves a product at level 4. The consumer’s type still needs ω.
+
+#### Which dependencies must replay preserve?
+
+To check `g 0`, the checker needs a product it can expose, with the binder scoped over the codomain and each surviving dependency identified. If `.T` exposes only an opaque type and its universe, applying `g` fails. A missing body for a promised transparent dependency leaves any check that needs that body unresolved.
 
 Suppose a producer claims that `.T` lives in `$ { 1 }`. With `F = alwaysZero`, checking the claim can eliminate every occurrence of `F`, leaving the product `Nat -> $ { 0 }`. Reusing that judgment for the producer still depends on the definition that justified the reduction. If the next build supplies `id` for `F`, the product has level ω. The old claim fails even though the consumer with `H = alwaysZero` still checks at zero. If `F` is now an opaque assumption, its signature alone also cannot justify the old claim. [Dependencies of a source check](#when-a-discarded-expression-depends-on-an-import)
 
