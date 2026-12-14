@@ -176,6 +176,7 @@ cat >> SourceRun.agda <<'AGDA'
 
 module ImportClaims where
   badWitness unused badBody direct wrongDomain unusedDomain : Reading
+  aliasChain linkedAlias badAlias badLambda defined localProof nested : Reading
 AGDA
 ./proof-package --import-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
@@ -188,6 +189,27 @@ cat >> SourceRun.agda <<'AGDA'
 
   ignored-binder : checkReadingAt 1 unusedDomain (Pi (U 0) (U 1)) ≡ ready rejected
   ignored-binder = refl
+
+  aliased-proof : checkReadingAt 4 aliasChain identityType ≡ ready accepted
+  aliased-proof = refl
+
+  linked-alias : checkReadingAt 4 linkedAlias identityType ≡ ready accepted
+  linked-alias = refl
+
+  wrong-alias-level : checkReadingAt 4 badAlias identityType ≡ ready rejected
+  wrong-alias-level = refl
+
+  wrong-aliased-domain : checkReadingAt 4 badLambda identityType ≡ ready rejected
+  wrong-aliased-domain = refl
+
+  named-definition : checkReadingAt 4 defined identityType ≡ ready accepted
+  named-definition = refl
+
+  nested-let : checkReadingAt 4 localProof identityType ≡ ready accepted
+  nested-let = refl
+
+  nested-product : checkReadingAt 4 nested (Pi (U 0) identityType) ≡ ready accepted
+  nested-product = refl
 
   wrong-witness : checkReadingAt 3 badWitness (U 1) ≡ ready rejected
   wrong-witness = refl

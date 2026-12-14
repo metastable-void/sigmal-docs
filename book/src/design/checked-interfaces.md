@@ -552,7 +552,25 @@ Form 4 records a domain and a body. The [reader](../examples/proof-package.rs) t
 
 The reader keeps both written domains. The [replay test](../examples/check-identity-source.sh) checks the result against the independently declared identity type. Changing the first lambda’s domain to `[2, 1]` leaves every reference in scope but fails replay. Even a constant function returning `$ { 0 }` at the claimed type `$ { 0 } -> $ { 1 }` fails if the lambda declares its unused argument at `$ { 1 }`.
 
-This reader needs a visible product for each leading lambda. If it would have to unfold a type alias to find the next product, it reports incomplete replay. A checker with access to the transparent body can expose the product by conversion.
+#### A function type behind two aliases
+
+Keep the evidence above. Give the identity type a name `T`, then define `Alias` as `T`. The package now has two definitions and claims `[1, 1]`, a reference to `Alias`.
+
+```text
+["sigmal-proof", 1, "first", [], [],
+ [[[2, 1], [3, [2, 0], [3, [0, 0], [0, 1]]]],
+  [[2, 1], [1, 0]]],
+ [1, 1],
+ [4, [2, 0], [4, [0, 0], [0, 0]]]]
+```
+
+The reader follows the two transparent definitions to find the product. It copies only the codomain into the lambda annotation. Agda still checks both definitions, the original claim and the lambda’s written domains. Changing the declared universe of `T` to `[2, 0]` fails, as does changing the first lambda’s domain to `[2, 1]`.
+
+The same rule works for a definition, a local initializer and a lambda under another binder. Global references keep their declaration numbers until the reader prints them at the new binder depth. In the test with [two imports](#importing-another-package), import 0 contributes one definition before import 1 supplies `T` and `Alias`. The client’s claim `[16, 1, 1]` becomes `[1, 2]`, and `Alias` now refers to `[1, 1]`.
+
+The fixture [requires a body for every definition](#when-a-library-omits-a-definitions-body). It reports incomplete replay if finding a product requires looking up a local variable’s value or reducing an application.
+
+A copied codomain can contain more lambdas that need their own copies. For each term it prints, the fixture allows 128 nested calls and 262,144 visits to terms, counting each expanded numeral application as an extra visit. Exhausting either allowance leaves the proof unchecked.
 
 ### Importing another package
 
