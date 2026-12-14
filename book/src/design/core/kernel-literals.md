@@ -170,6 +170,21 @@ The [Agda fixture](../../examples/ScalarWitness.agda) checks the declaration of 
 
 This proof follows the steps for `validScalar`. The function checker alone treats the recursor as opaque. It can check `Holds.Yes` against the reduced type, but it cannot find these steps on its own.
 
+### Constructing a scalar and reading its number
+
+A text decoder that accepts U+E000 can build `Scalar.Make 0xE000 Holds.Yes`. A consumer can recover the number with an ordinary match.
+
+```sigmal
+number = \ (s : Scalar) -> Nat = ^ s { Make(n, _) => n; };
+number (Scalar.Make 0xE000 Holds.Yes)
+```
+
+The [family checker](../../examples/ScalarConstructor.agda) checks `Make` with `validScalar : Nat -> Bool` in scope. The predicate belongs to the surrounding scope, so `Scalar` itself takes no arguments. The checker can also derive the match before it knows how the predicate computes. For any `w : Holds (validScalar n)`, the arm of `number (Scalar.Make n w)` receives `n` and `w` and returns `n`.
+
+The [instantiation proof](../../examples/ScalarInstance.agda) substitutes the four inputs `Nat`, `Bool`, `Holds` and `validScalar` throughout the checked declaration, its constructor and its eliminator. For each number the reader accepts, the [application proof](../../examples/ScalarApplication.agda) checks that the expected type of the second argument to `Make` is exactly where the witness replay begins. The replay ends at the type of `Holds.Yes`. Conversion lets the checker use that witness at the original expected type.
+
+The fixture records this one conversion in the scope of the checked declarations. It uses the function checker for `Scalar.Make n`, the projection and the match arm, then supplies the argument with its conversion evidence. It covers the reader’s numeral for each scalar. An unknown `n : Nat` still requires a witness, since it could denote a surrogate.
+
 ## The terminator in a C string
 
 At the source boundary, the literal decoder supplies the payload bytes after processing escapes and encoding scalars. At the interface boundary, a compact `CString` supplies the complete terminated sequence. Both conventions represent the same checked value.

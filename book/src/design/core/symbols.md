@@ -244,6 +244,18 @@ The [natural-number check](../../examples/ScalarInstall.agda) supplies the same 
 
 The generated function takes a natural number. The caller must supply a [validated scalar number](kernel-literals.md#checking-a-scalar-number). Even an invalid number produces some tree, so the result alone cannot certify the input.
 
+#### From a checked scalar to a key payload
+
+A text key starts with a list of `Scalar` values. Its element encoder first [reads the number](kernel-literals.md#constructing-a-scalar-and-reading-its-number) from each value and then calls the tree builder. Write `Point` for the private tree type and `tree` for the builder.
+
+```sigmal
+encode = \ (s : Scalar) -> Point = tree (number s);
+```
+
+For `encode (Scalar.Make 0xE000 Holds.Yes)`, the match inside `number` selects the `Make` arm. The arm returns 0xE000. The builder therefore selects the upper tree at offset zero. The type of `Make` requires the witness even though the arm ignores it.
+
+The [Agda fixture](../../examples/ScalarPayload.agda) checks `encode` at `Scalar -> Point`. For each scalar the reader accepts, the proof follows the application to `tree`, uses the [constructor equation](../../examples/ScalarInstance.agda) inside its argument and finishes with the [tree calculation](#building-the-scalar-tree). The result is exactly the reader’s tree for that scalar.
+
 #### Encoding one byte
 
 The byte case needs a function from `Fin 256` to `Bits 8`. The key reader builds a tree from the byte’s numeric value. A Sigmal function can compute the same tree by matching on [the bounded index](../collections.md#indexing-a-vector-with-a-bounded-natural). Write `P` for `Bits 8`, `zeroBits` for eight zero digits and `bump` for an increment that keeps the low eight bits.
