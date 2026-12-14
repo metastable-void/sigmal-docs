@@ -553,6 +553,8 @@ The fixture checks both calls on the expanded empty strings. The same empty text
 
 All thirteen fields now have definitions in the same context. A [further substitution](core/kernel-literals.md#what-the-rational-test-needs-from-gcd) supplies the body of the rational validity test. Its [gcd implementation](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available) needs only the earlier natural-number declarations. The check still uses variables for declaration sites.
 
+A [client that takes a rational](core/kernel-literals.md#passing-a-rational-to-a-client) can check its function against the signature alone. After linking, the projected `Rat` type must also agree with the family and brand used to expand a literal such as `0.5`.
+
 #### Which sites supply the prelude brands?
 
 Suppose a provider exchanges the private numbers it uses for the brands of `Nat` and `Int`. A client that follows the new numbering still receives the original types. A client that keeps its old references now asks for the wrong brands. Checking only that the two numbers differ would miss this error.

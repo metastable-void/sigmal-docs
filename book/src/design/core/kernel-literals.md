@@ -193,7 +193,25 @@ The [separation proof](../../examples/ArithmeticSeparation.agda) expands local d
 
 Both `Make` and `Refl` start with a variable of known type. Each application substitutes the argument into the result type. The proof follows both calls, including any intervening conversions. Any derivation in this fragment must make the supplied and required witness types convert in the model. For 2/4 this would force the distinct Boolean constructors to convert.
 
-**The complete call with reflexivity has a type exactly for canonical pairs.** This result covers the displayed witness, constructor numerals and the prelude prefix through `Make`. Another comparison can reuse the rejection proof if every equality it admits in this prefix holds in the model. Extending the result to clients of the finished prelude, to other families or to Sigmal source requires further work.
+**The complete call with reflexivity has a type exactly for canonical pairs.** This result covers the displayed witness, constructor numerals and the prelude prefix through `Make`. Another comparison can reuse the rejection proof if every equality it admits in this prefix holds in the model.
+
+#### Passing a rational to a client
+
+A client can check an identity function using only the [thirteen-field prelude signature](../compile-units.md#checking-all-thirteen-exports-together). Passing a literal to it also requires the type of the expanded literal to agree with the actual `p.Rat` field.
+
+```sigmal
+p = .std.core.prelude;
+pass = \ (x : p.Rat) -> p.Rat = x;
+pass 0.5
+```
+
+The [client proof](../../examples/RationalClient.agda) checks `pass` with an unknown prelude record. It then substitutes the concrete record and supplies the core expansion of one half. In one projection step, `p.Rat` reduces to the same family applied to the same brand as the result of `Make`. The client needs no binding for `Make`.
+
+The prelude adds 29 declarations after `Make`. The [weakening proof](../../examples/PreludeArithmetic.agda) shifts references past them, including those in the four equations. This preserves the typing of a canonical literal. To show that the extra declarations cannot admit 2/4, the proof maps comparisons back to the earlier context. It replaces each new local definition with its body and maps each new parameter to a fixed raw term. This map only tests equality. Applying it to a shifted term recovers the original term exactly.
+
+With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators. The expanded literal never checks at `p.Nat` or `p.Int`. Their family heads differ from the head of `p.Rat`, even when the rational represents an integer. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
+
+This result uses the four equations inside applications, with inputs from the earlier arithmetic context. It leaves open what happens when conversion may also use those equations under binders or inside records. The fixture starts from the core expansion. Checking the translation from Sigmal source remains separate.
 
 ### When two signed pairs represent the same rational
 

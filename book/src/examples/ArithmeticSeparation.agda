@@ -82,11 +82,35 @@ interpret p (trans t u) = X.follows (interpret p t) (interpret p u)
 first : ∀ {A B : Set} → C.Both A B → A
 first (C.both x _) = x
 
-result : ∀ a {A B C D} → R.Pi A B ~ R.Pi C D → R._[_] B a ~ R._[_] D a
-result a {B = B} {D = D} e with X.products e
-... | C.both _ codomain = X.follows (X.reduces (D.equality (R.subSingle θ B a)))
-  (X.follows (D.substAll (R.single (R.sub θ a)) codomain)
-    (X.reduces (D.equality (sym (R.subSingle θ D a)))))
+module Spines (Γ : T.Context) (σ : R.Sub) {Source Rel : D.Env → R.Term → R.Term → Set}
+    (baseCase : ∀ {x y} → Source (T.env Γ) x y → X.Converts (R.sub σ x) (R.sub σ y))
+    (respects : ∀ {x y} → Rel (T.env Γ) x y → X.Converts (R.sub σ x) (R.sub σ y)) where
+  module H = T.Judgments Source
+  module K = T.Judgments Rel
+  _∼_ : R.Term → R.Term → Set
+  x ∼ y = X.Converts (R.sub σ x) (R.sub σ y)
+
+  result : ∀ a {A B C D} → R.Pi A B ∼ R.Pi C D → R._[_] B a ∼ R._[_] D a
+  result a {B = B} {D = D} e with X.products e
+  ... | C.both _ codomain = X.follows (X.reduces (D.equality (R.subSingle σ B a)))
+    (X.follows (D.substAll (R.single (R.sub σ a)) codomain)
+      (X.reduces (D.equality (sym (R.subSingle σ D a)))))
+
+  unique : ∀ {t A B} → C.Neutral t → Γ H.⊢ t ∶ A → Γ K.⊢ t ∶ B → A ∼ B
+  unique n (H.convert p _ e) q = X.follows (X.backwards (baseCase e)) (unique n p q)
+  unique n p (K.convert q _ e) = X.follows (unique n p q) (respects e)
+  unique () (H.table′ H.emptyRow) _
+  unique () (H.table′ (H.column _ _ _)) _
+  unique (C.variableHead i) (H.variable′ p) (K.variable′ q) =
+    X.reduces (D.equality (cong (R.sub σ) (T.lookupUnique p q)))
+  unique (C.applied {a = a} h) (H.apply′ {A} {B} f _) (K.apply′ {C} {D} g _) =
+    result a {A} {B} {C} {D} (unique h f g)
+
+  domain : ∀ {f x A B C E} → C.Neutral f → C.Neutral x →
+    Γ H.⊢ f ∶ R.Pi A B → Γ H.⊢ x ∶ C → Γ K.⊢ R.App f x ∶ E → C ∼ A
+  domain nf nx f x (K.convert t _ _) = domain nf nx f x t
+  domain nf nx f x (K.apply′ g y) =
+    X.follows (unique nx x y) (X.backwards (first (X.products (unique nf f g))))
 
 open W.Standard using (final; ctor; sound; answer; required; firstThree; yes; evaluate; Proves; accepts)
 open import FunctionNormalization using (absurd)
@@ -112,39 +136,24 @@ separate p = different (Emb.reflect (sub assign (At.W (flag true))) (sub assign 
 literal : Signed → Nat → R.Term
 literal p q = R.App (embed (ctor p q)) (embed At.w)
 
+fromDomain : ∀ p q → final true ~ required p q → Canonical p q
+fromDomain p q compared = sound p q (supply (answer p q) complete)
+  where
+    complete : final true ~ final (answer p q)
+    complete = X.follows compared (X.backwards (interpret refl (under (evaluate p q))))
+    supply : ∀ b → final true ~ final b → Proves b
+    supply true _ = yes
+    supply false e = absurd (separate e)
+
 -- A different comparison can use this rejection proof if each equality
 -- it admits in this prefix holds in the same interpretation.
 module Reject {Rel : D.Env → R.Term → R.Term → Set}
               (respects : ∀ {x y} → Rel site x y → x ~ y) where
-  module K = T.Judgments Rel
-
-  unique : ∀ {t A B} → C.Neutral t → Δ T.⊢ t ∶ A → Δ K.⊢ t ∶ B → A ~ B
-  unique n (T.convert p _ e) q = X.follows (X.backwards (interpret refl (ordinary e))) (unique n p q)
-  unique n p (K.convert q _ e) = X.follows (unique n p q) (respects e)
-  unique () (T.table′ T.emptyRow) _
-  unique () (T.table′ (T.column _ _ _)) _
-  unique (C.variableHead i) (T.variable′ p) (K.variable′ q) =
-    X.reduces (D.equality (cong (R.sub θ) (T.lookupUnique p q)))
-  unique (C.applied {a = a} h) (T.apply′ {A} {B} f _) (K.apply′ {C} {D} g _) =
-    result a {A} {B} {C} {D} (unique h f g)
-
-  domain : ∀ {f x A B C E} → C.Neutral f → C.Neutral x →
-    Δ T.⊢ f ∶ R.Pi A B → Δ T.⊢ x ∶ C → Δ K.⊢ R.App f x ∶ E → C ~ A
-  domain nf nx f x (K.convert t _ _) = domain nf nx f x t
-  domain nf nx f x (K.apply′ g y) =
-    X.follows (unique nx x y) (X.backwards (first (X.products (unique nf f g))))
+  open Spines Δ θ {D.In} {Rel} (plain refl) respects
 
   necessary : ∀ p q {A} → Δ K.⊢ literal p q ∶ A → Canonical p q
-  necessary p q t = sound p q (supply (answer p q) complete)
-    where
-      compared : final true ~ required p q
-      compared = domain (C.applied (C.applied (C.applied (C.variableHead 0))))
-        (C.applied (C.applied (C.variableHead 2))) (firstThree p q) yes t
-      complete : final true ~ final (answer p q)
-      complete = X.follows compared (X.backwards (interpret refl (under (evaluate p q))))
-      supply : ∀ b → final true ~ final b → Proves b
-      supply true _ = yes
-      supply false e = absurd (separate e)
+  necessary p q t = fromDomain p q (domain (C.applied (C.applied (C.applied (C.variableHead 0))))
+    (C.applied (C.applied (C.variableHead 2))) (firstThree p q) yes t)
 
 open Reject {Compare} (interpret refl) public using (necessary)
 
