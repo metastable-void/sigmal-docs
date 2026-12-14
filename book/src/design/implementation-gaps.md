@@ -99,7 +99,7 @@ The first profile’s [primitive signature](core/index.md#the-primitive-signatur
 
 Checking `Rat.Make` with `Refl` requires typed conversion using the generated equations for `Nat` and `Int`. The [record fragment alone](core/kernel-literals.md#why-the-record-checker-alone-stops-at-the-rational-test) leaves the first call to the natural recursor stuck.
 
-The [prelude origin check](compile-units.md#which-sites-supply-the-prelude-brands) accounts for all eleven direct site parameters in one checked context, including the test copy. It uses a pinned example profile. Starting from the empty context still requires evidence for the actual defining declarations and [witnesses for the site parameters](core/symbols.md#witnesses-for-the-site-parameters).
+The [prelude origin check](compile-units.md#which-sites-supply-the-prelude-brands) accounts for all eleven direct site parameters in one checked context, including the test copy. [Checked witnesses for all eleven sites](core/symbols.md#supplying-all-eleven-prelude-sites) preserve the prelude’s type and agree with the pinned example’s resolver. Starting from the empty context still requires checking the actual defining units, the family declarations and their generated eliminators.
 
 | Carrier or operation | What to check |
 | --- | --- |

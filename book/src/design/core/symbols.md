@@ -192,6 +192,18 @@ The proof applies this result to the [field comparison](kernel-records.md#from-f
 
 The witnesses belong to the proof. Clients still see an abstract site type. In particular, `X` and `Count` are distinct before substitution and identical afterward. Using this interpretation to decide arbitrary type comparisons would let a client pass a count as a site. The proof assumes [verified origins](../checked-interfaces.md#following-a-local-reference-across-imports) and leaves the runtime representation of symbols open.
 
+#### Supplying all eleven prelude sites
+
+The [prelude example](../compile-units.md#which-sites-supply-the-prelude-brands) uses one site for `Unit` and its value `unit`. It uses separate sites for `CString` and a copy with identical constructors. Can one choice of witnesses account for both cases?
+
+[PreludeWitnesses.agda](../../examples/PreludeWitnesses.agda) gives `X` the local definition `Count`. It gives each of the eleven site parameters a different numeral, counting positions from the end of the context. Each definition occupies the parameter’s original position, so later declarations still refer to the same entries. The proof checks the resulting context and shows that the prelude still has its thirteen-field type.
+
+Giving every site zero also passes the type check. In that case, the brand keys of `CString` and its copy convert even though the resolver finds two different origins.
+
+With the chosen numbering, **two brand keys convert exactly when the resolver decodes their references to the same origin**. The proof covers all twelve uses in the example. If two references have the same origin, they already use the same parameter. For the converse, unfold the definitions. The local symbol constructor still has a fixed head, so its final arguments must represent the same count. That count identifies one parameter and hence one origin.
+
+Clients must still see `X` as abstract. The fixture proves that exposing its definition would make the previously distinct types `X` and `Count` convert. The proof assumes the earlier declarations of the count type and its constructors, along with the prelude’s families and eliminators.
+
 #### Reading a key payload from a record
 
 Suppose `f` takes `x : A` and returns a value of type `B x`. Store `x` in a record with one field of type `A`. The call `f ((&{ payload = x; }).payload)` still checks at `B x`, even when the result type depends on the argument. The projection reduces to `x` in both the call and its result type.
