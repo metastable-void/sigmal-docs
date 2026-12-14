@@ -168,9 +168,32 @@ The fixture evaluates the left endpoint using the [bounded Euclidean calculation
 
 For inputs built from the signed and natural constructors, **this check succeeds exactly when the denominator is positive and the magnitudes are coprime**. A separate proof connects the bounded calculation to the mathematical gcd. If the checker accepted reflexivity at the false result, type uniqueness would force the two distinct Boolean constructors to convert.
 
-The full application checks under one additional assumption. Alongside ordinary record conversion, the checker must recognize the trace as a conversion between the two equality types. The existing [typing rules](../../examples/RawTyping.agda) then give the application type `Rat`. The rejection result above concerns the witness after evaluation. It says nothing about other ways a checker might compare the original types.
+#### Using the generated equations for conversion
 
-A full checker still needs to justify that conversion from the generated computation rules for `Nat` and `Int`. These fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
+How does reflexivity acquire the type that `Make` requires? The [conversion proof](../../examples/ArithmeticConversion.agda) starts with ordinary record conversion and adds four equations in the prelude prefix through `Make`. Two describe a natural-number fold with a constant result type. The other two describe the branches of `magnitude`.
+
+| Call | Result |
+| --- | --- |
+| `fold T z h Nat.Zero` | `z` |
+| `fold T z h (Nat.S n)` | `h n (fold T z h n)` |
+| `magnitude (Nonnegative n)` | `n` |
+| `magnitude (NegativeStep n)` | `Nat.S n` |
+
+The last two rows include the beta step that applies the selected branch to `n`. Each equation comes from a generated constructor step. Its inputs must already check in the arithmetic context, before `Eq`, `Refl`, `Rat` and `Make` enter scope. The proof shifts the variable references past those four declarations.
+
+In the second row, the step function receives both `n` and the fold on that same `n`. The [substitution proof](../../examples/ArithmeticAssignments.agda) recovers `n : Nat`, `z : T` and `h : Nat -> T -> T` from the call. It obtains `T : $ { 0 }` from the motive. The same checked substitution supplies both sides of the equation.
+
+The fixture closes ordinary record conversion and these four equations under symmetry, transitivity and application. This lets the proof replace the left endpoint inside `Eq`. The [application rule](../../examples/RawTyping.agda) then gives the complete call type `Rat`. The fixture adds no rule for using the new equations under a binder.
+
+#### Why another typing cannot admit 2/4
+
+The test for 2/4 returns `Bool.False`. Could another sequence of conversions still make the witness fit?
+
+The [separation proof](../../examples/ArithmeticSeparation.agda) expands local definitions and interprets the two eliminators and four constructors as [untyped functions](../../examples/ArithmeticModel.agda). In this interpretation, each equation follows from beta conversion. The interpretation leaves the heads of `Eq`, `Bool.True` and `Bool.False` unchanged. An equality that fails in this model cannot follow from those conversion rules.
+
+Both `Make` and `Refl` start with a variable of known type. Each application substitutes the argument into the result type. The proof follows both calls, including any intervening conversions. Any derivation in this fragment must make the supplied and required witness types convert in the model. For 2/4 this would force the distinct Boolean constructors to convert.
+
+**The complete call with reflexivity has a type exactly for canonical pairs.** This result covers the displayed witness, constructor numerals and the prelude prefix through `Make`. Another comparison can reuse the rejection proof if every equality it admits in this prefix holds in the model. Extending the result to clients of the finished prelude, to other families or to Sigmal source requires further work.
 
 ### When two signed pairs represent the same rational
 
