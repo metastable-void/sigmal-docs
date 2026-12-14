@@ -203,7 +203,28 @@ Start with the number in a [checked scalar](kernel-literals.md#replaying-text-an
 
 Within either tree, each choice covers consecutive numbers. If the left side has `k` values, a number below `k` goes left unchanged. A number at least `k` goes right with `k` subtracted. Both sides of a `Double` use the same function for the remaining digits. A singleton returns its sole constructor.
 
-The [Agda proof](../../examples/ScalarEncoding.agda) starts with any tree the reader can produce. Encoding its number recovers that tree, since the left side has rank below `k` and a right rank of `k + r` takes the right branch with remainder `r`. The reader preserves each scalar’s number, so the two encoders agree on every checked scalar and on every finite list in order. This proves the arithmetic. Checking the corresponding Sigmal function is a separate step.
+The [Agda proof](../../examples/ScalarEncoding.agda) starts with any tree the reader can produce. Encoding its number recovers that tree, since the left side has rank below `k` and a right rank of `k + r` takes the right branch with remainder `r`. The reader preserves each scalar’s number, so the two encoders agree on every checked scalar and on every finite list in order. The next example checks the branch decision in Sigmal.
+
+#### Choosing a subtree by structural recursion
+
+At a split with threshold `k`, suppose the left branch has already been written as an expression `x : X` using the original input. The right branch is a function `g : Nat -> X` of the remaining offset. With `X : $ { 0 }`, `x` and `g` in scope, the following function makes the choice.
+
+```sigmal
+cut = \ (k : Nat) -> Nat -> X = ^ k {
+    Zero => g;
+    S(i) => \ (m : Nat) -> X = ^ m {
+        Zero => x;
+        S(j) => cut i j;
+    };
+};
+cut
+```
+
+For example, `cut 2 5` reduces to `cut 1 4`, then `cut 0 3`, then `g 3`. At the boundary `cut 2 2` gives `g 0`. Just below it, `cut 2 1` gives `x`. In the last case the left branch still has the original input 1.
+
+The [checked term](../../examples/ScalarBranch.agda) uses the natural-number eliminator twice. The outer match returns a [function](type-system.md#a-recursive-call-with-a-changing-accumulator), so the recursive result for `i` already has type `Nat -> X`. The inner match applies that function to the predecessor `j`. Passing the inner recursive result instead fails because it has type `X`.
+
+For all numerals `k` and `n`, the two constructor steps and ordinary function application reduce `cut k n` to `x` when `n < k` and to `g (n − k)` otherwise. An unknown `k` leaves the outer match waiting. The proof describes the result without prescribing an evaluation order or a cost for computing it.
 
 #### Encoding one byte
 
