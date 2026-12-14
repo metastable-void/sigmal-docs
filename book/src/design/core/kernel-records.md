@@ -755,6 +755,14 @@ Equal sorted forms therefore witness exchange. Conversely, if the original terms
 
 These statements about exchange hold even on malformed input. For example, sorting `[(1, x), (0, z), (1, y)]` puts `0` first and keeps `x` before `y`. No exchange can reverse those two entries with key `1`. Projection at that key has no raw step. [Typing](#typing-the-projection-and-its-reduct) rejects the duplicate before a program can use the literal.
 
+### Can records change a comparison of function terms?
+
+Suppose two terms in the [finite function fragment](kernel.md) fail to convert. Could a checker that also understands records equate them? A conversion can run a projection step backwards, turning `t` into `(&{ item = t; }).item`. So even a comparison of two function terms can pass through a record.
+
+The [embedding proof](../../examples/FunctionEmbedding.agda) shows that both checkers give the same conversion judgment for the original terms in the original context. It keeps the annotations, parameters and [local definitions](kernel.md#comparing-terms-under-local-definitions). Looking up a variable, expanding a definition and substituting an argument all commute with this translation. Each typing derivation therefore carries over to the record checker.
+
+For the reverse direction of conversion, [reduce both terms forward](../../examples/RawExchange.agda) until they agree up to exchanges of literal entries. Every step from a translated function term comes from a step in the function fragment. Neither path can introduce a record, so there are no entries to exchange. The two paths already meet in the smaller fragment.
+
 ### Finding the record type behind an alias
 
 A checker about to project `r.item` needs a record declaration. Suppose the context binds `A : U 0`, defines `T = { item : A }` and then assumes `r : T`. The [type inspection fixture](../../examples/RecordHeads.agda) answers three questions about this context.

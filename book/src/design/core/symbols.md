@@ -172,6 +172,14 @@ Now replace each variable with its verified origin. This preserves every compari
 
 For [field names from two records](kernel-records.md#from-field-labels-to-kernel-conversion), the checker can build this context once it has resolved all the names. The proof starts with closed keys. It does not decide whether an open expression justifies a [generic projection](index.md#generic-projection-keys).
 
+#### Reading a key payload from a record
+
+Suppose `f` takes `x : A` and returns a value of type `B x`. Store `x` in a record with one field of type `A`. The call `f ((&{ payload = x; }).payload)` still checks at `B x`, even when the result type depends on the argument. The projection reduces to `x` in both the call and its result type.
+
+[RecordKeyPayloads.agda](../../examples/RecordKeyPayloads.agda) applies this argument to all four key constructors. Reading an empty scalar list from two differently named fields gives the same text key. Reading an empty byte list from a field of the same name gives a different key. More generally, the [record checker preserves the comparison](kernel-records.md#can-records-change-a-comparison-of-function-terms) of the original keys. The tags and payloads must agree, including the choice of site variable for a local key.
+
+The fixture starts with validated private payloads. Checking how `TextSym` and `BytesSym` obtain those sequences from the [public carriers](kernel-literals.md#replaying-text-and-byte-strings) remains open.
+
 #### Moving site references between comparisons
 
 Suppose one check uses the local keys `(A, B)`, another uses `(B, A)`, and a third uses `(C, B, A, A)`. In the [temporary contexts](kernel-records.md#from-field-labels-to-kernel-conversion) built for those lists, A has variable number 0, then 1, then 2. To reuse a term, look up A by its verified origin. Copying the number 0 into the last context would silently change A to C.
