@@ -26,7 +26,9 @@ roleAt (r ∷ rs) zero = r
 roleAt (r ∷ rs) (suc i) = roleAt rs i
 
 data Usage : Set where
-  transferred captured retained lent unavailable unsupported : Usage
+  transferred captured retained unavailable unsupported : Usage
+  -- Index of the binding that supplies the returned view's grant.
+  lent : Nat → Usage
 
 -- A pending application can hold the grant while its argument is checked.
 data Holder : Set where
@@ -43,24 +45,24 @@ useHandle success (atBinding owner) i with natEq i owner
 ... | yes _ = success
 ... | no _ = unavailable
 
--- The fixture keeps each shared view live for its explicit scope. Every
--- view refers to the one grant; pass requires exclusive ownership of it.
+-- A shared view blocks the move for its explicit scope. The fixture tracks
+-- one movable grant, so even an unrelated ambient view can block a move.
 moveFrom : List Role → Usage → Holder → Nat → Usage
 moveFrom [] success owner i = useHandle success owner i
 moveFrom (sharedHandle ∷ _) _ _ _ = unavailable
 moveFrom (_ ∷ rest) success owner i = moveFrom rest success owner i
 
--- tag ends its borrow on return; lend returns a shared view of the same grant.
-readFrom : Usage → List Role → Holder → Term → Usage
+-- tag ends its borrow on return. A lender here preserves the supplied grant.
+readFrom : (Nat → Usage) → List Role → Holder → Term → Usage
 readFrom result roles owner (var i) with roleAt roles i
-... | handle = useHandle result owner i
-... | sharedHandle = result
+... | handle = useHandle (result i) owner i
+... | sharedHandle = result i
 ... | _ = unsupported
 readFrom _ _ _ (node _ _) = unsupported
 
 takeOwner : Usage → Usage
 takeOwner transferred = transferred
-takeOwner lent = unavailable
+takeOwner (lent _) = unavailable
 takeOwner unavailable = unavailable
 takeOwner _ = unsupported
 
@@ -76,14 +78,14 @@ atPacket _ (node _ _) _ = unsupported
 -- Exercising cleanup of an owner left behind requires a larger fragment.
 leaveOwner : Usage → Usage
 leaveOwner retained = unsupported
-leaveOwner lent = unavailable
+leaveOwner (lent _) = unavailable
 leaveOwner result = result
 
 -- A saved handle is still the same grant, now held by a closure. In this
 -- fragment the closure accepts an independently available copyable token.
 enclose : Usage → Usage
 enclose transferred = captured
-enclose lent = unavailable
+enclose (lent _) = unavailable
 enclose unavailable = unavailable
 enclose _ = unsupported
 
@@ -94,19 +96,26 @@ invoke captured unavailable = unavailable
 invoke unavailable _ = unavailable
 invoke _ _ = unsupported
 
+-- A reference to the local view inherits its initializer's source.
+-- An outer source crosses the binder by dropping one de Bruijn index.
+leaveLocal : Usage → Usage → Usage
+leaveLocal source (lent zero) = source
+leaveLocal _ (lent (suc i)) = lent i
+leaveLocal _ result = result
+
 usage : ∀ {Γ t T} → List Role → Holder → Γ ⊢ t ∶ T → Usage
 usage roles owner (variable′ {i = i} _) with roleAt roles i
 ... | handle = moveFrom roles transferred owner i
 ... | packet = useHandle unsupported owner i
 ... | savedClosure = moveFrom roles captured owner i
 ... | copyable = retained
-... | sharedHandle = lent
+... | sharedHandle = lent i
 ... | _ = unsupported
 usage roles owner (apply′ {f = var i} {a = a} f x) with roleAt roles i
 ... | transferFn = takeOwner (usage roles owner x)
 ... | saveFn = enclose (usage roles owner x)
 ... | savedClosure = invoke (moveFrom roles captured owner i) (usage roles inCallable x)
-... | borrowFn = readFrom retained roles owner a
+... | borrowFn = readFrom (λ _ → retained) roles owner a
 ... | lendFn = readFrom lent roles owner a
 ... | moveField = atPacket roles a (moveFrom roles transferred owner)
 ... | copyField = atPacket roles a (λ _ → retained)
@@ -115,8 +124,8 @@ usage roles owner (apply′ {f = node _ _} f x) = invoke (usage roles owner f) (
 usage roles owner (let′ a x t) with usage roles owner x
 ... | transferred = leaveOwner (usage (handle ∷ roles) (atBinding 0) t)
 ... | captured = leaveOwner (usage (savedClosure ∷ roles) (atBinding 0) t)
-... | lent = usage (sharedHandle ∷ roles) (underBinder owner) t
-... | retained = usage (copyable ∷ roles) (underBinder owner) t
+... | source@(lent _) = leaveLocal source (usage (sharedHandle ∷ roles) (underBinder owner) t)
+... | retained = leaveLocal unavailable (usage (copyable ∷ roles) (underBinder owner) t)
 ... | unavailable = unavailable
 ... | unsupported = unsupported
 usage roles owner (convert t _ _) = usage roles owner t
@@ -301,7 +310,7 @@ module Reexport where
 
   publish : Contract → Result → Role
   publish owned (checked transferred) = transferFn
-  publish shared (checked lent) = lendFn
+  publish shared (checked (lent 0)) = lendFn
   publish _ _ = other
 
   types = Partial.types
@@ -374,6 +383,33 @@ module Reexport where
 
   moveAfterBoth : client shared (var 4) afterBoth ≡ checked transferred
   moveAfterBoth = refl
+
+  -- Returning r through v still names h at index 1 in the client.
+  throughBoth : client shared (var 4) (withViews (var 0)) ≡ checked (lent 1)
+  throughBoth = refl
+  outerSource : client shared (var 4) (withViews (App (var 2) (var 3))) ≡ checked (lent 1)
+  outerSource = refl
+  afterTag : client shared (var 4)
+    (Let (var 5) (App (var 3) (var 1)) (App (var 1) (var 2))) ≡ checked (lent 1)
+  afterTag = refl
+
+  -- A second view has the right type but comes from outside the function.
+  ambient = param types (var 0)
+  otherView = Lam (var 1) (var 2) (var 1)
+  unrelated = checkFunction shared ambient (sharedHandle ∷ []) (var 1) otherView
+  otherSource : unrelated ≡ checked (lent 1)
+  otherSource = refl
+  wrongSource : publish shared unrelated ≡ other
+  wrongSource = refl
+
+  -- Saving the outside view cannot hide its source or taint a return of h.
+  viaLocal : Nat → Role
+  viaLocal i = publish shared (checkFunction shared ambient (sharedHandle ∷ []) (var 1)
+    (Lam (var 1) (var 2) (Let (var 2) (var 1) (var i))))
+  savedAmbient : viaLocal 0 ≡ other
+  savedAmbient = refl
+  ownFormal : viaLocal 1 ≡ lendFn
+  ownFormal = refl
 
   -- local = pass h; access local. Only an owned result can leave this scope.
   takeLocal = Let (var 4) (App (var 2) (var 1)) (App (var 1) (var 0))

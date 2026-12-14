@@ -394,9 +394,18 @@ The script also checks a client that returns `forward h` directly. If `access` t
 
 The original client’s `pass (forward h)` has type `H` in both cases. Only the owner can pass the usage check at `pass`. Changing the wrapper body to `access (access h)` transfers the same grant twice in succession under the owning contract. Changing it to `access access` fails ordinary typing.
 
+A wrapper must also name the right source. Consider a producer with an outer view and a parameter `h` of the same type.
+
+```sigmal
+forward = \ (H : $ { 0 }) (outer : H) (h : H) -> H = outer;
+forward
+```
+
+The source reader and core checker accept the unit. After the caller supplies `H` and `outer`, the remaining function has type `H -> H`. The result comes from `outer`. A promise that it comes from `h` must hold even when those two views have different owners. The [usage check](../examples/HandleTransfer.agda) records which binding supplies the returned view. Saving `outer` in a local binding and returning that binding still names `outer`. Saving it and returning `h` passes.
+
 #### Lending a view again
 
-Suppose `forward` borrows its argument and returns a shared view. Here the second call lends the first view again.
+Suppose `forward` returns a shared view of the grant supplied by its argument. The caller tries to move `h` while the second view is live.
 
 ```sigmal
 v = forward h;
@@ -405,9 +414,18 @@ u = pass h;
 tag r
 ```
 
-The [Agda check](../examples/HandleTransfer.agda) rejects the move into `u`. If only `tag r` leaves the views’ scope, the caller can then move `h`.
+The [Agda check](../examples/HandleTransfer.agda) rejects the move into `u`. If only `tag r` leaves the views’ scope, the caller can then move `h`. What if the caller returns `r` itself?
 
-The [Rust caller model](../examples/usage-contracts.rs) holds a loan on `h` for `v` and a loan on `v` for `r`. The caller can read through `r`, release `r`, release `v`, then move `h`. Releasing `v` first would require evidence that `r` can rely directly on the original grant.
+The caller checks the source named by the second call’s usage contract. The ordinary type `H -> H` alone cannot determine the lifetime.
+
+| Source of `r` | Can `r` outlive the binding `v`? |
+| --- | --- |
+| The grant already held through `v` | Yes, while the original grant from `h` stays live. |
+| The local handle `v` itself | No. A live child still needs that handle. |
+
+In the Agda example, `forward` preserves the supplied grant. The checker follows `r` to `v` and then to `h`. The caller can return `r` from the inner scope while keeping `h` borrowed.
+
+The [Rust caller model](../examples/usage-contracts.rs) checks the second case by taking a loan on the binding `v`. The caller can release `r`, release `v`, then move `h`. If one branch returns a child of its local `v`, the join fails even if the other branch borrows directly from `h`. A [pending read](region-borrows.md#when-a-pending-operation-releases-a-borrow) through `v` also blocks scope exit. Returning `v` itself under the name `r` passes because that move carries the existing loan on `h`.
 
 #### Returning an action that holds a loan
 

@@ -816,6 +816,8 @@ sed 's/= access h;/= access access;/' "$handle" > wrong.sigmal
 printf '\nmodule HandleUnits where\n' >> SourceRun.agda
 emit original "$examples/handle-access.sigmal"
 emit wrapper "$handle"
+sed 's/(access : H -> H)/(outer : H)/; s/= access h;/= outer;/' "$handle" > outer.sigmal
+emit outside outer.sigmal
 emit twice twice.sigmal
 emit wrong wrong.sigmal
 emit client "$examples/handle-client.sigmal"
@@ -865,7 +867,12 @@ cat >> SourceRun.agda <<'AGDA'
   lends : forward R.shared shared wrapper ≡ H.lendFn
   lends = refl
 
-  borrowed : checkWrapper R.owned shared wrapper ≡ H.checked H.lent
+  -- Opening the two outer binders exposes exactly the rejected producer.
+  outsideType = Pi (U 0) (Pi (var 0) (Pi (var 1) (var 2)))
+  outsideBody : exportedBody 2 outsideType outside ≡ just R.otherView
+  outsideBody = refl
+
+  borrowed : checkWrapper R.owned shared wrapper ≡ H.checked (H.lent 0)
   borrowed = refl
 
   different : forward R.owned shared wrapper ≡ H.other
@@ -901,7 +908,7 @@ cat >> SourceRun.agda <<'AGDA'
   returnsOwner : consume (forward R.owned owned wrapper) actionClient ≡ H.checked H.transferred
   returnsOwner = refl
 
-  returnsView : consume (forward R.shared shared wrapper) actionClient ≡ H.checked H.lent
+  returnsView : consume (forward R.shared shared wrapper) actionClient ≡ H.checked (H.lent 1)
   returnsView = refl
 AGDA
 agda --no-libraries -Werror SourceRun.agda

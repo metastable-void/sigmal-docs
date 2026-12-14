@@ -1086,6 +1086,31 @@ mod tests {
     }
 
     #[test]
+    fn a_child_cannot_outlive_a_local_view() {
+        let lend = contract(&[borrow(Shared)], &[(0, Shared)]);
+        let start = owner(&["h"]);
+        let (parent, _) = start.call(&lend, &["h"], "v").unwrap();
+        let (direct, _) = start.call(&lend, &["h"], "r").unwrap();
+        let (child, _) = parent.call(&lend, &["v"], "r").unwrap();
+        assert_eq!(child.join(&direct).unwrap_err(), "a live loan outlasts its owner");
+        assert_eq!(direct.join(&child).unwrap_err(), "a live loan outlasts its owner");
+        // A dropped ticket still needs the local view until completion.
+        let mut start_read = lend.clone();
+        start_read.success.retains[0].until = Until::Completion;
+        let (busy, _) = parent.call(&start_read, &["v"], "ticket").unwrap();
+        assert_eq!(busy.join(&start).unwrap_err(), "a live loan outlasts its owner");
+
+        // Returning v itself transfers its existing loan on h to r.
+        let mut returned = parent;
+        returned.rename("v", "r").unwrap();
+        let mut joined = returned.join(&direct).unwrap();
+        assert_eq!(joined, direct);
+        assert!(joined.release("h").is_err());
+        joined.release("r").unwrap();
+        joined.release("h").unwrap();
+    }
+
+    #[test]
     fn a_closure_holds_what_it_captures() {
         // `twice f h` runs `f` two times on a shared borrow of `h`.
         let mut twice = contract(&[borrow(Shared), borrow(Shared)], &[]);
