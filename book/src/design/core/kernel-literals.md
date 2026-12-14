@@ -226,11 +226,27 @@ For the numeral, the reader supplies a significand *m* and the number of decimal
 | `5e-1` | (5, 1) | 5/10 | 1/2 |
 | `0.6` | (6, 1) | 6/10 | 3/5 |
 
-The replay represents the bindings of `p` and `pass` as two nested `Let` terms. The expanded literal refers to earlier declarations, so its variable indices increase by two. Agda proves that substituting both definitions restores the original literal. The application then takes one beta step to the exact expansion of the expected pair. The application and its result both check at the projected `Rat` type. The proof of reduction covers the two `Let` terms too. Their typing remains open.
+The replay represents the bindings of `p` and `pass` as two nested `Let` terms. The expanded literal refers to earlier declarations, so its variable indices increase by two. Agda proves that substituting both definitions restores the original literal. The application then takes one beta step to the exact expansion of the expected pair.
 
 Changing either projection, the body or the callee breaks the match with this identity. So does naming the parameter `p` and projecting `p.Rat` in the result type. These tests detect a change to the function. They leave the typing of the changed program open.
 
 The Rust test compares its output byte for byte with the [cases Agda checks](../../examples/RationalExamples.agda). Only the reader distinguishes `5e-1` from `0.5`. The proof relies on the reader for tokenization, name resolution and decimal parsing. This fixture uses ASCII word names, 0 ≤ *m* ≤ 255 and 0 ≤ *k* ≤ 2. Sigmal places no such bounds on rational literals.
+
+#### Checking both bindings before inlining
+
+In `pass 0.5`, the nearest binding is `pass`. Its argument type mentions `p`, one position further out. Inlining first would hide which definition supplied the identity. It could even erase an unused definition before anyone checked it.
+
+The [binding proof](../../examples/RationalBindings.agda) checks the prelude signature in an empty context and uses it to check the binding of `p` in the assembled prelude. With `p` in scope, it checks the signature and body of `pass`. The proof compares the resolved function and the callee with the expected terms before it substitutes either definition.
+
+At the call, the number of declarations since `Make` has grown from 29 to 31. Shifting the literal by 29 and then past the two bindings gives the same term as shifting it by 31. To compare the argument type with `p.Rat`, the proof unfolds `p` past the binding of `pass` and projects field 2. Both types now name the same branded family.
+
+The [conversion rule](../../examples/ArithmeticConversion.agda) for a generated equation names the environment where it applies. For the unit with both bindings, the proof uses `Body.J`. Its four equations apply in the body, with 31 declarations after `Make`. Neither binding needs these equations to check its own definition.
+
+**In this judgment the unit has a type exactly when the expanded pair is canonical.** For a canonical pair, the argument proof gives a typing of the call. Two uses of the ordinary `Let` rule give the whole unit type `p.Rat` with the concrete prelude substituted for `p`.
+
+For the converse, any conversion at the outside of a `Let` still requires a typing of that `Let`. The proof peels off such conversions and follows each binding into its body. At the application it recovers the typing of the argument. The [canonicality proof in that context](../../examples/PreludeArithmetic.agda) rules out `2/4` regardless of the proposed type for the unit.
+
+The [inlined client](#passing-a-rational-to-a-client) and its result check separately in `Installed.J`, where the equations apply 29 declarations after `Make`. Both derivations give the same result type. A general proof of preservation under inlining would need to relate those uses of the equations across contexts.
 
 ### When two signed pairs represent the same rational
 
