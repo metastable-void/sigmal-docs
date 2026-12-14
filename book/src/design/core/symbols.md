@@ -231,7 +231,9 @@ The digits here stand for trees. Each zero byte occupies its own list position. 
 
 The [composition proof](../../examples/ByteSequence.agda) covers every finite list built with the public constructors. At each `Cons`, the call left by the list traversal has the same bound and argument as the call in the single-byte proof. Replace that call with the reader’s tree for the head, then apply the induction hypothesis to the tail. The final comparison includes the tag.
 
-This proof starts with the list in `ByteString.octets`. It joins the computation steps of two separately checked functions. A complete `BytesSym` still needs a single typing derivation that includes the branded field projection and both functions. `TextSym` also needs a checked scalar encoder.
+The [type check](../../examples/ByteListTyping.agda) starts with the list in the `octets` field of a `ByteString`. The [arguments](../../examples/ByteArguments.agda) supply `Fin 256`, the checked function `digits 256`, the private list operations and the byte tag. The checker substitutes these arguments through the declarations of `List`, `Nil`, `Cons` and the derived eliminator in order. The function in the computation proof then checks at `List (Fin 256) -> Sym`.
+
+The two checks answer different questions. The type allows a function that reverses the bytes. The computation proof requires the same key as the reader, in the original order. Neither check starts with the branded wrapper. A complete `BytesSym` still needs to project `octets` and pass it to this function in one checked definition. `TextSym` also needs a checked scalar encoder.
 
 #### Moving site references between comparisons
 

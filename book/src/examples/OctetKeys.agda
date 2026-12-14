@@ -5,13 +5,14 @@ module OctetKeys where
 open import Agda.Builtin.Sigma using (Σ; _,_; fst)
 open import Agda.Builtin.Nat using (_+_)
 open import FunctionTerms
-open import FunctionTyping using (Context; param)
-open import FamilyConstructors using (Result; ready; invalid; _>>=_; mapList)
-open import RecordFieldComparison using (done)
+open import FunctionTyping using (Context; param; _⊢_∶_)
+open import FamilyConstructors using (Result; ready; _>>=_; mapList) renaming (invalid to bad)
+open import RecordFieldComparison using (done; Attempt; invalid; pending)
 open import NumberDeclarations using (numbers; natKey)
 open import ResolvedKeyConversion using (up)
 open import KeyPayloads using (zeros; instanceAt; value)
 import InterfaceSubstitution as I
+open import FunctionChecking using (Judgment; yes; no; incomplete; module ReplayEvidence)
 import FinEncoding as F
 import DigitCases as D
 open import FunctionConversion using (stay)
@@ -49,20 +50,48 @@ under (suc n) = liftS inner (under n)
 args = var 0 ∷ var 1 ∷ var 2 ∷ var 3 ∷ mapList (up 4) values
 σ = I.images args
 
-verify : Context → Result I.Verdict
-verify Γ@(param (param (param (param _ f) a) b) e) =
+target : Context → Result Context
+target (param (param (param (param _ f) a) b) e) =
   let family = param prefix (sub images f)
       first = param family (sub (under 1) a)
       next = param first (sub (under 2) b)
-      target = param next (sub (under 3) e)
-  in ready (I.verdict (I.replay 8 Γ target F.claim F.fold args))
-verify _ = invalid
+  in ready (param next (sub (under 3) e))
+target _ = bad
 
-install : Result I.Verdict
-install = F.R.prepare >>= F.Client.instantiate >>= λ source → verify (F.Client.Instance.context source)
+get : Result Context → Context
+get (ready Δ) = Δ
+get _ = FunctionTyping.nil
 
-installed : install ≡ ready I.passes
-installed = refl
+src = F.R.prepare >>= F.Client.instantiate >>= λ c → ready (F.Client.Instance.context c)
+source = get src
+client = get (target source)
+
+-- Check both declarations succeeded before using their contexts below.
+present : Result Context → Result I.Verdict
+present (ready _) = ready I.passes
+present _ = bad
+
+generated : present (src >>= target) ≡ ready I.passes
+generated = refl
+
+obtain : ∀ {P : Set} (a : Attempt P) → I.verdict a ≡ I.passes → P
+obtain (done p) _ = p
+obtain invalid ()
+obtain pending ()
+
+-- Keep the typing derivation so a client can apply the checked function.
+install = I.replay 8 source client F.claim F.fold args
+acceptedFold : I.verdict install ≡ I.passes
+acceptedFold = refl
+
+term : ∀ {E Γ A t} (j : Judgment E (ReplayEvidence.Interface Γ A t)) →
+       outcome j ≡ accepted → Γ ⊢ t ∶ A
+term (yes i) _ = ReplayEvidence.Interface.resultTerm i
+term (no _) ()
+term (incomplete _) ()
+
+installed : client ⊢ sub σ F.fold ∶ sub σ F.claim
+installed = obtain install acceptedFold
 
 -- Transport both endpoints of a digit computation into the Fin client.
 placed : Term → Term

@@ -5,15 +5,17 @@ module ByteSequence where
 open import Agda.Builtin.Sigma using (fst)
 open import FunctionTerms
 open import FamilyConstructors using (mapList)
-open import KeyPayloads using (instanceAt; octet; seq; nil)
+open import FunctionTyping using (_⊢_∶_)
 open import ResolvedKeyConversion using (up; module Read)
 import InterfaceSubstitution as I
 import SequenceKeys as S
 import FinEncoding as F
 import OctetKeys as O
+import ByteArguments as B
+import ByteListTyping as T
 open import OptionWire using (Byte; Fin)
 open import IntegerConversions using (magnitude)
-open import KeyPayloadTyping using (key; sequence; module Literals)
+open import KeyPayloadTyping using (sequence; module Literals)
 open import ClosedSymbols using (bytes)
 import FiniteSums as D
 import DigitCases as C
@@ -28,11 +30,8 @@ module Combine (δ : Sub) (z : Term)
   bound = F.Calculation.numeral δ z 256
   element = App (App (δ 3) (δ 9)) bound
   encode = App (sub δ F.fold) bound
-  brand = App (up 25 (instanceAt 12)) (var 4)
-  args = var 0 ∷ var 1 ∷ var 2 ∷ var 3 ∷ up 25 (instanceAt 13) ∷
-         up 25 (App (var 1) octet) ∷ up 25 (nil octet) ∷ up 25 (seq octet) ∷
-         up 5 encode ∷ up 25 octet ∷ up 5 element ∷ brand ∷ up 25 key ∷ []
-  σ = I.images args
+  inputs = I.images (B.values (up 1 element) (up 1 encode))
+  σ = liftS inner (liftS inner (liftS inner (liftS inner inputs)))
 
   positions : List Byte → List Term
   positions = mapList (λ i → up 5 (F.Calculation.position δ z i))
@@ -57,3 +56,6 @@ module Combine (δ : Sub) (z : Term)
   agrees xs = follow (traverse (S.Calculation.tagged σ (positions xs))) (apply stay (contents xs))
 
 module Proof = Combine O.σ O.zeroNat O.folded O.agrees
+
+typed : T.Applied.dst ⊢ sub Proof.σ S.adapter ∶ sub Proof.σ S.claim
+typed = T.Applied.typed
