@@ -1006,6 +1006,18 @@ For each body, [infer its type](../../examples/WrapperInference.agda) with `z` s
 
 With `n` occurrences there can be `2^n` choices. This finite search specifies which replays exist for **one fixed call and assignment**. An implementation can use a cheaper way to find a witness. The fixture tries replacement first and moves to the next choice only after a rejection. Exhausting a limit leaves the search unfinished. A completed rejection rules out every body for this step. Other constructor steps or a different order of reductions could still establish conversion.
 
+#### Computing a field from a direct call
+
+The [direct projection checker](../../examples/WrapperCall.agda) takes `call.item` and computes both the type and the value. The checked wrapper declaration fixes the level, brand and constructor. The caller supplies the record type `R` and the checked step for the generated eliminator. An ordinary parameter with the eliminator’s type has no such computation rule.
+
+1. Recover the payload from the last argument of `Wrap`. The argument sits under one extra binder for the eliminator. Undo that shift, then reconstruct the **whole call** and compare it with the submitted receiver. Every genuine call yields its original payload. An argument that refers to the extra binder fails reconstruction.
+2. Infer the type of `z.item` for a fresh `z : R`. Check the recovered assignment and use it on both sides of the constructor step. This checks the whole payload, including fields the projection never reads.
+3. Substitute the selected branch for `z`. Normalize the resulting type, check the projected value at that type and normalize the value. Both reductions use ordinary record conversion.
+
+With the [two payloads above](#when-the-constructor-step-also-appears-in-the-type), the same field yields `x : A` in one call and the identity function at `A -> A` in the other. For this receiver and the body `z.item`, a separately checked answer is valid exactly when its type and value both convert to the computed ones.
+
+The [decision procedure](../../examples/RecordDecisions.agda) can run the fixture’s `projection` plan to completion. A rejection rules out a replay with this direct projection body. An alias can hide the receiver, and the answer may expose another constructor step. The proof covers one step followed by record reduction.
+
 ### Destructuring at a fixed brand
 
 For a nominal record with underlying record type `R`, let `payload u` abbreviate elimination on `u` at its checked family and brand. The motive returns `R` and the sole branch returns its payload argument. On a wrapped record `r`, this reduces to `r`. For an unknown `u`, `payload u` still has type `R`. A field projection elaborates to `(get (payload u) k)`. A wildcard binds its right-hand side once and expands to these same field projections. Dependent fields use projections from that same payload. For fields `A : U 0` and `x : A`, the extracted `x` has type `(get (payload u) A)`.

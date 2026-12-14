@@ -39,7 +39,7 @@ module AtStep {i} (step : At.Checked i) (R r : Term) where
                 Trace e B t T u → Trace e C t T u
   replaceType b p =
     let a = inputs p
-        a′ = given (left a) (right a) b (answer a)
+        a′ = given (frame (left a) (right a) b) (answer a)
     in via (subject p) a′ (unique (valid a′) (reduced a′) (Replay.atRequest p)) (values p)
 
   HasTrace : Term → Term → Term → Term → Set

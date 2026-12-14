@@ -63,6 +63,6 @@ steps : ∀ {Γ t u T} → Valid Γ → Γ ⊢ t ∶ T → Steps t u → In (env
 steps g t stop = self g t
 steps g t (p then ps) = compose (equation g t p) (steps g (preserve g t p) ps)
 
-resultEq : ∀ {Γ T i x} → Valid Γ → Γ ⊢ T ∶ U i → Steps (sub (expand (env Γ)) T) x →
-           In (env Γ) T x
+resultEq : ∀ {Γ t T x} → Valid Γ → Γ ⊢ t ∶ T → Steps (sub (expand (env Γ)) t) x →
+           In (env Γ) t x
 resultEq g a ps = compose (unfold g a) (steps g (substitute (assignment g) a) ps)

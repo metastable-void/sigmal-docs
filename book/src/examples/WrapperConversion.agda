@@ -68,15 +68,14 @@ module Through {i} (step : At.Checked i) (R r : Term) where
   open Instance step R r hiding (inputs)
 
   -- The same substitution installs the caller and the selected branch.
-  record Inputs (B t T u : Term) : Set where
-    constructor given
+  record Frame (B t : Term) : Set where
+    constructor frame
     field
       left : Import source (var 2) (embed W.lhs) target args row
       right : Interface source (var 2) (embed W.rhs)
       body : Interface (param target row) B t
-      answer : Interface target T u
 
-    valid = contextOK answer
+    valid = Import.target left
     l = argument valid (Import.requested left)
     σ′ = assignment (contextOK right) valid (Import.inputs left)
     installed : target ⊢ branch ∶ row
@@ -91,6 +90,13 @@ module Through {i} (step : At.Checked i) (R r : Term) where
     originalType = atLevel _ (substitute l (formation (resultType body)))
     reducedType : Formed target (B [ branch ])
     reducedType = atLevel _ (substitute h (formation (resultType body)))
+
+  record Inputs (B t T u : Term) : Set where
+    constructor given
+    field
+      start : Frame B t
+      answer : Interface target T u
+    open Frame start public
 
   -- The only change to the body and its type is the receiver step.
   record Trace (e B t T u : Term) : Set where
@@ -119,13 +125,17 @@ module Through {i} (step : At.Checked i) (R r : Term) where
     atRequest : target ⊢ t [ branch ] ∶ T
     atRequest = convert (reduced (inputs p)) (formation (resultType (answer (inputs p)))) (types p)
 
+  install : ∀ {B t} → Plan (Interface (param target row) B t) → Plan (Frame B t)
+  install checkBody =
+    require (plan source (var 2) (embed W.lhs) target args row) Frame.left λ l′ →
+    require (Rules.replay source (var 2) (embed W.rhs)) Frame.right λ h′ →
+    require checkBody Frame.body λ b → prove (frame l′ h′ b)
+
   prepare : ∀ B t T u → Plan (Inputs B t T u)
   prepare B t T u =
-    require (plan source (var 2) (embed W.lhs) target args row) left λ l′ →
-    require (Rules.replay source (var 2) (embed W.rhs)) right λ h′ →
-    require (Rules.replay (param target row) B t) body λ b →
-    require (Rules.replayIn (Import.target l′) T u) answer λ v →
-    prove (given l′ h′ b v)
+    require (install (Rules.replay (param target row) B t)) start λ f →
+    require (Rules.replayIn (Frame.valid f) T u) answer λ v →
+    prove (given f v)
 
   replayTrace : ∀ e B t T u → Check (Trace e B t T u)
   replayTrace e B t T u =
