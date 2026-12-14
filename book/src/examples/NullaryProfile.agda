@@ -150,7 +150,7 @@ higher : shape (λ k → coreDecl (bind (var 1) (result (U 1))) 1 (keyed k nulla
 higher = refl
 
 module WithKeys where
-  open import FunctionTyping using () renaming (local to define)
+  open import FunctionTyping using (Context) renaming (local to define)
   open import FunctionNormalization using (Outcome; outcome; accepted; rejected; module WithBudget)
   open import ClosedSymbols using (local)
   open import FunctionTerms using (ren)
@@ -160,15 +160,16 @@ module WithKeys where
   open import KeyPayloadTyping using (key)
 
   -- Bind Sym to the checked key family applied to its payloads and the site type.
-  start = define (ctx 2) (U 0) (up 2 key)
-
-  replay : Term → Term → Attempt (Result Outcome)
-  replay A a =
+  declarations : Nat → Attempt (Result Context)
+  declarations n =
     andThen (Initial.label (spell "False")) λ f →
     andThen (Initial.label (spell "True")) λ t →
     andThen (Initial.label (spell "unit")) λ u →
-    done (contextAfter 1 start (pair 0 f t ∷ one 3 u ∷ []) >>= λ Δ →
-      ready (outcome (WithBudget.replay 1 Δ A a)))
+    done (contextAfter 1 (define (ctx n) (U 0) (up n key)) (pair 0 f t ∷ one 3 u ∷ []))
+
+  replay : Term → Term → Attempt (Result Outcome)
+  replay A a = andThen (declarations 2) λ ds → done (ds >>= λ Δ →
+    ready (outcome (WithBudget.replay 1 Δ A a)))
 
   -- Slots 0 through 5 hold unit, Unit, True, False, Bool and Sym. Sites follow at 6 and 7.
   x = up 6 (Read.term 2 (local first))

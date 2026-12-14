@@ -57,6 +57,23 @@ Suppose a producer puts `NegativeStep` first in its table and `Nonnegative` seco
 
 Test the consumer with two values. It must read zero as nonnegative with payload 0 and −1 as negative with payload 0. Exchanging the references still gives well-typed `Int` values, but changes both results. For example, the numerator of −1/2 then becomes zero, and the rational decoder rejects 0/2. The fixture uses Agda’s signed constructors to model the values. When each sign has a fixed reference and the payload passes through unchanged, the two observations determine correct decoding for *every* signed payload. The [package examples](../checked-interfaces.md#where-the-integer-encoding-changes) show why the negative case needs one more unit of magnitude before its payload switches to bytes. [Agda’s integer type](https://agda.readthedocs.io/en/v2.8.0/language/built-ins.html#integers)
 
+### Checking a signed value against a request
+
+Suppose a client asks for −2. Its request names `NegativeStep` and supplies the natural number `S Zero`. Both `NegativeStep (S Zero)` and `Nonnegative (S Zero)` have type `Int`. Only the first has the requested value.
+
+The [declaration test](../../examples/NumberDeclarations.agda) starts with the [symbol type and the Boolean and unit families](kernel-inductives.md#checking-both-families-with-a-definition-of-sym). It keeps the site type abstract and reserves two more site variables for the numeric brands. It checks the natural-number family and binds `Nat` to that family applied to the designated natural-number brand. Both signed constructors take one field of this fixed type.
+
+The client lists `Nonnegative` first. The producer lists `NegativeStep` first. The checker [matches the keys](kernel-inductives.md#comparing-separately-declared-families) before comparing the two values.
+
+| Producer supplies | Result |
+| --- | --- |
+| Its first constructor applied to `S Zero` | Matches −2 |
+| Its second constructor applied to the same argument | Checks at `Int` but gives +1, so the value differs |
+| Its first constructor at the natural-number brand | Fails at the requested signed type |
+| Its first constructor at the signed brand, with both `S` and `Zero` at the signed brand too | The argument fails at the required `Nat` type |
+
+A producer could make the last example check locally. Write `N` for the underlying natural-number family and `b` for the signed brand parameter. Change the field type of both signed constructors from `Nat` to `N b`. Now the producer accepts the argument. The client still rejects the declarations because `N b` does not convert to the fixed `Nat` under the parameter `b`.
+
 ## Rational examples
 
 At expected type `Rat`, the source literals `0.5` and `0.50` both produce the payload (1, 2). A purported canonical payload (2, 4), (0, 7), or (1, 0) fails validation. An ordinary checked function can of course compute one half from two and four using the arithmetic declared by its library.

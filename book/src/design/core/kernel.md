@@ -45,7 +45,9 @@ Replacing the whole client by `$ { .numbers.other }` fails at the level operand.
 
 An independent checker can compare the resolved declarations under the assumption `Sym : U 0`. It needs the profile’s resolved natural-number site, distinct constructor keys, and evidence for the candidate’s site references. For a fixed brand parameter `b`, check the keyed signatures `Zero : D b` and `S : D b -> D b`. Exchanging their declaration order preserves the family. Replacing the key `S` with `Succ`, or assigning the successor signature to `Zero`, fails even with the expected brand.
 
-The [Agda fixture](../../examples/IntegerProfile.agda) starts after ordinary family checking. It reads the candidate’s constructor keys and the profile’s keys with the same [closed-key checker](symbols.md#replaying-a-closed-symbol-key). Each candidate key must match exactly one role in this family, and both roles must occur. A byte key containing 0x53 fails where the profile expects the text key `S`. A table assigning both roles to `S` cannot identify either role.
+The [combined declaration test](kernel-literals.md#checking-a-signed-value-against-a-request) checks this family with a definition of `Sym` and then uses the resulting `Nat` in the signed constructors.
+
+The [recognition fixture](../../examples/IntegerProfile.agda) starts after ordinary family checking. It reads the candidate’s constructor keys and the profile’s keys with the same [closed-key checker](symbols.md#replaying-a-closed-symbol-key). Each candidate key must match exactly one role in this family, and both roles must occur. A byte key containing 0x53 fails where the profile expects the text key `S`. A table assigning both roles to `S` cannot identify either role.
 
 The fixture takes a procedure for deciding equality of resolved sites. It proves that whenever recognition succeeds, the candidate’s brand resolves to the profile’s designated local key. A text key such as `TextSym "Nat"` cannot stand in for that site. The numbers in this example label resolved identities only within the test.
 
