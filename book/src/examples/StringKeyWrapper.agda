@@ -1,6 +1,6 @@
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 
-module ByteWrapper where
+module StringKeyWrapper where
 
 module Step where
   open import Agda.Builtin.Sigma using (Σ; _,_; fst)
@@ -70,12 +70,24 @@ kind = Pi (var 3) (Pi (U 0) (U 0))
 wrap = Pi (var 4) (Pi (U 0) (Pi (var 0) (App (App (var 3) (var 2)) (var 1))))
 base = param (param inputs kind) wrap
 
--- The payload has one label. Use the checked slot for the row and projection.
+-- Resolve each key in its own one-field table before sharing the code for slot zero.
 octets : Σ (Key Empty) λ k → Initial.label (spell "octets") ≡ Compare.done k
 octets = _ , refl
-slot = Keys.Labels.slot Initial.K.equal {table = fst octets ∷ []} Keys.here
-slotZero : slot ≡ 0
-slotZero = refl
+scalars : Σ (Key Empty) λ k → Initial.label (spell "scalars") ≡ Compare.done k
+scalars = _ , refl
+
+slot = 0
+module Labels = Keys.Labels Initial.K.equal
+byteSlot : Labels.slot {table = fst octets ∷ []} Keys.here ≡ slot
+byteSlot = refl
+textSlot : Labels.slot {table = fst scalars ∷ []} Keys.here ≡ slot
+textSlot = refl
+
+noOctets : Keys.Member (fst octets) (fst scalars ∷ []) → Empty
+noOctets (Keys.later ())
+noScalars : Keys.Member (fst scalars) (fst octets ∷ []) → Empty
+noScalars (Keys.later ())
+
 row = RCons on slot (var 3) (RNil on)
 box = App (App (var 1) (var 4)) row
 methodType = Pi (ren suc row) (App (var 1)

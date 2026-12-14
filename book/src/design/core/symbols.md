@@ -324,11 +324,27 @@ The public [`ByteString` declaration](kernel-literals.md#replaying-text-and-byte
 }
 ```
 
-The [wrapper check](../../examples/ByteWrapper.agda) derives the eliminator for the public `Wrap` constructor. Its result type here is always `Sym`. The branch receives the record, so it must select `octets` before calling the converter. The label table assigns that field slot zero. Selecting a different slot fails. The bare payload alone fails the core type check. When source code supplies a record literal at expected type `ByteString`, the [nominal record expansion](kernel-inductives.md#expansion-of-a-nominal-record) inserts `ByteString.Wrap`.
+The [wrapper check](../../examples/StringKeyWrapper.agda) derives the eliminator for the public `Wrap` constructor. Its result type here is always `Sym`. The branch receives the record, so it must select `octets` before calling the converter. The label table assigns that field slot zero. Selecting a different slot fails. The bare payload alone fails the core type check. When source code supplies a record literal at expected type `ByteString`, the [nominal record expansion](kernel-inductives.md#expansion-of-a-nominal-record) inserts `ByteString.Wrap`.
 
 For `s = b"\x00\xff"`, the match hands the record to the branch. Applying the branch and projecting the field leaves the call to `keyFromOctets` on the two-element list. The zero byte stays first. If the checker knows only that `s : ByteString`, the match waits for a constructor. A wrapper with another brand can hold the same record. Passing it to this function fails the type check.
 
 The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a resolved declaration site. It checks the adapter with the actual list type and converter in scope. For every finite list, the call after projection is the starting term of the [list proof](#encoding-a-list-of-bytes), with its variable references shifted past the wrapper declarations. The proof assumes that the resolver has already established the site’s identity.
+
+#### From branded text to a key
+
+`TextSym` takes a [branded `Text` value](kernel-literals.md#replaying-text-and-byte-strings). Given `s : Text` and the [list converter](#encoding-a-list-of-scalars) named `keyFromScalars`, its body can use the same match as `BytesSym`.
+
+```sigmal
+^ s {
+    Wrap(payload) => keyFromScalars payload.scalars;
+}
+```
+
+The two payload records each have one field. The [label check](../../examples/StringKeyWrapper.agda) resolves `scalars` in the text record and `octets` in the byte record. Looking up either name in the other record fails. Each successful lookup yields slot zero in its own table. Only after lookup can the two functions share the same projection code. The checker still compares the brand and the payload type. Even a different brand with an identical payload type fails the check.
+
+The [shared adapter](../../examples/StringKeyAdapter.agda) checks the match and projection with a variable for the list. The [text instance](../../examples/TextSym.agda) supplies the resolved text brand and the checked conversion from `List Scalar` to `Sym`. The match on `""` passes the empty list to the converter, giving the text key `T E`. The fixture also derives the type of the whole call in the record fragment.
+
+For a literal such as `"e\u{301}"`, the record checker alone cannot establish the witness conversions inside the list. The proof uses the match equation with the same list on both sides. After projection, the remaining call is exactly the one covered by the list proof, shifted past the text brand and wrapper declarations. Its key has two scalars in order, U+0065 and U+0301.
 
 #### Moving site references between comparisons
 

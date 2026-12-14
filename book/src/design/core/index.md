@@ -149,7 +149,7 @@ The first profile still needs a complete set of declarations and a way to check 
 
 A [first pair of declarations](symbols.md#checking-the-first-constructor-names) uses closed text keys before the checker has a definition of `TextSym : Text -> Sym`. The example proves agreement with the model on every sequence of scalar numbers. A [third declaration](symbols.md#checking-a-symbol-family-before-linking) takes the text, byte and site types as parameters. A [concrete application](symbols.md#keeping-invalid-payloads-out-of-keys) gives the text and byte payloads bounded elements while the site type remains abstract. With one variable per verified site, [conversion of generated keys](symbols.md#comparing-all-four-kinds-of-keys) agrees with comparing the tags and payloads for all four cases.
 
-The [bootstrap keys](../compile-units.md#bootstrapping-key-notation) locate `TextSym`. They give no proof of its type or behavior. Treating `Sym` as a trusted opaque constant would violate this profile.
+The [bootstrap keys](../compile-units.md#bootstrapping-key-notation) locate `TextSym`. The [adapter check](symbols.md#from-branded-text-to-a-key) verifies the function at `Text -> Sym` given the checked dependencies and a resolved brand. The [list proof](symbols.md#encoding-a-list-of-scalars) relates its result on literals to the bootstrap reader. Treating `Sym` as a trusted opaque constant would violate this profile.
 
 ## Checking an imported declaration again
 
