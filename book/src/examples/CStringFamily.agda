@@ -9,7 +9,7 @@ open import FunctionConversion using (U; Empty; both)
 open import KeyPayloadConversion using (one; two)
 open import NeutralConversion using (argument; lastArgument; decompose; module FreshFamily)
 open import LocalDefinitions using (Env; assume; In; expanded; localPiInjective)
-open import FunctionTyping using (param; nil; env; variable′; hereP; skipP; Valid; param✓;
+open import FunctionTyping using (param; nil; env; variable′; Valid; param✓;
   _⊢_∶_; apply′; substitute; underP; Assigns; assignParam; unique)
 open import Agda.Builtin.Maybe using (just)
 open import FunctionChecking using (lookup; module ReplayEvidence)
@@ -24,6 +24,7 @@ open import FamilyComparison using (module Declarations)
 open import FamilyConstructors using (ready)
 open import NullaryProfile using (family; nullary)
 open import ResolvedKeyConversion using (up)
+open import KeyPayloads using (instanceAt)
 open import OptionWire using (Fin)
 import FinEncoding as F
 import CStringLiteral as C
@@ -70,21 +71,28 @@ changedBrand = refl
 wrongBrand : outcome (WithBudget.replay 2 src carrier (App (var 1) (var 4))) ≡ rejected
 wrongBrand = refl
 
--- Use the same Sym, Nat and Fin as the byte encoder. Leave both brands as parameters.
+-- Use the byte encoder’s Sym, Nat and Fin. Site 1 supplies CString, site 0 tests a copy.
 keySlot : B.found (lookup O.client 15) ≡ just (U 0)
 keySlot = refl
-X : O.client ⊢ var 15 ∶ U 0
-X = variable′ (B.witness (lookup O.client 15) keySlot)
+symType : O.client ⊢ var 15 ∶ U 0
+symType = variable′ (B.witness (lookup O.client 15) keySlot)
 
-Γ = param (param O.client (var 15)) (var 16)
+Γ = param (param O.client (var 20)) (var 21)
+brand : Nat → Term
+brand i = App (up 22 (instanceAt 12)) (var i)
+original = O.evidence (WithBudget.replay 8 Γ (var 17) (brand 1)) refl
 initial : Valid Γ
-initial = param✓ (param✓ O.clientValid X) (B.raise 1 _ {O.client} refl X)
+initial = ReplayEvidence.Interface.contextOK original
+designated : Γ ⊢ brand 1 ∶ var 17
+designated = ReplayEvidence.Interface.resultTerm original
+other : Γ ⊢ brand 0 ∶ var 17
+other = O.term (WithBudget.replay 8 Γ (var 17) (brand 0)) refl
 
 module Install (n : Nat) where
-  σ = D.images (up 2 (B.fin n) ∷ var 0 ∷ var 1 ∷ var 17 ∷ [])
+  σ = D.images (up 2 (B.fin n) ∷ brand 0 ∷ brand 1 ∷ var 17 ∷ [])
   args : Assigns inputs Γ σ
   args = assignParam (assignParam (assignParam (assignParam D.emptyAssignment
-    (B.raise 2 Γ {O.client} refl X)) (variable′ (skipP hereP))) (variable′ hereP))
+    (B.raise 2 Γ {O.client} refl symType)) designated) other)
     (B.raise 2 Γ {O.client} refl (B.bounded n))
 
   σ₁ = liftS inner σ

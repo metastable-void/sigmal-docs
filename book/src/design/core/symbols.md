@@ -388,7 +388,9 @@ Both types use the same [wrapper family and constructor](kernel-inductives.md#ex
 
 The [linking proof](../../examples/PreludeStrings.agda) supplies the [two list converters](#sharing-one-list-declaration) and constructs each brand from a distinct site variable. Even after this substitution, a wrapped empty text cannot have the copy’s type. Conversion of the two wrapper types would force conversion of their brand arguments. Reducing an argument or exchanging independent record fields preserves the family head, so neither operation can hide a difference between the two sites.
 
-This proves a fact about conversion with those site variables in scope. If a loader supplied the same site twice, the brand comparison would no longer distinguish the copy. [Checking the resulting prelude](../compile-units.md#checking-all-thirteen-exports-together)
+The same context contains the [C string family](../compile-units.md#linking-the-c-string-declaration). Replacing its brand with either the text brand or the byte string brand changes its type. All three brands use the same local symbol constructor, so the comparison comes down to the sites.
+
+These checks establish which types convert with those site variables in scope. If a loader supplied the same site twice, the brand comparison would no longer distinguish the copy. [Checking the resulting prelude](../compile-units.md#checking-all-thirteen-exports-together)
 
 #### Moving site references between comparisons
 

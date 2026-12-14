@@ -532,7 +532,7 @@ The [linking fixture](../examples/PreludeLink.agda) checks that the numeric and 
 
 The fixture looks up `CString` by key in the checked prelude. It substitutes the branded string type for the open input in both the field’s type and its value. The field has type `$ { 0 }`. Every decoded C string checks at the type the client receives.
 
-Two changes fail in the combined context. Widening `Fin 255` to `Fin 256` changes the signature of `More`. Giving a copy of the family a second brand variable makes its `End` fail at the exported type, even though it checks at the copy’s own type. The brand variables do not convert here. A closed profile must still give distinct types distinct sites. Supplying the same symbol twice would erase the distinction.
+Widening `Fin 255` to `Fin 256` changes the signature of `More`. To test the brand alone, keep the family and the payload fixed. Apply the local symbol constructor to a second site and use that symbol as the brand of a copy. Its `End` checks at the copy’s type and fails at the exported type. Comparing the types would require the two sites to agree.
 
 #### Checking all thirteen exports together
 

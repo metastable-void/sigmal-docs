@@ -288,7 +288,7 @@ The empty string `c""` checks even if the provider changes the first argument of
 | `Fin 255` | 254 | 255 | Each nonzero byte has exactly one index. |
 | `Fin 256` | 255 | 256 | The last index has no byte encoding. |
 
-The [Agda fixture](../../examples/CStringFamily.agda) derives the signatures of `End` and `More` with a parameter for the field type. It supplies `Fin n` using the [byte encoder’s checked family and numerals](symbols.md#encoding-one-byte). At `n = 255`, every string returned by the decoder has a well-typed expansion. Two distinct brand variables let the checker test a copy of the family. The copy’s `End` fails at the requested type.
+The [Agda fixture](../../examples/CStringFamily.agda) derives the signatures of `End` and `More` with a parameter for the field type. It supplies `Fin n` using the [byte encoder’s checked family and numerals](symbols.md#encoding-one-byte). At `n = 255`, every string returned by the decoder has a well-typed expansion. The installation uses the [local symbol constructor](symbols.md#witnesses-for-the-site-parameters) at two distinct sites. Only one supplies `CString`. The second tests a copy of the family, whose `End` fails at the requested type.
 
 After substitution, two `More` signatures can convert only if the two `Fin` applications have the same bound. The same holds for a caller’s argument by uniqueness of typing. For example, the last position of `Fin 256` checks against the wider declaration. That declaration fails the profile comparison. Passing the same position to the profile’s `More` fails at the argument. The [prelude fixture](../compile-units.md#linking-the-c-string-declaration) checks the bound again after linking the two libraries and checks each expansion at the exported `CString` type.
 

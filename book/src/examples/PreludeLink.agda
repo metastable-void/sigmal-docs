@@ -16,7 +16,7 @@ open import LocalDefinitions using (In; newest; unfold; expanded; localPiInjecti
 open import FamilyBranches using (one; identity)
 open import ByteArguments using (before; raise)
 open import ResolvedKeyConversion using (up; sameVariable)
-open import KeyPayloadConversion using (two) renaming (one to unary)
+open import KeyPayloadConversion using (two; three) renaming (one to unary)
 open import NeutralConversion using (argument; lastArgument; decompose)
 open import KeyedElimination using (extend)
 open import PreludeReplay using (schema; arrow)
@@ -129,7 +129,8 @@ samePayload n m e = sameBound n m (domain e)
 -- Supply CString and keep Text, ByteString and their key constructors open.
 carrier = ren move C.Standard.A
 formed : target ⊢ carrier ∶ U 0
-formed = apply′ (variable′ (skipP (skipP hereP))) (variable′ (skipP (skipP (skipP (skipP hereP)))))
+formed = apply′ (variable′ (skipP (skipP hereP)))
+  (renameTyped preserves (raise 3 C.Standard.Δ {C.Γ} refl C.designated))
 
 -- Text and ByteString precede both functions. Sym starts at slot 30.
 inputs = extend target (U 0 ∷ U 0 ∷ arrow 1 32 ∷ arrow 1 33 ∷ [])
@@ -142,7 +143,7 @@ supply = underP (arrow 2 22) (underP (arrow 2 21)
     (raise 2 (param (param target (U 0)) (U 0)) {target} refl formed)))
 
 symType : target ⊢ var 30 ∶ U 0
-symType = renameTyped preserves (raise 5 C.Standard.Δ {O.client} refl C.X)
+symType = renameTyped preserves (raise 5 C.Standard.Δ {O.client} refl C.symType)
 
 textBytes = param (param target (U 0)) (U 0)
 withText = param textBytes (arrow 1 32)
@@ -166,16 +167,21 @@ selected = refl
 atExport : ∀ s → inputs ⊢ up 4 (ren move (C.encode s)) ∶ up 4 carrier
 atExport s = raise 4 inputs {target} refl (literal s)
 
--- In this open context, End at the second brand fails at the first.
-otherBrand : In (env inputs) (up 4 carrier) (App (var 6) (var 7)) → Empty
-otherBrand e with sameVariable (expanded (lastArgument (variableHead 6) (variableHead 6) e))
-... | ()
+-- Same family and field type, second site. The local key constructor is at 51.
+second = ren move (up 3 (C.brand 0))
+copyType = App (var 2) second
+otherBrand : In (env inputs) (up 4 carrier) (up 4 copyType) → Empty
+otherBrand e = different (sameVariable (expanded (lastArgument (three 51) (three 51)
+  (lastArgument (variableHead 6) (variableHead 6) e))))
+  where
+    different : 8 ≡ 7 → Empty
+    different ()
 
-copiedEnd = App (var 5) (var 7)
-copy : inputs ⊢ copiedEnd ∶ App (var 6) (var 7)
-copy = raise 4 inputs {target} {App (var 1) (var 3)} {App (var 2) (var 3)} refl
-  (apply′ (variable′ (skipP hereP)) (variable′ (skipP (skipP (skipP hereP)))))
+copiedEnd = up 4 (App (var 1) second)
+copy : inputs ⊢ copiedEnd ∶ up 4 copyType
+copy = raise 4 inputs {target} {App (var 1) second} {copyType} refl
+  (apply′ (variable′ (skipP hereP)) (renameTyped preserves (raise 3 C.Standard.Δ {C.Γ} refl C.other)))
 
 rejectCopy : inputs ⊢ copiedEnd ∶ up 4 carrier → Empty
 rejectCopy p = otherBrand (unique {Γ = inputs} {t = copiedEnd}
-  {A = up 4 carrier} {B = App (var 6) (var 7)} p copy)
+  {A = up 4 carrier} {B = up 4 copyType} p copy)

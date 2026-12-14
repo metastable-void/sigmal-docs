@@ -15,9 +15,9 @@ open import Agda.Builtin.Nat using () renaming (Nat to Bound)
 module Source (n : Bound) where
   open import Agda.Builtin.Nat using (_+_)
   open import FunctionTerms
-  open import FunctionConversion using (U; equal; Empty)
+  open import FunctionConversion using (U; equal; Empty; variableHead)
   open import FunctionTyping
-  open import LocalDefinitions using (In; localPi; raw; reverse; expanded)
+  open import LocalDefinitions using (In; localPi; raw; reverse; expanded; expand)
   open import NeutralConversion using (module FreshFamily; lastArgument)
   open import KeyPayloadConversion using (three)
   open import KeyPayloads using (instanceAt)
@@ -54,11 +54,23 @@ module Source (n : Bound) where
   brand p = convert (apply′ (renameTyped (L.include 48 Γ {K.Γ} refl) (siteHead 0)) p)
     (old symType) (FreshFamily.weaken (FreshFamily.weaken (reverse P.symAlias)))
 
-  private
-    impossible : 1 ≡ 0 → Empty
-    impossible ()
+  different : ∀ i j → expand (env Γ) i ≡ var i → expand (env Γ) j ≡ var j → (i ≡ j → Empty) →
+    In (env Γ) (App site (var i)) (App site (var j)) → Empty
+  different i j p q neq e with expanded (lastArgument (three 60) (three 60) e)
+  ... | h rewrite p | q = neq (sameVariable h)
+
   distinct : In (env Γ) (App site (var 1)) (App site (var 0)) → Empty
-  distinct e = impossible (sameVariable (expanded (lastArgument (three 60) (three 60) e)))
+  distinct = different 1 0 refl refl (λ ())
+
+  -- Thirteen entries separate this context from the CString installation.
+  cString = ren (λ i → 13 + i) L.carrier
+  atSite : Nat → Term
+  atSite i = App (var 15) (App site (var i))
+
+  notText : In (env Γ) cString (atSite 1) → Empty
+  notText e = different 17 1 refl refl (λ ()) (lastArgument (variableHead 15) (variableHead 15) e)
+  notBytes : In (env Γ) cString (atSite 0) → Empty
+  notBytes e = different 17 0 refl refl (λ ()) (lastArgument (variableHead 15) (variableHead 15) e)
 
 open import Agda.Builtin.Bool using (true)
 import FunctionTyping as FT
