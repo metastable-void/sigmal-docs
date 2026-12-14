@@ -999,6 +999,21 @@ Suppose a producer keeps the standard brand and lists `True` before `False` in i
 
 With `Unit`, the checker also has to verify that the symbol is a uniform parameter. A family indexed by a symbol could give its sole constructor a stored symbol and return the family at that index. The callable would still take one symbol and return the family applied to it. The [parameter split](#replaying-the-recorded-split) distinguishes the families. The fixture rejects the stored field and accepts a transparent alias of the standard `Unit.unit` once it can reduce the alias.
 
+#### Checking both families with a definition of `Sym`
+
+Can the two families use the [symbol type built from checked declarations](symbols.md#comparing-all-four-kinds-of-keys)? The `WithKeys` test in [the same fixture](../../examples/NullaryProfile.agda) defines `Sym` as `Key T B S`, where `T` holds sequences of Unicode scalars and `B` holds sequences of bytes. The site type `S` and two sites `x y : S` remain abstract.
+
+The checker replays the Boolean declaration and then the unit declaration in that context. Let `β = L T B S x` and `υ = L T B S y`, where `L` constructs a local key. Both Boolean constructors applied to `β` check at `D β`, and the unit constructor applied to `υ` checks at `Dᵤ υ`.
+
+| Change | Why checking fails |
+| --- | --- |
+| Supply `True` at `υ` where the caller expects `D β` | The family agrees, but the two site variables do not convert. |
+| Supply `unit` at `β` where the caller expects `D β` | The brand agrees, but the families differ. |
+| Use `x` as the brand | The site has type `S`. The parameter requires `Sym`. |
+| Use `L B B S x` as the brand | This key checks at `Key B B S`. Its text payload type differs from the one in `Sym`, even though this constructor stores only a site. |
+
+Replacing `y` with `x` in the first test makes the value check. The checker can compare the variables it receives. The [origin check](symbols.md#checking-the-local-references-in-an-interface) must establish which sites those variables represent.
+
 ## Unit
 
 The first profile supplies the nominal inductive `Unit : (U 0)` with one nullary constructor, `unit : Unit`. The checked standard bindings are `.std.core.Unit` and `.std.core.unit`. For the underlying family `Dᵤ` and the standard brand `υ`, `Unit` is `Dᵤ υ` and its constructor is `(app (ctor Dᵤ unit) υ)`.

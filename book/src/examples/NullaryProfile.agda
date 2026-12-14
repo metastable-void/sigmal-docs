@@ -57,6 +57,9 @@ slot : Bool → Nat
 slot true = 0
 slot false = 1
 
+pair : Nat → Key Empty → Key Empty → Declaration
+pair sym x y = coreDecl (family sym) 1 (keyed x nullary ∷ keyed y nullary ∷ [])
+
 flag : Nat → Input Empty → Input Empty → Bool → Term → Attempt (Result Bool)
 flag brand x y wanted value =
   andThen (Initial.label (spell "False")) λ f →
@@ -65,9 +68,6 @@ flag brand x y wanted value =
   done (check 0 brand
     (exports (pair 1 a b) value (App (var 2) (var 3)))
     (exports (pair 3 f t) (App (var (slot wanted)) (var 4)) (App (var 2) (var 4))))
-  where
-  pair : Nat → Key Empty → Key Empty → Declaration
-  pair sym x y = coreDecl (family sym) 1 (keyed x nullary ∷ keyed y nullary ∷ [])
 
 atBrand : Nat → Term
 atBrand i = App (var i) (var 3)
@@ -148,3 +148,68 @@ twoKeys = refl
 higher : shape (λ k → coreDecl (bind (var 1) (result (U 1))) 1 (keyed k nullary ∷ []))
          ≡ done (ready false)
 higher = refl
+
+module WithKeys where
+  open import FunctionTyping using () renaming (local to define)
+  open import FunctionNormalization using (Outcome; outcome; accepted; rejected; module WithBudget)
+  open import ClosedSymbols using (local)
+  open import FunctionTerms using (ren)
+  open import KeyPayloads using (seq; octet)
+  open import OptionWire using (first; next)
+  open import ResolvedKeyConversion using (ctx; up; module Read)
+  open import KeyPayloadTyping using (key)
+
+  -- Bind Sym to the checked key family applied to its payloads and the site type.
+  start = define (ctx 2) (U 0) (up 2 key)
+
+  replay : Term → Term → Attempt (Result Outcome)
+  replay A a =
+    andThen (Initial.label (spell "False")) λ f →
+    andThen (Initial.label (spell "True")) λ t →
+    andThen (Initial.label (spell "unit")) λ u →
+    done (contextAfter 1 start (pair 0 f t ∷ one 3 u ∷ []) >>= λ Δ →
+      ready (outcome (WithBudget.replay 1 Δ A a)))
+
+  -- Slots 0 through 5 hold unit, Unit, True, False, Bool and Sym. Sites follow at 6 and 7.
+  x = up 6 (Read.term 2 (local first))
+  y = up 6 (Read.term 2 (local (next first)))
+  flagType = App (var 4) x
+  unitType = App (var 1) y
+
+  trueChecks : replay flagType (App (var 2) x) ≡ done (ready accepted)
+  trueChecks = refl
+
+  falseChecks : replay flagType (App (var 3) x) ≡ done (ready accepted)
+  falseChecks = refl
+
+  unitChecks : replay unitType (App (var 0) y) ≡ done (ready accepted)
+  unitChecks = refl
+
+  otherSite : replay flagType (App (var 2) y) ≡ done (ready rejected)
+  otherSite = refl
+
+  sameBrand : replay flagType (App (var 0) x) ≡ done (ready rejected)
+  sameBrand = refl
+
+  bareSite : replay (App (var 4) (var 6)) (App (var 2) (var 6)) ≡ done (ready rejected)
+  bareSite = refl
+
+  -- Replace only the text payload type with the byte payload type.
+  alternate : Nat → Term
+  alternate i = up 8 (App (App (App (var i) (seq octet)) (seq octet)) (var 0))
+
+  z = App (alternate 12) (var 6)
+
+  validKey : replay (alternate 16) z ≡ done (ready accepted)
+  validKey = refl
+
+  wrongInstance : replay (App (var 4) z) (App (var 2) z) ≡ done (ready rejected)
+  wrongInstance = refl
+
+  -- Reusing the first site removes the mismatch in otherSite.
+  merge : Nat → Nat
+  merge 7 = 6
+  merge i = i
+
+  merged : replay flagType (ren merge (App (var 2) y)) ≡ done (ready accepted)
+  merged = refl

@@ -143,7 +143,7 @@ Suppose [private slots](#when-two-declarations-share-a-numbering) `0` and `1` re
 
 The proof again compares constructor heads and arguments. The heads stay rigid when the context grows. For terms that predate the site variables, substitution can undo the shift in variable numbers. This step uses raw conversion and needs no inhabitant of the site type.
 
-Now replace each variable with its verified origin. This preserves every comparison result if and only if distinct variables have distinct origins. The comparison itself cannot verify the table. Swapping two origins preserves every comparison but can select the wrong field. The proof also gives no guarantee that variables stay distinct under arbitrary substitution.
+Now replace each variable with its verified origin. This preserves every comparison result if and only if distinct variables have distinct origins. The comparison itself cannot verify the table. Swapping two origins preserves every comparison but can select the wrong field. The [Boolean and unit declarations](kernel-inductives.md#checking-both-families-with-a-definition-of-sym) show what happens if two site variables become one. A constructor that failed at the requested brand can then pass.
 
 For [field names from two records](kernel-records.md#from-field-labels-to-kernel-conversion), the checker can build this context once it has resolved all the names. The proof starts with closed keys. It does not decide whether an open expression justifies a [generic projection](index.md#generic-projection-keys).
 
