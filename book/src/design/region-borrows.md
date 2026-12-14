@@ -102,6 +102,8 @@ If the description is reusable, executing it once leaves the borrow in force whi
 
 For instance, if the last user-visible handle to a pending write disappears, an implementation can transfer the grant to a pending-operation table. It can also use another ownership representation with the same lifetime. Reusing the bytes while the device can still write is invalid in either representation. A target on which cancellation cannot be confirmed must keep the grant live until completion or until its execution contract otherwise establishes quiescence.
 
+A pending read can also outlive the binding that supplied its offset. A [proof about the next iteration’s offsets](ownership.md#when-a-byte-offset-leaves-scope) may say nothing about the byte still in use.
+
 For an [append into spare storage](buffers.md#appending-bytes-supplied-by-a-reader), cancellation can end the loan only when the writer has stopped. The completion must also establish which bytes the caller can publish.
 
 ## Moving and running a borrowed action

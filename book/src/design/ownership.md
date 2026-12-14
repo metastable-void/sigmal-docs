@@ -330,13 +330,30 @@ A callback selected by a branch needs a contract justified on both paths. In the
 
 Completing an operation on just one path leaves a possible pending use. The model tracks live handles individually and groups abandoned operations. It releases the group only when the target establishes [quiescence for the entire group](region-borrows.md#when-a-pending-operation-releases-a-borrow). A real executor can keep the individual requests and release each loan as its request completes.
 
-For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. Compare the entire state, including copy permissions, proofs of bounds and disjointness, and callback contracts. Losing a callback contract alone can make the next iteration fail. The model uses a fixed set of binding and range identities. Permissions can only disappear, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
+For a loop, begin with the entry state. Check the body, join the state before the iteration with the state after it, and repeat until the join leaves the state unchanged. The body must check in that state. Compare the entire state, including copy permissions, proofs of bounds and disjointness, and callback contracts. Losing a callback contract alone can make the next iteration fail. The model uses a fixed set of binding and range identities. A [local offset can change on each pass](#when-a-byte-offset-leaves-scope). Permissions can only disappear, and the set of possible loans is finite. Moving an outer owner fails on the second pass, as does starting an exclusive pending write on the same bytes each time. Shared pending reads can coexist, and the owner stays lent after the loop.
 
 The model can follow [a view into a closure](owned-fields.md#when-a-returned-closure-holds-a-loan) because it knows which value receives the view. For an ordinary call, `keeps` leaves a moved parameter and its loans with the caller on the specified outcome. If the callee takes a ticket, the model transfers the pending loan to the executor. The model rejects moving a view away from the caller or copying it into a call when it cannot track the destination of its loans. A general checker needs the callee’s checked account of where those loans go.
 
 The [capture rules](owned-fields.md#capturing-one-owned-field-in-a-closure) take the strongest use of each binding in the body. A use in a type needs no capture. A copyable binding can be copied. Other uses require a shared borrow, an exclusive borrow, or a move. Returning a closure cannot silently turn a borrow into a move. Capture stops at a record field. To capture only part of a buffer, [split the owner](machine-and-memory.md#checked-ranges-and-disjoint-subregions) first.
 
 In the model, a closure that writes to `log` holds it exclusively, even under a new name. Two closures that only read it can coexist. A third that writes then fails. A closure that gives away `key` can run only once.
+
+#### When a byte offset leaves scope
+
+Each iteration of a loop writes byte `j`, starts a shared device read of byte `i` and drops the ticket. The loop establishes `i ≠ j` on every pass. Can the next write proceed while the first read is pending?
+
+| Iteration | Read position `i` | Write position `j` | What can happen |
+| --- | --- | --- | --- |
+| First | 0 | 1 | The write finishes and the device starts reading byte 0. |
+| Second | 1 | 0 | The write would touch the byte the device may still be reading. |
+
+The proof compares two positions from the *same* iteration. The second write needs a comparison with the *previous* read or evidence that the read has finished. The [pending loan](region-borrows.md#when-a-pending-operation-releases-a-borrow) survives the ticket.
+
+At a join, the [Rust fixture](../examples/usage-contracts.rs) keeps each outstanding loan. If its offset or count leaves scope, the fixture forgets where the loan lies. It also discards arithmetic facts that mention bindings no longer in scope. Reusing the same local name cannot restore those facts.
+
+For a loan at an unknown location, the fixture assumes overlap with any other potentially nonempty byte range of the same owner. A conflict requires at least one exclusive access. A known zero count still rules out overlap without releasing the owner. If the offset and count come from immutable bindings outside the loop, the caller can still prove disjointness.
+
+The same rule applies to a returned view. Suppose the offset was local to one branch but the caller knows the result has one byte. The retained count still lets the caller [lend that byte through the view](#reborrowing-at-a-symbolic-offset). If the count itself leaves scope later, the fixture forgets it too. Once locations are unknown, several loans can look identical. The fixture cannot justify an exclusive reborrow from that information alone.
 
 ### Re-exporting an owner or a shared view
 

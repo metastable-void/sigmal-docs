@@ -236,17 +236,28 @@ enum Range {
     Known(u64, u64),
     // Base, local start and count. At least one of the latter two is symbolic.
     Named(u64, Arg, Arg),
+    // shortcut: forget the location until the checker can relate offsets across iterations.
+    Unlocated(Option<Arg>),
 }
 
 impl Range {
     fn is_empty(self) -> bool {
-        self.count() == Arg::Number(0)
+        self.count() == Some(Arg::Number(0))
     }
 
-    fn count(self) -> Arg {
+    fn count(self) -> Option<Arg> {
         match self {
-            Self::Known(start, end) => Arg::Number(end - start),
-            Self::Named(_, _, count) => count,
+            Self::Known(start, end) => Some(Arg::Number(end - start)),
+            Self::Named(_, _, count) => Some(count),
+            Self::Unlocated(count) => count,
+        }
+    }
+
+    fn in_scope(self, lost: impl Fn(Arg) -> bool) -> Self {
+        match self {
+            Self::Named(_, _, n) | Self::Unlocated(Some(n)) if lost(n) => Self::Unlocated(None),
+            Self::Named(_, i, n) if lost(i) => Self::Unlocated(Some(n)),
+            _ => self,
         }
     }
 }
@@ -361,10 +372,21 @@ struct Caller {
 }
 
 impl Caller {
+    // A later iteration can bind the same local name to a different number.
+    fn forget_locals(&mut self) {
+        let lost = |arg| matches!(arg, Arg::Binding(id) if !self.moved.contains_key(id));
+        self.fits.retain(|&(i, n, limit)| !lost(i) && !lost(n) && !lost(limit));
+        self.disjoint.retain(|&(a, b)| a.in_scope(lost) == a && b.in_scope(lost) == b);
+        for loan in &mut self.loans {
+            loan.bytes = loan.bytes.map(|r| r.in_scope(lost));
+        }
+    }
+
     fn own(&mut self, name: &'static str) -> Result<(), String> {
         if self.moved.contains_key(name) {
             return Err(format!("{name} is already bound"));
         }
+        self.forget_locals();
         self.moved.insert(name, false);
         Ok(())
     }
@@ -382,6 +404,7 @@ impl Caller {
         let shares_a_byte = |held: Option<Range>| match (held, bytes) {
             (Some(Range::Known(a, b)), Some(Range::Known(c, d))) => a.max(c) < b.min(d),
             (Some(a), Some(b)) if a.is_empty() || b.is_empty() => false,
+            (Some(Range::Unlocated(_)), _) | (_, Some(Range::Unlocated(_))) => true,
             // Two possibly nonempty ranges conflict unless the caller proved them apart.
             (Some(a), Some(b)) => !self.disjoint.contains(&pair(a, b)),
             _ => true,
@@ -427,17 +450,17 @@ impl Caller {
                     if parent.until != Until::Release || parent.when.is_some() {
                         return Err("reborrowing bytes needs unconditional release loans");
                     }
-                    // shortcut: limit exclusive reborrows to one loan until the model tracks exclusive alternatives.
-                    if i > 0 && *access == Access::Exclusive {
-                        return Err("an exclusive reborrow needs a single source");
+                    // shortcut: require an identifiable source until the model tracks exclusive alternatives.
+                    if *access == Access::Exclusive && (i > 0 || matches!(range, Range::Unlocated(_))) {
+                        return Err("an exclusive reborrow needs a single identifiable source");
                     }
                     if *access > parent.access { return Err("a reborrow exceeds its parent's access"); }
                     // The child uses the view's coordinates. The parent keeps its original range.
                     let fits = match range.count() {
-                        Arg::Number(n) => base + size <= n,
-                        n @ Arg::Binding(_) => base + size == 0 ||
-                            self.fits.contains(&(Arg::Number(base), Arg::Number(size), n)),
-                        Arg::Window { .. } => false,
+                        Some(Arg::Number(n)) => base + size <= n,
+                        _ if base + size == 0 => true,
+                        Some(n @ Arg::Binding(_)) => self.fits.contains(&(Arg::Number(base), Arg::Number(size), n)),
+                        _ => false,
                     };
                     if !fits { return Err("a window must fit its parent byte loan"); }
                 }
@@ -510,8 +533,8 @@ impl Caller {
                             (Some(_), None) => false,
                             (Some(Range::Known(a, b)), Some(Range::Known(i, j))) => a <= i && j <= b,
                             (Some(outer), Some(child)) => match (outer.count(), child.count()) {
-                                (Arg::Number(n), Arg::Number(m)) => m <= n,
-                                (Arg::Number(0), _) => false,
+                                (Some(Arg::Number(n)), Some(Arg::Number(m))) => m <= n,
+                                (Some(Arg::Number(0)), _) => false,
                                 _ => true,
                             },
                         };
@@ -559,6 +582,7 @@ impl Caller {
         if state.loans.iter().any(|l| !state.moved.contains_key(l.owner)) {
             return Err("a live loan outlasts its owner".into());
         }
+        state.forget_locals();
         state.loans.sort_unstable();
         state.loans.dedup();
         Ok(state)
@@ -949,6 +973,116 @@ mod tests {
             Ok(state)
         }).unwrap();
         assert_eq!(reading.call(&consume, &["a"], "x").unwrap_err(), "a is borrowed by a pending operation");
+    }
+
+    #[test]
+    fn disjoint_offsets_in_one_iteration_can_overlap_across_iterations() {
+        let mut read = contract(&bytes(Shared), &[(0, Shared)]);
+        read.success.retains[0].until = Until::Completion;
+        let write = contract(&bytes(Exclusive), &[]);
+        let (i, j, one) = (Binding("i"), Binding("j"), Number(1));
+        let run = owner(&["a"]).repeat(|top| {
+            let mut state = top.clone();
+            state.own("i")?;
+            state.own("j")?;
+            state.copyable.extend(["i", "j"]);
+            // The two positions can swap on the next iteration.
+            state.disjoint.insert(pair(Range::Named(0, i, one), Range::Named(0, j, one)));
+            let (next, _) = state.apply(&write, &[Binding("a"), j, one], "written")?;
+            let (mut busy, _) = next.apply(&read, &[Binding("a"), i, one], "ticket")?;
+            busy.release("ticket")?;
+            Ok(busy)
+        });
+        assert_eq!(run.unwrap_err(), "a is borrowed by a pending operation");
+    }
+
+    #[test]
+    fn a_loan_keeps_its_byte_count_when_the_offset_leaves_scope() {
+        let start = owner(&["a"]);
+        let mut arm = start.clone();
+        arm.own("i").unwrap();
+        arm.copyable.insert("i");
+        let hold = contract(&bytes(Shared), &[(0, Shared)]);
+        let (held, _) = arm.apply(&hold, &[Binding("a"), Binding("i"), Number(1)], "v").unwrap();
+        let other = window(&start, "a", 0, 1, Shared, "v").unwrap();
+        let joined = other.join(&held).unwrap();
+        window(&joined, "v", 0, 1, Shared, "child").unwrap();
+        assert!(window(&joined, "v", 1, 1, Shared, "past").is_err());
+        window(&joined, "a", 0, 0, Exclusive, "empty").unwrap();
+        assert!(window(&joined, "a", 1, 1, Exclusive, "write").is_err());
+    }
+
+    #[test]
+    fn two_scopes_can_hide_the_offset_then_the_count() {
+        let start = owner(&["a"]);
+        let mut outer = start.clone();
+        outer.own("n").unwrap();
+        outer.copyable.insert("n");
+        let mut inner = outer.clone();
+        inner.own("i").unwrap();
+        inner.copyable.insert("i");
+        let (i, n, one) = (Binding("i"), Binding("n"), Number(1));
+        let lend = contract(&bytes(Shared), &[(0, Shared)]);
+        let (arm, _) = inner.apply(&lend, &[Binding("a"), i, n], "v").unwrap();
+        let mut joined = window(&outer, "a", 0, 1, Shared, "v").unwrap().join(&arm).unwrap();
+        joined.fits.insert((Number(0), one, n));
+        window(&joined, "v", 0, 1, Shared, "child").unwrap();
+        let mut after = window(&start, "a", 0, 1, Shared, "v").unwrap().join(&joined).unwrap();
+        after.own("n").unwrap();
+        after.fits.insert((Number(0), one, n));
+        assert!(window(&after, "v", 0, 1, Shared, "child").is_err());
+        window(&after, "v", 0, 0, Shared, "empty").unwrap();
+    }
+
+    #[test]
+    fn pending_reads_keep_only_offsets_that_survive_the_loop() {
+        let (i, j, one) = (Binding("i"), Binding("j"), Number(1));
+        let mut start = owner(&["a", "i", "j"]);
+        start.copyable.extend(["i", "j"]);
+        start.disjoint.insert(pair(Range::Named(0, i, one), Range::Named(0, j, one)));
+        let mut read = contract(&bytes(Shared), &[(0, Shared)]);
+        read.success.retains[0].until = Until::Completion;
+        let pending = |count| start.repeat(|top| {
+            let mut local = top.clone();
+            local.own("k")?;
+            local.copyable.insert("k");
+            let (state, _) = local.apply(&read, &[Binding("a"), i, one], "stable")?;
+            Ok(state.apply(&read, &[Binding("a"), Binding("k"), count], "local")?.0)
+        }).unwrap();
+        let write = |s: &Caller| s.apply(&contract(&bytes(Exclusive), &[]), &[Binding("a"), j, one], "w");
+        let mut empty = pending(Number(0));
+        write(&empty).unwrap();
+        assert!(empty.release("a").is_err());
+        let mut busy = pending(one);
+        assert!(write(&busy).is_err());
+        busy.executor_quiescent();
+        write(&busy).unwrap();
+    }
+
+    #[test]
+    fn forgetting_locations_cannot_turn_two_exclusive_sources_into_one() {
+        let arm = |offset| {
+            let mut state = owner(&["a", offset]);
+            state.copyable.insert(offset);
+            let lend = contract(&bytes(Exclusive), &[(0, Exclusive)]);
+            state.apply(&lend, &[Binding("a"), Binding(offset), Number(1)], "v").unwrap().0
+        };
+        let joined = arm("i").join(&arm("j")).unwrap();
+        window(&joined, "v", 0, 1, Shared, "child").unwrap();
+        assert!(window(&joined, "v", 0, 1, Exclusive, "ambiguous").is_err());
+        assert!(window(&joined, "a", 1, 1, Shared, "through_owner").is_err());
+    }
+
+    #[test]
+    fn a_bound_cannot_precede_the_binding_it_mentions() {
+        let mut state = owner(&["a"]);
+        let (i, n) = (Binding("i"), Number(1));
+        state.fits.insert((i, n, Number(2)));
+        state.disjoint.insert(pair(Range::Named(0, i, n), Range::Known(0, 1)));
+        let joined = state.join(&state).unwrap();
+        assert!(joined.fits.is_empty() && joined.disjoint.is_empty());
+        state.own("i").unwrap();
+        assert!(state.fits.is_empty() && state.disjoint.is_empty());
     }
 
     #[test]
