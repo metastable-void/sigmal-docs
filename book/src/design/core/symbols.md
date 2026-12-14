@@ -334,6 +334,20 @@ The [application proof](../../examples/TextSequence.agda) covers every finite li
 
 The computation proof follows each call to the encoder and checks that it produces the reader’s tree at that position. Induction on the tail gives the exact tagged key, including repeated scalars in their original order.
 
+#### Sharing one list declaration
+
+The converters for text and byte keys can use the same `List` declaration. Even an empty list tells the checker which converter can take it. With both converters in scope, this expression returns the keys for empty text and empty bytes.
+
+```sigmal
+scalars : List Scalar = List.Nil Scalar;
+octets : List (Fin 256) = List.Nil (Fin 256);
+&{ text = keyFromScalars scalars; bytes = keyFromOctets octets; }
+```
+
+Replacing `octets` with `scalars` in the second call fails. Both arguments use the same `Nil` and the same list brand. The element types differ. The checker would have to convert `Scalar` to `Fin 256` even though neither list contains an element.
+
+The [joint fixture](../../examples/PreludeLists.agda) adds the scalar declarations to the [context shared by numbers and C strings](../compile-units.md#linking-the-c-string-declaration). It checks that both converters refer to the same list site, family, `Nil` and `Cons`. Each uses the eliminator specialized to its own element type. Both return the prelude’s `Sym`. The fixture checks the two list types and converters together. The following checks handle the public wrappers separately.
+
 #### From a branded byte string to a key
 
 The public [`ByteString` declaration](kernel-literals.md#replaying-text-and-byte-strings) wraps a record with one field, `octets`. Call the checked list converter `keyFromOctets`. Given `s : ByteString`, the body of `BytesSym` can use an ordinary match.

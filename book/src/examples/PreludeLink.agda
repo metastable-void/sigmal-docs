@@ -6,12 +6,12 @@ open import Agda.Builtin.Maybe using (just)
 open import Agda.Builtin.Sigma using (Σ; _,_; fst; snd)
 open import Agda.Builtin.Nat using (_+_)
 open import FunctionTerms
-open import FunctionConversion using (U; variableHead; both; Empty)
+open import FunctionConversion using (U; variableHead; both; Empty; _≈_; back)
 open import FunctionTyping using (Context; nil; param; local; Renames; Valid; liftP; liftD;
   param✓; local✓; renameTyped; _⊢_∶_; env; Assigns; underP; assignParam; substitute; apply′;
   hereP; variable′; skipP; skipD; universe′; product; unique)
 open import FunctionChecking using (module ReplayEvidence)
-open import FunctionNormalization using (module WithBudget)
+open import FunctionNormalization using (module WithBudget; absurd)
 open import LocalDefinitions using (In; newest; unfold; expanded; localPiInjective; asRenaming; pastDef)
 open import FamilyBranches using (one; identity)
 open import ByteArguments using (before; raise)
@@ -106,20 +106,25 @@ sameNumeral (suc n) = cong (App (ren move (up 5 (O.σ 7)))) (sameNumeral n)
 bound : Nat → Term
 bound n = ren move (up 5 (B.fin n))
 
+zeroNotStep : ∀ {i j b c t} → App (var i) b ≈ App (App (var j) c) t → Empty
+zeroNotStep {i} {j} e with decompose (unary i) (two j) e
+... | argument () _
+
 sameNumber : ∀ n m → In (env target) (count n) (count m) → n ≡ m
 sameNumber zero zero _ = refl
-sameNumber zero (suc m) e with decompose (unary 23) (two 22) (expanded e)
-... | argument () _
-sameNumber (suc n) zero e with decompose (two 22) (unary 23) (expanded e)
-... | argument () _
+sameNumber zero (suc m) e = absurd (zeroNotStep (expanded e))
+sameNumber (suc n) zero e = absurd (zeroNotStep (back (expanded e)))
 sameNumber (suc n) (suc m) e = cong suc (sameNumber n m (lastArgument (unary 22) (unary 22) e))
 
 sameBound : ∀ n m → In (env target) (bound n) (bound m) → n ≡ m
 sameBound n m e = sameNumber n m (lastArgument (unary 8) (unary 8) e)
 
 samePayload : ∀ n m → In (env target) (ren move (C.Install.moreAt n)) (ren move (C.Install.moreAt m)) → n ≡ m
-samePayload n m e with localPiInjective e
-... | both domains _ = sameBound n m domains
+samePayload n m e = sameBound n m (domain e)
+  where
+    domain : ∀ {Γ A B C D} → In Γ (Pi A B) (Pi C D) → In Γ A C
+    domain p with localPiInjective p
+    ... | both d _ = d
 
 -- Supply CString and keep Text, ByteString and their key constructors open.
 carrier = ren move C.Standard.A
