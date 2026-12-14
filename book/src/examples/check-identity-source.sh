@@ -175,10 +175,19 @@ cat >> SourceRun.agda <<'AGDA'
   wrong-domain = refl
 
 module ImportClaims where
-  badWitness unused badBody : Reading
+  badWitness unused badBody direct wrongDomain unusedDomain : Reading
 AGDA
 ./proof-package --import-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
+
+  direct-proof : checkReadingAt 1 direct identityType ≡ ready accepted
+  direct-proof = refl
+
+  mismatched-domain : checkReadingAt 1 wrongDomain identityType ≡ ready rejected
+  mismatched-domain = refl
+
+  ignored-binder : checkReadingAt 1 unusedDomain (Pi (U 0) (U 1)) ≡ ready rejected
+  ignored-binder = refl
 
   wrong-witness : checkReadingAt 3 badWitness (U 1) ≡ ready rejected
   wrong-witness = refl

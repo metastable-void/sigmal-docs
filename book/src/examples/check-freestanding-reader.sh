@@ -44,7 +44,7 @@ SIGMAL_READER_ORACLE="$PWD/expected.txt" SIGMAL_LEVEL_ORACLE="$1" \
     --extern delivery=libdelivery-wasm32-unknown-unknown.rlib -C link-arg=row.o \
     "$examples/check-freestanding-reader.rs" -o reader.wasm
 
-# A separate 32-bit build runs the same package scope checks as the native test.
+# The package checks exercise 32-bit positions and references under a lambda.
 rustc --edition=2021 -Dwarnings --cfg proof_positions_wasm --target wasm32-unknown-unknown \
     -C opt-level=s -C panic=abort "$examples/proof-package.rs" -o package.wasm
 for module in reader.wasm package.wasm; do
@@ -86,4 +86,5 @@ check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
 check_run 'check_rows() =>' reader.wasm --run-export=check_rows
 check_run 'check_resume() =>' reader.wasm --run-export=check_resume
 check_run 'profile_and_import_positions() =>' package.wasm --run-export=profile_and_import_positions
-printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests, C input tests and package position checks.'
+check_run 'direct_evidence_under_a_binder() =>' package.wasm --run-export=direct_evidence_under_a_binder
+printf '%s\n' 'Bare Wasm passed the Rust and C proof tests, three-unit resolver tests, C input tests and package checks.'

@@ -538,6 +538,22 @@ A definition carries its declared type and, when transparent, its body. The read
 
 The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
+### A lambda as the proof
+
+A package can present the identity function itself as evidence. Its claim is the type `\ (A : $ { 0 }) -> A -> A`. The three empty arrays stand for imports, families and definitions. The complete package takes 50 bytes in deterministic CBOR.
+
+```text
+["sigmal-proof", 1, "first", [], [], [],
+ [3, [2, 0], [3, [0, 0], [0, 1]]],
+ [4, [2, 0], [4, [0, 0], [0, 0]]]]
+```
+
+Form 4 records a domain and a body. The [reader](../examples/proof-package.rs) takes the missing codomain from the corresponding product in the claim, just as it does for a local definition. The codomain is already under the right binder. Inside the second lambda, slot 1 names the type `A` and slot 0 names the value to return.
+
+The reader keeps both written domains. The [replay test](../examples/check-identity-source.sh) checks the result against the independently declared identity type. Changing the first lambda’s domain to `[2, 1]` leaves every reference in scope but fails replay. Even a constant function returning `$ { 0 }` at the claimed type `$ { 0 } -> $ { 1 }` fails if the lambda declares its unused argument at `$ { 1 }`.
+
+This reader needs a visible product for each leading lambda. If it would have to unfold a type alias to find the next product, it reports incomplete replay. A checker with access to the transparent body can expose the product by conversion.
+
 ### Importing another package
 
 An import is the SHA-256 digest of the imported package’s bytes. Forms 14 through 17 name a family, constructor, definition, or eliminated family of an import by the import’s position in the list and the declaration’s position in that package. An import supplies the declarations it lists itself. To use a declaration of a transitive dependency, a package imports that dependency directly. A client can use a proof exported as a definition. The import’s final claim and evidence contribute no declaration. [SHA-256, FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)

@@ -533,7 +533,7 @@ fn agda_text(name: &str) -> String {
 
 const EXPANSION_LIMIT: u64 = 65_536;
 
-// Keep the lambda's written domain. Its let annotation supplies the codomain under the binder.
+// Keep the lambda's written domain. The expected product supplies the codomain under the binder.
 fn agda_initializer(ty: &Item, value: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     if let ([Uint(3), _, codomain], [Uint(4), domain, body]) = (list(ty)?, list(value)?) {
         return Ok(format!("(Lam {} {} {})", agda_term(domain, slots, locals)?,
@@ -703,7 +703,8 @@ fn to_agda(p: &Package) -> Checked<String> {
         close.push(')');
         slots.push(node(1, vec![Uint(n as u64)]));
     }
-    let (claim, evidence) = (agda_term(&p.claim, &slots, 0)?, agda_term(&p.evidence, &slots, 0)?);
+    let claim = agda_term(&p.claim, &slots, 0)?;
+    let evidence = agda_initializer(&p.claim, &p.evidence, &slots, 0)?;
     Ok(format!("reading ({declarations}[]) {lets}(Let {claim} {evidence} (var 0)){close}"))
 }
 
@@ -890,6 +891,19 @@ fn import_checks() {
     };
     unused("unused", &base);
     let Array(changed) = decode(&identity_with_domain(1)).unwrap() else { unreachable!() };
+    // Use the definition's type and lambda directly, with no declarations in scope.
+    for (name, package) in [("direct", &lib), ("wrongDomain", &changed)] {
+        let mut bare = package[..4].to_vec();
+        bare.extend([Array(vec![]), Array(vec![])]);
+        let [definition] = list(&package[5]).unwrap() else { unreachable!() };
+        bare.extend_from_slice(list(definition).unwrap());
+        emit(name, &bytes(&Array(bare)));
+    }
+    let u = |n| node(2, vec![Uint(n)]);
+    let mut constant = lib[..4].to_vec();
+    constant.extend([Array(vec![]), Array(vec![]), node(3, vec![u(0), u(1)]), node(4, vec![u(1), u(0)])]);
+    emit("unusedDomain", &bytes(&Array(constant)));
+
     lib[5] = changed[5].clone();
     unused("badBody", &bytes(&Array(lib)));
 }
@@ -1170,6 +1184,22 @@ mod tests {
             let output = to_agda(&package).unwrap();
             assert!(output.contains(&format!("(keyed \"{expected}\" ")), "{output}");
         }
+    }
+
+    #[cfg_attr(test, test)]
+    #[cfg_attr(proof_positions_wasm, no_mangle)]
+    fn direct_evidence_under_a_binder() {
+        let Array(mut p) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let unary = node(10, vec![Uint(0)]);
+        let zero = node(11, vec![Uint(0), node(0, vec![Text("Zero".into())])]);
+        p[6] = node(3, vec![unary.clone(), unary.clone()]);
+        p[7] = node(4, vec![unary.clone(), zero]);
+        let printed = to_agda(&read(&bytes(&Array(p.clone()))).unwrap()).unwrap();
+        // The codomain and the body see the extra binder. The domain does not.
+        assert!(printed.ends_with("(Let (Pi (var 5) (var 6)) (Lam (var 5) (var 6) (var 5)) (var 0)))"));
+        // No product supplies a codomain for the second lambda.
+        p[7] = node(4, vec![unary, p[7].clone()]);
+        assert!(to_agda(&read(&bytes(&Array(p))).unwrap()).unwrap_err().contains("incomplete"));
     }
 
     #[test]
