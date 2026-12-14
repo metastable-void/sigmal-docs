@@ -37,7 +37,7 @@ ignore : Term → Term
 ignore t = Lam Q.N (up 1 (Q.B ⇒ Q.B)) (Lam (up 1 Q.B) (up 2 Q.B) (up 2 t))
 
 take : ∀ x t → App (fold Q.B Q.no (ignore t)) (App S x) ↝ t
-take x t = advance Q.B Q.no (ignore t) x then head beta then
+take x t = advance boolRec Q.no (ignore t) x then head beta then
   along beta (ScalarBranch.Calculation.restore t x (App (fold Q.B Q.no (ignore t)) x))
 
 -- Replace only the gcd slot. With var 0 this is the original test.
@@ -67,22 +67,25 @@ branch g p q = applyTwo (replace g) {Q.I} {up 1 (Q.N ⇒ Q.B)} {up 1 Q.N} {up 2 
   {sub (liftS inner (liftS inner (I.images Q.args))) (Q.Body.inspect 2 (var 6) Q.Body.positive (var 0))} p q
 
 zeroCase : ∀ g p → check g p Z ↝ Q.no
-zeroCase g p = branch g p Z then initial Q.B Q.no _
+zeroCase g p = branch g p Z then initial boolRec Q.no _
 
-positive : ∀ g p k → check g (integer p) (num (suc k)) ↝
+oneOK : Γ ⊢ one ∶ Q.N ⇒ Q.B
+oneOK = term (checkAt (Q.N ⇒ Q.B) one) refl
+
+positive : ∀ g → Γ ⊢ g ∶ Q.N ⇒ Q.N ⇒ Q.N → ∀ p k → check g (integer p) (num (suc k)) ↝
   App one (ask g (num (magnitude p)) (num (suc k)))
-positive g p k = branch g (integer p) (num (suc k)) then take (num k) _ then
-  arg (head (arg (absolute p)))
+positive g ok p k = branch g (integer p) (num (suc k)) then take (num k) _ then
+  arg Q.B oneOK (head (arg (Q.N ⇒ Q.N) ok (absolute p)))
 
-finish : ∀ g p k n → ask g (num (magnitude p)) (num (suc k)) ↝ num n →
+finish : ∀ g → Γ ⊢ g ∶ Q.N ⇒ Q.N ⇒ Q.N → ∀ p k n → ask g (num (magnitude p)) (num (suc k)) ↝ num n →
   check g (integer p) (num (suc k)) ↝ flag (isOne n)
-finish g p k n e = positive g p k then arg e then compare n
+finish g ok p k n e = positive g ok p k then arg Q.B oneOK e then compare n
 
-module With (g : Term) (f : L.Arithmetic.Operation)
+module With (g : Term) (okG : Γ ⊢ g ∶ Q.N ⇒ Q.N ⇒ Q.N) (f : L.Arithmetic.Operation)
     (computes : ∀ a k → ask g (num a) (num (suc k)) ↝ num (f a (suc k))) where
   outcome : ∀ p q → check g (integer p) (num q) ↝ flag (L.Arithmetic.accepts f p q)
   outcome p zero = zeroCase g (integer p)
-  outcome p (suc k) = finish g p k (f (magnitude p) (suc k)) (computes (magnitude p) k)
+  outcome p (suc k) = finish g okG p k (f (magnitude p) (suc k)) (computes (magnitude p) k)
 
   agrees : L.Arithmetic.Agrees f → ∀ p q → check g (integer p) (num q) ↝ flag (valid p q)
   agrees ok p q = along (outcome p q) (cong flag (L.Arithmetic.sufficient f ok p q))
@@ -92,7 +95,7 @@ fake = Lam Q.N (up 1 (Q.N ⇒ Q.N)) (Lam (up 1 Q.N) (up 2 Q.N) (up 2 (num 1)))
 wellTyped : Q.Γ ⊢ test fake ∶ up 2 P.testType
 wellTyped = typed {fake} (term (WithBudget.replay 6 Q.Γ (Q.N ⇒ Q.N ⇒ Q.N) fake) refl)
 
-module Bad = With fake L.Arithmetic.alwaysOne (λ a k → head beta then beta)
+module Bad = With fake (term (checkAt (Q.N ⇒ Q.N ⇒ Q.N) fake) refl) L.Arithmetic.alwaysOne (λ a k → head beta then beta)
 
 unreduced : check fake (integer (nonnegative 2)) (num 4) ↝ Q.yes
 unreduced = Bad.outcome (nonnegative 2) 4

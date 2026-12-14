@@ -18,6 +18,12 @@ import RationalCheck as Q
 import NumericKeys as M
 import InterfaceSubstitution as I
 import ScalarBranch as NatCase
+open import FunctionTyping using (_⊢_∶_; param; Valid; param✓)
+open import FunctionChecking using (module Requests; module Rules; module ReplayEvidence)
+open import FunctionNormalization using (module WithBudget; module WithNormalForms)
+open import OctetKeys using (term)
+open import EuclidTerm using (binary; recType)
+import PreludeRationals as L
 
 -- The signed eliminator needs S and the payload n in the caller's scope.
 module Sign where
@@ -65,6 +71,26 @@ natArgs T z h p = I.images (var 5 ∷ p ∷ h ∷ z ∷ T ∷ var 6 ∷ var 7 �
 signArgs : Term → Sub
 signArgs x = I.images (var 1 ∷ x ∷ S ∷ var 2 ∷ var 3 ∷ var 4 ∷ Q.N ∷ up 15 intKey ∷ var 14 ∷ [])
 
+-- After installing gcd, Rat's site takes its former slot. Check the
+-- recursor at each constant motive used by validation and Euclid's algorithm.
+Γ = param L.prefix (var 18)
+contextOK : Valid Γ
+contextOK = param✓ (ReplayEvidence.Interface.contextOK L.site) (ReplayEvidence.Interface.resultTerm L.site)
+
+checkAt = λ T t → Requests.run (WithNormalForms.conversion (WithBudget.service 6)) (Rules.replayIn contextOK T t)
+
+rec : Term → Term
+rec T = App (var 5) (Lam Q.N (U 0) (ren suc T))
+FoldAt : Term → Set
+FoldAt T = Γ ⊢ rec T ∶ recType Q.N T
+
+boolRec : FoldAt Q.B
+boolRec = term (checkAt (recType Q.N Q.B) (rec Q.B)) refl
+natRec : FoldAt Q.N
+natRec = term (checkAt (recType Q.N Q.N) (rec Q.N)) refl
+fnRec : FoldAt (binary Q.N)
+fnRec = term (checkAt (recType Q.N (binary Q.N)) (rec (binary Q.N))) refl
+
 module By (a b c d : Result (Maybe Term))
           (z-ok : a ≡ ready (just (var 3))) (s-ok : b ≡ ready (just F.body))
           (pos-ok : c ≡ ready (just (App (ren suc Sign.keep) (var 1))))
@@ -72,9 +98,9 @@ module By (a b c d : Result (Maybe Term))
   infix 4 _↝_
   infixr 5 _then_
   data _↝_ : Term → Term → Set where
-    atZero : ∀ T z h {r} → a ≡ ready (just r) →
+    atZero : ∀ {T} → FoldAt T → ∀ z h {r} → a ≡ ready (just r) →
       sub (natArgs T z h Z) (F.call F.z) ↝ sub (natArgs T z h Z) r
-    atNext : ∀ T z h p {r} → b ≡ ready (just r) →
+    atNext : ∀ {T} → FoldAt T → ∀ z h p {r} → b ≡ ready (just r) →
       sub (natArgs T z h p) (F.call F.s) ↝ sub (natArgs T z h p) r
     atPos : ∀ p {r} → c ≡ ready (just r) →
       sub (signArgs p) (Sign.call Sign.pos) ↝ sub (signArgs p) r
@@ -82,17 +108,17 @@ module By (a b c d : Result (Maybe Term))
       sub (signArgs p) (Sign.call Sign.neg) ↝ sub (signArgs p) r
     beta : ∀ {A B t x} → App (Lam A B t) x ↝ (t [ x ])
     head : ∀ {f g x} → f ↝ g → App f x ↝ App g x
-    arg : ∀ {f x y} → x ↝ y → App f x ↝ App f y
+    arg : ∀ {f x y A} B → Γ ⊢ f ∶ A ⇒ B → x ↝ y → App f x ↝ App f y
     _then_ : ∀ {x y z} → x ↝ y → y ↝ z → x ↝ z
 
   fold : Term → Term → Term → Term
-  fold T z h = App (App (App (var 5) (Lam Q.N (U 0) (ren suc T))) z) h
+  fold T z h = App (App (rec T) z) h
 
-  initial : ∀ T z h → App (fold T z h) Z ↝ z
-  initial T z h = atZero T z h z-ok
+  initial : ∀ {T} → FoldAt T → ∀ z h → App (fold T z h) Z ↝ z
+  initial m z h = atZero m z h z-ok
 
-  advance : ∀ T z h p → App (fold T z h) (App S p) ↝ App (App h p) (App (fold T z h) p)
-  advance T z h p = atNext T z h p s-ok
+  advance : ∀ {T} → FoldAt T → ∀ z h p → App (fold T z h) (App S p) ↝ App (App h p) (App (fold T z h) p)
+  advance m z h p = atNext m z h p s-ok
 
   installed = sub (I.images Q.args)
   abs = installed Q.Body.magnitude
@@ -111,13 +137,13 @@ module By (a b c d : Result (Maybe Term))
     (App (up 2 (fold Q.B Q.yes noStep)) (var 1)))
 
   successor : ∀ n → App one (App S n) ↝ App (fold Q.B Q.yes noStep) n
-  successor n = beta then advance Q.B Q.no oneStep n then head beta then
+  successor n = beta then advance boolRec Q.no oneStep n then head beta then
     along beta (cong (App (fold Q.B Q.yes noStep)) (dropRaised (App (fold Q.B Q.no oneStep) n) n))
 
   compare : ∀ n → App one (num n) ↝ flag (isOne n)
-  compare zero = beta then initial Q.B Q.no oneStep
-  compare (suc zero) = successor Z then initial Q.B Q.yes noStep
-  compare (suc (suc n)) = successor (num (suc n)) then advance Q.B Q.yes noStep (num n) then head beta then beta
+  compare zero = beta then initial boolRec Q.no oneStep
+  compare (suc zero) = successor Z then initial boolRec Q.yes noStep
+  compare (suc (suc n)) = successor (num (suc n)) then advance boolRec Q.yes noStep (num n) then head beta then beta
 
 module Steps = By F.first F.more Sign.plus Sign.minus
   F.atZero F.atNext Sign.same Sign.more

@@ -138,13 +138,21 @@ The [computation proof](../../examples/EuclidEvaluation.agda) checks that the fu
 
 Using the generated equations for `Nat` and `Int`, the function term reduces to the reference validator’s answer for every signed numerator and natural denominator built from constructors. For example, −1/2 reduces to true and −2/2 to false. The proof checks the types of both endpoints in the record context.
 
+#### Why each arithmetic step preserves the type
+
+For the successor case, suppose the recursor must return a value of type `T`. Its step function takes the predecessor and the recursive answer. From a typing of the original call, the [preservation proof](../../examples/ArithmeticPreservation.agda) recovers the predecessor’s type `Nat`, the recursive answer’s type `T` and the step function’s type `Nat -> T -> T`. Applying that function to both arguments therefore gives another term of type `T`. Type uniqueness and conversion recover the type at which the caller checked the original expression.
+
+The same proof covers zero, both signed constructors and beta reduction. It checks the natural recursor at each result type the calculation needs. The denominator test returns `Bool`, the remainder calculation returns `Nat`, and the outer iteration returns a function of type `Nat -> Nat -> Nat`.
+
+For a dependent function, replacing `f x` by `f y` changes the result type from `B x` to `B y`. The checker would need to know that those types convert. At all seven places where the calculation reduces an argument, the trace shows that the function has a fixed result type. For example, `isOne` returns a `Bool` whether its input is a call to `gcd` or the numeral that call computes. The proof passes the typing of each intermediate expression to the next step.
+
 #### Why the record checker alone stops at the rational test
 
 For −1/2, `Make` needs a witness that `valid p q` equals `Bool.True`. The arithmetic proof above follows the generated equations. The record checker used in these fixtures treats each recursor as a function parameter. Increasing its reduction budget cannot establish this conversion.
 
 After two beta steps, the test calls the natural recursor with four arguments. They are the motive, the zero branch, the successor branch and the denominator. Each Boolean constructor takes just its brand. In this fragment, [applications of a parameter](kernel.md#comparing-applications-of-an-assumed-function) retain their argument count during reduction. The [proof](../../examples/RationalSpine.agda) shows that the installed test converts to neither Boolean in the record context, even after unfolding local definitions.
 
-A checker for the full profile must use the generated computation rules. The remaining proof must show that these steps preserve typing and justify conversion in `Make`’s witness type. All these fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
+A checker for the full profile must use the generated computation rules. The next step is to justify conversion in `Make`’s witness type using the checked trace. All these fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
 
 ### When two signed pairs represent the same rational
 

@@ -4,13 +4,16 @@ module EuclidEvaluation where
 
 open import Agda.Builtin.Nat using (_+_)
 open import FunctionTerms
-open import FunctionTyping using (_⊢_∶_; renameTyped; variable′; skipP; hereP; Assigns; apply′; param; weakenP)
-open import LocalDefinitions using (dropRaised)
+open import FunctionTyping using (_⊢_∶_; renameTyped; variable′; skipP; hereP; Assigns; substitute; apply′; weakenP)
+open import LocalDefinitions using (dropRaised; pastVar)
 open import ScalarInstall using (_⇒_)
 open import ScalarBranch using (module Calculation)
 open import ResolvedKeyConversion using (up)
 open import PreludeLink using (include)
-open import ArithmeticSteps using (module Steps; Z; S; num; integer; flag)
+open import ArithmeticSteps using (module Steps; Z; S; num; integer; flag; natRec; fnRec)
+open import ArithmeticSteps public using (Γ)
+import OctetKeys as O
+open import FunctionNormalization using (module WithBudget)
 open Steps
 open import RationalEvaluation using (ask; applyTwo; module With; test; replace)
 open import RationalLiteral using (Signed; nonnegative; negative; valid)
@@ -30,19 +33,27 @@ import InterfaceSubstitution as I
 N = Q.N
 F = E.binary N
 
--- Weaken the checked term past Int, its two constructors, its eliminator and the open slot.
+-- Weaken the checked term past Int, its two constructors, its eliminator and Rat's site.
 ρ : Ren
 ρ i = 5 + i
 σ : Sub
 σ i = ren ρ (I.images E.args i)
 term = sub σ E.body
 
-install : ∀ {t} → Base.Γ ⊢ sub (I.images E.args) t ∶ E.binary Base.N → Q.Γ ⊢ sub σ t ∶ F
+install : ∀ {t} → Base.Γ ⊢ sub (I.images E.args) t ∶ E.binary Base.N → Γ ⊢ sub σ t ∶ F
 install {t} p rewrite sym (renSub ρ (I.images E.args) σ (λ _ → refl) t) =
-  renameTyped (include 5 Q.Γ {Base.Γ} refl) p
+  renameTyped (include 5 Γ {Base.Γ} refl) p
 
-checked : Q.Γ ⊢ term ∶ F
+checked : Γ ⊢ term ∶ F
 checked = install {E.body} E.checked
+
+private
+  numeral : ∀ k → ren ρ (M.numeral k) ≡ num k
+  numeral zero = refl
+  numeral (suc k) = cong (App S) (numeral k)
+
+natural : ∀ n → Γ ⊢ num n ∶ N
+natural n rewrite sym (numeral n) = renameTyped (include 5 Γ {Base.Γ} refl) (Base.number n)
 
 -- Extend the substitution after each pair of beta steps.
 push : Sub → Term → Term → Sub
@@ -58,8 +69,8 @@ tick : Term → Term
 tick r = fold N r pick
 
 rotate : ∀ r c → App (tick (num r)) (num c) ↝ num (B.tick r c)
-rotate r zero = initial N (num r) pick
-rotate r (suc c) = advance N (num r) pick (num c) then
+rotate r zero = initial natRec (num r) pick
+rotate r (suc c) = advance natRec (num r) pick (num c) then
   pair σ 0 E.N E.N E.N (var 1) (num c) _
 
 -- Both counting and subtraction iterate the same step. Only the reset differs.
@@ -70,22 +81,46 @@ loop : Term → Term → Term
 loop k r = fold N k (step r)
 
 spin : ∀ k r x → App (loop k r) (App S x) ↝ App (tick r) (App (loop k r) x)
-spin k r x = advance N k (step r) x then head beta then
+spin k r x = advance natRec k (step r) x then head beta then
   along beta (cong (λ f → App f (App (loop k r) x)) (Calculation.restore (tick r) x (App (loop k r) x)))
 
+-- Each function whose argument changes has a fixed result type.
+natFold : ∀ k {h} → Γ ⊢ h ∶ F → Γ ⊢ fold N (num k) h ∶ N ⇒ N
+natFold k h = call (N ⇒ N) (call (F ⇒ N ⇒ N) natRec (natural k)) h
+
+-- Check the helpers with abstract recursors. The same substitution supplies
+-- both specializations in the prelude.
+loaded : Assigns E.inputs Γ σ
+Assigns.typed loaded hereP = fnRec
+Assigns.typed loaded (skipP hereP) = natRec
+Assigns.typed loaded (skipP (skipP hereP)) = natural 0
+Assigns.typed loaded (skipP (skipP (skipP hereP))) = renameTyped (include 5 Γ {Base.Γ} refl) Base.natural
+Assigns.equations loaded (pastVar (pastVar (pastVar (pastVar ()))))
+
+pickOK : Γ ⊢ pick ∶ F
+pickOK = substitute loaded (O.term (WithBudget.replay 6 E.inputs E.F E.pick) refl)
+
+stepOK : Γ ⊢ step Z ∶ F
+stepOK = substitute loaded (O.term (WithBudget.replay 6 E.inputs E.F (E.step 0 E.Z)) refl)
+
 count : ∀ a k → App (loop (num k) (num k)) (num a) ↝ num (B.count a k)
-count zero k = initial N (num k) (step (num k))
-count (suc a) k = spin (num k) (num k) (num a) then arg (count a k) then rotate k (B.count a k)
+count zero k = initial natRec (num k) (step (num k))
+count (suc a) k = spin (num k) (num k) (num a) then
+  arg N (natFold k pickOK) (count a k) then rotate k (B.count a k)
 
 minus : ∀ k c → App (loop (num k) Z) (num c) ↝ num (B.minus k c)
-minus k zero = initial N (num k) (step Z)
-minus k (suc c) = spin (num k) Z (num c) then arg (minus k c) then rotate 0 (B.minus k c)
+minus k zero = initial natRec (num k) (step Z)
+minus k (suc c) = spin (num k) Z (num c) then
+  arg N (natFold 0 pickOK) (minus k c) then rotate 0 (B.minus k c)
 
 rest : ∀ a k → App (loop (num k) Z) (App (loop (num k) (num k)) (num a)) ↝ num (B.rest a k)
-rest a k = arg (count a k) then minus k (B.count a k)
+rest a k = arg N (natFold k stepOK) (count a k) then minus k (B.count a k)
 
 run : Nat → Term
 run n = App (sub σ E.run) (num n)
+
+runner : Γ ⊢ sub σ E.run ∶ N ⇒ F
+runner = substitute loaded (O.term (WithBudget.replay 6 E.inputs (E.N ⇒ E.F) E.run) refl)
 
 stage : Nat → Sub
 stage n = push σ (num n) (run n)
@@ -95,26 +130,27 @@ arm n a b = push (stage n) (num a) (num b)
 -- The recursor at function type supplies the previous run, with one less step.
 next : ∀ n a b → ask (run (suc n)) (num a) (num b) ↝
   App (fold N (num a) (sub (arm n a b) E.positive)) (num b)
-next n a b = head (head (advance F (sub σ E.start) (sub σ E.advance) (num n) then
+next n a b = head (head (advance fnRec (sub σ E.start) (sub σ E.advance) (num n) then
     pair σ 0 E.N E.F E.F (E.bindTwo 2 E.N E.N E.N body) (num n) (run n))) then
     pair (stage n) 2 E.N E.N E.N body (num a) (num b)
   where body = App (E.fold 4 (var 1) E.positive) (var 0)
 
 iterate : ∀ n a b → ask (run n) (num a) (num b) ↝ num (B.run n a b)
-iterate zero a b = head (head (initial F (sub σ E.start) (sub σ E.advance))) then
+iterate zero a b = head (head (initial fnRec (sub σ E.start) (sub σ E.advance))) then
   pair σ 0 E.N E.N E.N (var 1) (num a) (num b)
-iterate (suc n) a zero = next n a 0 then initial N (num a) (sub (arm n a 0) E.positive)
+iterate (suc n) a zero = next n a 0 then initial natRec (num a) (sub (arm n a 0) E.positive)
 iterate (suc n) a (suc k) = next n a (suc k) then
-  advance N (num a) (sub δ E.positive) (num k) then
+  advance natRec (num a) (sub δ E.positive) (num k) then
   pair δ 4 E.N E.N E.N (E.apply (var 4) (var 2) (E.rest 6 (var 3) (var 1))) (num k) _ then
-  arg (rest a k) then iterate n (suc k) (B.rest a k)
+  arg N (call (N ⇒ N) (call F runner (natural n)) (natural (suc k))) (rest a k) then
+  iterate n (suc k) (B.rest a k)
   where δ = arm n a (suc k)
 
 computes : ∀ a b → ask term (num a) (num b) ↝ num (gcd a b)
 computes a b = pair σ 0 E.N E.N E.N (E.apply (App (up 2 E.run) (var 0)) (var 1) (var 0)) (num a) (num b)
   then along (iterate b a b) (cong num (B.agrees a b))
 
-module Guard = With term gcd (λ a k → computes a (suc k))
+module Guard = With term checked gcd (λ a k → computes a (suc k))
 
 -- Replacing the gcd slot gives the same term as adding Rat's site after substitution.
 weakened : ren suc L.gcdTerm ≡ term
@@ -126,17 +162,6 @@ same = renSub suc (single L.gcdTerm) (replace term) law Q.test
     law : ∀ i → ren suc (single L.gcdTerm i) ≡ replace term i
     law zero = weakened
     law (suc i) = refl
-
--- Slot zero is now Rat's site. The earlier constructors keep their positions.
-Γ = param L.prefix (var 18)
-
-private
-  numeral : ∀ k → ren ρ (M.numeral k) ≡ num k
-  numeral zero = refl
-  numeral (suc k) = cong (App S) (numeral k)
-
-natural : ∀ n → Γ ⊢ num n ∶ N
-natural n rewrite sym (numeral n) = renameTyped (include 5 Γ {Base.Γ} refl) (Base.number n)
 
 brand : Γ ⊢ up 15 intKey ∶ var 14
 brand = renameTyped (include 2 Γ {Q.integers} refl)
