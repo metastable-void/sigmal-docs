@@ -1,6 +1,6 @@
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 
--- Stored, Items and Tele use levels determined by uniform parameters. Tower and AnyType use
+-- Stored, Items, Tele and Rows use levels determined by uniform parameters. Tower and AnyType use
 -- Agda rules beyond the first Sigmal profile.
 module IndexedLevelProposal where
 
@@ -130,3 +130,19 @@ successor-too-high (L.s≤ p) = successor-too-high p
 
 domain-too-high : ∀ u → L.fin (suc (suc u)) L.⊑ L.fin (suc u) → L.⊥
 domain-too-high u (L.fin-fin p) = successor-too-high p
+
+-- A row returns a value of type P k. These types share the same level.
+data Rows (u : Nat) (P : Nat → Set (level u)) : Set (level u) where
+  End : Rows u P
+  More : ((k : Nat) → P k) → Rows u P → Rows u P
+
+firstAt : ∀ u P k → P k → Rows u P → P k
+firstAt u P k fallback End = fallback
+firstAt u P k fallback (More row rest) = row k
+
+first-row : ∀ u P k fallback row rest →
+  firstAt u P k fallback (More row rest) ≡ row k
+first-row u P k fallback row rest = refl
+
+empty-row : ∀ u P k fallback → firstAt u P k fallback End ≡ fallback
+empty-row u P k fallback = refl

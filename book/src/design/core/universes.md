@@ -173,6 +173,8 @@ Here `recN` is checker notation for natural-number recursion and `step` returns 
 
 The proof checks both directions. A finite result comes with a conversion to the outer term shifted under the binder. Whenever such a conversion exists, the test returns the normalized outer term. Normalizing first matters. For example, `(λ x. H k) n` reduces to `H k` before the comparison.
 
+For a [constructor that stores a function](kernel-inductives.md#storing-a-function-over-all-natural-numbers), its family level gives an upper bound. A field of type `Nat -> Nat` fits in a family at level one because the field type lives at zero. The type itself still needs a [lift](#crossing-finite-universe-levels) to serve as an argument in `$ { 1 }`.
+
 ### Two successive natural-number arguments
 
 For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. Consider the corresponding product with an outer parameter `f : Nat -> Nat -> Nat`.

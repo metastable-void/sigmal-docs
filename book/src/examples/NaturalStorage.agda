@@ -260,3 +260,123 @@ module Positions where
 
   constant : element (raise (raise u)) (var here) (raise u) ≡ true
   constant = refl
+
+-- A field (k : Nat) → P k must fit at one finite level for all k.
+module Products where
+  import RecursiveLevels as R
+  open OpenNaturalConversion using (result; unique; renameAnswer; renameN; readRenN)
+  open NaturalConversion using (instantiate)
+
+  -- A symbolic supremum can be mathematically finite and still fail conversion.
+  At : R.Level Γ → Term Γ nat → Set
+  At (R.finite k) e = Bound k e
+  At R.omega _ = Empty
+  At (R.supNat _) _ = Empty
+
+  private
+    shift : (t : Term Γ nat) → nf (raise t) ≡ raise (nf t)
+    shift t with normalize t | normalize (raise t)
+    ... | result v p | result w q =
+      unique w (renameN N.there v) (chain (flip q) (Answer.equation (renameAnswer N.there (result v p)))) ∙
+      sym (readRenN N.there v)
+
+    Fixed : R.Index Γ → Set
+    Fixed t = raise (instantiate t z) ≡ t
+
+    fixed : (e : Term Γ nat) → Fixed (nf (raise e))
+    fixed e rewrite shift e = cong raise (R.drop (nf e) z)
+
+    cancel : s h ≡ s e → h ≡ e
+    cancel refl = refl
+
+    -- Removing successors leaves either zero or a shared tail independent of k.
+    inherits : ∀ {t u : R.Index Γ} → Fits t u → Fixed u → Fixed t
+    inherits bottom _ = refl
+    inherits equal p = p
+    inherits (up f) p = inherits f (cancel p)
+    inherits (both f) p = cong s (inherits f (cancel p))
+
+    weaken : Fits h e → Fits (raise h) (raise e)
+    weaken bottom = bottom
+    weaken equal = equal
+    weaken (up f) = up (weaken f)
+    weaken (both f) = both (weaken f)
+
+  -- Only after proving independence can we substitute zero to leave the binder.
+  close : (t : R.Index Γ) (e : Term Γ nat) → Bound t (raise e) → At (R.level t) e
+  close t e p rewrite R.independent (instantiate (nf t) z)
+    (chain (Answer.equation (normalize t)) (C.fromEq (sym (inherits p (fixed e)))))
+    | nfEq (flip (Answer.equation (normalize (instantiate (nf t) z))))
+    with Import.maps (C.cons z var) p
+  ... | q rewrite Import.stable (C.cons z var) (raise e) | R.drop e z = q
+
+  -- In the other direction, shift a successful finite comparison under k.
+  under : (t : R.Index Γ) (e : Term Γ nat) → At (R.level t) e → Bound t (raise e)
+  under t e with R.level t | R.read t
+  ... | _ | R.constant k eq rewrite nfEq eq | shift k | shift e = weaken
+  ... | _ | R.grows _ _ = λ ()
+  ... | _ | R.retained _ _ = λ ()
+
+  store : (t : R.Index Γ) (e : Term Γ nat) → Decide (At (R.level t) e)
+  store t e with check t (raise e)
+  ... | yes p = yes (close t e p)
+  ... | no reject = no λ q → reject (under t e q)
+  ... | incomplete ()
+
+  specialize : (σ : Map Term Γ Δ) (t : R.Index Γ) (e : Term Γ nat) → At (R.level t) e →
+    At (R.level (R.assign σ t)) (walk terms σ e)
+  specialize σ t e p = close (R.assign σ t) (walk terms σ e) moved
+    where
+    moved : Bound (R.assign σ t) (raise (walk terms σ e))
+    moved rewrite sym (C.shiftSub {B = nat} σ e) =
+      Import.replay (C.lift terms σ) t (raise e) (under t e p)
+
+  -- After any closing assignment the bound covers every argument, including zero.
+  covers : (σ : Map Term Γ empty) (t : R.Index Γ) (e : Term Γ nat) →
+    At (R.level t) e → L.Bound (R.value (R.assign σ t)) (L.fin (answer (walk terms σ e)))
+  covers σ t e with R.level t | R.correct σ t
+  ... | R.finite k | least = λ p n →
+    L.⊑-trans (L.Supremum.bounds least n)
+      (L.fin-fin (H.fromMax (sound {walk terms σ k} {walk terms σ e} (Import.replay σ k e p))))
+  ... | R.omega | _ = λ ()
+  ... | R.supNat _ | _ = λ ()
+
+  module Examples where
+    open More using (u; Params)
+    open NaturalEvaluation using (app)
+
+    atParameter : accepts (store (raise u) u) ≡ true
+    atParameter = refl
+
+    universe : accepts (store (s (raise u)) u) ≡ false
+    universe = refl
+
+    -- At u = 0, P 0 fits while the full product cannot.
+    selected : Positions.element {empty} (var here) z z ≡ true
+    selected = refl
+
+    grows : R.level {empty} (var here) ≡ R.omega
+    grows = refl
+
+    unbounded : accepts (store {empty} (var here) z) ≡ false
+    unbounded = refl
+
+    -- R.slowStays and R.slowLeast show why this fails despite the finite bound.
+    symbolic : accepts (store R.slow (s z)) ≡ false
+    symbolic = refl
+
+    ignores : R.Index Params
+    ignores = app (lam (raise (raise u))) (var here)
+
+    normalized : accepts (store ignores u) ≡ true
+    normalized = refl
+
+    -- Substitute S u for the outer u without capturing the product argument.
+    caller : Map Term Params Params
+    caller = C.cons (s u) (λ ())
+
+    outside : R.level (R.assign caller ignores) ≡ R.finite (s u)
+    outside = refl
+
+    reused : At (R.level (R.assign caller ignores)) (s u)
+    reused = specialize caller ignores u equal

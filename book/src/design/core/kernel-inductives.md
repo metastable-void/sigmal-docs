@@ -519,6 +519,39 @@ The [storage test](../../examples/NaturalStorage.agda) starts after projection a
 
 The test also proves that a successful bound survives specialization. Substituting the caller’s arguments before or after applying the level expression to the selector gives the same normal form. The proof uses the [natural-number fragment](#when-a-stored-types-level-uses-recursion) for both expressions.
 
+#### Storing a function over all natural numbers
+
+A row in this list has a value of type `P k` at column `k`. For example, `P k` could be the type of vectors of length `k` over a fixed carrier. Each row must supply every column.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+Rows = \ (u : Nat) (P : \ (k : Nat) -> $ { u }) -> $ { u } = #{
+    End;
+    More : \ (row : \ (k : Nat) -> P k) (rest : Rows u P) -> Rows u P;
+};
+firstAt = \ (u : Nat) (P : Nat -> $ { u }) (k : Nat)
+    (fallback : P k) (xs : Rows u P) -> P k =
+    ^ xs { End => fallback; More(row, _) => row k; };
+firstAt
+```
+
+The type of a column can depend on `k` while its level stays at `u`. The row fits because `Nat` lives at zero and `P k` lives at `u`. Storing a function that returns types in `$ { u }` would instead require `S u`. The caller supplies `P` as a uniform parameter.
+
+Try two changes separately in a copy of the [Agda model](../../examples/IndexedLevelProposal.agda). In the `More` branch of `firstAt`, replacing `row k` with `row 0` fails because the branch needs `P k`. Returning `fallback` has the right type, but then the equation `first-row` fails. A nonempty list must supply the requested column from its first row.
+
+Suppose the signature of `P` allows the level of `P k` to vary too. The [storage rule](#a-result-level-computed-from-uniform-parameters) uses the whole field. Infer its [product level](universes.md#checking-a-symbolic-product-level) `L` and require `max(L, e)` to convert to the declared finite family level `e`.
+
+For a single `Nat` argument and [simply typed natural-number expressions with recursion](#when-a-stored-types-level-uses-recursion), there is an equivalent test. Bind a fresh `k` and infer the level `h` of `P k`. Check whether `h` fits under `e`, shifting the references in `e` past the new binder.
+
+| Level `h` | Family level `e` | What the checker finds |
+| --- | --- | --- |
+| `u` | `u` | The same outer parameter occurs on both sides. |
+| A call that ignores `k` and returns `u` | `u` | Reduction removes the argument. |
+| `k` | `0` | Column zero fits. The row has level ω and fails. |
+| `S (slowZero k)` | `1` | The [least bound is one](../../examples/RecursiveLevels.agda). The checker rejects the field because the [symbolic bound](universes.md#when-a-closed-bound-stays-symbolic) cannot reduce to one. |
+
+The [storage proof](../../examples/NaturalStorage.agda) shows why both checks agree. A successful comparison strips successors until the left side reaches zero or shares a term with the right side. The right side has no reference to `k`. The normalized left side therefore has none either. The checker can then remove the binder. Conversely, a finite product level that fits still fits under the fresh binder. A successful check survives substitution. Once the caller supplies all parameters, the declared level bounds every column. The equivalence concerns completed comparisons. Running out of steps still leaves the check unfinished.
+
 ### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.
