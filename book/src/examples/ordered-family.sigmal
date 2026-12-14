@@ -1,0 +1,8 @@
+I = \ (T : $ { 0 }) -> $ { 0 } = T;
+Unary = #{ Zero; Next : Unary -> Unary; };
+N : $ { 0 } = Unary;
+Box = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Wrap : A -> Box (I A);
+};
+z : N = Unary.Zero;
+Box.Wrap N z

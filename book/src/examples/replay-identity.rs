@@ -1,5 +1,5 @@
 //! Derive constructor types and check the independently requested theorem of UnitReplay.
-use super::{Family, Header, Level, Reading, Term};
+use super::{Declaration, Definition, Header, Level, Reading, Term};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::ffi::c_void;
 
@@ -252,20 +252,37 @@ impl Header {
 }
 
 impl Budget {
+    fn define(&mut self, ctx: &mut Vec<Binding>, Definition(h, body): &Definition) -> Result<()> {
+        let (ty, value) = self.abstraction(ctx, &h.domains, &h.result, body)?;
+        ctx.push(Binding {
+            ty,
+            value: Some(value),
+        });
+        Ok(())
+    }
+
     fn derive(
         &mut self,
-        families: &[Family],
-        mut installed: impl FnMut(&Term),
+        declarations: &[Declaration],
+        mut installed: impl FnMut(&str, &dyn core::fmt::Display),
     ) -> Result<(Vec<Binding>, Vec<usize>)> {
         let mut ctx = Vec::new();
         let mut splits = Vec::new();
-        for family in families {
+        for entry in declarations {
+            let family = match entry {
+                Declaration::Define(d) => {
+                    self.define(&mut ctx, d)?;
+                    installed("local", d);
+                    continue;
+                }
+                Declaration::Family(family) => family,
+            };
             let h = &family.header;
             let signature = h.clone().signature();
             let (_, kind) = self.formation(&mut ctx, &signature)?;
             let mut header = self.change(&kind, 0, Change::Lift(1))?;
             ctx.push(Binding::opaque(kind));
-            installed(&signature);
+            installed("param", &signature);
             let base = ctx.len();
             let width = h.domains.len();
             for _ in 0..width {
@@ -302,7 +319,7 @@ impl Budget {
                 }
                 let (_, ty) = self.formation(&mut ctx, &callable)?;
                 ctx.push(Binding::opaque(ty));
-                installed(&callable);
+                installed("param", &callable);
             }
             splits.push(params);
         }
@@ -317,7 +334,8 @@ fn diagonal(head: usize, carrier: usize, x: impl Fn() -> Term) -> Term {
 fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
     use Term::Var as v;
 
-    let [unary, same] = unit.families.as_slice() else {
+    let [Declaration::Family(unary), Declaration::Family(same)] = unit.declarations.as_slice()
+    else {
         return Err(Declarations);
     };
     let [first, second] = unary.constructors.as_slice() else {
@@ -350,17 +368,13 @@ fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
     }))
 }
 
-// The caller supplies the claim in the scope after all family declarations.
+// The claim sees everything through the last family, before the trailing lets.
 pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<()> {
     let mut budget = Budget(allowance);
-    let (mut ctx, _) = budget.derive(&unit.families, |_| {})?;
+    let (mut ctx, _) = budget.derive(&unit.declarations, |_, _| {})?;
     let (_, expected) = budget.formation(&mut ctx, claim)?;
-    for (h, value) in &unit.definitions {
-        let (ty, value) = budget.abstraction(&mut ctx, &h.domains, &h.result, value)?;
-        ctx.push(Binding {
-            ty,
-            value: Some(value),
-        });
+    for d in &unit.definitions {
+        budget.define(&mut ctx, d)?;
     }
     let (actual, _) = budget.infer(&mut ctx, &unit.body)?;
     if actual != budget.change(&expected, 0, Change::Lift(unit.definitions.len()))? {
@@ -407,8 +421,8 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
 pub(super) fn declarations(input: &[u8]) -> Result<String> {
     let unit = read_bounded(input)?;
     let mut context = String::from("nil");
-    let (_, splits) = match Budget(WORK_LIMIT).derive(&unit.families, |ty| {
-        context = format!("(param {context} {ty})")
+    let (_, splits) = match Budget(WORK_LIMIT).derive(&unit.declarations, |op, entry| {
+        context = format!("({op} {context} {entry})")
     }) {
         Err(IllTyped) => return Ok("invalid".into()),
         Err(EscapingIndex) => return Ok("unavailable".into()),

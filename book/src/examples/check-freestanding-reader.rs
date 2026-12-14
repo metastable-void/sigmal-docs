@@ -144,6 +144,12 @@ pub extern "C" fn check_proof() {
 pub extern "C" fn check_levels() {
     use sigmal_reader::replay::{check, Endpoint::Zero, Failure::*};
 
+    let mixed = include_bytes!("ordered-family.sigmal");
+    let reading = sigmal_reader::read(mixed).unwrap();
+    assert_eq!(reading.matches("(define ").count(), 2);
+    assert_eq!(reading.matches("(Let ").count(), 1);
+    assert_eq!(check(mixed, Zero, 1024), Err(Declarations));
+
     let (binding, _) = include_str!("wide-universe.sigmal")
         .split_once(';')
         .unwrap();

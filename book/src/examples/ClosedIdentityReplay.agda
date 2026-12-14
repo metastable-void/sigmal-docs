@@ -128,7 +128,16 @@ module UnitReplay where
   open import Agda.Builtin.String using (String; primStringEquality)
 
   open import FamilyComparison using (module Declarations)
-  open Declarations String public using (Declaration; decl; coreDecl; keyed)
+  module Heads = Declarations String
+  open Heads public using (keyed)
+
+  data Declaration : Set where
+    familyItem : Heads.Declaration → Declaration
+    define : Term → Term → Declaration
+
+  pattern decl h cs = familyItem (Heads.decl h cs)
+  pattern coreDecl h n cs = familyItem (Heads.coreDecl h n cs)
+
   KeyedConstructor = Declarations.Named String Header
 
   expectedDeclarations : UnaryOrder → List Declaration
@@ -153,10 +162,29 @@ module UnitReplay where
       declarations : List Declaration
       body : Term
 
-  -- Interpret each declaration before adding its family and constructors to
-  -- the context used by later declarations and the final annotated term.
+  -- Each entry checks in the context left by its predecessors.
   module SourceKeys = Declarations.Using String primStringEquality
-  open SourceKeys public using (contextAfter)
+  module Tables where
+    open Families using (Result; ready; _>>=_)
+
+    data Installed : Set where
+      installed : List Nat → Context → Installed
+
+    -- A local definition adds one slot and no parameter count.
+    derive : Nat → Context → List Declaration → Result Installed
+    derive _ Γ [] = ready (installed [] Γ)
+    derive fuel Γ (define A v ∷ ds) with outcome (WithBudget.replay fuel Γ A v)
+    ... | accepted = derive fuel (local Γ A v) ds
+    ... | rejected = Families.invalid
+    ... | unfinished = Families.unfinished
+    derive fuel Γ (familyItem d ∷ ds) = SourceKeys.prepare fuel Γ d >>= λ where
+      (Heads.checked h n cs) →
+        derive fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds >>= λ where
+          (installed ps Δ) → ready (installed (n ∷ ps) Δ)
+
+  contextAfter : Nat → Context → List Declaration → Families.Result Context
+  contextAfter fuel Γ ds = Tables.derive fuel Γ ds Families.>>= λ where
+    (Tables.installed _ Δ) → Families.ready Δ
 
   -- Outside the source bindings, nearest first: unit constructor, family, brand, Sym.
   profileUnit : Nat → Term

@@ -48,6 +48,8 @@ A separate Wasm export, `check_levels`, inserts the binding from [the large univ
 
 The [combined test](../examples/check-identity-source.sh) checks both constructor orders and a successful successor proof. In the returned type, slots 0, 1 and 4 refer to `Refl`, `Same` and `Unary`. If `Zero` precedes `Next` in the source, `Zero` occupies slot 3 and `Next` slot 2. Reversing the two exchanges their slots. A different declaration gives `Declarations` with status 1. The checker reports `Unsupported` for syntax outside the fragment or when it needs the profile’s `Unit` constructor.
 
+The guest also reads [a unit with definitions between families](core/kernel-inductives.md#using-an-earlier-definition-in-a-constructor) and finds two definitions in the declaration list and one in the body. The identity request rejects that unit because its declarations differ from the requested pair.
+
 The [Rust tests](../examples/read-identity.rs) exercise the fixture’s limits of 512 source bytes, 160 tokens, 640 decimal digits per decoded level and 1,024 visits. Exceeding any of these gives `FixtureLimit`. When the caller’s own smaller allowance runs out, the caller can retry with more work. Neither result settles the theorem. The arena retains every allocation until the instance exits. A host that keeps retrying in the same instance can exhaust the arena and trap.
 
 ### Reading source from a reusable C buffer

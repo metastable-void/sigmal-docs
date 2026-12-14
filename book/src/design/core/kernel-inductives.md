@@ -53,17 +53,27 @@ The kernel takes the recorded split as input and checks the uniform arguments at
 
 For example, the checked header for `Vec` records parameters `[A : U 0]` and indices `[n : Nat]`. The checked header for `Eq` records parameters `[A : U 0, x : A]` and indices `[y : A]`. A caller still writes `Eq Nat 0 1`. The split determines what a constructor fixes and what the motive can vary during elimination.
 
-For example, an ordinary function can appear in a constructor result.
+### Using an earlier definition in a constructor
+
+The result of `Wrap` uses the function `I`. Its definition determines whether `A` is a parameter or an index.
 
 ```sigmal
-I = \ (T : $ { 0 }) -> $ { 0 } = T;
-Box = \ (A : $ { 0 }) -> $ { 0 } = #{
-    Wrap : A -> Box (I A);
-};
-Box.Wrap Nat 7
+{{#include ../../examples/ordered-family.sigmal}}
 ```
 
-After unfolding `I`, one beta step changes `I A` to `A`. The whole header is uniform, so `Box.Wrap` takes the type parameter and then its payload. The [finite checker fixture](../../examples/FunctionNormalization.agda) checks this argument comparison under a bound type variable. With the identity body already available it reports an unfinished check at zero steps and establishes conversion at one step. In contrast, the closed `0` in the result of `Vec.Nil` cannot convert to the header’s rigid length variable, so that position begins the index telescope.
+Check `I` before checking `Box`. Unfolding `I` and taking one beta step reduces `I A` to the header variable `A`. That makes `A` a uniform parameter. The call supplies `N` for the parameter and `z` for the field. Its type `Box (I N)` converts to `Box Unary`.
+
+Change the body of `I` to `T -> T`. Now `I A` reduces to `A -> A`, so `A` becomes an index. The field still has type `A`, but the index binder is out of scope in the field declaration. The [constructor check](#checking-constructor-types-from-source) reports `unavailable`.
+
+The [conversion test](../../examples/FunctionNormalization.agda) starts with the identity body already available. It needs one beta step under the binder. With zero steps left the check is unfinished. The [source replay](../../examples/check-identity-source.sh) checks the whole [unit](../../examples/ordered-family.sigmal), including the definitions on either side of `Unary`.
+
+An earlier value can also fix an index. In [this unit](../../examples/local-index.sigmal), the argument `z` reduces to `Unary.Zero` for every choice of `i`.
+
+```sigmal
+{{#include ../../examples/local-index.sigmal}}
+```
+
+Since `z` cannot convert to the fresh variable `i`, the uniform prefix is empty. The caller writes `At.Here` with no arguments. The result checks at `At Unary.Zero` and fails at `At (Unary.Next Unary.Zero)`.
 
 ### When a constructor field shadows a header parameter
 
@@ -110,9 +120,9 @@ Transfer.Carry
 
 The prefix ends after `mark`. The callable type binds `tag`, `mark`, `k`, `payload`, and `adapt`, and returns `Transfer tag mark k payload`. The function `adapt` occupies one field. Changing its domain to `F i` would leave the caller with no source for `i`. Changing it to `F k` gives a well-formed constructor with a different type. In particular, a caller with `adapt : F tag -> F k` could then fail to type-check.
 
-To derive the type, keep each retained parameter’s annotation in its original scope. When bringing it under the family’s self binder, preserve references to outer declarations such as `T` and `F` and to earlier parameters such as `tag`. Remove the header indices from the scope of the entire constructor field telescope and result, including annotations inside function-valued fields. Bind the retained parameters around that telescope. Check the resulting field types and result at the [declared family](#checking-a-directly-recursive-declaration).
+To derive the type, keep each retained parameter’s annotation in its original scope. When bringing it under the family’s self binder, preserve references to outer declarations such as `T` and `F` and to earlier parameters such as `tag`. In the checked declaration, the header indices are out of scope throughout the constructor field telescope and result, including annotations inside function-valued fields. Bind the retained parameters around that telescope. Check the resulting field types and result at the [declared family](#checking-a-directly-recursive-declaration).
 
-The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether source elaboration may first reduce away such a mention remains open.
+The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether a source elaborator may [reduce away that reference](#when-reduction-hides-an-index) before exporting the signature remains open. A [core reader](#replaying-the-recorded-split) always checks the supplied signature in its recorded scope.
 
 ### Checking constructor types from source
 
@@ -140,7 +150,9 @@ rustc --edition=2021 read-identity.rs -o read-identity
 
 The [Rust fixture](../../examples/replay-identity.rs) parses the unit and checks its family declarations. The output begins with `ready (installed (0 ∷ 1 ∷ [])`. Here `Unary` has no uniform parameters and `D` has one. The rest is the typing context in Agda notation. Each constructor type refers to the family from its own position in that context. For example, `Step` must refer past `Tip` to reach `D`.
 
-The [replay script](../../examples/check-identity-source.sh) compares those counts and every type in the context with the result of [Agda’s declaration checker](../../examples/FamilyComparison.agda) on the same resolved syntax. The command `--derive` stops at the declarations. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the call and its result.
+The command `--derive` parses the whole unit and type-checks through the last family. It checks every earlier definition in order, including unused ones. Each adds its type and value to the context and leaves the list of parameter counts unchanged. For example, [the unit with `I` and `Box`](#using-an-earlier-definition-in-a-constructor) also gives counts `0 ∷ 1 ∷ []`. Its context contains `I` and `N`. The final definition of `z` belongs to the body.
+
+The [replay script](../../examples/check-identity-source.sh) compares the counts and the entire context against [Agda’s replay](../../examples/ClosedIdentityReplay.agda) of the same resolved syntax. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the body at a type supplied in that context. For example, moving an ill-typed definition from just before the last family to just after it moves the failure from declaration checking to body checking.
 
 | Change to a declaration | Result from `--derive` |
 | --- | --- |
@@ -160,11 +172,11 @@ The constructor returns `Box B` where the header has `Box A`, so `Box` has zero 
 
 Compare [`Lift01`](universes.md#a-lift-as-an-ordinary-library-type). Its constructor takes the type `A` as a uniform parameter and stores only a value of that type. The storage bound applies to fields. A field of function type counts its domain as well as its result, so storing `$ { 1 } -> Unary` requires level two.
 
-The Rust reader requires family declarations to precede local definitions. It handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. An inline call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+The Rust reader handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. For constructor lookup it requires the declared family name. In the `Box` example, write `Unary.Zero` even though `N` unfolds to `Unary`. A function call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
 
 ### When reduction hides an index
 
-To infer the parameter prefix, compare the arguments after reduction. To check that the constructor can be called, remove the indices from the original resolved signature. This [unit](../../examples/computed-constructor.sigmal) needs both checks.
+The Rust and Agda fixtures compare arguments after reduction to infer the parameter prefix. They then try to remove the index binders from the original resolved signature. The two checks answer different questions in [this unit](../../examples/computed-constructor.sigmal).
 
 ```sigmal
 {{#include ../../examples/computed-constructor.sigmal}}
@@ -173,6 +185,8 @@ To infer the parameter prefix, compare the arguments after reduction. To check t
 The result of `At` reduces to `D tag k`. Both constructors preserve `tag`, and `Start` fixes the second argument at zero. The caller therefore supplies `tag` and `k` to `D.At`. The final call has type `D Unary.Zero (Unary.Next Unary.Zero)`.
 
 In the result of `At`, change `(\ (_ : Unary) -> Unary = k) Unary.Zero` to `(\ (_ : Unary) -> Unary = k) i`. The result still reduces to `D tag k`. Once the checker removes the index binder, the constructor has no value for `i` to pass to the function. The same problem arises if only a lambda’s result annotation mentions `i`. The [Rust checker](../../examples/replay-identity.rs) and [Agda replay](../../examples/check-identity-source.sh) report `unavailable` in both cases. Writing `k` directly for the second argument of `D` restores the original result without referring to `i`.
+
+The [family’s result level](#a-result-level-computed-from-uniform-parameters) has a separate rule. The checker normalizes the level expression before removing the indices. If reduction discards an index there, only the remaining expression has to fit in the parameter scope.
 
 A function call can also expose a recursive occurrence. In a family `D` at level zero, a field of type `(\ (T : $ { 0 }) -> $ { 0 } = T) D` stores a direct child. Changing the body to `T -> Unary` makes the field take a child as input. The [positivity check](#finding-children-in-a-checked-field-type) rejects that declaration.
 
@@ -287,7 +301,7 @@ Box = \ (A : Small) -> Small = #{ Keep(x : A); };
 Box.Keep Nat 7
 ```
 
-With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep(B : $ { 0 });` makes the declaration fail because storing a small type requires level one.
+With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep(B : $ { 0 });` makes the declaration fail because storing a small type requires level one. The [source test](../../examples/check-identity-source.sh) checks both declarations with `Unary` in scope and checks `Box.Keep Unary Unary.Zero` at `Box Unary` for the first.
 
 Check the result universe even when the family has no constructors. If the only information about `Small` is an opaque assumption `Small : $ { 1 }`, the checker cannot establish that it denotes a universe. Replaying the header written with `Small` requires its checked transparent definition. A producer may instead supply the expanded header for independent checking. A reduction limit reached during conversion leaves the check unfinished. [Checking dependency references](../checked-interfaces.md#interpreting-a-producers-dependency-references) · [Family checker](../../examples/FamilyConstructors.agda) · [Structural comparison](../../examples/FamilyComparison.agda)
 
@@ -1245,7 +1259,7 @@ test : unit = unit.Only;
 
 The name `unit` denotes a local type. The result still has the profile’s type `Unit`. Appending `{}` gives the same term. Appending `test` gives a value of the local type instead. Changing the annotation on `test` to `$ { 0 }` fails even if the unit ends before any use of `test`.
 
-The [source reader](../../examples/read-identity.rs) counts the bindings in scope at the implicit result. Here the family, its constructor, and the local definition put three bindings between the result and the profile constructor. The [replay fixture](../../examples/ClosedIdentityReplay.agda) assumes `Sym` and the designated brand, checks the one-constructor family, and shifts the constructor application past those three bindings. The [test](../../examples/check-identity-source.sh) also covers an empty input, a family with no following definitions, and two local definitions with a constructor and a binding both named `unit`. No source lookup of that name selects the implicit result.
+The [source reader](../../examples/read-identity.rs) counts the bindings in scope at the implicit result. Here the family, its constructor, and the local definition put three bindings between the result and the profile constructor. The [replay fixture](../../examples/ClosedIdentityReplay.agda) assumes `Sym` and the designated brand, checks the one-constructor family, and shifts the constructor application past those three bindings. The [test](../../examples/check-identity-source.sh) also covers empty input, a definition between two families, and two local definitions with a constructor and a binding both named `unit`. No source lookup of that name selects the implicit result.
 
 ### Checking a result indexed by `Unit`
 

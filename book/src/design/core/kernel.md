@@ -337,7 +337,9 @@ rustc --edition=2021 read-identity.rs -o read-identity
 ./read-identity --check-one < closed-identity.sigmal
 ```
 
-The checker requires exactly the two resolved family signatures above, including their levels. It uses the constructor keys to locate `Zero` and `Next`. Both signatures refer to `Unary` in the same scope. Entering the second constructor in the context shifts its references past the first. The checker [derives the parameter split](kernel-inductives.md#checking-constructor-types-from-source) of `Same` from the result `Same A x x`. The first two arguments agree with the header. The third uses `x` where the header has `y`, so `Refl` takes just `A` and `x`. The caller’s claim uses the context after both families, before any local definitions.
+The identity request requires exactly the two resolved family declarations above, including their levels. Inserting a definition between them shifts the bindings in the caller’s claim. The [source reader](kernel-inductives.md#using-an-earlier-definition-in-a-constructor) accepts that order, but the identity request reports `Declarations`.
+
+The checker uses the constructor keys to locate `Zero` and `Next`. Both signatures refer to `Unary` in the same scope. Entering the second constructor in the context shifts its references past the first. The checker [derives the parameter split](kernel-inductives.md#checking-constructor-types-from-source) of `Same` from the result `Same A x x`. The first two arguments agree with the header. The third uses `x` where the header has `y`, so `Refl` takes just `A` and `x`. The claim sees both families and their constructors. The remaining definitions belong to the proof body.
 
 Changing the constructor result to `Same A x y` gives a well-formed family with three uniform parameters. The command `--derive` reports three. The identity checker still rejects that family because the caller requested the original declaration.
 

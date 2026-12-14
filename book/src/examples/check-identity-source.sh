@@ -101,20 +101,6 @@ open import ClosedIdentityReplay using (atEndpoints; module UnitReplay)
 open UnitReplay
 data Impossible : Set where
 
-module Tables where
-  open import FunctionTyping using (Context)
-  open import FamilyConstructors using (_>>=_)
-  open FC.Declarations String using (checked)
-
-  data Installed : Set where
-    installed : List Nat → Context → Installed
-
-  derive : Nat → Context → List Declaration → Result Installed
-  derive _ Γ [] = ready (installed [] Γ)
-  derive fuel Γ (d ∷ ds) = SourceKeys.prepare fuel Γ d >>= λ where
-    (checked h n cs) →
-      derive fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds >>= λ where
-        (installed ps Δ) → ready (installed (n ∷ ps) Δ)
 open Tables using (installed)
 AGDA
 check_table() {
@@ -474,6 +460,7 @@ unit_case() {
     printf '%s' "$2" > case.sigmal
     emit "$1" case.sigmal
 }
+unit_case mixed 'U = #{ Z; }; n : U = U.Z; D = #{};'
 unit_case blank ''
 unit_case zeroLets 'unit = #{ Only; };'
 unit_case definitions 'unit = #{ Only; }; test : unit = unit.Only;'
@@ -487,6 +474,9 @@ cat >> SourceRun.agda <<'AGDA'
 
   -- With the source family and constructor in scope, outside any local lets.
   expected = App (var 3) (var 4)
+
+  mixedResult : checkWithUnitAt mixed (App (var 5) (var 6)) ≡ ready accepted
+  mixedResult = refl
 
   afterFamily : checkWithUnitAt zeroLets expected ≡ ready accepted
   afterFamily = refl
@@ -508,7 +498,7 @@ cat >> SourceRun.agda <<'AGDA'
 AGDA
 
 # Compare the signatures before checking the callback in the unit body.
-printf '\nmodule ConstructorTables where\n' >> SourceRun.agda
+printf '\nmodule ConstructorTables where\n  open import FunctionTyping using (local)\n' >> SourceRun.agda
 table_case() {
     sed -n '/^Unary = /p' "$source_unit" > declarations.sigmal
     printf '%s\n' "$2" >> declarations.sigmal
@@ -611,6 +601,64 @@ cat >> SourceRun.agda <<'AGDA'
   discarded-domain : checkReadingAt 4 ignoredDomain (var 1) ≡ ready accepted
   discarded-domain = refl
 AGDA
+ordered=$examples/ordered-family.sigmal
+check_table ordered "$ordered" 6
+sed 's/= T;/= T -> T;/' "$ordered" > changed-parameter.sigmal
+check_table changedParameter changed-parameter.sigmal 6
+sed 's/^N : .* = Unary;/N : $ { 1 } = Unary;/' "$ordered" > wrong-level.sigmal
+check_table wrongAliasLevel wrong-level.sigmal 6
+check_table valueIndex "$examples/local-index.sigmal" 4
+table_case beforeFamily 'unused : $ { 0 } = $ { 0 }; D = #{}; Unary.Zero' 4
+table_case afterFamily 'D = #{}; unused : $ { 0 } = $ { 0 }; Unary.Zero' 4
+table_case smallAlias 'Small : $ { 1 } = $ { 0 };
+Box = \ (A : Small) -> Small = #{ Keep(x : A); }; Box.Keep Unary Unary.Zero' 4
+table_case largeField 'Small : $ { 1 } = $ { 0 };
+Box = \ (A : Small) -> Small = #{ Keep(B : $ { 0 }); };' 4
+table_case hiddenDomain 'Hide = \ (T : $ { 0 }) -> $ { 0 } = T -> Unary;
+D = #{ Bad(x : Hide D); };' 4
+cat >> SourceRun.agda <<'AGDA'
+  -- Wrap, Box, N, Next, Zero, Unary, I. The final let binds z inside the body.
+  boxUnary = App (var 1) (var 5)
+
+  ordered-call : checkReadingAt 6 ordered boxUnary ≡ ready accepted
+  ordered-call = refl
+
+  ordered-alias : checkReadingAt 6 ordered (App (var 1) (var 2)) ≡ ready accepted
+  ordered-alias = refl
+
+  wrong-claim : checkReadingAt 6 ordered (var 5) ≡ ready rejected
+  wrong-claim = refl
+
+  wrong-level : checkReadingAt 6 wrongAliasLevel boxUnary ≡ invalid
+  wrong-level = refl
+
+  index-zero : checkReadingAt 4 valueIndex (App (var 1) (var 4)) ≡ ready accepted
+  index-zero = refl
+
+  index-one : checkReadingAt 4 valueIndex (App (var 1) (App (var 3) (var 4))) ≡ ready rejected
+  index-one = refl
+
+  need-reduction : Tables.derive 0 nil (Reading.declarations ordered) ≡ FamilyConstructors.unfinished
+  need-reduction = refl
+
+  lost-parameter : checkReadingAt 6 changedParameter boxUnary ≡ unavailable
+  lost-parameter = refl
+
+  invalid-prefix : checkReadingAt 4 beforeFamily (var 4) ≡ invalid
+  invalid-prefix = refl
+
+  invalid-body : checkReadingAt 4 afterFamily (var 3) ≡ ready rejected
+  invalid-body = refl
+
+  alias-call : checkReadingAt 4 smallAlias (App (var 1) (var 5)) ≡ ready accepted
+  alias-call = refl
+
+  storage-through-alias : Tables.derive 4 nil (Reading.declarations largeField) ≡ invalid
+  storage-through-alias = refl
+
+  negative-through-definition : Tables.derive 4 nil (Reading.declarations hiddenDomain) ≡ invalid
+  negative-through-definition = refl
+AGDA
 table_case otherHead 'D = #{ C : Unary; };'
 table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'
 table_case dependent 'F = \ (x : Unary) -> $ { 0 } = #{};
@@ -635,7 +683,7 @@ cat >> SourceRun.agda <<'AGDA'
   module Keys = FC.Declarations.Using String primStringEquality
 
   compareExports : Reading → Reading → Result Bool
-  compareExports (reading (l ∷ []) a) (reading (r ∷ []) b) =
+  compareExports (reading (familyItem l ∷ []) a) (reading (familyItem r ∷ []) b) =
     Keys.compareExports 0 nil l a (var 2) r b (var 2)
   compareExports _ _ = invalid
 

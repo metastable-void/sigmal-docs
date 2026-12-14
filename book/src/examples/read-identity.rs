@@ -198,9 +198,17 @@ struct Family {
     constructors: Vec<(String, Header)>,
 }
 
+struct Definition(Header, Term);
+
+enum Declaration {
+    Family(Family),
+    Define(Definition),
+}
+
 struct Reading {
-    families: Vec<Family>,
-    definitions: Vec<(Header, Term)>,
+    declarations: Vec<Declaration>,
+    // Bindings after the last family stay in the body as nested lets.
+    definitions: Vec<Definition>,
     body: Term,
 }
 
@@ -246,22 +254,32 @@ fn list<T>(
     f.write_str("[])")
 }
 
+impl Display for Definition {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let Definition(h, value) = self;
+        if h.domains.is_empty() {
+            write!(f, "{} {value}", h.result)
+        } else {
+            write!(f, "(signature {h}) (abstraction {h} {value})")
+        }
+    }
+}
+
 impl Display for Reading {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str("reading ")?;
-        list(f, &self.families, |f, family| {
-            write!(f, "(decl {} ", family.header)?;
-            list(f, &family.constructors, |f, (key, signature)| {
-                write!(f, "(keyed {} {signature})", agda_text(key))
-            })?;
-            f.write_char(')')
-        })?;
-        for (h, value) in &self.definitions {
-            if h.domains.is_empty() {
-                write!(f, " (Let {} {value}", h.result)?;
-            } else {
-                write!(f, " (Let (signature {h}) (abstraction {h} {value})")?;
+        list(f, &self.declarations, |f, entry| match entry {
+            Declaration::Define(d) => write!(f, "(define {d})"),
+            Declaration::Family(family) => {
+                write!(f, "(decl {} ", family.header)?;
+                list(f, &family.constructors, |f, (key, signature)| {
+                    write!(f, "(keyed {} {signature})", agda_text(key))
+                })?;
+                f.write_char(')')
             }
+        })?;
+        for d in &self.definitions {
+            write!(f, " (Let {d}")?;
         }
         write!(f, " {}", self.body)?;
         for _ in &self.definitions {
@@ -433,7 +451,7 @@ impl<'a> Parser<'a> {
 
     fn unit(&mut self) -> Checked<Reading> {
         let mut scope = Vec::new();
-        let mut families = Vec::new();
+        let mut declarations = Vec::new();
         let mut definitions = Vec::new();
         while self.current().is_name()
             && matches!(self.rest.get(1).map(|t| t.text), Some(":" | "="))
@@ -449,7 +467,7 @@ impl<'a> Parser<'a> {
             let local = if typed {
                 let ty = self.expression(&scope, true)?;
                 self.expect("=")?;
-                Some((Header::plain(ty), self.expr(&scope)?))
+                Some(Definition(Header::plain(ty), self.expr(&scope)?))
             } else {
                 self.expect("=")?;
                 let mut inner = scope.clone();
@@ -463,17 +481,14 @@ impl<'a> Parser<'a> {
                 };
                 if self.brace_form("#") {
                     self.expect("#")?;
-                    if !definitions.is_empty() {
-                        return Err(
-                            key.error("this fixture needs families before local definitions")
-                        );
-                    }
-                    families.push(self.family(key.key(), &mut scope, inner, h)?);
+                    let family = self.family(key.key(), &mut scope, inner, h)?;
+                    declarations.extend(definitions.drain(..).map(Declaration::Define));
+                    declarations.push(Declaration::Family(family));
                     None
                 } else if lambda {
-                    Some((h, self.expr(&inner)?))
+                    Some(Definition(h, self.expr(&inner)?))
                 } else if let Term::Lam(h, body) = self.expr(&scope)? {
-                    Some((*h, *body))
+                    Some(Definition(*h, *body))
                 } else {
                     return Err(key.error("this fixture needs a lambda or an annotated value"));
                 }
@@ -495,7 +510,7 @@ impl<'a> Parser<'a> {
                 .error(format!("unexpected trailing token {:?}", self.peek())));
         }
         Ok(Reading {
-            families,
+            declarations,
             definitions,
             body,
         })
@@ -953,6 +968,53 @@ mod replay_tests {
         assert_eq!(
             add(r"bad : Unary = (\ (_ : Unary) -> Unary = Unary.Zero) Unary;"),
             Err(IllTyped)
+        );
+    }
+
+    #[test]
+    fn a_constructor_can_compute_with_earlier_definitions() {
+        use super::{parse, replay::check_at, Term::Var as v};
+
+        // Before the final let: Wrap, Box, N, Next, Zero, Unary, I.
+        let source = include_str!("ordered-family.sigmal");
+        let run = |s: &str, claim| check_at(&parse(s.as_bytes()).unwrap(), &claim, 1024);
+        let boxed = || v(1).app(v(5));
+        assert_eq!(
+            check_at(&parse(source.as_bytes()).unwrap(), &boxed(), 0),
+            Err(Incomplete)
+        );
+        assert_eq!(run(source, boxed()), Ok(()));
+        assert_eq!(run(source, v(1).app(v(2))), Ok(()));
+        assert_eq!(run(source, v(5)), Err(WrongClaim));
+        assert_eq!(
+            run(&source.replace("= T;", "= T -> T;"), boxed()),
+            Err(EscapingIndex)
+        );
+        assert_eq!(
+            run(&source.replace("N : $ { 0 }", "N : $ { 1 }"), boxed()),
+            Err(IllTyped)
+        );
+        let error = |s: String| parse(s.as_bytes()).err().unwrap().message;
+        assert_eq!(error(source.replace("I A", "z A")), "unknown name z");
+        assert_eq!(
+            error(source.replace("Box =", "N =")),
+            "duplicate unit binding N"
+        );
+
+        let extra = SOURCE.replace("Same =", "N : $ { 0 } = Unary; Same =");
+        assert_eq!(check(extra.as_bytes(), Zero, 1024), Err(Declarations));
+    }
+
+    #[test]
+    fn an_earlier_value_can_fix_a_result_index() {
+        use super::{parse, replay::check_at, Term::Var as v};
+
+        // Here, At, z, Next, Zero, Unary.
+        let unit = parse(include_bytes!("local-index.sigmal")).unwrap();
+        assert_eq!(check_at(&unit, &v(1).app(v(4)), 1024), Ok(()));
+        assert_eq!(
+            check_at(&unit, &v(1).app(v(3).app(v(4))), 1024),
+            Err(WrongClaim)
         );
     }
 

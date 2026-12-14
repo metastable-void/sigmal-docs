@@ -1,0 +1,4 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+z : Unary = Unary.Zero;
+At = \ (i : Unary) -> $ { 0 } = #{ Here : At z; };
+At.Here
