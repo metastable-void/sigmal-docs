@@ -986,7 +986,25 @@ The wrapper declaration and constructor step have already checked. During the re
 
 Every comparison starts with the same allowance. When a prerequisite fails, its failure rules out the whole replay. When it succeeds, the next check can depend on the evidence it returned. Increasing the allowance preserves that exact evidence, so the next check receives the same input. Taking the larger of the two bounds then suffices for both checks.
 
-The fixture’s `decideTrace` uses the [threshold](../../examples/RecordDecisions.agda) to decide a supplied replay. This leaves open how to find a replay or normalize a term with arbitrary interleaved constructor and projection steps.
+The fixture’s `decideTrace` uses the [threshold](../../examples/RecordDecisions.agda) to decide a supplied replay. The next example shows how to recover the body and its type when the wrapper step is known.
+
+#### Finding the body for a known constructor step
+
+For `call.item`, the checker can try `z.item` and infer `z.Carrier`. With several occurrences of `call`, replacing them all can miss a valid replay. Suppose the caller asks to check the following conversion.
+
+```text
+submitted    \ (v : call.Carrier) -> call.Carrier = call.item
+requested    \ (v : call.Carrier) -> A            = x
+at type      call.Carrier -> A
+```
+
+The [search](../../examples/WrapperSearch.agda) finds the body `\ (v : call.Carrier) -> z.Carrier = z.item`. It keeps the domain fixed and changes the result annotation and body together. Changing only one of those two would leave `z.item` with the wrong annotation or `call.item` at the type of a different record. Changing all three would give the domain `A` after reduction. The final record comparison still treats the `call` in the requested domain as opaque.
+
+The [inverse substitution proof](../../examples/InverseSubstitution.agda) covers every body that reproduces the submitted term when filled with `call`. At each exact occurrence the search can introduce `z` or keep the occurrence. Under a binder it shifts the call before comparing, leaves the bound variable alone and moves outer references past the new parameter. This also finds a body that keeps a local binding around the projection. Choosing no replacements allows an ordinary conversion that needs no constructor step.
+
+For each body, [infer its type](../../examples/WrapperInference.agda) with `z` still unknown. Suppose a supplied annotation had already worked. After substituting the branch, both typings describe exactly the same term in the same context. Uniqueness of types up to conversion lets the inferred type replace that annotation. The checker replays the candidate against the original expression and returns the body, its type and the evidence on success.
+
+With `n` occurrences there can be `2^n` choices. This finite search specifies which replays exist for **one fixed call and assignment**. An implementation can use a cheaper way to find a witness. The fixture tries replacement first and moves to the next choice only after a rejection. Exhausting a limit leaves the search unfinished. A completed rejection rules out every body for this step. Other constructor steps or a different order of reductions could still establish conversion.
 
 ### Destructuring at a fixed brand
 
