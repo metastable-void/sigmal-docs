@@ -287,6 +287,14 @@ Now take two such windows in one allocation. A shared loan covers one byte at lo
 
 The model records the base with each symbolic range, including a narrower loan retained only on failure. It cancels a common base when comparing two symbolic ranges. Otherwise it looks for evidence about the exact translated pair. At a branch join, only facts established on both paths survive.
 
+#### Reborrowing at a symbolic offset
+
+Suppose a view holds a loan on one byte at `3 + i`. The caller knows the view contains that byte. It can lend local byte 0 to a child without computing `i`. The child borrows from the view. A write through the original allocation must still avoid `3 + i`, even while the child is live.
+
+Now suppose the loan covers `n` bytes at `i` in a five-byte window. The proof of `i + n ≤ 5` admits the original loan. It says nothing about whether the view has three bytes. To lend two bytes starting at local offset 1, the caller first proves that the window `[1,3)` fits the actual view. The fixture also checks `1 + 2 ≤ n` for the retained loan. It uses the same checked inequalities as for direct borrows, with the resolved count as the upper bound. The empty window `[0,0)` fits every count. An empty window starting at 1 still needs a bound.
+
+A [view with several possible sources](#lending-bytes-from-a-view-with-either-source) needs this check for each retained loan. If the counts are `n` and `m`, a bound on either one alone leaves the other unchecked.
+
 #### Waiting before returning a view
 
 A ticket can give its holder a shared view of a buffer while a device still reads that buffer. This gives the ticket two loans from the same source. The device needs one until completion. The reader needs the other until release.
@@ -483,7 +491,7 @@ Release the result and the caller can write local byte 1 through `right` again. 
 
 The [Rust fixture](../examples/usage-contracts.rs) keeps each loan in its parent’s coordinates. The caller supplies the allocation bounds. The fixture checks the two loans against other uses of `A`. Borrowing their bytes checks the [range and access](region-borrows.md#reborrowing-a-range) against each view. Moving a view to a fresh binding carries its parent loan with it.
 
-The caller supplies a window that it has proved fits the actual byte view. A whole-handle borrow gives no byte offsets. A ticket awaiting completion cannot serve as a parent. For a [saved result](#a-saved-result-in-a-consuming-match), the caller first needs a checked match to establish which loans apply to its payload.
+The caller supplies a window that it has proved fits the actual byte view. Borrowing a view handle as a whole gives no byte offsets or extra permission to access the underlying storage. A ticket awaiting completion cannot serve as a parent. For a [saved result](#a-saved-result-in-a-consuming-match), the caller first needs a checked match to establish which loans apply to its payload.
 
 #### Lending bytes from a view with either source
 
@@ -493,7 +501,7 @@ A caller who can establish that the result has at least two bytes may borrow its
 
 The [offset proof](../examples/ViewOffsets.agda) gives the exact bound when the contract permits every subview of either input with at least `n` bytes. Assume at least one result satisfies the contract. A local interval `[i,j)` fits every permitted result exactly when `j ≤ n`. To see why, shorten any permitted result to its first `n` bytes. That prefix still satisfies the contract. With no positive length guarantee, only `[0,0)` fits every possibility. Checking the actual length can establish a stronger bound for one call.
 
-The [Rust model](../examples/usage-contracts.rs) takes the checked two-byte window separately from the two four-byte loans. It assumes that the producer accounted for the actual source. It checks each loan the binding holds, including those retained across a branch join. Each loan must grant the requested access unconditionally until release. For a window `[i,j)`, the model requires concrete endpoints for every retained range and a length of at least `j` bytes. That check alone cannot establish the result’s length. These checks can conservatively reject a view with an unrelated retained loan. The model still requires a single loan for an exclusive reborrow.
+The [Rust model](../examples/usage-contracts.rs) takes the checked two-byte window separately from the two four-byte loans. It assumes that the producer accounted for the actual source. It checks each loan the binding holds, including those retained across a branch join. Each loan must grant the requested access unconditionally until release. For a window `[i,j)`, each retained range must cover at least `j` bytes. Its [start and count can be symbolic](#reborrowing-at-a-symbolic-offset). This consistency check cannot establish the result’s length and can reject a view that also holds an unrelated, shorter loan. The model still requires a single loan for an exclusive reborrow.
 
 A further test passes a choice between `a` and `b` to a second chooser along with `c`. Dropping a ticket for a pending read through the second result keeps all three owners live. Once the executor confirms quiescence, the caller can release the views from child to parent.
 

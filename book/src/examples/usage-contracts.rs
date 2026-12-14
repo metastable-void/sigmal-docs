@@ -240,14 +240,13 @@ enum Range {
 
 impl Range {
     fn is_empty(self) -> bool {
-        self.length() == Some(0)
+        self.count() == Arg::Number(0)
     }
 
-    fn length(self) -> Option<u64> {
+    fn count(self) -> Arg {
         match self {
-            Self::Known(start, end) => Some(end - start),
-            Self::Named(_, _, Arg::Number(count)) => Some(count),
-            Self::Named(_, _, _) => None,
+            Self::Known(start, end) => Arg::Number(end - start),
+            Self::Named(_, _, count) => count,
         }
     }
 }
@@ -353,8 +352,8 @@ struct Caller {
     moved: BTreeMap<&'static str, bool>,
     copyable: BTreeSet<&'static str>,
     loans: Vec<Held>,
-    /// Checked inequalities start + count <= window length.
-    fits: BTreeSet<(Arg, Arg, u64)>,
+    /// Checked inequalities start + count <= limit, using immutable binding IDs.
+    fits: BTreeSet<(Arg, Arg, Arg)>,
     /// Pairs of ranges the caller has proved to share no byte.
     disjoint: BTreeSet<(Range, Range)>,
     /// Each function's contract and the permission needed to invoke it.
@@ -422,8 +421,8 @@ impl Caller {
             if length.is_some() || matches!(requested, Extent::Bytes { .. }) {
                 let parents = self.loans.iter().filter(|l| l.holder == Holder::Binding(owner));
                 for (i, parent) in parents.enumerate() {
-                    let (Some(size), Some(Range::Known(start, end))) = (length, parent.bytes) else {
-                        return Err("reborrowing bytes needs an explicit window and a known parent range");
+                    let (Some(size), Some(range)) = (length, parent.bytes) else {
+                        return Err("reborrowing bytes needs an explicit window and a byte loan");
                     };
                     if parent.until != Until::Release || parent.when.is_some() {
                         return Err("reborrowing bytes needs unconditional release loans");
@@ -433,7 +432,14 @@ impl Caller {
                         return Err("an exclusive reborrow needs a single source");
                     }
                     if *access > parent.access { return Err("a reborrow exceeds its parent's access"); }
-                    if base + size > end - start { return Err("a window exceeds its parent view"); }
+                    // The child uses the view's coordinates. The parent keeps its original range.
+                    let fits = match range.count() {
+                        Arg::Number(n) => base + size <= n,
+                        n @ Arg::Binding(_) => base + size == 0 ||
+                            self.fits.contains(&(Arg::Number(base), Arg::Number(size), n)),
+                        Arg::Window { .. } => false,
+                    };
+                    if !fits { return Err("a window must fit its parent byte loan"); }
                 }
             }
             let bytes = match *requested {
@@ -443,7 +449,7 @@ impl Caller {
                         (Arg::Number(i), Arg::Number(n)) => (i, n),
                         (Arg::Window { .. }, _) | (_, Arg::Window { .. }) => return Err("a window is not a number"),
                         (i, n) => {
-                            if length.is_some_and(|size| !self.fits.contains(&(i, n, size))) {
+                            if length.is_some_and(|size| !self.fits.contains(&(i, n, Arg::Number(size)))) {
                                 return Err("a symbolic byte range needs a window bound");
                             }
                             return Ok((owner, Some(Range::Named(base, i, n))));
@@ -503,9 +509,9 @@ impl Caller {
                             (None, _) => true,
                             (Some(_), None) => false,
                             (Some(Range::Known(a, b)), Some(Range::Known(i, j))) => a <= i && j <= b,
-                            (Some(outer), Some(child)) => match (outer.length(), child.length()) {
-                                (Some(n), Some(m)) => m <= n,
-                                (Some(0), None) => false,
+                            (Some(outer), Some(child)) => match (outer.count(), child.count()) {
+                                (Arg::Number(n), Arg::Number(m)) => m <= n,
+                                (Arg::Number(0), _) => false,
                                 _ => true,
                             },
                         };
@@ -1990,7 +1996,7 @@ mod tests {
         let at = |base, length| Arg::Window { owner: "a", base, length };
         let get = |s: &Caller, length, count| s.apply(&read, &[at(3, length), i, count], "v");
         let mut checked = caller.clone();
-        checked.fits.insert((i, n, 5));
+        checked.fits.insert((i, n, Number(5)));
         get(&checked, 5, n).unwrap();
         get(&checked.join(&checked).unwrap(), 5, n).unwrap();
         assert!(checked.apply(&read, &[at(3, 5), n, i], "v").is_err());
@@ -2001,7 +2007,7 @@ mod tests {
             assert!(get(&joined.unwrap(), 5, n).is_err());
         }
 
-        checked.fits.insert((i, Number(0), 5));
+        checked.fits.insert((i, Number(0), Number(5)));
         let (mut empty, _) = get(&checked, 5, Number(0)).unwrap();
         empty.apply(&contract(&bytes(Exclusive), &[]), &[at(3, 5), Number(0), Number(5)], "w").unwrap();
         assert!(empty.release("a").is_err());
@@ -2012,7 +2018,7 @@ mod tests {
         let mut caller = owner(&["a", "i", "j"]);
         caller.copyable.extend(["i", "j"]);
         let (i, j, one) = (Binding("i"), Binding("j"), Number(1));
-        caller.fits.extend([(i, one, 5), (j, one, 5)]);
+        caller.fits.extend([(i, one, Number(5)), (j, one, Number(5))]);
         let at = |base| Arg::Window { owner: "a", base, length: 5 };
         let mut read = contract(&bytes(Shared), &[(0, Shared)]);
         read.failure = read.success.clone();
@@ -2031,7 +2037,56 @@ mod tests {
         assert!(put(&held, 5).is_err());
         assert_eq!(apart(0, 0), apart(3, 3));
         let sub = Arg::Window { owner: "v", base: 0, length: 1 };
-        assert!(held.apply(&read, &[sub, Number(0), one], "child").is_err());
+        assert!(window(&held, "v", 1, 1, Shared, "past").is_err());
+        assert!(window(&held, "v", 0, 1, Exclusive, "upgrade").is_err());
+        let (mut nested, _) = held.apply(&read, &[sub, Number(0), one], "child").unwrap();
+        assert!(put(&nested, 5).is_err());
+        put(&nested, 3).unwrap();
+        assert!(nested.release("v").is_err());
+        nested.release("child").unwrap();
+        nested.release("v").unwrap();
+        put(&nested, 5).unwrap();
+    }
+
+    #[test]
+    fn a_symbolic_offset_does_not_hide_a_second_exclusive_source() {
+        let mut caller = owner(&["a", "b", "i"]);
+        caller.copyable.insert("i");
+        let (i, one) = (Binding("i"), Number(1));
+        caller.fits.insert((i, one, Number(5)));
+        let lend = contract(&bytes(Exclusive), &[(0, Exclusive)]);
+        let (left, _) = caller.apply(&lend, &[within("a", 5), i, one], "v").unwrap();
+        let right = window(&caller, "b", 2, 1, Exclusive, "v").unwrap();
+        window(&left, "v", 0, 1, Exclusive, "child").unwrap();
+        let choice = left.join(&right).unwrap();
+        window(&choice, "v", 0, 1, Shared, "child").unwrap();
+        assert!(window(&choice, "v", 0, 1, Exclusive, "child").is_err());
+    }
+
+    #[test]
+    fn a_child_needs_a_bound_for_each_possible_parent_count() {
+        let mut caller = owner(&["a", "i", "n", "m"]);
+        caller.copyable.extend(["i", "n", "m"]);
+        let (i, n, m) = (Binding("i"), Binding("n"), Binding("m"));
+        caller.fits.extend([(i, n, Number(5)), (i, m, Number(5))]);
+        let read = contract(&bytes(Shared), &[(0, Shared)]);
+        let lend = |count| caller.apply(&read, &[within("a", 5), i, count], "v").unwrap().0;
+        let choice = lend(n).join(&lend(m)).unwrap();
+        let child = |s: &Caller| window(s, "v", 1, 2, Shared, "child");
+        assert!(child(&choice).is_err());
+        window(&choice, "v", 0, 0, Shared, "empty").unwrap();
+        assert!(window(&choice, "v", 1, 0, Shared, "past").is_err());
+        let mut checked = choice.clone();
+        for count in [n, m] {
+            let bound = (Number(1), Number(2), count);
+            let mut partial = choice.clone();
+            partial.fits.insert(bound);
+            assert!(child(&partial).is_err());
+            checked.fits.insert(bound);
+        }
+        child(&checked).unwrap();
+        assert!(window(&checked, "v", 2, 2, Shared, "past").is_err());
+        assert!(child(&checked.join(&choice).unwrap()).is_err());
     }
 
     #[test]
@@ -2044,7 +2099,7 @@ mod tests {
             narrowed: Some(Extent::Bytes { start: 1, length: 2 }) });
         let args = [Arg::Window { owner: "a", base: 3, length: 5 }, i, one];
         assert!(caller.apply(&keep, &args, "v").is_err());
-        caller.fits.insert((i, one, 5));
+        caller.fits.insert((i, one, Number(5)));
         let (ok, mut fail) = caller.apply(&keep, &args, "v").unwrap();
         let put = |s: &Caller| s.apply(&contract(&bytes(Exclusive), &[]), &[Binding("a"), Number(2), one], "w");
         put(&ok).unwrap();
