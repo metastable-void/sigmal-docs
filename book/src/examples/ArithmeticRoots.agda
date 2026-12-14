@@ -5,7 +5,7 @@ module ArithmeticRoots where
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import RawConversion true using (U; both)
-open import RawTyping true using (Context; param; local; lambda; param✓; local✓; let′; Valid; _⊢_∶_;
+open import RawTyping true using (Context; param; local; Valid; _⊢_∶_;
   apply′; typeFormed; module Formed; productParts; atLevel; unique; convert; substitute)
 open import RawDefinitions true using (dropRaised; expandShift)
 open import RawChecking true using (argumentAt)
@@ -157,16 +157,20 @@ module In {Γ : Context} (g : Valid Γ) where
   argStep B f h p = atType tt (Core.call B f (first tt f p)) (Core.call B f (h (first tt f p))) p
 
 -- A step in the body leaves the binder, its type and the result annotation intact.
-module Under {Γ : Context} (g : Valid Γ) where
-  lambdaBody : ∀ {A B t u} → (∀ d → In.Preserves {param Γ A} d t u) →
-               In.Preserves g (Lam A B t) (Lam A B u)
-  lambdaBody h (lambda a b p) = lambda a b (h (param✓ g a) p)
-  lambdaBody h (convert p a q) = convert (lambdaBody h p) a q
+module Under (Rel : D.Env → Term → Term → Set) {Γ : Context} where
+  module J = T.Judgments Rel
 
-  letBody : ∀ {A v t u} → (∀ d → In.Preserves {local Γ A v} d t u) →
-            In.Preserves g (Let A v t) (Let A v u)
-  letBody h (let′ a x p) = let′ a x (h (local✓ g a x) p)
-  letBody h (convert p a q) = convert (letBody h p) a q
+  lambdaBody : ∀ {A B t u C} →
+    (∀ {i} → Γ J.⊢ A ∶ U i → param Γ A J.⊢ t ∶ B → param Γ A J.⊢ u ∶ B) →
+    Γ J.⊢ Lam A B t ∶ C → Γ J.⊢ Lam A B u ∶ C
+  lambdaBody h (J.lambda a b p) = J.lambda a b (h a p)
+  lambdaBody h (J.convert p a q) = J.convert (lambdaBody h p) a q
+
+  letBody : ∀ {A v t u C} →
+    (∀ {i B} → Γ J.⊢ A ∶ U i → local Γ A v J.⊢ t ∶ B → local Γ A v J.⊢ u ∶ B) →
+    Γ J.⊢ Let A v t ∶ C → Γ J.⊢ Let A v u ∶ C
+  letBody h (J.let′ a x p) = J.let′ a x (h a p)
+  letBody h (J.convert p a q) = J.convert (letBody h p) a q
 
 import ArithmeticConversion as A
 import ArithmeticPreservation as Pr
@@ -185,7 +189,7 @@ recursor : A.Δ ⊢ A.here (F.var 5) ∶ signature (A.here Q.N) (A.here R.Z) (A.
 recursor = old (FT.variable′ (FT.skipP (FT.skipP (FT.skipP (FT.skipP (FT.skipP FT.hereP))))))
 
 -- Pin the operator and constructor heads to the declarations through Make.
-module Installed (k : Nat) (Γ : Context) (prefix : Prefix k Γ) (g : Valid Γ) where
+module Installed (k : Nat) (Γ : Context) (prefix : Prefix k Γ) where
   module Types where
     m = earlier k Γ prefix
     σ = shift k
@@ -206,13 +210,14 @@ module Installed (k : Nat) (Γ : Context) (prefix : Prefix k Γ) (g : Valid Γ) 
     a : Γ ⊢ placed k R.Steps.abs ∶ int ⇒ nat
     a = earlierArrow {A = A.here Q.I} {A.here Q.N} (old Pr.absOK)
 
-  open Types
-  open In g
-  open Fold {elim} {nat} {zeroN} {succ} elimOK s public using (zeroStep; nextStep)
-  open Sign {placed k R.Steps.abs} {int} {nat} {succ} a s
+  module Steps (g : Valid Γ) where
+    open Types
+    open In g
+    open Fold {elim} {nat} {zeroN} {succ} elimOK s public using (zeroStep; nextStep)
+    open Sign {placed k R.Steps.abs} {int} {nat} {succ} a s
 
-  positive : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.plus) x)) x
-  positive = pos tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.plusOK))
+    positive : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.plus) x)) x
+    positive = pos tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.plusOK))
 
-  negative : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.minus) x)) (App succ x)
-  negative = neg tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.minusOK))
+    negative : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.minus) x)) (App succ x)
+    negative = neg tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.minusOK))

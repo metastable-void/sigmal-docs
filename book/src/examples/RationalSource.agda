@@ -60,7 +60,7 @@ module Identity (n : Signed) (d : Nat) where
 
   -- The entire unit can reduce to its literal at the caller's assigned type.
   reduce : ∀ f h {T} → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ T → L.Δ J.⊢ literal ∶ T
-  reduce f h s t = Typing.In.beta 29 L.Δ W.Standard.installed L.envOK
+  reduce f h s t = Typing.In.beta 29 L.Δ W.Standard.installed (Subst.known L.envOK)
     {t = var 0} {x = literal} (expose f h s t)
 
   asNat : ∀ f h → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ Get on 0 L.prelude → FC.Empty

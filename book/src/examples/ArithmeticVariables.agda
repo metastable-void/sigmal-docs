@@ -13,6 +13,7 @@ import FunctionEmbedding as Emb
 import ArithmeticConversion as A
 import ArithmeticFunctions as L
 import ArithmeticTyping as Typing
+open import ArithmeticSubstitution using (module Under)
 import PreludeRationals as Installed
 open import ArithmeticRoots using (old)
 open import ArithmeticScope using (module With; placed; Prefix)
@@ -78,9 +79,11 @@ module Payload where
     (scoped 1 Δ refl refl (app (app same (reverse neg)) same))
 
   -- Reducing the argument to Refl changes both occurrences in its inferred type.
+  prior : Valid A.Δ
+  prior = prefixValid 29 W.Standard.installed Installed.envOK
   context : Valid Δ
-  context = param✓ (prefixValid 29 W.Standard.installed Installed.envOK) (old natural)
-  module StepsHere = Typing.Extended.In 1 Δ refl context
+  context = param✓ prior (old natural)
+  module StepsHere = Typing.Extended.In 1 Δ refl (Under.known L.Law context)
 
   original = App (App (App (var 4) carrier) (magnitude minus)) (magnitude minus)
   before : Δ J.⊢ App (App (var 3) carrier) (magnitude minus) ∶ original

@@ -355,7 +355,7 @@ The arithmetic step relies on evidence of conversion. The proof leaves open how 
 
 #### Which conversions preserve the result type?
 
-**Under either comparison, each constructor step of the natural fold or `magnitude` preserves every type assigned to the call.** This holds even when an argument, a partial application or the complete call needs arithmetic conversion. The [typing proof](../../examples/ArithmeticTyping.agda) assumes a context valid under ordinary record typing with the checked prelude prefix. The [dependent motive](#when-the-fold-result-depends-on-the-input) may vary with the natural input.
+**Under either comparison, each constructor step of the natural fold or `magnitude` preserves every type assigned to the call.** This holds even when an argument, a partial application or the complete call needs arithmetic conversion. The [typing proof](../../examples/ArithmeticTyping.agda) requires the checked prelude prefix and a well-formed type for every variable in scope. Those types can themselves require arithmetic conversion. The [dependent motive](#when-the-fold-result-depends-on-the-input) may vary with the natural input.
 
 The [proof for applications](../../examples/ArithmeticSpines.agda) follows the operator through its successive applications. At each call it compares the function type used by the caller with the one obtained from the declaration. The [function type result](#why-arithmetic-conversion-respects-function-types) justifies checking the argument at either domain. Substituting that argument gives convertible result types. This recovers the types of the branches directly from a typing of the complete call.
 
@@ -376,6 +376,23 @@ More generally, suppose `f x` has type `B x` and `x` reduces to `y`. Preservatio
 The proof works for any well-typed operator in this fragment, including a function obtained by projection. Suppose its argument is a complete fold at `Nat.Zero` or `Nat.S n`, with `M : Nat -> $ { 0 }`. The [argument proof](../../examples/ArithmeticInstances.agda) substitutes the same inputs into both sides of the stronger comparison’s equation. This gives the raw conversion. The [typing proof](#which-conversions-preserve-the-result-type) checks that the selected branch preserves every type assigned to the fold.
 
 For example, take [the fold that proves reflexivity](../../examples/DependentFold.agda), with `M i = Eq Nat i i`. Write `r` for the fold with both branches supplied. Let `p` be `r (Nat.S n)` and `P` its type `Eq Nat (Nat.S n) (Nat.S n)`. The term `Eq.Refl P p` proves `Eq P p p`. Replacing its proof argument with `h n (r n)` preserves that exact claim. The client can leave `n` unknown throughout.
+
+#### Reducing a call before inlining a binding
+
+A function can return a captured value while its definition is still in scope.
+
+```sigmal
+half : Rat = 0.5;
+(\ (x : Rat) -> Rat = half) 0.6
+```
+
+**The call reduces to the name `half`.** Both 1/2 and 3/5 have type `Rat`. The [proof for this call](../../examples/SavedLiteral.agda) checks the beta step itself to establish which value the function returns. It also checks the argument and the initializer using the original four arithmetic equations. The result keeps its type `Rat` while the definition of `half` stays in scope.
+
+To check a step inside the body, the [extension proof](../../examples/ArithmeticSubstitution.agda) shifts earlier types past the new binding and uses the checked annotation for the new name. This gives each variable a well-formed type. Checking a local definition also requires a typing of its initializer, which the proof keeps from the original term.
+
+The [reflexivity example](../../examples/DependentFold.agda) uses the stronger comparison to reduce a fold in a proof argument. With `n` bound by a lambda, the result annotation still mentions `r (Nat.S n)` twice. The same step works when a local definition supplies `n`. The result type of the whole expression then substitutes the initializer for every use of `n`.
+
+These proofs hold the annotations and initializer fixed. Preservation for steps that change either one under arithmetic conversion remains open.
 
 ### When two signed pairs represent the same rational
 

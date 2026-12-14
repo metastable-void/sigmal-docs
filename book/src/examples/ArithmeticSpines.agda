@@ -5,7 +5,7 @@ module ArithmeticSpines where
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import RawConversion true using (Both; both; equal)
-open import RawTyping true using (Context; env; param; Valid; lookupUnique)
+open import RawTyping true using (Context; env; param; lookupUnique)
 import RawDefinitions true as D
 open import ArithmeticScope using (Prefix; placed; module With)
 open import ArithmeticSubstitution using (module Under)
@@ -17,9 +17,9 @@ import ArithmeticConversion as A
 module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
   open P.Using Law match using (products)
   open With Law
-  open Under Law using (formed; known)
+  open Under Law using (formed; Known)
 
-  module In (k : Nat) (Γ : Context) (p : Prefix k Γ) (g : Valid Γ) where
+  module In (k : Nat) (Γ : Context) (p : Prefix k Γ) (g : Known Γ) where
     private
       module C = A.Closure Law (env Γ) (placed k)
 
@@ -48,7 +48,7 @@ module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
         (right (products k Γ p {A} {B} {P} {Q} (unique h f u)))
 
     result : ∀ {t A} → Γ J.⊢ t ∶ A → J.Formed Γ A
-    result = formed k p (known g)
+    result = formed k p g
 
     first : ∀ {f x A B C} → Spine f → Γ J.⊢ f ∶ Pi A B → Γ J.⊢ App f x ∶ C → Γ J.⊢ x ∶ A
     first h f (J.convert t _ _) = first h f t

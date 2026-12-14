@@ -5,7 +5,8 @@ module DependentFold where
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import RawConversion true using (U)
-open import RawTyping true using (nil; param; _⊢_∶_; variable′; hereP; skipP;
+import RawDefinitions true as D
+open import RawTyping true using (nil; param; param✓; _⊢_∶_; variable′; hereP; skipP;
   Assigns; assignParam; apply′; substitute)
 open import RawChecking true using (module ReplayEvidence)
 open import RecordChecking using (module Run)
@@ -49,8 +50,8 @@ before = ReplayEvidence.Interface.resultTerm good
 
 reduced = Lam (var 5) result (App (App method (var 0)) (call method (var 0)))
 after : Δ ⊢ reduced ∶ claim
-after = Under.lambdaBody (ReplayEvidence.Interface.contextOK good)
-  (λ g → In.Fold.nextStep g {var 3} {var 6} {var 5} {var 4}
+after = Under.lambdaBody D.In
+  (λ a → In.Fold.nextStep (param✓ (ReplayEvidence.Interface.contextOK good) a) {var 3} {var 6} {var 5} {var 4}
     (variable′ (skipP (skipP (skipP hereP))))
     (variable′ (skipP (skipP (skipP (skipP hereP)))))
     motive base method (var 0)) before
@@ -90,11 +91,12 @@ import ArithmeticInstances as I
 import ArithmeticFunctions as L
 import ArithmeticVariables as V
 import ArithmeticScope as Scope
+import ArithmeticSubstitution as Subst
 import RawTyping true as T
 
 module Argument where
   module P = V.Payload
-  module Fold = I.Dependent 1 P.Δ refl P.context
+  module Fold = I.Dependent 1 P.Δ refl (Subst.Under.known L.Law P.context)
   open Scope.With L.Law using (module J; copy)
   inside = sub (liftS inner σ)
   left = inside (call method (App (var 4) (var 0)))
@@ -114,3 +116,29 @@ module Argument where
 
   finish : P.Δ J.⊢ App reflexive right ∶ original
   finish = Fold.nextArgument reflexive (inside motive) (inside base) (inside method) (var 0) start
+
+  -- Keep n bound while replacing the proof argument. The result annotation
+  -- still mentions the original call twice.
+  module S = Subst.Under L.Law
+  checked : A.Δ J.⊢ Lam N original (App reflexive left) ∶ Pi N original
+  checked = J.lambda (copy (old Pr.natural))
+    (J.Formed.formation (S.formed 1 refl (S.known P.context) start)) start
+
+  reducedBody : A.Δ J.⊢ Lam N original (App reflexive right) ∶ Pi N original
+  reducedBody = Under.lambdaBody (Scope.With.Compare L.Law)
+    (λ a → I.Dependent.nextArgument 1 P.Δ refl (S.extendP {0} refl (S.known P.prior) a)
+      reflexive (inside motive) (inside base) (inside method) (var 0)) checked
+
+  -- Give n a local definition and keep its slot in the body.
+  module Defined {n} (value : A.Δ J.⊢ n ∶ N) where
+    Θ = T.local A.Δ N n
+    module Give = I.Caller L.Law
+    toLocal = Give.supply N (Give.start 1 Θ refl) (J.variable′ T.hereD)
+
+    bound : A.Δ J.⊢ Let N n (App reflexive left) ∶ (original [ n ])
+    bound = J.let′ {B = original} (copy (old Pr.natural)) value (S.substitute toLocal start)
+
+    reducedLocal : A.Δ J.⊢ Let N n (App reflexive right) ∶ (original [ n ])
+    reducedLocal = Under.letBody (Scope.With.Compare L.Law)
+      (λ a → I.Dependent.nextArgument 1 Θ refl (S.extend {0} refl (S.known P.prior) a)
+        reflexive (inside motive) (inside base) (inside method) (var 0)) bound

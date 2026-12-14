@@ -41,7 +41,7 @@ module Under (Law : F.Term → F.Term → Set) where
       defs : D.Respects (env Γ) (env Δ) (λ i → var (ρ i))
       defs {v = v} h = D.trans (D.unfold (Renames.body m h)) (D.raw (D.equality (sym (D.asRenaming ρ v))))
 
-  open Renaming Compare Moves (λ m → Renames.position (names′ m)) moveP moveD rename
+  open Renaming Compare Moves (λ m → Renames.position (names′ m)) moveP moveD rename public using (renameTyped)
 
   -- The images may themselves need arithmetic conversion to type-check.
   record Gives (Γ Δ : Context) (σ : Sub) : Set where
@@ -117,6 +117,10 @@ module Under (Law : F.Term → F.Term → Set) where
 
   known : ∀ {Γ} → Valid Γ → Known Γ
   known g q = J.atLevel _ (copy (T.Formed.formation (lookupFormed g q)))
+
+  extendP : ∀ {n Γ A i} → Prefix n Γ → Known Γ → Γ J.⊢ A ∶ C.U i → Known (param Γ A)
+  extendP {n} p g a hereP = J.atLevel _ (renameTyped (weakerP {n} p) a)
+  extendP {n} p g a (skipP q) = J.atLevel _ (renameTyped (weakerP {n} p) (J.Formed.formation (g q)))
 
   extend : ∀ {n Γ A v i} → Prefix n Γ → Known Γ → Γ J.⊢ A ∶ C.U i → Known (local Γ A v)
   extend {n} p g a hereD = J.atLevel _ (renameTyped (weakerD {n} p) a)

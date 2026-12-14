@@ -6,7 +6,7 @@ import Agda.Builtin.Sigma
 open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Nat using (_+_)
 open import RawTerms true
-open import RawTyping true using (Context; env; Valid)
+open import RawTyping true using (Context; env)
 import ArithmeticSpines as Spines
 open import ArithmeticScope using (Prefix; placed; module With)
 open import ArithmeticSubstitution using (module Under)
@@ -23,13 +23,13 @@ import RationalCheck as Q
 module Using (Law : F.Term → F.Term → Set) (match : P.Fits Law) where
   module Products = P.Using Law match
   open With Law
-  open Under Law using (argument; substitute)
+  open Under Law using (argument; substitute; Known)
 
-  module In (k : Nat) (Γ : Context) (p : Prefix k Γ) (g : Valid Γ) where
+  module In (k : Nat) (Γ : Context) (p : Prefix k Γ) (g : Known Γ) where
     open Spines.Using.In Law match k Γ p g public
     module Calls = Roots.Calls Compare Γ Spine appliedTo first atType
     open Calls public using (Preserves; headStep; operator)
-    open Roots.Installed.Types k Γ p g
+    open Roots.Installed.Types k Γ p
 
     -- The argument can occur more than once in a dependent result type.
     argStep : ∀ {f x y} → Compare (env Γ) x y → Preserves x y → Preserves (App f x) (App f y)

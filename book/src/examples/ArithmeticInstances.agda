@@ -127,8 +127,8 @@ module Caller (Law : F.Term → F.Term → Set) where
       (supply B.method (supply B.start (supply B.motive (start l Θ pf) a) b) c) d
 
 -- Both sides receive the same raw arguments. Typing is needed for preservation.
-module Dependent (l : Nat) (Θ : Context) (pf : Prefix l Θ) (g : T.Valid Θ) where
-  open Installed.Types l Θ pf g using (elim; zeroN; succ)
+module Dependent (l : Nat) (Θ : Context) (pf : Prefix l Θ) (g : Under.Known L.Law Θ) where
+  open Installed.Types l Θ pf using (elim; zeroN; succ)
   open Typing.Extended.In l Θ pf g
   module Here = Caller.At L.Law l Θ pf
 

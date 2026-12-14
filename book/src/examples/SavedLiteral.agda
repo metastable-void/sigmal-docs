@@ -4,16 +4,19 @@ module SavedLiteral where
 
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
-open import RawConversion true using (U; Empty)
+open import RawConversion true using (U; Empty; _⇒_; _▸_; done; atom; stay; beta) renaming (keep to congruence)
 open import RawDefinitions true using (dropRaised)
 open import RawTyping true using (_⊢_∶_; Context; param; env; local; skipP; hereD; renameTyped; weakenD; weakenP)
-open import ArithmeticScope using (Prefix; Fixed; module J; copy)
-open import ArithmeticSubstitution using (inline; raised)
+open import ArithmeticScope using (Prefix; Fixed; module J; copy; Compare; cast)
+open import ArithmeticSubstitution using (inline; raised; Known; known; extend; weakerD)
+import ArithmeticSubstitution as S
+open import ArithmeticRoots using (module Under)
+import ArithmeticTyping as Typing
 import ArithmeticConversion as A
 import PreludeRationals as L
 open import RationalClient using (Rat; module Installed)
 open import RationalLiteral using (nonnegative)
-open import RationalExamples using (module Half)
+open import RationalExamples using (module Half; module Other)
 import RationalWitness as W
 
 -- The initializer can need the generated equations. After substitution its
@@ -42,8 +45,25 @@ module Save (k : Nat) (Γ : Context) (p : Prefix k Γ) (A x : Term)
   after : Γ J.⊢ Lam A B (ren suc x) ∶ Pi A B
   after = retarget _ _ (dropRaised x A) under (inline k p bound)
 
+  -- Apply the function while its captured name is still in scope.
+  module Call (g : Known Γ) {y} (arg : Γ J.⊢ y ∶ A) where
+    input : local Γ A x J.⊢ App body (ren suc y) ∶ B
+    input = cast (dropRaised (ren suc y) B)
+      (J.apply′ function (S.renameTyped (weakerD {k} p) arg))
+
+    before : Γ J.⊢ Let A x (App body (ren suc y)) ∶ A
+    before = cast (dropRaised x A) (J.let′ (copy a) value input)
+
+    step : Let A x (App body (ren suc y)) ⇒ Let A x (var 0)
+    step = congruence (stay A ▸ stay x ▸ beta atom (stay (ren suc y)) ▸ done)
+
+    reduced : Γ J.⊢ Let A x (var 0) ∶ A
+    reduced = Under.letBody Compare (λ b → Typing.In.beta (suc k) (local Γ A x) p
+      (extend {k} p g b) {t = var 1} {x = ren suc y}) before
+
 module Example = Save 29 L.Δ W.Standard.installed Rat
   (Installed.value (nonnegative 1) 2) Installed.Client.formed Half.result
+module Applied = Example.Call (known L.envOK) Other.result
 
 -- A stale reference keeps the old index after one definition was removed.
 stale : Fixed 31 30 var → Empty

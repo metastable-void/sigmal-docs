@@ -11,7 +11,7 @@ open import RawTyping true using (apply′; convert; universe′; env; param; _�
 open import ArithmeticScope using (Compare; module J; placed; copy; scoped; ordinary)
 open import ArithmeticInstances as I using (Checked; initial; module Caller; module B)
 import ArithmeticConversion as A
-open import ArithmeticSubstitution using (Gives)
+open import ArithmeticSubstitution using (Gives; known)
 import ArithmeticTyping as Typing
 import ArithmeticProducts as Products
 import ArithmeticPreservation as Pr
@@ -27,7 +27,7 @@ open import FunctionConversion using (Empty; Both; both)
 import ArithmeticSeparation as Model
 open import PreludeArithmetic using (module Later)
 
-module Proof = Typing.In 29 Δ W.Standard.installed envOK
+module Proof = Typing.In 29 Δ W.Standard.installed (known envOK)
 module Use = Caller A.Equation
 module Here = Use.At 29 Δ W.Standard.installed
 open Here using (nat; step)
