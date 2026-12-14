@@ -235,7 +235,23 @@ The [type check](../../examples/ByteListTyping.agda) starts with the list in the
 
 The [input proof](../../examples/ByteListInputs.agda) checks each call in the comparison. `First n` gives a position in `Fin (S n)`. At the same bound, `Next n i` also needs a position `i` in `Fin n`. After checking those indices, the proof constructs the list using the same `Nil` and `Cons` as the converter. With the bound set to `256`, both the application and the reader’s result have type `Sym` in the same context.
 
-The type check and the computation proof answer different questions. The type allows a function that reverses the bytes. The computation proof requires the same key as the reader, in the original order. Neither check starts with the branded wrapper. A complete `BytesSym` still needs to project `octets` and pass it to this function in one checked definition. `TextSym` also needs a checked scalar encoder.
+The type alone would allow a converter that reverses its input. The computation proof requires the reader’s key with the bytes in their original order.
+
+#### From a branded byte string to a key
+
+The public [`ByteString` declaration](kernel-literals.md#replaying-text-and-byte-strings) wraps a record with one field, `octets`. Call the checked list converter `keyFromOctets`. Given `s : ByteString`, the body of `BytesSym` can use an ordinary match.
+
+```sigmal
+^ s {
+    Wrap(payload) => keyFromOctets payload.octets;
+}
+```
+
+The [wrapper check](../../examples/ByteWrapper.agda) derives the eliminator for the public `Wrap` constructor. Its result type here is always `Sym`. The branch receives the record, so it must select `octets` before calling the converter. The label table assigns that field slot zero. Selecting a different slot fails. The bare payload alone fails the core type check. When source code supplies a record literal at expected type `ByteString`, the [nominal record expansion](kernel-inductives.md#expansion-of-a-nominal-record) inserts `ByteString.Wrap`.
+
+For `s = b"\x00\xff"`, the match hands the record to the branch. Applying the branch and projecting the field leaves the call to `keyFromOctets` on the two-element list. The zero byte stays first. If the checker knows only that `s : ByteString`, the match waits for a constructor. A wrapper with another brand can hold the same record. Passing it to this function fails the type check.
+
+The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a resolved declaration site. It checks the adapter with the actual list type and converter in scope. For every finite list, the call after projection is the starting term of the [list proof](#encoding-a-list-of-bytes), with its variable references shifted past the wrapper declarations. The proof assumes that the resolver has already established the site’s identity. The corresponding `TextSym` definition still needs a checked scalar encoder.
 
 #### Moving site references between comparisons
 

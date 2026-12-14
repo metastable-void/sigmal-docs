@@ -80,18 +80,25 @@ obtain invalid ()
 obtain pending ()
 
 -- Keep the typing derivation so a client can apply the checked function.
-install = I.replay 8 source client F.claim F.fold args
+install = I.replayInterface 8 source client F.claim F.fold args
 acceptedFold : I.verdict install ≡ I.passes
 acceptedFold = refl
 
+evidence : ∀ {E Γ A t} (j : Judgment E (ReplayEvidence.Interface Γ A t)) →
+           outcome j ≡ accepted → ReplayEvidence.Interface Γ A t
+evidence (yes i) _ = i
+evidence (no _) ()
+evidence (incomplete _) ()
+
 term : ∀ {E Γ A t} (j : Judgment E (ReplayEvidence.Interface Γ A t)) →
        outcome j ≡ accepted → Γ ⊢ t ∶ A
-term (yes i) _ = ReplayEvidence.Interface.resultTerm i
-term (no _) ()
-term (incomplete _) ()
+term j p = ReplayEvidence.Interface.resultTerm (evidence j p)
+
+interface = obtain install acceptedFold
+clientValid = ReplayEvidence.Interface.contextOK interface
 
 installed : client ⊢ sub σ F.fold ∶ sub σ F.claim
-installed = obtain install acceptedFold
+installed = ReplayEvidence.Interface.resultTerm interface
 
 -- Transport both endpoints of a digit computation into the Fin client.
 placed : Term → Term
