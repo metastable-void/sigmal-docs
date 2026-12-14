@@ -938,10 +938,26 @@ Unwrapping a constructor application returns its supplied payload. For an unknow
 
 Why does `(unwrap explicit).Wrap` return 11? The match first selects the branch for the constructor named `Wrap`. Only then can the projection read the field named `Wrap`. Two fixtures check where these steps meet.
 
-1. [WrapperStep.agda](../../examples/WrapperStep.agda) starts with an arbitrary `R : $ { 0 }`, a payload `r : R` and two distinct brand variables `b` and `c`. It derives the eliminator for `W b R` and checks the [constructor step](#computing-one-constructor-step). The result is the identity branch applied to `r`. Supplying `Wrap` at brand `c` to the same eliminator fails.
+1. [WrapperStep.agda](../../examples/WrapperStep.agda) uses the level-zero wrapper here. It takes an arbitrary `R : $ { 0 }`, a payload `r : R` and two distinct brand variables `b` and `c`. It derives the eliminator for `W b R` and checks the [constructor step](#computing-one-constructor-step). The result is the identity branch applied to `r`. Supplying `Wrap` at brand `c` to the same eliminator fails.
 2. [WrapperProjection.agda](../../examples/WrapperProjection.agda) takes `x` and `y` of the same type `A`. It [translates](kernel-records.md#can-records-change-a-comparison-of-function-terms) the checked context and both sides of the step, then supplies `R = &{ Wrap : A; }` and `r = &{ Wrap = x; }` through the same [dependency assignment](../checked-interfaces.md#importing-a-value-at-a-projected-type). Both projections have type `A`. On the branch side, function application and literal projection reduce the result to `x`. It fails to convert to `y`.
 
 The record checker alone treats the eliminator as a parameter. Without the first step, even the projection from this known constructor stays stuck in that checker. Replaying the whole expression in one conversion judgment remains open.
+
+#### When the constructor step also appears in the type
+
+Now let `Package` denote the level-one wrapper `W b R` with `R = &{ Carrier : $ { 0 }; item : Carrier; }` and `r = &{ Carrier = A; item = x; }`. Write `call` for `unwrap (Package.Wrap r)` and `branch` for the identity branch applied to `r`. The [dependent test](../../examples/WrapperProjection.agda) gives both terms type `R`. Here is what the record checker can establish on its own.
+
+| Term | Expected type | Result |
+| --- | --- | --- |
+| `call.item` | `call.Carrier` | Accept |
+| `call.item` | `A` | Reject |
+| `branch.item` | `branch.Carrier` | Accept |
+| `branch.item` | `A` | Accept |
+| `branch.item` | `call.Carrier` | Reject |
+
+In the first example, both projections already had type `A`. Here a proposed equality between `call.item` and `x` at `A` fails when the record checker checks the type of `call.item`. The full conversion judgment must use the **same constructor step** under both projections. As `call` reduces to `branch`, the type `call.Carrier` reduces to `branch.Carrier`, then to `A`. The value reduces to `x`.
+
+Checking the outer type `R` alone would miss a change of payload. The fixture also supplies a record with `A -> A` in `Carrier` and the identity function on `A` in `item`. The branch still returns a record of type `R`, but now its item checks at `A -> A` and fails at `A`.
 
 ### Destructuring at a fixed brand
 
