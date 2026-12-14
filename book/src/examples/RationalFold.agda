@@ -12,6 +12,7 @@ open import ArithmeticInstances using (Checked; initial; module Caller; module B
 import ArithmeticConversion as A
 open import ArithmeticSubstitution using (Gives)
 import ArithmeticTyping as Typing
+import ArithmeticProducts as Products
 import ArithmeticPreservation as Pr
 import EuclidEvaluation as E
 open import ArithmeticSteps using (Z)
@@ -90,19 +91,15 @@ unreduced t = W.unreduced (W.Standard.accepts (nonnegative 2) 4 (Fold.required (
 -- Convert the result type of the partial application before supplying Zero.
 module C = A.Closure A.Equation (env Δ) (placed 29)
 
-change : ∀ N T X → C.Compare (env Δ) T X →
-  Compare (env Δ) (result N (Lam N (U 0) (ren suc T))) (N ⇒ X)
-change N T X q = scoped 29 Δ W.Standard.installed refl
+change : ∀ T X → C.Compare (env Δ) T X →
+  Compare (env Δ) (result nat (Lam nat (U 0) (ren suc T))) (nat ⇒ X)
+change T X q = scoped 29 Δ W.Standard.installed refl
   (C.trans (C.ordinary (D.localPi (D.raw (D.equality refl)) body))
-    (C.trans (C.reverse (apply T)) (C.trans (C.app (C.ordinary (D.raw (D.equality refl))) q) (apply X))))
+    (Products.At.fill 29 Δ W.Standard.installed (Pi (ren suc nat) (var 1)) q))
   where
-    body : D.In (D.assume (env Δ)) (App (ren suc (Lam N (U 0) (ren suc T))) (var 0)) (ren suc T)
+    body : D.In (D.assume (env Δ)) (App (ren suc (Lam nat (U 0) (ren suc T))) (var 0)) (ren suc T)
     body = D.trans (D.raw (reduceStep (beta (stay _) (stay _)))) (D.raw (D.equality
       (cong (λ t → t [ var 0 ]) (renWeaken suc T) ∙ D.dropRaised (var 0) (ren suc T))))
-    arrow = Lam (U 0) (U 0) (Pi (ren suc N) (var 1))
-    apply : ∀ t → C.Compare (env Δ) (App arrow t) (N ⇒ t)
-    apply t = C.ordinary (D.trans (D.raw (reduceStep (beta (stay _) (stay _))))
-      (D.raw (D.equality (cong (λ d → d ⇒ t) (D.dropRaised t N)))))
 
 -- Compare conversion before the last application with conversion afterwards.
 module CastResult {T X z} (tr : W.Standard.TypeReplay X T) (x : A.Δ ⊢ z ∶ T) where
@@ -121,7 +118,7 @@ module CastResult {T X z} (tr : W.Standard.TypeReplay X T) (x : A.Δ ⊢ z ∶ T
   early : Δ J.⊢ F.call ∶ sub σ X
   early = Proof.Calls.call (sub σ X) (J.convert Args.fold
     (copy (product natural (renameTyped weakenP (substitute m b))))
-    (change nat (sub σ T) (sub σ X) replay)) (copy zeroOK)
+    (change (sub σ T) (sub σ X) replay)) (copy zeroOK)
 
   before : Δ J.⊢ sub σ z ∶ sub σ X
   before = F.reduce early

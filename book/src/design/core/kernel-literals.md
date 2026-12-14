@@ -324,7 +324,7 @@ In the [rational fold](../../examples/RationalFold.agda), `Rat` comes from the p
 
 A caller can convert the type of `fold Rat half keep` before passing `Nat.Zero`. Does the converted function still expect a `Nat`?
 
-**If two function types convert, their domains convert and their result types convert under a fresh argument.** The [product proof](../../examples/ArithmeticProducts.agda) establishes this for ordinary record conversion extended by the [four original equations](#using-the-generated-equations-for-conversion). It requires the checked prelude prefix through `Make`. A conversion may pass through expressions that look nothing like a function type.
+**If two function types convert, their domains convert and their result types convert under a fresh argument.** The [product proof](../../examples/ArithmeticProducts.agda) establishes this separately for the [four original equations](#using-the-generated-equations-for-conversion) and for the [stronger comparison](#applying-an-equation-to-a-new-variable) that adds four pairs of functions. It requires the checked prelude prefix through `Make`. A conversion may pass through expressions that look nothing like a function type.
 
 After expanding local definitions, the two eliminators and four constructors must still be parameters. The proof checks their positions in the prelude through `Make`, counting the nearest declaration as zero.
 
@@ -333,11 +333,13 @@ After expanding local definitions, the two eliminators and four constructors mus
 | Natural fold | 9 | `Zero` at 11 | `S` at 10 |
 | Signed magnitude | 5 | `Nonnegative` at 7 | `NegativeStep` at 6 |
 
-Each later binder adds one to every position. The inputs to the original equations still come from the earlier arithmetic context. A newly bound function may take one side of an earlier equation as its argument.
+Each later binder adds one to every position. The inputs to the original equations come from the earlier arithmetic context. The function pairs let a client supply new arguments.
 
 The [context proof](../../examples/ArithmeticContexts.agda) represents each use of an equation by an expression with a hole. The expression can use the hole several times or put it under a binder. Conversely, make that expression the body of a lambda. Applying the lambda to each side of the equation fills the hole with that side. This argument takes place in raw conversion, where intermediate expressions can be ill-typed.
 
 Consider two ways to reduce `fold T z h (Nat.S n)`. One changes `n` first. The other returns `h n (fold T z h n)`, which uses `n` twice. To join the paths, both copies must take the same step. The [parallel arithmetic relation](../../examples/ArithmeticParallel.agda) allows the constructor step only with evidence that the two sides already convert. When an argument changes, congruence and transitivity supply that evidence again.
+
+To handle an equation between two functions, the proof applies both functions to the same fresh variable. A beta step on each side recovers the two bodies with the variable in scope. Repeating this for all four parameters of the successor case gives the evidence needed for the parallel step inside the lambdas.
 
 The [overlap proof](../../examples/ArithmeticOverlap.agda) checks the other ways reductions can interact, including substitution, projection and reordering literal entries. The [confluence proof](../../examples/ArithmeticConfluence.agda) then gives a common reduct for two convertible terms after expansion. A product can reduce only inside its domain and result type. Reading those two paths separately proves the claim. A universe stays at the same level throughout reduction. Different finite levels therefore remain distinct, and a function type cannot convert to a universe.
 
@@ -345,17 +347,25 @@ The arithmetic step relies on evidence of conversion. The proof leaves open how 
 
 #### Which conversions preserve the result type?
 
-**With the original four equations, each constructor step of the natural fold or `magnitude` preserves every type assigned to the call.** This holds even when an argument, a partial application or the complete call needs arithmetic conversion. The [typing proof](../../examples/ArithmeticTyping.agda) assumes a context valid under ordinary record typing with the checked prelude prefix. The [dependent motive](#when-the-fold-result-depends-on-the-input) may vary with the natural input.
+**Under either comparison, each constructor step of the natural fold or `magnitude` preserves every type assigned to the call.** This holds even when an argument, a partial application or the complete call needs arithmetic conversion. The [typing proof](../../examples/ArithmeticTyping.agda) assumes a context valid under ordinary record typing with the checked prelude prefix. The [dependent motive](#when-the-fold-result-depends-on-the-input) may vary with the natural input.
 
-The proof follows the operator through its successive applications. At each call it compares the function type used by the caller with the one obtained from the declaration. The [function type result](#why-arithmetic-conversion-respects-function-types) justifies checking the argument at either domain. Substituting that argument gives convertible result types. This recovers the types of the branches directly from a typing of the complete call.
+The [proof for applications](../../examples/ArithmeticSpines.agda) follows the operator through its successive applications. At each call it compares the function type used by the caller with the one obtained from the declaration. The [function type result](#why-arithmetic-conversion-respects-function-types) justifies checking the argument at either domain. Substituting that argument gives convertible result types. This recovers the types of the branches directly from a typing of the complete call.
 
 In a second [rational example](../../examples/RationalFold.agda), the base of the fold is the validity witness itself. Let `T` be `Eq Bool Bool.True Bool.True` and `X` the equality that `Make` requires. The caller can convert `Nat -> T` to `Nat -> X` before passing `Nat.Zero`, or convert `T` to `X` afterwards. In both cases the returned `Refl` checks at `X`.
 
-This result is about typing. It does not establish that the original four equations equate every such call with its result. For example, `Rat` was unavailable when the checker formed those equations.
+The typing and conversion proofs answer different questions. The typing proof covers dependent motives. To show that the rational fold itself converts to `half`, the fixture uses the function pairs for a constant result type. `Rat` was unavailable when the checker formed the original equations.
 
-The same proof covers beta reduction of a lambda with explicit argument and result types. In the [identity client](#checking-both-bindings-before-inlining), both local definitions can be inlined and the function applied while preserving any type assigned to the whole unit.
+The typing proof also covers beta reduction of a lambda with explicit argument and result types. In the [identity client](#checking-both-bindings-before-inlining), both local definitions can be inlined and the function applied while preserving any type assigned to the whole unit.
 
-The [stronger comparison](#applying-an-equation-to-a-new-variable) adds equations between functions. For that comparison the [earlier proof](../../examples/ArithmeticSpines.agda) still requires a certificate and a checked substitution for the arguments. It allows arithmetic conversion inside arguments and on the complete call. Ordinary record conversion must justify each change to the operator’s type before the next application. Removing this restriction for the added function equations remains open.
+#### Reducing an argument in a dependent call
+
+Let `x` stand for `magnitude (NegativeStep n)`, where the client has just bound `n : Nat`. The [example](../../examples/ArithmeticVariables.agda) checks `Eq.Refl Nat x` at `Eq Nat x x`. Reducing the argument gives `Eq.Refl Nat (Nat.S n)`. Its inferred type mentions `Nat.S n` twice. Can the caller still use it at `Eq Nat x x`?
+
+**Yes, provided the argument step preserves typing and the caller’s comparison equates the two arguments.** In this example the negative branch preserves the type, and applying the negative function pair to `n` supplies the conversion.
+
+More generally, suppose `f x` has type `B x` and `x` reduces to `y`. Preservation for the argument lets the checker derive `f y : B y`. Applying the same type family to the two convertible arguments gives a conversion from `B y` back to `B x`, however often the argument occurs. The [formation proof](../../examples/ArithmeticSubstitution.agda) supplies the universe of `B x` from the original typing. The checker can then replay any conversions on the whole call.
+
+The proof works for any well-typed operator in this fragment, including a function obtained by projection. When the argument is itself a fold with a dependent motive, its conversion to the branch result remains open.
 
 ### When two signed pairs represent the same rational
 

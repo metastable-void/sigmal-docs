@@ -5,14 +5,17 @@ module ArithmeticVariables where
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import RawConversion true using (U; equal; step; beta; stay)
-open import RawTyping true using (param; env; _⊢_∶_; apply′; variable′; skipP; hereP; renameTyped; weakenP)
+open import RawTyping true using (Valid; param✓; local✓; param; env; _⊢_∶_; apply′; variable′; skipP; hereP; renameTyped; weakenP)
 import RawDefinitions true as D
 import FunctionTerms as F
 import FunctionTyping as T
 import FunctionEmbedding as Emb
 import ArithmeticConversion as A
 import ArithmeticFunctions as L
-open import ArithmeticScope using (module With; placed)
+import ArithmeticTyping as Typing
+import PreludeRationals as Installed
+open import ArithmeticRoots using (old)
+open import ArithmeticScope using (module With; placed; Prefix)
 open With L.Law using (At; scoped; copy; module J) renaming (Compare to Scoped)
 open import PreludeArithmetic using (module Using)
 open import RationalLiteral using (nonnegative)
@@ -37,6 +40,12 @@ module Use (k : Nat) (e : D.Env) where
   apply : ∀ x {A B t u} → At k e (Lam A B t) (Lam A B u) → At k e (t [ x ]) (u [ x ])
   apply x {A} {B} {t} {u} p = trans (reverse (β {A} {B} {t} {x}))
     (trans (app p same) (β {A} {B} {u} {x}))
+
+private
+  prefixValid : ∀ k {Γ} → Prefix k Γ → Valid Γ → Valid A.Δ
+  prefixValid zero refl g = g
+  prefixValid (suc k) p (param✓ g _) = prefixValid k p g
+  prefixValid (suc k) p (local✓ g _ _) = prefixValid k p g
 
 module Payload where
   Δ = param A.Δ (A.here N)
@@ -67,6 +76,18 @@ module Payload where
   proves = J.convert (copy (apply′ (apply′ (variable′ (skipP (skipP (skipP hereP)))) (lift natural))
     (apply′ (lift successorOK) (variable′ hereP)))) (copy formed)
     (scoped 1 Δ refl refl (app (app same (reverse neg)) same))
+
+  -- Reducing the argument to Refl changes both occurrences in its inferred type.
+  context : Valid Δ
+  context = param✓ (prefixValid 29 W.Standard.installed Installed.envOK) (old natural)
+  module StepsHere = Typing.Extended.In 1 Δ refl context
+
+  original = App (App (App (var 4) carrier) (magnitude minus)) (magnitude minus)
+  before : Δ J.⊢ App (App (var 3) carrier) (magnitude minus) ∶ original
+  before = copy (apply′ (apply′ (variable′ (skipP (skipP (skipP hereP)))) (lift natural))
+    (apply′ (lift absOK) (apply′ (lift minusOK) (variable′ hereP))))
+  after : Δ J.⊢ witness ∶ original
+  after = StepsHere.argStep (scoped 1 Δ refl refl neg) (StepsHere.negative n) before
 
   -- Dropping the parameter interprets n as U 0. The encoded successor
   -- exposes a lambda after the brand and payload have been supplied.

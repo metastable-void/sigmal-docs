@@ -6,7 +6,9 @@ open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Nat using (_+_)
 open import RawTerms true
 open import RawTyping true using (Context; param; local; env; Lookup; hereP; hereD; skipP; skipD;
-  Renames; module Renames; liftP; liftD; weakenP; weakenD; module Renaming; module Substitution)
+  Renames; module Renames; liftP; liftD; weakenP; weakenD; module Renaming; module Substitution; Field; head; next; Valid; lookupFormed; maxN)
+import RawTyping true as T
+import RawConversion true as C
 import RawDefinitions true as D
 open import ArithmeticScope using (Prefix; Fixed; module With)
 import ArithmeticConversion as A
@@ -88,6 +90,16 @@ module Under (Law : F.Term → F.Term → Set) where
   open Substitution Compare Gives typed (λ m _ → giveP _ m) (λ m _ _ → giveD _ _ m)
     (λ m _ _ → move (k m) (j m) _ _ _ (source m) (target m) (defs m) (fixed m)) public
 
+  argument : ∀ l {Γ A x} → Prefix l Γ → Γ J.⊢ x ∶ A → Gives (param Γ A) Γ (single x)
+  k (argument l p x) = suc l
+  j (argument l p x) = l
+  source (argument l p x) = p
+  target (argument l p x) = p
+  fixed (argument l p x) i = refl
+  defs (argument l {x = x} p a) = D.supply x
+  typed (argument l {A = A} {x} p a) hereP = cast (sym (D.dropRaised x A)) a
+  typed (argument l {x = x} p a) (skipP {B = B} q) = cast (sym (D.dropRaised x B)) (J.variable′ q)
+
   initializer : ∀ k {Γ A v} → Prefix k Γ → Γ J.⊢ v ∶ A → Gives (local Γ A v) Γ (single v)
   k (initializer n p x) = suc n
   j (initializer n p x) = n
@@ -97,6 +109,38 @@ module Under (Law : F.Term → F.Term → Set) where
   defs (initializer n {v = v} p x) = D.discharge v
   typed (initializer n {A = A} {v} p x) hereD = cast (sym (D.dropRaised v A)) x
   typed (initializer n {v = v} p x) (skipD {B = B} q) = cast (sym (D.dropRaised v B)) (J.variable′ q)
+
+  -- An initializer may need arithmetic conversion. Only the types of variables
+  -- need to be well formed when we descend into the body of a Let.
+  Known : Context → Set
+  Known Γ = ∀ {i A} → Lookup Γ i A → J.Formed Γ A
+
+  known : ∀ {Γ} → Valid Γ → Known Γ
+  known g q = J.atLevel _ (copy (T.Formed.formation (lookupFormed g q)))
+
+  extend : ∀ {n Γ A v i} → Prefix n Γ → Known Γ → Γ J.⊢ A ∶ C.U i → Known (local Γ A v)
+  extend {n} p g a hereD = J.atLevel _ (renameTyped (weakerD {n} p) a)
+  extend {n} p g a (skipD q) = J.atLevel _ (renameTyped (weakerD {n} p) (J.Formed.formation (g q)))
+
+  fieldType : ∀ n {e h Γ ks R i r k A} → Prefix n Γ → J.Row h Γ ks R i →
+              (∀ {j B} → Field e r j R B → Γ J.⊢ Get e j r ∶ B) → Field e r k R A → J.Formed Γ A
+  fieldType n p (J.column _ a _) proj head = J.atLevel _ a
+  fieldType n p (J.column _ a b) proj (next q) =
+    fieldType n p (subRow (argument n p (proj head)) b) (λ t → proj (next t)) q
+
+  formed : ∀ n {Γ t T} → Prefix n Γ → Known Γ → Γ J.⊢ t ∶ T → J.Formed Γ T
+  formed n p g (J.variable′ q) = g q
+  formed n p g (J.universe′ i) = J.atLevel _ (J.universe′ (suc i))
+  formed n p g (J.product {i = i} {j} _ _) = J.atLevel _ (J.universe′ (maxN i j))
+  formed n p g (J.lambda a b t) = J.atLevel _ (J.product a b)
+  formed n p g (J.apply′ f x) with J.productParts (J.Formed.formation (formed n p g f))
+  ... | C.both _ (J.atLevel j b) = J.atLevel j (substitute (argument n p x) b)
+  formed n p g (J.let′ a x t) = J.atLevel _ (substitute (initializer n p x)
+    (J.Formed.formation (formed (suc n) p (extend {n} p g a) t)))
+  formed n p g (J.convert t b c) = J.atLevel _ b
+  formed n p g (J.table′ {i = i} _) = J.atLevel _ (J.universe′ i)
+  formed n p g (J.literal′ _ t _ _ _) = J.atLevel _ t
+  formed n p g (J.get′ h r q) = fieldType n p h (J.get′ h r) q
 
   -- Only a binder added after the fixed prefix may be discharged.
   inline : ∀ k {Γ A v t T} → Prefix k Γ → Γ J.⊢ Let A v t ∶ T → Γ J.⊢ t [ v ] ∶ T
