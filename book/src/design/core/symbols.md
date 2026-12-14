@@ -298,6 +298,22 @@ The [input proof](../../examples/ByteListInputs.agda) checks each call in the co
 
 The type alone would allow a converter that reverses its input. The computation proof requires the reader’s key with the bytes in their original order.
 
+#### Encoding a list of scalars
+
+The text key for `"e\u{301}e"` has three elements. Write `T` for the text tag and `p(n)` for the tree the reader builds for scalar number `n`. The first and last trees agree. The middle tree represents the combining accent.
+
+```text
+T (C p(0x65) (C p(0x301) (C p(0x65) E)))
+```
+
+Replacing the first two elements with U+00E9 changes the key. Empty text gives `T E`, which still carries the text tag.
+
+The [list checker](../../examples/TextList.agda) installs the [scalar encoder](#from-a-checked-scalar-to-a-key-payload) in the same list traversal used for bytes. The resulting function checks at `List Scalar -> Sym`. The checker also verifies the reader’s output at `Sym`.
+
+The [application proof](../../examples/TextSequence.agda) covers every finite list the literal reader produces. Each head contains a [checked scalar witness](kernel-literals.md#constructing-a-scalar-and-reading-its-number). The proof keeps that conversion in its original scope and shifts the finished scalar past the list brand, family, two constructors and eliminator. It checks both arguments of each `Cons` together. The function checker alone cannot justify the witness conversion.
+
+The computation proof follows each call to the encoder and checks that it produces the reader’s tree at that position. Induction on the tail gives the exact tagged key, including repeated scalars in their original order.
+
 #### From a branded byte string to a key
 
 The public [`ByteString` declaration](kernel-literals.md#replaying-text-and-byte-strings) wraps a record with one field, `octets`. Call the checked list converter `keyFromOctets`. Given `s : ByteString`, the body of `BytesSym` can use an ordinary match.
