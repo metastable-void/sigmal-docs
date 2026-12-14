@@ -221,3 +221,42 @@ module More where
 
   waits : store (s (s u)) (plus (raise u) (s z)) ≡ false
   waits = refl
+
+-- Given a checked P : (k : Nat) → U h, substitute the selector for k.
+-- An element of P k costs its level, without the successor for storing a type.
+module Positions where
+  open More using (u)
+
+  element : Term (extend Γ nat) nat → Term Γ nat → Term Γ nat → Bool
+  element level selector bound = accepts (check (C.instantiate level selector) bound)
+
+  -- Reducing the level application before or after substituting the
+  -- caller's arguments gives the same normal form.
+  specialize : (σ : Map Term Γ Δ) (level : Term (extend Γ nat) nat)
+    (selector bound : Term Γ nat) → Bound (C.instantiate level selector) bound →
+    Bound (C.instantiate (walk terms (C.lift terms σ) level) (walk terms σ selector)) (walk terms σ bound)
+  specialize σ level selector bound p =
+    transport (nfEq (chain (flip (subEq σ (C.beta level selector))) (C.beta _ _)))
+      (Import.replay σ (C.instantiate level selector) bound p)
+    where
+      transport : ∀ {a b} → a ≡ b → Fits a (nf (walk terms σ bound)) → Fits b (nf (walk terms σ bound))
+      transport refl q = q
+
+  parameter : element (var here) u u ≡ true
+  parameter = refl
+
+  lowest : element (var here) z u ≡ true
+  lowest = refl
+
+  higherResult : element (s (var here)) u u ≡ false
+  higherResult = refl
+
+  higherSelector : element (var here) (s u) u ≡ false
+  higherSelector = refl
+
+  -- Under the local shape s, the uniform parameter u is one slot farther out.
+  local : element (var here) (var here) (raise u) ≡ false
+  local = refl
+
+  constant : element (raise (raise u)) (var here) (raise u) ≡ true
+  constant = refl

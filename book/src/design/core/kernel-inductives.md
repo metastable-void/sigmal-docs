@@ -469,7 +469,7 @@ The caller supplies `r` once as a uniform parameter. Projecting `P` substitutes 
 
 If each branch stores its own `r`, the family needs level `S u`. The field `P` itself has type `Shape -> $ { u }` at level `max(u, S u)`, where `S` denotes successor. Even a field `F : Nat -> $ { u }` needs `S u`. In general, storing a function of type `A -> $ { h }` counts both the level of `A` and the successor of `h`.
 
-The [storage fixture](../../examples/UniformFieldLevels.agda) computes the level of `r.P s` after `s` has checked. It can omit `s` because the result level is independent of the argument. [Levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) require a separate bound.
+The [storage fixture](../../examples/UniformFieldLevels.agda) computes the level of `r.P s` after `s` has checked. It can omit `s` because the result level is independent of the argument. When [the argument selects the universe](#when-the-argument-selects-the-universe), the checker has to substitute it. [Levels computed from stored values](kernel-records.md#a-universe-level-stored-in-a-record) require a separate bound.
 
 The [projection fixture](../../examples/RecordProjectionReplay.agda) checks the arguments at level zero using [unary numbers](kernel.md#replaying-a-closed-identity-proof). It supplies `P` before `Shape` in the literal, projects `P` by key and applies it to zero. With the constant family, one beta step exposes `Unary`. The unary numeral for seven checks at that type, and the domain of `choose` must convert to it. Even though the family ignores its argument, a proof in place of zero fails the application.
 
@@ -489,6 +489,35 @@ rec (Branch s x choose)
 Using `λ y → rec (choose x)` instead always gives a result at `M (choose x)`. A constant motive lets this type-check even when the recursive results differ. For an unknown motive the arm needs `M (choose y)`, and the checker cannot identify the two children.
 
 The [Agda model](../../examples/PositiveFields.agda) checks this equation with a record parameter at an arbitrary universe level. It also derives the example’s `choose x` by ignoring the hypothesis. The [raw term checker](../../examples/RecordProjectionReplay.agda) tests the position and the hypothesis at level zero. It accepts the fixed child when the result explicitly asks for that child and rejects it when the result depends on `y`. It [opens the table’s fields](kernel-records.md#checking-projections-before-the-caller-supplies-a-record) from the same declaration as the literal example and assumes the type of the recursor.
+
+#### When the argument selects the universe
+
+Suppose `r.P` returns a type at the level its argument specifies. A constructor can store an element of `r.P u` at level `u`, even though the function `r.P` itself ranges over every finite level.
+
+```sigmal
+&{ Nat; } = .std.core.prelude;
+Token = \ (k : Nat) -> $ { k } = #{ Point; };
+Table = &{ P : \ (k : Nat) -> $ { k }; };
+Tree = \ (u : Nat) (r : Table) -> $ { u } = #{
+    Leaf;
+    Branch : \ (x : r.P u) (choose : r.P u -> Tree u r) -> Tree u r;
+};
+table : Table = &{ P = Token; };
+tree = Tree.Branch 1 table (Token.Point 1) (\ (_x : Token 1) -> Tree 1 table = Tree.Leaf 1 table);
+^ tree { Leaf => tree; Branch(x, choose) => choose x; }
+```
+
+`Token.Point` has no stored fields, so it fits at [every level `k` chosen by the caller](#a-result-level-computed-from-uniform-parameters). The type of `P` and the record type `Table` both have [level ω](universes.md#functions-over-finite-universe-levels). As in the [list example](#a-list-at-the-level-stored-in-a-parameter), the caller supplies the record as a uniform parameter.
+
+Ordinary application typing substitutes `u` for `k` in the result universe of `P`. This gives `r.P u : $ { u }`. The function `choose` also fits because its domain and result both live at `u`. The match returns `Tree.Leaf 1 table`.
+
+An element of `r.P 0` fits for every `u`, since zero is the lowest level. Passing it to `choose` would also require `r.P 0` to convert to `r.P u`.
+
+Suppose the constructor stores its own `s : Nat` and `x : r.P s`. The second field can exceed the bound. Take `u = 0` and `s = 1`. With the uniform parameter `r : &{ P : Nat -> $ { u }; }`, every input gives a type at level `u`. Then `x : r.P s` fits even when `s` is unknown.
+
+The [storage test](../../examples/NaturalStorage.agda) starts after projection and argument checking. It substitutes the selector into the level expression before comparing it with the bound. For `P` as declared in `Table`, the selector `S u` gives a type one level too high. The same happens with selector `u` if the result universe of `P` is `$ { S k }`.
+
+The test also proves that a successful bound survives specialization. Substituting the caller’s arguments before or after applying the level expression to the selector gives the same normal form. The proof uses the [natural-number fragment](#when-a-stored-types-level-uses-recursion) for both expressions.
 
 ### Checking strict positivity
 
