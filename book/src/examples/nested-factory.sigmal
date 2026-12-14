@@ -1,0 +1,9 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+kit = &{ A = Unary; F = Indexed A; };
+box = &{ tools = kit; };
+z : box.tools.A = box.tools.A.Zero;
+v : box.tools.F z = box.tools.F.Mark z;
+v

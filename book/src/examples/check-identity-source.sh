@@ -119,6 +119,14 @@ module Records where
   indexedAt i = R.RCons R.on 0 (R.var 4)
     (R.RCons R.on 1 (R.App (R.App (R.var 2) (R.var 5)) i) (R.RNil R.on))
   fixedIndex = indexedAt (R.var 4)
+
+  -- Adding Other, Mark and Extra shifts the first family back three slots.
+  firstZero = R.ren (λ i → R.suc (R.suc (R.suc i))) atZero
+  otherZero = R.App (R.App (R.var 2) (R.var 7)) (R.var 6)
+  zero = R.var 3
+  one = R.App (R.var 2) zero
+  pairAt : R.Term → R.Term → R.Term
+  pairAt a b = R.App (R.App (R.var 1) a) b
 AGDA
 factory=$examples/record-factory.sigmal
 sed 's/F = Indexed Unary; make = Indexed\.Mark Unary;/make = Indexed.Mark Unary; F = Indexed Unary;/' "$factory" > reversed-fields.sigmal
@@ -152,6 +160,40 @@ sed 's/alias\.f /alias.absent /' use-alias.sigmal > absent-alias.sigmal
 sed 's/A = Unary;/A = Unary; bad = Unary.Zero Unary.Zero;/' "$inference" > invalid-field.sigmal
 sed '/^Factory = /,$d' "$factory" > inferred-index.sigmal
 printf '%s\n' '&{ i = Unary.Zero; x = Indexed.Mark Unary i; }' >> inferred-index.sigmal
+nested=$examples/nested-factory.sigmal
+sed '/^build = /,$d' "$factory" > nested-parameter.sigmal
+cat >> nested-parameter.sigmal <<'SIGMAL'
+Box : $ { 1 } = &{ inner : Factory Unary; };
+box : Box = &{ inner = api; };
+run = \ (b : Box) (x : Unary) -> b.inner.F x = b.inner.make x;
+run box Unary.Zero
+SIGMAL
+sed 's/b\.inner\.make x/b.inner.F.Mark x/' nested-parameter.sigmal > opaque.sigmal
+sed 's/box\.tools\.F z/box.absent.F z/' "$nested" > absent-path.sigmal
+
+# The arguments to Pair come from different records. No annotation fixes v's type.
+sed '/^Indexed = /,$d' "$nested" > two-arguments.sigmal
+cat >> two-arguments.sigmal <<'SIGMAL'
+Pair = \ (a : Unary) (b : Unary) -> $ { 0 } = #{ Here; };
+first = &{ a = Unary.Zero; pad = Unary; P = Pair a; F = P; };
+second = &{ inner = first; b = Unary.Next Unary.Zero; G = inner.F b; };
+v = second.G.Here;
+v
+SIGMAL
+
+# Both families export Mark. Keep F in the annotation when the body selects G.
+sed '/^kit = /,$d' "$nested" > two-families.sigmal
+cat >> two-families.sigmal <<'SIGMAL'
+Other = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Other A v;
+    Extra : \ (v : A) -> Other A v;
+};
+SIGMAL
+sed '/^kit = /,$!d
+s/F = Indexed A;/F = Indexed A; G = Other A;/' "$nested" >> two-families.sigmal
+sed 's/F = Indexed A; G = Other A;/F = Other A; G = Indexed A;/' two-families.sigmal > exchanged.sigmal
+sed 's/box\.tools\.F\.Mark/box.tools.G.Mark/; s/^v$/Indexed.Mark Unary Unary.Zero/' two-families.sigmal > wrong-mark.sigmal
+grep -F -x 'v : box.tools.F z = box.tools.G.Mark z;' wrong-mark.sigmal >/dev/null
 read_record() {
     if [ "$2" != "$factory" ] && cmp -s "$2" "$factory"; then
         printf 'Record mutation did not change %s\n' "$2" >&2
@@ -164,6 +206,14 @@ record_case() {
     read_record "$1" "$2"
     printf '  %s-result : check 8 %s %s ≡ ready %s\n  %s-result = refl\n' "$1" "$1" "${4:-atZero}" "$3" "$1" >> SourceRun.agda
 }
+record_case nested "$nested" accepted
+read_record twoArguments two-arguments.sigmal
+record_case nestedParameter nested-parameter.sigmal accepted
+record_case opaqueFamily opaque.sigmal rejected
+record_case missingPath absent-path.sigmal rejected
+record_case twoFamilies two-families.sigmal accepted firstZero
+record_case exchanged exchanged.sigmal accepted otherZero
+record_case wrongMark wrong-mark.sigmal rejected firstZero
 record_case factory "$factory" accepted
 record_case reversed reversed-fields.sigmal accepted
 record_case concrete concrete-builder.sigmal rejected
@@ -200,6 +250,18 @@ cat >> SourceRun.agda <<'AGDA'
   labels : Input.keys factory ≡ "F" ∷ "make" ∷ []
   labels = refl
 
+  nested-keys : Input.keys nested ≡ "A" ∷ "F" ∷ "tools" ∷ []
+  nested-keys = refl
+
+  exchanged-family : check 8 exchanged firstZero ≡ ready rejected
+  exchanged-family = refl
+
+  separate-records : check 20 twoArguments (pairAt zero one) ≡ ready accepted
+  separate-records = refl
+
+  reversed-arguments : check 20 twoArguments (pairAt one zero) ≡ ready rejected
+  reversed-arguments = refl
+
   distinct : Input.keys absent ≡ "F" ∷ "make" ∷ "unknown" ∷ []
   distinct = refl
 
@@ -209,7 +271,7 @@ cat >> SourceRun.agda <<'AGDA'
   no-steps : check 0 factory atZero ≡ ready pending
   no-steps = refl
 
-  atOne = atIndex (R.App (R.var 2) (R.var 3))
+  atOne = atIndex one
   wrong-index : check 8 factory atOne ≡ ready rejected
   wrong-index = refl
 
@@ -806,6 +868,8 @@ reject_receiver_index() {
     test "$(./read-identity --derive < "$1")" = invalid
 }
 reject_receiver_index indexed-mark.sigmal
+sed 's/box\.tools\.F\.Mark z/(box.tools.F z).Mark/' "$nested" > nested-index.sigmal
+reject_receiver_index nested-index.sigmal
 sed 's/^J : Unary -> [$] { 0 }/J : Unary -> $ { 1 }/' "$qualified" > wrong-alias.sigmal
 emit wrongAlias wrong-alias.sigmal
 cat >> SourceRun.agda <<'AGDA'

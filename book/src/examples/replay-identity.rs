@@ -69,7 +69,7 @@ impl Budget {
         }
     }
 
-    fn step(&mut self) -> Result<()> {
+    pub(super) fn step(&mut self) -> Result<()> {
         self.remaining = self.remaining.checked_sub(1).ok_or(Incomplete)?;
         Ok(())
     }
@@ -184,7 +184,7 @@ impl Budget {
         let call = self.quote(&receiver)?;
         let checked = self.infer(ctx, &call)?;
         let annotation = self.quote(&ty)?;
-        let body = call.relocate(0, 0, 1, self)?;
+        let body = call.shift(0, Shift::Add(1), self)?;
         let _ = site.expansion.set((annotation, body));
         self.at = enclosing;
         Ok(checked)
@@ -281,23 +281,46 @@ impl Normal {
 }
 
 // Move the original syntax. Reduction may discard a reference to an index.
+#[derive(Clone, Copy)]
+pub(super) enum Shift<'a> {
+    Add(usize),
+    Remove(usize),
+    // A field initializer may refer to earlier fields in the same literal.
+    Fields(&'a [super::Field], usize),
+}
+
 impl Term {
-    pub(super) fn relocate(
-        &self,
-        depth: usize,
-        remove: usize,
-        add: usize,
-        budget: &mut Budget,
-    ) -> Result<Term> {
+    pub(super) fn shift(&self, depth: usize, by: Shift<'_>, budget: &mut Budget) -> Result<Term> {
         budget.step()?;
-        let mut here = |t: &Term| t.relocate(depth, remove, add, budget);
+        let (remove, add) = match by {
+            Shift::Add(n) => (0, n),
+            Shift::Remove(n) => (n, 0),
+            Shift::Fields(fields, n) => (fields.len(), n),
+        };
+        let mut here = |t: &Term| t.shift(depth, by, budget);
         Ok(match self {
             Self::Var(i) if *i < depth => Self::Var(*i),
-            Self::Var(i) if *i < depth + remove => return Err(EscapingIndex),
+            Self::Var(i) if *i < depth + remove => {
+                let Shift::Fields(earlier, _) = by else {
+                    return Err(EscapingIndex);
+                };
+                let (key, _) = &earlier[depth + remove - 1 - i];
+                Self::Get(*key, Box::new(Self::Var(depth + add - 1)))
+            }
             Self::Var(i) => Self::Var(i - remove + add),
             Self::U(i) => Self::U(i.clone()),
-            Self::ProfileUnit(n) if remove == 0 => Self::ProfileUnit(n + add),
-            Self::ProfileUnit(_) | Self::Row(_) | Self::Get(..) => return Err(Unsupported),
+            Self::ProfileUnit(n) if !matches!(by, Shift::Remove(1..)) => {
+                Self::ProfileUnit(n - remove + add)
+            }
+            Self::ProfileUnit(_) => return Err(Unsupported),
+            Self::Get(k, r) => Self::Get(*k, Box::new(here(r)?)),
+            Self::Row(fields) => {
+                let mut moved = Vec::new();
+                for (i, (k, ty)) in fields.iter().enumerate() {
+                    moved.push((*k, alloc::rc::Rc::new(ty.shift(depth + i, by, budget)?)));
+                }
+                Self::Row(moved)
+            }
             Self::App(f, a) => here(f)?.app(here(a)?),
             Self::Select(site) => Self::Select(alloc::rc::Rc::new(Selection {
                 receiver: here(&site.receiver)?,
@@ -305,39 +328,31 @@ impl Term {
                 span: site.span.clone(),
                 expansion: Default::default(),
             })),
-            Self::Pi(a, b) => Self::pi(here(a)?, b.relocate(depth + 1, remove, add, budget)?),
+            Self::Pi(a, b) => Self::pi(here(a)?, b.shift(depth + 1, by, budget)?),
             Self::Lam(h, body) => Self::Lam(
-                Box::new(h.relocate(depth, remove, add, budget)?),
-                Box::new(body.relocate(depth + h.domains.len(), remove, add, budget)?),
+                Box::new(h.shift(depth, by, budget)?),
+                Box::new(body.shift(depth + h.domains.len(), by, budget)?),
             ),
         })
     }
 }
 
 impl Header {
-    fn relocate(
-        &self,
-        depth: usize,
-        remove: usize,
-        add: usize,
-        budget: &mut Budget,
-    ) -> Result<Self> {
+    fn shift(&self, depth: usize, by: Shift<'_>, budget: &mut Budget) -> Result<Self> {
         let mut domains = Vec::new();
         for (i, a) in self.domains.iter().enumerate() {
-            domains.push(a.relocate(depth + i, remove, add, budget)?);
+            domains.push(a.shift(depth + i, by, budget)?);
         }
-        let result = self
-            .result
-            .relocate(depth + domains.len(), remove, add, budget)?;
+        let result = self.result.shift(depth + domains.len(), by, budget)?;
         Ok(Self { domains, result })
     }
 
     fn callable(&self, params: usize, ctor: &Header, budget: &mut Budget) -> Result<Term> {
         let mut ty = ctor
-            .relocate(0, self.domains.len() - params, 0, budget)?
+            .shift(0, Shift::Remove(self.domains.len() - params), budget)?
             .signature();
         for (i, a) in self.domains[..params].iter().enumerate().rev() {
-            ty = Term::pi(a.relocate(i, 0, 1, budget)?, ty);
+            ty = Term::pi(a.shift(i, Shift::Add(1), budget)?, ty);
         }
         Ok(ty)
     }
@@ -427,7 +442,7 @@ impl Budget {
             for (i, (_, ctor)) in family.constructors.iter().enumerate() {
                 let mut callable = h.callable(params, ctor, self)?;
                 if i != 0 {
-                    callable = callable.relocate(0, 0, i, self)?;
+                    callable = callable.shift(0, Shift::Add(i), self)?;
                 }
                 let (_, ty) = self.formation(&mut ctx, &callable)?;
                 ctx.push(Binding::opaque(ty));

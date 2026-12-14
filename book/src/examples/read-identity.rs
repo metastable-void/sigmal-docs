@@ -33,11 +33,14 @@ impl<'a> Token<'a> {
     }
 }
 
+type Field = (usize, Rc<Term>);
+
 #[derive(Clone)]
 enum Slot {
     Local(String),
     RowType(String),
-    Record(String),
+    Record(String, Option<Rc<Term>>),
+    Literal(String, Rc<[Field]>),
     Alias(String, Rc<Term>),
     Field {
         record: Rc<str>,
@@ -57,7 +60,8 @@ impl Slot {
         match self {
             Self::Local(n)
             | Self::RowType(n)
-            | Self::Record(n)
+            | Self::Record(n, _)
+            | Self::Literal(n, _)
             | Self::Family(n)
             | Self::Alias(n, _) => n == name,
             Self::Field { record, .. } => record.as_ref() == name,
@@ -163,7 +167,7 @@ enum Term {
     Lam(Box<Header>, Box<Term>),
     App(Box<Term>, Box<Term>),
     Select(Rc<Selection>),
-    Row(Vec<(usize, Rc<Term>)>),
+    Row(Vec<Field>),
     Get(usize, Box<Term>),
 }
 
@@ -231,7 +235,7 @@ struct Family {
 enum Definition {
     Given(Header, Rc<Term>),
     Inferred(OnceCell<Term>, Rc<Term>),
-    Packed(Option<Term>, Vec<(usize, Rc<Term>)>),
+    Packed(Option<Term>, Rc<[Field]>),
 }
 
 enum Declaration {
@@ -320,7 +324,7 @@ impl Display for Definition {
                 }
                 list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
                 f.write_str(" (")?;
-                for (_, v) in fields {
+                for (_, v) in fields.iter() {
                     write!(f, "{v} ▹ ")?;
                 }
                 f.write_str("end)")
@@ -412,6 +416,68 @@ impl<'a> Reader<'a> {
         self.record_keys.len() - 1
     }
 
+    // Follow a projection back to a family without reducing a call or guessing a key.
+    // At each step the original scope consists of scope[..end] and the earlier fields.
+    fn projected_family(
+        &mut self,
+        scope: &[Slot],
+        receiver: &Term,
+    ) -> Result<Option<Term>, replay::Failure> {
+        let mut end = scope.len();
+        let mut earlier: &[Field] = &[];
+        let mut term = receiver;
+        let mut path = Vec::new();
+        let mut args = Vec::new();
+        loop {
+            self.copies.step()?;
+            match term {
+                Term::Get(k, r) => {
+                    path.push(*k);
+                    term = r;
+                }
+                Term::App(f, a) if path.is_empty() => {
+                    args.push((a, end, earlier));
+                    term = f;
+                }
+                Term::Var(i) if *i < earlier.len() => {
+                    let pos = earlier.len() - 1 - i;
+                    term = &earlier[pos].1;
+                    earlier = &earlier[..pos];
+                }
+                Term::Var(i) => {
+                    end -= i + 1 - earlier.len();
+                    earlier = &[];
+                    match &scope[end] {
+                        Slot::Record(_, Some(v))
+                        | Slot::Alias(_, v)
+                        | Slot::Field { value: v, .. } => term = v,
+                        Slot::Literal(_, fields) => {
+                            let Some(k) = path.pop() else { return Ok(None) };
+                            let Some(pos) = fields.iter().position(|(key, _)| *key == k) else {
+                                return Ok(None);
+                            };
+                            term = &fields[pos].1;
+                            earlier = &fields[..pos];
+                        }
+                        Slot::Family(_) if path.is_empty() => {
+                            let mut family = Term::Var(scope.len() - 1 - end);
+                            for (arg, base, fields) in args.into_iter().rev() {
+                                family = family.app(arg.shift(
+                                    0,
+                                    replay::Shift::Fields(fields, scope.len() - base),
+                                    &mut self.copies,
+                                )?);
+                            }
+                            return Ok(Some(family));
+                        }
+                        _ => return Ok(None),
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
     // Retain the receiver's arguments in place. Only the head becomes a constructor.
     fn qualify(&mut self, scope: &[Slot], mut receiver: Term, key: Token<'_>) -> Checked<Term> {
         let mut head = &mut receiver;
@@ -422,18 +488,31 @@ impl<'a> Reader<'a> {
                     head = f;
                     supplied += 1;
                 }
+                Term::Get(..) => {
+                    if let Some(family) = self
+                        .projected_family(scope, head)
+                        .map_err(|_| key.error(COPY_LIMIT))?
+                    {
+                        *head = family;
+                        continue;
+                    }
+                    if supplied == 0 {
+                        return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
+                    }
+                    break;
+                }
                 Term::Var(i) => {
                     let owner = scope.len() - 1 - *i;
                     if let Slot::Alias(_, value) | Slot::Field { value, .. } = &scope[owner] {
                         *head = value
-                            .relocate(0, 0, *i + 1, &mut self.copies)
+                            .shift(0, replay::Shift::Add(*i + 1), &mut self.copies)
                             .map_err(|_| key.error(COPY_LIMIT))?;
                         continue;
                     }
                     let root = match &scope[owner] {
                         Slot::Family(name) => name,
                         Slot::Local(_) if supplied != 0 => break,
-                        Slot::Record(_) if supplied == 0 => {
+                        Slot::Record(..) | Slot::Literal(..) if supplied == 0 => {
                             return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
                         }
                         Slot::Local(name) => {
@@ -560,15 +639,9 @@ impl<'a> Reader<'a> {
             } else {
                 break;
             };
-            if self.tokens.eat(".") {
+            while self.tokens.eat(".") {
                 let key = self.dot_key()?;
                 arg = self.qualify(scope, arg, key)?;
-                if matches!(arg, Term::Get(..)) && self.tokens.peek() == "." {
-                    return Err(self
-                        .tokens
-                        .current()
-                        .error("this fixture cannot chain projections through a whole record"));
-                }
             }
             term = Some(match term {
                 None => arg,
@@ -625,7 +698,7 @@ impl<'a> Reader<'a> {
             let ty = self.expr(scope)?;
             self.tokens.expect(")")?;
             scope.push(match binding {
-                Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n),
+                Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n, None),
                 _ => binding,
             });
             domains.push(ty);
@@ -726,7 +799,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn keyed_fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<(usize, Rc<Term>)>> {
+    fn keyed_fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<Field>> {
         let fields = self.fields(scope, separator)?;
         Ok(fields
             .into_iter()
@@ -755,10 +828,13 @@ impl<'a> Reader<'a> {
             self.tokens.expect("=")?;
             if self.record_form("=") {
                 if annotation.is_some() || self.whole_records || !self.record_keys.is_empty() {
-                    let fields = self.keyed_fields(&scope, "=")?;
-                    definitions.push(Definition::Packed(annotation.map(|h| h.result), fields));
+                    let fields: Rc<[Field]> = self.keyed_fields(&scope, "=")?.into();
+                    definitions.push(Definition::Packed(
+                        annotation.map(|h| h.result),
+                        fields.clone(),
+                    ));
                     spans.push(key.start..key.start + key.text.len());
-                    scope.push(Slot::Record(key.key().into()));
+                    scope.push(Slot::Literal(key.key().into(), fields));
                 } else {
                     // Direct projections of an inferred literal keep the original let expansion.
                     let record: Rc<str> = key.key().into();
@@ -813,14 +889,14 @@ impl<'a> Reader<'a> {
             let value = Rc::new(value);
             let name = key.key().into();
             let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
-                && matches!(&*value, Term::Var(_) | Term::App(..));
+                && matches!(&*value, Term::Var(_) | Term::App(..) | Term::Get(..));
             scope.push(if matches!(&*value, Term::Row(_)) {
                 Slot::RowType(name)
             } else if annotation
                 .as_ref()
                 .is_some_and(|h| h.domains.is_empty() && h.result.record_domain(&scope))
             {
-                Slot::Record(name)
+                Slot::Record(name, Some(value.clone()))
             } else if alias {
                 Slot::Alias(name, value.clone())
             } else {
@@ -837,7 +913,10 @@ impl<'a> Reader<'a> {
             Term::ProfileUnit(scope.len())
         } else if self.record_form("=") {
             // A final literal is the same as binding it once and returning the binding.
-            definitions.push(Definition::Packed(None, self.keyed_fields(&scope, "=")?));
+            definitions.push(Definition::Packed(
+                None,
+                self.keyed_fields(&scope, "=")?.into(),
+            ));
             spans.push(spans.last().unwrap().clone());
             Term::Var(0)
         } else {
@@ -855,7 +934,7 @@ impl<'a> Reader<'a> {
             if let Some(range) = self.rust_site.take() {
                 return Err(Diagnostic {
                     range,
-                    message: "whole records require explicit bindings before the last family and direct constructor names in this fixture".into(),
+                    message: "this fixture cannot combine whole records with inferred bindings before the last family or with computed constructor receivers".into(),
                 });
             }
             self.whole_records |= scope.iter().any(|slot| matches!(slot, Slot::Field { .. }));
@@ -1554,9 +1633,10 @@ mod replay_tests {
             assert_eq!(&s[error.range], key, "{s}");
         }
         let chain = tail("v : Unary = r.A.Zero; r");
-        let diagnostic = read(chain.as_bytes()).unwrap_err();
-        assert_eq!(&chain[diagnostic.range], ".");
-        assert!(diagnostic.message.contains("whole record"));
+        assert_eq!(
+            read(chain.as_bytes()).unwrap(),
+            read(tail("v : Unary = Unary.Zero; r").as_bytes()).unwrap()
+        );
         for s in [
             tail("x = r; f"),
             source.replace("f =", "A ="),
@@ -1590,17 +1670,71 @@ mod replay_tests {
             check_at(&parse(source.as_bytes()).unwrap(), &claim, 1024),
             Err(Unsupported)
         );
+        for v in ["v = api;", "v : Factory Unary = api;"] {
+            let end = |s: &str| source.replace("build Unary api Unary.Zero", &format!("{v} {s}"));
+            assert_eq!(
+                read(end("v.F.Mark").as_bytes()).unwrap(),
+                read(end("Indexed.Mark Unary").as_bytes()).unwrap()
+            );
+        }
         for s in [
-            source.replace("p.make x", "p.F.Mark x"),
             source.replace("p.make x", "x.Mark x"),
             source.replace("make :", r"`\u{46}` :"),
             source.replace("make =", r"`\u{46}` ="),
             source.replace("F : A ->", "F : F ->"),
             source.replace("api :", "D = #{ K; }; api :"),
-            source.replace("build Unary api Unary.Zero", "v = api; v.F.Mark"),
             source.replace("build Unary api Unary.Zero", "make"),
         ] {
             assert!(read(s.as_bytes()).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_nested_qualifier_keeps_the_original_field_scope() {
+        use super::read;
+        let source = include_str!("nested-factory.sigmal");
+        let expand = |s: &str| read(s.as_bytes()).unwrap();
+        let raw = expand(source);
+        assert_eq!(
+            raw,
+            expand(
+                &source
+                    .replace("box.tools.A.Zero", "Unary.Zero")
+                    .replace("box.tools.F.Mark", "Indexed.Mark kit.A")
+            )
+        );
+        assert_eq!(
+            raw,
+            expand(&source.replace("box.tools.F.Mark", r"(box . `t\u{6f}ols` . F).Mark"))
+        );
+        let inside = r"((\ (T : $ { 0 }) -> $ { 0 } = A) A)";
+        let under_binder = source.replace("F = Indexed A", &format!("F = Indexed {inside}"));
+        let outside = r"((\ (T : $ { 0 }) -> $ { 0 } = kit.A) kit.A)";
+        assert_eq!(
+            expand(&under_binder),
+            expand(&under_binder.replace("box.tools.F.Mark", &format!("Indexed.Mark {outside}")))
+        );
+        for (path, direct) in [
+            (
+                "t = box.tools; via = t.F; via.Mark z",
+                "t = box.tools; via = t.F; Indexed.Mark kit.A z",
+            ),
+            (
+                r"\ (A : Unary) -> box.tools.F A = box.tools.F.Mark A",
+                r"\ (A : Unary) -> box.tools.F A = Indexed.Mark kit.A A",
+            ),
+        ] {
+            let (prefix, _) = source.split_once("\nv : ").unwrap();
+            let tail = |s: &str| format!("{prefix}\n{s}");
+            assert_eq!(expand(&tail(path)), expand(&tail(direct)));
+        }
+        for (body, key) in [
+            ("(box.tools.F z).Mark", "Mark"),
+            ("box.tools.F.Absent", "Absent"),
+        ] {
+            let bad = source.replace("box.tools.F.Mark z", body);
+            let error = read(bad.as_bytes()).unwrap_err();
+            assert_eq!(&bad[error.range], key);
         }
     }
 

@@ -166,6 +166,25 @@ The [replay script](../../examples/check-identity-source.sh) compares the output
 
 In the second row, the projection exposes the other family. In the third, the projection stays stuck.
 
+### Following a family through nested records
+
+In this [example](../../examples/nested-factory.sigmal), `box` stores the whole `kit` record. Which `A` supplies the argument to `Indexed` when the checker reaches `Mark`?
+
+```sigmal
+{{#include ../../examples/nested-factory.sigmal}}
+```
+
+The initializer `F = Indexed A;` refers to the field immediately before it. Outside the literal, the reader can name that field as `kit.A`. It follows `box.tools` to `kit` and reads the two constructor calls as follows.
+
+| Source | Constructor application |
+| --- | --- |
+| `box.tools.A.Zero` | `Unary.Zero` |
+| `box.tools.F.Mark z` | `Indexed.Mark kit.A z` |
+
+A local binding named `A` at the call site cannot change either expansion. The [reader](../../examples/read-identity.rs) tracks the binding of `kit` and the key of its field. It keeps `box.tools.F z` in the annotation on `v`. [Agda](kernel-records.md#inferring-the-public-field-types) checks that the constructor application has that projected type.
+
+The [test](../../examples/check-identity-source.sh) adds a second field `G = Other A;` where `Other` also has a constructor named `Mark`. Exchanging the initializers of `F` and `G` changes the result type to `Other Unary Unary.Zero`. Changing only the call to `box.tools.G.Mark z` leaves the original annotation on `v` and fails even if the unit never uses `v`.
+
 ### Constructing a value through an abstract interface
 
 A caller can pass a family `F` together with an operation `make` that constructs a value of `F x` for each `x`. The type of the second field refers to the first. This [complete unit](../../examples/record-factory.sigmal) passes both fields together.
@@ -177,6 +196,8 @@ A caller can pass a family `F` together with an operation `make` that constructs
 Inside `build`, the checker knows only that `p : Factory A`. Projecting `make` replaces the field variable `F` in its type with `p.F`. Applying the result to `x` gives exactly `p.F x`. At the call site, `api.F` reduces to `Indexed Unary`, so the call has type `Indexed Unary Unary.Zero`.
 
 The [source replay](kernel-records.md#from-a-source-literal-to-a-checked-call) accepts either order of the two initializers. It rejects the result at `Indexed Unary (Unary.Next Unary.Zero)`. It also rejects a version of `build` that returns `Indexed.Mark A x`. That happens to work for `api`, but the signature lets a caller supply a different family.
+
+The same reasoning applies one level deeper. For `b : &{ inner : Factory Unary; }` and `x : Unary`, the replay accepts `b.inner.make x` at `b.inner.F x`. It rejects `b.inner.F.Mark x` even when the only call passes a box containing `api`.
 
 Remove `: Factory Unary` from the binding of `api`. The call `api.make Unary.Zero` still checks. The inferred type of `make` now returns `Indexed Unary x` for an argument `x`. The record type makes no promise that this is the family stored in `F`, so `build Unary api Unary.Zero` fails at the record argument.
 
