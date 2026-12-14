@@ -84,6 +84,20 @@ The [Agda decoder](../../examples/RationalLiteral.agda) uses the [decrease-proof
 
 For every signed numerator `p` and natural denominator `q`, the decoder succeeds exactly when `q` is positive and every common divisor of `abs(p)` and `q` is 1. The [gcd proof](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor) gives both directions. If the gcd is 1, any common divisor divides 1 and so equals 1. Conversely, the gcd itself is a common divisor. In particular, `q` divides both zero and `q`, so an accepted payload with numerator zero has denominator 1. These judgments concern the supplied pair. The [source reduction](source-literals.md#why-equivalent-decimals-give-the-same-rational) constructs a canonical pair and proves uniqueness for equivalent nonnegative fractions.
 
+### Checking the rational constructor
+
+This example defines the type before assembling the prelude. Suppose `.arithmetic` supplies the checked `Nat`, `Int` and `Bool` families and a transparent [Euclidean algorithm](well-founded-recursion.md#euclids-algorithm) as `gcd`. The prelude can then import this unit’s `R` as `Rat`. Opening that prelude inside the unit would [create a cycle](../compile-units.md#requests-dependencies-and-cycles).
+
+```sigmal
+{{#include ../../examples/rational-profile.sigmal}}
+```
+
+Why does `invariant` check for an unknown `r`? In the `Make` arm, `numerator` and `denominator` reduce to the stored `p` and `q`. The goal becomes `Eq Bool (valid p q) Bool.True`, exactly the type of `h`. This step works without evaluating the test. The [arithmetic proof](../../examples/RationalLiteral.agda) uses the definition of `valid` to prove that the denominator is positive and the pair is in lowest terms. The explicit zero case matters because `gcd 1 0` is 1.
+
+Now change the witness type to `Eq Bool (valid p q) (valid p q)`. The declaration still checks. A caller can construct 2/4 with `Eq.Refl Bool Bool.False` because both endpoints reduce to `Bool.False`. The `invariant` function fails at `h`. Its goal still ends in `Bool.True`.
+
+The [constructor check](../../examples/RationalFamily.agda) compares the two `Make` signatures under the same family binder. With `p` and `q` unknown, the original accepts a witness of the required type and rejects reflexivity at `valid p q`. The altered constructor accepts that reflexivity proof. The fixture checks the signature with the test as a dependency and proves the arithmetic property separately in Agda. A provider must also supply the checked definition of the test. A function that always returns true would have the right type and accept 2/4.
+
 ### When two signed pairs represent the same rational
 
 For positive denominators *b* and *d*, two fractions *p* / *b* and *q* / *d* have the same mathematical value exactly when their signed cross products *p* × *d* and *q* × *b* agree. A positive factor preserves the numerator's sign. Multiplying a negative numerator with payload *n* by *k* + 1 gives a negative result with payload (*k* + 1)*n* + *k*. For example, multiplying −1 by three gives −3, whose payload is two.
@@ -94,7 +108,7 @@ When both pairs pass validation, equal cross products give equal numerators and 
 
 An encoder can replace a transparent rational value with a compact literal when the original value converts to the profile’s expansion in the export’s checking context. In the example family that comparison includes the validity witness. Comparing just the numerator and denominator can change which clients typecheck.
 
-For example, let `.fractions` export the example family as `R`, its constructor under the key `Make`, and a transparent function `half h = R.Make 1 2 h`. The validity test at 1 and 2 computes to true. With the standard `Bool` and the identity family `Eq` in scope, this client checks by reflexivity.
+Let `.fractions` supply the [unit above](#checking-the-rational-constructor). Its transparent function `half` constructs `R.Make 1 2 h`. The validity test at 1 and 2 computes to true. With the standard `Bool` and the same structural family `Eq` in scope, this client checks by reflexivity.
 
 ```sigmal
 R = .fractions.R;
