@@ -534,6 +534,25 @@ The fixture looks up `CString` by key in the checked prelude. It substitutes the
 
 Two changes fail in the combined context. Widening `Fin 255` to `Fin 256` changes the signature of `More`. Giving a copy of the family a second brand variable makes its `End` fail at the exported type, even though it checks at the copy’s own type. The brand variables do not convert here. A closed profile must still give distinct types distinct sites. Supplying the same symbol twice would erase the distinction.
 
+#### Checking all thirteen exports together
+
+An empty text and an empty byte string contain no elements. They still have different types. A client can ask the prelude for a key of each kind.
+
+```sigmal
+p = .std.core.prelude;
+text : p.Sym = p.TextSym "";
+bytes : p.Sym = p.BytesSym b"";
+&{ text = text; bytes = bytes; }
+```
+
+The type of `p.TextSym` is `p.Text -> p.Sym`. A client that knows only the `Prelude` signature can call it with any `p.Text` it receives. Passing `""` also requires the type projected from `p.Text` to agree with the profile’s type for text literals. The same reasoning applies to `b""` and `p.ByteString`.
+
+The [record fixture](../examples/PreludeExports.agda) checks the original thirteen initializers against the dependent record type. It then supplies the [C string family](#linking-the-c-string-declaration), the [two branded string types and both key converters](core/symbols.md#checking-both-string-wrappers-together) in one typed substitution. Each field projection reduces to its designated value. In particular, the type of `p.unit` still refers to the supplied `p.Unit`.
+
+The fixture checks both calls on the expanded empty strings. The same empty text fails at the projected type `p.ByteString`. Checking `p.BytesSym` at the type required for `p.TextSym` fails even with only the signature in scope. The [list conversions](core/symbols.md#converting-a-list-for-a-text-or-byte-key) explain why the two successful calls produce different keys.
+
+All thirteen fields now have definitions in the same context. The check still takes the [rational validity predicate](core/kernel-literals.md#checking-the-rational-constructor) as an input and uses variables for declaration sites. A resolver must establish which sites are distinct and which imports refer to the same site.
+
 #### Exchanging two carriers and their symbol constructors
 
 Give the resolver field `.Prelude` the record type defined above. The [source fixture](../examples/prelude-carrier-swap.sigmal) constructs a candidate of that type from the standard prelude. It exchanges the values of `Nat` and `ByteString` and also those of `NatSym` and `BytesSym`.

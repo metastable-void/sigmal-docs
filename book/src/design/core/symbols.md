@@ -346,7 +346,7 @@ octets : List (Fin 256) = List.Nil (Fin 256);
 
 Replacing `octets` with `scalars` in the second call fails. Both arguments use the same `Nil` and the same list brand. The element types differ. The checker would have to convert `Scalar` to `Fin 256` even though neither list contains an element.
 
-The [joint fixture](../../examples/PreludeLists.agda) adds the scalar declarations to the [context shared by numbers and C strings](../compile-units.md#linking-the-c-string-declaration). It checks that both converters refer to the same list site, family, `Nil` and `Cons`. Each uses the eliminator specialized to its own element type. Both return the prelude’s `Sym`. The fixture checks the two list types and converters together. The following checks handle the public wrappers separately.
+The [joint fixture](../../examples/PreludeLists.agda) adds the scalar declarations to the [context shared by numbers and C strings](../compile-units.md#linking-the-c-string-declaration). It checks that both converters refer to the same list site, family, `Nil` and `Cons`. Each uses the eliminator specialized to its own element type. Both return the prelude’s `Sym`. The next two examples check the public wrappers separately before [combining them](#checking-both-string-wrappers-together).
 
 #### From a branded byte string to a key
 
@@ -379,6 +379,16 @@ The two payload records each have one field. The [label check](../../examples/St
 The [shared adapter](../../examples/StringKeyAdapter.agda) checks the match and projection with a variable for the list. The [text instance](../../examples/TextSym.agda) supplies the resolved text brand and the checked conversion from `List Scalar` to `Sym`. The match on `""` passes the empty list to the converter, giving the text key `T E`. The fixture also derives the type of the whole call in the record fragment.
 
 For a literal such as `"e\u{301}"`, the record checker alone cannot establish the witness conversions inside the list. The proof uses the match equation with the same list on both sides. After projection, the remaining call is exactly the one covered by the list proof, shifted past the text brand and wrapper declarations. Its key has two scalars in order, U+0065 and U+0301.
+
+#### Checking both string wrappers together
+
+In separate one-field tables, `scalars` and `octets` can both occupy slot zero. The [joint check](../../examples/PreludeWrappers.agda) uses a single table so that it can compare the payload records directly. It puts `scalars` and `octets` after the thirteen prelude names, at slots 13 and 14. The numbers belong to this table. A different table can assign different numbers.
+
+Both types use the same [wrapper family and constructor](kernel-inductives.md#expansion-of-a-nominal-record). The fixture specializes the checked `Wrap` step to each brand and payload. Reading `octets` in the text branch fails at the projection. To isolate the brand check, keep the entire text record, including the name `scalars`, and give the wrapper the byte string’s brand. That produces a well-formed type, but the original text converter cannot take it.
+
+The [linking proof](../../examples/PreludeStrings.agda) supplies the [two list converters](#sharing-one-list-declaration) and constructs each brand from a distinct site variable. Even after this substitution, a wrapped empty text cannot have the copy’s type. Conversion of the two wrapper types would force conversion of their brand arguments. Reducing an argument or exchanging independent record fields preserves the family head, so neither operation can hide a difference between the two sites.
+
+This proves a fact about conversion with those site variables in scope. If a loader supplied the same site twice, the brand comparison would no longer distinguish the copy. [Checking the resulting prelude](../compile-units.md#checking-all-thirteen-exports-together)
 
 #### Moving site references between comparisons
 

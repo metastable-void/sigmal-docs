@@ -95,7 +95,7 @@ With a [record variable](core/kernel-records.md#checking-projections-before-the-
 
 ### K2. Primitive environment
 
-The first profile’s [primitive signature](core/index.md#the-primitive-signature-of-the-first-profile) trusts no opaque constant. The [frontend binding inventory](compile-units.md#checking-source-without-an-open-prelude) distinguishes resolver names from profile declarations. The [combined prelude check](compile-units.md#checking-the-prelude-against-the-defining-families) uses the definitions of `Sym`, `Bool`, `Unit`, `unit`, `Nat`, `Int`, `Rat` and `NatSym` together. [Linking `CString`](compile-units.md#linking-the-c-string-declaration) supplies a ninth export. The rational validity test, `Text`, `ByteString`, `TextSym` and `BytesSym` remain inputs. A check from the empty context must supply their definitions and dependencies and resolve the remaining brand variables.
+The first profile’s [primitive signature](core/index.md#the-primitive-signature-of-the-first-profile) trusts no opaque constant. The [frontend binding inventory](compile-units.md#checking-source-without-an-open-prelude) distinguishes resolver names from profile declarations. The [prelude check](compile-units.md#checking-all-thirteen-exports-together) supplies definitions for all thirteen fields, verifies their projections and checks the calls to `TextSym` and `BytesSym` on empty strings. Checking the profile from the empty context still requires the definition of the rational validity predicate and the [evidence connecting site variables to their origins](core/symbols.md#witnesses-for-the-site-parameters).
 
 | Carrier or operation | What to check |
 | --- | --- |

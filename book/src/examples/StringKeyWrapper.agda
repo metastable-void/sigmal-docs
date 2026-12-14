@@ -88,28 +88,54 @@ noOctets (Keys.later ())
 noScalars : Keys.Member (fst scalars) (fst octets ∷ []) → Empty
 noScalars (Keys.later ())
 
-row = RCons on slot (var 3) (RNil on)
-box = App (App (var 1) (var 4)) row
-methodType = Pi (ren suc row) (App (var 1)
-  (App (App (App (var 2) (var 6)) (ren suc (ren suc row))) (var 0)))
-elim = Pi (Pi box (U 0)) (Pi methodType
-  (Pi (ren suc (ren suc box)) (App (var 2) (var 0))))
-source = param base elim
+-- A shared table can assign this field a different number.
+module At (k : Nat) where
+  row = RCons on k (var 3) (RNil on)
+  box = App (App (var 1) (var 4)) row
+  methodType = Pi (ren suc row) (App (var 1)
+    (App (App (App (var 2) (var 6)) (ren suc (ren suc row))) (var 0)))
+  elim = Pi (Pi box (U 0)) (Pi methodType
+    (Pi (ren suc (ren suc box)) (App (var 2) (var 0))))
+  source = param base elim
 
--- Match Wrap r, project its field and run the list conversion.
-motive = Lam (ren suc box) (U 0) (var 7)
-method = Lam (ren suc row) (var 7) (App (var 4) (Get on slot (var 0)))
-adapter = App (App (var 0) motive) method
-claim = Pi (ren suc box) (var 7)
+  -- Match Wrap r, project its field and run the list conversion.
+  motive = Lam (ren suc box) (U 0) (var 7)
+  method = Lam (ren suc row) (var 7) (App (var 4) (Get on k (var 0)))
+  adapter = App (App (var 0) motive) method
+  claim = Pi (ren suc box) (var 7)
+
+  -- Add x : A. The concrete payload is the record holding x.
+  payload = Rec on (k ∷ []) (ren suc (ren suc row)) (var 0 ▹ end)
+  wrapped = App (App (App (var 2) (var 6)) (ren suc (ren suc row))) payload
+
+  args = var 1 ∷ ren suc method ∷ payload ∷ ren suc (ren suc row) ∷ var 6 ∷
+         var 6 ∷ var 2 ∷ var 3 ∷ var 7 ∷ []
+  σ = images (context Step.ctx) args
+
+  -- Check the substitution for both sides of the generated constructor step.
+  installed : Term → RecordReplay.Verdict
+  installed t = outcome (Requests.run (limited 6) (plan (context Step.ctx) (var 8) t
+                          (param source (var 4)) args (var 7)))
+
+  match : sub σ (embed Step.lhs) ≡ App (ren suc adapter) wrapped
+  match = refl
+
+  branch : sub σ (embed Step.rhs) ≡ App (ren suc method) payload
+  branch = refl
+
+  read : App (ren suc method) payload ⇒ App (var 4) (Get on k payload)
+  read = beta (stay _) (stay _)
+  finish : App (var 4) (Get on k payload) ⇒ App (var 4) (var 0)
+  finish = keep (atom ▸ projectβ (first refl none) (atom ▸ done) ▸ done)
+
+open At slot public
+
 ok : replay 6 source claim adapter ≡ accepted
 ok = refl
 wrongField : replay 6 source claim (App (App (var 0) motive)
     (Lam (ren suc row) (var 7) (App (var 4) (Get on 1 (var 0))))) ≡ rejected
 wrongField = refl
 
--- Add x : A. The concrete payload is the record holding x.
-payload = Rec on (slot ∷ []) (ren suc (ren suc row)) (var 0 ▹ end)
-wrapped = App (App (App (var 2) (var 6)) (ren suc (ren suc row))) payload
 unwrapped : replay 6 (param source (var 4)) (var 7) (App (ren suc adapter) payload) ≡ rejected
 unwrapped = refl
 
@@ -123,26 +149,7 @@ foreignBrand : replay 6 another (var 8)
                (App (ren suc (ren suc adapter)) other) ≡ rejected
 foreignBrand = refl
 
-args = var 1 ∷ ren suc method ∷ payload ∷ ren suc (ren suc row) ∷ var 6 ∷
-       var 6 ∷ var 2 ∷ var 3 ∷ var 7 ∷ []
-σ = images (context Step.ctx) args
-
--- Check the substitution for both sides of the generated constructor step.
-installed : Term → RecordReplay.Verdict
-installed t = outcome (Requests.run (limited 6) (plan (context Step.ctx) (var 8) t
-                        (param source (var 4)) args (var 7)))
 before : installed (embed Step.lhs) ≡ accepted
 before = refl
 after : installed (embed Step.rhs) ≡ accepted
 after = refl
-
-match : sub σ (embed Step.lhs) ≡ App (ren suc adapter) wrapped
-match = refl
-
-branch : sub σ (embed Step.rhs) ≡ App (ren suc method) payload
-branch = refl
-
-read : App (ren suc method) payload ⇒ App (var 4) (Get on slot payload)
-read = beta (stay _) (stay _)
-finish : App (var 4) (Get on slot payload) ⇒ App (var 4) (var 0)
-finish = keep (atom ▸ projectβ (first refl none) (atom ▸ done) ▸ done)
