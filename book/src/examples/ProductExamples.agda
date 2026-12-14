@@ -5,11 +5,11 @@ module ProductExamples where
 open import Agda.Builtin.List using ([]; _∷_)
 open import FunctionTerms using (_≡_; refl)
 open import FunctionConversion using (Empty; both)
-open import NaturalNormalForms using (Context; empty; nat; _⇒_; here; there)
+open import NaturalNormalForms using (Context; empty; extend; nat; _⇒_; here; there)
 open import NaturalEvaluation using (Term; s; z; var)
 import NaturalEvaluation as N
 open import OpenNaturalConversion using (nfEq; accepts)
-open import Agda.Builtin.Bool using (true; false)
+open import Agda.Builtin.Bool using (Bool; true; false)
 open import NaturalConversion using (Map; cons; numeral; lift; terms; flip)
 open import JointNaturalLevels using (Table; More; module Products; module Examples)
 import JointNaturalLevels as J
@@ -246,3 +246,41 @@ parameter = cons (N.lam (N.lam (var (there (there here))))) (λ ())
 forwarded : accepts (valueAt [] (sub parameter abstractThree)
                      (N.app (N.lam (s (var here))) (var here))) ≡ true
 forwarded = refl
+
+-- T = (n : Nat) → U (F n). Check T : U 1 and, separately, g a : U k.
+module Import where
+  claim : R.Index Γ → Bool
+  claim t = accepts (valueAt [] (Π (U t)) (s z))
+
+  use : R.Index Γ → Term Γ nat → Term Γ nat → Bool
+  use t a k = accepts (atUniverse (call g a) k)
+    where
+    g : (Π (U t) ∷ []) ⊢ ref 0 ∶ Π (U t)
+    g = given first (row t)
+
+  constant : claim {empty} z ≡ true
+  constant = refl
+
+  changed : claim {empty} (var here) ≡ false
+  changed = refl
+
+  original : use {empty} z z z ≡ true
+  original = refl
+
+  stillChecks : use {empty} (var here) z z ≡ true
+  stillChecks = refl
+
+  differentAtOne : use {empty} (var here) (s z) z ≡ false
+  differentAtOne = refl
+
+  unknown : R.Index (extend (extend empty (nat ⇒ nat)) (nat ⇒ nat))
+  unknown = N.app (var (there here)) (var here)
+
+  opaqueClaim : claim unknown ≡ false
+  opaqueClaim = refl
+
+  sameHead : use unknown z (N.app (var here) z) ≡ true
+  sameHead = refl
+
+  differentHead : use unknown z (N.app (var (there here)) z) ≡ false
+  differentHead = refl

@@ -416,7 +416,7 @@ Now check a consumer that uses just one argument.
 \ (g : .T) -> $ { .clientLevel 0 } = g 0
 ```
 
-Unfolding `.T` and substituting zero gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks when `F 0` converts to `H 0`. Forming the consumer’s function type uses the maximum of the level of `.T` and `S (H 0)`, both independent of `g`. Neither step requires a numeral for the level of `.T`. In the table, `id n = n` and `alwaysZero n = 0` are transparent natural-number functions.
+Unfolding `.T` and substituting zero gives `g 0 : $ { F 0 }`. Let `H` be the function selected by `.clientLevel`. The body checks exactly when `F 0` converts to `H 0`. Forming the consumer’s function type uses the maximum of the level of `.T` and `S (H 0)`, both independent of `g`. Neither step requires a numeral for the level of `.T`. In the table, `id n = n` and `alwaysZero n = 0` are transparent natural-number functions.
 
 Compare the level of `.T` with the level of the analogous product formed using `H`. In the table, `B(F)` stands for `supNat(n. S (F n))`. The last column compares the indices at the supplied argument.
 
@@ -431,9 +431,13 @@ Compare the level of `.T` with the level of the analogous product formed using `
 
 The [replay fixture](../examples/ProductLevels.agda) checks the two product levels and the index comparison in each row. It also checks that assigning `alwaysZero` to both opaque parameters is valid. The second row then becomes the last. A failed comparison in the original context cannot rule out a later specialization. The fixture starts with resolved bindings for the standard natural-number operations and the two functions. It leaves the enclosing consumer’s maximum and the general product judgment to the full checker.
 
+The [typing proof](../examples/ProductTyping.agda) starts after the checker exposes `.T`. Given `g` at that product type, application derives `g a : $ { F a }`. The proof `atUniverse` uses uniqueness of typing to show that any other accepted universe for this term must have an index convertible to `F a`. Conversely, conversion suffices. The proof treats `g` as an entry in the signature and binds only natural numbers in products.
+
 These judgments apply with the imported assumptions in scope. The checker needs a product it can expose, with the binder scoped over the codomain and each surviving dependency identified. If `.T` exposes only an opaque type and its universe, applying `g` fails. A missing body for a promised transparent dependency leaves any check that needs that body unresolved.
 
 Suppose a producer claims that `.T` lives in `$ { 1 }`. With `F = alwaysZero`, checking the claim can eliminate every occurrence of `F`, leaving the product `Nat -> $ { 0 }`. Reusing that judgment for the producer still depends on the definition that justified the reduction. If the next build supplies `id` for `F`, the product has level ω. The old claim fails even though the consumer with `H = alwaysZero` still checks at zero. If `F` is now an opaque assumption, its signature alone also cannot justify the old claim. [Dependencies of a source check](#when-a-discarded-expression-depends-on-an-import)
+
+The [import examples](../examples/ProductExamples.agda) check both judgments. With `H = alwaysZero`, the change to `id` preserves the typing of `g 0` and makes `g 1` fail at `$ { 0 }`. With `F` opaque, `g 0` checks at `$ { F 0 }` and fails at `$ { H 0 }` for a distinct opaque `H`. None of these calls establishes the producer’s claim about `.T`.
 
 Checking more sample calls cannot establish that claim. For any finite list of sampled naturals, choose `m` at least as large as each one. Truncated subtraction `F n = n − m` gives zero on the entire list. Yet for every proposed finite bound `k`, taking `n = m + k` gives codomain level `S k`. This one input refutes the proposed bound. The [Agda fixture](../examples/UniverseBounds.agda) proves agreement through any cutoff and failure of every finite bound.
 

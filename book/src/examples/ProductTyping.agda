@@ -13,7 +13,7 @@ import NaturalConversion as C
 open import JointNaturalLevels using (More; module Products)
 open Products using (shift)
 open import RecursiveLevels using (finite; omega; supNat)
-open import FunctionChecking using (Decide; no)
+open import FunctionChecking using (Decide; yes; no)
 open import JointLevelComparison using (mapDecision)
 open import OpenNaturalConversion using (compareOpen)
 open import ProductFormation
@@ -144,28 +144,33 @@ link {xs = xs} h (intro p q) = intro p (link (under xs h) q)
 link h (call p a) = call (link h p) a
 link h (cast p eq) = cast (link h p) eq
 
--- Formation always gives a bound. Using the type as a value in U k
--- also needs a finite index that converts to k in the current context.
+-- Once we know a term's universe, uniqueness makes comparison of the
+-- two indices both necessary and sufficient for a new request.
+atUniverse : ∀ {xs : Signature Γ} {t k} → xs ⊢ t ∶ U k → (m : Term Γ nat) →
+             Decide (xs ⊢ t ∶ U m)
+atUniverse {k = k} p m = mapDecision (λ eq → cast p (index eq))
+  (λ q → extract (unique p q)) (compareOpen k m)
+  where
+  extract : ∀ {k m : Term _ nat} → U k ≃ U m → k C.≈ m
+  extract (index eq) = eq
+
 private
-  data Fits {Γ} (k : Term Γ nat) : Bound Γ → Set where
-    found : ∀ {m} → m C.≈ k → Fits k (single (finite m))
+  Finite : Bound Γ → Set
+  Finite {Γ} l = Σ (Term Γ nat) (λ k → l ≡ single (finite k))
 
-  fits : (k : Term Γ nat) (l : Bound Γ) → Decide (Fits k l)
-  fits k (single (finite m)) = mapDecision found (λ { (found eq) → eq }) (compareOpen m k)
-  fits k (single omega) = no (λ ())
-  fits k (single (supNat _)) = no (λ ())
-  fits k (joint _) = no (λ ())
-  fits k (outer _) = no (λ ())
+  finite? : (l : Bound Γ) → Decide (Finite l)
+  finite? (single (finite m)) = yes (m , refl)
+  finite? (single omega) = no (λ { (_ , ()) })
+  finite? (single (supNat _)) = no (λ { (_ , ()) })
+  finite? (joint _) = no (λ { (_ , ()) })
+  finite? (outer _) = no (λ { (_ , ()) })
 
-  admit : ∀ {xs : Signature Γ} {A k l} → Forms A l → Fits k l → xs ⊢ type A ∶ U k
-  admit p (found eq) = cast (small p) (index eq)
-
-  required : ∀ {xs : Signature Γ} {A k l} → Forms A l → xs ⊢ type A ∶ U k → Fits k l
-  required p (small q) with exact p q
-  ... | refl = found C.same
-  required p (cast q (index eq)) with required p q
-  ... | found e = found (C.chain e eq)
+  required : ∀ {xs : Signature Γ} {A B l} → Forms A l → xs ⊢ type A ∶ B → Finite l
+  required p (small q) = _ , exact p q
+  required p (cast q _) = required p q
 
 valueAt : (xs : Signature Γ) (A : Ty Γ) (k : Term Γ nat) → Decide (xs ⊢ type A ∶ U k)
 valueAt xs A k with infer A
-... | l , p = mapDecision (admit p) (required p) (fits k l)
+... | l , p with finite? l
+...   | yes (_ , refl) = atUniverse (small p) k
+...   | no n = no (λ q → n (required p q))
