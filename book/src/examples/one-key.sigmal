@@ -1,0 +1,18 @@
+&{ ... } = .std.core.prelude;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Eq A x x;
+};
+At = \ (k : Sym) (A : $ { 0 }) -> $ { 0 } = #{
+    Put : A -> At k A;
+};
+get = \ (k : Sym) (A : $ { 0 }) (v : At k A) -> A = ^ v { Put(x) => x; };
+readAt = \ (P : Sym -> $ { 0 }) (j : Sym) (k : Sym)
+           (e : Eq Sym j k) (v : At j (P j)) -> P k =
+    ^ e : (\ (z : Sym) (_ : Eq Sym j z) -> $ { 0 } = P z) {
+        Refl => get j (P j) v;
+    };
+
+Numbers = \ (_ : Sym) -> $ { 0 } = Nat;
+size = TextSym "size";
+v = At.Put size Nat 17;
+readAt Numbers size size (Eq.Refl Sym size) v

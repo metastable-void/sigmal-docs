@@ -140,9 +140,10 @@ A level [denotes an ordinal below ω + ω](core/universes.md#what-a-level-denote
 [Decision 35](core/index.md#generic-projection-keys) requires a generic function to justify each projection when the function is declared. The equality example covers an unapplied selector, partial application, and valid and invalid keys. In the [two-field example](core/index.md#selecting-a-field-whose-type-depends-on-the-record), the selected key determines the result type. One field takes its type from the record itself. A [comparison with a soundness proof](typeclasses.md#using-a-comparison-result-as-evidence) supplies the identity witness when the test succeeds.
 
 - [Computed-key collisions](core/kernel-records.md#collisions-between-computed-keys) can arise through normalization or import. A [label computed under a binder](core/kernel-records.md#when-a-computed-label-reduces-under-a-binder) distinguishes an ignored, well-typed argument from a match on an unknown scrutinee. A [record type formed inside a match](core/kernel-records.md#forming-a-record-type-after-refining-its-key) can establish key distinctness separately in each arm.
+- A [key in a family application](core/kernel-records.md#keeping-an-unknown-key-in-a-type) can stay unknown. A dependent record can also store the [key and its payload](collections.md#searching-a-list-by-a-symbol-value) in two fields with fixed labels.
 - [Decision 84](core/kernel-records.md#forwarding-a-stored-level) permits a generic call to forward a checked static level. A specific universe still requires conversion. The checker cannot execute device operations or opaque host calls to obtain a concrete key or level.
 
-Can the checker form `&{ @{ k } : Nat; }` for an unrestricted `k : Sym`? With several unresolved keys, how does it establish distinctness under substitution? Keys that depend on earlier field values also remain open.
+The current core requires concrete record labels. Whether to admit `&{ @{ k } : Nat; }` directly for an unrestricted `k : Sym` remains open. With several unresolved keys, formation would need to establish distinctness under substitution. Labels computed from earlier field values pose the same problem.
 
 ### K5. Definitional equality
 

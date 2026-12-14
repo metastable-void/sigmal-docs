@@ -92,6 +92,25 @@ missing-result p = refl
 misses-other-reflexivity : equal textKeys (natural 0) (natural 0) ≡ false
 misses-other-reflexivity = refl
 
+module Single {K : Set} where
+  data At (k : K) (A : Set) : Set where
+    put : A → At k A
+
+  get : ∀ {k A} → At k A → A
+  get (put x) = x
+
+  readAt : (P : K → Set) → ∀ {j k} → j ≡ k → At j (P j) → P k
+  readAt P refl v = get v
+
+  read-put : ∀ (P : K → Set) j (x : P j) → readAt P {j} refl (put x) ≡ x
+  read-put P j x = refl
+
+  rebuild : ∀ {j A} (v : At j A) → put (get v) ≡ v
+  rebuild (put x) = refl
+
+  constant : ∀ {j k A} (e : j ≡ k) (v : At j A) → readAt (λ _ → A) e v ≡ get v
+  constant refl v = refl
+
 -- An association list stores rows as data. Only the row's two fixed fields
 -- are projected; evidence from the supplied comparison changes the index.
 module Table {K : Set} (P : K → Set) (test : (j k : K) → Maybe (j ≡ k)) where

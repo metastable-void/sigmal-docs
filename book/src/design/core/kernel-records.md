@@ -258,6 +258,26 @@ Check key distinctness after normalizing the key expressions. For example, with 
 
 The same check applies to a literal before matching its initializers to an expected record. A caller cannot supply two initializers for one key by choosing different spellings. For a proposed function of two unrestricted keys `k, j : Sym`, distinct binder names do not establish that a record containing both labels is well formed. The caller could pass the same symbol twice. Generic [projection justified by equality evidence](index.md#generic-projection-keys) illustrates how a branch can refine a key before checking a concrete record operation.
 
+### Keeping an unknown key in a type
+
+Suppose a packet stores both its size and its item count as `Nat`. A function that expects the size could just as easily receive the count. To catch that mistake, give each number a type that identifies its field.
+
+In this [source example](../../examples/one-key.sigmal), the family `At` takes a symbol and a payload type. Its one constructor has the fixed name `Put`. A generic caller can pass `k` without knowing which symbol it denotes.
+
+```sigmal
+{{#include ../../examples/one-key.sigmal}}
+```
+
+Both `k` and `A` are [uniform parameters](kernel-inductives.md#inferring-the-parameter-prefix). The only stored field has type `A`. Calling `get size Nat v` returns 17. Passing `At.Put (TextSym "count") Nat 17` to `get size Nat` fails because the [applied families](kernel-inductives.md#comparing-separately-declared-families) differ in their first argument. A transparent alias that simply returned `A` would lose this distinction.
+
+The type catches a direct mix-up, but it cannot prove where the number came from. The constructor is public, so a caller with `x : At j Nat` can write `At.Put k Nat (get j Nat x)` for any `k`.
+
+With `v : At j (P j)`, a caller can read the value at `P k` given `e : Eq Sym j k`. The motive of `readAt` returns `P z` at endpoint `z`. In the `Refl` arm, `get` supplies a value of `P j`. The final call returns 17. Merely having `e` in scope does not make `At j Nat` convert to `At k Nat`.
+
+The [Agda example](../../examples/PacketLookup.agda) proves by cases that applying `Put` to the result of `get` rebuilds the original value. Reflexivity alone fails for an unknown `v`. For a constant `P`, `readAt` and `get` return equal values for any witness `e`. Proving this requires a match on `e`. Conversion alone leaves `readAt` stuck at an unknown witness.
+
+Use an [entry with a stored key](../collections.md#searching-a-list-by-a-symbol-value) when the reader needs to discover the key. Neither representation projects a field named by an unresolved symbol. A pair of values of types `At j A` and `At k B` still makes sense when `j` and `k` coincide. A record with both keys would have a duplicate field.
+
 ### When a computed label reduces under a binder
 
 To use a computed expression as a concrete field key, first check it at `Sym`, then reduce it in its declaration context. Its normal form must identify the whole key, including the payload. For example, `NatSym n` identifies the constructor but still needs the value of `n` to select a particular numeric field. A generic expression can also reduce to a concrete key while its argument remains unknown. [Closed symbol values](symbols.md#other-symbol-constructors)
