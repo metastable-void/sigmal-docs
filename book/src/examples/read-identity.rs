@@ -22,6 +22,7 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::OnceCell;
 use core::cmp::Ordering;
 use core::ffi::c_void;
 use core::fmt::{self, Display, Formatter, Write};
@@ -134,6 +135,16 @@ impl Display for Level {
     }
 }
 
+// Signature checking also visits unshifted copies of the same syntax.
+// Only the printer uses this expansion. Every check infers the receiver again.
+#[derive(Debug, PartialEq)]
+struct Selection {
+    receiver: Term,
+    key: String,
+    span: core::ops::Range<usize>,
+    expansion: OnceCell<(Term, Term)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Term {
     Var(usize),
@@ -142,6 +153,7 @@ enum Term {
     Pi(Box<Term>, Box<Term>),
     Lam(Box<Header>, Box<Term>),
     App(Box<Term>, Box<Term>),
+    Select(Rc<Selection>),
 }
 
 impl Term {
@@ -201,6 +213,9 @@ enum Declaration {
 
 struct Reading {
     qualifications: Vec<Qualification>,
+    has_computed: bool,
+    // One source range per binding, followed by the final expression.
+    spans: Vec<core::ops::Range<usize>>,
     declarations: Vec<Declaration>,
     // Bindings after the last family stay in the body as nested lets.
     definitions: Vec<Definition>,
@@ -216,6 +231,10 @@ impl Display for Term {
             Self::Pi(a, b) => write!(f, "(Pi {a} {b})"),
             Self::Lam(h, body) => write!(f, "(abstraction {h} {body})"),
             Self::App(t, u) => write!(f, "(App {t} {u})"),
+            Self::Select(site) => {
+                let (ty, body) = site.expansion.get().ok_or(fmt::Error)?;
+                write!(f, "(Let {ty} {} {body})", site.receiver)
+            }
         }
     }
 }
@@ -289,6 +308,7 @@ const COPY_LIMIT: &str = "constructor alias expansion exceeds the fixture limit"
 struct Reader<'a> {
     tokens: Parser<'a>,
     qualifications: Vec<Qualification>,
+    has_computed: bool,
     copies: replay::Budget,
 }
 
@@ -297,7 +317,8 @@ impl<'a> Reader<'a> {
         Self {
             tokens: Parser { rest, end },
             qualifications: Vec::new(),
-            copies: replay::Budget(replay::WORK_LIMIT),
+            has_computed: false,
+            copies: replay::Budget::new(replay::WORK_LIMIT),
         }
     }
 
@@ -321,6 +342,7 @@ impl<'a> Reader<'a> {
                     }
                     let root = match &scope[owner] {
                         Slot::Family(name) => name,
+                        Slot::Local(_) if supplied != 0 => break,
                         Slot::Local(name) => {
                             return Err(key.error(format!(
                                 "no constructor {name}.{} in this scope (expected a family or a direct alias)",
@@ -358,7 +380,16 @@ impl<'a> Reader<'a> {
                 _ => break,
             }
         }
-        Err(key.error("expected a family as the constructor receiver"))
+        if supplied == 0 || !matches!(head, Term::Var(_) | Term::Lam(..)) {
+            return Err(key.error("expected a family as the constructor receiver"));
+        }
+        self.has_computed = true;
+        Ok(Term::Select(Rc::new(Selection {
+            receiver,
+            key: key.key().into(),
+            span: key.start..key.start + key.text.len(),
+            expansion: OnceCell::new(),
+        })))
     }
 
     fn brace_form(&self, prefix: &str) -> bool {
@@ -529,12 +560,14 @@ impl<'a> Reader<'a> {
 
     fn unit(mut self) -> Checked<Reading> {
         let mut scope = Vec::<Slot>::new();
+        let mut spans = Vec::new();
         let mut declarations = Vec::new();
         let mut definitions = Vec::new();
         while self.tokens.current().is_name()
             && matches!(self.tokens.rest.get(1).map(|t| t.text), Some(":" | "="))
         {
             let key = self.tokens.identifier()?;
+            spans.push(key.start..key.start + key.text.len());
             if scope.iter().any(|slot| slot.named(key.key())) {
                 return Err(key.error(format!("duplicate unit binding {}", key.text)));
             }
@@ -581,6 +614,7 @@ impl<'a> Reader<'a> {
             }
             self.tokens.expect(";")?;
         }
+        spans.push(self.tokens.current().start..self.tokens.end);
         let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
         } else {
@@ -594,6 +628,8 @@ impl<'a> Reader<'a> {
         }
         Ok(Reading {
             qualifications: self.qualifications,
+            has_computed: self.has_computed,
+            spans,
             declarations,
             definitions,
             body,
@@ -604,7 +640,12 @@ impl<'a> Reader<'a> {
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
     let unit = parse(input)?;
     unit.check_receivers()?;
-    Ok(format!("{unit}"))
+    let mut text = String::new();
+    write!(text, "{unit}").map_err(|_| Diagnostic {
+        range: 0..input.len(),
+        message: "incomplete constructor expansion".into(),
+    })?;
+    Ok(text)
 }
 
 fn parse(input: &[u8]) -> Checked<Reading> {
@@ -1172,13 +1213,153 @@ mod replay_tests {
     }
 
     #[test]
+    fn a_computed_receiver_is_checked_before_selecting_the_constructor() {
+        use super::{parse, read, replay::check_at, Term::Var as v};
+        // Mark, Indexed, Next, Zero, Unary.
+        let s = include_str!("computed-receiver.sigmal");
+        let run = |t: &str| {
+            check_at(
+                &parse(t.as_bytes()).unwrap(),
+                &v(1).app(v(4)).app(v(3)),
+                1024,
+            )
+        };
+        assert_eq!(run(s), Ok(()));
+        let output = read(s.as_bytes()).unwrap();
+        // Keep the ignored argument and shift Mark and Unary under the extra let.
+        assert!(
+            output.contains("(Let (Pi (var 6) (U 0)) (App (var 1) (var 0)) (App (var 3) (var 7)))")
+        );
+        let partial = s
+            .replace(
+                "(Unary -> $ { 0 }) = Indexed Unary;",
+                r"(\ (A : $ { 0 }) -> A -> $ { 0 }) = Indexed;",
+            )
+            .replace(".Mark n", ".Mark Unary n");
+        assert_eq!(run(&partial), Ok(()));
+        assert_eq!(run(&s.replace(".Mark", ".`\\u{4d}ark`")), Ok(()));
+        let alias = s
+            .replace("put =", "J : Unary -> $ { 0 } = choose Unary.Zero; put =")
+            .replace("(choose n).Mark", "J.Mark");
+        assert_eq!(run(&alias), Ok(()));
+        assert_eq!(run(&alias.replace("J.Mark n", "(J n).Mark")), Err(IllTyped));
+        let later = s.replace(
+            "put Unary.Zero",
+            "unused : $ { 0 } = $ { 0 }; put Unary.Zero",
+        );
+        assert!(read(later.as_bytes()).is_ok());
+        assert_eq!(run(&later), Err(IllTyped));
+        for bad in [
+            s.replace("(choose n)", "(choose Unary)"),
+            s.replace("Mark n", "Missing n"),
+            s.replace("choose n).Mark n", "choose n n).Mark"),
+            s.replace("= Indexed Unary;", r"= \ (x : Unary) -> $ { 0 } = Indexed Unary x;"),
+            s.replace("put =", r"other = \ (choose : Unary -> Unary -> $ { 0 }) (n : Unary) -> Indexed Unary n = (choose n).Mark n; put ="),
+        ] {
+            assert_eq!(run(&bad), Err(IllTyped), "{bad}");
+            let error = read(bad.as_bytes()).unwrap_err();
+            assert!(matches!(&bad[error.range], "Mark" | "Missing"));
+        }
+    }
+
+    #[test]
+    fn report_the_binding_or_selection_that_failed() {
+        let s = include_str!("computed-receiver.sigmal");
+        for (source, key) in [
+            (
+                s.replace("put =", "unused : $ { 0 } = $ { 0 }; put ="),
+                "unused",
+            ),
+            (
+                s.replace("put Unary.Zero", "Other = #{ K : Unary; }; put Unary.Zero"),
+                "Other",
+            ),
+            (
+                s.replace("put Unary.Zero", "(choose Unary.Zero).Absent Unary.Zero"),
+                "Absent",
+            ),
+        ] {
+            let err = super::read(source.as_bytes()).unwrap_err();
+            assert_eq!(&source[err.range], key);
+        }
+    }
+
+    #[test]
+    fn copying_a_computed_argument_rechecks_it_under_the_new_binder() {
+        let s = r"Unary = #{ Zero; };
+            choose = \ (_ : Unary) -> $ { 0 } = Unary;
+            F = \ (x : Unary) -> $ { 0 } = #{ Box; };
+            B : $ { 0 } = F (choose Unary.Zero).Zero;
+            piece = \ (choose : Unary) -> B = B.Box;
+            piece Unary.Zero";
+        let output = super::read(s.as_bytes()).unwrap();
+        // The original uses choose at slot 2. Its copy crosses B and the shadowing binder.
+        assert!(output.contains("(App (var 2) (var 3))"));
+        assert!(output.contains("(App (var 4) (var 5))"));
+    }
+
+    #[test]
+    fn computed_parameters_preserve_bound_arguments() {
+        use super::{
+            parse,
+            replay::check_at,
+            Header,
+            Term::{self, Var as v},
+        };
+        let unit = parse(
+            br"Unary = #{ Zero; Next : Unary -> Unary; };
+            F = \ (f : Unary -> Unary) -> $ { 0 } = #{ K; };
+            pick = \ (n : Unary) -> $ { 0 } = F (\ (_ : Unary) -> Unary = n);
+            piece = \ (n : Unary) -> F (\ (_ : Unary) -> Unary = n) = (pick n).K;
+            piece Unary.Zero",
+        )
+        .unwrap();
+        // K, F, Next, Zero, Unary. The lambda body crosses one more binder.
+        let constant = |body| {
+            Term::Lam(
+                Box::new(Header {
+                    domains: vec![v(4)],
+                    result: v(5),
+                }),
+                Box::new(body),
+            )
+        };
+        assert_eq!(check_at(&unit, &v(1).app(constant(v(4))), 1024), Ok(()));
+        assert_eq!(
+            check_at(&unit, &v(1).app(constant(v(0))), 1024),
+            Err(WrongClaim)
+        );
+    }
+
+    #[test]
+    fn removing_an_index_checks_the_original_receiver() {
+        use super::{parse, replay::check_at, Term::Var as v};
+        let source = r"Unary = #{ Zero; Next : Unary -> Unary; };
+            choose = \ (_ : Unary) -> $ { 0 } = Unary;
+            D = \ (i : Unary) -> $ { 0 } = #{ At : D (choose Unary.Zero).Zero; };
+            D.At";
+        let run = |t: &str| check_at(&parse(t.as_bytes()).unwrap(), &v(1).app(v(4)), 1024);
+        assert_eq!(run(source), Ok(()));
+        assert_eq!(
+            run(&source.replace("choose Unary.Zero", "choose i")),
+            Err(EscapingIndex)
+        );
+        // The family cannot supply constructors until its own declaration checks.
+        let own = source.replace(
+            "(choose Unary.Zero).Zero",
+            r"((\ (T : $ { 0 }) -> $ { 0 } = T) (D i)).At",
+        );
+        assert_eq!(run(&own), Err(IllTyped));
+    }
+
+    #[test]
     fn copying_an_alias_has_a_separate_bound() {
         use super::{proof_tokens, Reader, COPY_LIMIT};
         let source = include_str!("qualified-constructors.sigmal");
         let mut names = Vec::new();
         let tokens = proof_tokens(source, &mut names).unwrap();
         let mut reader = Reader::new(&tokens, source.len());
-        reader.copies = super::replay::Budget(1);
+        reader.copies = super::replay::Budget::new(1);
         let error = reader.unit().err().unwrap();
         assert_eq!(error.message, COPY_LIMIT);
         assert_eq!(&source[error.range], "Mark");

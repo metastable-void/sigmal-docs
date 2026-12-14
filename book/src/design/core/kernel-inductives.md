@@ -152,13 +152,18 @@ The [Rust fixture](../../examples/replay-identity.rs) parses the unit and checks
 
 The command `--derive` parses the whole unit and type-checks through the last family. It also checks [how many parameters a constructor receiver supplies](matches.md#checking-a-qualified-call-from-source) wherever the qualification occurs. It checks every earlier definition in order, including unused ones. Each adds its type and value to the context and leaves the list of parameter counts unchanged. For example, [the unit with `I` and `Box`](#using-an-earlier-definition-in-a-constructor) also gives counts `0 ∷ 1 ∷ []`. Its context contains `I` and `N`. The final definition of `z` belongs to the body.
 
-The [replay script](../../examples/check-identity-source.sh) compares the counts and the entire context against [Agda’s replay](../../examples/ClosedIdentityReplay.agda) of the same resolved syntax. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the body at a type supplied in that context. For example, moving an ill-typed definition from just before the last family to just after it moves the failure from declaration checking to body checking.
+A [call that computes a family](matches.md#computing-the-family-before-a-constructor-call) can require more checking. If it occurs after the last family, the reader checks the trailing definitions through the one that contains the last such call. If the final expression contains one, it checks the whole body. The returned context still ends at the last family. If an earlier definition such as `unused : $ { 0 } = $ { 0 };` fails, the reader points to `unused`. If the lookup itself fails, the reader points to the key after the dot.
+
+Every term in that prefix must fit the [Rust checker’s limits](../embedded-backend-tests.md#checking-a-proof-without-a-backend). For example, the reader can emit a [profile reference for `{}`](kernel.md#reading-the-proof-from-sigmal-source), but this checker starts in an empty context. It reports `Unsupported` if a definition in the prefix needs that reference.
+
+The [replay script](../../examples/check-identity-source.sh) compares the counts and the entire context against [Agda’s replay](../../examples/ClosedIdentityReplay.agda) of the same resolved syntax. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the body at a type supplied in that context. An ill-typed definition after the last family and the last computed receiver can still fail that check even when `--derive` succeeds.
 
 | Source change | Result from `--derive` |
 | --- | --- |
 | Replace `D tag k` with `D tag i` inside the callback. | `unavailable`. The constructor would need the removed header index `i`. |
 | Give a field the type `D -> Unary` in a family `D` with no arguments. | `invalid`. The field takes a recursive value as input. |
 | In [the `Mark` example](matches.md#checking-a-qualified-call-from-source), write `(J z).Mark` in the final call. | `invalid`. The receiver supplies an index before the dot. |
+| In the [`choose` example](matches.md#computing-the-family-before-a-constructor-call), write `(choose Unary).Mark n`. | `invalid`. The function ignores its argument, but the argument still has to check. |
 | In [`Transfer`](#deriving-a-constructors-callable-type), return `Transfer tag mark k k`. | `invalid`. The last argument needs type `F k`. The field `k` has type `T`. |
 
 The command emits an Agda term. A zero exit status means it produced that term. Only `ready` supplies a checked context. Here `unavailable` means a signature that checked in the full header scope still referred to an index after the split. Unsupported syntax and [fixture limits](../embedded-backend-tests.md#checking-a-proof-without-a-backend) stop the command with a nonzero status.

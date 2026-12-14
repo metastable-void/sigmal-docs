@@ -1,0 +1,7 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+choose = \ (_ : Unary) -> (Unary -> $ { 0 }) = Indexed Unary;
+put = \ (n : Unary) -> Indexed Unary n = (choose n).Mark n;
+put Unary.Zero

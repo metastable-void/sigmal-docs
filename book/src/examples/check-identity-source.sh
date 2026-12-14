@@ -58,6 +58,8 @@ sed '/^Unary = /s/Zero; Next : Unary -> Unary;/Zero : Unary -> Unary; Next;/' "$
 
 sed 's/^proof :/apply = \\ (f : Unary -> Unary) (x : Unary) -> Unary = f x; proof :/
 s/identity Unary Unary.Zero/apply (identity Unary) Unary.Zero/' "$source_unit" > higher.sigmal
+sed 's/^identity =/choose = \\ (_ : Unary) -> (Unary -> $ { 0 }) = Same Unary Unary.Zero; identity =/
+s/Same\.Refl Unary Unary.Zero;/(choose Unary.Zero).Refl;/' "$source_unit" > choose-proof.sigmal
 sed 's/^proof :/pick = \\ (x : Unary) (y : Unary) -> Unary = x; proof :/
 s/identity Unary Unary.Zero/pick Unary.Zero (Unary.Next Unary.Zero)/' "$source_unit" > capture.sigmal
 sed 's/^atZero = /atZero = (/; s/f Unary.Zero;$/f Unary.Zero);/
@@ -169,6 +171,7 @@ for order in zeroFirst nextFirst; do
     emit_identity successor successor.sigmal WrongClaim
     check_proof successor one accepted
     emit_identity higher higher.sigmal accepted 8
+    emit_identity selectedProof choose-proof.sigmal accepted 8
     emit_identity capture capture.sigmal accepted 8
     emit_identity bareLambda "$examples/lambda-proof.sigmal" accepted 8
     emit_identity groupedLambda grouped.sigmal accepted 8
@@ -696,6 +699,60 @@ cat >> SourceRun.agda <<'AGDA'
 
   check-alias : checkReadingAt 4 wrongAlias atZero ≡ ready rejected
   check-alias = refl
+AGDA
+receiver=$examples/computed-receiver.sigmal
+check_table chosen "$receiver" 6
+# In put, replace the argument n with its type Unary. Keep the selected constructor.
+printf '\n  badArgument : Reading\n  badArgument = ' >> SourceRun.agda
+sed 's/(Let (Pi (var 6) (U 0)) (App (var 1) (var 0))/(Let (Pi (var 6) (U 0)) (App (var 1) (var 6))/' reading.term >> SourceRun.agda
+# A different function of the same type still leaves a well-typed let.
+printf '\n  otherChoice : Reading\n  otherChoice = ' >> SourceRun.agda
+sed 's/(App (var 2) (var 5))/(Lam (var 5) (U 0) (var 6))/' reading.term >> SourceRun.agda
+sed 's/(choose n)/(choose Unary)/' "$receiver" > bad-argument.sigmal
+sed 's/(choose n)\.Mark n/(choose n n).Mark/' "$receiver" > supplied-index.sigmal
+for source in bad-argument.sigmal supplied-index.sigmal; do
+    if ./read-identity < "$source" > failed.term 2> failed.error; then
+        printf 'Accepted invalid receiver in %s\n' "$source" >&2
+        exit 1
+    fi
+    test ! -s failed.term
+    test "$(./read-identity --derive < "$source")" = invalid
+done
+table_case computedField 'choose = \ (_ : Unary) -> $ { 0 } = Unary;
+D = \ (i : Unary) -> $ { 0 } = #{ At : D (choose Unary.Zero).Zero; };
+D.At' 6
+cat >> SourceRun.agda <<'AGDA'
+  -- Outside the lets for choose and put: Mark, Indexed, Next, Zero, Unary.
+  chosenType = App (App (var 1) (var 4)) (var 3)
+  computed-receiver : checkReadingAt 6 chosen chosenType ≡ ready accepted
+  computed-receiver = refl
+
+  open import FunctionTyping using (local)
+  -- In put: n, choose, Mark, Indexed, Next, Zero, Unary. The inner let shifts Mark and Unary.
+  module Choice = FC.Declarations.Using String primStringEquality
+  followsChoice : Tables.Installed → Term → Result Bool
+  followsChoice (installed (0 ∷ 1 ∷ []) Γ)
+    (Let T f (Let _ (Lam A _ (App (Let R r (App (var 3) (var 7))) (var 0))) _)) =
+      Choice.compareTerms 6 Δ r R Δ (App (var 3) (var 6)) R (Choice.outerImages Δ 0)
+    where Δ = param (local Γ T f) A
+  followsChoice _ _ = invalid
+
+  mark-at-chosen-family : (Tables.derive 6 nil (Reading.declarations chosen)
+    FamilyConstructors.>>= λ t → followsChoice t (Reading.body chosen)) ≡ ready true
+  mark-at-chosen-family = refl
+
+  other-well-typed : checkReadingAt 6 otherChoice chosenType ≡ ready accepted
+  other-well-typed = refl
+  wrong-family : (Tables.derive 6 nil (Reading.declarations otherChoice)
+    FamilyConstructors.>>= λ t → followsChoice t (Reading.body otherChoice)) ≡ ready false
+  wrong-family = refl
+
+  discarded-argument : checkReadingAt 6 badArgument chosenType ≡ ready rejected
+  discarded-argument = refl
+
+  -- At, D, choose, Next, Zero, Unary.
+  in-signature : checkReadingAt 6 computedField (App (var 1) (var 4)) ≡ ready accepted
+  in-signature = refl
 AGDA
 table_case otherHead 'D = #{ C : Unary; };'
 table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'

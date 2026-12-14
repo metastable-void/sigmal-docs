@@ -112,7 +112,30 @@ In the last row, moving both arguments after `Mark` would turn the index into a 
 
 The [replay test](../../examples/check-identity-source.sh) compares the first two expansions with the ordinary calls byte for byte. Agda independently derives the two parameter counts, applies the qualification rule to the same pair of arguments and checks the returned value at `Indexed Unary Unary.Zero`. The expansion retains the binding of `J`, so changing its result universe to `$ { 1 }` still fails when the checker reaches the alias.
 
-The fixture follows annotated aliases whose right sides are family names, applications of those families, or chains of such aliases. An argument keeps the bindings it had at the definition of the alias. The [Rust tests](../../examples/read-identity.rs) use `J` through a second alias inside a function whose argument shadows `Unary`. Discovering a family by evaluating a function or projecting a record field still needs a more general elaborator.
+The fixture follows annotated aliases whose right sides are family names, applications of those families, or chains of such aliases. An argument keeps the bindings it had at the definition of the alias. The [Rust tests](../../examples/read-identity.rs) use `J` through a second alias inside a function whose argument shadows `Unary`.
+
+### Computing the family before a constructor call
+
+A function can return a family with some of its parameters already fixed. In this [unit](../../examples/computed-receiver.sigmal), `choose n` returns `Indexed Unary` for every `n`.
+
+```sigmal
+{{#include ../../examples/computed-receiver.sigmal}}
+```
+
+Check `choose n` in the scope of `put` before reducing it. The result exposes `Indexed` with one uniform parameter, `Unary`. The elaborator expands `(choose n).Mark n` to `Indexed.Mark Unary n`. The argument after `Mark` supplies the stored field. The unit returns a value of type `Indexed Unary Unary.Zero`.
+
+Two small changes fail for different reasons.
+
+- In `(choose Unary).Mark n`, the argument to `choose` is a type. The function expects a value of type `Unary`, even though it ignores that value.
+- In `(choose n n).Mark`, the receiver reduces to `Indexed Unary n`. The second `n` has already filled the index.
+
+The [Rust reader](../../examples/replay-identity.rs) keeps the checked call `choose n` in an ordinary local binding around the expanded constructor reference. This lets Agda check the argument independently. The [replay test](../../examples/check-identity-source.sh) replaces `n` with `Unary` in that binding alone. Agda rejects the reading even though the constructor application still checks.
+
+Checking the two terms separately can miss a wrong choice of family. For example, change `choose` to return the constant function `\ (_ : Unary) -> $ { 0 } = Unary` and leave the expansion of `Mark` untouched. Both terms still check.
+
+For this example, Agda also compares the retained call with `Indexed Unary` at type `Unary -> $ { 0 }` in the scope of `put`. It checks that the expansion applies `Mark` to `Unary`. The comparison succeeds for the original function and fails for the replacement. For arbitrary inputs the replay relies on Rust to reduce the receiver, look up the constructor key and emit the corresponding application.
+
+The fixture needs a checked family at the head of the reduced receiver. A call through an unknown function or a lambda that still expects an argument does not expose one. Looking up a family through a record field remains outside this reader.
 
 ## Binding constructor fields
 

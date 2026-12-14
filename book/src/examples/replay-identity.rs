@@ -1,5 +1,5 @@
 //! Derive constructor types and check the independently requested theorem of UnitReplay.
-use super::{Declaration, Definition, Header, Level, Reading, Term};
+use super::{Declaration, Definition, Header, Level, Reading, Selection, Term};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::ffi::c_void;
 
@@ -38,11 +38,16 @@ use Normal::*;
 struct Binding {
     ty: Normal,
     value: Option<Normal>,
+    family: Option<(usize, Vec<String>)>,
 }
 
 impl Binding {
     fn opaque(ty: Normal) -> Self {
-        Self { ty, value: None }
+        Self {
+            ty,
+            value: None,
+            family: None,
+        }
     }
 }
 
@@ -52,10 +57,20 @@ enum Change<'a> {
     Replace(&'a Normal),
 }
 
-pub(super) struct Budget(pub(super) u32);
+pub(super) struct Budget {
+    remaining: u32,
+    at: core::ops::Range<usize>,
+}
 impl Budget {
+    pub(super) fn new(remaining: u32) -> Self {
+        Self {
+            remaining,
+            at: 0..0,
+        }
+    }
+
     fn step(&mut self) -> Result<()> {
-        self.0 = self.0.checked_sub(1).ok_or(Incomplete)?;
+        self.remaining = self.remaining.checked_sub(1).ok_or(Incomplete)?;
         Ok(())
     }
 
@@ -108,6 +123,7 @@ impl Budget {
         match term {
             Term::U(i) => Ok((U(i.successor()), U(i.clone()))),
             Term::ProfileUnit(_) => Err(Unsupported),
+            Term::Select(site) => self.select(ctx, site),
             Term::Var(i) => {
                 let entry = ctx.iter().rev().nth(*i).ok_or(IllTyped)?;
                 let lift = Change::Lift(i + 1);
@@ -138,6 +154,60 @@ impl Budget {
                 Ok((ty, self.apply(fun, arg)?))
             }
         }
+    }
+
+    fn select(&mut self, ctx: &mut Vec<Binding>, site: &Selection) -> Result<(Normal, Normal)> {
+        let enclosing = core::mem::replace(&mut self.at, site.span.clone());
+        let (ty, mut receiver) = self.infer(ctx, &site.receiver)?;
+        let mut head = &mut receiver;
+        let mut supplied = 0;
+        while let App(f, _) = head {
+            supplied += 1;
+            head = f;
+        }
+        let Var(i) = head else { return Err(IllTyped) };
+        let (params, keys) = ctx
+            .iter()
+            .rev()
+            .nth(*i)
+            .and_then(|binding| binding.family.as_ref())
+            .ok_or(IllTyped)?;
+        if supplied > *params {
+            return Err(IllTyped);
+        }
+        let offset = keys
+            .iter()
+            .position(|key| *key == site.key)
+            .ok_or(IllTyped)?;
+        // The first constructor immediately follows the checked family.
+        *i = i.checked_sub(offset + 1).ok_or(IllTyped)?;
+        let call = self.quote(receiver)?;
+        let checked = self.infer(ctx, &call)?;
+        let annotation = self.quote(ty)?;
+        let body = call.relocate(0, 0, 1, self)?;
+        let _ = site.expansion.set((annotation, body));
+        self.at = enclosing;
+        Ok(checked)
+    }
+
+    fn quote(&mut self, value: Normal) -> Result<Term> {
+        self.step()?;
+        Ok(match value {
+            Var(i) => Term::Var(i),
+            U(i) => Term::U(i),
+            App(f, x) => self.quote(*f)?.app(self.quote(*x)?),
+            Pi(a, b) => Term::pi(self.quote(*a)?, self.quote(*b)?),
+            Lam(ty, body) => {
+                let Pi(domain, result) = *ty else {
+                    return Err(IllTyped);
+                };
+                let header = Header {
+                    domains: alloc::vec![self.quote(*domain)?],
+                    result: self.quote(*result)?,
+                };
+                Term::Lam(Box::new(header), Box::new(self.quote(*body)?))
+            }
+        })
     }
 
     fn abstraction(
@@ -229,6 +299,12 @@ impl Term {
             Self::ProfileUnit(n) if remove == 0 => Self::ProfileUnit(n + add),
             Self::ProfileUnit(_) => return Err(Unsupported),
             Self::App(f, a) => here(f)?.app(here(a)?),
+            Self::Select(site) => Self::Select(alloc::rc::Rc::new(Selection {
+                receiver: here(&site.receiver)?,
+                key: site.key.clone(),
+                span: site.span.clone(),
+                expansion: Default::default(),
+            })),
             Self::Pi(a, b) => Self::pi(here(a)?, b.relocate(depth + 1, remove, add, budget)?),
             Self::Lam(h, body) => Self::Lam(
                 Box::new(h.relocate(depth, remove, add, budget)?),
@@ -273,6 +349,7 @@ impl Budget {
         ctx.push(Binding {
             ty,
             value: Some(value),
+            family: None,
         });
         Ok(())
     }
@@ -281,15 +358,16 @@ impl Budget {
         &mut self,
         unit: &Reading,
         through: Option<usize>,
-        mut installed: impl FnMut(&str, &dyn core::fmt::Display),
+        mut installed: impl FnMut(&str, &dyn core::fmt::Display) -> Result<()>,
     ) -> core::result::Result<(Vec<Binding>, Vec<usize>), InstallError> {
         let mut ctx = Vec::new();
         let mut splits = Vec::new();
-        for entry in &unit.declarations {
+        for (i, entry) in unit.declarations.iter().enumerate() {
+            self.at = unit.spans[i].clone();
             let family = match entry {
                 Declaration::Define(d) => {
                     self.define(&mut ctx, d)?;
-                    installed("local", d);
+                    installed("local", d)?;
                     continue;
                 }
                 Declaration::Family(family) => family,
@@ -334,7 +412,7 @@ impl Budget {
             {
                 return Err(InstallError::Receiver(q.key.clone()));
             }
-            installed("param", &signature);
+            installed("param", &signature)?;
 
             // Derive in the scope of self, then shift past earlier constructors.
             ctx.truncate(base);
@@ -345,7 +423,11 @@ impl Budget {
                 }
                 let (_, ty) = self.formation(&mut ctx, &callable)?;
                 ctx.push(Binding::opaque(ty));
-                installed("param", &callable);
+                installed("param", &callable)?;
+            }
+            if unit.has_computed {
+                let keys = family.constructors.iter().map(|(k, _)| k.clone()).collect();
+                ctx[base - 1].family = Some((params, keys));
             }
             splits.push(params);
             if through == Some(ordinal) {
@@ -367,31 +449,86 @@ impl From<Failure> for InstallError {
     }
 }
 
+impl Term {
+    fn computes_receiver(&self) -> bool {
+        match self {
+            Self::Select(_) => true,
+            Self::Pi(a, b) | Self::App(a, b) => a.computes_receiver() || b.computes_receiver(),
+            Self::Lam(h, v) => h.computes_receiver() || v.computes_receiver(),
+            _ => false,
+        }
+    }
+}
+
+impl Header {
+    fn computes_receiver(&self) -> bool {
+        self.domains.iter().any(Term::computes_receiver) || self.result.computes_receiver()
+    }
+}
+
 impl Reading {
     // A printed application loses the dot. Check its boundary before exposing it.
     pub(super) fn check_receivers(&self) -> super::Checked<()> {
-        let Some(last) = self.qualifications.iter().max_by_key(|q| q.family) else {
+        let mut budget = Budget::new(WORK_LIMIT);
+        let through = if self.has_computed {
+            None
+        } else if let Some(last) = self.qualifications.iter().map(|q| q.family).max() {
+            Some(last)
+        } else {
             return Ok(());
         };
-        match Budget(WORK_LIMIT).derive(self, Some(last.family), |_, _| {}) {
+        let checked = budget
+            .derive(self, through, |_, _| Ok(()))
+            .and_then(|(mut ctx, _)| {
+                self.resolve_tail(&mut budget, &mut ctx)?;
+                Ok(())
+            });
+        match checked {
             Ok(_) => Ok(()),
             Err(InstallError::Receiver(range)) => Err(super::Diagnostic {
                 range,
                 message: "constructor receiver supplies an index or too many arguments".into(),
             }),
             Err(InstallError::Declaration(reason)) => Err(super::Diagnostic {
-                range: last.key.clone(),
-                message: format!(
-                    "cannot check declarations needed for this constructor ({reason:?})"
-                ),
+                range: budget.at,
+                message: match reason {
+                    Incomplete => "constructor lookup exceeded the fixture work limit".into(),
+                    _ => format!("cannot check this term during constructor lookup ({reason:?})"),
+                },
             }),
         }
+    }
+
+    fn resolve_tail(&self, budget: &mut Budget, ctx: &mut Vec<Binding>) -> Result<()> {
+        if !self.has_computed {
+            return Ok(());
+        }
+        // Resolve the last computed selection without checking unrelated later bindings.
+        let body = self.body.computes_receiver();
+        let needed = if body {
+            self.definitions.len()
+        } else {
+            self.definitions
+                .iter()
+                .rposition(|Definition(h, v)| h.computes_receiver() || v.computes_receiver())
+                .map_or(0, |i| i + 1)
+        };
+        let spans = &self.spans[self.declarations.len()..];
+        for (i, d) in self.definitions[..needed].iter().enumerate() {
+            budget.at = spans[i].clone();
+            budget.define(ctx, d)?;
+        }
+        if body {
+            budget.at = spans[needed].clone();
+            budget.infer(ctx, &self.body)?;
+        }
+        Ok(())
     }
 
     fn install(
         &self,
         budget: &mut Budget,
-        installed: impl FnMut(&str, &dyn core::fmt::Display),
+        installed: impl FnMut(&str, &dyn core::fmt::Display) -> Result<()>,
     ) -> Result<(Vec<Binding>, Vec<usize>)> {
         budget
             .derive(self, None, installed)
@@ -445,8 +582,8 @@ fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
 
 // The claim sees everything through the last family, before the trailing lets.
 pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<()> {
-    let mut budget = Budget(allowance);
-    let (mut ctx, _) = unit.install(&mut budget, |_, _| {})?;
+    let mut budget = Budget::new(allowance);
+    let (mut ctx, _) = unit.install(&mut budget, |_, _| Ok(()))?;
     let (_, expected) = budget.formation(&mut ctx, claim)?;
     for d in &unit.definitions {
         budget.define(&mut ctx, d)?;
@@ -488,7 +625,10 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
         Err(Incomplete) if allowance >= WORK_LIMIT => return Err(FixtureLimit),
         result => result?,
     };
-    Ok(format!("{unit}\n{claim}"))
+    use core::fmt::Write;
+    let mut pair = String::new();
+    write!(pair, "{unit}\n{claim}").map_err(|_| Unsupported)?;
+    Ok(pair)
 }
 
 // The hosted test compares every installed type with independently derived Agda terms.
@@ -496,8 +636,15 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
 pub(super) fn declarations(input: &[u8]) -> Result<String> {
     let unit = read_bounded(input)?;
     let mut context = String::from("nil");
-    let (_, splits) = match unit.install(&mut Budget(WORK_LIMIT), |op, entry| {
-        context = format!("({op} {context} {entry})")
+    let mut budget = Budget::new(WORK_LIMIT);
+    let installed = unit.install(&mut budget, |op, entry| {
+        use core::fmt::Write;
+        context.insert_str(0, &format!("({op} "));
+        write!(context, " {entry})").map_err(|_| Unsupported)
+    });
+    let splits = match installed.and_then(|(mut ctx, splits)| {
+        unit.resolve_tail(&mut budget, &mut ctx)?;
+        Ok(splits)
     }) {
         Err(IllTyped) => return Ok("invalid".into()),
         Err(EscapingIndex) => return Ok("unavailable".into()),
