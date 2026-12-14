@@ -941,7 +941,7 @@ Why does `(unwrap explicit).Wrap` return 11? The match first selects the branch 
 1. [WrapperStep.agda](../../examples/WrapperStep.agda) uses the level-zero wrapper here. It takes an arbitrary `R : $ { 0 }`, a payload `r : R` and two distinct brand variables `b` and `c`. It derives the eliminator for `W b R` and checks the [constructor step](#computing-one-constructor-step). The result is the identity branch applied to `r`. Supplying `Wrap` at brand `c` to the same eliminator fails.
 2. [WrapperProjection.agda](../../examples/WrapperProjection.agda) takes `x` and `y` of the same type `A`. It [translates](kernel-records.md#can-records-change-a-comparison-of-function-terms) the checked context and both sides of the step, then supplies `R = &{ Wrap : A; }` and `r = &{ Wrap = x; }` through the same [dependency assignment](../checked-interfaces.md#importing-a-value-at-a-projected-type). Both projections have type `A`. On the branch side, function application and literal projection reduce the result to `x`. It fails to convert to `y`.
 
-The record checker alone treats the eliminator as a parameter. Without the first step, even the projection from this known constructor stays stuck in that checker. Replaying the whole expression in one conversion judgment remains open.
+The record checker alone treats the eliminator as a parameter. Without the first step, even the projection from this known constructor stays stuck in that checker. The [combined replay](#replaying-the-constructor-step-under-a-projection) checks how the branch was selected before comparing the projected values.
 
 #### When the constructor step also appears in the type
 
@@ -955,9 +955,28 @@ Now let `Package` denote the level-one wrapper `W b R` with `R = &{ Carrier : $ 
 | `branch.item` | `A` | Accept |
 | `branch.item` | `call.Carrier` | Reject |
 
-In the first example, both projections already had type `A`. Here a proposed equality between `call.item` and `x` at `A` fails when the record checker checks the type of `call.item`. The full conversion judgment must use the **same constructor step** under both projections. As `call` reduces to `branch`, the type `call.Carrier` reduces to `branch.Carrier`, then to `A`. The value reduces to `x`.
+In the first example, both projections already had type `A`. Here the record checker alone rejects `call.item` at `A` before it can compare the value with `x`. The full conversion judgment must use the **same constructor step** under both projections. As `call` reduces to `branch`, the type `call.Carrier` reduces to `branch.Carrier`, then to `A`. The value reduces to `x`.
 
 Checking the outer type `R` alone would miss a change of payload. The fixture also supplies a record with `A -> A` in `Carrier` and the identity function on `A` in `item`. The branch still returns a record of type `R`, but now its item checks at `A -> A` and fails at `A`.
+
+#### Replaying the constructor step under a projection
+
+The [combined replay](../../examples/WrapperConversion.agda) checks that `call.item` converts to `x` at `A`. It needs the checked `Wrap` step and a description of where to use it. For this example, introduce a fresh parameter `z : R` and check `z.item : z.Carrier`. Substituting the call and the selected branch for `z` gives two paths.
+
+| What changes | Original | After the constructor step | After ordinary reduction |
+| --- | --- | --- | --- |
+| Type | `call.Carrier` | `branch.Carrier` | `A` |
+| Value | `call.item` | `branch.item` | `x` |
+
+The checker applies three tests.
+
+1. Check the call against the wrapper declaration and its derived eliminator. Use **one assignment** of the parameters to obtain both the call and the selected branch. Allowing two assignments could equate `x` and `y` by silently switching records between the two sides. Check every field of the supplied record, even if the projection reads only `Carrier`.
+2. Check the supplied body `t : B` with `z` still unknown, as the last parameter. Substituting `call` for `z` in `t` must reproduce the submitted term exactly, including annotations and resolved references. Guessing `z.item : A` fails because an arbitrary record of type `R` can store a different carrier.
+3. Check the proposed answer at the requested type. Substitute `branch` for `z` in both `B` and `t`. First compare the resulting type with the request. Then compare the values at that type by ordinary record conversion.
+
+The [substitution proof](../../examples/NestedTransport.agda) supplies the typing judgments on both sides. Each occurrence of `z` uses the same step, shifted past any intervening binders. For example, take the body `\ (v : z.Carrier) -> z.Carrier = z.item`. After substitution, both annotations reduce to `A` and the body reduces to the outer `x`. Returning `v` would capture the wrong variable. The fixture needs six reduction steps in the final comparison, two for each occurrence. With five it reports an unfinished comparison.
+
+For a fixed body and receiver, any two successful replays give convertible result types and convertible answers. Failure rules out the supplied derivation. For example, a local binding that names `call` before projecting from it breaks the exact match in step 2, even though unfolding the binding exposes the same projection. Finding such a derivation for an arbitrary term remains open.
 
 ### Destructuring at a fixed brand
 
