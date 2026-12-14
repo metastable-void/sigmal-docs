@@ -629,7 +629,7 @@ A reader with access to the pinned producer can check the correspondence in depe
 3. Identify which references [share a numbering](core/symbols.md#when-two-declarations-share-a-numbering). Check each slot against the independently established sites of its defining occurrences. One slot must have one meaning throughout that numbering. Several slots can refer to the same site. A consistent exchange of two introductions can preserve all internal type checks and still [change a client’s claim](#replaying-two-nominal-types-with-the-same-payload).
 4. Use the recovered sites in the [dependency assignment](#interpreting-a-producers-dependency-references) and check the requested judgment. Compare keys by their origins. Neither the path length nor the private slot numbers enter that comparison.
 
-Reject a contradiction, such as a slot required to denote two distinct sites. If the reader lacks evidence for a required correspondence, replay remains incomplete. An unused slot has no established meaning. Version 1 alone cannot supply the correspondence.
+Reject a contradiction, such as a slot required to denote two distinct sites. If the reader lacks evidence for a required correspondence, replay remains incomplete. An unused slot has no established meaning. Version 1 alone cannot supply the correspondence. The [prelude example](compile-units.md#which-sites-supply-the-prelude-brands) checks how a change of numbering affects the client’s reference to `Nat`.
 
 In a later build, [changing a sibling definition](#when-two-import-paths-share-a-type-and-a-proof-dependency) can invalidate a proof while preserving a brand. Check the dependencies of each judgment before reusing it.
 

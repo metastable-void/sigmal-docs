@@ -390,7 +390,7 @@ The [linking proof](../../examples/PreludeStrings.agda) supplies the [two list c
 
 The same context contains the [C string family](../compile-units.md#linking-the-c-string-declaration). Replacing its brand with either the text brand or the byte string brand changes its type. All three brands use the same local symbol constructor, so the comparison comes down to the sites.
 
-These checks establish which types convert with those site variables in scope. If a loader supplied the same site twice, the brand comparison would no longer distinguish the copy. [Checking the resulting prelude](../compile-units.md#checking-all-thirteen-exports-together)
+These checks establish which types convert with those site variables in scope. If a loader supplied the same site twice, the brand comparison would no longer distinguish the copy. The [prelude origin check](../compile-units.md#which-sites-supply-the-prelude-brands) follows these three brands and the shared `List` and `Fin` brands back to their producers.
 
 #### Moving site references between comparisons
 

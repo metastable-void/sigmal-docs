@@ -551,7 +551,28 @@ The [record fixture](../examples/PreludeExports.agda) checks the original thirte
 
 The fixture checks both calls on the expanded empty strings. The same empty text fails at the projected type `p.ByteString`. Checking `p.BytesSym` at the type required for `p.TextSym` fails even with only the signature in scope. The [list conversions](core/symbols.md#converting-a-list-for-a-text-or-byte-key) explain why the two successful calls produce different keys.
 
-All thirteen fields now have definitions in the same context. A [further substitution](core/kernel-literals.md#what-the-rational-test-needs-from-gcd) supplies the body of the rational validity test. Its [gcd implementation](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available) needs only the earlier natural-number declarations. The check still uses variables for declaration sites. A resolver must establish which sites are distinct and which imports refer to the same site.
+All thirteen fields now have definitions in the same context. A [further substitution](core/kernel-literals.md#what-the-rational-test-needs-from-gcd) supplies the body of the rational validity test. Its [gcd implementation](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available) needs only the earlier natural-number declarations. The check still uses variables for declaration sites.
+
+#### Which sites supply the prelude brands?
+
+Suppose a provider exchanges the private numbers it uses for the brands of `Nat` and `Int`. A client that follows the new numbering still receives the original types. A client that keeps its old references now asks for the wrong brands. Checking only that the two numbers differ would miss this error.
+
+The [projection check](../examples/PreludeSites.agda) reads the prelude after installing the rational test. For each of `Nat`, `Int`, `Rat`, `Bool`, `Unit`, `Text`, `ByteString` and `CString`, it checks the family head and the full application of the local symbol constructor. The value `unit` uses a constructor of `Unit` with the same brand.
+
+The fixture also checks which sites the payloads share. Both `Text` and `ByteString` use the same `List`. The byte string’s elements use `Fin 256`, while the first field of `CString.More` uses `Fin 255`. Both applications of `Fin` use the same brand. The eight public types, `List`, `Fin` and the [test copy of the C string type](#linking-the-c-string-declaration) account for all eleven parameters declared directly at the abstract site type in this context.
+
+The [resolver fixture](../examples/PreludeOrigins.agda) assigns each of these eleven brands a separate logical unit. Each producer evaluates `key = @{}; key`. The example profile pins the unit and declaration expected for each use. The reader checks one shared numbering against the [pinned producers](checked-interfaces.md#following-a-local-reference-across-imports). For every use, the private slot decodes to the origin assigned to the parameter in the checked term. Two uses share a parameter exactly when their origins agree.
+
+| Change to the fixture | Result |
+| --- | --- |
+| Give `Unit` and `unit` separate slots for their shared origin | Either slot works for `unit`. |
+| Request `Nat` at the slot for `Int`, or `Fin` at the slot for `List` | Reject the claim. |
+| Exchange the slots of `Nat` and `Int` and update the table and the reference to `Nat` | The reference still resolves to the original site. |
+| Copy the key declaration for `Nat` into another logical unit | Reject the claim even with the same slot and source. |
+| Keep the old table after the exchange, or give `Nat` and `Fin` one slot | Reject the whole numbering, even on a request for `unit`. |
+| Request a slot with no defining occurrence | The reference remains unresolved. |
+
+The prelude still has thirteen fields. The fixture starts with known owners and checks this particular context. A reader must still recover owners from arbitrary declarations or obtain independent evidence for them. Version 1 of the proof package alone cannot establish them.
 
 #### Exchanging two carriers and their symbol constructors
 
