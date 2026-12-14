@@ -12,9 +12,12 @@ open import NaturalConversion using (Map; terms; walk; lift; cons)
 import NaturalConversion as C
 open import JointNaturalLevels using (More; module Products)
 open Products using (shift)
-open import RecursiveLevels using (finite)
+open import RecursiveLevels using (finite; omega; supNat)
+open import FunctionChecking using (Decide; no)
+open import JointLevelComparison using (mapDecision)
+open import OpenNaturalConversion using (compareOpen)
 open import ProductFormation
-open import ProductClosure using (Bound; single; normal; weaken)
+open import ProductClosure using (Bound; single; joint; outer; normal; weaken)
 
 private variable
   Γ Δ : Context
@@ -140,3 +143,29 @@ link h (small p) = small p
 link {xs = xs} h (intro p q) = intro p (link (under xs h) q)
 link h (call p a) = call (link h p) a
 link h (cast p eq) = cast (link h p) eq
+
+-- Formation always gives a bound. Using the type as a value in U k
+-- also needs a finite index that converts to k in the current context.
+private
+  data Fits {Γ} (k : Term Γ nat) : Bound Γ → Set where
+    found : ∀ {m} → m C.≈ k → Fits k (single (finite m))
+
+  fits : (k : Term Γ nat) (l : Bound Γ) → Decide (Fits k l)
+  fits k (single (finite m)) = mapDecision found (λ { (found eq) → eq }) (compareOpen m k)
+  fits k (single omega) = no (λ ())
+  fits k (single (supNat _)) = no (λ ())
+  fits k (joint _) = no (λ ())
+  fits k (outer _) = no (λ ())
+
+  admit : ∀ {xs : Signature Γ} {A k l} → Forms A l → Fits k l → xs ⊢ type A ∶ U k
+  admit p (found eq) = cast (small p) (index eq)
+
+  required : ∀ {xs : Signature Γ} {A k l} → Forms A l → xs ⊢ type A ∶ U k → Fits k l
+  required p (small q) with exact p q
+  ... | refl = found C.same
+  required p (cast q (index eq)) with required p q
+  ... | found e = found (C.chain e eq)
+
+valueAt : (xs : Signature Γ) (A : Ty Γ) (k : Term Γ nat) → Decide (xs ⊢ type A ∶ U k)
+valueAt xs A k with infer A
+... | l , p = mapDecision (admit p) (required p) (fits k l)

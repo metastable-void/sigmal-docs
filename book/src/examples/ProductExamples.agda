@@ -8,7 +8,8 @@ open import FunctionConversion using (Empty; both)
 open import NaturalNormalForms using (Context; empty; nat; _⇒_; here; there)
 open import NaturalEvaluation using (Term; s; z; var)
 import NaturalEvaluation as N
-open import OpenNaturalConversion using (nfEq)
+open import OpenNaturalConversion using (nfEq; accepts)
+open import Agda.Builtin.Bool using (true; false)
 open import NaturalConversion using (Map; cons; numeral; lift; terms; flip)
 open import JointNaturalLevels using (Table; More; module Products; module Examples)
 import JointNaturalLevels as J
@@ -219,3 +220,29 @@ afterConstant = specialize (supply (numeral 7)) beforeImport
 
 afterMixed : Forms (sub (supply mixed) abstractThree) (outer (joint (s three)))
 afterMixed = specialize (supply mixed) beforeImport
+
+-- Recheck the request in the context where the caller makes it.
+openRequest : accepts (valueAt [] abstractThree (numeral 8)) ≡ false
+openRequest = refl
+
+constantType = sub (supply (numeral 7)) abstractThree
+
+exactRequest : accepts (valueAt [] constantType (numeral 8)) ≡ true
+exactRequest = refl
+
+higherRequest : accepts (valueAt [] constantType (numeral 9)) ≡ false
+higherRequest = refl
+
+projectionRequest : accepts (valueAt [] (sub (supply i) abstractThree) (numeral 8)) ≡ false
+projectionRequest = refl
+
+delayedRequest : accepts (valueAt [] delayed (s z)) ≡ false
+delayedRequest = refl
+
+-- The caller supplies f i j = n while n is still a parameter.
+parameter : Map Term F (More empty)
+parameter = cons (N.lam (N.lam (var (there (there here))))) (λ ())
+
+forwarded : accepts (valueAt [] (sub parameter abstractThree)
+                     (N.app (N.lam (s (var here))) (var here))) ≡ true
+forwarded = refl

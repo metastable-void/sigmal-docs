@@ -280,6 +280,20 @@ The [formation proof](../../examples/ProductFormation.agda) compares two ways to
 
 In the table example every entry has a finite level, so ω covers them all. The entries `(1, 1, n)` rule out every smaller bound. The [proof of leastness](../../examples/ProductExamples.agda) thus gives ω even though the inferred expression stays symbolic.
 
+#### Using the product as a value
+
+Suppose a function expects a type in `U 8`. Can a caller pass the product `(m : Nat) -> (i : Nat) -> (j : Nat) -> U (f m (f i j))`? The [value check](../../examples/ProductTyping.agda) first infers the product’s bound. It must find a finite index that converts to the expected index under the definitions available at the call.
+
+| Definition of `f i j` at the call | Inferred bound | Expected universe | Result |
+| --- | --- | --- | --- |
+| Only the signature is available | Symbolic supremum | `U 8` | Reject |
+| `i` | ω | `U 8` | Reject |
+| `7` | 8 | `U 8` | Accept |
+| `7` | 8 | `U 9` | Reject |
+| Static parameter `n` | `S n` | `U (S n)` | Accept |
+
+All five products form in the experiment. The [examples](../../examples/ProductExamples.agda) check each request in its own context. A generic body must justify its use of the product while `f` is abstract. A client that supplies the constant 7 can make a new request at `U 8`. In the last row the two indices convert while `n` is still unknown.
+
 #### Limits of the experiment
 
 The proof model can revisit the same inner bound under three substitutions at each retained binder. The cost of checking deeply nested products remains open.
