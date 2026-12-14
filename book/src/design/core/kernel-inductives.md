@@ -552,6 +552,8 @@ For a single `Nat` argument and [simply typed natural-number expressions with re
 
 The [storage proof](../../examples/NaturalStorage.agda) shows why both checks agree. A successful comparison strips successors until the left side reaches zero or shares a term with the right side. The right side has no reference to `k`. The normalized left side therefore has none either. The checker can then remove the binder. Conversely, a finite product level that fits still fits under the fresh binder. A successful check survives substitution. Once the caller supplies all parameters, the declared level bounds every column. The equivalence concerns completed comparisons. Running out of steps still leaves the check unfinished.
 
+For a function that takes several natural arguments and returns a type in `$ { k }`, the [joint bound experiment](universes.md#checking-a-finite-storage-bound) checks `S k` under all the binders at once.
+
 ### Checking strict positivity
 
 For strict positivity, expose transparent aliases and inspect each field type with the new family's head held fixed. Use these cases.

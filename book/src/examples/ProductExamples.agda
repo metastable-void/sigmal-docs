@@ -243,6 +243,72 @@ forwarded : accepts (valueAt [] (sub parameter abstractThree)
                      (N.app (N.lam (s (var here))) (var here))) ≡ true
 forwarded = refl
 
+-- A level-8 product fits a level-9 field but fails higherRequest above.
+module Storage where
+  tooSmall : accepts (store constantType (numeral 7)) ≡ false
+  tooSmall = refl
+
+  room : accepts (store constantType (numeral 9)) ≡ true
+  room = refl
+
+  depends : accepts (store (Π (U (var {Γ = More empty} here))) (numeral 9)) ≡ false
+  depends = refl
+
+  -- A finite first row cannot justify a bound on the entire table.
+  firstOnly : accepts (store Zero.request (numeral 2)) ≡ true
+  firstOnly = refl
+
+  wholeTable : accepts (store (family mixed) (numeral 2)) ≡ false
+  wholeTable = refl
+
+  diagonal : accepts (store (Π (Π (U sparse))) (s z)) ≡ false
+  diagonal = refl
+
+  -- Even a provably constant index can be stuck under the last binder.
+  staysSymbolic : accepts (store (Π (sub Products.shift delayed)) (s z)) ≡ false
+  staysSymbolic = refl
+
+  -- All three binders must preserve the reference to the caller's n.
+  fromParameter = sub parameter abstractThree
+  shared : accepts (store fromParameter (s (var here))) ≡ true
+  shared = refl
+
+  needsSuccessor : accepts (store fromParameter (var here)) ≡ false
+  needsSuccessor = refl
+
+  -- These indices refer to the caller's variables in different orders.
+  fixedIndex = Π (Π (U (R.raise (R.raise k))))
+
+  unchanged : accepts (store fixedIndex (s k)) ≡ true
+  unchanged = refl
+
+  swapped : accepts (store fixedIndex (s (J.transpose k))) ≡ false
+  swapped = refl
+
+  spare : accepts (store fixedIndex (s (s k))) ≡ true
+  spare = refl
+
+  wrongUniverse : accepts (valueAt [] fixedIndex (s (s k))) ≡ false
+  wrongUniverse = refl
+
+  -- Each new argument contributes to the next call to the unknown f.
+  open import Agda.Builtin.Nat using (Nat; zero; suc)
+  open import NaturalConversion using (walk; names)
+
+  nest : Nat → Term Γ (nat ⇒ nat ⇒ nat) → Term Γ nat → Ty Γ
+  nest zero f x = U x
+  nest (suc n) f x = Π (nest n g (N.app (N.app g (var here)) (R.raise x)))
+    where g = walk names there f
+
+  ten : Ty F
+  ten = nest 10 (var here) z
+
+  openTen : accepts (valueAt [] ten (numeral 8)) ≡ false
+  openTen = refl
+
+  closedTen : accepts (valueAt [] (sub (supply (numeral 7)) ten) (numeral 8)) ≡ true
+  closedTen = refl
+
 -- T = (n : Nat) → U (F n). Check T : U 1 and, separately, g a : U k.
 module Import where
   claim : R.Index Γ → Bool

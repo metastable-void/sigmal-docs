@@ -7,7 +7,7 @@ open import Agda.Builtin.Nat using (Nat; suc)
 open import Agda.Builtin.Sigma using (Σ; _,_; fst; snd)
 open import FunctionTerms using (_≡_; refl; sym; _∙_)
 open import NaturalNormalForms using (Context; nat; there; empty)
-open import NaturalEvaluation using (Term; var)
+open import NaturalEvaluation using (Term; var; s)
 open import NaturalConversion using (Map; terms; walk; lift; cons; answer; numeral; convertsToAnswer)
 import NaturalConversion as C
 open import JointNaturalLevels using (More; module Products)
@@ -15,11 +15,15 @@ open Products using (shift)
 open import RecursiveLevels using (finite; omega; supNat)
 open import FunctionChecking using (Decide; yes; no)
 open import JointLevelComparison using (mapDecision)
-open import OpenNaturalConversion using (compareOpen)
+open import OpenNaturalConversion using (compareOpen; nf; nfEq; renameEq)
 open import ProductFormation
-open import ProductClosure using (Bound; single; joint; outer; normal; weaken; replay; module Meaning)
+open import ProductClosure using (Bound; single; normal; weaken; replay; module Meaning)
 open import FunctionConversion using (Both; both)
 import LevelModel as L
+import ProductClosure as Close
+import NaturalStorage as S
+open import UniformFieldLevels using (fromMax)
+import RecursiveLevels as R
 
 private variable
   Γ Δ : Context
@@ -156,26 +160,75 @@ atUniverse {k = k} p m = mapDecision (λ eq → cast p (index eq))
   extract : ∀ {k m : Term _ nat} → U k ≃ U m → k C.≈ m
   extract (index eq) = eq
 
+-- Finite storage uses an upper bound. A type supplied as a value
+-- must additionally convert to the requested universe.
+data Stores {Γ} (A : Ty Γ) (e : Term Γ nat) : Set where
+  fits : ∀ {k} → Forms A (single (finite k)) → S.Bound k e → Stores A e
+
 private
-  Finite : Bound Γ → Set
-  Finite {Γ} l = Σ (Term Γ nat) (λ k → l ≡ single (finite k))
+  bodyForm : ∀ {A : Ty (More Γ)} {l k} → Forms (Π A) l → l ≡ single (finite k) →
+             Forms A (single (finite (nf (R.raise k))))
+  bodyForm (over {l = l} p) eq with Close.finiteBody l (fixed p) eq
+  ... | refl = p
 
-  finite? : (l : Bound Γ) → Decide (Finite l)
-  finite? (single (finite m)) = yes (m , refl)
-  finite? (single omega) = no (λ { (_ , ()) })
-  finite? (single (supNat _)) = no (λ { (_ , ()) })
-  finite? (joint _) = no (λ { (_ , ()) })
-  finite? (outer _) = no (λ { (_ , ()) })
+  place : (σ : Map Term Γ Δ) (k e : Term Γ nat) → S.Bound k e →
+          S.Bound (nf (walk terms σ k)) (walk terms σ e)
+  place σ k e q rewrite nfEq (normal (walk terms σ k)) = S.Import.replay σ k e q
 
-  required : ∀ {xs : Signature Γ} {A B l} → Forms A l → xs ⊢ type A ∶ B → Finite l
-  required p (small q) = _ , exact p q
-  required p (cast q _) = required p q
+  down : ∀ {A : Ty (More Γ)} {e} → Stores (Π A) e → Stores A (R.raise e)
+  down {e = e} (fits {k} p q) = fits (bodyForm p refl) underBinder
+    where
+    underBinder : S.Bound (nf (R.raise k)) (R.raise e)
+    underBinder rewrite sym (weaken k) | sym (weaken e) = place shift k e q
 
+  up : ∀ {A : Ty (More Γ)} {e} → Stores A (R.raise e) → Stores (Π A) e
+  up {e = e} (fits {k} p q) with R.level k | over p | S.Products.close k e q
+  ... | finite _ | form | ok = fits form ok
+  ... | omega | _ | ()
+  ... | supNat _ | _ | ()
+
+store : (A : Ty Γ) (e : Term Γ nat) → Decide (Stores A e)
+store (U k) e = mapDecision accept extract (S.check (s k) e)
+  where
+  accept : S.Bound (s k) e → Stores (U k) e
+  accept q = fits (universe k) canonical
+    where
+    canonical : S.Bound (nf (s k)) e
+    canonical rewrite nfEq (normal (s k)) = q
+
+  extract : Stores (U k) e → S.Bound (s k) e
+  extract (fits p q) with exact p (universe k)
+  ... | refl rewrite nfEq (normal (s k)) = q
+store (Π A) e = mapDecision up down (store A (R.raise e))
+
+storeAfter : (σ : Map Term Γ Δ) → ∀ {A e} → Stores A e → Stores (sub σ A) (walk terms σ e)
+storeAfter σ {e = e} (fits {k} p q) = fits (specialize σ p) (place σ k e q)
+
+-- The bound covers every tuple of natural arguments after the import.
+allResults : (σ : Map Term Γ empty) → ∀ {A e} → Stores A e →
+             Semantics.Entries (L.fin (answer (walk terms σ e))) σ A
+allResults σ {e = e} (fits {k} p q) with Semantics.allEntries (L.fin (answer (walk terms σ e))) σ p
+... | both each _ = each (Meaning.pair covered)
+  where
+  covered : L.fin (answer (walk terms var (nf (walk terms σ k)))) L.⊑ L.fin (answer (walk terms σ e))
+  covered rewrite C.identitySub {σ = var} (λ _ → refl) (nf (walk terms σ k))
+                | C.equalAnswers (normal (walk terms σ k)) =
+    L.fin-fin (fromMax (S.sound {walk terms σ k} {walk terms σ e} (S.Import.replay σ k e q)))
+
+-- An exact request can compare the indices directly under every binder.
 valueAt : (xs : Signature Γ) (A : Ty Γ) (k : Term Γ nat) → Decide (xs ⊢ type A ∶ U k)
-valueAt xs A k with infer A
-... | l , p with finite? l
-...   | yes (_ , refl) = atUniverse (small p) k
-...   | no n = no (λ q → n (required p q))
+valueAt xs (U k) m = atUniverse (small (universe k)) m
+valueAt xs (Π A) m = mapDecision (λ p → remove p C.same) enter
+  (valueAt (assign shift xs) A (R.raise m))
+  where
+  remove : ∀ {k} → assign shift xs ⊢ type A ∶ U k → k C.≈ R.raise m → xs ⊢ type (Π A) ∶ U m
+  remove (small p) eq with over p
+  ... | q rewrite R.independent m eq = cast (small q) (index (normal m))
+  remove (cast p (index e)) eq = remove p (C.chain e eq)
+
+  enter : ∀ {k} → xs ⊢ type (Π A) ∶ U k → assign shift xs ⊢ type A ∶ U (R.raise k)
+  enter (small p) = cast (small (bodyForm p refl)) (index (normal _))
+  enter (cast p (index eq)) = cast (enter p) (index (renameEq there eq))
 
 -- A nondependent consumer D → B has one additional parameter slot.
 -- D and B form independently of the body and of the slot's contents.

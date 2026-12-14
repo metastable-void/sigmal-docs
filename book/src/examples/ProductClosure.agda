@@ -102,6 +102,26 @@ probe = replay (cons z var)
 close : Bound (More Γ) → Bound Γ
 close l = pick l (probe l) (replay shift (probe l))
 
+-- A checked inner bound is unchanged by replay under the identity.
+finiteBody : (l : Bound (More Γ)) → replay var l ≡ l → ∀ {k} →
+             close l ≡ single (R.finite k) → l ≡ single (R.finite (nf (R.raise k)))
+finiteBody {Γ} l h {k} = invert (snd (choose l (probe l) (replay shift (probe l)))) h
+  where
+  inject : ∀ {a b : J.Bound Γ} → base a ≡ base b → a ≡ b
+  inject refl = refl
+
+  invert : ∀ {a b} → Choice a (probe a) (replay shift (probe a)) b → replay var a ≡ a →
+           b ≡ single (R.finite k) → a ≡ single (R.finite (nf (R.raise k)))
+  invert (ordinary (R.finite t)) stable eq = sym stable ∙ cong (λ v → single (R.finite v))
+    (cong nf (C.identitySub (λ _ → refl) t) ∙ nfEq (J.Comparison.readIndex t (inject eq)))
+  invert (ordinary R.omega) _ ()
+  invert (ordinary (R.supNat t)) stable eq = sym stable ∙ cong (λ v → single v)
+    (cong R.level (C.identitySub {σ = lift terms var} (λ { here → refl ; (there _) → refl }) t) ∙
+     R.independent (R.raise k) (J.Comparison.independent t (inject eq)))
+  invert (constant same) _ eq = same ∙ (cong (replay shift) eq ∙
+    cong (λ v → single (R.finite (nf v))) (weaken k))
+  invert (retain _) _ ()
+
 private
   coherent : (l : R.Level (More Γ)) → single l ≡ replay shift (probe (single l)) →
              base (Products.close l) ≡ probe (single l)

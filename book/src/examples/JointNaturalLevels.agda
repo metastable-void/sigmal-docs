@@ -41,6 +41,13 @@ assign : Map Term Γ Δ → Table Γ → Table Δ
 assign σ = R.assign (lift terms σ)
 
 private
+  swapOuter : ∀ {A} (t : Term Γ A) →
+    walk names swap (walk names there (walk names there t)) ≡ walk names there (walk names there t)
+  swapOuter t =
+    C.AfterRename.fusion names {υ = λ y → swap (there y)} (λ _ → refl) (walk names there t) ∙
+    (C.AfterRename.fusion names {υ = λ y → there (there y)} (λ _ → refl) t ∙
+     sym (C.AfterRename.fusion names {υ = λ y → there (there y)} (λ _ → refl) t))
+
   transposeAssign : (σ : Map Term Γ Δ) (t : Table Γ) →
                     transpose (assign σ t) ≡ assign σ (transpose t)
   transposeAssign {Γ} σ t =
@@ -51,10 +58,7 @@ private
             walk names swap (lift terms (lift terms σ) x) ≡ lift terms (lift terms σ) (swap x)
     point here = refl
     point (there here) = refl
-    point (there (there x)) =
-      C.AfterRename.fusion names {υ = λ y → swap (there y)} (λ _ → refl) (walk names there (σ x)) ∙
-      (C.AfterRename.fusion names {υ = λ y → there (there y)} (λ _ → refl) (σ x) ∙
-       sym (C.AfterRename.fusion names {υ = λ y → there (there y)} (λ _ → refl) (σ x)))
+    point (there (there x)) = swapOuter (σ x)
 
   diagonalAssign : (σ : Map Term Γ Δ) (t : Table Γ) →
                    diagonal (assign σ t) ≡ R.assign σ (diagonal t)
@@ -324,6 +328,29 @@ module Comparison where
     normal : (t : Table Γ) → t ≈ nf t
     normal t with normalize t
     ... | result _ q = q
+
+  readIndex : (a : R.Index Γ) {k : Term Γ nat} → single (R.level a) ≡ single (finite k) → a ≈ R.raise k
+  readIndex a with R.level a | R.read a
+  ... | _ | R.constant _ p = λ { refl → p }
+  ... | _ | R.grows _ _ = λ ()
+  ... | _ | R.retained _ _ = λ ()
+
+  -- A finite bound for the table forces both coordinates out of its index.
+  independent : (t : Table Γ) {k : Term Γ nat} →
+                bound t ≡ single (finite k) → t ≈ R.raise (R.raise k)
+  independent {Γ} t {k} with unused t in found
+  ... | false = λ ()
+  ... | true = λ eq → remove (omission t found) (readIndex (diagonal t) eq)
+    where
+    oneLeft : ∀ {u : Table Γ} a → u ≈ R.raise a → diagonal u ≈ R.raise k →
+              u ≈ R.raise (R.raise k)
+    oneLeft a p q = chain p (renameEq there
+      (chain (C.flip (chain (renameEq together p) (fromEq (diagonalDrop a)))) q))
+
+    remove : Omission t → diagonal t ≈ R.raise k → t ≈ R.raise (R.raise k)
+    remove (noColumn a p) q = oneLeft a p q
+    remove (noRow a p) q = chain (fromEq (sym (twice t)))
+      (chain (renameEq swap (oneLeft a p (chain (fromEq (sameInput t)) q))) (fromEq (swapOuter k)))
 
   exchange : (t : Table Γ) → Matches (bound t) (bound (transpose t))
   exchange t rewrite unchanged t with unused t

@@ -284,23 +284,33 @@ The [formation proof](../../examples/ProductFormation.agda) compares two ways to
 
 In the table example every entry has a finite level, so ω covers them all. The entries `(1, 1, n)` rule out every smaller bound. The [proof of leastness](../../examples/ProductExamples.agda) thus gives ω even though the inferred expression stays symbolic.
 
+#### Checking a finite storage bound
+
+Suppose a constructor stores a function of type `(m : Nat) -> (i : Nat) -> (j : Nat) -> U (f m (f i j))`. If `f` always returns 7, the field has level 8. It fits in a family at level 9. Passing the function’s **type** to a caller that expects a type in `U 9` would still fail.
+
+The [storage check](../../examples/ProductTyping.agda) handles any finite sequence of natural arguments ending in `U k`. Bring each argument into scope, keeping the declared family level `e` tied to its original parameters. Then check whether `S k` fits under `e` by the [finite comparison rule](kernel-inductives.md#storing-a-function-over-all-natural-numbers). The successor accounts for the level of `U k` itself.
+
+Why does one comparison suffice? If it succeeds, the normalized level cannot mention any of the new arguments. The checker can remove them one at a time. Conversely, if the product has a finite level, its [body has the same level](../../examples/ProductClosure.agda) under a fresh binder. Repeating this step brings the comparison back to `S k`. A successful comparison survives substitution for outer parameters and covers every tuple of arguments.
+
+For two arguments the [proof](../../examples/JointNaturalLevels.agda) uses the diagonal only after proving that the level ignores at least one argument. Consider `h 0 j = j` and `h (S i) j = 0`. Every `U (h n n)` has level 1, yet the first row alone needs ω.
+
 #### Using the product as a value
 
-Suppose a function expects a type in `U 8`. Can a caller pass the product `(m : Nat) -> (i : Nat) -> (j : Nat) -> U (f m (f i j))`? The [value check](../../examples/ProductTyping.agda) first infers the product’s bound. It must find a finite index that converts to the expected index under the definitions available at the call.
+The [value check](../../examples/ProductTyping.agda) takes the requested index under the same binders. At the last step it compares `S k` with that index by conversion. The table shows how the two checks differ for the product above.
 
-| Definition of `f i j` at the call | Inferred bound | Expected universe | Result |
-| --- | --- | --- | --- |
-| Only the signature is available | Symbolic supremum | `U 8` | Reject |
-| `i` | ω | `U 8` | Reject |
-| `7` | 8 | `U 8` | Accept |
-| `7` | 8 | `U 9` | Reject |
-| Static parameter `n` | `S n` | `U (S n)` | Accept |
+| Definition of `f i j` at the call | Product level | Requested level | Field fits? | Type accepted at that level? |
+| --- | --- | --- | --- | --- |
+| Only the signature is available | Symbolic supremum | 8 | No | No |
+| `i` | ω | 8 | No | No |
+| `7` | 8 | 8 | Yes | Yes |
+| `7` | 8 | 9 | Yes | No |
+| Static parameter `n` | `S n` | `S n` | Yes | Yes |
 
 All five products form in the experiment. The [examples](../../examples/ProductExamples.agda) check each request in its own context. A generic body must justify its use of the product while `f` is abstract. A client that supplies the constant 7 can make a new request at `U 8`. In the last row the two indices convert while `n` is still unknown.
 
 #### Limits of the experiment
 
-The proof model can revisit the same inner bound under three substitutions at each retained binder. The cost of checking deeply nested products remains open.
+Both checks can decide a finite request without constructing the full symbolic bound. The [ten-argument example](../../examples/ProductExamples.agda) calls an unknown function at each step. The request at `U 8` fails while the function is opaque and succeeds when the client supplies the constant 7. Full inference can still revisit the same inner bound under three substitutions at each retained binder. Its cost for deeply nested products remains open.
 
 Even a mathematically finite bound may stay symbolic. The [recursive constant](#when-a-closed-bound-stays-symbolic) that returns zero at every numeral still waits for its argument under a binder. The resulting product has least upper bound 1, but the model requires a finite expression before it can use a type as a value.
 
