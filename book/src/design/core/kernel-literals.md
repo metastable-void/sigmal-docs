@@ -146,6 +146,25 @@ The same proof covers zero, both signed constructors and beta reduction. It chec
 
 For a dependent function, replacing `f x` by `f y` changes the result type from `B x` to `B y`. The checker would need to know that those types convert. At all seven places where the calculation reduces an argument, the trace shows that the function has a fixed result type. For example, `isOne` returns a `Bool` whether its input is a call to `gcd` or the numeral that call computes. The proof passes the typing of each intermediate expression to the next step.
 
+#### When the fold result depends on the input
+
+Suppose a fold returns evidence of `Eq Nat n n` at input `n`. At zero the base case can return `Refl Nat Nat.Zero`. In the successor branch the recursive answer proves `Eq Nat k k`. The branch must prove `Eq Nat (Nat.S k) (Nat.S k)`. The [dependent fold](../../examples/DependentFold.agda) accepts `Refl Nat (Nat.S k)` and rejects a branch that returns the recursive answer unchanged.
+
+The example first binds six parameters for `Nat`, its two constructors, the recursor, `Eq Nat` and `Refl Nat`. A checked substitution then supplies all six from the prelude through `Make`, before and after the reduction under the lambda.
+
+For an arbitrary `M : Nat -> $ { 0 }`, write `r` for the recursor applied to the motive `M`, base `z` and step `h`. The [preservation proof](../../examples/ArithmeticRoots.agda) starts from any typing of the call in the ordinary record fragment. It recovers the argument types from the declared type of the recursor, even if the typing used conversion along the way.
+
+| Original call | Branch result | Shared type |
+| --- | --- | --- |
+| `r Nat.Zero` | `z` | `M Nat.Zero` |
+| `r (Nat.S k)` | `h k (r k)` | `M (Nat.S k)` |
+
+In the second row, `r k` has type `M k` and `h k` takes that type to `M (Nat.S k)`. The checker can leave both applications of `M` unevaluated. Type uniqueness and conversion give the branch result any type assigned to the original call.
+
+This proof applies in every valid extension of the prelude through `Make`. It also covers the two branches of `magnitude`. A step can occur in the body of a lambda or local definition with its annotations unchanged, in function position, or in an argument when the function’s result type is independent of that argument.
+
+The ordinary record checker can assign both terms in each row the same type while treating the recursor as a parameter. To use the [four arithmetic equations](#using-the-generated-equations-for-conversion) during conversion, the checker needs a separate justification.
+
 #### Why the record checker alone stops at the rational test
 
 For −1/2, `Make` needs a witness that `valid p q` equals `Bool.True`. The arithmetic proof above follows the generated equations. The record checker used in these fixtures treats each recursor as a function parameter. Increasing its reduction budget cannot establish this conversion.
@@ -285,7 +304,19 @@ For the negative constructor, `Refl Nat (Nat.S n)` checks at `Eq Nat (magnitude 
 
 **The stronger comparison still rejects 2/4.** In the [separation model](#why-another-typing-cannot-admit-24), the bodies of each function pair agree by beta conversion under their parameters. The same argument about the witness therefore applies. The inlining proof works for both comparisons.
 
-The rational client keeps the original input checks. The stronger comparison allows application to any raw argument, so its intermediate terms can be ill-typed. This makes the rejection result stronger. It leaves open whether each reduction preserves typing under arbitrary binders. The kernel rules are unchanged.
+This comparison allows application to any raw argument, so its intermediate terms can be ill-typed. That makes it useful for ruling out unwanted equalities. A successful comparison alone cannot certify an application. The kernel rules are unchanged.
+
+#### Checking a fold with a rational base
+
+Consider `fold Rat half keep Nat.Zero`, where `keep` takes a predecessor and a rational and returns the rational. The call reduces to `half`. Before accepting the call, the checker must verify the validity witness inside `half`. That requires arithmetic conversion.
+
+The [proof for caller-supplied arguments](../../examples/ArithmeticInstances.agda) checks both sides of each of the four equations at its declared result type. The two natural-number equations use the caller’s `T : $ { 0 }` as a constant result type. Both magnitude cases return `Nat`. The caller supplies a typed substitution for the parameters and keeps the prelude through `Make` intact. Each later argument checks at the type obtained by substituting the earlier ones. For example, choosing `T = Rat` requires `z : Rat` and `h : Nat -> Rat -> Rat`.
+
+The proof keeps two judgments separate. Both the call and its result typecheck using the caller’s conversion rules. The [stronger comparison](#applying-an-equation-to-a-new-variable) relates the two expressions. This lets the rational client keep its original checks on the arguments to `Make`.
+
+In the [rational fold](../../examples/RationalFold.agda), `Rat` comes from the prelude record. With the constructor expansion of 1/2 as its base, the fold checks at `Rat`. **The call has a type exactly when the supplied pair is canonical.** Any typing of the fold gives a typing of the base argument, so the [earlier rejection proof](#why-another-typing-cannot-admit-24) still excludes 2/4.
+
+The [dependent fold proof](#when-the-fold-result-depends-on-the-input) preserves every assigned type under ordinary record conversion. With arithmetic conversion available, the result so far covers the declared type of each equation. Recovering every other assigned type in that setting remains open.
 
 ### When two signed pairs represent the same rational
 
