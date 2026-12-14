@@ -83,8 +83,8 @@ module SourceRun where
 open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.String using (String; primStringEquality)
 open import FunctionTerms
-open import FunctionTyping using (nil)
-open import FamilyConstructors using (Result; ready; invalid)
+open import FunctionTyping using (nil; param)
+open import FamilyConstructors using (Result; ready; invalid; unavailable)
 import FamilyComparison as FC
 open import FunctionBinders using (bind; result; signature; abstraction)
 open import FunctionConversion using (U)
@@ -93,7 +93,29 @@ open import Agda.Builtin.Maybe using (just)
 open import ClosedIdentityReplay using (atEndpoints; module UnitReplay)
 open UnitReplay
 data Impossible : Set where
+
+module Tables where
+  open import FunctionTyping using (Context)
+  open import FamilyConstructors using (_>>=_)
+  open FC.Declarations String using (checked)
+
+  data Installed : Set where
+    installed : List Nat → Context → Installed
+
+  derive : Context → List Declaration → Result Installed
+  derive Γ [] = ready (installed [] Γ)
+  derive Γ (d ∷ ds) = SourceKeys.prepare 0 Γ d >>= λ where
+    (checked h n cs) →
+      derive (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds >>= λ where
+        (installed ps Δ) → ready (installed (n ∷ ps) Δ)
+open Tables using (installed)
 AGDA
+check_table() {
+    emit "$1" "$2"
+    printf '  %s-table : Tables.derive nil (Reading.declarations %s) ≡ ' "$1" "$1" >> SourceRun.agda
+    ./read-identity --derive < "$2" >> SourceRun.agda
+    printf '  %s-table = refl\n' "$1" >> SourceRun.agda
+}
 case_source() {
     if [ "$order" = zeroFirst ]; then
         cat "$1"
@@ -133,7 +155,7 @@ AGDA
 }
 emit_identity() {
     case_source "$2" > case.sigmal
-    emit "$1" case.sigmal
+    check_table "$1" case.sigmal
     check_proof "$1" zero "$3"
     case "$3" in
         Declarations) return ;;
@@ -468,14 +490,68 @@ cat >> SourceRun.agda <<'AGDA'
   badDefinition = refl
 AGDA
 
+# Compare the signatures before checking the callback in the unit body.
+printf '\nmodule ConstructorTables where\n' >> SourceRun.agda
+table_case() {
+    sed -n '/^Unary = /p' "$source_unit" > declarations.sigmal
+    printf '%s\n' "$2" >> declarations.sigmal
+    check_table "$1" declarations.sigmal
+}
+table_case emptyFamily 'D = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{};'
+table_case originalAck 'D = \ (n : Unary) -> $ { 0 } = #{ Ack; };'
+table_case staleAck 'D = \ (n : Unary) -> $ { 0 } = #{ Ack; Reset : D Unary.Zero; };'
+table_case repairedAck 'D = \ (n : Unary) -> $ { 0 } = #{
+    Ack : \ (m : Unary) -> D m; Reset : D Unary.Zero;
+};'
+table_case childOnly 'D = \ (n : Unary) -> $ { 0 } = #{
+    Step : (Unary -> D Unary.Zero) -> D n;
+};'
+child_call=$examples/recursive-call.sigmal
+check_table child "$child_call"
+sed 's/D.Tip (Unary.Next Unary.Zero)/D.Tip Unary.Zero/' "$child_call" > wrong-tag.sigmal
+check_table wrongTag wrong-tag.sigmal
+sed 's/D tag k/D tag i/' "$child_call" > escaped-tag.sigmal
+check_table escapedIndex escaped-tag.sigmal
+cat >> SourceRun.agda <<'AGDA'
+  one = App (var 3) (var 4)
+  atTag = App (App (var 2) one) (var 4)
+  swapped = App (App (var 2) (var 4)) one
+
+  call : checkReadingAt 0 child atTag ≡ ready accepted
+  call = refl
+
+  swapped-claim : checkReadingAt 0 child swapped ≡ ready rejected
+  swapped-claim = refl
+
+  wrong-callback : checkReadingAt 0 wrongTag atTag ≡ ready rejected
+  wrong-callback = refl
+
+  dangling-index : checkReadingAt 0 escapedIndex atTag ≡ unavailable
+  dangling-index = refl
+AGDA
+table_case negativeField 'D = #{ C : (D -> Unary) -> D; };'
+table_case hiddenNegative 'D = #{ C : ((D -> Unary) -> D) -> D; };'
+table_case nestedSelf 'D = \ (A : $ { 0 }) -> $ { 0 } = #{ C : D (D A); };'
+table_case tooLarge 'D = \ (A : $ { 0 }) -> $ { 0 } = #{ C : \ (B : $ { 0 }) -> D B; };'
+table_case otherHead 'D = #{ C : Unary; };'
+table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'
+table_case dependent 'F = \ (x : Unary) -> $ { 0 } = #{};
+D = \ (t : Unary) (mark : F t) (i : Unary) (j : F i) -> $ { 0 } = #{
+    Carry : \ (k : Unary) (p : F k) (adapt : F t -> F k) -> D t mark k p;
+};'
+sed 's/adapt : F t/adapt : F i/' declarations.sigmal > lost-index.sigmal
+check_table lostIndex lost-index.sigmal
+sed 's/D t mark k p;/D t mark k k;/' declarations.sigmal > wrong-index-type.sigmal
+check_table wrongIndexType wrong-index-type.sigmal
+
 # Read three independent one-declaration units. Both constructors have type Signal.
 base_signal=$examples/signal-value.sigmal
 sed 's/Idle; Ready;/Ready; Idle;/' "$base_signal" > reversed-signal.sigmal
 sed 's/^Signal\.Ready$/Signal.Idle/' reversed-signal.sigmal > idle-signal.sigmal
 printf '\nmodule SignalUnits where\n' >> SourceRun.agda
-emit readyFirstUnit "$base_signal"
-emit readySecondUnit reversed-signal.sigmal
-emit idleSecondUnit idle-signal.sigmal
+check_table readyFirstUnit "$base_signal"
+check_table readySecondUnit reversed-signal.sigmal
+check_table idleSecondUnit idle-signal.sigmal
 
 cat >> SourceRun.agda <<'AGDA'
   module Keys = FC.Declarations.Using String primStringEquality
@@ -508,11 +584,11 @@ sed -e 's/(stored : Unary)/(tag : Unary)/' -e 's/^Stamp\.Mark Unary\.Zero /Stamp
 sed 's/Stamp tag;/Stamp;/' explicit-stamp.sigmal > missing-stamp-index.sigmal
 sed 's/Stamp tag;/Stamp tag tag;/' explicit-stamp.sigmal > extra-stamp-index.sigmal
 printf '\nmodule StampUnits where\n' >> SourceRun.agda
-emit shorthand "$stamp"
-emit written explicit-stamp.sigmal
-emit indexed indexed-stamp.sigmal
-emit tooFew missing-stamp-index.sigmal
-emit tooMany extra-stamp-index.sigmal
+check_table shorthand "$stamp"
+check_table written explicit-stamp.sigmal
+check_table indexed indexed-stamp.sigmal
+check_table tooFew missing-stamp-index.sigmal
+check_table tooMany extra-stamp-index.sigmal
 
 cat >> SourceRun.agda <<'AGDA'
   same-reading : shorthand ≡ written

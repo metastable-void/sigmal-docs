@@ -706,6 +706,27 @@ mod replay_tests {
     }
 
     #[test]
+    fn constructor_callback_keeps_its_tag() {
+        use super::{parse, replay::check_at, Term::Var as v};
+
+        let source = include_str!("recursive-call.sigmal");
+        let run = |s: &str, claim| check_at(&parse(s.as_bytes()).unwrap(), &claim, 1024);
+        // Nearest first: Step, Tip, D, Next, Zero, Unary.
+        let at_one = || v(2).app(v(3).app(v(4))).app(v(4));
+        assert_eq!(run(source, at_one()), Ok(()));
+        assert_eq!(
+            run(source, v(2).app(v(4)).app(v(3).app(v(4)))),
+            Err(WrongClaim)
+        );
+        let wrong_tag = source.replace("D.Tip (Unary.Next Unary.Zero)", "D.Tip Unary.Zero");
+        assert_eq!(run(&wrong_tag, at_one()), Err(IllTyped));
+        let escaped = source.replace("D tag k", "D tag i");
+        assert_eq!(run(&escaped, at_one()), Err(EscapingIndex));
+        let negative = source.replace(r"(\ (k : Unary) -> D tag k)", "(D tag Unary.Zero -> Unary)");
+        assert_eq!(run(&negative, at_one()), Err(IllTyped));
+    }
+
+    #[test]
     fn a_call_with_two_zeros_still_checks_distinct_binders() {
         let (families, _) = SOURCE.split_once("identity =").unwrap();
         let program = format!(
@@ -818,18 +839,19 @@ fn main() -> Result<(), String> {
     io::stdin()
         .read_to_end(&mut input)
         .map_err(|e| e.to_string())?;
-    let endpoint = match std::env::args().nth(1).as_deref() {
+    let result = match std::env::args().nth(1).as_deref() {
         None => {
             let reading = read(&input)
                 .map_err(|e| format!("bytes {}..{}: {}", e.range.start, e.range.end, e.message))?;
             println!("{reading}");
             return Ok(());
         }
-        Some("--check-zero") => replay::Endpoint::Zero,
-        Some("--check-one") => replay::Endpoint::Successor,
-        _ => return Err("expected --check-zero or --check-one".into()),
+        Some("--derive") => replay::declarations(&input),
+        Some("--check-zero") => replay::check(&input, replay::Endpoint::Zero, 1024),
+        Some("--check-one") => replay::check(&input, replay::Endpoint::Successor, 1024),
+        _ => return Err("expected --derive, --check-zero or --check-one".into()),
     };
-    match replay::check(&input, endpoint, 1024) {
+    match result {
         Ok(pair) => println!("{pair}"),
         Err(error) => {
             eprintln!("{error:?}");

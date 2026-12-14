@@ -1,0 +1,6 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+D = \ (tag : Unary) (i : Unary) -> $ { 0 } = #{
+    Tip : \ (n : Unary) -> D tag n;
+    Step : (\ (k : Unary) -> D tag k) -> D tag Unary.Zero;
+};
+D.Step (Unary.Next Unary.Zero) (D.Tip (Unary.Next Unary.Zero))

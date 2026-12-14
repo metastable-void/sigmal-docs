@@ -303,7 +303,7 @@ Run the following command from the repository root with Rust, a C11 compiler, an
 sh book/src/examples/check-identity-source.sh
 ```
 
-For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. The Agda fixture derives the callable constructor types there, then checks the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
+For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. Both checkers derive the callable constructor types there, then check the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
 
 | Change to the producer | What the fixture checks |
 | --- | --- |
@@ -335,7 +335,9 @@ rustc --edition=2021 read-identity.rs -o read-identity
 ./read-identity --check-one < closed-identity.sigmal
 ```
 
-The checker requires exactly the two resolved family signatures above. It uses the constructor keys to locate `Zero` and `Next`. Both signatures refer to `Unary` in the same scope. Entering the second constructor in the context shifts its references past the first. The checker uses the known parameter split of `Same` to give `Refl` its two arguments. It builds the requested type in this context before checking any local definitions.
+The checker requires exactly the two resolved family signatures above. It uses the constructor keys to locate `Zero` and `Next`. Both signatures refer to `Unary` in the same scope. Entering the second constructor in the context shifts its references past the first. The checker [derives the parameter split](kernel-inductives.md#checking-constructor-types-from-source) of `Same` from the result `Same A x x`. The first two arguments agree with the header. The third uses `x` where the header has `y`, so `Refl` takes just `A` and `x`. The caller’s claim uses the context after both families, before any local definitions.
+
+Changing the constructor result to `Same A x y` gives a well-formed family with three uniform parameters. The command `--derive` reports three. The identity checker still rejects that family because the caller requested the original declaration.
 
 For each definition the checker forms the annotation and checks the initializer, even if the rest of the unit ignores the binding. It keeps the normal type and value together. A reference under further binders shifts both by the number of slots crossed. Application checks the argument before substituting it into the result type and reducing the call. If substitution puts a lambda at the head of another application, reduction continues there. Products take the maximum of the two levels. Comparison preserves exact levels and includes every lambda’s result annotation.
 

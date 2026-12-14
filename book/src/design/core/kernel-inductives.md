@@ -114,6 +114,44 @@ To derive the type, keep each retained parameter’s annotation in its original 
 
 The [Agda fixture](../../examples/ConstructorExport.agda) implements this operation on resolved function terms. For any number of removed binders, it checks whether reinserting them reconstructs the original syntax and proves that the recovered term is unique. It also checks a call at the stated result and rejects the same call at `Transfer tag mark k (adapt mark)`, even though both last arguments have type `F k`. A failed scope check establishes that the original syntax mentions a removed binder. Whether source elaboration may first reduce away such a mention remains open.
 
+### Checking constructor types from source
+
+In this [source unit](../../examples/recursive-call.sigmal), `Step` stores a function that supplies a child at any index. The child and its parent share a tag.
+
+```sigmal
+{{#include ../../examples/recursive-call.sigmal}}
+```
+
+Both constructor results and the child returned by the function use the original `tag`. The second argument can be `n`, `k` or `Unary.Zero`. Only `tag` belongs to the common prefix. This gives the following callable types.
+
+```text
+Tip  : (tag : Unary) -> (n : Unary) -> D tag n
+Step : (tag : Unary) -> ((k : Unary) -> D tag k) -> D tag Unary.Zero
+```
+
+Write `one` for `Unary.Next Unary.Zero`. The call `D.Tip one` supplies exactly the function that `D.Step one` expects. The unit returns a value of type `D one Unary.Zero`. Changing just the callback to `D.Tip Unary.Zero` fails at the argument. Keeping the call and asking for `D Unary.Zero one` fails at the result. In both cases the declarations still check.
+
+From the examples directory, run the following commands to inspect the declarations.
+
+```sh
+rustc --edition=2021 read-identity.rs -o read-identity
+./read-identity --derive < recursive-call.sigmal
+```
+
+The [Rust fixture](../../examples/replay-identity.rs) parses the unit and checks its family declarations. The output begins with `ready (installed (0 ∷ 1 ∷ [])`. Here `Unary` has no uniform parameters and `D` has one. The rest is the typing context in Agda notation. Each constructor type refers to the family from its own position in that context. For example, `Step` must refer past `Tip` to reach `D`.
+
+The [replay script](../../examples/check-identity-source.sh) compares those counts and every type in the context with the result of [Agda’s declaration checker](../../examples/FamilyComparison.agda) on the same resolved syntax. The command `--derive` stops at the declarations. Separate [Rust tests](../../examples/read-identity.rs) and Agda judgments check the call and its result.
+
+| Change to a declaration | Result from `--derive` |
+| --- | --- |
+| Replace `D tag k` with `D tag i` inside the callback. | `unavailable`. The constructor would need the removed header index `i`. |
+| Give a field the type `D -> Unary` in a family `D` with no arguments. | `invalid`. The field takes a recursive value as input. |
+| In [`Transfer`](#deriving-a-constructors-callable-type), return `Transfer tag mark k k`. | `invalid`. The last argument needs type `F k`. The field `k` has type `T`. |
+
+The command emits an Agda term. A zero exit status means it produced that term. Only `ready` supplies a checked context. Here `unavailable` means a signature that checked in the full header scope still referred to an index after the split. Unsupported syntax and [fixture limits](../embedded-backend-tests.md#checking-a-proof-without-a-backend) stop the command with a nonzero status.
+
+The Rust reader requires family declarations to precede local definitions. No transparent definition can hide a reference to an index in this fragment. The fixture handles structural families at level zero, with direct children and children returned by functions. It treats earlier family heads as distinct variables. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+
 ### Replaying the recorded split
 
 A checked declaration gives the parameter telescope and the index telescope. A reader can represent them as one ordered header with a boundary after the last parameter. Check that the boundary lies within the header, and check each binder’s type in the scope of its predecessors. The family’s type takes arguments from both telescopes. A constructor signature starts with only the outer declarations, the family itself, and its uniform parameters in scope. Its own fields then enter scope in order.

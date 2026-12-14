@@ -1,6 +1,6 @@
-//! Check the two declarations and the independently requested theorem of UnitReplay.
-use super::{Header, Reading, Term};
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+//! Derive constructor types and check the independently requested theorem of UnitReplay.
+use super::{Family, Header, Reading, Term};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
@@ -15,6 +15,7 @@ pub enum Failure {
     FixtureLimit,
     InvalidUtf8,
     Declarations,
+    EscapingIndex,
     IllTyped,
     WrongClaim,
     Incomplete,
@@ -175,11 +176,128 @@ impl Budget {
     }
 }
 
+impl Normal {
+    fn uses(&self, slot: usize) -> bool {
+        match self {
+            U(_) => false,
+            Var(i) => *i == slot,
+            App(f, a) => f.uses(slot) || a.uses(slot),
+            Pi(a, b) | Lam(a, b) => a.uses(slot) || b.uses(slot + 1),
+        }
+    }
+
+    // The family head is outside the header variables and the local fields.
+    fn prefix(&self, width: usize, mut locals: usize, field: bool) -> Result<usize> {
+        let mut t = self;
+        if field {
+            if !t.uses(locals + width) {
+                return Ok(width);
+            }
+            while let Pi(a, b) = t {
+                if a.uses(locals + width) {
+                    return Err(IllTyped);
+                }
+                locals += 1;
+                t = b;
+            }
+        }
+        let head = locals + width;
+        let mut agreed = width;
+        // Peel from the right. The leftmost differing argument ends the prefix.
+        for i in (0..width).rev() {
+            let App(f, a) = t else { return Err(IllTyped) };
+            if a.uses(head) {
+                return Err(IllTyped);
+            }
+            if **a != Var(head - 1 - i) {
+                agreed = i;
+            }
+            t = f;
+        }
+        if *t != Var(head) {
+            return Err(IllTyped);
+        }
+        Ok(agreed)
+    }
+
+    // Remove header indices under the constructor's own binders. Nothing
+    // may refer to a removed slot, even inside a function-valued field.
+    fn lower(&self, depth: usize, count: usize) -> Result<Term> {
+        Ok(match self {
+            Var(i) if *i < depth => Term::Var(*i),
+            Var(i) if *i < depth + count => return Err(EscapingIndex),
+            Var(i) => Term::Var(i - count),
+            U(0) => Term::U,
+            App(f, a) => f.lower(depth, count)?.app(a.lower(depth, count)?),
+            Pi(a, b) => Term::pi(a.lower(depth, count)?, b.lower(depth + 1, count)?),
+            U(_) | Lam(..) => return Err(Unsupported),
+        })
+    }
+}
+
+impl Budget {
+    // Families precede definitions. With only opaque entries, their signatures
+    // cannot reduce away a reference to an index before the scope check.
+    fn derive(&mut self, families: &[Family]) -> Result<(Vec<Binding>, Vec<usize>)> {
+        let mut ctx = Vec::new();
+        let mut splits = Vec::new();
+        for family in families {
+            let h = &family.header;
+            if h.result != Term::U {
+                return Err(IllTyped);
+            }
+            let kind = self.binding(&mut ctx, &h.domains, &h.result, None)?;
+            let mut header = self.change(&kind.ty, 0, Change::Lift(1))?;
+            ctx.push(kind);
+            let base = ctx.len();
+            while let Pi(a, b) = header {
+                ctx.push(Binding::opaque(*a));
+                header = *b;
+            }
+            let width = h.domains.len();
+            let mut params = width;
+            let mut signatures = Vec::new();
+            for (_, ctor) in &family.constructors {
+                for (i, field) in ctor.domains.iter().enumerate() {
+                    let (level, ty) = self.formation(&mut ctx, field)?;
+                    if level != 0 {
+                        return Err(IllTyped);
+                    }
+                    params = params.min(ty.prefix(width, i, true)?);
+                    ctx.push(Binding::opaque(ty));
+                }
+                let (_, mut ty) = self.formation(&mut ctx, &ctor.result)?;
+                params = params.min(ty.prefix(width, ctor.domains.len(), false)?);
+                while ctx.len() > base + width {
+                    ty = Pi(Box::new(ctx.pop().unwrap().ty), Box::new(ty));
+                }
+                signatures.push(ty);
+            }
+
+            // Check each callable with only the family in scope before installing siblings.
+            let header = ctx.split_off(base);
+            let mut siblings = Vec::new();
+            for signature in signatures {
+                let mut callable = signature.lower(0, width - params)?;
+                for a in header[..params].iter().rev() {
+                    callable = Term::pi(a.ty.lower(0, 0)?, callable);
+                }
+                let (_, ty) = self.formation(&mut ctx, &callable)?;
+                let ty = self.change(&ty, 0, Change::Lift(siblings.len()))?;
+                siblings.push(Binding::opaque(ty));
+            }
+            ctx.extend(siblings);
+            splits.push(params);
+        }
+        Ok((ctx, splits))
+    }
+}
+
 fn diagonal(head: usize, carrier: usize, x: impl Fn() -> Term) -> Term {
     Term::Var(head).app(Term::Var(carrier)).app(x()).app(x())
 }
 
-fn replay(unit: &Reading, endpoint: Endpoint, mut budget: Budget) -> Result<Term> {
+fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
     use Term::Var as v;
 
     let [unary, same] = unit.families.as_slice() else {
@@ -208,27 +326,17 @@ fn replay(unit: &Reading, endpoint: Endpoint, mut budget: Budget) -> Result<Term
         return Err(Declarations);
     }
 
-    let mut ctx = vec![Binding::opaque(U(0))];
-    // Both constructor signatures see Unary alone. Weaken the second under the first.
-    let a = budget.binding(&mut ctx, &first.1.domains, &first.1.result, None)?;
-    let b = budget.binding(&mut ctx, &second.1.domains, &second.1.result, None)?;
-    ctx.push(a);
-    ctx.push(Binding::opaque(budget.change(&b.ty, 0, Change::Lift(1))?));
-    let family = budget.binding(&mut ctx, &same.header.domains, &same.header.result, None)?;
-    ctx.push(family);
-    // The pinned Refl has no y binder in its callable signature.
-    let ctor = budget.binding(
-        &mut ctx,
-        &same.header.domains[..2],
-        &diagonal(2, 1, || v(0)),
-        None,
-    )?;
-    ctx.push(ctor);
-    let claim = diagonal(1, 4, || match endpoint {
+    Ok(diagonal(1, 4, || match endpoint {
         Endpoint::Zero => v(z),
         Endpoint::Successor => v(n).app(v(z)),
-    });
-    let (_, expected) = budget.formation(&mut ctx, &claim)?;
+    }))
+}
+
+// The caller supplies the claim in the scope after all family declarations.
+pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<()> {
+    let mut budget = Budget(allowance);
+    let (mut ctx, _) = budget.derive(&unit.families)?;
+    let (_, expected) = budget.formation(&mut ctx, claim)?;
     for (h, value) in &unit.definitions {
         let entry = budget.binding(&mut ctx, &h.domains, &h.result, Some(value))?;
         ctx.push(entry);
@@ -237,13 +345,12 @@ fn replay(unit: &Reading, endpoint: Endpoint, mut budget: Budget) -> Result<Term
     if actual != budget.change(&expected, 0, Change::Lift(unit.definitions.len()))? {
         return Err(WrongClaim);
     }
-    Ok(claim)
+    Ok(())
 }
 
-/// Return the complete reading and its checked type, separated by a newline.
-/// The source and work ceilings also bound recursion in this small Wasm host.
-pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String> {
-    const WORK_LIMIT: u32 = 1024;
+const WORK_LIMIT: u32 = 1024;
+
+fn read_bounded(input: &[u8]) -> Result<Reading> {
     let text = core::str::from_utf8(input).map_err(|_| InvalidUtf8)?;
     if input.len() > 512 {
         return Err(FixtureLimit);
@@ -253,12 +360,41 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
     if stream.len() > 160 {
         return Err(FixtureLimit);
     }
-    let unit = super::parse_tokens(&stream, input.len()).map_err(|_| Unsupported)?;
-    let claim = match replay(&unit, endpoint, Budget(allowance.min(WORK_LIMIT))) {
+    super::parse_tokens(&stream, input.len()).map_err(|_| Unsupported)
+}
+
+/// Return the complete reading and its checked type, separated by a newline.
+/// The source and work ceilings also bound recursion in this small Wasm host.
+pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String> {
+    let unit = read_bounded(input)?;
+    let claim = requested(&unit, endpoint)?;
+    match check_at(&unit, &claim, allowance.min(WORK_LIMIT)) {
         Err(Incomplete) if allowance >= WORK_LIMIT => return Err(FixtureLimit),
         result => result?,
     };
     Ok(format!("{unit}\n{claim}"))
+}
+
+// The hosted test compares every installed type with independently derived Agda terms.
+#[cfg(not(any(identity_reader_library, identity_reader_no_std)))]
+pub(super) fn declarations(input: &[u8]) -> Result<String> {
+    let unit = read_bounded(input)?;
+    let (ctx, splits) = match Budget(WORK_LIMIT).derive(&unit.families) {
+        Err(IllTyped) => return Ok("invalid".into()),
+        Err(EscapingIndex) => return Ok("unavailable".into()),
+        Err(Incomplete) => return Err(FixtureLimit),
+        other => other?,
+    };
+    let mut params = String::new();
+    for n in splits {
+        use core::fmt::Write;
+        write!(params, "{n} ∷ ").unwrap();
+    }
+    let mut context = String::from("nil");
+    for entry in ctx {
+        context = format!("(param {context} {})", entry.ty.lower(0, 0)?);
+    }
+    Ok(format!("ready (installed ({params}[]) {context})"))
 }
 
 impl Failure {
