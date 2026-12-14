@@ -636,8 +636,9 @@ fn tele_fragment(input: &[u8]) -> Checked<String> {
         return Err(OUTSIDE.into());
     }
     let child = match list(p)? {
-        [Uint(6), Array(ty), value, body] if *value == var(0) && matches!(&ty[..], [Uint(20), _]) =>
-            format!("(H.Tele.letAt {} {})", agda_term(&ty[1], &[], 7)?, agda_term(body, &[], 8)?),
+        [Uint(6), Array(ty), value, body] if matches!(&ty[..], [Uint(20), _]) =>
+            format!("(H.Tele.letAt {} {} {})", agda_term(&ty[1], &[], 7)?,
+                agda_term(value, &[], 7)?, agda_term(body, &[], 8)?),
         _ => format!("(H.Tele.plain {})", agda_term(p, &[], 7)?),
     };
     Ok(format!("H.Tele.source {} {} {child}", agda_term(e, &[], 5)?, agda_term(t, &[], 6)?))
@@ -1026,7 +1027,12 @@ fn main() {
         let bind_id = |domain, body| node(6, vec![
             node(3, vec![var(0), var(1)]), node(4, vec![domain, var(0)]), var(body),
         ]);
-        let alias = |s, body| node(6, vec![node(20, vec![s]), var(0), body]);
+        let let_at = |s, value, body| node(6, vec![node(20, vec![s]), value, body]);
+        let alias = |s, body| let_at(s, var(0), body);
+        let arrow = |a, b| node(3, vec![a, b]);
+        let endo = |i| arrow(var(i), var(i + 1));
+        let small = || node(2, vec![Uint(0)]);
+        let fixed_use = || node(6, vec![small(), var(0), var(5)]);
         let bind_a = |level, body| node(6, vec![node(2, vec![Uint(level)]), var(0), var(body)]);
         for (name, family) in [
             ("tele", tele(e(), var(2), var(3))),
@@ -1053,6 +1059,16 @@ fn main() {
             ("teleAliasZero", tele(e(), var(2), alias(var(5), var(4)))),
             ("teleAliasNext", tele(e(), var(2), alias(app(4, var(3)), var(4)))),
             ("teleAliasLet", tele(e(), var(2), alias(node(6, vec![var(6), var(2), var(4)]), var(4)))),
+            ("teleEndo", tele(e(), var(2), let_at(var(3), endo(0), bind_id(endo(1), 5)))),
+            ("teleEndoLen", tele(e(), var(2), let_at(var(3), endo(0), bind_id(endo(1), 4)))),
+            ("teleEndoFixed", tele(e(), var(4), let_at(var(5), endo(0), fixed_use()))),
+            ("teleEndoOpen", tele(e(), var(2), let_at(var(3), endo(0), fixed_use()))),
+            ("teleCapture", tele(e(), var(2), let_at(var(3), arrow(var(0), var(0)), var(4)))),
+            ("teleFromNat", tele(e(), var(2), let_at(var(3), arrow(var(6), var(1)), var(4)))),
+            ("teleToNat", tele(e(), var(2), let_at(var(3), arrow(var(0), var(7)), var(4)))),
+            ("teleToSort", tele(e(), var(2), let_at(var(3), arrow(var(0), small()), var(4)))),
+            ("teleRaised", tele(app(2, e()), app(3, var(2)),
+                let_at(app(4, var(3)), arrow(var(0), small()), var(4)))),
             ("teleId", tele(e(), var(2), bind_id(var(0), 4))),
             ("teleIdLen", tele(e(), var(2), bind_id(var(0), 3))),
             ("teleIdWrong", tele(e(), var(4), bind_id(var(6), 4))),
@@ -1329,11 +1345,14 @@ mod tests {
         assert!(read(example(own, var(3))).unwrap_err().contains("constructors are not declared yet"));
         assert!(read(example(var(6), var(3))).unwrap_err().contains("variable out of scope"));
         assert!(read(example(var(2), var(7))).unwrap_err().contains("variable out of scope"));
-        // Only the body sees the new slot. An initializer other than A needs general replay.
+        // The initializer sees the original slots. Only the body sees the new alias.
         let local = |s, v, body| example(var(2), node(6, vec![node(20, vec![s]), v, body]));
         assert!(read(local(var(7), var(0), var(4))).unwrap_err().contains("variable out of scope"));
         assert!(read(local(var(3), var(0), var(7))).is_ok());
-        assert!(read(local(var(3), var(1), var(4))).unwrap_err().contains("incomplete"));
+        assert!(read(local(var(3), var(7), var(4))).unwrap_err().contains("variable out of scope"));
+        let arrow = node(3, vec![var(0), var(1)]);
+        assert!(read(local(var(3), arrow, var(4))).unwrap()
+            .ends_with("(H.Tele.letAt (var 3) (Pi (var 0) (var 1)) (var 4))"));
         let Array(mut family) = example_u else { unreachable!() };
         let Array(constructors) = &mut family[2] else { unreachable!() };
         let entries = |cs| Array(vec![Array(vec![var(2), var(3)]), node(20, vec![var(1)]), Array(cs)]);

@@ -867,7 +867,33 @@ A fixed annotation `$ { i }` fails for `A : $ { u }` even when the body ignores 
 
 After matching the levels, the [proof](../examples/CarrierReplay.agda) checks the body with `X = A` in scope. It assigns both types the same arbitrary finite level. This lets conversion unfold `X` while checking `id`. Only then does the checker reduce the outer binding. Changing the block’s result to `len` still ends the uniform prefix.
 
-The proof varies the universe annotations together and keeps the term `u` abstract. It covers this use of a shared level. General replay of terms containing several dependent universe expressions remains open.
+#### Checking a function type at the stored level
+
+A local name can also stand for a function type. In this tail argument, `A : $ { u }`. The domain written on the lambda must convert to `X` before the checker can discard the two bindings and return `u`.
+
+```sigmal
+{
+    X : $ { u } = A -> A;
+    id : X -> X = \ (f : A -> A) -> X = f;
+    u
+}
+```
+
+The [reader](../examples/proof-package.rs) passes the initializer to the checker. Its encoding is `[3, [0, 0], [0, 1]]`. Both references denote `A`. The codomain sees the function argument at slot zero, so replacing the last 1 with 0 would use a value of `A` as a type. Inside the binding of `X`, the same function type uses slots 1 and 2.
+
+Let `h(u)` be the checked level of `A`. To check the annotation `$ { h(u) }`, the [proof](../examples/CarrierReplay.agda) reconstructs how the initializer’s universe depends on the carrier level `n`. A product takes the [maximum](core/universes.md#maximum-of-two-levels) of its domain and codomain levels. A fixed contribution `k` combined with the carrier gives `max(k, n)`.
+
+| Initializer | Inferred level | Fits at `h(u) = u` | Fits at `h(u) = S u` |
+| --- | --- | --- | --- |
+| `A -> A` | `n` | Yes | Yes |
+| `Nat -> A` or `A -> Nat` | `max(0, n)` | Yes | Yes |
+| `A -> $ { 0 }` | `max(1, n)` | No at zero | Yes |
+
+In this fragment `h` is a sequence of successors applied to `u`, possibly empty. The checker first tries the annotation at `h(0)`, keeping the term variable `u` abstract. If the reconstruction gives `max(k, n)` for every `n`, uniqueness of typing at that first instance forces `k ≤ h(0)`. Since `h(0) ≤ h(u)`, the initializer has exactly the required level for every `u`.
+
+The body needs its own proof. Replace the binding of `id` with `Y : $ { 0 } = X;` and keep `h(u) = u`. The binding checks at zero and fails at one, even though the block still returns `u`. The [counterexample](../examples/HeaderBindings.agda) works for any fixed annotation `i` by taking `u = S i`.
+
+The [replay tests](../examples/check-identity-source.sh) distinguish a successful reconstruction from `unavailable` when the fixture cannot supply a uniform derivation, and `unfinished` when it lacks reduction steps. Neither outcome certifies the family. The fixture handles one varying level shared by the stored type and the alias. Independent level expressions still need a general checker.
 
 #### A compact natural number inside a level
 

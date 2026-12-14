@@ -637,7 +637,7 @@ cat >> SourceRun.agda <<'AGDA'
   openCarrier = refl
 
   writtenLevel : teleAlias ≡ H.Tele.source (App (var 2) (var 1)) (var 2)
-                              (H.Tele.letAt (var 3) (var 4))
+                              (H.Tele.letAt (var 3) (var 0) (var 4))
   writtenLevel = refl
 
   levelAlias : H.Tele.replay 1 teleAlias ≡ H.Tele.replay 0 tele
@@ -676,6 +676,37 @@ cat >> SourceRun.agda <<'AGDA'
 
   reducedAnnotation : H.Tele.replay 1 teleAliasLet ≡ H.Tele.replay 0 tele
   reducedAnnotation = refl
+
+  aliasProduct : H.Tele.replay 2 teleEndo ≡ H.Tele.replay 0 tele
+  aliasProduct = refl
+
+  productFuel : H.Tele.replay 1 teleEndo ≡ FamilyConstructors.unfinished
+  productFuel = refl
+
+  changedParameter : H.Tele.split 2 teleEndoLen ≡ ready 0
+  changedParameter = refl
+
+  fixedConsumer : H.Tele.replay 2 teleEndoFixed ≡ H.Tele.replay 0 teleZero
+  fixedConsumer = refl
+
+  -- The binding Y : U 0 = X still depends on X even when Y is discarded.
+  onlyAtZero : H.Tele.replay 2 teleEndoOpen ≡ FamilyConstructors.unavailable
+  onlyAtZero = refl
+
+  capturedValue : H.Tele.replay 1 teleCapture ≡ FamilyConstructors.unavailable
+  capturedValue = refl
+
+  fixedDomain : H.Tele.replay 1 teleFromNat ≡ H.Tele.replay 0 tele
+  fixedDomain = refl
+
+  fixedCodomain : H.Tele.replay 1 teleToNat ≡ H.Tele.replay 0 tele
+  fixedCodomain = refl
+
+  aboveZero : H.Tele.replay 1 teleToSort ≡ FamilyConstructors.unavailable
+  aboveZero = refl
+
+  fitsAboveZero : H.Tele.replay 1 teleRaised ≡ H.Tele.replay 1 teleAliasHigh
+  fitsAboveZero = refl
 
   idAtAnyLevel : H.Tele.replay 1 teleId ≡ H.Tele.replay 0 tele
   idAtAnyLevel = refl

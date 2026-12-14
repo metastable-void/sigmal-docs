@@ -213,15 +213,16 @@ module Tele where
   open import ConstructorScope using (smaller)
   open import FamilyConstructors using (fromMaybe)
   open import FunctionConversion using (Empty; universeInjective)
-  open import FunctionTyping using (hereP; variable′; unique)
+  open import FunctionTyping using (hereP; hereD; variable′; unique)
   open import LocalDefinitions using (expanded)
   import UniformFieldLevels as L
   import CarrierReplay as R
+  import LevelModel
 
   -- Raw binder order after Nat, Zero, S is (u,len), then k, then A.
   data Argument : Set where
     plain : Term → Argument
-    letAt : (level body : Term) → Argument
+    letAt : (level value body : Term) → Argument
 
   data Source : Set where
     source : (level carrier : Term) (child : Argument) → Source
@@ -229,11 +230,16 @@ module Tele where
   fields = param (param shared (var 3)) (var 4)
 
   -- At u = i + 1 a varying height exceeds any fixed annotation i.
-  fixedMismatch : ∀ {h Γ i t T} → L.Fits L.uniform h →
-                  param Γ (U (L.value h (suc i))) ⊢ Let (U i) (var 0) t ∶ T → Empty
-  fixedMismatch {i = i} bound p =
+  fixedMismatch : ∀ {h Γ i v t T} → L.Fits L.uniform h →
+                  Γ ⊢ v ∶ U (L.value h (suc i)) → Γ ⊢ Let (U i) v t ∶ T → Empty
+  fixedMismatch {i = i} bound q p =
     L.tooHigh (bound (suc i))
-      (universeInjective (expanded (unique (variable′ hereP) (LetParts.value (letParts p)))))
+      (universeInjective (expanded (unique q (LetParts.value (letParts p)))))
+
+  -- The same contradiction applies inside X = A → A, even in a discarded binding.
+  wrongUse : ∀ {Γ v i t T} →
+             R.alias Γ v (suc i) ⊢ Let (U i) (var 0) t ∶ T → Empty
+  wrongUse = fixedMismatch {h = L.uniform} (λ n → LevelModel.≤-refl n) (variable′ hereD)
 
   -- Keep the slots of u and S at 3 and 4, even when we can omit A during checking.
   underA : Nat → L.Height → Term → Result Term
@@ -255,17 +261,21 @@ module Tele where
   tail : Nat → L.Height → Term → Result Nat
   tail fuel h p = underA fuel h p >>= prefix
 
-  annotated : Nat → L.Height → Term → Term → Result Nat
-  annotated fuel h body s with termEq s (L.encode 4 (var 3) h)
-  ... | no _ = invalid
-  ... | yes _ with L.origin h
-  ...   | L.fixed _ = tail fuel h (R.bind body (L.value h 0))
-  ...   | L.varying _ = R.replayAlias (L.value h 0) fuel fields (var 7) body >>= λ proof →
+  -- The alias fragment expects the same level as A. Only a direct alias
+  -- of A must have that level before we know the initializer's type.
+  annotated : Nat → L.Height → Term → Term → Term → Result Nat
+  annotated fuel h v body s with termEq s (L.encode 4 (var 3) h)
+  ... | no _ with v
+  ...   | var zero = invalid
+  ...   | _ = unavailable
+  annotated fuel h v body s | yes _ with L.origin h
+  ...   | L.fixed _ = tail fuel h (R.bind v body (L.value h 0))
+  ...   | L.varying _ = R.replayAlias h fuel fields (var 7) v body >>= λ proof →
                         prefix (R.Uniform.value proof)
 
   argument : Nat → L.Height → Argument → Result Nat
   argument fuel h (plain p) = tail fuel h p
-  argument fuel h (letAt s body) = underA fuel h s >>= annotated fuel h body
+  argument fuel h (letAt s v body) = underA fuel h s >>= annotated fuel h v body
 
   -- Read t once. Use that height both to bind A and to check storage.
   inspect : Nat → Source → Result (Σ Nat (λ _ → L.Height))
