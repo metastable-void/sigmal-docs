@@ -135,6 +135,27 @@ pub extern "C" fn check_proof() {
 }
 
 #[no_mangle]
+pub extern "C" fn check_levels() {
+    use sigmal_reader::replay::{check, Endpoint::Zero, Failure::*};
+
+    let (binding, _) = include_str!("wide-universe.sigmal")
+        .split_once(';')
+        .unwrap();
+    let unit = include_str!("closed-identity.sigmal")
+        .replace("proof :", &alloc::format!("{binding}; proof :"));
+    let run = |s: &str| check(s.as_bytes(), Zero, 1024);
+    assert!(run(&unit).is_ok());
+    assert_eq!(
+        run(&unit.replace("18446744073709551616", "0")),
+        Err(IllTyped)
+    );
+    assert_eq!(
+        run(&unit.replace("18446744073709551616", "1e640")),
+        Err(FixtureLimit)
+    );
+}
+
+#[no_mangle]
 pub extern "C" fn check_units() -> i32 {
     use levels::{Cause, Input, LookupFailure::Missing};
 

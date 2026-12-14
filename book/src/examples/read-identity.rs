@@ -4,6 +4,7 @@ extern crate alloc;
 
 #[path = "comment-scanner.rs"]
 mod comments;
+#[allow(dead_code)]
 #[path = "reader-tokens.rs"]
 mod reader_tokens;
 #[path = "replay-identity.rs"]
@@ -13,8 +14,10 @@ use reader_tokens::{name, tokens, Checked, Parser, Token};
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::ffi::c_void;
 use core::fmt::{self, Display, Formatter, Write};
 
@@ -54,10 +57,82 @@ fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<
     Ok(Term::Var(scope.len() - 1 - slot))
 }
 
+// Big-endian decimal digits, with no leading zero. Share them across substitutions.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Level(Rc<[u8]>);
+
+const LEVEL_LIMIT: &str = "universe level exceeds 640 decimal digits in this reader";
+
+impl Level {
+    fn read(token: Token<'_>) -> Checked<Self> {
+        const LIMIT: usize = 640;
+        let (base, coefficient, shift) = token.integer_parts()?;
+        let mut digits: Vec<u8> = Vec::new();
+        for c in coefficient.chars().filter(|&c| c != '_' && c != '.') {
+            let mut carry = c.to_digit(base).unwrap() as u8;
+            for d in &mut digits {
+                carry += *d * base as u8;
+                *d = carry % 10;
+                carry /= 10;
+            }
+            while carry > 0 {
+                digits.push(carry % 10);
+                carry /= 10;
+            }
+            if digits.len() > LIMIT {
+                return Err(token.error(LEVEL_LIMIT));
+            }
+        }
+        if shift > (LIMIT - digits.len()) as i128 {
+            return Err(token.error(LEVEL_LIMIT));
+        }
+        digits.reverse();
+        digits.resize(digits.len() + shift as usize, 0);
+        Ok(Self(digits.into()))
+    }
+
+    fn successor(&self) -> Self {
+        let mut digits = self.0.to_vec();
+        for d in digits.iter_mut().rev() {
+            if *d < 9 {
+                *d += 1;
+                return Self(digits.into());
+            }
+            *d = 0;
+        }
+        digits.insert(0, 1);
+        Self(digits.into())
+    }
+}
+
+impl Ord for Level {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.0.len(), &self.0).cmp(&(other.0.len(), &other.0))
+    }
+}
+
+impl PartialOrd for Level {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Display for Level {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return f.write_char('0');
+        }
+        for d in self.0.iter() {
+            f.write_char((b'0' + d) as char)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Term {
     Var(usize),
-    U,
+    U(Level),
     ProfileUnit(usize),
     Pi(Box<Term>, Box<Term>),
     App(Box<Term>, Box<Term>),
@@ -114,7 +189,7 @@ impl Display for Term {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Var(i) => write!(f, "(var {i})"),
-            Self::U => f.write_str("(U 0)"),
+            Self::U(i) => write!(f, "(U {i})"),
             Self::ProfileUnit(n) => write!(f, "(profileUnit {n})"),
             Self::Pi(a, b) => write!(f, "(Pi {a} {b})"),
             Self::App(t, u) => write!(f, "(App {t} {u})"),
@@ -195,9 +270,10 @@ impl<'a> Parser<'a> {
             } else if self.brace_form("$") {
                 self.expect("$")?;
                 self.expect("{")?;
-                self.integer(0)?;
+                let i = Level::read(self.current())?;
+                self.rest = &self.rest[1..];
                 self.expect("}")?;
-                Term::U
+                Term::U(i)
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
                 return Err(self.current().error("unsupported brace form in an operand"));
             } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
@@ -351,7 +427,7 @@ impl<'a> Parser<'a> {
                 let h = if lambda {
                     self.lambda_header(&mut inner)?
                 } else {
-                    Header::plain(Term::U)
+                    Header::plain(Term::U(Level::default()))
                 };
                 if self.brace_form("#") {
                     self.expect("#")?;
@@ -483,7 +559,7 @@ mod constructor_tests {
     }
 
     #[test]
-    fn universe_zero_uses_the_value_of_the_numeral() {
+    fn universes_use_the_exact_value_of_the_numeral() {
         let unit = include_str!("closed-identity.sigmal");
         let annotated = |n: &str| read(unit.replace("{ 0 }", &format!("{{ {n} }}")).as_bytes());
         assert_eq!(annotated("0x0_0").unwrap(), read(unit.as_bytes()).unwrap());
@@ -491,16 +567,19 @@ mod constructor_tests {
             annotated("0.0e+1000").unwrap(),
             read(unit.as_bytes()).unwrap()
         );
-        for nonzero in [
-            "1e-1000",
-            "0b1",
-            "0x100",
-            "4294967296",
-            "18446744073709551616",
+        for (n, decimal) in [
+            ("0b1", "1"),
+            ("0o377", "255"),
+            ("0x100", "256"),
+            ("00_10.50e1", "105"),
+            ("4294967296", "4294967296"),
+            ("0xffffffffffffffff", "18446744073709551615"),
+            ("18446744073709551616", "18446744073709551616"),
         ] {
-            assert!(annotated(nonzero).is_err());
+            let term = read(format!("$ {{ {n} }}").as_bytes()).unwrap();
+            assert_eq!(term, format!("reading [] (U {decimal})"));
         }
-        for bad in ["0o", "0x_0", "0__0", "0_", "00ms", "0b2", "0X0"] {
+        for bad in ["1e-1000", "0o", "0x_0", "0__0", "0_", "00ms", "0b2", "0X0"] {
             let error = annotated(bad).unwrap_err();
             let start = unit.find("{ 0 }").unwrap() + 2;
             assert_eq!(error.range, start..start + bad.len());
@@ -703,6 +782,49 @@ mod replay_tests {
         ));
         assert_eq!(check(big.as_bytes(), Zero, 256), Err(Incomplete));
         assert_eq!(check(big.as_bytes(), Zero, u32::MAX), Err(FixtureLimit));
+    }
+
+    #[test]
+    fn a_stored_type_raises_the_field_bound() {
+        use super::{parse, replay::check_at, Term::Var as v};
+
+        // Nearest first: Pack, Box, Next, Zero, Unary.
+        let source = include_str!("packed-type.sigmal");
+        let run = |s: &str| check_at(&parse(s.as_bytes()).unwrap(), &v(1).app(v(4)), 1024);
+        assert_eq!(run(source), Ok(()));
+        assert_eq!(run(&source.replace("$ { 1 }", "$ { 0 }")), Err(IllTyped));
+        assert_eq!(
+            run(&source.replace("Pack Unary Unary.Zero", "Pack ($ { 0 }) Unary")),
+            Err(IllTyped)
+        );
+    }
+
+    #[test]
+    fn literal_levels_keep_their_exact_successors() {
+        use super::{parse, replay::check_at};
+
+        let run = |i: &str, j: &str| {
+            let unit = parse(format!("$ {{ {i} }}").as_bytes()).unwrap();
+            let claim = parse(format!("$ {{ {j} }}").as_bytes()).unwrap();
+            check_at(&unit, &claim.body, 1024)
+        };
+        let wide = parse(include_bytes!("wide-universe.sigmal")).unwrap();
+        let ty = parse(b"$ { 0x10000000000000000 }").unwrap().body;
+        assert_eq!(check_at(&wide, &ty, 1024), Ok(()));
+        assert_eq!(run("0xffffffffffffffff", "0"), Err(WrongClaim));
+        assert_eq!(run("1", "3"), Err(WrongClaim));
+        assert_eq!(run(&"9".repeat(639), "1e639"), Ok(()));
+        assert!(parse(format!("$ {{ 0x{} }}", "f".repeat(502)).as_bytes()).is_ok());
+        for level in [
+            "1e640",
+            "10e639",
+            "1e99999999999999999999999999999999999999999",
+        ] {
+            let bad = SOURCE.replace("proof :", &format!("u : $ {{ {level} }} = Unary; proof :"));
+            assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(FixtureLimit));
+        }
+        let higher = SOURCE.replacen("$ { 0 }", "$ { 1 }", 1);
+        assert_eq!(check(higher.as_bytes(), Zero, 1024), Err(Declarations));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Derive constructor types and check the independently requested theorem of UnitReplay.
-use super::{Family, Header, Reading, Term};
+use super::{Family, Header, Level, Reading, Term};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::ffi::c_void;
 
@@ -26,7 +26,7 @@ type Result<T> = core::result::Result<T, Failure>;
 
 #[derive(PartialEq)]
 enum Normal {
-    U(u8),
+    U(Level),
     Var(usize),
     Pi(Box<Normal>, Box<Normal>),
     Lam(Box<Normal>, Box<Normal>),
@@ -70,7 +70,7 @@ impl Budget {
     fn change(&mut self, term: &Normal, depth: usize, op: Change<'_>) -> Result<Normal> {
         self.step()?;
         match term {
-            U(i) => Ok(U(*i)),
+            U(i) => Ok(U(i.clone())),
             Var(i) if *i < depth => Ok(Var(*i)),
             Var(i) => match op {
                 Change::Lift(n) => Ok(Var(i + n)),
@@ -95,7 +95,7 @@ impl Budget {
         }
     }
 
-    fn formation(&mut self, ctx: &mut Vec<Binding>, term: &Term) -> Result<(u8, Normal)> {
+    fn formation(&mut self, ctx: &mut Vec<Binding>, term: &Term) -> Result<(Level, Normal)> {
         match self.infer(ctx, term)? {
             (U(i), ty) => Ok((i, ty)),
             _ => Err(IllTyped),
@@ -106,7 +106,7 @@ impl Budget {
     fn infer(&mut self, ctx: &mut Vec<Binding>, term: &Term) -> Result<(Normal, Normal)> {
         self.step()?;
         match term {
-            Term::U => Ok((U(1), U(0))),
+            Term::U(i) => Ok((U(i.successor()), U(i.clone()))),
             Term::ProfileUnit(_) => Err(Unsupported),
             Term::Var(i) => {
                 let entry = ctx.iter().rev().nth(*i).ok_or(IllTyped)?;
@@ -227,10 +227,10 @@ impl Normal {
             Var(i) if *i < depth => Term::Var(*i),
             Var(i) if *i < depth + count => return Err(EscapingIndex),
             Var(i) => Term::Var(i - count),
-            U(0) => Term::U,
+            U(i) => Term::U(i.clone()),
             App(f, a) => f.lower(depth, count)?.app(a.lower(depth, count)?),
             Pi(a, b) => Term::pi(a.lower(depth, count)?, b.lower(depth + 1, count)?),
-            U(_) | Lam(..) => return Err(Unsupported),
+            Lam(..) => return Err(Unsupported),
         })
     }
 }
@@ -243,9 +243,9 @@ impl Budget {
         let mut splits = Vec::new();
         for family in families {
             let h = &family.header;
-            if h.result != Term::U {
+            let Term::U(result_level) = &h.result else {
                 return Err(IllTyped);
-            }
+            };
             let kind = self.binding(&mut ctx, &h.domains, &h.result, None)?;
             let mut header = self.change(&kind.ty, 0, Change::Lift(1))?;
             ctx.push(kind);
@@ -260,7 +260,7 @@ impl Budget {
             for (_, ctor) in &family.constructors {
                 for (i, field) in ctor.domains.iter().enumerate() {
                     let (level, ty) = self.formation(&mut ctx, field)?;
-                    if level != 0 {
+                    if &level > result_level {
                         return Err(IllTyped);
                     }
                     params = params.min(ty.prefix(width, i, true)?);
@@ -314,12 +314,13 @@ fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
     let [refl] = same.constructors.as_slice() else {
         return Err(Declarations);
     };
-    if unary.header != Header::plain(Term::U)
+    let small = || Term::U(Level::default());
+    if unary.header != Header::plain(small())
         || *zero != Header::plain(v(0))
         || next.domains != [v(0)]
         || next.result != v(1)
-        || same.header.domains != [Term::U, v(0), v(1)]
-        || same.header.result != Term::U
+        || same.header.domains != [small(), v(0), v(1)]
+        || same.header.result != small()
         || refl.0 != "Refl"
         || refl.1 != Header::plain(diagonal(3, 2, || v(1)))
     {
@@ -360,7 +361,13 @@ fn read_bounded(input: &[u8]) -> Result<Reading> {
     if stream.len() > 160 {
         return Err(FixtureLimit);
     }
-    super::parse_tokens(&stream, input.len()).map_err(|_| Unsupported)
+    super::parse_tokens(&stream, input.len()).map_err(|e| {
+        if e.message == super::LEVEL_LIMIT {
+            FixtureLimit
+        } else {
+            Unsupported
+        }
+    })
 }
 
 /// Return the complete reading and its checked type, separated by a newline.

@@ -150,7 +150,17 @@ The [replay script](../../examples/check-identity-source.sh) compares those coun
 
 The command emits an Agda term. A zero exit status means it produced that term. Only `ready` supplies a checked context. Here `unavailable` means a signature that checked in the full header scope still referred to an index after the split. Unsupported syntax and [fixture limits](../embedded-backend-tests.md#checking-a-proof-without-a-backend) stop the command with a nonzero status.
 
-The Rust reader requires family declarations to precede local definitions. No transparent definition can hide a reference to an index in this fragment. The fixture handles structural families at level zero, with direct children and children returned by functions. It treats earlier family heads as distinct variables. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+Now run `./read-identity --derive < packed-type.sigmal` on [this unit](../../examples/packed-type.sigmal).
+
+```sigmal
+{{#include ../../examples/packed-type.sigmal}}
+```
+
+The constructor returns `Box B` where the header has `Box A`, so `Box` has zero uniform parameters. The call supplies `Unary` for `B` and `Unary.Zero` for `x`. Its result has type `Box Unary`. Storing `x : B` requires level zero. Storing `B : $ { 0 }` requires level one because `$ { 0 } : $ { 1 }`. Lowering the result level to zero gives `invalid`.
+
+Compare [`Lift01`](universes.md#a-lift-as-an-ordinary-library-type). Its constructor takes the type `A` as a uniform parameter and stores only a value of that type. The storage bound applies to fields. A field of function type counts its domain as well as its result, so storing `$ { 1 } -> Unary` requires level two.
+
+The Rust reader requires family declarations to precede local definitions. No transparent definition can hide a reference to an index in this fragment. The fixture handles structural families at [literal finite levels](source-literals.md#reading-a-numeral-at-an-expected-integer-type), with direct children and children returned by functions. It treats earlier family heads as distinct variables. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
 
 ### Replaying the recorded split
 

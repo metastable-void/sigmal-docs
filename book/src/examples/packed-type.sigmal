@@ -1,0 +1,5 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Box = \ (A : $ { 0 }) -> $ { 1 } = #{
+    Pack : \ (B : $ { 0 }) (x : B) -> Box B;
+};
+Box.Pack Unary Unary.Zero

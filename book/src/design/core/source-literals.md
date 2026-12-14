@@ -69,9 +69,10 @@ Read the magnitude exactly before checking the expected type. `0x100000000000000
 Universe levels use the same exact arithmetic. In this declaration the hexadecimal level is 2⁶⁴ − 1. Its successor in the type annotation is 2⁶⁴. [Finite universe rule](kernel.md#checking-rules)
 
 ```sigmal
-u : $ { 18446744073709551616 } = $ { 0xffffffffffffffff };
-u
+{{#include ../../examples/wide-universe.sigmal}}
 ```
+
+The [Rust checker](kernel.md#checking-the-identity-proof-in-rust) reads this [unit](../../examples/wide-universe.sigmal) and checks its result against `$ { 0x10000000000000000 }`. The [Agda replay](../../examples/check-identity-source.sh) applies the typing rules for a local definition, universes and variables directly to the resolved term. The [bare Wasm test](../embedded-backend-tests.md#checking-a-proof-without-a-backend) also checks the binding on a 32-bit target.
 
 With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128.
 
@@ -83,12 +84,13 @@ The [shared scanner](../../examples/reader-tokens.rs) finds the end of each nume
 
 For an expected integer type, the reader can test integrality without building a large power of ten. Take `42949672950e-1` as a [checksum seed](../compilation.md#running-the-checksum-from-sigmal-source). The coefficient on its own exceeds `U32`. Removing one trailing zero cancels the negative exponent and leaves 4294967295, which fits exactly.
 
-For any nonzero decimal coefficient, let `t` count its trailing zeros. Removing those zeros leaves a coefficient whose last digit is nonzero. If `e` is the written exponent and `f` counts the fractional digits, the adjusted exponent is `e − f + t`. A negative result means the number has a fractional part. If the exponent is ten or more, the value exceeds `U32`. For exponents zero through nine, the reader checks the remaining coefficient and the multiplication by the power of ten against its limit. The all-zero coefficient gives zero at every exponent.
+For any nonzero decimal coefficient, let `t` count its trailing zeros. Removing those zeros leaves a coefficient whose last digit is nonzero. If `e` is the written exponent and `f` counts the fractional digits, the adjusted exponent is `e − f + t`. A negative result means the number has a fractional part. If the exponent is ten or more, the value exceeds `U32`. For exponents zero through nine, the `U32` reader checks the remaining coefficient and the multiplication by the power of ten against its limit. The all-zero coefficient gives zero at every exponent.
 
-The reader can stop accumulating the exponent once its magnitude reaches the largest signed 128-bit integer. For any input whose length fits in 64 bits, the adjustment `t − f` cannot bring such an exponent back into range. This shortcut applies only to the bounded integer checks below.
+These readers can stop accumulating the exponent once its magnitude reaches the largest signed 128-bit integer. For any input whose length fits in 64 bits, the adjustment `t − f` cannot bring such an exponent back into range. This shortcut applies only to the bounded integer checks below.
 
 - The checksum checks an argument of `widen` at `U8` and the seed at `U32`. Thus `widen 2.55e2` works, but `widen 2.56e2` fails before the call.
-- The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) and the [closed proof](kernel.md#reading-the-proof-from-sigmal-source) accept only level zero. Writing `$ { 0.0e200 }` gives the same output as `$ { 0 }`. The [level client](../compile-units.md#reading-the-three-units-from-source) handles literal levels through 255.
+- The [codec](../option-wire.md#running-the-callers-from-the-sigmal-source) accepts only level zero. Writing `$ { 0.0e200 }` gives the same output as `$ { 0 }`. The [level client](../compile-units.md#reading-the-three-units-from-source) handles literal levels through 255.
+- The [proof reader](kernel.md#reading-the-proof-from-sigmal-source) accepts literal levels with up to 640 decimal digits after conversion. For example, `1e639` fits and `1e640` exceeds the fixture limit. The checker keeps the full successor even when it needs another digit.
 - The [codec checks decimal tags](../option-wire.md#when-a-numeral-gets-its-type) at `U8`. It rejects a separate binding like `one = 1.0;` because it cannot store a `Rat`. The [three-unit client](../compile-units.md#when-an-imported-type-determines-a-decimals-meaning) also checks exact decimals in calls and annotated bindings where the expected type converts to `Nat`.
 
 ## Recognizing the expected carrier

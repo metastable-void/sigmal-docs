@@ -60,6 +60,8 @@ sed 's/^proof :/apply = \\ (f : Unary -> Unary) (x : Unary) -> Unary = f x; proo
 s/identity Unary Unary.Zero/apply (identity Unary) Unary.Zero/' "$source_unit" > higher.sigmal
 sed 's/^proof :/pick = \\ (x : Unary) (y : Unary) -> Unary = x; proof :/
 s/identity Unary Unary.Zero/pick Unary.Zero (Unary.Next Unary.Zero)/' "$source_unit" > capture.sigmal
+sed 's/^proof :/u : $ { 2 } = $ { 1 }; proof :/' "$source_unit" > universe.sigmal
+sed 's/u : $ { 2 }/u : $ { 3 }/' universe.sigmal > wrong-level.sigmal
 sed 's/^proof :/bad : $ { 0 } = $ { 0 }; proof :/' "$source_unit" > unused.sigmal
 sed 's/^proof :/bad = \\ (f : Unary -> Unary) -> Same Unary (f Unary.Zero) Unary.Zero = Same.Refl Unary Unary.Zero; proof :/' "$source_unit" > neutral.sigmal
 sed 's/^proof :/T : $ { 0 } = Unary; id : T -> T = identity T; proof :/
@@ -177,6 +179,8 @@ for order in zeroFirst nextFirst; do
     check_proof successor one accepted
     emit_identity higher higher.sigmal accepted 8
     emit_identity capture capture.sigmal accepted 8
+    emit_identity higherSort universe.sigmal accepted 8
+    emit_identity wrongLevel wrong-level.sigmal IllTyped 8
     emit_identity unused unused.sigmal IllTyped 8
     emit_identity neutral neutral.sigmal IllTyped 8
     emit_identity alias alias.sigmal accepted 8
@@ -533,6 +537,28 @@ table_case negativeField 'D = #{ C : (D -> Unary) -> D; };'
 table_case hiddenNegative 'D = #{ C : ((D -> Unary) -> D) -> D; };'
 table_case nestedSelf 'D = \ (A : $ { 0 }) -> $ { 0 } = #{ C : D (D A); };'
 table_case tooLarge 'D = \ (A : $ { 0 }) -> $ { 0 } = #{ C : \ (B : $ { 0 }) -> D B; };'
+table_case highParameter 'D = \ (A : $ { 2 }) -> $ { 0 } = #{ Empty; };'
+table_case highDomain 'D = \ (t : Unary) -> $ { 2 } = #{ C(f : $ { 1 } -> Unary); };'
+table_case domainTooLarge 'D = \ (t : Unary) -> $ { 1 } = #{ C(f : $ { 1 } -> Unary); };'
+sed -n '/^Lift01 = /,/^};/p; /^Eq1 = /,/^};/p' "$examples/finite-lift.sigmal" > lift.sigmal
+check_table liftFamilies lift.sigmal
+check_table packed "$examples/packed-type.sigmal"
+sed 's/[$] { 1 }/$ { 0 }/' "$examples/packed-type.sigmal" > too-small.sigmal
+check_table tooSmall too-small.sigmal
+emit wide "$examples/wide-universe.sigmal"
+cat >> SourceRun.agda <<'AGDA'
+  open import FunctionTyping using (_⊢_∶_; universe′; let′; variable′; hereD)
+
+  -- Use the typing rules directly. RawEquality.natEq would count down from 2^64.
+  wide-type : nil ⊢ Reading.body wide ∶ U 0x10000000000000000
+  wide-type = let′ (universe′ _) (universe′ _) (variable′ hereD)
+
+  packed-type : checkReadingAt 0 packed (App (var 1) (var 4)) ≡ ready accepted
+  packed-type = refl
+
+  storage-bound : Tables.derive nil (Reading.declarations tooSmall) ≡ invalid
+  storage-bound = refl
+AGDA
 table_case otherHead 'D = #{ C : Unary; };'
 table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'
 table_case dependent 'F = \ (x : Unary) -> $ { 0 } = #{};

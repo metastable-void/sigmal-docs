@@ -16,7 +16,23 @@ pub(crate) struct Token<'a> {
     pub(crate) start: usize,
 }
 
-impl Token<'_> {
+impl<'a> Token<'a> {
+    pub(crate) fn integer_parts(self) -> Checked<(u32, &'a str, i128)> {
+        if !self.text.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(self.error("expected a numeral"));
+        }
+        let (base, digits) = radix(self.text);
+        let (coefficient, shift) = if self.is_decimal() {
+            integral_parts(digits)
+        } else {
+            (digits, 0)
+        };
+        if shift < 0 {
+            return Err(self.error("expected an exact integer"));
+        }
+        Ok((base, coefficient, shift))
+    }
+
     pub(crate) fn is_decimal(self) -> bool {
         self.text.starts_with(|c: char| c.is_ascii_digit())
             && radix(self.text).0 == 10
@@ -257,20 +273,9 @@ impl<'a> Parser<'a> {
     // integer target, so no rounding or default type selection happens here.
     pub(crate) fn integer(&mut self, limit: u32) -> Checked<u32> {
         let token = self.current();
-        if !token.text.starts_with(|c: char| c.is_ascii_digit()) {
-            return Err(token.error("expected a numeral"));
-        }
-        let (base, digits) = radix(token.text);
-        let (coefficient, shift) = if token.is_decimal() {
-            integral_parts(digits)
-        } else {
-            (digits, 0)
-        };
-        if shift < 0 {
-            return Err(token.error("expected an exact integer"));
-        }
+        let (base, coefficient, shift) = token.integer_parts()?;
         let too_large = || token.error(format!("numeral exceeds {limit} in this reader"));
-        // A nonzero coefficient shifted ten places already exceeds every fixture limit.
+        // A nonzero coefficient shifted ten places already exceeds u32.
         if shift > 9 {
             return Err(too_large());
         }
