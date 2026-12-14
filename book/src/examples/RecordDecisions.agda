@@ -7,7 +7,7 @@ open import RawTerms true
 open import RawConversion true using (U; Empty; Steps)
 open import RawTyping true using (nil; param)
 open import RawChecking true using (module Using)
-open import RawEquality true using (Decide; yes; no)
+open import RawEquality true using (Judgment; Decide; yes; no)
 open import RawWitnesses true using (module Signature)
 open import NestedApplications using (In)
 open Signature In using (Witnesses)
@@ -34,11 +34,13 @@ open import RecordReplay using (outcome; rejected)
 finishes : ∀ {P} (p : Plan P) → Eventually (λ k → Settled (run (limited k) p))
 finishes = plans (questions halts)
 
+atThreshold : ∀ {P E} (test : Nat → Judgment E P) → Eventually (λ k → Settled (test k)) → Decide P
+atThreshold test (after k done) with test k | done k (reflexive k)
+... | yes a | proved = yes a
+... | no n | refuted = no n
+
 decide : ∀ {P} → Plan P → Decide P
-decide p with finishes p
-... | after k done with run (limited k) p | done k (reflexive k)
-...   | yes a | proved = yes a
-...   | no n | refuted = no n
+decide p = atThreshold (λ k → run (limited k) p) (finishes p)
 
 context : ∀ Γ → Decide (Valid Γ)
 context Γ = decide (Rules.validateContext Γ)

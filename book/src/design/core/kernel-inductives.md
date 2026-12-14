@@ -976,7 +976,17 @@ The checker applies three tests.
 
 The [substitution proof](../../examples/NestedTransport.agda) supplies the typing judgments on both sides. Each occurrence of `z` uses the same step, shifted past any intervening binders. For example, take the body `\ (v : z.Carrier) -> z.Carrier = z.item`. After substitution, both annotations reduce to `A` and the body reduces to the outer `x`. Returning `v` would capture the wrong variable. The fixture needs six reduction steps in the final comparison, two for each occurrence. With five it reports an unfinished comparison.
 
-For a fixed body and receiver, any two successful replays give convertible result types and convertible answers. Failure rules out the supplied derivation. For example, a local binding that names `call` before projecting from it breaks the exact match in step 2, even though unfolding the binding exposes the same projection. Finding such a derivation for an arbitrary term remains open.
+For a fixed body and receiver, any two successful replays give convertible result types and convertible answers. Failure rules out the supplied derivation. For example, a local binding that names `call` before projecting from it breaks the exact match in step 2, even though unfolding the binding exposes the same projection.
+
+#### How much reduction does a supplied replay need?
+
+The six steps above suffice for that lambda. For **each fixed request** in this fragment, the [allowance proof](../../examples/WrapperBudget.agda) gives a finite threshold. At or above it, the checker accepts or rejects. A check that finishes sooner keeps its result and evidence at every larger allowance.
+
+The wrapper declaration and constructor step have already checked. During the remaining comparisons the record checker treats the family, constructor and eliminator as parameters. It expands local definitions and reduces the checked terms using its [ordinary normalization procedure](kernel-records.md#normal-forms-for-checked-terms). The proof gives a bound for that procedure on each side of each comparison.
+
+Every comparison starts with the same allowance. When a prerequisite fails, its failure rules out the whole replay. When it succeeds, the next check can depend on the evidence it returned. Increasing the allowance preserves that exact evidence, so the next check receives the same input. Taking the larger of the two bounds then suffices for both checks.
+
+The fixture’s `decideTrace` uses the [threshold](../../examples/RecordDecisions.agda) to decide a supplied replay. This leaves open how to find a replay or normalize a term with arbitrary interleaved constructor and projection steps.
 
 ### Destructuring at a fixed brand
 

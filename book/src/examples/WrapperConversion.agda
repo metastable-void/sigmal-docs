@@ -6,14 +6,14 @@ open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import RawConversion true using (U)
 open import RawTyping true using (env; param)
-open import RawEquality true using (Judgment; yes; no; incomplete; termEq)
+open import RawEquality true using (Judgment; Decide; yes; termEq)
 open import NestedApplications using (In; compose; reverse)
 open import RawChecking true using (module Using)
-open import NestedChecking using (module Requests; limited; byKey)
+open import NestedChecking using (module Requests; byKey)
 open import RecordDecisions using (module Rules)
 open import NestedTyping using (_⊢_∶_; atLevel; Formed; convert; unique)
 open import NestedTransport using (argument; substitute)
-open import NestedConversion using (module Compare)
+open import WrapperBudget using (Check; test; decide; immediate; sequence; prepared; compared)
 open import RecordConversion using (Limit)
 open import RecordImports using (Import; plan; assignment)
 open import TargetEmbedding using (embed)
@@ -22,12 +22,7 @@ open import WrapperProjection using (module Instance; module Simple; module Depe
 open Using.ReplayEvidence In byKey using (Interface)
 open Interface using (resultType; resultTerm; contextOK)
 open Formed using (formation)
-open Requests using (Plan; prove; require; run)
-
-requireCheck : ∀ {P Q} → Judgment Limit P → (Q → P) → (P → Judgment Limit Q) → Judgment Limit Q
-requireCheck (yes p) _ next = next p
-requireCheck (no bad) get _ = no (λ q → bad (get q))
-requireCheck (incomplete e) _ _ = incomplete e
+open Requests using (Plan; prove; require)
 
 -- One instance of the constructor step, closed under the syntax of a body.
 -- The depth counts binders crossed since the checked caller context.
@@ -132,17 +127,21 @@ module Through {i} (step : At.Checked i) (R r : Term) where
     require (Rules.replayIn (Import.target l′) T u) answer λ v →
     prove (given l′ h′ b v)
 
-  check : Nat → ∀ e B t T u → Judgment Limit (Trace e B t T u)
-  check k e B t T u with termEq e (t [ call ])
-  ... | no bad = no (λ p → bad (subject p))
-  ... | incomplete ()
-  ... | yes original′ =
-    requireCheck (run (limited k) (prepare B t T u)) inputs λ a →
+  replayTrace : ∀ e B t T u → Check (Trace e B t T u)
+  replayTrace e B t T u =
+    sequence (immediate (termEq e (t [ call ]))) subject λ original′ →
+    sequence (prepared (prepare B t T u)) inputs λ a →
     let g = valid a
         b = formation (resultType (answer a))
-    in requireCheck (Compare.check g (formation (reducedType a)) b k) types λ eq →
-       requireCheck (Compare.check g (convert (reduced a) b eq) (resultTerm (answer a)) k) values λ ok →
-       yes (via original′ a eq ok)
+    in sequence (compared g (formation (reducedType a)) b) types λ eq →
+       sequence (compared g (convert (reduced a) b eq) (resultTerm (answer a))) values λ ok →
+       immediate (yes (via original′ a eq ok))
+
+  check : Nat → ∀ e B t T u → Judgment Limit (Trace e B t T u)
+  check k e B t T u = test (replayTrace e B t T u) k
+
+  decideTrace : ∀ e B t T u → Decide (Trace e B t T u)
+  decideTrace e B t T u = decide (replayTrace e B t T u)
 
   -- For one body and receiver, the answer cannot depend on the supplied annotations.
   sameResult : ∀ {e B C t T V u v} → Trace e B t T u → Trace e C t V v → In (env target) u v
