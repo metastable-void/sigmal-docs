@@ -15,7 +15,8 @@ open import ScalarRanges using (module Points)
 open import FamilyConstructors using (mapList)
 open import KeyPayloadTyping using (module Literals)
 
-private
+-- ScalarTree checks the arithmetic on numbers. The encode function takes a validated scalar.
+module Arithmetic where
   split : ∀ {A B : Set} → Nat → (Nat → A) → (Nat → B) → Nat → Either A B
   split k f g n with n < k
   ... | true = left (f n)
@@ -64,10 +65,10 @@ private
     cong right (back upper y)
 
 encode : Scalar → Points.Point
-encode s = point (number s)
+encode s = Arithmetic.point (number s)
 
 agrees : ∀ s → encode s ≡ Points.encode s
-agrees s = cong point (sym (Points.exact s)) ∙ restore (Points.encode s)
+agrees s = cong Arithmetic.point (sym (Points.exact s)) ∙ Arithmetic.restore (Points.encode s)
 
 payload : ∀ (xs : List Scalar) → mapList encode xs ≡ Literals.textTrees xs
 payload [] = refl

@@ -203,7 +203,7 @@ Start with the number in a [checked scalar](kernel-literals.md#replaying-text-an
 
 Within either tree, each choice covers consecutive numbers. If the left side has `k` values, a number below `k` goes left unchanged. A number at least `k` goes right with `k` subtracted. Both sides of a `Double` use the same function for the remaining digits. A singleton returns its sole constructor.
 
-The [Agda proof](../../examples/ScalarEncoding.agda) starts with any tree the reader can produce. Encoding its number recovers that tree, since the left side has rank below `k` and a right rank of `k + r` takes the right branch with remainder `r`. The reader preserves each scalar’s number, so the two encoders agree on every checked scalar and on every finite list in order. The next example checks the branch decision in Sigmal.
+The [Agda proof](../../examples/ScalarEncoding.agda) starts with any tree the reader can produce. Encoding its number recovers that tree, since the left side has rank below `k` and a right rank of `k + r` takes the right branch with remainder `r`. The reader preserves each scalar’s number, so the two encoders agree on every checked scalar and on every finite list in order. The next example implements the branch decision in Sigmal.
 
 #### Choosing a subtree by structural recursion
 
@@ -225,6 +225,24 @@ For example, `cut 2 5` reduces to `cut 1 4`, then `cut 0 3`, then `g 3`. At the 
 The [checked term](../../examples/ScalarBranch.agda) uses the natural-number eliminator twice. The outer match returns a [function](type-system.md#a-recursive-call-with-a-changing-accumulator), so the recursive result for `i` already has type `Nat -> X`. The inner match applies that function to the predecessor `j`. Passing the inner recursive result instead fails because it has type `X`.
 
 For all numerals `k` and `n`, the two constructor steps and ordinary function application reduce `cut k n` to `x` when `n < k` and to `g (n − k)` otherwise. An unknown `k` leaves the outer match waiting. The proof describes the result without prescribing an evaluation order or a cost for computing it.
+
+#### Building the scalar tree
+
+For a two-bit value the split is at 2. Encoding 2 must select the upper half and pass 0 to the one-bit encoder. Passing 2 again would still typecheck. So would swapping the two tags. Either mistake changes the key.
+
+The [generated function](../../examples/ScalarTree.agda) uses one copy of the child encoder `c : Nat -> A` at each `Double A`. Let `low` and `high` be the constructors keyed by `"0"` and `"1"`, each with `A` supplied. Put these bindings in scope before defining `cut`.
+
+```sigmal
+X = (Nat -> A) -> Nat -> Double A;
+x = \ (f : Nat -> A) (u : Nat) -> Double A = low (f u);
+g = \ (m : Nat) (f : Nat -> A) (_u : Nat) -> Double A = high (f m);
+```
+
+The call `cut k n c n` first selects a function. Below the threshold it gives `low (c n)`. At or above the threshold it gives `high (c (n − k))`. In a `Sum A B` the right branch uses the separate encoder for `B` on the same offset `n − k`. The root split uses 0xE000 so that U+E000 reaches the upper tree at offset zero.
+
+The [natural-number check](../../examples/ScalarInstall.agda) supplies the same family, brand and eliminator as `NatSym`. The [typing proof](../../examples/ScalarTyping.agda) checks the function and both ends of the calculation. It also checks that exchanging the two `Double` tags preserves the type. The calculation follows the two checked constructor steps through substitution, then reduces inside the selected tag. By induction on the tree layout, the result for every validated scalar is exactly the reader’s term.
+
+The generated function takes a natural number. It assumes the caller has checked the [scalar witness](kernel-literals.md#replaying-text-and-byte-strings). In particular, obtaining a tree from this function cannot establish that its input is a valid scalar.
 
 #### Encoding one byte
 
