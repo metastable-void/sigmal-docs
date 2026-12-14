@@ -96,7 +96,26 @@ Why does `invariant` check for an unknown `r`? In the `Make` arm, `numerator` an
 
 Now change the witness type to `Eq Bool (valid p q) (valid p q)`. The declaration still checks. A caller can construct 2/4 with `Eq.Refl Bool Bool.False` because both endpoints reduce to `Bool.False`. The `invariant` function fails at `h`. Its goal still ends in `Bool.True`.
 
-The [constructor check](../../examples/RationalFamily.agda) compares the two `Make` signatures under the same family binder. With `p` and `q` unknown, the original accepts a witness of the required type and rejects reflexivity at `valid p q`. The altered constructor accepts that reflexivity proof. The fixture checks the signature with the test as a dependency and proves the arithmetic property separately in Agda. A provider must also supply the checked definition of the test. A function that always returns true would have the right type and accept 2/4.
+The [constructor check](../../examples/RationalFamily.agda) compares the two `Make` signatures under the same family binder. With `p` and `q` unknown, the original accepts a witness of the required type and rejects reflexivity at `valid p q`. The altered constructor accepts that reflexivity proof. This check treats `valid` as a parameter.
+
+#### What the rational test needs from gcd
+
+A function that always returns one can have the type `Nat -> Nat -> Nat`. Pass it as `gcd` and the test still rejects every zero denominator. It also accepts 2/4.
+
+The [predicate fixture](../../examples/RationalCheck.agda) checks the body of `valid` against the prelude’s `Int`, `Nat` and `Bool` declarations. Both magnitude branches have type `Nat -> Nat`, so a type check alone could miss a swap. The fixture checks that `Nonnegative n` gives `n` and `NegativeStep n` gives `Nat.S n` by matching each key to its branch.
+
+In the successor arm for the denominator, the second argument to `gcd` is the whole denominator `q`. The [linking proof](../../examples/PreludeRationals.agda) substitutes that body into the prelude and checks that the witness in `Make` compares its result on `p` and `q` with `Bool.True`.
+
+When can a function `g` replace `gcd` in this test? For every natural `n` and every positive `q`, these Boolean results must agree.
+
+```text
+isOne (g n q)
+isOne (gcd n q)
+```
+
+This condition suffices because the zero branch returns false and the successor branch uses only the result of `isOne`. It is necessary because a caller can choose `Int.Nonnegative n` for every `n`. Under that condition the Agda proof shows that the test accepts exactly the pairs with a positive denominator and coprime magnitudes. A public `gcd` still has to return the [greatest common divisor](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor).
+
+The term check leaves `gcd` as a parameter. The remaining work is to link a checked implementation such as [Euclid’s algorithm](well-founded-recursion.md#euclids-algorithm) and show that the expanded matches and calls compute the result used in the arithmetic proof.
 
 ### When two signed pairs represent the same rational
 

@@ -551,7 +551,7 @@ The [record fixture](../examples/PreludeExports.agda) checks the original thirte
 
 The fixture checks both calls on the expanded empty strings. The same empty text fails at the projected type `p.ByteString`. Checking `p.BytesSym` at the type required for `p.TextSym` fails even with only the signature in scope. The [list conversions](core/symbols.md#converting-a-list-for-a-text-or-byte-key) explain why the two successful calls produce different keys.
 
-All thirteen fields now have definitions in the same context. The check still takes the [rational validity predicate](core/kernel-literals.md#checking-the-rational-constructor) as an input and uses variables for declaration sites. A resolver must establish which sites are distinct and which imports refer to the same site.
+All thirteen fields now have definitions in the same context. A [further substitution](core/kernel-literals.md#what-the-rational-test-needs-from-gcd) supplies the body of the rational validity test, leaving `gcd` as an input. The check still uses variables for declaration sites. A resolver must establish which sites are distinct and which imports refer to the same site.
 
 #### Exchanging two carriers and their symbol constructors
 
