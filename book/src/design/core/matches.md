@@ -112,7 +112,7 @@ In the last row, moving both arguments after `Mark` would turn the index into a 
 
 The [replay test](../../examples/check-identity-source.sh) compares the first two expansions with the ordinary calls byte for byte. Agda independently derives the two parameter counts, applies the qualification rule to the same pair of arguments and checks the returned value at `Indexed Unary Unary.Zero`. The expansion retains the binding of `J`, so changing its result universe to `$ { 1 }` still fails when the checker reaches the alias.
 
-The fixture follows annotated aliases whose right sides are family names, applications of those families, or chains of such aliases. An argument keeps the bindings it had at the definition of the alias. The [Rust tests](../../examples/read-identity.rs) use `J` through a second alias inside a function whose argument shadows `Unary`.
+The fixture follows family names, partially applied families and [projections from known records](#selecting-a-family-from-a-record) through chains of aliases. An argument keeps the bindings it had at the definition of the alias. The [Rust tests](../../examples/read-identity.rs) use `J` through a second alias inside a function whose argument shadows `Unary`.
 
 ### Computing the family before a constructor call
 
@@ -135,7 +135,52 @@ Checking the two terms separately can miss a wrong choice of family. For example
 
 For this example, Agda also compares the retained call with `Indexed Unary` at type `Unary -> $ { 0 }` in the scope of `put`. It checks that the expansion applies `Mark` to `Unary`. The comparison succeeds for the original function and fails for the replacement. For arbitrary inputs the replay relies on Rust to reduce the receiver, look up the constructor key and emit the corresponding application.
 
-The fixture needs a checked family at the head of the reduced receiver. A call through an unknown function or a lambda that still expects an argument does not expose one. Looking up a family through a record field remains outside this reader.
+The fixture needs a checked family at the head of the reduced receiver. A call through an unknown function or a lambda that still expects an argument does not expose one.
+
+### Selecting a family from a record
+
+In `api.indexed.Mark`, resolve each dot from left to right. The type of `api` tells the checker how to project `indexed`. The **value** of `api.indexed` tells it which family supplies `Mark`. Binding `F = api.indexed;` under a fresh name and writing `F.Mark` gives the same constructor. An expected result type cannot choose the family.
+
+This [unit](../../examples/projected-constructors.sigmal) stores two families with the same type, `Unary -> $ { 0 }`. Both have a constructor named `Mark`. The lowercase field names leave the outer names `Fixed` and `Indexed` visible in both initializers.
+
+```sigmal
+{{#include ../../examples/projected-constructors.sigmal}}
+```
+
+| Call | Receiver after projection | Expansion |
+| --- | --- | --- |
+| `(api.fixed api.z).Mark` | `Fixed Unary Unary.Zero` | `Fixed.Mark Unary api.z` |
+| `api.indexed.Mark api.z` | `Indexed Unary` | `Indexed.Mark Unary api.z` |
+
+Exchange the two family values in the record. Both fields still check at their original types. Even if we change the annotation on `p` to `Indexed Unary api.z`, the call `(api.fixed api.z).Mark` fails because `api.z` would supply an index. Remove the binding of `p` and the last call produces a value of `Fixed Unary Unary.Zero`. A consumer expecting `Indexed Unary Unary.Zero` must reject it.
+
+The [proof reader](../../examples/read-identity.rs) uses the [local definitions for the initializers](syntax.md#scope-of-record-initializers). It infers each type in written order and keeps every binding, including unused ones. A projection refers to the corresponding binding. The reader handles nonempty, unannotated record literals bound at the top level and used only through named projections. Whole records and abstract record parameters still need the record checker.
+
+The [replay script](../../examples/check-identity-source.sh) compares the output byte for byte with the reading of the same program written with explicit local definitions. It then builds a record from the three emitted initializers, stores `z` first and replaces references to the three locals in the rest of the term with projections. [Agda’s record checker](../../examples/RecordReplay.agda) checks this same body twice in each context. The constructor references stay fixed throughout this test.
+
+| What the checker knows about `api` | At `Indexed Unary api.z` | At `api.indexed api.z` |
+| --- | --- | --- |
+| Original record | Accept | Accept |
+| Same record type, family values exchanged | Accept | Reject |
+| Parameter with only the record type | Accept | Reject |
+
+In the second row, the projection exposes the other family. In the third, the projection stays stuck.
+
+### Constructing a value through an abstract interface
+
+A parameter `p` may hide the definition of `p.F`. To let a client construct a value, give the record a field whose type refers to `F`.
+
+```sigmal
+Factory = \ (A : $ { 0 }) -> $ { 1 } = &{
+    F : A -> $ { 0 };
+    make : \ (x : A) -> F x;
+};
+build = \ (A : $ { 0 }) (p : Factory A) (x : A) -> p.F x = p.make x;
+```
+
+The type of `p.make` suffices to check `build`. With the preceding families in scope, a caller can supply `&{ F = Indexed Unary; make = Indexed.Mark Unary; }` at `Factory Unary`. The replay checks the literal at that type and checks `p.make x` at `p.F x` under the three parameters of `build`.
+
+Replacing `p.make x` with `p.F.Mark x` fails inside `build`, even if every call supplies that literal. The body has to work for every `p : Factory A`. The [projection proof](../../examples/ProjectionIdentity.agda) shows why. If the receiver cannot reduce to a record literal, every reduct of `p.F` is still a projection. It cannot expose a declared family with its arguments. A client that needs to inspect the result also needs an elimination operation or a visible family definition. [What the prelude exposes](../compile-units.md#which-names-a-prelude-version-exports)
 
 ## Binding constructor fields
 

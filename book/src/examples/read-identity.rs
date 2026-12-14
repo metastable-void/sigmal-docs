@@ -37,24 +37,24 @@ impl<'a> Token<'a> {
 enum Slot {
     Local(String),
     Alias(String, Rc<Term>),
+    Field {
+        record: Rc<str>,
+        key: String,
+        value: Rc<Term>,
+    },
     Family(String),
-    Constructor { owner: usize, key: String },
+    Constructor {
+        owner: usize,
+        key: String,
+    },
     Anonymous,
 }
 
 impl Slot {
     fn named(&self, name: &str) -> bool {
         matches!(self, Self::Local(n) | Self::Family(n) | Self::Alias(n, _) if n == name)
+            || matches!(self, Self::Field { record, .. } if record.as_ref() == name)
     }
-}
-
-fn variable(scope: &[Slot], root: Token<'_>) -> Checked<Term> {
-    scope
-        .iter()
-        .rev()
-        .position(|s| s.named(root.key()))
-        .map(Term::Var)
-        .ok_or_else(|| root.error(format!("unknown name {}", root.text)))
 }
 
 struct Qualification {
@@ -204,7 +204,10 @@ struct Family {
     constructors: Vec<(String, Header)>,
 }
 
-struct Definition(Header, Rc<Term>);
+enum Definition {
+    Given(Header, Rc<Term>),
+    Inferred(OnceCell<Term>, Rc<Term>),
+}
 
 enum Declaration {
     Family(Family),
@@ -213,7 +216,7 @@ enum Declaration {
 
 struct Reading {
     qualifications: Vec<Qualification>,
-    has_computed: bool,
+    needs_inference: bool,
     // One source range per binding, followed by the final expression.
     spans: Vec<core::ops::Range<usize>>,
     declarations: Vec<Declaration>,
@@ -270,11 +273,10 @@ fn list<T>(
 
 impl Display for Definition {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let Definition(h, value) = self;
-        if h.domains.is_empty() {
-            write!(f, "{} {value}", h.result)
-        } else {
-            write!(f, "(signature {h}) (abstraction {h} {value})")
+        match self {
+            Self::Given(h, v) if h.domains.is_empty() => write!(f, "{} {v}", h.result),
+            Self::Given(h, v) => write!(f, "(signature {h}) (abstraction {h} {v})"),
+            Self::Inferred(cell, v) => write!(f, "{} {v}", cell.get().ok_or(fmt::Error)?),
         }
     }
 }
@@ -308,7 +310,7 @@ const COPY_LIMIT: &str = "constructor alias expansion exceeds the fixture limit"
 struct Reader<'a> {
     tokens: Parser<'a>,
     qualifications: Vec<Qualification>,
-    has_computed: bool,
+    needs_inference: bool,
     copies: replay::Budget,
 }
 
@@ -317,7 +319,7 @@ impl<'a> Reader<'a> {
         Self {
             tokens: Parser { rest, end },
             qualifications: Vec::new(),
-            has_computed: false,
+            needs_inference: false,
             copies: replay::Budget::new(replay::WORK_LIMIT),
         }
     }
@@ -334,7 +336,7 @@ impl<'a> Reader<'a> {
                 }
                 Term::Var(i) => {
                     let owner = scope.len() - 1 - *i;
-                    if let Slot::Alias(_, value) = &scope[owner] {
+                    if let Slot::Alias(_, value) | Slot::Field { value, .. } = &scope[owner] {
                         *head = value
                             .relocate(0, 0, *i + 1, &mut self.copies)
                             .map_err(|_| key.error(COPY_LIMIT))?;
@@ -383,7 +385,7 @@ impl<'a> Reader<'a> {
         if supplied == 0 || !matches!(head, Term::Var(_) | Term::Lam(..)) {
             return Err(key.error("expected a family as the constructor receiver"));
         }
-        self.has_computed = true;
+        self.needs_inference = true;
         Ok(Term::Select(Rc::new(Selection {
             receiver,
             key: key.key().into(),
@@ -394,6 +396,38 @@ impl<'a> Reader<'a> {
 
     fn brace_form(&self, prefix: &str) -> bool {
         self.tokens.peek() == prefix && self.tokens.rest.get(1).is_some_and(|t| t.text == "{")
+    }
+
+    fn dot_key(&mut self) -> Checked<Token<'a>> {
+        if self.brace_form("@") {
+            return Err(self.tokens.current().error("expected a bare or quoted key"));
+        }
+        self.tokens.identifier()
+    }
+
+    fn reference(&mut self, scope: &[Slot]) -> Checked<Term> {
+        let root = self.tokens.identifier()?;
+        let slot = scope
+            .iter()
+            .rev()
+            .position(|s| s.named(root.key()))
+            .ok_or_else(|| root.error(format!("unknown name {}", root.text)))?;
+        if let Slot::Field { record, .. } = &scope[scope.len() - 1 - slot] {
+            self.tokens.expect(".")?;
+            let key = self.dot_key()?;
+            return scope
+                .iter()
+                .rev()
+                .position(|s| match s {
+                    Slot::Field {
+                        record: r, key: k, ..
+                    } => r == record && k == key.key(),
+                    _ => false,
+                })
+                .map(Term::Var)
+                .ok_or_else(|| key.error(format!("no field {}.{}", root.text, key.text)));
+        }
+        Ok(Term::Var(slot))
     }
 
     fn application(&mut self, scope: &[Slot]) -> Checked<Term> {
@@ -421,18 +455,12 @@ impl<'a> Reader<'a> {
             } else if self.tokens.current().is_name()
                 && !matches!(self.tokens.peek(), "^" | "&@" | "#@")
             {
-                variable(scope, self.tokens.identifier()?)?
+                self.reference(scope)?
             } else {
                 break;
             };
             if self.tokens.eat(".") {
-                if self.brace_form("@") {
-                    return Err(self
-                        .tokens
-                        .current()
-                        .error("expected a bare constructor key"));
-                }
-                let key = self.tokens.identifier()?;
+                let key = self.dot_key()?;
                 arg = self.qualify(scope, arg, key)?;
             }
             term = Some(match term {
@@ -558,6 +586,43 @@ impl<'a> Reader<'a> {
         })
     }
 
+    // For projections of a known literal, keep each initializer as one checked let.
+    fn record(
+        &mut self,
+        name: &str,
+        scope: &mut Vec<Slot>,
+        spans: &mut Vec<core::ops::Range<usize>>,
+        definitions: &mut Vec<Definition>,
+    ) -> Checked<()> {
+        self.tokens.expect("&")?;
+        self.tokens.expect("{")?;
+        let record: Rc<str> = name.into();
+        let mut inner = scope.clone();
+        let start = inner.len();
+        loop {
+            let key = self.tokens.identifier()?;
+            if inner[start..].iter().any(|slot| slot.named(key.key())) {
+                return Err(key.error(format!("duplicate field {}", key.text)));
+            }
+            self.tokens.expect("=")?;
+            let value = Rc::new(self.expr(&inner)?);
+            inner.push(Slot::Alias(key.key().into(), value.clone()));
+            scope.push(Slot::Field {
+                record: record.clone(),
+                key: key.key().into(),
+                value: value.clone(),
+            });
+            spans.push(key.start..key.start + key.text.len());
+            definitions.push(Definition::Inferred(OnceCell::new(), value));
+            if !self.tokens.eat(";") || self.tokens.peek() == "}" {
+                self.tokens.expect("}")?;
+                break;
+            }
+        }
+        self.needs_inference = true;
+        Ok(())
+    }
+
     fn unit(mut self) -> Checked<Reading> {
         let mut scope = Vec::<Slot>::new();
         let mut spans = Vec::new();
@@ -567,51 +632,62 @@ impl<'a> Reader<'a> {
             && matches!(self.tokens.rest.get(1).map(|t| t.text), Some(":" | "="))
         {
             let key = self.tokens.identifier()?;
-            spans.push(key.start..key.start + key.text.len());
             if scope.iter().any(|slot| slot.named(key.key())) {
                 return Err(key.error(format!("duplicate unit binding {}", key.text)));
             }
-            let typed = self.tokens.eat(":");
-            let local = if typed {
-                let ty = self.expression(&scope, true)?;
-                self.tokens.expect("=")?;
-                Some((Header::plain(ty), self.expr(&scope)?))
+            let annotation = if self.tokens.eat(":") {
+                Some(Header::plain(self.expression(&scope, true)?))
             } else {
-                self.tokens.expect("=")?;
+                None
+            };
+            self.tokens.expect("=")?;
+            if annotation.is_none() && self.brace_form("&") {
+                self.record(key.key(), &mut scope, &mut spans, &mut definitions)?;
+                self.tokens.expect(";")?;
+                continue;
+            }
+            spans.push(key.start..key.start + key.text.len());
+            let (annotation, value) = if annotation.is_some() {
+                (annotation, self.expr(&scope)?)
+            } else {
                 let mut inner = scope.clone();
-                let lambda = self.tokens.eat("\\");
-                let h = if lambda {
+                let h = if self.tokens.eat("\\") {
                     let h = self.lambda_header(&mut inner)?;
                     self.tokens.expect("=")?;
-                    h
+                    Some(h)
                 } else {
-                    Header::plain(Term::U(Level::default()))
+                    None
                 };
                 if self.brace_form("#") {
                     self.tokens.expect("#")?;
+                    let h = h.unwrap_or_else(|| Header::plain(Term::U(Level::default())));
                     let family = self.family(key.key(), &mut scope, inner, h)?;
                     declarations.extend(definitions.drain(..).map(Declaration::Define));
                     declarations.push(Declaration::Family(family));
-                    None
-                } else if lambda {
-                    Some((h, self.expr(&inner)?))
-                } else if let Term::Lam(h, body) = self.expr(&scope)? {
-                    Some((*h, *body))
-                } else {
-                    return Err(key.error("this fixture needs a lambda or an annotated value"));
+                    self.tokens.expect(";")?;
+                    continue;
+                }
+                match (h, self.expr(&inner)?) {
+                    (None, Term::Lam(h, body)) => (Some(*h), *body),
+                    local => local,
                 }
             };
-            if let Some((h, value)) = local {
-                let value = Rc::new(value);
-                let name = key.key().into();
-                let alias = h.domains.is_empty() && matches!(&*value, Term::Var(_) | Term::App(..));
-                scope.push(if alias {
-                    Slot::Alias(name, value.clone())
-                } else {
-                    Slot::Local(name)
-                });
-                definitions.push(Definition(h, value));
-            }
+            let value = Rc::new(value);
+            let name = key.key().into();
+            let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
+                && matches!(&*value, Term::Var(_) | Term::App(..));
+            scope.push(if alias {
+                Slot::Alias(name, value.clone())
+            } else {
+                Slot::Local(name)
+            });
+            definitions.push(match annotation {
+                Some(h) => Definition::Given(h, value),
+                None => {
+                    self.needs_inference = true;
+                    Definition::Inferred(OnceCell::new(), value)
+                }
+            });
             self.tokens.expect(";")?;
         }
         spans.push(self.tokens.current().start..self.tokens.end);
@@ -628,7 +704,7 @@ impl<'a> Reader<'a> {
         }
         Ok(Reading {
             qualifications: self.qualifications,
-            has_computed: self.has_computed,
+            needs_inference: self.needs_inference,
             spans,
             declarations,
             definitions,
@@ -639,11 +715,11 @@ impl<'a> Reader<'a> {
 
 pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
     let unit = parse(input)?;
-    unit.check_receivers()?;
+    unit.resolve()?;
     let mut text = String::new();
     write!(text, "{unit}").map_err(|_| Diagnostic {
         range: 0..input.len(),
-        message: "incomplete constructor expansion".into(),
+        message: "incomplete term expansion".into(),
     })?;
     Ok(text)
 }
@@ -1164,6 +1240,110 @@ mod replay_tests {
         }
         let wrong_alias = source.replace("J : Unary -> $ { 0 }", "J : Unary -> $ { 1 }");
         assert_eq!(run(&wrong_alias), Err(IllTyped));
+    }
+
+    #[test]
+    fn projections_keep_the_family_and_its_parameter_prefix() {
+        use super::{parse, read, replay::check_at, Term::Var as v};
+        let source = include_str!("projected-constructors.sigmal");
+        let call = |s: &str| source.replace("api.indexed.Mark api.z", s);
+        let run = |s: &str| {
+            check_at(
+                &parse(s.as_bytes()).unwrap(),
+                &v(1).app(v(6)).app(v(5)),
+                1024,
+            )
+        };
+        let plain = read(source.as_bytes()).unwrap();
+        for s in [
+            source.to_owned(),
+            call(r"api . `\u{69}ndexed` . Mark api.z"),
+            call("F = api.indexed; F.Mark api.z"),
+            call(
+                r"f = \ (Indexed : Unary) -> api.indexed Indexed = api.indexed.Mark Indexed; f api.z",
+            ),
+            source.replace("indexed = Indexed Unary", "A = Unary; indexed = Indexed A"),
+            source.replace("z = Unary.Zero;", "z = Unary.Zero"),
+            source.replace(
+                "indexed = Indexed Unary",
+                r"indexed = (\ (A : $ { 0 }) -> (A -> $ { 0 }) = Indexed A) Unary",
+            ),
+            source.replace(
+                "indexed = Indexed Unary",
+                r"pick = \ (A : $ { 0 }) -> (A -> $ { 0 }) = Indexed A; indexed = pick Unary",
+            ),
+        ] {
+            assert_eq!(run(&s), Ok(()), "{s}");
+        }
+        assert_eq!(
+            read(call("(api.indexed).Mark api.z").as_bytes()).unwrap(),
+            plain
+        );
+
+        for s in [
+            call("(api.indexed api.z).Mark"),
+            source.replace(
+                "fixed = Fixed Unary; indexed = Indexed Unary",
+                "fixed = Indexed Unary; indexed = Fixed Unary",
+            ),
+        ] {
+            assert_eq!(run(&s), Err(IllTyped));
+            let error = read(s.as_bytes()).unwrap_err();
+            assert_eq!(&s[error.range], "Mark");
+        }
+    }
+
+    #[test]
+    fn fields_are_local_to_the_literal_and_all_must_check() {
+        use super::read;
+        let source = "U = #{ Z; }; api = &{ T = U; z = T.Z; }; api.z";
+        let replace = |s: &str| source.replace("api.z", s);
+        let original = read(source.as_bytes()).unwrap();
+        assert_eq!(
+            original,
+            read(b"U = #{ Z; }; T : $ { 0 } = U; z : U = T.Z; z").unwrap()
+        );
+        assert!(read(replace("z = U.Z; api.z").as_bytes()).is_ok());
+        let shadowed = b"U = #{ Z; }; V = #{ Z; }; T = U; api = &{ T = V; z = T.Z; }; api.z";
+        let explicit = b"U = #{ Z; }; V = #{ Z; }; T = U; X = V; z = V.Z; z";
+        assert_eq!(read(shadowed).unwrap(), read(explicit).unwrap());
+        for (s, key) in [
+            (replace("z"), "z"),
+            (replace("api.Missing"), "Missing"),
+            (
+                String::from("U = #{ Z; }; api = &{ bad = U.Z U; }; U.Z"),
+                "bad",
+            ),
+            (
+                String::from("U = #{ Z; }; api = &{ T = U; z = T.Z; }; V = #{ K : U; }; U.Z"),
+                "V",
+            ),
+            (replace(r"f = \ (api : U) -> U = api.z; api.z"), "z"),
+            (
+                source.replace("z = T.Z;", r"z = T.Z; `\u{7a}` = U.Z;"),
+                r"`\u{7a}`",
+            ),
+            (source.replace("T = U; z = T.Z;", "z = T.Z; T = U;"), "T"),
+            (source.replace("z = T.Z;", "z = T.Z; bad = U.Z U;"), "bad"),
+            (source.replace("api.z", "bad = U.Z U; api.z"), "bad"),
+        ] {
+            let error = read(s.as_bytes()).unwrap_err();
+            assert_eq!(&s[error.range], key, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_projected_witness_keeps_the_requested_family() {
+        let unit = SOURCE
+            .replace("proof :", "api = &{ F = Same Unary Unary.Zero; }; proof :")
+            .replace("Same.Refl Unary Unary.Zero;", "api.F.Refl;");
+        assert!(check(unit.as_bytes(), Zero, 1024).is_ok());
+        assert_eq!(check(unit.as_bytes(), Successor, 1024), Err(WrongClaim));
+        let bad = unit.replace(
+            "F = Same Unary Unary.Zero",
+            "F = Same Unary (Unary.Next Unary.Zero)",
+        );
+        assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(IllTyped));
     }
 
     #[test]

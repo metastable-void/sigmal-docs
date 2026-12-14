@@ -60,6 +60,8 @@ sed 's/^proof :/apply = \\ (f : Unary -> Unary) (x : Unary) -> Unary = f x; proo
 s/identity Unary Unary.Zero/apply (identity Unary) Unary.Zero/' "$source_unit" > higher.sigmal
 sed 's/^identity =/choose = \\ (_ : Unary) -> (Unary -> $ { 0 }) = Same Unary Unary.Zero; identity =/
 s/Same\.Refl Unary Unary.Zero;/(choose Unary.Zero).Refl;/' "$source_unit" > choose-proof.sigmal
+sed 's/^proof :/api = \&{ F = Same Unary Unary.Zero; }; proof :/
+s/Same\.Refl Unary Unary.Zero;/api.F.Refl;/' "$source_unit" > projected-proof.sigmal
 sed 's/^proof :/pick = \\ (x : Unary) (y : Unary) -> Unary = x; proof :/
 s/identity Unary Unary.Zero/pick Unary.Zero (Unary.Next Unary.Zero)/' "$source_unit" > capture.sigmal
 sed 's/^atZero = /atZero = (/; s/f Unary.Zero;$/f Unary.Zero);/
@@ -172,6 +174,7 @@ for order in zeroFirst nextFirst; do
     check_proof successor one accepted
     emit_identity higher higher.sigmal accepted 8
     emit_identity selectedProof choose-proof.sigmal accepted 8
+    emit_identity projectedProof projected-proof.sigmal accepted 8
     emit_identity capture capture.sigmal accepted 8
     emit_identity bareLambda "$examples/lambda-proof.sigmal" accepted 8
     emit_identity groupedLambda grouped.sigmal accepted 8
@@ -668,13 +671,16 @@ sed 's/(Fixed Unary z)\.Mark/Fixed.Mark Unary z/; s/J\.Mark z/Indexed.Mark Unary
 ./read-identity < explicit-mark.sigmal > explicit-mark.term
 cmp reading.term explicit-mark.term
 sed 's/J\.Mark z/(Indexed Unary z).Mark/' "$qualified" > indexed-mark.sigmal
-if ./read-identity < indexed-mark.sigmal > bad.term 2> bad.error; then
-    printf 'Carried a receiver index into a constructor field\n' >&2
-    exit 1
-fi
-test ! -s bad.term
-grep -F 'receiver supplies an index' bad.error >/dev/null
-test "$(./read-identity --derive < indexed-mark.sigmal)" = invalid
+reject_receiver_index() {
+    if ./read-identity < "$1" > bad.term 2> bad.error; then
+        printf 'Carried a receiver index into a constructor field in %s\n' "$1" >&2
+        exit 1
+    fi
+    test ! -s bad.term
+    grep -F 'receiver supplies an index' bad.error >/dev/null
+    test "$(./read-identity --derive < "$1")" = invalid
+}
+reject_receiver_index indexed-mark.sigmal
 sed 's/^J : Unary -> [$] { 0 }/J : Unary -> $ { 1 }/' "$qualified" > wrong-alias.sigmal
 emit wrongAlias wrong-alias.sigmal
 cat >> SourceRun.agda <<'AGDA'
@@ -699,6 +705,103 @@ cat >> SourceRun.agda <<'AGDA'
 
   check-alias : checkReadingAt 4 wrongAlias atZero ≡ ready rejected
   check-alias = refl
+AGDA
+projected=$examples/projected-constructors.sigmal
+check_table projected "$projected" 6
+sed 's/^api = .*/F : Unary -> $ { 0 } = Fixed Unary; I : Unary -> $ { 0 } = Indexed Unary; z : Unary = Unary.Zero;/
+s/api\.fixed/F/g; s/api\.indexed/I/g; s/api\.z/z/g' "$projected" > projected-locals.sigmal
+./read-identity < projected-locals.sigmal > projected-locals.term
+cmp reading.term projected-locals.term
+sed 's/fixed = Fixed Unary; indexed = Indexed Unary/fixed = Indexed Unary; indexed = Fixed Unary/
+s/^p : Fixed /p : Indexed /' "$projected" > swapped-fields.sigmal
+reject_receiver_index swapped-fields.sigmal
+sed '/^p : /d' swapped-fields.sigmal > swapped-call.sigmal
+check_table swappedCall swapped-call.sigmal 6
+cat >> SourceRun.agda <<'AGDA'
+  projected-call : checkReadingAt 6 projected atZero ≡ ready accepted
+  projected-call = refl
+
+  swapped-result : checkReadingAt 6 swappedCall (App (App (var 3) (var 6)) (var 5)) ≡ ready accepted
+  swapped-result = refl
+  wrong-export : checkReadingAt 6 swappedCall atZero ≡ ready rejected
+  wrong-export = refl
+
+  module ThroughRecord where
+    import RawTerms true as R
+    import RawConversion true as C
+    import RawTyping true as T
+    import RecordReplay as Test
+    open R using (on; RCons; RNil; Rec; Get)
+    open import TargetEmbedding using (embed)
+    open import FunctionEmbedding using (context)
+
+    -- The fields fixed, indexed and z have keys 0, 1 and 2.
+    row : Nat → R.Term
+    row n = RCons on 0 (R.Pi (R.var n) (C.U 0))
+             (RCons on 1 (R.Pi (R.var (suc n)) (C.U 0))
+             (RCons on 2 (R.var (suc (suc n))) (RNil on)))
+
+    -- Replace the three locals in the emitted body by projections of api.
+    fields : R.Sub
+    fields 0 = Get on 2 (R.var 0)
+    fields 1 = Get on 1 (R.var 0)
+    fields 2 = Get on 0 (R.var 0)
+    fields (suc (suc (suc i))) = R.var (suc i)
+
+    -- Changing the context can change api.indexed. The emitted body must
+    -- still check at the concrete family in every context.
+    tryMark : Term → T.Context → List Test.Verdict
+    tryMark rest Δ = atType (R.App (R.var 2) (R.var 7)) ∷ atType (fields 1) ∷ []
+      where
+        atType : R.Term → Test.Verdict
+        atType family = Test.replay 8 Δ (R.App family (fields 0)) (R.sub fields (embed rest))
+
+    -- Keep the three source lets. Store z first to test selection by key.
+    compareChoices : Tables.Installed → Term → Result (List (List Test.Verdict))
+    compareChoices (installed (0 ∷ 2 ∷ 1 ∷ []) Γ) (Let A a (Let B b (Let Z seed rest))) =
+      ready (tryMark rest (T.local Δ api (pack 2 1)) ∷ tryMark rest (T.local Δ api (pack 1 2)) ∷
+             tryMark rest (T.param Δ api) ∷ [])
+      where
+        Δ = context Γ
+        api = row 6
+        pack : Nat → Nat → R.Term
+        pack i j = R.Let (embed A) (embed a) (R.Let (embed B) (embed b)
+          (R.Let (embed Z) (embed seed) (Rec on (2 ∷ 0 ∷ 1 ∷ []) (row 9)
+            (R.var 0 R.▹ R.var i R.▹ R.var j R.▹ R.end))))
+    compareChoices _ _ = invalid
+
+    bothTypes = Test.accepted ∷ Test.accepted ∷ []
+    concreteOnly = Test.accepted ∷ Test.rejected ∷ []
+    visible-swapped-abstract : (Tables.derive 6 nil (Reading.declarations projected)
+      FamilyConstructors.>>= λ t → compareChoices t (Reading.body projected)) ≡
+      ready (bothTypes ∷ concreteOnly ∷ concreteOnly ∷ [])
+    visible-swapped-abstract = refl
+
+    -- An opaque projection cannot reduce to a declared family with arguments.
+    open import ProjectionIdentity using (Blocked; follow; still)
+    noFamilyHead : ∀ {k r t} → Blocked r → C.Steps (Get on k r) t → C.Neutral t → C.Empty
+    noFamilyHead h ps q with follow h ps
+    ... | still _ with q
+    ...   | ()
+
+    -- An abstract record can supply its own builder at a dependent field type.
+    factory : Nat → R.Term
+    factory n = RCons on 0 (R.Pi (R.var n) (C.U 0))
+                  (RCons on 1 (R.Pi (R.var (suc n)) (R.App (R.var 1) (R.var 0))) (RNil on))
+    instanceAt : Tables.Installed → Result Test.Verdict
+    instanceAt (installed (0 ∷ 2 ∷ 1 ∷ []) Γ) = ready (Test.replay 4 (context Γ) (factory 6)
+      (Rec on (0 ∷ 1 ∷ []) (factory 6)
+       (R.App (R.var 1) (R.var 6) R.▹ R.App (R.var 0) (R.var 6) R.▹ R.end)))
+    instanceAt _ = invalid
+    concrete-builder : (Tables.derive 6 nil (Reading.declarations projected)
+      FamilyConstructors.>>= instanceAt) ≡ ready Test.accepted
+    concrete-builder = refl
+
+    inputs = T.param (T.param (T.param T.nil (C.U 0)) (factory 0)) (R.var 1)
+    invoke : Nat → R.Term
+    invoke k = R.App (Get on k (R.var 1)) (R.var 0)
+    explicit-builder : Test.replay 2 inputs (invoke 0) (invoke 1) ≡ Test.accepted
+    explicit-builder = refl
 AGDA
 receiver=$examples/computed-receiver.sigmal
 check_table chosen "$receiver" 6

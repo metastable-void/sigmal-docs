@@ -487,7 +487,7 @@ A client can project `.std.core.prelude.Int` directly or open the whole record w
 
 #### Checking the first prelude from a client
 
-For any parameter `p : Prelude`, the ordinary projection rule gives `p.NatSym : p.Nat -> p.Sym`. At the standard prelude, the checked interface must also expose what those fields denote. An opaque record of type `Prelude` leaves `p.Nat` unknown. A provider writing a record literal can check it against `Prelude` to retain the declared field dependencies. [Record synthesis and checking](core/syntax.md#inferring-a-record-values-type)
+For any parameter `p : Prelude`, the ordinary projection rule gives `p.NatSym : p.Nat -> p.Sym`. At the standard prelude, the checked interface must also expose what those fields denote. An opaque record of type `Prelude` leaves `p.Nat` unknown. Likewise, `p.Bool : $ { 0 }` alone gives no constructor named `True`. Checking `p.Bool.True` requires a [visible family with that constructor](core/matches.md#selecting-a-family-from-a-record). The profile separately requires the standard `Bool`. A provider writing a record literal can check it against `Prelude` to retain the declared field dependencies. [Record synthesis and checking](core/syntax.md#inferring-a-record-values-type)
 
 For example, a function over an arbitrary `p : Prelude` can return `p.unit` at type `p.Unit`. Returning `{}` there would require `p.Unit` to convert to the profile’s unit type. Likewise, the field declaration `Bool : $ { 0 }` alone gives the function no constructor to select with `p.Bool.True`.
 

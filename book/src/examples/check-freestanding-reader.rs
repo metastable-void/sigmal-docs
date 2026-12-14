@@ -151,7 +151,11 @@ pub extern "C" fn check_levels() {
     assert_eq!(check(mixed, Zero, 1024), Err(Declarations));
 
     let qualified = include_str!("qualified-constructors.sigmal");
-    for source in [qualified, include_str!("computed-receiver.sigmal")] {
+    for source in [
+        qualified,
+        include_str!("computed-receiver.sigmal"),
+        include_str!("projected-constructors.sigmal"),
+    ] {
         let reading = sigmal_reader::read(source.as_bytes()).unwrap();
         assert_eq!(
             unsafe {

@@ -181,31 +181,31 @@ impl Budget {
             .ok_or(IllTyped)?;
         // The first constructor immediately follows the checked family.
         *i = i.checked_sub(offset + 1).ok_or(IllTyped)?;
-        let call = self.quote(receiver)?;
+        let call = self.quote(&receiver)?;
         let checked = self.infer(ctx, &call)?;
-        let annotation = self.quote(ty)?;
+        let annotation = self.quote(&ty)?;
         let body = call.relocate(0, 0, 1, self)?;
         let _ = site.expansion.set((annotation, body));
         self.at = enclosing;
         Ok(checked)
     }
 
-    fn quote(&mut self, value: Normal) -> Result<Term> {
+    fn quote(&mut self, value: &Normal) -> Result<Term> {
         self.step()?;
         Ok(match value {
-            Var(i) => Term::Var(i),
-            U(i) => Term::U(i),
-            App(f, x) => self.quote(*f)?.app(self.quote(*x)?),
-            Pi(a, b) => Term::pi(self.quote(*a)?, self.quote(*b)?),
+            Var(i) => Term::Var(*i),
+            U(i) => Term::U(i.clone()),
+            App(f, x) => self.quote(f)?.app(self.quote(x)?),
+            Pi(a, b) => Term::pi(self.quote(a)?, self.quote(b)?),
             Lam(ty, body) => {
-                let Pi(domain, result) = *ty else {
+                let Pi(domain, result) = &**ty else {
                     return Err(IllTyped);
                 };
                 let header = Header {
-                    domains: alloc::vec![self.quote(*domain)?],
-                    result: self.quote(*result)?,
+                    domains: alloc::vec![self.quote(domain)?],
+                    result: self.quote(result)?,
                 };
-                Term::Lam(Box::new(header), Box::new(self.quote(*body)?))
+                Term::Lam(Box::new(header), Box::new(self.quote(body)?))
             }
         })
     }
@@ -344,8 +344,15 @@ impl Header {
 }
 
 impl Budget {
-    fn define(&mut self, ctx: &mut Vec<Binding>, Definition(h, body): &Definition) -> Result<()> {
-        let (ty, value) = self.abstraction(ctx, &h.domains, &h.result, body)?;
+    fn define(&mut self, ctx: &mut Vec<Binding>, definition: &Definition) -> Result<()> {
+        let (ty, value) = match definition {
+            Definition::Given(h, body) => self.abstraction(ctx, &h.domains, &h.result, body)?,
+            Definition::Inferred(annotation, body) => {
+                let (ty, value) = self.infer(ctx, body)?;
+                let _ = annotation.set(self.quote(&ty)?);
+                (ty, value)
+            }
+        };
         ctx.push(Binding {
             ty,
             value: Some(value),
@@ -425,7 +432,7 @@ impl Budget {
                 ctx.push(Binding::opaque(ty));
                 installed("param", &callable)?;
             }
-            if unit.has_computed {
+            if unit.needs_inference {
                 let keys = family.constructors.iter().map(|(k, _)| k.clone()).collect();
                 ctx[base - 1].family = Some((params, keys));
             }
@@ -467,10 +474,10 @@ impl Header {
 }
 
 impl Reading {
-    // A printed application loses the dot. Check its boundary before exposing it.
-    pub(super) fn check_receivers(&self) -> super::Checked<()> {
+    // Resolve inferred types and check the parameter boundary before printing.
+    pub(super) fn resolve(&self) -> super::Checked<()> {
         let mut budget = Budget::new(WORK_LIMIT);
-        let through = if self.has_computed {
+        let through = if self.needs_inference {
             None
         } else if let Some(last) = self.qualifications.iter().map(|q| q.family).max() {
             Some(last)
@@ -492,25 +499,28 @@ impl Reading {
             Err(InstallError::Declaration(reason)) => Err(super::Diagnostic {
                 range: budget.at,
                 message: match reason {
-                    Incomplete => "constructor lookup exceeded the fixture work limit".into(),
-                    _ => format!("cannot check this term during constructor lookup ({reason:?})"),
+                    Incomplete => "type inference exceeded the fixture work limit".into(),
+                    _ => format!("cannot check this term while resolving the unit ({reason:?})"),
                 },
             }),
         }
     }
 
     fn resolve_tail(&self, budget: &mut Budget, ctx: &mut Vec<Binding>) -> Result<()> {
-        if !self.has_computed {
+        if !self.needs_inference {
             return Ok(());
         }
-        // Resolve the last computed selection without checking unrelated later bindings.
+        // Check through the last inferred binding or computed selection.
         let body = self.body.computes_receiver();
         let needed = if body {
             self.definitions.len()
         } else {
             self.definitions
                 .iter()
-                .rposition(|Definition(h, v)| h.computes_receiver() || v.computes_receiver())
+                .rposition(|d| match d {
+                    Definition::Given(h, v) => h.computes_receiver() || v.computes_receiver(),
+                    Definition::Inferred(..) => true,
+                })
                 .map_or(0, |i| i + 1)
         };
         let spans = &self.spans[self.declarations.len()..];

@@ -1,0 +1,8 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Fixed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{ Mark; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+api = &{ fixed = Fixed Unary; indexed = Indexed Unary; z = Unary.Zero; };
+p : Fixed Unary api.z = (api.fixed api.z).Mark;
+api.indexed.Mark api.z
