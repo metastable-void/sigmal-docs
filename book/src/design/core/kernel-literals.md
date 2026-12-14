@@ -115,7 +115,22 @@ isOne (gcd n q)
 
 This condition suffices because the zero branch returns false and the successor branch uses only the result of `isOne`. It is necessary because a caller can choose `Int.Nonnegative n` for every `n`. Under that condition the Agda proof shows that the test accepts exactly the pairs with a positive denominator and coprime magnitudes. A public `gcd` still has to return the [greatest common divisor](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor).
 
-The term check leaves `gcd` as a parameter. The remaining work is to link a checked implementation such as [Euclid’s algorithm](well-founded-recursion.md#euclids-algorithm) and show that the expanded matches and calls compute the result used in the arithmetic proof.
+#### Computing the rational test
+
+For −1/2 the signed payload is `NegativeStep 0`. Its magnitude is 1. At denominator 2 the match binds the predecessor 1, but the call must still pass 2. For −2/2 the difference changes the answer. Passing the predecessor tests `gcd 2 1` and admits an unreduced pair.
+
+The [constructor steps](../../examples/ArithmeticSteps.agda) recover both signed branches by key and reuse the two equations of the natural recursor. When inspecting `S k`, the successor branch gets both `k` and the recursive answer. The matches in `valid` and `isOne` ignore that answer. Their reductions need no hypothesis about its value.
+
+The [evaluation proof](../../examples/RationalEvaluation.agda) starts with the checked predicate. With `gcd` still a parameter, it gives two results.
+
+| Denominator | Expression reached |
+| --- | --- |
+| `Zero` | `Bool.False` for any numerator |
+| `S k` | `isOne (gcd m (S k))`, where `m` is the numeral for the signed numerator’s magnitude |
+
+There is no equation for an unknown function. After substituting a definition, a reduction of the call to a numeral suffices to finish the second case. The proof checks zero, one and every number of the form `S (S j)` separately. Only one produces `Bool.True`.
+
+The constant-one example above uses an ordinary checked function in the same slot. Its test reduces to true at 2/4 and false at −1/0. A proof that the actual implementation returns the mathematical gcd must come from the implementation itself.
 
 ### When two signed pairs represent the same rational
 
