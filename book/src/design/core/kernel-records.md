@@ -417,6 +417,10 @@ We can test the same conversion in the finite function checker. In the common ke
 
 The lambda has type `D a → D a`. If the keys convert, so do the two function types. Conversely, if the lambda checks at the displayed type, uniqueness of typing and [product conversion](kernel.md#what-conversion-of-two-products-tells-the-checker) give conversion of `D a` and `D b` under the argument binder. As `D` is an [assumed function](kernel.md#comparing-applications-of-an-assumed-function), its arguments must convert. Removing the two fresh bindings recovers conversion of the keys in the original context.
 
+In the [package example](../checked-interfaces.md#reading-a-private-slot-in-the-claim-or-evidence), the checker tests `λ (r : D c). r` against `D a → D b`. Its written key `c` can come from a third slot. The inferred type is `D c → D c`. Product conversion now gives two comparisons. The domain requires `c` to convert to `a`, and the result under the binder requires `c` to convert to `b`. The proof `Written.necessary` recovers both field comparisons in one shared key context. Conversely, `Written.accepts` derives the claimed typing when both comparisons succeed.
+
+If a [caller requests](../checked-interfaces.md#a-caller-with-a-different-numbering) `D x → D y`, compare the advertised type `D a → D b` with that request after the original proof checks. The caller supplies `x` and `y` independently. The checker represents all five keys in one context, giving each distinct site one variable. The same product argument shows that the caller can use the proof exactly when `a` converts to `x` and `b` converts to `y`. The fixture uses the kernel’s ordinary conversion test for this comparison.
+
 This proves agreement with the record checker for this shape. A definition that ignores its key could make `D a` and `D b` convert for any two keys. The proof keeps `D` abstract and supplies no general representation of whole records.
 
 ### Comparing records with a reduction limit

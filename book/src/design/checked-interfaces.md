@@ -672,7 +672,7 @@ The client offers the identity function between two record types. The first two 
 
 The [replay script](../examples/check-identity-source.sh) compares the generated keys, runs the [record checker](../examples/RecordKeyReplay.agda) for both columns, and checks the [identity function with an abstract type family](core/kernel-records.md#returning-a-record-unchanged). In all eight cases the function checks exactly when the record types agree.
 
-The Rust tests also try to give one logical unit two different dependencies. The check fails even when both dependencies forward the same site and have identical bytes. This fixture assumes the resolver supplies the correct declarations and selections. It covers only the package shapes above.
+The Rust tests also try to give one logical unit two different dependencies. The check fails even when both dependencies forward the same site and have identical bytes. The fixture assumes the resolver supplies the correct declarations and selections. It also handles [a claim that uses private slots directly](#reading-a-private-slot-in-the-claim-or-evidence).
 
 #### Which declaration supplied a re-exported key?
 
@@ -687,7 +687,45 @@ If B writes a direct reference to an import, its body records both the import po
 
 The [Rust test](../examples/proof-sites.rs) keeps every package byte, logical unit and dependency edge fixed across the two snapshots. Each selection gives the same keys as the corresponding direct reference. Trying to use both selections for B in one snapshot fails.
 
-Reading slot 7 from the bytes tells the checker which occurrences must agree. Identifying the declaration behind that slot requires independent evidence. A cache that records only the package digests and the graph of units would miss this change.
+Within this package’s single numbering, every use of slot 7 must agree. Identifying the declaration behind that slot requires independent evidence. A cache that records only the package digests and the graph of units would miss this change.
+
+#### Reading a private slot in the claim or evidence
+
+A package exports four aliases for two record types from a library. Each record type has one field of type `U 0`. The resolver has independently checked which library declaration supplies each key. The reader can now [recover the package’s numbering](core/symbols.md#recovering-the-meaning-of-a-private-slot) without knowing the slot numbers in advance.
+
+| Definition in order | Source of the field key | Slot in the encoded record |
+| --- | --- | --- |
+| First | Library site A | 7 |
+| Second | Library site B | 9 |
+| Third | Library site A | 3 |
+| Fourth | Library site A | 5 |
+
+The [Rust fixture](../examples/proof-sites.rs) reads the slots from the definitions. It checks every definition, including any that the claim never uses. One slot cannot represent both A and B. A direct import reference must select the pinned declaration and contributes no private slot. The reader rebuilds the package and checks every byte, including the field types, import digests and lambda body.
+
+Write `R(n)` for the record whose field key uses slot `n`. The package claims `R(a) → R(b)` and offers `λ (r : R(c)). r`. All three slots must have meanings in the table just checked. A slot used only in the claim or the evidence leaves replay incomplete, even if a dependency uses that number.
+
+| Claim | Lambda input | [Replay](../examples/check-identity-source.sh) |
+| --- | --- | --- |
+| `R(7) → R(3)` | `R(5)` | Accept. All three slots denote A. |
+| `R(7) → R(3)` | `R(9)` | Reject. Both ends of the claim require A, but the lambda uses B. |
+| `R(9) → R(3)` | `R(5)` | Reject. The input requires B. |
+| `R(7) → R(9)` | `R(5)` | Reject. The result requires B. |
+
+The [typing proof](core/kernel-records.md#returning-a-record-unchanged) uses the three resolved keys. The last three rows fail before the checker considers the caller’s request.
+
+#### A caller with a different numbering
+
+Keep the successful first row. The caller reads another encoding of the library in which slot 7 denotes A and slot 5 denotes B. Slot 5 in the proof package denotes A. Comparing the numbers directly would give the wrong answer.
+
+| Requested type in the caller’s numbering | Resolved request | Can the caller use the proof? |
+| --- | --- | --- |
+| `R(7) → R(7)` | A to A | Yes |
+| `R(5) → R(7)` | B to A | No. The domain differs. |
+| `R(7) → R(5)` | A to B | No. The result differs. |
+
+The [test](../examples/proof-sites.rs) also keeps the proof package’s bytes fixed and changes the independently checked sources in a new resolver snapshot. If all four definitions now select B, the identity still checks for the record keyed by B. A caller asking for the identity on the record keyed by A gets a [claim mismatch](#checking-the-theorem-the-caller-asked-for). If instead only the fourth declaration changes to a fresh introduction, the lambda’s input type changes and the proof itself fails.
+
+This experiment assumes one numbering per package and independent evidence for the sources of the keys. Splitting the table after discovering a conflict would let the same slot stand for two sites. Version 1 alone still lacks the evidence to replay these local references.
 
 #### Which claims did replay check?
 

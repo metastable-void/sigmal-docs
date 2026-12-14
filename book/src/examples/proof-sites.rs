@@ -1,5 +1,6 @@
 //! Local field names in a pinned graph of one-field types and transparent re-exports.
 use super::*;
+use std::collections::BTreeMap;
 
 fn u(i: u64) -> Item {
     node(2, vec![Uint(i)])
@@ -16,6 +17,19 @@ fn identity(domain: Item) -> Item {
 fn record(key: Item) -> Item {
     node(7, vec![Array(vec![Array(vec![key, u(0)])])])
 }
+fn claim_and_body([a, b, c]: [u64; 3]) -> (Item, Item) {
+    (arrow(record(local(a)), record(local(b))), identity(record(local(c))))
+}
+
+fn field_slot(t: &Item) -> Checked<u64> {
+    const OUTSIDE: &str = "outside the one-field local key fixture, so replay is incomplete";
+    let [Uint(7), fields] = list(t)? else { return Err(OUTSIDE.into()) };
+    let [field] = list(fields)? else { return Err(OUTSIDE.into()) };
+    let [key, _] = list(field)? else { return Err(OUTSIDE.into()) };
+    let [Uint(3), Uint(slot)] = list(key)? else { return Err(OUTSIDE.into()) };
+    Ok(*slot)
+}
+
 fn export(body: Item) -> Item {
     Array(vec![u(1), body])
 }
@@ -73,11 +87,12 @@ struct View<'a> {
     unit: u32,
     wire: &'a [u8],
     exports: Vec<Origin>,
+    proof_keys: Option<[Origin; 3]>,
 }
 
 #[derive(Default)]
 struct Snapshot<'a> {
-    plans: std::collections::BTreeMap<u32, Plan>,
+    plans: BTreeMap<u32, Plan>,
     done: Vec<View<'a>>,
 }
 
@@ -94,6 +109,49 @@ impl<'a> Snapshot<'a> {
         imports: &[usize],
         definitions: &[(Source, Option<u64>)],
     ) -> Checked<usize> {
+        self.install(wire, unit, imports, definitions, None)
+    }
+
+    // The resolver pins the source of each key independently of its private spelling.
+    fn recover(
+        &mut self,
+        wire: &'a [u8],
+        unit: u32,
+        imports: &[usize],
+        sources: &[Source],
+    ) -> Checked<usize> {
+        let package = decode(wire)?;
+        let [_, _, _, _, _, Array(defs), claim, body] = list(&package)? else {
+            return Err("package header expected".into());
+        };
+        if defs.len() != sources.len() {
+            return Err("definition count differs from its pin".into());
+        }
+        let mut definitions = Vec::new();
+        for (&source, def) in sources.iter().zip(defs) {
+            let [_, t] = list(def)? else { return Err("transparent definition expected".into()) };
+            let slot = match list(t)? {
+                [Uint(16), Uint(_), Uint(_)] if matches!(source, Via(..)) => None,
+                _ => Some(field_slot(t)?),
+            };
+            definitions.push((source, slot));
+        }
+        let proof_keys = match (list(claim)?, list(body)?) {
+            ([Uint(2), Uint(1)], [Uint(2), Uint(0)]) => None,
+            ([Uint(3), a, b], [Uint(4), c, _]) => Some([field_slot(a)?, field_slot(b)?, field_slot(c)?]),
+            _ => return Err("identity claim and lambda expected".into()),
+        };
+        self.install(wire, unit, imports, &definitions, proof_keys)
+    }
+
+    fn install(
+        &mut self,
+        wire: &'a [u8],
+        unit: u32,
+        imports: &[usize],
+        definitions: &[(Source, Option<u64>)],
+        proof_keys: Option<[u64; 3]>,
+    ) -> Checked<usize> {
         let parents = imports.iter().map(|i| self.get(*i)).collect::<Checked<Vec<_>>>()?;
         let plan = Plan {
             imports: parents.iter().map(|p| p.unit).collect(),
@@ -103,7 +161,7 @@ impl<'a> Snapshot<'a> {
             return Err("conflicting pins for one logical unit".into());
         }
 
-        let mut slots = std::collections::BTreeMap::new();
+        let mut slots = BTreeMap::new();
         let mut bodies = Vec::new();
         let mut exports = Vec::new();
         for (owner, &(source, slot)) in definitions.iter().enumerate() {
@@ -128,12 +186,20 @@ impl<'a> Snapshot<'a> {
             exports.push(site);
         }
         let inputs: Vec<_> = parents.iter().map(|p| p.wire).collect();
-        if wire != package(&inputs, bodies, u(1), u(0)) {
+        // Reconstruct every byte, including the field types, import selections and lambda body.
+        let (claim, evidence) = proof_keys.map_or_else(|| (u(1), u(0)), claim_and_body);
+        if wire != package(&inputs, bodies, claim, evidence) {
             return Err("package differs from its pin".into());
         }
+        // Claim and evidence use only slots established by this package's declarations.
+        let lookup = |n| slots.get(&n).copied().ok_or_else(|| missing_site(n));
+        let proof_keys = match proof_keys {
+            Some([a, b, c]) => Some([lookup(a)?, lookup(b)?, lookup(c)?]),
+            None => None,
+        };
         let index = self.done.len();
         self.plans.entry(unit).or_insert(plan);
-        self.done.push(View { unit, wire, exports });
+        self.done.push(View { unit, wire, exports, proof_keys });
         Ok(index)
     }
 
@@ -144,6 +210,12 @@ impl<'a> Snapshot<'a> {
         }
         Ok([*left.exports.first().ok_or("no such export")?, *right.exports.first().ok_or("no such export")?])
     }
+}
+
+fn annotated(input: &[u8], slots: &[u64], keys: [u64; 3]) -> Vec<u8> {
+    let (claim, evidence) = claim_and_body(keys);
+    let defs = slots.iter().map(|n| export(record(local(*n)))).collect();
+    package(&[input], defs, claim, evidence)
 }
 
 pub(super) fn checks() {
@@ -180,6 +252,83 @@ pub(super) fn checks() {
             x.unit, x.owner, y.unit, y.owner
         );
     }
+
+    // The caller takes both keys from its own checked encoding of unit 3.
+    let check = |name: &str, wire: &[u8], sources: &[Source], input: usize, output: usize| {
+        let mut reader = Snapshot::default();
+        let parent = reader.recover(&lib, 3, &[], &[Here, Here]).unwrap();
+        let root = reader.recover(wire, 10, &[parent], sources).unwrap();
+        let [a, b, c] = reader.get(root).unwrap().proof_keys.unwrap();
+        let caller = reader.recover(&alias, 3, &[], &[Here, Here]).unwrap();
+        let exports = &reader.get(caller).unwrap().exports;
+        let site = |s: Origin| format!("(site {} {})", s.unit, s.owner);
+        println!("  {name} = written {} {} {} {} {}",
+            site(a), site(b), site(c), site(exports[input]), site(exports[output]));
+    };
+
+    // Slots 7, 3 and 5 denote the first site. Only 9 denotes the second.
+    let sources = [Via(0, 0), Via(0, 1), Via(0, 0), Via(0, 0)];
+    let proof = |keys| annotated(&lib, &[7, 9, 3, 5], keys);
+    let same = proof([7, 3, 5]);
+    check("aliasBody", &same, &sources, 0, 0);
+    check("wrongBody", &proof([7, 3, 9]), &sources, 0, 0);
+    check("wrongInput", &proof([9, 3, 5]), &sources, 0, 0);
+    check("wrongOutput", &proof([7, 9, 5]), &sources, 0, 0);
+    check("otherInput", &same, &sources, 1, 0);
+    check("otherOutput", &same, &sources, 0, 1);
+    check("otherProof", &same, &[Via(0, 1); 4], 0, 0);
+    check("freshBody", &same, &[Via(0, 0), Via(0, 1), Via(0, 0), Here], 0, 0);
+}
+
+#[test]
+fn only_observed_slots_can_supply_the_claim_or_lambda() {
+    let lib = library([7, 8]);
+    let root = annotated(&lib, &[4, 5], [4, 5, 4]);
+    let only_in_lambda = annotated(&lib, &[4, 5], [4, 5, 7]);
+    let only_in_claim = annotated(&lib, &[4, 5], [7, 5, 4]);
+    let forward = forwarding(&root, 1);
+
+    for n in [0, 1] {
+        let mut pins = Snapshot::default();
+        let parent = pins.recover(&lib, 1, &[], &[Here, Here]).unwrap();
+        let sources = [Via(0, 0), Via(0, n)];
+        let checked = pins.recover(&root, 2, &[parent], &sources).unwrap();
+        let [a, b, c] = pins.get(checked).unwrap().proof_keys.unwrap();
+        assert_eq!(a, c);
+        assert_eq!(a == b, n == 0);
+
+        // Another package's slot 7 cannot settle this package's claim or evidence.
+        for unbound in [&only_in_claim, &only_in_lambda] {
+            assert_eq!(pins.recover(unbound, 2, &[parent], &sources).unwrap_err(), missing_site(7));
+        }
+        // When n = 1 the final identity fails, but a client can still use the second declaration.
+        let via = pins.recover(&forward, 3, &[checked], &[Via(0, 1)]).unwrap();
+        assert_eq!(pins.get(via).unwrap().exports, [b]);
+    }
+}
+
+#[test]
+fn recovery_checks_unused_definitions_and_the_entire_wire() {
+    let lib = library([0, 1]);
+    let root = annotated(&lib, &[7, 7], [7; 3]);
+    let direct = forwarding(&lib, 0);
+    let mut pins = Snapshot::default();
+    let parent = pins.recover(&lib, 3, &[], &[Here, Here]).unwrap();
+    assert_eq!(pins.recover(&root, 4, &[parent], &[Via(0, 0)]).unwrap_err(), "definition count differs from its pin");
+    assert_eq!(pins.recover(&root, 4, &[parent], &[Via(0, 0), Via(0, 1)]).unwrap_err(), "one slot has two origins");
+    assert_eq!(pins.recover(&direct, 4, &[parent], &[Via(0, 1)]).unwrap_err(), "package differs from its pin");
+
+    let unsupported = client(&lib, &lib);
+    let err = pins.recover(&unsupported, 4, &[parent, parent], &[]).unwrap_err();
+    assert!(err.contains("incomplete"));
+
+    let mut wrong = decode(&root).unwrap();
+    let Array(parts) = &mut wrong else { unreachable!() };
+    parts[7] = node(4, vec![record(local(7)), u(0)]);
+    let forged = bytes(&wrong);
+    assert_eq!(pins.recover(&forged, 4, &[parent], &[Via(0, 0); 2]).unwrap_err(), "package differs from its pin");
+    let valid = pins.recover(&root, 4, &[parent], &[Via(0, 0); 2]).unwrap();
+    assert_eq!(pins.get(valid).unwrap().proof_keys, Some([Origin { unit: 3, owner: 0 }; 3]));
 }
 
 #[test]

@@ -224,6 +224,7 @@ module PinnedImports where
   import LocalSiteReplay as Local
   import SiteBindings as Bindings
   import RecordIdentity as Identity
+  open import Agda.Builtin.Maybe using (Maybe; just; nothing)
   import RecordFieldComparison as Field
   import ClosedSymbols as Key
   open Local.Owner Nat Nat Local.Anchor using (Origin; at)
@@ -233,6 +234,14 @@ module PinnedImports where
 
   data Check : Set where
     outcomes : Bool → Field.Attempt Bool → Field.Attempt Bool → FunctionNormalization.Outcome → Check
+    annotation : Field.Attempt Bool → Field.Attempt Bool →
+                 FunctionNormalization.Outcome → Maybe FunctionNormalization.Outcome → Check
+
+  written : Origin → Origin → Origin → Origin → Origin → Check
+  written a b c x y = annotation R.Proof.Domain.result R.Proof.Result.result R.replay R.client
+    where
+    module R = Identity.Written Bindings.sameOrigin (Key.local a) (Key.local b) (Key.local c)
+      (Key.local x) (Key.local y)
 
   compareSites : Origin → Origin → Check
   compareSites x y = outcomes R.verdict R.result R.combined R.replay
@@ -241,6 +250,8 @@ module PinnedImports where
 
   samePath differentUnits direct renumbered differentOwners : Check
   repackedFirst repackedSecond repackedApart : Check
+  aliasBody wrongBody wrongInput wrongOutput : Check
+  otherInput otherOutput otherProof freshBody : Check
 AGDA
 ./proof-package --site-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
@@ -271,6 +282,31 @@ cat >> SourceRun.agda <<'AGDA'
 
   still-distinct : repackedApart ≡ distinct
   still-distinct = refl
+
+  three-aliases : aliasBody ≡ annotation (Field.done true) (Field.done true) accepted (just accepted)
+  three-aliases = refl
+
+  changed-annotation : wrongBody ≡ annotation (Field.done false) (Field.done false) rejected nothing
+  changed-annotation = refl
+
+  changed-input : wrongInput ≡ annotation (Field.done false) (Field.done true) rejected nothing
+  changed-input = refl
+
+  changed-output : wrongOutput ≡ annotation (Field.done true) (Field.done false) rejected nothing
+  changed-output = refl
+
+  valid-elsewhere = annotation (Field.done true) (Field.done true) accepted (just rejected)
+  other-domain : otherInput ≡ valid-elsewhere
+  other-domain = refl
+
+  other-codomain : otherOutput ≡ valid-elsewhere
+  other-codomain = refl
+
+  other-site : otherProof ≡ valid-elsewhere
+  other-site = refl
+
+  new-introduction : freshBody ≡ annotation (Field.done false) (Field.done false) rejected nothing
+  new-introduction = refl
 
 module Premises where
   given function guessed narrowed omitted zeroUse oneUse : Reading
