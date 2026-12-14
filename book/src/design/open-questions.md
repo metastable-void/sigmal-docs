@@ -31,7 +31,7 @@ Should `(i : Nat) -> (j : Nat) -> $ { f i j }` check for an arbitrary static `f 
 
 One option is to reuse the [joint bound for record fields](core/kernel-records.md#a-level-depending-on-two-stored-fields) for the whole product. The type must keep the two arguments in order. Partial application at `i` must still give the inner product its own level. For example, take `f 0 j = 0` and `f (S k) j = j`. The whole product would need ω, while its first row needs only level 1. A rule would have to preserve conversion when substitution removes a binder or reduces a bound to ω. Moving a successor through a supremum can change the level.
 
-The [formation experiment](core/universes.md#checking-a-dependent-call-at-a-joint-level) checks this proposal for natural arguments and finite universe indices. It proves that substitution preserves typing, including when a symbolic level becomes finite or reduces to ω. An [unused argument](core/universes.md#an-unused-argument-outside-a-joint-bound) can surround a joint bound. Should the first profile admit the two-argument rule? The proof leaves open how to handle three live arguments and how the rule interacts with general type aliases and dependent domains.
+The [formation experiment](core/universes.md#checking-a-dependent-call-at-a-joint-level) covers [any finite sequence of natural arguments](core/universes.md#when-three-or-more-arguments-matter) ending in a finite universe expression. It checks partial application and proves that substitution preserves typing, including when a symbolic level becomes finite or reduces to ω. Should the first profile admit this rule? Its interaction with general type aliases and dependent domains remains open.
 
 ### Marking a binder as erased
 

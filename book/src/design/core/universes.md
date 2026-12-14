@@ -259,11 +259,30 @@ The [formation proof](../../examples/ProductFormation.agda) infers a unique leve
 
 Adding an unused argument `m : Nat` before `i` or between `i` and `j` leaves the joint level unchanged. To see whether a level can leave the scope of `m`, the [checker](../../examples/ProductClosure.agda) substitutes zero for `m` to get a candidate level, then brings that level back under a fresh binder. It must recover the original normalized level. The proof shows that if this test succeeds, every argument gives the same level. When the ordinary calculation also applies, both answers agree.
 
-For a counterexample, take `g 0 i j = 0` and `g (S m) i j = f i j` with the mixed `f` above. Consider the type `(m : Nat) -> (i : Nat) -> (j : Nat) -> U (g m i j)`. At zero the inner product has level 1. At one it has an unbounded row. Bringing 1 back under the binder cannot recover the original level. All three arguments matter. The model has no way to represent this bound.
+#### When three or more arguments matter
+
+Consider a family of tables. The first argument selects a table, the second selects a row and the third selects an entry. Use the mixed function `f` above for every table except the first.
+
+```text
+g 0     i j = 0
+g (S m) i j = f i j
+
+(m : Nat) -> (i : Nat) -> (j : Nat) -> U (g m i j)
+```
+
+At `m = 0` the remaining product has level 1. At `m = 1` it has the joint bound over `i` and `j`. In particular, entry `(1, 1, n)` needs level `n + 1`, so no finite level bounds the whole product. Bringing level 1 back under the binder fails the test for an unused argument.
+
+The experiment keeps a symbolic supremum over `m` around the joint bound. It repeats the same calculation for each earlier argument, working from the innermost product out. Each partial application specializes the body of the corresponding product. The arguments stay in their original order.
+
+The [import examples](../../examples/ProductExamples.agda) start with the index `f m (f i j)` for an unknown `f`. The open bound needs all three arguments. Supplying the mixed function gives the example above. Supplying the first projection reduces the index to `m` and the level to ω. Supplying the constant function returning 7 gives level 8.
+
+The [formation proof](../../examples/ProductFormation.agda) compares two ways to test an upper bound. Supply values for every free parameter. For a product ending in `U k`, test the bound against the inferred expression, or ask whether it covers `S k` at every tuple of arguments. `Semantics.allEntries` proves that the two tests agree for any finite number of natural arguments.
+
+In the table example every entry has a finite level, so ω covers them all. The entries `(1, 1, n)` rule out every smaller bound. The [proof of leastness](../../examples/ProductExamples.agda) thus gives ω even though the inferred expression stays symbolic.
 
 #### Limits of the experiment
 
-The checker decides whether its rules can represent the level. A failed check can succeed after specialization. For example, replace `g m i j` above by `f m (f i j)` for an unknown `f`. With all three variables in the index, the check fails. Supply the first projection for `f` and the index reduces to `m`. The product now checks at level ω.
+The proof model can revisit the same inner bound under three substitutions at each retained binder. The cost of checking deeply nested products remains open.
 
 Even a mathematically finite bound may stay symbolic. The [recursive constant](#when-a-closed-bound-stays-symbolic) that returns zero at every numeral still waits for its argument under a binder. The resulting product has least upper bound 1, but the model requires a finite expression before it can use a type as a value.
 

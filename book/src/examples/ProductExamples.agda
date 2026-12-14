@@ -4,21 +4,22 @@ module ProductExamples where
 
 open import Agda.Builtin.List using ([]; _∷_)
 open import FunctionTerms using (_≡_; refl)
-open import FunctionConversion using (Empty)
+open import FunctionConversion using (Empty; both)
 open import NaturalNormalForms using (Context; empty; nat; _⇒_; here; there)
 open import NaturalEvaluation using (Term; s; z; var)
 import NaturalEvaluation as N
-open import OpenNaturalConversion using (accepts; nfEq)
+open import OpenNaturalConversion using (nfEq)
 open import NaturalConversion using (Map; cons; numeral; lift; terms; flip)
-open import JointNaturalLevels using (Table; More; single; joint; module Products; module Examples)
+open import JointNaturalLevels using (Table; More; module Products; module Examples)
 import JointNaturalLevels as J
 import RecursiveLevels as R
 import ProductClosure as Close
-open import Agda.Builtin.Bool using (true; false)
+open import Agda.Builtin.Sigma using (fst; snd)
+import LevelModel as L
 open Examples using (F; i; j; mixed)
 open import RecursiveLevels using (finite; omega; supNat; slowZero; slow)
 open import ProductFormation
-open import ProductClosure using (normal)
+open import ProductClosure using (normal; single; joint; outer)
 open import ProductTyping
 
 private variable
@@ -145,7 +146,7 @@ extra = Π (sub Products.shift (Π (Π (U k))))
 unusedFirst : Forms extra (joint (s k))
 unusedFirst = unused (whole k)
 
-acceptExtra : accepts (infer extra) ≡ true
+acceptExtra : fst (infer extra) ≡ joint (s k)
 acceptExtra = refl
 
 specializedUnused : Forms (sub (supply (numeral 7)) extra) (single (finite (numeral 8)))
@@ -155,7 +156,7 @@ middle : Table (More F)
 middle = N.app (N.app (var (there (there (there here)))) (var (there (there here)))) j
 
 unusedMiddle : Forms (Π (Π (Π (U middle)))) (joint (s k))
-unusedMiddle = over (unused (row k)) (Close.ordinary _)
+unusedMiddle = over (unused (row k))
 
 -- The outer argument selects a constant table or the mixed table.
 -- At zero the apparent bound is finite. Raising it cannot restore
@@ -170,22 +171,51 @@ twoInside = whole three
 atZeroOnly : Close.probe (joint (s three)) ≡ single (finite (s z))
 atZeroOnly = refl
 
-rejectThree : accepts (infer (Π (Π (Π (U three))))) ≡ false
-rejectThree = refl
+allThree : Forms (Π (Π (Π (U three)))) (outer (joint (s three)))
+allThree = over twoInside
 
--- A failed search for a representation can succeed after an import.
--- With f abstract the result f m (f i j) needs all three binders.
--- The first projection reduces it to m.
-abstractThree : Ty F
-abstractThree = Π (Π (Π (U (N.app (N.app f m) (J.assign Products.shift k)))))
+whenZero : Forms (Π (Π (U three)) [ z ]) (single (finite (s z)))
+whenZero = specialize (cons z var) twoInside
+
+whenOne : Forms (Π (Π (U three)) [ s z ]) (joint (s mixed))
+whenOne = specialize (cons (s z) var) twoInside
+
+-- At m = 1 and i = 1 the entry at j = n needs level n + 1.
+module Closed = Close.Meaning {empty} var
+
+noFinite : ∀ n → Closed.Covers (L.fin n) (outer (joint (s three))) → L.⊥
+noFinite n (Closed.all h) with h 1
+... | Closed.pair bounds with bounds 1 n
+...   | L.fin-fin p = L.tooLarge p
+
+omegaCovers : Closed.Covers (L.omega+ 0) (outer (joint (s three)))
+omegaCovers with Semantics.allEntries (L.omega+ 0) (λ ()) allThree
+... | both _ fromEntries = fromEntries (λ m i j → L.fin-omega)
+
+least : ∀ b → Closed.Covers b (outer (joint (s three))) → L.omega+ 0 L.⊑ b
+least (L.fin n) h with noFinite n h
+... | ()
+least (L.omega+ _) _ = L.omega-omega L.z≤
+
+-- Replay the open level for f m (f i j) after supplying f.
+abstractIndex : Table (More F)
+abstractIndex = N.app (N.app f m) (J.assign Products.shift k)
   where
   f : Term (More (More (More F))) (nat ⇒ nat ⇒ nat)
   f = var (there (there (there here)))
   m : Term (More (More (More F))) nat
   m = var (there (there here))
 
-beforeImport : accepts (infer abstractThree) ≡ false
-beforeImport = refl
+abstractThree = Π (Π (Π (U abstractIndex)))
 
-afterImport : accepts (infer (sub (supply i) abstractThree)) ≡ true
-afterImport = refl
+beforeImport : Forms abstractThree (outer (joint (s abstractIndex)))
+beforeImport = snd (infer abstractThree)
+
+afterImport : Forms (sub (supply i) abstractThree) (single omega)
+afterImport = specialize (supply i) beforeImport
+
+afterConstant : Forms (sub (supply (numeral 7)) abstractThree) (single (finite (numeral 8)))
+afterConstant = specialize (supply (numeral 7)) beforeImport
+
+afterMixed : Forms (sub (supply mixed) abstractThree) (outer (joint (s three)))
+afterMixed = specialize (supply mixed) beforeImport

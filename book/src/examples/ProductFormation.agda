@@ -3,16 +3,16 @@
 module ProductFormation where
 
 open import Agda.Builtin.Sigma using (Σ; _,_)
-open import FunctionChecking using (Decide; yes; no)
 open import FunctionTerms using (_≡_; refl; cong; sym; _∙_)
-open import NaturalNormalForms using (Context; nat; Var; here; there)
+open import NaturalNormalForms using (Context; empty; nat; Var; here; there)
 open import NaturalEvaluation using (Term; var; s; z; lam; app; bind; recN)
 open import NaturalConversion using (Map; terms; walk; lift; cons; _≈_; same; flip; chain; succC)
 import NaturalConversion as C
 open import OpenNaturalConversion using (nf; nfEq; subEq; renameEq)
-open import JointNaturalLevels using (More; Bound; single; replay; module Products)
+open import JointNaturalLevels using (More; module Products)
 import JointNaturalLevels as J
 import RecursiveLevels as R
+import LevelModel as L
 open import RecursiveLevels using (finite)
 
 private variable
@@ -33,7 +33,7 @@ B [ a ] = sub (cons a var) B
 
 -- Use the same binder law as substitution on natural expressions.
 import ProductClosure as Close
-open Close using (module Fusion; finiteSub; normal)
+open Close using (module Fusion; finiteSub; normal; Bound; base; single; replay; close)
 
 fusion : {σ : Map Term Δ Θ} {τ : Map Term Γ Δ} {υ : Map Term Γ Θ} →
          Fusion.Law σ τ υ → ∀ B → sub σ (sub τ B) ≡ sub υ B
@@ -48,7 +48,7 @@ instantiate : (σ : Map Term Γ Δ) (B : Ty (More Γ)) (a : Term Γ nat) →
               sub σ (B [ a ]) ≡ (sub (lift terms σ) B [ walk terms σ a ])
 instantiate σ B a =
   fusion {υ = cons (walk terms σ a) σ} (λ { here → refl ; (there _) → refl }) B ∙
-  sym (fusion (Close.atArgument σ a) B)
+  sym (fusion (Close.atArgument σ (walk terms σ a)) B)
 
 -- Conversion checks the types in binder order. A bound by itself is
 -- never evidence that the two types convert.
@@ -102,51 +102,78 @@ sameArgument p = agree (λ { here → p ; (there _) → same })
 -- Read the level of the checked body before closing the Nat binder.
 data Forms {Γ : Context} : Ty Γ → Bound Γ → Set where
   universe : ∀ k → Forms (U k) (single (finite (nf (s k))))
-  over : ∀ {B l b} → Forms B l → Close.Closes l b → Forms (Π B) b
+  over : ∀ {B l} → Forms B l → Forms (Π B) (close l)
+
+fixed : ∀ {A : Ty Γ} {l} → Forms A l → replay var l ≡ l
+fixed (universe k) = cong (λ t → single (finite t))
+  (finiteSub var (s k) ∙ cong nf (C.identitySub (λ _ → refl) (s k)))
+fixed (over {l = l} p) = Close.fixed l (fixed p)
 
 specialize : (σ : Map Term Γ Δ) → ∀ {B l} → Forms B l → Forms (sub σ B) (replay σ l)
 specialize σ (universe k) rewrite finiteSub σ (s k) = universe (walk terms σ k)
-specialize σ (over p h) = over (specialize (lift terms σ) p) (Close.specialize σ h)
+specialize σ (over {l = l} p) rewrite Close.specialize σ l (fixed p) =
+  over (specialize (lift terms σ) p)
 
 convert : ∀ {A B : Ty Γ} {l} → A ≃ B → Forms A l → Forms B l
 convert (index {m = m} eq) (universe k) rewrite nfEq (succC eq) = universe m
-convert (product eq) (over p h) = over (convert eq p) h
+convert (product eq) (over p) = over (convert eq p)
 
 exact : ∀ {A : Ty Γ} {l m} → Forms A l → Forms A m → l ≡ m
 exact (universe k) (universe .k) = refl
-exact (over p h) (over q g) with exact p q
-... | refl = Close.unique h g
+exact (over p) (over q) = cong close (exact p q)
 
 -- One product at a time gives the same level as closing both inputs.
 row : ∀ (k : R.Index Γ) → Forms (Π (U k)) (single (R.level (s k)))
-row k rewrite sym (R.stable (normal (s k))) = over (universe k) (Close.ordinary _)
+row k rewrite sym (R.stable (normal (s k))) = over (universe k)
 
-whole : ∀ (k : J.Table Γ) → Forms (Π (Π (U k))) (J.bound (s k))
-whole k rewrite sym (Products.sameBound (R.read (s k))) = over (row k) (Close.ordinary _)
+whole : ∀ (k : J.Table Γ) → Forms (Π (Π (U k))) (base (J.bound (s k)))
+whole k rewrite sym (Products.sameBound (R.read (s k))) = over (row k)
 
 partial : ∀ (k : J.Table Γ) (a : Term Γ nat) →
           Forms (Π (U k) [ a ]) (single (J.row a (s k)))
 partial k a = specialize (cons a var) (row k)
 
--- A level inferred from formation is already normalized. This also
--- gives the exact level when the outer product binds an unused name.
-fixed : ∀ {A : Ty Γ} {l} → Forms A l → replay var l ≡ l
-fixed {A = A} p with specialize var p
-... | q rewrite identity (λ _ → refl) A = exact q p
-
 unused : ∀ {A : Ty Γ} {l} → Forms A l → Forms (Π (sub Products.shift A)) l
-unused {l = l} p with over (specialize Products.shift p) (Close.outside l)
-... | q rewrite fixed p = q
+unused {l = l} p with over (specialize Products.shift p)
+... | q rewrite Close.outside l | fixed p = q
 
--- A fresh check either supplies a formation derivation or rules out
--- every level for this type in the fragment.
-infer : (A : Ty Γ) → Decide (Σ (Bound Γ) (Forms A))
-infer (U k) = yes (_ , universe k)
+infer : (A : Ty Γ) → Σ (Bound Γ) (Forms A)
+infer (U k) = _ , universe k
 infer (Π B) with infer B
-... | no n = no (λ { (_ , over q _) → n (_ , q) })
-... | yes (l , p) with Close.decide l
-...   | yes (b , h) = yes (b , over p h)
-...   | no n = no (λ { (b , over q h) → n (b , moveLevel (exact q p) h) })
-  where
-  moveLevel : ∀ {a b c} → a ≡ b → Close.Closes a c → Close.Closes b c
-  moveLevel refl h = h
+... | _ , p = _ , over p
+
+-- Compare the computed bound with the original index on every tuple.
+module Semantics (b : L.Lv) where
+  open import FunctionConversion using (Both; both)
+  open Close.Meaning {empty} var b using (Covers; pair; correct)
+
+  Entries : Map Term Γ empty → Ty Γ → Set
+  Entries σ (U k) = L.fin (C.answer (walk terms σ (s k))) L.⊑ b
+  Entries σ (Π B) = ∀ n → Entries (cons (C.numeral n) σ) B
+
+  private
+    via : ∀ {A B : Set} → Both (A → B) (B → A) → A → B
+    via (both f g) = f
+
+    back : ∀ {A B : Set} → Both (A → B) (B → A) → B → A
+    back (both f g) = g
+
+    cast : ∀ {a c} → a ≡ c → Covers a → Covers c
+    cast refl h = h
+
+  allEntries : (σ : Map Term Γ empty) → ∀ {A l} → Forms A l →
+               Both (Covers (replay σ l) → Entries σ A) (Entries σ A → Covers (replay σ l))
+  allEntries σ (universe k) rewrite finiteSub σ (s k) = both
+    (λ { (pair h) → transport eq h }) (λ h → pair (transport (sym eq) h))
+    where
+    eq = cong C.answer (C.identitySub {σ = var} (λ _ → refl) (nf (walk terms σ (s k)))) ∙
+         C.equalAnswers (normal (walk terms σ (s k)))
+    transport : ∀ {m n} → m ≡ n → L.fin m L.⊑ b → L.fin n L.⊑ b
+    transport refl h = h
+  allEntries σ (over {l = l} p) rewrite Close.specialize σ l (fixed p)
+    with correct (replay (lift terms σ) l)
+  ... | both f g = both
+    (λ h n → via (allEntries (cons (C.numeral n) σ) p)
+                 (cast (Close.combine l (Close.atArgument σ (C.numeral n))) (f h n)))
+    (λ h → g (λ n → cast (sym (Close.combine l (Close.atArgument σ (C.numeral n))))
+                         (back (allEntries (cons (C.numeral n) σ) p) (h n))))

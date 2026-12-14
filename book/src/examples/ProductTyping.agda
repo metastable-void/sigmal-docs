@@ -10,11 +10,11 @@ open import NaturalNormalForms using (Context; nat; there)
 open import NaturalEvaluation using (Term; var)
 open import NaturalConversion using (Map; terms; walk; lift; cons)
 import NaturalConversion as C
-open import JointNaturalLevels using (More; Bound; single; module Products)
+open import JointNaturalLevels using (More; module Products)
 open Products using (shift)
 open import RecursiveLevels using (finite)
 open import ProductFormation
-open import ProductClosure using (normal; weaken)
+open import ProductClosure using (Bound; single; normal; weaken)
 
 private variable
   Γ Δ : Context
@@ -76,7 +76,7 @@ formed (given _ p) = _ , p
 formed (small {k = k} _) = _ , universe k
 formed (intro p _) = _ , p
 formed (call p a) with formed p
-... | _ , over q _ = _ , specialize (cons a var) q
+... | _ , over q = _ , specialize (cons a var) q
 formed (cast p eq) with formed p
 ... | _ , q = _ , convert eq q
 
