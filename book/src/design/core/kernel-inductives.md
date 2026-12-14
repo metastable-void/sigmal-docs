@@ -1096,7 +1096,7 @@ The checker replays the Boolean declaration and then the unit declaration in tha
 | Use `x` as the brand | The site has type `S`. The parameter requires `Sym`. |
 | Use `L B B S x` as the brand | This key checks at `Key B B S`. Its text payload type differs from the one in `Sym`, even though this constructor stores only a site. |
 
-Replacing `y` with `x` in the first test makes the value check. The checker can compare the variables it receives. The [origin check](symbols.md#checking-the-local-references-in-an-interface) must establish which sites those variables represent.
+Replacing `y` with `x` in the first test makes the value check. The checker can compare the variables it receives. The [origin check](symbols.md#checking-the-local-references-in-an-interface) must establish which sites those variables represent. The [prelude check](../compile-units.md#checking-the-prelude-against-the-defining-families) applies both families at the exchanged sites. It checks the type of `unit` before comparing the exports with the profile.
 
 ## Unit
 

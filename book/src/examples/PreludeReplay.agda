@@ -105,7 +105,7 @@ extra-field : boolField (labelled 13 standardBool ∷ official) ≡ invalid
 extra-field = refl
 
 module ExportValues where
-  sameValue : ∀ {t u A B} → Nat → Valid Γ → Γ ⊢ t ∶ A → Γ ⊢ u ∶ B → Attempt Bool
+  sameValue : ∀ {Δ t u A B} → Nat → Valid Δ → Δ ⊢ t ∶ A → Δ ⊢ u ∶ B → Attempt Bool
   sameValue fuel g p q with Conversion.compare (WithNormalForms.conversion (WithBudget.service fuel))
                               g (typeFormed g p) (typeFormed g q)
   ... | no _ = done false
@@ -119,7 +119,7 @@ module ExportValues where
 
   -- Both the input layout and all its initializers have already checked.
   -- Retrieve actual values by key; expected terms refer to the profile context.
-  comparisons : ∀ {fs} → Nat → Valid Γ → Projections Γ fs → List Field → Attempt (List Bool)
+  comparisons : ∀ {Δ fs} → Nat → Valid Δ → Projections Δ fs → List Field → Attempt (List Bool)
   comparisons fuel g get [] = done []
   comparisons fuel g get (labelled k expected ∷ rest) =
     andThen (get k) λ actual →
@@ -127,10 +127,13 @@ module ExportValues where
     andThen (sameValue fuel g (Projection.typing actual) typed) λ agrees →
     andThen (comparisons fuel g get rest) λ later → done (agrees ∷ later) }
 
+  inspectAgainst : Context → List Field → Nat → List Field → Attempt (List Bool)
+  inspectAgainst Δ expected fuel fs =
+    andThen (Using.inspect (WithBudget.service 4) (Rules.validateContext Δ)) λ g →
+    andThen (projectionsIn 4 g schema fs) λ get → comparisons fuel g get expected
+
   inspect : Nat → List Field → Attempt (List Bool)
-  inspect fuel fs =
-    andThen (Using.inspect (WithBudget.service 4) (Rules.validateContext Γ)) λ g →
-    andThen (projectionsIn 4 g schema fs) λ get → comparisons fuel g get official
+  inspect = inspectAgainst Γ official
 
   swappedTypes = replace 8 (var 14) (replace 0 (var 8) official)
   swapped = replace 12 (var 5) (replace 11 (var 6) swappedTypes)

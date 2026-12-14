@@ -505,6 +505,23 @@ Exchange just the values stored in `Int` and `Rat`. Both inhabit `$ { 0 }`, so t
 
 Adding a fourteenth field such as `size` fails earlier, when checking the record’s type against `Prelude`. The same holds for an extra field with a nontext key. [Exact field sets](core/syntax.md#scope-of-record-initializers)
 
+#### Checking the prelude against the defining families
+
+Keep the Boolean family and both its constructor names, but give it the brand of `Unit`. A function that takes the standard `Bool` can no longer accept the candidate’s `True`. The two types have the same family head and differ at its symbol argument.
+
+The [combined fixture](../examples/PreludeDeclarations.agda) starts from the [key family and four resolved sites](core/symbols.md#comparing-all-four-kinds-of-keys), one for each of `Bool`, `Unit`, `Nat` and `Int`. It checks the [Boolean and unit families](core/kernel-inductives.md#checking-both-families-with-a-definition-of-sym), the [natural and signed families](core/kernel-literals.md#checking-a-signed-value-against-a-request), and the [body of `NatSym`](core/symbols.md#checking-the-conversion-from-nat-to-a-numeric-key) with the derived natural-number eliminator. The signed constructors take a payload of the designated `Nat` type. The remaining six exports are explicit parameters in this check. They supply `Rat`, `Text`, `ByteString`, `CString`, `TextSym` and `BytesSym`.
+
+First check all thirteen initializers at the dependent record type. Then, for each key, compare the projected field’s type with the type in the independent profile. Compare the two values when their types agree.
+
+| Candidate | Checks at `Prelude` | Disagrees with the profile at |
+| --- | --- | --- |
+| Forward the transparent `NatSym` through a lambda | Yes | No fields |
+| Change only the brand argument of `Bool` | Yes | `Bool` |
+| Exchange the brands of `Bool` and `Unit`, keeping the original `unit` | No. The initializer of `unit` has the old type. | Comparison never starts |
+| Exchange both brands and rebuild `unit` at the new type | Yes | `Bool`, `Unit`, `unit` |
+
+In the last row, the candidate’s `unit` still comes from the one constructor named `unit`. Its type differs from the type of the profile’s value. The schema requires only that `unit` belong to the candidate’s `Unit`.
+
 #### Exchanging two carriers and their symbol constructors
 
 Give the resolver field `.Prelude` the record type defined above. The [source fixture](../examples/prelude-carrier-swap.sigmal) constructs a candidate of that type from the standard prelude. It exchanges the values of `Nat` and `ByteString` and also those of `NatSym` and `BytesSym`.
@@ -536,7 +553,11 @@ byFunction = \ (P : Fn -> $ { 0 }) (w : P original) -> P selected = w;
 
 Both definitions check when `selected` is a transparent alias of `original`. Now let the candidate supply `\ (n : Nat) -> Sym = original n`, and suppose the profile exposes `original` as an opaque function in this context. In `byKey`, applying the lambda to the caller’s unknown `n` gives `original n`. The witness already has the required type. In `byFunction`, the caller supplies the family `P`. Conversion must compare the two functions themselves, and the first profile has no function η rule to identify them. The body fails to type-check. [Conversion and proofs](core/type-system.md#conversion-and-proofs)
 
-The [checker fixture](../examples/PreludeReplay.agda) replays both bodies after projecting the candidate’s checked field. A constant function of the right type fails even the `byKey` check at an unknown input. A provider with a proof that two functions return equal keys at every input can offer that proof to clients. The proof does not change kernel conversion. Whether the first prelude accepts such a provider for its three symbol-constructor fields remains open. The standard operations themselves must compute their specified keys. [Symbol bootstrap contract](#bootstrapping-key-notation)
+The [checker fixture](../examples/PreludeReplay.agda) replays both bodies after projecting the candidate’s checked field. A constant function of the right type fails even the `byKey` check at an unknown input. A provider with a proof that two functions return equal keys at every input can offer that proof to clients. The proof does not change kernel conversion.
+
+The result depends on what the checker can unfold. In the [combined fixture](#checking-the-prelude-against-the-defining-families), the original `NatSym` is a checked lambda. In `\ (n : Nat) -> Sym = original n`, applying that lambda to `n` exposes its body under the new binder. The resulting function converts to the original by ordinary reduction. All thirteen exports agree, including the function itself. This check uses no η rule.
+
+Whether the first prelude accepts a provider whose symbol constructor agrees only pointwise remains open. The standard operations themselves must compute their specified keys. [Symbol bootstrap contract](#bootstrapping-key-notation)
 
 ### Checking source without an open prelude
 
