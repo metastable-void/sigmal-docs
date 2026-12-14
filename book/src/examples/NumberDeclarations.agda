@@ -3,10 +3,10 @@
 module NumberDeclarations where
 
 open import Agda.Builtin.Bool using (Bool; true; false)
-open import FunctionTerms using (Nat; _≡_; refl; Term; var; App; []; _∷_)
+open import FunctionTerms using (Nat; List; _≡_; refl; Term; var; App; []; _∷_)
 open import FunctionTyping using (Context) renaming (local to define)
 open import FunctionConversion using (U; Empty)
-open import FunctionBinders using (bind; result)
+open import FunctionBinders using (Header; bind; result)
 open import ClosedSymbols using (Key; local)
 open import RecordFieldComparison using (Attempt; andThen; done)
 open import FirstLabels using (module Initial)
@@ -24,6 +24,11 @@ open Using (λ a b → Initial.K.answer (Initial.K.equal a b))
 natKey = Read.term 4 (local (next (next first)))
 intKey = Read.term 4 (local (next (next (next first))))
 
+constructors : Key Empty → Key Empty → List (Named Header)
+constructors z s = keyed z nullary ∷ keyed s step ∷ []
+  where
+    step = bind (App (var 1) (var 0)) (result (App (var 2) (var 1)))
+
 -- After Bool and Unit the symbol type is at 5. Adding the three natural
 -- declarations puts the natural family at 2, Zero at 1 and S at 0.
 numbers : Attempt (Result Context)
@@ -31,10 +36,8 @@ numbers = andThen (WithKeys.declarations 4) λ ds →
   andThen (Initial.label (spell "Zero")) λ z →
   andThen (Initial.label (spell "S")) λ s →
   done (ds >>= λ Γ → contextAfter 1 Γ (coreDecl (family 5) 1
-    (keyed z nullary ∷ keyed s step ∷ []) ∷ []) >>= λ Δ →
+    (constructors z s) ∷ []) >>= λ Δ →
       ready (define Δ (U 0) (App (var 2) (up 9 natKey))))
-  where
-    step = bind (App (var 1) (var 0)) (result (App (var 2) (var 1)))
 
 -- The field sees the signed brand at 0, the Nat alias at 2 and the natural family at 5.
 signed : Term → Key Empty → Key Empty → Declaration

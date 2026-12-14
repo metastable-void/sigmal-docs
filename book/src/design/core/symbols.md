@@ -55,6 +55,31 @@ In a [model of closed keys](../../examples/SymbolBootstrap.agda), the numeric pa
 
 For each of the four cases, converting an input to a key and back preserves the input. Converting a key to its input and back also preserves the key. Text and byte strings enter the model with their sequences already checked. The local case takes the identity of an existing introduction. Recovering the input in this proof gives no source operation for constructing a site from a number.
 
+#### Checking the conversion from `Nat` to a numeric key
+
+Suppose a producer writes `NatSym 2` and a consumer reads a [closed numeric key](#replaying-a-closed-symbol-key) with payload 2. How can they agree when the symbol type has to exist before the public `Nat`?
+
+Use the [private count](#checking-the-first-constructor-names) for the payload. Write `number` for the numeric constructor of the [key family](#checking-a-symbol-family-before-linking) with its three parameters supplied. Here is the conversion in Sigmal, with the private declarations in scope.
+
+```sigmal
+lower = \ (n : Nat) -> Count = ^ n {
+    Zero => Count.Z;
+    S(k) => Count.S (lower k);
+};
+NatSym = \ (n : Nat) -> Sym = number (lower n);
+NatSym (Nat.S (Nat.S Nat.Zero))
+```
+
+The [Agda fixture](../../examples/NumericKeys.agda) checks the two branches using the eliminator derived from the [branded natural-number family](kernel.md#recognizing-an-imported-natural-number-type). The motive returns `Count` for every argument. The successor branch receives both the predecessor `k : Nat` and its recursive result `r : Count`. It returns `Count.S r`. Changing the argument of `Count.S` to `k` fails the domain check.
+
+The fixture first checks the adapter with six inputs in scope. These are `Sym`, the natural-number brand, `Count`, its two constructors and `number`. It then [checks their replacements](../checked-interfaces.md#interpreting-a-producers-dependency-references) in the context with the actual key and count declarations. Both contexts derive their eliminator from the same keyed declaration at the corresponding brand.
+
+The proof uses the two [constructor steps](kernel-inductives.md#computing-one-constructor-step) returned by the checker. At zero the count is `Count.Z`. At a successor the step exposes one recursive call on the predecessor. Induction on the input numeral gives the same term as the independent key encoder, including the count under `number`. In particular, both paths to the key for 2 give `number (Count.S (Count.S Count.Z))`.
+
+Returning `r` unchanged in the successor branch would still give a function of type `Nat -> Sym`. It would send every numeral to the key for zero. To see which check catches the error, replace `(App (var 7) v)` with `v` in `step` in a [scratch copy of the fixture](../implementation-gaps.md#replaying-the-proof-fixtures). The proof of `tally (suc k)` fails.
+
+With an unknown `n : Nat`, the eliminator waits. The calculation covers every numeral and adds no rule for reducing a call on a variable.
+
 ### Checking the first constructor names
 
 How can a checker read the name `S` before it can check `TextSym "S"`? In a [checked example](../../examples/FirstLabels.agda), the declaration already carries a closed text key with the single scalar U+0053. Its tag and scalar are part of the input, just as the level in [`(U 0)`](kernel.md#checking-nat-before-elaborating-source-numerals) is part of a core term. Neither requires a source lookup.
