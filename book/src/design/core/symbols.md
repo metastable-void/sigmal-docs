@@ -233,7 +233,9 @@ The [composition proof](../../examples/ByteSequence.agda) covers every finite li
 
 The [type check](../../examples/ByteListTyping.agda) starts with the list in the `octets` field of a `ByteString`. The [arguments](../../examples/ByteArguments.agda) supply `Fin 256`, the checked function `digits 256`, the private list operations and the byte tag. The checker substitutes these arguments through the declarations of `List`, `Nil`, `Cons` and the derived eliminator in order. The function in the computation proof then checks at `List (Fin 256) -> Sym`.
 
-The two checks answer different questions. The type allows a function that reverses the bytes. The computation proof requires the same key as the reader, in the original order. Neither check starts with the branded wrapper. A complete `BytesSym` still needs to project `octets` and pass it to this function in one checked definition. `TextSym` also needs a checked scalar encoder.
+The [input proof](../../examples/ByteListInputs.agda) checks each call in the comparison. `First n` gives a position in `Fin (S n)`. At the same bound, `Next n i` also needs a position `i` in `Fin n`. After checking those indices, the proof constructs the list using the same `Nil` and `Cons` as the converter. With the bound set to `256`, both the application and the reader’s result have type `Sym` in the same context.
+
+The type check and the computation proof answer different questions. The type allows a function that reverses the bytes. The computation proof requires the same key as the reader, in the original order. Neither check starts with the branded wrapper. A complete `BytesSym` still needs to project `octets` and pass it to this function in one checked definition. `TextSym` also needs a checked scalar encoder.
 
 #### Moving site references between comparisons
 

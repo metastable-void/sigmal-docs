@@ -30,7 +30,7 @@ formed D.single = slot 11 refl
 formed (D.double a) = apply′ (slot 9 refl) (formed a)
 formed (plus a b) = apply′ (apply′ (slot 6 refl) (formed a)) (formed b)
 
-call : ∀ {A f x} B → Γ ⊢ f ∶ Pi A (ren suc B) → Γ ⊢ x ∶ A → Γ ⊢ App f x ∶ B
+call : ∀ {Δ A f x} B → Δ ⊢ f ∶ Pi A (ren suc B) → Δ ⊢ x ∶ A → Δ ⊢ App f x ∶ B
 call {x = x} B fn arg with apply′ fn arg
 ... | p rewrite dropRaised x B = p
 
