@@ -8,7 +8,11 @@ open import RawConversion true using (U; both)
 open import RawTyping true using (Context; param; local; lambda; param✓; local✓; let′; Valid; _⊢_∶_;
   apply′; typeFormed; module Formed; productParts; atLevel; unique; convert; substitute)
 open import RawDefinitions true using (dropRaised; expandShift)
-open import RawChecking true using (argumentAt; callParts; module Applied)
+open import RawChecking true using (argumentAt)
+open import Agda.Builtin.Sigma using (Σ; _,_; snd)
+open import Agda.Builtin.Unit using (⊤; tt)
+import RawDefinitions true as D
+import RawTyping true as T
 
 -- Keep the motive as a term. Its applications need not reduce.
 infixr 6 _⇒_
@@ -67,69 +71,90 @@ private
   cast : ∀ {Γ t A B} → A ≡ B → Γ ⊢ t ∶ A → Γ ⊢ t ∶ B
   cast refl p = p
 
-  call : ∀ {Γ f x A} B → Γ ⊢ f ∶ A ⇒ B → Γ ⊢ x ∶ A → Γ ⊢ App f x ∶ B
-  call {x = x} B f a = cast (dropRaised x B) (apply′ f a)
-
-  at : ∀ {Γ f x N M} → Γ ⊢ f ∶ result N M → Γ ⊢ x ∶ N → Γ ⊢ App f x ∶ App M x
-  at {x = x} {M = M} f a = cast (cong (λ t → App t x) (dropRaised x M)) (apply′ f a)
-
 run : Term → Term → Term → Term → Term
 run E M z h = App (App (App E M) z) h
 
-module In {Γ : Context} (g : Valid Γ) where
+-- Both judgments use the same inversion argument. Only the operator
+-- and the partial applications need uniqueness of their assigned types.
+module Calls (Rel : D.Env → Term → Term → Set) (Γ : Context)
+    (Head : Term → Set) (more : ∀ {f x} → Head f → Head (App f x))
+    (first : ∀ {f x A B C} → Head f → T.Judgments._⊢_∶_ Rel Γ f (Pi A B) →
+             T.Judgments._⊢_∶_ Rel Γ (App f x) C → T.Judgments._⊢_∶_ Rel Γ x A)
+    (atType : ∀ {v w T C} → Head v → T.Judgments._⊢_∶_ Rel Γ v T → T.Judgments._⊢_∶_ Rel Γ w T →
+              T.Judgments._⊢_∶_ Rel Γ v C → T.Judgments._⊢_∶_ Rel Γ w C) where
+  module J = T.Judgments Rel
+  recast : ∀ {Γ t A B} → A ≡ B → Γ J.⊢ t ∶ A → Γ J.⊢ t ∶ B
+  recast refl p = p
+
+  call : ∀ {Γ f x A} B → Γ J.⊢ f ∶ A ⇒ B → Γ J.⊢ x ∶ A → Γ J.⊢ App f x ∶ B
+  call {x = x} B f a = recast (dropRaised x B) (J.apply′ f a)
+
+  at : ∀ {Γ f x N M} → Γ J.⊢ f ∶ result N M → Γ J.⊢ x ∶ N → Γ J.⊢ App f x ∶ App M x
+  at {x = x} {M = M} f a = recast (cong (λ t → App t x) (dropRaised x M)) (J.apply′ f a)
+
+  operator : ∀ {f x A} → Γ J.⊢ App f x ∶ A → Σ Term λ T → Γ J.⊢ f ∶ T
+  operator (J.apply′ f _) = _ , f
+  operator (J.convert t _ _) = operator t
+
   Preserves : Term → Term → Set
-  Preserves t u = ∀ {C} → Γ ⊢ t ∶ C → Γ ⊢ u ∶ C
-
-  private
-    first : ∀ {f x A B C} → Γ ⊢ f ∶ Pi A B → Γ ⊢ App f x ∶ C → Γ ⊢ x ∶ A
-    first f p with productParts (Formed.formation (typeFormed g f))
-    ... | both (atLevel _ a) _ = argumentAt a f p
-
-    atType : ∀ {v w T} → Γ ⊢ v ∶ T → Γ ⊢ w ∶ T → Preserves v w
-    atType l r p = convert r (Formed.formation (typeFormed g p)) (unique l p)
+  Preserves t u = ∀ {C} → Γ J.⊢ t ∶ C → Γ J.⊢ u ∶ C
 
   headStep : ∀ {f f′ x} → Preserves f f′ → Preserves (App f x) (App f′ x)
-  headStep h (apply′ f x) = apply′ (h f) x
-  headStep h (convert p a q) = convert (headStep h p) a q
+  headStep h (J.apply′ f x) = J.apply′ (h f) x
+  headStep h (J.convert p a q) = J.convert (headStep h p) a q
 
-  argStep : ∀ {f x y A} B → Γ ⊢ f ∶ A ⇒ B → Preserves x y → Preserves (App f x) (App f y)
-  argStep B f h p = atType (call B f (first f p)) (call B f (h (first f p))) p
-
-  module Fold {E N Z S} (elim : Γ ⊢ E ∶ signature N Z S) (succ : Γ ⊢ S ∶ N ⇒ N) where
-    module Arguments (M z h x : Term) {C} (p : Γ ⊢ App (run E M z h) x ∶ C) where
-      methods = Applied.operator (callParts p)
-      base = Applied.operator (callParts methods)
-      motive = Applied.operator (callParts base)
-      family : Γ ⊢ App E M ∶ cases N Z S M
-      family = cast (applyMotive N Z S M) (apply′ elim (first elim motive))
-      initial : Γ ⊢ z ∶ App M Z
-      initial = first family base
+  module Fold {E N Z S} (e : Head E) (s : Head S) (elim : Γ J.⊢ E ∶ signature N Z S) (succ : Γ J.⊢ S ∶ N ⇒ N) where
+    module Arguments (M z h x : Term) {C} (p : Γ J.⊢ App (run E M z h) x ∶ C) where
+      methods = snd (operator p)
+      base = snd (operator methods)
+      motive = snd (operator base)
+      family : Γ J.⊢ App E M ∶ cases N Z S M
+      family = recast (applyMotive N Z S M) (J.apply′ elim (first e elim motive))
+      initial : Γ J.⊢ z ∶ App M Z
+      initial = first (more e) family base
       step = call (method N S M ⇒ result N M) family initial
-      branch : Γ ⊢ h ∶ method N S M
-      branch = first step methods
+      branch : Γ J.⊢ h ∶ method N S M
+      branch = first (more (more e)) step methods
       fold = call (result N M) step branch
-      input : Γ ⊢ x ∶ N
-      input = first fold p
-      output : Γ ⊢ App (run E M z h) x ∶ App M x
+      input : Γ J.⊢ x ∶ N
+      input = first (more (more (more e))) fold p
+      output : Γ J.⊢ App (run E M z h) x ∶ App M x
       output = at fold input
 
     zeroStep : ∀ M z h → Preserves (App (run E M z h) Z) z
-    zeroStep M z h p = atType A.output A.initial p
+    zeroStep M z h p = atType (more (more (more (more e)))) A.output A.initial p
       where module A = Arguments M z h Z p
 
     nextStep : ∀ M z h n → Preserves (App (run E M z h) (App S n))
       (App (App h n) (App (run E M z h) n))
-    nextStep M z h n p = atType A.output (call (App M (App S n)) branch (at A.fold pred)) p
+    nextStep M z h n p = atType (more (more (more (more e)))) A.output (call (App M (App S n)) branch (at A.fold pred)) p
       where
         module A = Arguments M z h (App S n) p
-        pred = first succ A.input
-        branch = cast (applyIndex S M n) (apply′ A.branch pred)
+        pred = first s succ A.input
+        branch = recast (applyIndex S M n) (J.apply′ A.branch pred)
 
-  module Sign {abs I N S} (a : Γ ⊢ abs ∶ I ⇒ N) (s : Γ ⊢ S ∶ N ⇒ N) where
-    pos : ∀ {plus} → Γ ⊢ plus ∶ N ⇒ I → ∀ x → Preserves (App abs (App plus x)) x
-    pos t x p = atType (call N a (first a p)) (first t (first a p)) p
-    neg : ∀ {minus} → Γ ⊢ minus ∶ N ⇒ I → ∀ x → Preserves (App abs (App minus x)) (App S x)
-    neg t x p = atType (call N a (first a p)) (call N s (first t (first a p))) p
+  module Sign {abs I N S} (head : Head abs) (a : Γ J.⊢ abs ∶ I ⇒ N) (s : Γ J.⊢ S ∶ N ⇒ N) where
+    pos : ∀ {plus} → Head plus → Γ J.⊢ plus ∶ N ⇒ I → ∀ x → Preserves (App abs (App plus x)) x
+    pos tag t x p = atType (more head) (call N a (first head a p)) (first tag t (first head a p)) p
+    neg : ∀ {minus} → Head minus → Γ J.⊢ minus ∶ N ⇒ I → ∀ x → Preserves (App abs (App minus x)) (App S x)
+    neg tag t x p = atType (more head) (call N a (first head a p)) (call N s (first tag t (first head a p))) p
+
+module In {Γ : Context} (g : Valid Γ) where
+  private
+    first : ∀ {f x A B C} → ⊤ → Γ ⊢ f ∶ Pi A B → Γ ⊢ App f x ∶ C → Γ ⊢ x ∶ A
+    first _ f p with productParts (Formed.formation (typeFormed g f))
+    ... | both (atLevel _ a) _ = argumentAt a f p
+
+    atType : ∀ {v w T C} → ⊤ → Γ ⊢ v ∶ T → Γ ⊢ w ∶ T → Γ ⊢ v ∶ C → Γ ⊢ w ∶ C
+    atType _ l r p = convert r (Formed.formation (typeFormed g p)) (unique l p)
+
+  module Core = Calls D.In Γ (λ _ → ⊤) (λ _ → tt) first atType
+  open Core public using (Preserves; headStep)
+  module Fold {E N Z S} = Core.Fold {E} {N} {Z} {S} tt tt
+  module Sign {abs I N S} = Core.Sign {abs} {I} {N} {S} tt
+
+  argStep : ∀ {f x y A} B → Γ ⊢ f ∶ A ⇒ B → Preserves x y → Preserves (App f x) (App f y)
+  argStep B f h p = atType tt (Core.call B f (first tt f p)) (Core.call B f (h (first tt f p))) p
 
 -- A step in the body leaves the binder, its type and the result annotation intact.
 module Under {Γ : Context} (g : Valid Γ) where
@@ -161,7 +186,7 @@ recursor = old (FT.variable′ (FT.skipP (FT.skipP (FT.skipP (FT.skipP (FT.skipP
 
 -- Pin the operator and constructor heads to the declarations through Make.
 module Installed (k : Nat) (Γ : Context) (prefix : Prefix k Γ) (g : Valid Γ) where
-  private
+  module Types where
     m = earlier k Γ prefix
     σ = shift k
     nat = placed k Q.N
@@ -181,12 +206,13 @@ module Installed (k : Nat) (Γ : Context) (prefix : Prefix k Γ) (g : Valid Γ) 
     a : Γ ⊢ placed k R.Steps.abs ∶ int ⇒ nat
     a = earlierArrow {A = A.here Q.I} {A.here Q.N} (old Pr.absOK)
 
+  open Types
   open In g
   open Fold {elim} {nat} {zeroN} {succ} elimOK s public using (zeroStep; nextStep)
   open Sign {placed k R.Steps.abs} {int} {nat} {succ} a s
 
   positive : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.plus) x)) x
-  positive = pos (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.plusOK))
+  positive = pos tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.plusOK))
 
   negative : ∀ x → Preserves (App (placed k R.Steps.abs) (App (placed k Pr.minus) x)) (App succ x)
-  negative = neg (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.minusOK))
+  negative = neg tt (earlierArrow {A = A.here Q.N} {A.here Q.I} (old Pr.minusOK))

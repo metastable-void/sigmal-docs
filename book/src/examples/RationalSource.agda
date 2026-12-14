@@ -11,13 +11,14 @@ open import RawConversion true using (Empty; _⇒_; beta; atom; stay; zeta; Step
 open import RawDefinitions true using (dropRaised)
 open import RationalBindings public using (unit; Shape)
 import RationalBindings as B
+import ArithmeticTyping as Typing
 import RationalWitness as W
 import ArithmeticSubstitution as Subst
 open import RationalLiteral using (Signed; nonnegative; reduced)
 open import RationalReduction using (normalize; pair; module Reduction)
 open Reduction
 import PreludeRationals as L
-open import ArithmeticScope using (module J; copy)
+open import ArithmeticScope using (module J)
 open import RationalClient using (pass; Rat; module Installed; module Received)
 import FunctionConversion as FC
 
@@ -47,7 +48,7 @@ inline f h x {T} t = transport (λ y → L.Δ J.⊢ App ((h [ f ]) [ L.prelude ]
   (restore L.prelude f x) (Subst.inlineBoth 29 W.Standard.installed t)
 
 -- Inlining would preserve an integer type for the whole unit as well.
-module Reject (n : Signed) (d : Nat) where
+module Identity (n : Signed) (d : Nat) where
   literal = Installed.value n d
   callee : ∀ p f h → Shape f h → pass p ≡ ((h [ f ]) [ p ])
   callee p ._ ._ refl = refl
@@ -56,6 +57,11 @@ module Reject (n : Signed) (d : Nat) where
            L.Δ J.⊢ App (pass L.prelude) literal ∶ T
   expose f h {T} s t = transport (λ g → L.Δ J.⊢ App g literal ∶ T)
     (callee L.prelude f h s) (inline f h literal t)
+
+  -- The entire unit can reduce to its literal at the caller's assigned type.
+  reduce : ∀ f h {T} → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ T → L.Δ J.⊢ literal ∶ T
+  reduce f h s t = Typing.In.beta 29 L.Δ W.Standard.installed L.envOK
+    {t = var 0} {x = literal} (expose f h s t)
 
   asNat : ∀ f h → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ Get on 0 L.prelude → FC.Empty
   asNat f h s t = Received.asNat n d (expose f h s t)
@@ -98,13 +104,8 @@ module Expect (fn head : Term) (m k u v : Nat) (shape : Shape fn head)
   returns : Steps (unit L.prelude fn head R.literal) (Installed.value (nonnegative u) v)
   returns = transport (Steps (unit L.prelude fn head R.literal)) (sym exact) (R.run shape)
 
-  -- The identity returns its argument. Discharge both definitions in the
-  -- argument derivation, keeping the original references inside the literal.
   returned : L.Δ J.⊢ R.literal ∶ Rat
-  returned = transport (λ x → L.Δ J.⊢ x ∶ Rat) (restore L.prelude (pass (var 0)) R.literal)
-    (Subst.substitute (Subst.initializer 29 W.Standard.installed (copy L.exports))
-      (Subst.substitute (Subst.initializer 30 W.Standard.installed (copy B.Local.function))
-        Proof.argument))
+  returned = Identity.reduce R.n R.d fn head shape whole
 
   result : L.Δ J.⊢ Installed.value (nonnegative u) v ∶ Rat
   result = transport (λ t → L.Δ J.⊢ t ∶ Rat) (sym exact) returned
