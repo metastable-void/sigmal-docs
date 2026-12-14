@@ -241,6 +241,10 @@ at Unary Unary.Zero
 SIGMAL
 printf '%s\n' 'pass = \ (T : $ { 0 }) (x : T) -> T = x; pass &{} &{}' > inline-empty.sigmal
 printf '%s\n' 'pass = \ (x : &{}) -> &{} = x; pass (pass &{})' > inline-nested.sigmal
+cat > grouped-empty.sigmal <<'SIGMAL'
+keep : ((&{}) -> &{}) = \ (x : (&{})) -> (&{}) = x;
+keep (&{})
+SIGMAL
 sed '/^Indexed = /,$d' "$inline" > inline-ignore.sigmal
 printf '%s\n' 'ignore = \ (r : &{}) -> Unary = Unary.Zero; ignore &{}' >> inline-ignore.sigmal
 sed 's/ignore &{}$/ignore \&{ extra = Unary.Zero; }/' inline-ignore.sigmal > ignored-extra.sigmal
@@ -282,6 +286,7 @@ record_case directField inline-field.sigmal accepted
 record_case wrongField wrong-inline-field.sigmal rejected
 record_case directEmpty inline-empty.sigmal accepted emptyType
 record_case directNested inline-nested.sigmal accepted emptyType
+record_case groupedEmpty grouped-empty.sigmal accepted emptyType
 record_case directIgnore inline-ignore.sigmal accepted unary
 record_case ignoredExtra ignored-extra.sigmal rejected unary
 read_record notCallable inline-nonfunction.sigmal

@@ -391,6 +391,13 @@ An annotation can name a universe indirectly, as in this [compile unit](../../ex
 
 `Small` reduces to `$ { 0 }`, so `R` names a type. In the next binding, `R` reduces to the empty record type, so `r` is its value. The [source replay](kernel-records.md#checking-an-empty-record) checks both bindings and the returned value.
 
+Both sides of `->` are type positions. Parentheses around `&{}` leave its meaning unchanged. In this [example](../../examples/check-identity-source.sh), `keep` takes and returns the empty record value.
+
+```sigmal
+keep : ((&{}) -> &{}) = \ (x : (&{})) -> (&{}) = x;
+keep (&{})
+```
+
 A call can supply both expectations in succession.
 
 ```sigmal

@@ -194,6 +194,11 @@ impl Term {
         Self::Pi(Box::new(domain), Box::new(result))
     }
 
+    // Parentheses preserve the empty row until its enclosing expression chooses a use.
+    fn empty_row(&self) -> bool {
+        matches!(self, Self::Row(fields) if fields.is_empty())
+    }
+
     fn has_record_call(&self) -> bool {
         match self {
             Self::ApplyRecord(..) => true,
@@ -645,7 +650,7 @@ impl<'a> Reader<'a> {
 
     fn record_form(&self, separator: &str) -> bool {
         if self.empty_record() {
-            return separator == "=";
+            return separator == ":";
         }
         self.brace_form("&") && self.tokens.rest.get(3).is_some_and(|t| t.text == separator)
     }
@@ -744,12 +749,16 @@ impl<'a> Reader<'a> {
             } else {
                 break;
             };
+            if arg.empty_row() && term.is_none() {
+                return Ok(arg);
+            }
             while self.tokens.eat(".") {
                 let key = self.dot_key()?;
                 arg = self.qualify(scope, arg, key)?;
             }
             term = Some(match term {
                 None => arg,
+                Some(f) if arg.empty_row() => Term::ApplyRecord(Box::new(f), Vec::new()),
                 Some(f) => f.app(arg),
             });
         }
@@ -770,12 +779,8 @@ impl<'a> Reader<'a> {
             return self.abstraction(scope, annotation);
         }
         let start = self.tokens.current();
-        let head = if annotation && self.empty_record() {
-            Term::Row(self.keyed_fields(scope, ":")?)
-        } else {
-            self.application(scope)?
-        };
-        if self.tokens.eat("\\") {
+        let head = self.application(scope)?;
+        if !head.empty_row() && self.tokens.eat("\\") {
             return Ok(head.app(self.abstraction(scope, annotation)?));
         }
         if !self.tokens.eat("->") {
@@ -801,11 +806,20 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
+    fn initializer(&mut self, scope: &[Slot]) -> Checked<Term> {
+        let start = self.tokens.current();
+        let value = self.expr(scope)?;
+        if value.empty_row() {
+            return Err(start.error("bind a record literal separately in this fixture"));
+        }
+        Ok(value)
+    }
+
     fn abstraction(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
         let mut inner = scope.to_vec();
         let h = self.lambda_header(&mut inner)?;
         if !annotation && self.tokens.eat("=") {
-            return Ok(Term::Lam(Box::new(h), Box::new(self.expr(&inner)?)));
+            return Ok(Term::Lam(Box::new(h), Box::new(self.initializer(&inner)?)));
         }
         Ok(h.signature())
     }
@@ -820,7 +834,7 @@ impl<'a> Reader<'a> {
                 Slot::Local(self.tokens.identifier()?.key().into())
             };
             self.tokens.expect(":")?;
-            let ty = self.raw(scope, self.empty_record())?;
+            let ty = self.raw(scope, false)?;
             self.tokens.expect(")")?;
             scope.push(match binding {
                 Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n, None),
@@ -914,9 +928,9 @@ impl<'a> Reader<'a> {
             }
             self.tokens.expect(separator)?;
             let value = Rc::new(if separator == ":" {
-                self.raw(&inner, self.empty_record())?
+                self.raw(&inner, false)?
             } else {
-                self.expr(&inner)?
+                self.initializer(&inner)?
             });
             inner.push(if separator == ":" {
                 Slot::Local(key.key().into())
@@ -961,11 +975,7 @@ impl<'a> Reader<'a> {
             };
             self.tokens.expect("=")?;
             if let Some(groups) = self.value_groups() {
-                if self.empty_record()
-                    || annotation.is_some()
-                    || self.whole_records
-                    || self.record_keys.is_some()
-                {
+                if annotation.is_some() || self.whole_records || self.record_keys.is_some() {
                     let fields: Rc<[Field]> = self.keyed_fields(&scope, "=")?.into();
                     definitions.push(Definition::Packed(
                         annotation.map(|h| h.result),
@@ -1020,11 +1030,26 @@ impl<'a> Reader<'a> {
                     self.tokens.expect(";")?;
                     continue;
                 }
-                match (h, self.expr(&inner)?) {
+                let value = if h.is_some() {
+                    self.initializer(&inner)?
+                } else {
+                    self.expr(&inner)?
+                };
+                match (h, value) {
                     (None, Term::Lam(h, body)) => (Some(*h), *body),
                     local => local,
                 }
             };
+            if value.empty_row() {
+                let fields = Rc::<[Field]>::from([]);
+                definitions.push(Definition::Packed(
+                    annotation.map(|h| h.result),
+                    fields.clone(),
+                ));
+                scope.push(Slot::Literal(key.key().into(), fields));
+                self.tokens.expect(";")?;
+                continue;
+            }
             let value = Rc::new(value);
             let name = key.key().into();
             let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
@@ -1051,19 +1076,25 @@ impl<'a> Reader<'a> {
             self.tokens.expect(";")?;
         }
         spans.push(self.tokens.current().start..self.tokens.end);
+        // A final literal is the same as binding it once and returning the binding.
+        let mut bind_literal = |fields| {
+            definitions.push(Definition::Packed(None, fields));
+            spans.push(spans.last().unwrap().clone());
+            Term::Var(0)
+        };
         let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
         } else if let Some(groups) = self.value_groups() {
-            // A final literal is the same as binding it once and returning the binding.
-            definitions.push(Definition::Packed(
-                None,
-                self.keyed_fields(&scope, "=")?.into(),
-            ));
+            let fields = self.keyed_fields(&scope, "=")?;
             self.close_groups(groups)?;
-            spans.push(spans.last().unwrap().clone());
-            Term::Var(0)
+            bind_literal(fields.into())
         } else {
-            self.expr(&scope)?
+            let value = self.expr(&scope)?;
+            if value.empty_row() {
+                bind_literal(Rc::from([]))
+            } else {
+                value
+            }
         };
         if !self.tokens.rest.is_empty() {
             return Err(self.tokens.current().error(format!(
@@ -1748,6 +1779,42 @@ mod replay_tests {
         assert_eq!(&bad[read(bad.as_bytes()).unwrap_err().range], ":");
         let late = "R : $ { 0 } = &{}; D = #{ K; }; D.K";
         assert_eq!(&late[read(late.as_bytes()).unwrap_err().range], "D");
+    }
+
+    #[test]
+    fn grouping_preserves_the_context_of_an_empty_record() {
+        use super::read;
+        for (plain, grouped) in [
+            ("x : &{} = &{}; x", "x : (&{}) = ((&{})); x"),
+            ("R = &{ f : &{}; }; R", "R = &{ f : (&{}); }; R"),
+            ("T = &{} -> &{}; T", "T = ((&{}) -> ((&{}))); T"),
+            (
+                r"id = \ (x : &{}) -> &{} = x; id &{}",
+                r"id = \ (x : (&{})) -> (&{}) = x; id (&{})",
+            ),
+            (
+                r"F = \ (A : $ { 0 }) -> $ { 0 } = A; F (&{} -> &{})",
+                r"F = \ (A : $ { 0 }) -> $ { 0 } = A; F ((&{} -> &{}))",
+            ),
+        ] {
+            assert_eq!(
+                read(plain.as_bytes()).unwrap(),
+                read(grouped.as_bytes()).unwrap(),
+                "{grouped}"
+            );
+        }
+        for bad in [
+            "&{} {}",
+            "&{ x = (&{}); }",
+            r"f = \ (x : &{}) -> &{} = (&{}); f",
+        ] {
+            assert!(read(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let call = r"F = \ (A : $ { 0 }) -> $ { 0 } = A; F (&{}) -> &{}";
+        assert!(read(call.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("in products"));
     }
 
     #[test]
