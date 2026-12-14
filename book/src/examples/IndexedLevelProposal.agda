@@ -1,10 +1,11 @@
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 
--- Stored and Tele check a uniform level parameter. Tower and AnyType use
+-- Stored, Items and Tele use levels determined by uniform parameters. Tower and AnyType use
 -- Agda rules beyond the first Sigmal profile.
 module IndexedLevelProposal where
 
 open import Agda.Primitive using (Level; lzero; lsuc; Setω)
+open import Agda.Builtin.Bool using (Bool)
 open import Agda.Builtin.Nat using (Nat; zero; suc; _+_)
 open import Agda.Builtin.Equality using (_≡_; refl)
 import LevelModel as L
@@ -57,6 +58,37 @@ same-level n x = refl
 
 same-carrier : ∀ n x → At.A (openAt (forget n x)) ≡ At.A x
 same-carrier n x = refl
+
+-- A large parameter fixes one small carrier for the entire list.
+data Items (p : Packed) : Set (level (Packed.n p)) where
+  empty : Items p
+  push : Packed.A p → Items p → Items p
+
+headOr : (p : Packed) → Packed.A p → Items p → Packed.A p
+headOr p fallback empty = fallback
+headOr p fallback (push x _) = x
+
+first-item : ∀ p x fallback xs → headOr p fallback (push x xs) ≡ x
+first-item p x fallback xs = refl
+
+none : ∀ p fallback → headOr p fallback empty ≡ fallback
+none p fallback = refl
+
+numbers = packed 0 Nat
+types = packed 1 Set
+
+seven : headOr numbers 0 (push 7 empty) ≡ 7
+seven = refl
+
+recovered : headOr types Bool (push Nat empty) ≡ Nat
+recovered = refl
+
+answer : headOr types Bool (push Nat empty)
+answer = headOr numbers 0 (push 7 empty)
+
+-- Adding a Packed field would require ω to fit at a finite level.
+no-stored-package : ∀ k → L.omega+ 0 L.⊑ L.fin k → L.⊥
+no-stored-package k ()
 
 -- Each result universe in the proposed Tower match lives one level higher.
 -- Even a finite upper bound on all these successors is impossible.

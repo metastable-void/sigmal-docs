@@ -343,6 +343,41 @@ Now consider a family with only `u` as a parameter. A constructor stores three f
 
 The [level checker](../../examples/UniformFieldLevels.agda) looks up each type reference among the parameters and preceding fields. In `choose`, the nearest binder is `x`. The domain must refer past it to `B`. A reference to `x` or beyond the context fails. This part of the fixture starts with normalized levels and assumes that each child already applies the family to its unchanged parameters.
 
+#### A list at the level stored in a parameter
+
+Consider a list with uniform parameters `u : Nat` and `A : $ { u }`. Both the head type `A` and the tail type live at `u`. The same calculation applies when the caller supplies `u` and `A` together in one [package](kernel-records.md#a-type-stored-at-the-callers-level). Substitute `p.n` for `u` and `p.A` for `A`.
+
+```sigmal
+&{ Nat; Bool; } = .std.core.prelude;
+Packed = &{ n : Nat; A : $ { n }; };
+Items = \ (p : Packed) -> $ { p.n } = #{
+    Empty : Items p;
+    Push : p.A -> Items p -> Items p;
+};
+headOr = \ (p : Packed) (fallback : p.A) (xs : Items p) -> p.A =
+    ^ xs { Empty => fallback; Push(x, _) => x; };
+numbers : Packed = &{ n = 0; A = Nat; };
+types : Packed = &{ n = 1; A = $ { 0 }; };
+T = headOr types Bool (Items.Push types Nat (Items.Empty types));
+answer : T = headOr numbers 0 (Items.Push numbers 7 (Items.Empty numbers));
+answer
+```
+
+The checker verifies that both constructor results and the recursive occurrence use the same `p` by [conversion](#inferring-the-parameter-prefix). The field types `p.A` and `Items p` both live at `p.n`. Their [level maximum](universes.md#maximum-of-two-levels) is `p.n` even for an unknown package. The [function type](universes.md#checking-a-symbolic-product-level) `\ (p : Packed) -> $ { p.n }` lives at ω. Its domain already bounds the level of every result.
+
+In `headOr`, the parameter is in scope before the match. Its motive returns `p.A` at level `p.n` in both arms. The first call reads a type from a list at level one. It returns `Nat`, so the annotation `T` on `answer` accepts the value `7` from the list at level zero.
+
+Changing the declaration to require a tail of type `Items (&{ n = 0; A = Nat; })` breaks uniformity. The fixed package cannot convert to an arbitrary `p`. The parameter becomes an index, so `p.n` can no longer supply the result level.
+
+Even with the original declaration, a caller cannot substitute a list of Booleans for `Items.Empty numbers`. The levels agree, but the two carriers differ.
+
+The storage check also distinguishes two ways to extend `Push`.
+
+- Storing `B : $ { p.n }` in each node needs the successor of `p.n`.
+- Storing a fresh `q : Packed` in each node needs ω. No finite result level suffices.
+
+The [Agda fixture](../../examples/IndexedLevelProposal.agda) checks the two calls and proves the head equation for an arbitrary package. Its level model also rules out storing a whole package at any finite level.
+
 #### A child selected by a type and a value
 
 In `ChoiceTree`, one argument of the child function gives the type of its next argument. Here `S` denotes natural-number successor.

@@ -68,6 +68,8 @@ Vec =
 
 In `Vec A n`, every constructor result and recursive occurrence passes `A` unchanged. `Nil` returns `Vec A 0`, so `n` is an index. The elaborator [infers the longest uniform prefix](kernel-inductives.md#inferring-the-parameter-prefix) and writes both telescopes into the checked declaration. For `Eq A x y` below, `Refl` returns `Eq A x x`, making `A` and `x` parameters and `y` the index.
 
+A family’s finite result level can depend on its uniform parameters. For example, a [list with a packaged element type](kernel-inductives.md#a-list-at-the-level-stored-in-a-parameter) has level `p.n` for a package `p` chosen by the caller. Every stored field must fit at that level before the caller supplies `p`. The result level cannot depend on an index.
+
 Matching on a constructor makes its arguments and the corresponding index available to that branch. A dependent match supplies a motive, a type family giving the result type for each possible scrutinee. Each branch must inhabit the motive at its constructor, and the match must be exhaustive. Inductive families compare structurally by constructor keys and corresponding constructor types under a [correspondence for their recursive binders](kernel-inductives.md#comparing-separately-declared-families).
 
 ### A type constructor with a unique identity
