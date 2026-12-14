@@ -618,13 +618,30 @@ The [Rust test](../examples/proof-sites.rs) also runs the example with two ident
 
 The [Agda fixture](../examples/SiteBindings.agda) proves that any checker that always gives the correct comparison must distinguish these inputs (`Forwarded.Observation.distinguishes`). It also tests a proposed origin against independently checked declarations. The same origin can occupy different slots in two encodings. A claim that changes the unit or the owner fails. Missing evidence leaves the comparison pending. The fixture assumes the resolver has already established the origins. How to carry that evidence in a portable package remains open.
 
+#### Following a local reference across imports
+
+Suppose two clients in one build import the same definition through different paths. Did both paths use the same inputs to check it? Comparing the keys alone cannot tell us. Two dependencies can forward the same key, and two dependencies with identical bytes can introduce different keys.
+
+A reader with access to the pinned producer can check the correspondence in dependency order.
+
+1. Recover the [consulted lookups](compile-units.md#when-a-resolver-redirects-a-dependency) from the producer’s check, including those used only for normalization or in a discarded initializer. Within one check, require the same resolved inputs for every use of a shared definition. Follow the usual [cycle rule](compile-units.md#requests-dependencies-and-cycles). A dependency of the source check can disappear from the encoded term.
+2. For each introduction, recover its [owner and normalized definition](core/symbols.md#referring-to-a-site-in-its-own-normalized-declaration) with the introductions still bound. This determines the site before any caller specializes the definition. For a re-export, follow the selected dependency and export to its checked result. An opaque declaration exposes only what its checked interface establishes.
+3. Identify which references [share a numbering](core/symbols.md#when-two-declarations-share-a-numbering). Check each slot against the independently established sites of its defining occurrences. One slot must have one meaning throughout that numbering. Several slots can refer to the same site. A consistent exchange of two introductions can preserve all internal type checks and still [change a client’s claim](#replaying-two-nominal-types-with-the-same-payload).
+4. Use the recovered sites in the [dependency assignment](#interpreting-a-producers-dependency-references) and check the requested judgment. Compare keys by their origins. Neither the path length nor the private slot numbers enter that comparison.
+
+Reject a contradiction, such as a slot required to denote two distinct sites. If the reader lacks evidence for a required correspondence, replay remains incomplete. An unused slot has no established meaning. Version 1 alone cannot supply the correspondence.
+
+In a later build, [changing a sibling definition](#when-two-import-paths-share-a-type-and-a-proof-dependency) can invalidate a proof while preserving a brand. Check the dependencies of each judgment before reusing it.
+
 #### Checking two paths with a pinned resolver
 
-The [Rust fixture](../examples/proof-sites.rs) repeats the comparison with extra information from a resolver. Each library now has two fixed declarations. Each declaration introduces its own site and exports a record with one field of type `U 0` at that key. The resolver supplies the logical unit and the private slot of each introduction. Because the two owners and their normalized templates are fixed, the unit and owner together identify a site in this example.
+The [Rust fixture](../examples/proof-sites.rs) takes an independent description of each logical unit. It lists the dependencies in order. Each exported record type has one field of type `U 0`. The description identifies the source of its key. A declaration either introduces a site or selects a definition from a dependency. All introductions in this example have the same normalized template and one binder. The resolver fixes the order of the declarations, so the unit and declaration position suffice to identify each site here.
 
-The fixture checks the library bytes against that exact pair of declarations. A forwarder has one dependency and re-exports one definition. The fixture reconstructs the forwarder using the selected export and the digest of its checked dependency. If the bytes match, the result carries the original site. The same forwarder bytes can pass this check twice with different dependencies when the dependencies have identical bytes.
+The fixture rebuilds each package, including the dependency digests, and compares the bytes. A re-export can refer directly to an imported definition or encode its field key in a private slot. Each package has one numbering. Two encodings of a unit may choose different slots. They must agree on the original declarations and dependencies.
 
-The client imports two results and presents the identity function from the first record type to the second. The first two cases use identical bytes for the libraries, forwarders and client. Only the resolver’s choice for the second path changes.
+Libraries A and B have identical bytes. Each exports two declarations. Two forwarders each select the first declaration of their library. A third unit takes both forwarded types and exports them again, using slot 8 for the first field key and slot 3 for the second. A final forwarder selects the second export.
+
+The client offers the identity function between two record types. The first two cases have identical bytes throughout, including the client. Only the resolver distinguishes the paths. A cache keyed by the client digest would give the same answer for both.
 
 | Where the two paths end | Record types | Both keys in one record |
 | --- | --- | --- |
@@ -633,10 +650,13 @@ The client imports two results and presents the identity function from the first
 | First declaration in A, directly and through a forwarder | Equal | Duplicate field |
 | First declaration in A, with private slots 0 and 7 | Equal | Duplicate field |
 | First and second declarations in A | Distinct | Two valid fields |
+| First export of the pair and first declaration in A | Equal | Duplicate field |
+| Forwarded second export of the pair and first declaration in B | Equal | Duplicate field |
+| First export of the pair and forwarded second export | Distinct | Two valid fields |
 
-The [replay script](../examples/check-identity-source.sh) uses each recovered pair of origins for four checks. It compares the generated keys, runs the [record checker](../examples/RecordKeyReplay.agda) for both columns above, and checks the [identity function with an abstract type family](core/kernel-records.md#returning-a-record-unchanged). In all five cases the function checker accepts exactly when the two record types agree. The Rust tests also reject two introductions sharing a slot, a stale assignment of slots, a changed dependency and an out-of-range export.
+The [replay script](../examples/check-identity-source.sh) compares the generated keys, runs the [record checker](../examples/RecordKeyReplay.agda) for both columns, and checks the [identity function with an abstract type family](core/kernel-records.md#returning-a-record-unchanged). In all eight cases the function checks exactly when the record types agree.
 
-A cache must account for the resolver’s choices. The client digest alone would give the same result for the first two cases. This experiment assumes the resolver identifies the units correctly and checks only the fixed package shapes above. Version 1 still carries no origin evidence.
+The Rust tests also try to give one logical unit two different dependencies. The check fails even when both dependencies forward the same site and have identical bytes. This fixture assumes the resolver supplies the correct declarations and selections. It covers only the package shapes above.
 
 #### Which claims did replay check?
 

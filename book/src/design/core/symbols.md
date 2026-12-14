@@ -472,7 +472,7 @@ For any ordered tree in this model, successful recognition proves that the table
 
 Two different slots can also re-export the same introduction. For `(A, A)` encoded as `(0, 1)`, a client may use either slot to name a field. Using both in one declaration gives a [duplicate field key](kernel-records.md#what-a-comparison-proves-about-local-keys).
 
-The checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. Even [identical package bytes](../checked-interfaces.md#when-two-imports-have-identical-bytes) can refer to distinct introductions. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
+When [following a local reference across imports](../checked-interfaces.md#following-a-local-reference-across-imports), the checker needs to know which pinned declarations supply the two positions and which references share a table. The comparison must include every defining occurrence in that numbering. Even [identical package bytes](../checked-interfaces.md#when-two-imports-have-identical-bytes) can refer to distinct introductions. A [version 1 package](../checked-interfaces.md#importing-another-package) lacks the evidence to establish those facts.
 
 #### Passing imported sites to a function
 

@@ -240,6 +240,7 @@ module PinnedImports where
     module R = Identity.At Bindings.sameOrigin (Key.local x) (Key.local y)
 
   samePath differentUnits direct renumbered differentOwners : Check
+  repackedFirst repackedSecond repackedApart : Check
 AGDA
 ./proof-package --site-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
@@ -261,6 +262,15 @@ cat >> SourceRun.agda <<'AGDA'
 
   other-introduction : differentOwners ≡ distinct
   other-introduction = refl
+
+  first-through-pair : repackedFirst ≡ same
+  first-through-pair = refl
+
+  second-through-pair : repackedSecond ≡ same
+  second-through-pair = refl
+
+  still-distinct : repackedApart ≡ distinct
+  still-distinct = refl
 
 module Premises where
   given function guessed narrowed omitted zeroUse oneUse : Reading
