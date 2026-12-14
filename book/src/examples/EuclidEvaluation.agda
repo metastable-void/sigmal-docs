@@ -146,9 +146,15 @@ iterate (suc n) a (suc k) = next n a (suc k) then
   iterate n (suc k) (B.rest a k)
   where δ = arm n a (suc k)
 
+bounded : Nat → Nat → Nat
+bounded a b = B.run b a b
+
+execute : ∀ a b → ask term (num a) (num b) ↝ num (bounded a b)
+execute a b = pair σ 0 E.N E.N E.N (E.apply (App (up 2 E.run) (var 0)) (var 1) (var 0)) (num a) (num b)
+  then iterate b a b
+
 computes : ∀ a b → ask term (num a) (num b) ↝ num (gcd a b)
-computes a b = pair σ 0 E.N E.N E.N (E.apply (App (up 2 E.run) (var 0)) (var 1) (var 0)) (num a) (num b)
-  then along (iterate b a b) (cong num (B.agrees a b))
+computes a b = along (execute a b) (cong num (B.agrees a b))
 
 module Guard = With term checked gcd (λ a k → computes a (suc k))
 

@@ -152,7 +152,25 @@ For −1/2, `Make` needs a witness that `valid p q` equals `Bool.True`. The arit
 
 After two beta steps, the test calls the natural recursor with four arguments. They are the motive, the zero branch, the successor branch and the denominator. Each Boolean constructor takes just its brand. In this fragment, [applications of a parameter](kernel.md#comparing-applications-of-an-assumed-function) retain their argument count during reduction. The [proof](../../examples/RationalSpine.agda) shows that the installed test converts to neither Boolean in the record context, even after unfolding local definitions.
 
-A checker for the full profile must use the generated computation rules. The next step is to justify conversion in `Make`’s witness type using the checked trace. All these fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
+#### Checking reflexivity in `Rat.Make`
+
+For −1/2 the fourth argument of `Make` must prove `Eq Bool (valid (NegativeStep 0) 2) Bool.True`. The supplied witness, `Eq.Refl Bool Bool.True`, proves `Eq Bool Bool.True Bool.True`. The checker must establish that the two left endpoints convert.
+
+The [witness fixture](../../examples/RationalWitness.agda) starts in the [checked prelude](../compile-units.md#checking-all-thirteen-exports-together) just after the declaration of `Make`. It applies `Make` to the brand, the signed numerator and the natural denominator. Substitution in the constructor’s signature gives the required equality. The result type carries the same brand as the exported `Rat`.
+
+The fixture evaluates the left endpoint using the [bounded Euclidean calculation](#computing-the-rational-test). The carrier and the right endpoint stay fixed. The [preservation proof](#why-each-arithmetic-step-preserves-the-type) shows that the equality type still inhabits `$ { 0 }` after evaluation. The fixture then checks reflexivity against the resulting equality in the ordinary record fragment.
+
+| Numerator and denominator | Computed left endpoint | Does reflexivity check? |
+| --- | --- | --- |
+| −1 and 2 | `Bool.True` | Yes |
+| 2 and 4 | `Bool.False` | No |
+| Any signed numerator and 0 | `Bool.False` | No |
+
+For inputs built from the signed and natural constructors, **this check succeeds exactly when the denominator is positive and the magnitudes are coprime**. A separate proof connects the bounded calculation to the mathematical gcd. If the checker accepted reflexivity at the false result, type uniqueness would force the two distinct Boolean constructors to convert.
+
+The full application checks under one additional assumption. Alongside ordinary record conversion, the checker must recognize the trace as a conversion between the two equality types. The existing [typing rules](../../examples/RawTyping.agda) then give the application type `Rat`. The rejection result above concerns the witness after evaluation. It says nothing about other ways a checker might compare the original types.
+
+A full checker still needs to justify that conversion from the generated computation rules for `Nat` and `Int`. These fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
 
 ### When two signed pairs represent the same rational
 
