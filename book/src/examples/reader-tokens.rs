@@ -91,21 +91,12 @@ fn numeral_len(source: &str, start: usize) -> Checked<usize> {
     Ok(i)
 }
 
-// Strip all factors of ten before testing integrality. The remaining
-// coefficient is zero or ends in a nonzero digit.
-fn decimal_parts(s: &str) -> (&str, i128) {
+// Keep the significand intact when replaying a decimal at Rat.
+pub(crate) fn decimal_parts(s: &str) -> (&str, i128) {
     let (mantissa, exponent) = s.split_once(['e', 'E']).unwrap_or((s, ""));
-    let kept = mantissa.trim_end_matches(['0', '.', '_']);
-    if kept.is_empty() {
-        return ("0", 0);
-    }
     let places = mantissa
         .split_once('.')
         .map_or(0, |(_, f)| f.bytes().filter(u8::is_ascii_digit).count());
-    let zeros = mantissa[kept.len()..]
-        .bytes()
-        .filter(|&b| b == b'0')
-        .count();
     // A saturated exponent exceeds every possible correction from the input length.
     let magnitude = exponent
         .bytes()
@@ -118,7 +109,22 @@ fn decimal_parts(s: &str) -> (&str, i128) {
     } else {
         magnitude
     };
-    (kept, e.saturating_add(zeros as i128 - places as i128))
+    (mantissa, e.saturating_sub(places as i128))
+}
+
+// Strip all factors of ten before testing integrality. The remaining
+// coefficient is zero or ends in a nonzero digit.
+fn integral_parts(s: &str) -> (&str, i128) {
+    let (mantissa, shift) = decimal_parts(s);
+    let kept = mantissa.trim_end_matches(['0', '.', '_']);
+    if kept.is_empty() {
+        return ("0", 0);
+    }
+    let zeros = mantissa[kept.len()..]
+        .bytes()
+        .filter(|&b| b == b'0')
+        .count();
+    (kept, shift.saturating_add(zeros as i128))
 }
 
 fn symbol_byte(b: u8) -> bool {
@@ -256,7 +262,7 @@ impl<'a> Parser<'a> {
         }
         let (base, digits) = radix(token.text);
         let (coefficient, shift) = if token.is_decimal() {
-            decimal_parts(digits)
+            integral_parts(digits)
         } else {
             (digits, 0)
         };

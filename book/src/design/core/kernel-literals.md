@@ -200,9 +200,7 @@ Both `Make` and `Refl` start with a variable of known type. Each application sub
 A client can check an identity function using only the [thirteen-field prelude signature](../compile-units.md#checking-all-thirteen-exports-together). Passing a literal to it also requires the type of the expanded literal to agree with the actual `p.Rat` field.
 
 ```sigmal
-p = .std.core.prelude;
-pass = \ (x : p.Rat) -> p.Rat = x;
-pass 0.5
+{{#include ../../examples/rational-client.sigmal}}
 ```
 
 The [client proof](../../examples/RationalClient.agda) checks `pass` with an unknown prelude record. It then substitutes the concrete record and supplies the core expansion of one half. In one projection step, `p.Rat` reduces to the same family applied to the same brand as the result of `Make`. The client needs no binding for `Make`.
@@ -211,7 +209,28 @@ The prelude adds 29 declarations after `Make`. The [weakening proof](../../examp
 
 With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators. The expanded literal never checks at `p.Nat` or `p.Int`. Their family heads differ from the head of `p.Rat`, even when the rational represents an integer. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
 
-This result uses the four equations inside applications, with inputs from the earlier arithmetic context. It leaves open what happens when conversion may also use those equations under binders or inside records. The fixture starts from the core expansion. Checking the translation from Sigmal source remains separate.
+This result uses the four equations inside applications, with inputs from the earlier arithmetic context. It leaves open what happens when conversion may also use those equations under binders or inside records.
+
+#### Reading the rational client from source
+
+Changing `pass 0.5` to `pass 0.6` preserves the type of the application. A test that only checks for `p.Rat` would miss the change. The [source replay](../../examples/RationalSource.agda) also checks which rational the call returns.
+
+The [Rust reader](../../examples/read-rational.rs) reads the [unit above](../../examples/rational-client.sigmal). It counts local references from the nearest binder. In the parameter type, `p` is at position 0. In the result type, `x` occupies position 0 and `p` moves to position 1. Both projections select field 2, the prelude’s `Rat`.
+
+For the numeral, the reader supplies a significand *m* and the number of decimal places *k* after applying the exponent. Agda [reduces the fraction](source-literals.md#why-equivalent-decimals-give-the-same-rational) *m* / 10<sup>*k*</sup>. This calculation supplies the evidence of coprimality that the client proof needs.
+
+| Source | Reader output (*m*, *k*) | Fraction | Expected result |
+| --- | --- | --- | --- |
+| `0.5` | (5, 1) | 5/10 | 1/2 |
+| `0.50` | (50, 2) | 50/100 | 1/2 |
+| `5e-1` | (5, 1) | 5/10 | 1/2 |
+| `0.6` | (6, 1) | 6/10 | 3/5 |
+
+The replay represents the bindings of `p` and `pass` as two nested `Let` terms. The expanded literal refers to earlier declarations, so its variable indices increase by two. Agda proves that substituting both definitions restores the original literal. The application then takes one beta step to the exact expansion of the expected pair. The application and its result both check at the projected `Rat` type. The proof of reduction covers the two `Let` terms too. Their typing remains open.
+
+Changing either projection, the body or the callee breaks the match with this identity. So does naming the parameter `p` and projecting `p.Rat` in the result type. These tests detect a change to the function. They leave the typing of the changed program open.
+
+The Rust test compares its output byte for byte with the [cases Agda checks](../../examples/RationalExamples.agda). Only the reader distinguishes `5e-1` from `0.5`. The proof relies on the reader for tokenization, name resolution and decimal parsing. This fixture uses ASCII word names, 0 ≤ *m* ≤ 255 and 0 ≤ *k* ≤ 2. Sigmal places no such bounds on rational literals.
 
 ### When two signed pairs represent the same rational
 

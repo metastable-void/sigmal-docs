@@ -54,7 +54,7 @@ At expected type `Rat`, the spellings `0.2`, `0.20`, and `2e-1` all yield numera
 
 For two reduced pairs `u/v` and `x/y` with equal cross products, `v` divides both `y × u` and `y × v`. Their greatest common divisor is `y` because `u, v` are coprime. Hence `v` divides `y`. Exchanging the pairs gives the reverse divisibility. The positive denominators are equal, and cancelling them gives equal numerators. This argument also applies to a zero numerator.
 
-The [Agda fixture](../../examples/RationalReduction.agda) constructs both quotients and proves that any two pairs with equal cross products and positive denominators reduce to the same pair. Applying the ordinary decoder to those equal inputs gives the same checked rational, including its canonicality witness. Appending a zero to a decimal’s fractional part multiplies both raw numbers by ten and preserves this result. In source a leading `-` still applies the lexical binding to the resulting literal.
+The [Agda fixture](../../examples/RationalReduction.agda) constructs both quotients and proves that any two pairs with equal cross products and positive denominators reduce to the same pair. Applying the ordinary decoder to those equal inputs gives the same checked rational, including its canonicality witness. Appending a zero to a decimal’s fractional part multiplies both raw numbers by ten and preserves this result. The [rational client](kernel-literals.md#reading-the-rational-client-from-source) uses this calculation to pass both `0.5` and `0.50` to a function expecting `p.Rat`. A leading `-` still applies the lexical binding to the resulting literal.
 
 ## Checking a whole number
 

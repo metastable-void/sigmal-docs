@@ -1,0 +1,3 @@
+p = .std.core.prelude;
+pass = \ (x : p.Rat) -> p.Rat = x;
+pass 0.5
