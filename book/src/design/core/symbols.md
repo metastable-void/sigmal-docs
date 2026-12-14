@@ -193,7 +193,17 @@ The checker derives the eliminator for a branded list and checks the `Nil` branc
 
 For empty text and empty bytes, the tagged results agree with the independent key reader. For any finite chain of `Cons` ending in `Nil`, the [constructor steps](kernel-inductives.md#computing-one-constructor-step) preserve the order of the elements. For example, the text key for two elements `x` and `y` reduces to `T (C (encode x) (C (encode y) E))`, omitting the uniform parameters of `T`. A variable tail leaves the recursive call waiting. A variable head stays under `encode`.
 
-The list proof takes the public element type and its encoder as parameters. For bytes, we can supply `Fin 256` and the function below.
+The list proof takes the public element type and its encoder as parameters. For text the element type is `Scalar`. For bytes it is `Fin 256`.
+
+#### Encoding one scalar
+
+Consider the two adjacent scalar values U+D7FF and U+E000. U+D7FF selects the last alternative in the [lower range](#keeping-invalid-payloads-out-of-keys) and sets all eleven bits to one. U+E000 selects the first alternative in the upper range and sets all thirteen bits to zero. Subtracting the size of the lower range, 0xD800, from 0xE000 would give 2048 and put that second value in the wrong place.
+
+Start with the number in a [checked scalar](kernel-literals.md#replaying-text-and-byte-strings). Below 0xE000, use the lower tree and keep the number. Otherwise use the upper tree and subtract 0xE000. The scalar witness rules out the entire surrogate interval and every number above 0x10FFFF. The private arithmetic helper relies on that check.
+
+Within either tree, each choice covers consecutive numbers. If the left side has `k` values, a number below `k` goes left unchanged. A number at least `k` goes right with `k` subtracted. Both sides of a `Double` use the same function for the remaining digits. A singleton returns its sole constructor.
+
+The [Agda proof](../../examples/ScalarEncoding.agda) starts with any tree the reader can produce. Encoding its number recovers that tree, since the left side has rank below `k` and a right rank of `k + r` takes the right branch with remainder `r`. The reader preserves each scalar’s number, so the two encoders agree on every checked scalar and on every finite list in order. This proves the arithmetic. Checking the corresponding Sigmal function is a separate step.
 
 #### Encoding one byte
 
@@ -251,7 +261,7 @@ The [wrapper check](../../examples/ByteWrapper.agda) derives the eliminator for 
 
 For `s = b"\x00\xff"`, the match hands the record to the branch. Applying the branch and projecting the field leaves the call to `keyFromOctets` on the two-element list. The zero byte stays first. If the checker knows only that `s : ByteString`, the match waits for a constructor. A wrapper with another brand can hold the same record. Passing it to this function fails the type check.
 
-The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a resolved declaration site. It checks the adapter with the actual list type and converter in scope. For every finite list, the call after projection is the starting term of the [list proof](#encoding-a-list-of-bytes), with its variable references shifted past the wrapper declarations. The proof assumes that the resolver has already established the site’s identity. The corresponding `TextSym` definition still needs a checked scalar encoder.
+The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a resolved declaration site. It checks the adapter with the actual list type and converter in scope. For every finite list, the call after projection is the starting term of the [list proof](#encoding-a-list-of-bytes), with its variable references shifted past the wrapper declarations. The proof assumes that the resolver has already established the site’s identity.
 
 #### Moving site references between comparisons
 
