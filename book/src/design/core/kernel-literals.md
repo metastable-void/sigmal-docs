@@ -222,6 +222,20 @@ proof
 
 An implementation can append one zero to the source payload and run the interface decoder. This gives exactly the source decoder’s result, including rejection. Replaying the encoding of any constructed string recovers that string, and re-encoding any successful replay recovers the supplied bytes in order. At a foreign boundary the caller can ask for the first terminated string in a larger readable buffer. Requiring that scan to consume the entire buffer recovers the interface replay rule. [Checked equations and round trips](../../examples/CStringLiteral.agda) · [Bounded foreign buffer](../ffi.md#reading-a-c-string-from-a-bounded-buffer)
 
+### Checking the payload type of `More`
+
+The empty string `c""` checks even if the provider changes the first argument of `More` to `Fin 256`. Its value is `End`, which takes no arguments. For a profile that selects the declaration above, compare the [constructor signatures by key](kernel-inductives.md#comparing-constructor-values-from-two-units) and the brand in the exported type.
+
+| First argument of `More` | Largest index | Index plus one | Consequence |
+| --- | --- | --- | --- |
+| `Fin 254` | 253 | 254 | No index encodes `FF`. |
+| `Fin 255` | 254 | 255 | Each nonzero byte has exactly one index. |
+| `Fin 256` | 255 | 256 | The last index has no byte encoding. |
+
+The [Agda fixture](../../examples/CStringFamily.agda) derives the signatures of `End` and `More` with a parameter for the field type. It supplies `Fin n` using the [byte encoder’s checked family and numerals](symbols.md#encoding-one-byte). At `n = 255`, every string returned by the decoder has a well-typed expansion. Two distinct brand variables let the checker test a copy of the family. The copy’s `End` fails at the requested type.
+
+After substitution, two `More` signatures can convert only if the two `Fin` applications have the same bound. The same holds for a caller’s argument by uniqueness of typing. For example, the last position of `Fin 256` checks against the wider declaration. That declaration fails the profile comparison. Passing the same position to the profile’s `More` fails at the argument.
+
 ## Distinguishing carriers of the same width
 
 A binary32 value and a `U32` can contain identical bits. An interface that identifies its carrier only by the width 32 loses a distinction the checker needs. The same problem arises if a profile defines both names as transparent aliases of the same structural record. A source alias of `U32` must accept exactly the same literals as `U32`. Naming the same type twice cannot give those aliases different literal semantics.
