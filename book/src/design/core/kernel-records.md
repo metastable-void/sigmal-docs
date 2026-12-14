@@ -972,7 +972,26 @@ Two changes test the distinction between scope and dependency order.
 * Bind `left` to the successor of zero outside a pair. Inside `&{ left = Unary.Zero; right = left; }`, `right` gets zero. Move `right = left` before the inner binding and it gets the outer value, one. The caller passes each pair through an identity function and uses the returned `right` field as its result index.
 * Make `F` return `Unary` for every argument and keep `make = Indexed.Mark Unary`. Even if the caller ignores the entire record, the result type of `make` fails to match the new `F`. Keeping that `F` and supplying the identity function on `Unary` as `make` restores a valid record.
 
-Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The fixture accepts nonempty record types and annotated top-level literals after the last family declaration. It recognizes projections from parameters and locals with direct record annotations such as `Factory A`. The surrounding definitions need explicit types or function headers. Agda checks the emitted terms and relies on the reader for the mapping from source names to slots. The reader does not reduce a computed record type to decide how to read a dot.
+#### Inferring the public field types
+
+For an [unannotated record](syntax.md#inferring-a-record-values-type), the checker has to express every field type outside the initializer bindings. Consider the step that checks `k = v` in context `Γ`. Suppose `v` has type `A`, and the remaining initializers yield a record type `R` in the extended context `Γ, k : A = v`.
+
+1. Substitute `v` for the local `k` throughout `R`. The result is a type in `Γ`.
+2. Place the result under the new public field binder for `k`, shifting references to `Γ` past it. None of those references can now point to the public field by accident.
+
+The [Agda fixture](../../examples/RecordSource.agda) computes `ren suc (tail [ v ])`. Substituting **any** term for the new public field recovers `tail [ v ]` by [`dropRaised`](../../examples/RawDefinitions.agda). A later field type can use the original initializer’s value without referring to the public field.
+
+The checker keeps the initializer lets around the value. If the source supplies an annotation, that annotation determines the public type and the checker verifies all the entries against it.
+
+In the [two-field test](../../examples/record-inference.sigmal), the function still refers to the local `A` inside the literal. Its public type mentions `Unary`. A second test inserts `B = A;` and writes the function type using `B`. Substitution first replaces `B` with `A` and then replaces `A` with `Unary`. The function parameter remains bound throughout.
+
+The same rule applies to a term used as an index. With the [factory example’s declarations](matches.md#constructing-a-value-through-an-abstract-interface) in scope, consider the final expression `&{ i = Unary.Zero; x = Indexed.Mark Unary i; }`. The public type of `x` is `Indexed Unary Unary.Zero`. The replay rejects a claim that the record has the dependent field `x : Indexed Unary i`.
+
+Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The reader accepts nonempty literals as top-level bindings or as the final expression. When a unit returns or passes a record by name, the reader can rebuild the scopes once with a single binding for each record. Both passes share the [Rust limit on copying aliases](../embedded-backend-tests.md#checking-a-proof-without-a-backend). That limit does not bound substitution in Agda. Agda relies on the reader for name resolution and checks the resulting terms.
+
+This fixture handles whole records after the last family declaration. Bindings before that declaration need explicit types or function headers. Each initializer must have a type the raw checker can infer on its own, even in an annotated record. The [surface rules](syntax.md#when-a-later-field-determines-an-earlier-fields-type) also cover initializers that need an expected type to resolve a hole or a numeric literal.
+
+The reader accepts single projections from record bindings and parameters with direct record annotations. A missing key fails during lookup on a literal expanded to locals. When the reader keeps the whole record, Agda checks the projected key against the record type. The reader cannot combine whole records with computed constructor receivers or [constructor selection through a projected family](matches.md#selecting-a-family-from-a-record) in the same unit.
 
 #### Why a failed check rules out other declarations
 

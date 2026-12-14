@@ -1,0 +1,6 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+r = &{
+    A = Unary;
+    f = \ (x : A) -> A = x;
+};
+r

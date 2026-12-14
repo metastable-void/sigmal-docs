@@ -435,9 +435,22 @@ In `paired`, both calls to `identity 0 _ 7` need the type stored in `A`. The ini
 
 When a literal has no expected record type, check its initializers in source order. Each new field has the type inferred for its initializer. Substitute the already bound field values into that type to express it in the enclosing context. Preserve dependencies on enclosing parameters, and introduce no dependency between public fields just because one initializer used another.
 
-For example, in `&{ A = Nat; f = \ (x : A) -> A = x; }`, the lambda's annotations refer to the preceding field, whose value is `Nat`. The synthesized record type is `&{ A : $ { 0 }; f : Nat -> Nat; }`. If the expected record type is `&{ A : $ { 0 }; f : A -> A; }`, the same literal checks against that dependent interface. A value previously bound at the inferred concrete type keeps its type. A caller can construct the literal at the dependent expectation when its initializers justify the relationship. An arbitrary value of the concrete interface supplies no evidence that its `A` field equals `Nat`.
+In this [compile unit](../../examples/record-inference.sigmal), both occurrences of `A` in the function header refer to the first initializer.
 
-Similarly, the standalone literal `&{ A = Nat; x = 0; }` gives `x` its concrete type `Nat`. Against `&{ A : $ { 0 }; x : A; }`, supplying `A = U8` gives `0` the expected type `U8`. The field's type in the interface still refers to its record's own `A`.
+```sigmal
+{{#include ../../examples/record-inference.sigmal}}
+```
+
+The definition of `r` has no annotation. Substituting `Unary` for the local `A` gives `f` the type `Unary -> Unary`. Writing an annotation on **that binding** can instead tell the checker to retain a dependency between the public fields.
+
+| Binding of `r` | Type of the returned record |
+| --- | --- |
+| `r = …;` | `&{ A : $ { 0 }; f : Unary -> Unary; }` |
+| `r : &{ A : $ { 0 }; f : A -> A; } = …;` | `&{ A : $ { 0 }; f : A -> A; }` |
+
+The [source replay](kernel-records.md#inferring-the-public-field-types) checks both rows. In each case the result fails at the other type. For example, the first interface permits a different record with `A = Bool` and the same function on `Unary`. A client of that interface cannot assume that `f` accepts values of the stored type. Binding `alias = r;` preserves the type already inferred for `r`.
+
+The standalone literal `&{ A = Nat; x = 0; }` gives `x` its concrete type `Nat`. Against `&{ A : $ { 0 }; x : A; }`, supplying `A = U8` gives `0` the expected type `U8`. The field's type in the interface still refers to its record's own `A`.
 
 ## Comments
 

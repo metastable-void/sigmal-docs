@@ -5,7 +5,7 @@ module RecordSource where
 open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Nat using (_+_)
 open import Agda.Builtin.String using (String)
-open import Agda.Builtin.Sigma using (_,_)
+open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true public
 open import RawTyping true using (Context; local)
 open import RawChecking true using (yes; no; incomplete)
@@ -28,16 +28,17 @@ finish t _ _ = ready t
 assign : Term → Term → Body → Body
 assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
 
--- Each initializer sees exactly the preceding bindings. Keep every let
--- even when later fields and the caller ignore its value.
-initializers : ∀ {Γ} → (b : Nat) → Valid Γ → (ks : List Nat) → Fields (slots ks) → Term → Result Term
-initializers b g [] end t = ready t
-initializers b g (k ∷ ks) (v ▹ vs) t with Run.infer b g v
+-- Keep one let per initializer. The inferred field types live outside
+-- these lets, so close each remaining type over the value just bound.
+initializers : ∀ {Γ} → (b : Nat) → Valid Γ → (ks : List Nat) → Fields (slots ks) →
+               Result (Σ Term (λ _ → Term → Term))
+initializers b g [] end = ready (RNil on , λ t → t)
+initializers b g (k ∷ ks) (v ▹ vs) with Run.infer b g v
 ... | no _ = invalid
 ... | incomplete _ = unfinished
 ... | yes (A , x) =
-  initializers b (local✓ g (Formed.formation (validType g x)) x) ks vs t >>= λ u →
-  ready (Let A v u)
+  initializers b (local✓ g (Formed.formation (validType g x)) x) ks vs >>= λ where
+    (tail , wrap) → ready (RCons on k A (ren suc (tail [ v ])) , λ t → Let A v (wrap t))
 
 count : List Nat → Nat
 count [] = 0
@@ -47,13 +48,29 @@ refs : (ks : List Nat) → Fields (slots ks)
 refs [] = end
 refs (_ ∷ ks) = var (count ks) ▹ refs ks
 
-pack : Term → (ks : List Nat) → Fields (slots ks) → Body → Body
-pack A ks vs rest b Γ with Run.validateContext b Γ
+inferLocal : Term → Body → Body
+inferLocal v rest b Γ with Run.validateContext b Γ
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes g with Run.infer b g v
+...   | no _ = invalid
+...   | incomplete _ = unfinished
+...   | yes (A , _) = assign A v rest b Γ
+
+assemble : (Term → Term) → (ks : List Nat) → Fields (slots ks) → Body → Body
+assemble annotation ks vs rest b Γ with Run.validateContext b Γ
 ... | no _ = invalid
 ... | incomplete _ = unfinished
 ... | yes g =
-  initializers b g ks vs (Rec on ks (ren (count ks +_) A) (refs ks)) >>= λ v →
-  assign A v rest b Γ
+  initializers b g ks vs >>= λ where
+    (row , wrap) → let A = annotation row
+                   in assign A (wrap (Rec on ks (ren (count ks +_) A) (refs ks))) rest b Γ
+
+pack : Term → (ks : List Nat) → Fields (slots ks) → Body → Body
+pack A = assemble (λ _ → A)
+
+synthesize : (ks : List Nat) → Fields (slots ks) → Body → Body
+synthesize = assemble (λ R → R)
 
 record Input : Set where
   pattern

@@ -156,6 +156,7 @@ pub extern "C" fn check_levels() {
         include_str!("computed-receiver.sigmal"),
         include_str!("projected-constructors.sigmal"),
         include_str!("record-factory.sigmal"),
+        include_str!("record-inference.sigmal"),
     ] {
         let reading = sigmal_reader::read(source.as_bytes()).unwrap();
         assert_eq!(

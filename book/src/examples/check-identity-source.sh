@@ -95,14 +95,30 @@ module SourceRun where
 module Records where
   open import RecordSource using (module Prefix; Input; recordReading; check; _∷_; []; _≡_; refl)
   open import RecordReplay using (accepted; rejected; pending)
-  open import FamilyConstructors using (ready)
+  open import FamilyConstructors using (ready; invalid)
   open import Agda.Builtin.Bool using (true)
   import RawTerms true as R
+  import RawConversion true as C
 
   -- Indexed Unary Unary.Zero in the installed family context.
   atIndex : R.Term → R.Term
   atIndex n = R.App (R.App (R.var 1) (R.var 4)) n
   atZero = atIndex (R.var 3)
+
+  -- In the smaller unit only Unary, Zero and Next precede the record.
+  interface : R.Term → R.Term
+  interface T = R.RCons R.on 0 (C.U 0) (R.RCons R.on 1
+    (R.Pi T (R.ren R.suc T)) (R.RNil R.on))
+  unary = R.var 2
+  fixed = interface (R.var 3)
+  linked = interface (R.var 0)
+  copied = R.RCons R.on 0 (C.U 0) (R.RCons R.on 1 (C.U 0)
+    (R.RCons R.on 2 (R.Pi (R.var 4) (R.var 5)) (R.RNil R.on)))
+
+  indexedAt : R.Term → R.Term
+  indexedAt i = R.RCons R.on 0 (R.var 4)
+    (R.RCons R.on 1 (R.App (R.App (R.var 2) (R.var 5)) i) (R.RNil R.on))
+  fixedIndex = indexedAt (R.var 4)
 AGDA
 factory=$examples/record-factory.sigmal
 sed 's/F = Indexed Unary; make = Indexed\.Mark Unary;/make = Indexed.Mark Unary; F = Indexed Unary;/' "$factory" > reversed-fields.sigmal
@@ -123,14 +139,30 @@ r : Pair = keep pair;
 Indexed.Mark Unary r.right
 SIGMAL
 sed 's/left = Unary\.Zero; right = left;/right = left; left = Unary.Zero;/' sibling.sigmal > outer.sigmal
-record_case() {
+inference=$examples/record-inference.sigmal
+sed 's/^r =/r : \&{ A : $ { 0 }; f : A -> A; } =/' "$inference" > explicit-row.sigmal
+sed 's/^r$/alias = r; alias/' "$inference" > inferred-alias.sigmal
+grep -F -x 'alias = r; alias' inferred-alias.sigmal >/dev/null
+sed 's/A = Unary;/A = Unary; B = A;/; s/(x : A) -> A/(x : B) -> B/' "$inference" > copied-field.sigmal
+grep -F '(x : B) -> B' copied-field.sigmal >/dev/null
+sed 's/^api : Factory Unary =/api =/' "$factory" > inferred-factory.sigmal
+sed 's/^build Unary api Unary\.Zero$/api.make Unary.Zero/' inferred-factory.sigmal > direct-maker.sigmal
+sed 's/^r$/alias = r; alias.f Unary.Zero/' "$inference" > use-alias.sigmal
+sed 's/alias\.f /alias.absent /' use-alias.sigmal > absent-alias.sigmal
+sed 's/A = Unary;/A = Unary; bad = Unary.Zero Unary.Zero;/' "$inference" > invalid-field.sigmal
+sed '/^Factory = /,$d' "$factory" > inferred-index.sigmal
+printf '%s\n' '&{ i = Unary.Zero; x = Indexed.Mark Unary i; }' >> inferred-index.sigmal
+read_record() {
     if [ "$2" != "$factory" ] && cmp -s "$2" "$factory"; then
         printf 'Record mutation did not change %s\n' "$2" >&2
         exit 1
     fi
     printf '\n  %s : Input\n  %s = ' "$1" "$1" >> SourceRun.agda
     ./read-identity < "$2" >> SourceRun.agda
-    printf '  %s-result : check 8 %s atZero ≡ ready %s\n  %s-result = refl\n' "$1" "$1" "$3" "$1" >> SourceRun.agda
+}
+record_case() {
+    read_record "$1" "$2"
+    printf '  %s-result : check 8 %s %s ≡ ready %s\n  %s-result = refl\n' "$1" "$1" "${4:-atZero}" "$3" "$1" >> SourceRun.agda
 }
 record_case factory "$factory" accepted
 record_case reversed reversed-fields.sigmal accepted
@@ -141,7 +173,29 @@ record_case constant constant.sigmal accepted
 record_case unused unused-builder.sigmal rejected
 record_case sibling sibling.sigmal accepted
 record_case outerName outer.sigmal rejected
+record_case inferred "$inference" accepted fixed
+record_case viaAlias inferred-alias.sigmal accepted fixed
+record_case annotated explicit-row.sigmal accepted linked
+record_case transitive copied-field.sigmal accepted copied
+record_case directMaker direct-maker.sigmal accepted
+record_case lostDependency inferred-factory.sigmal rejected
+record_case useAlias use-alias.sigmal accepted unary
+record_case absentAlias absent-alias.sigmal rejected unary
+record_case finalLiteral inferred-index.sigmal accepted fixedIndex
+read_record badField invalid-field.sigmal
 cat >> SourceRun.agda <<'AGDA'
+
+  bad-initializer : check 8 badField fixed ≡ invalid
+  bad-initializer = refl
+
+  no-invented-index : check 8 finalLiteral (indexedAt (R.var 0)) ≡ ready rejected
+  no-invented-index = refl
+
+  no-invented-dependency : check 8 inferred linked ≡ ready rejected
+  no-invented-dependency = refl
+
+  no-erased-dependency : check 8 annotated fixed ≡ ready rejected
+  no-erased-dependency = refl
 
   labels : Input.keys factory ≡ "F" ∷ "make" ∷ []
   labels = refl

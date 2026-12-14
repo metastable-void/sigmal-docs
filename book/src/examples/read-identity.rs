@@ -231,7 +231,7 @@ struct Family {
 enum Definition {
     Given(Header, Rc<Term>),
     Inferred(OnceCell<Term>, Rc<Term>),
-    Packed(Term, Vec<(usize, Rc<Term>)>),
+    Packed(Option<Term>, Vec<(usize, Rc<Term>)>),
 }
 
 enum Declaration {
@@ -315,7 +315,9 @@ impl Display for Definition {
             Self::Given(h, v) => write!(f, "(signature {h}) (abstraction {h} {v})"),
             Self::Inferred(cell, v) => write!(f, "{} {v}", cell.get().ok_or(fmt::Error)?),
             Self::Packed(ty, fields) => {
-                write!(f, "{ty} ")?;
+                if let Some(ty) = ty {
+                    write!(f, "{ty} ")?;
+                }
                 list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
                 f.write_str(" (")?;
                 for (_, v) in fields {
@@ -352,7 +354,12 @@ impl Display for Reading {
         }
         for d in &self.definitions {
             let op = match d {
-                Definition::Packed(..) => "pack",
+                Definition::Packed(Some(_), _) => "pack",
+                Definition::Packed(None, _) => "synthesize",
+                Definition::Inferred(_, v) if records => {
+                    write!(f, " (inferLocal {v}")?;
+                    continue;
+                }
                 _ if records => "assign",
                 _ => "Let",
             };
@@ -378,8 +385,9 @@ const COPY_LIMIT: &str = "constructor alias expansion exceeds the fixture limit"
 struct Reader<'a> {
     tokens: Parser<'a>,
     qualifications: Vec<Qualification>,
-    needs_inference: bool,
+    rust_site: Option<core::ops::Range<usize>>,
     record_keys: Vec<String>,
+    whole_records: bool,
     copies: replay::Budget,
 }
 
@@ -388,8 +396,9 @@ impl<'a> Reader<'a> {
         Self {
             tokens: Parser { rest, end },
             qualifications: Vec::new(),
-            needs_inference: false,
+            rust_site: None,
             record_keys: Vec::new(),
+            whole_records: false,
             copies: replay::Budget::new(replay::WORK_LIMIT),
         }
     }
@@ -467,7 +476,8 @@ impl<'a> Reader<'a> {
         if supplied == 0 || !matches!(head, Term::Var(_) | Term::Lam(..)) {
             return Err(key.error("expected a family as the constructor receiver"));
         }
-        self.needs_inference = true;
+        self.rust_site
+            .get_or_insert(key.start..key.start + key.text.len());
         Ok(Term::Select(Rc::new(Selection {
             receiver,
             key: key.key().into(),
@@ -499,6 +509,9 @@ impl<'a> Reader<'a> {
             .position(|s| s.named(root.key()))
             .ok_or_else(|| root.error(format!("unknown name {}", root.text)))?;
         if let Slot::Field { record, .. } = &scope[scope.len() - 1 - slot] {
+            if self.tokens.peek() != "." {
+                self.whole_records = true;
+            }
             self.tokens.expect(".")?;
             let key = self.dot_key()?;
             return scope
@@ -550,6 +563,12 @@ impl<'a> Reader<'a> {
             if self.tokens.eat(".") {
                 let key = self.dot_key()?;
                 arg = self.qualify(scope, arg, key)?;
+                if matches!(arg, Term::Get(..)) && self.tokens.peek() == "." {
+                    return Err(self
+                        .tokens
+                        .current()
+                        .error("this fixture cannot chain projections through a whole record"));
+                }
             }
             term = Some(match term {
                 None => arg,
@@ -715,7 +734,8 @@ impl<'a> Reader<'a> {
             .collect())
     }
 
-    fn unit(mut self) -> Checked<Reading> {
+    fn unit(&mut self) -> Checked<Reading> {
+        let inferred = |d: &Definition| matches!(d, Definition::Inferred(..));
         let mut scope = Vec::<Slot>::new();
         let mut spans = Vec::new();
         let mut declarations = Vec::new();
@@ -734,9 +754,9 @@ impl<'a> Reader<'a> {
             };
             self.tokens.expect("=")?;
             if self.record_form("=") {
-                if let Some(h) = annotation {
+                if annotation.is_some() || self.whole_records || !self.record_keys.is_empty() {
                     let fields = self.keyed_fields(&scope, "=")?;
-                    definitions.push(Definition::Packed(h.result, fields));
+                    definitions.push(Definition::Packed(annotation.map(|h| h.result), fields));
                     spans.push(key.start..key.start + key.text.len());
                     scope.push(Slot::Record(key.key().into()));
                 } else {
@@ -751,7 +771,6 @@ impl<'a> Reader<'a> {
                         spans.push(k.start..k.start + k.text.len());
                         definitions.push(Definition::Inferred(OnceCell::new(), value));
                     }
-                    self.needs_inference = true;
                 }
                 self.tokens.expect(";")?;
                 continue;
@@ -776,6 +795,10 @@ impl<'a> Reader<'a> {
                         return Err(
                             key.error("whole records must follow the last family in this fixture")
                         );
+                    }
+                    if let Some(i) = definitions.iter().position(inferred) {
+                        self.rust_site
+                            .get_or_insert_with(|| spans[declarations.len() + i].clone());
                     }
                     declarations.extend(definitions.drain(..).map(Declaration::Define));
                     declarations.push(Declaration::Family(family));
@@ -805,16 +828,18 @@ impl<'a> Reader<'a> {
             });
             definitions.push(match annotation {
                 Some(h) => Definition::Given(h, value),
-                None => {
-                    self.needs_inference = true;
-                    Definition::Inferred(OnceCell::new(), value)
-                }
+                None => Definition::Inferred(OnceCell::new(), value),
             });
             self.tokens.expect(";")?;
         }
         spans.push(self.tokens.current().start..self.tokens.end);
         let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
+        } else if self.record_form("=") {
+            // A final literal is the same as binding it once and returning the binding.
+            definitions.push(Definition::Packed(None, self.keyed_fields(&scope, "=")?));
+            spans.push(spans.last().unwrap().clone());
+            Term::Var(0)
         } else {
             self.expr(&scope)?
         };
@@ -824,13 +849,22 @@ impl<'a> Reader<'a> {
                 self.tokens.peek()
             )));
         }
-        if !self.record_keys.is_empty() && self.needs_inference {
-            return Err(self.tokens.current().error("whole records require explicit bindings and direct constructor names in this fixture"));
-        }
+        let needs_inference = if self.record_keys.is_empty() {
+            self.rust_site.is_some() || definitions.iter().any(inferred)
+        } else {
+            if let Some(range) = self.rust_site.take() {
+                return Err(Diagnostic {
+                    range,
+                    message: "whole records require explicit bindings before the last family and direct constructor names in this fixture".into(),
+                });
+            }
+            self.whole_records |= scope.iter().any(|slot| matches!(slot, Slot::Field { .. }));
+            false
+        };
         Ok(Reading {
-            record_keys: self.record_keys,
-            qualifications: self.qualifications,
-            needs_inference: self.needs_inference,
+            record_keys: core::mem::take(&mut self.record_keys),
+            qualifications: core::mem::take(&mut self.qualifications),
+            needs_inference,
             spans,
             declarations,
             definitions,
@@ -889,7 +923,16 @@ fn proof_tokens<'a>(input: &'a str, names: &'a mut Vec<String>) -> Checked<Vec<T
 }
 
 fn parse_tokens(rest: &[Token<'_>], end: usize) -> Checked<Reading> {
-    Reader::new(rest, end).unit()
+    let mut reader = Reader::new(rest, end);
+    let result = reader.unit();
+    if !reader.whole_records {
+        return result;
+    }
+    // Rebuild the scopes once with one slot per record, sharing the copy limit.
+    let mut whole = Reader::new(rest, end);
+    whole.whole_records = true;
+    whole.copies = reader.copies;
+    whole.unit()
 }
 
 /// Calls one receiver with the parsed term or a source diagnostic.
@@ -1459,6 +1502,71 @@ mod replay_tests {
     }
 
     #[test]
+    fn a_returned_literal_synthesizes_a_record() {
+        use super::{parse, read, replay::check_at, Term::Var};
+        let source = include_str!("record-inference.sigmal");
+        let raw = read(source.as_bytes()).unwrap();
+        assert!(raw.contains("(synthesize (0 ∷ 1 ∷ [])"));
+        for equivalent in [
+            source.replace("r = ", "").replace("};\nr\n", "}\n"),
+            source.replace("\nr\n", "\n(`\\u{72}`)\n"),
+        ] {
+            assert_eq!(read(equivalent.as_bytes()).unwrap(), raw);
+        }
+        let tail = |end: &str| source.replace("\nr\n", &format!("\n{end}\n"));
+        let direct = parse(tail("r.f Unary.Zero").as_bytes()).unwrap();
+        assert_eq!(check_at(&direct, &Var(2), 1024), Ok(()));
+        let shadow = tail(r"id = \ (r : Unary) -> Unary = r; r.f");
+        assert!(read(shadow.as_bytes()).unwrap().starts_with("reading "));
+        let repack = tail("&{ A = r.A; f = r.f; }");
+        assert_eq!(
+            read(repack.as_bytes())
+                .unwrap()
+                .matches("(synthesize ")
+                .count(),
+            2
+        );
+        let alias = tail("x = r; x");
+        assert!(read(alias.as_bytes())
+            .unwrap()
+            .contains("(inferLocal (var 0)"));
+    }
+
+    #[test]
+    fn whole_record_limits_point_to_the_conflicting_use() {
+        use super::read;
+        let source = include_str!("record-inference.sigmal");
+        let tail = |end: &str| source.replace("\nr\n", &format!("\n{end}\n"));
+        let projected = tail("r.absent");
+        let missing = read(projected.as_bytes()).unwrap_err();
+        assert_eq!(&projected[missing.range], "absent");
+        for (s, key) in [
+            (
+                source.replace("r = ", "N = Unary; Other = #{ K; }; r = "),
+                "N",
+            ),
+            (
+                tail(r"v : Unary = ((\ (X : $ { 0 }) -> $ { 0 } = X) Unary).Zero; r"),
+                "Zero",
+            ),
+        ] {
+            let error = read(s.as_bytes()).unwrap_err();
+            assert_eq!(&s[error.range], key, "{s}");
+        }
+        let chain = tail("v : Unary = r.A.Zero; r");
+        let diagnostic = read(chain.as_bytes()).unwrap_err();
+        assert_eq!(&chain[diagnostic.range], ".");
+        assert!(diagnostic.message.contains("whole record"));
+        for s in [
+            tail("x = r; f"),
+            source.replace("f =", "A ="),
+            source.replace("A = Unary;", "A = f;"),
+        ] {
+            assert!(read(s.as_bytes()).is_err(), "{s}");
+        }
+    }
+
+    #[test]
     fn a_whole_record_keeps_its_fields_under_the_parameter() {
         use super::{parse, read, replay::check_at, Term::Var};
         let source = include_str!("record-factory.sigmal");
@@ -1489,7 +1597,7 @@ mod replay_tests {
             source.replace("make =", r"`\u{46}` ="),
             source.replace("F : A ->", "F : F ->"),
             source.replace("api :", "D = #{ K; }; api :"),
-            source.replace("build Unary api Unary.Zero", "v = api; v"),
+            source.replace("build Unary api Unary.Zero", "v = api; v.F.Mark"),
             source.replace("build Unary api Unary.Zero", "make"),
         ] {
             assert!(read(s.as_bytes()).is_err(), "{s}");
