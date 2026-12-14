@@ -198,7 +198,11 @@ The [prelude example](../compile-units.md#which-sites-supply-the-prelude-brands)
 
 [PreludeWitnesses.agda](../../examples/PreludeWitnesses.agda) gives `X` the local definition `Count`. It gives each of the eleven site parameters a different numeral, counting positions from the end of the context. Each definition occupies the parameter’s original position, so later declarations still refer to the same entries. The proof checks the resulting context and shows that the prelude still has its thirteen-field type.
 
-Giving every site zero also passes the type check. In that case, the brand keys of `CString` and its copy convert even though the resolver finds two different origins.
+A client reads `CString` from the assembled prelude. The expansion of every decoded C string checks at that projected type. The copy’s `End` checks at its own type and fails at `CString`. These results hold both while the site parameters are abstract and after the proof assigns each a distinct number.
+
+The proof works backwards from the numbered sites. If the client could use the copy’s `End` at both types, both typings would survive the assignment. Uniqueness of typing would then force the two brands to convert. Their distinct numbers rule that out.
+
+Giving every site zero illustrates why the numbering matters. The prelude still checks. In this test context the two keys convert, so the copy’s `End` passes as a `CString` even though the resolver found two different origins.
 
 With the chosen numbering, **two brand keys convert exactly when the resolver decodes their references to the same origin**. The proof covers all twelve uses in the example. If two references have the same origin, they already use the same parameter. For the converse, unfold the definitions. The local symbol constructor still has a fixed head, so its final arguments must represent the same count. That count identifies one parameter and hence one origin.
 

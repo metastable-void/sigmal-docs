@@ -574,7 +574,7 @@ The [resolver fixture](../examples/PreludeOrigins.agda) assigns each of these el
 | Keep the old table after the exchange, or give `Nat` and `Fin` one slot | Reject the whole numbering, even on a request for `unit`. |
 | Request a slot with no defining occurrence | The reference remains unresolved. |
 
-[Supplying witnesses for all eleven sites](core/symbols.md#supplying-all-eleven-prelude-sites) preserves the prelude’s type. Two brand keys then convert exactly when their references decode to the same origin.
+[Supplying witnesses for all eleven sites](core/symbols.md#supplying-all-eleven-prelude-sites) preserves the prelude’s type. When each site has a distinct witness, two brand keys convert exactly when their references decode to the same origin. The check at `.std.core.prelude.CString` accepts every C string expansion and rejects the copy’s `End`, even while the sites are abstract.
 
 The prelude still has thirteen fields. The fixture starts with known owners and checks this particular context. A reader must still recover owners from arbitrary declarations or obtain independent evidence for them. Version 1 of the proof package alone cannot establish them.
 

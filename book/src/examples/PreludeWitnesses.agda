@@ -157,12 +157,15 @@ view {a = a} {b} p q h = D.raw (E.reflect a b (move p q (substAll lower (fullExp
     move : ∀ {t u v w} → t ≡ v → u ≡ w → Converts t u → Converts v w
     move refl refl z = z
 
-uniqueSite : ∀ r s → In (env target) (key (binder r)) (key (binder s)) → binder r ≡ binder s
-uniqueSite r s e = last (W.parts 12 12 refl refl
-  (view {key (binder r)} {key (binder s)} {atSite r} {atSite s} (checked r) (checked s) e))
+samePayload : ∀ r s → D.In (T.env K.Γ) (atSite r) (atSite s) → binder r ≡ binder s
+samePayload r s e = last (W.parts 12 12 refl refl e)
   where
     last : C.Both (12 ≡ 12) (D.In (T.env K.Γ) (count (binder r)) (count (binder s))) → binder r ≡ binder s
     last (C.both _ equal) = V.sameCount (binder r) (binder s) equal
+
+uniqueSite : ∀ r s → In (env target) (key (binder r)) (key (binder s)) → binder r ≡ binder s
+uniqueSite r s e = samePayload r s
+  (view {key (binder r)} {key (binder s)} {atSite r} {atSite s} (checked r) (checked s) e)
 
 -- These are the actual successful lookups for the fixed resolver fixture.
 import PreludeOrigins as O
@@ -219,3 +222,79 @@ formerlyDistinct e = impossible (V.sameVariable (E.reflect (F.var depth) (F.var 
   where
     impossible : depth ≡ 74 → Empty
     impossible ()
+
+module CString where
+  open import PreludeExports using (module Client; module Standard; earlier; shift)
+  open import PreludeSites using (row; branded)
+  open import RawConversion true using (_⇒_; step)
+  open import RawDefinitions true using (trans)
+  open import RawPreservation true using (appEq)
+  open import NeutralConversion using (lastArgument)
+  open import ByteArguments using (raise)
+  open import RationalClient using (fieldAt)
+  import PreludeLink as L
+  import CStringFamily as CS
+  import CStringLiteral as Literal
+  import StringKeyAdapter as Adapter
+
+  projected = Get on 9 P.prelude
+  read : projected ⇒ branded (row terminated)
+  read = fieldAt 9 refl
+
+  fieldOK : P.Δ ⊢ projected ∶ U 0
+  fieldOK = substitute (assignParam {A = R.row} Adapter.Link.vacant P.exports)
+    (R.checked Client.Γ (U 0) (Get on 9 (var 0)) refl)
+
+  -- Link the genuine literals and the test copy with the same substitutions.
+  linked : F.Term → Term
+  linked t = sub (P.move 33) (sub (shift 17) (embed t))
+  link : ∀ {t A} → L.target T.⊢ t ∶ A → P.Δ ⊢ linked t ∶ linked A
+  link p = substitute (P.assign 33 Standard.A.dst refl)
+    (substitute (earlier 17 Standard.A.dst {E.context L.target} refl) (E.typed {Γ = L.target} p))
+
+  encoded : Literal.CString → Term
+  encoded s = linked (F.ren L.move (CS.encode s))
+
+  accepts : ∀ s → P.Δ ⊢ encoded s ∶ projected
+  accepts s = convert (link (L.literal s)) fieldOK (reverse (raw (step read)))
+
+  acceptsWithSites : ∀ s → target ⊢ encoded s ∶ projected
+  acceptsWithSites s = transfer (adds supplied) (accepts s)
+
+  copiedEnd = linked (F.App (F.var 1) L.second)
+  copied : P.Δ ⊢ copiedEnd ∶ branded (row copy)
+  copied = link {F.App (F.var 1) L.second} {L.copyType}
+    (T.apply′ (T.variable′ (T.skipP T.hereP))
+      (T.renameTyped L.preserves (raise 3 CS.Standard.Δ {CS.Γ} refl CS.other)))
+
+  -- In raw conversion, lowering sends every index below depth to zero.
+  -- We use only the argument equality recovered from this common head.
+  separate : In (env target) (branded (row terminated)) (branded (row copy)) → Empty
+  separate h = impossible (samePayload terminated copy
+    (lastArgument (C.variableHead 0) (C.variableHead 0) heads))
+    where
+      asApp : Role → F.Term
+      asApp r = F.App (F.var 0) (atSite r)
+      expanded : ∀ r → unfoldKey (App (var 19) (key (binder r))) ≡ embed (asApp r)
+      expanded r = cong (App (var 0)) (checked r)
+      heads : D.In (T.env K.Γ) (asApp terminated) (asApp copy)
+      heads = view {branded (row terminated)} {branded (row copy)}
+        {asApp terminated} {asApp copy} (expanded terminated) (expanded copy) h
+      impossible : binder terminated ≡ binder copy → Empty
+      impossible ()
+
+  rejectWithSites : target ⊢ copiedEnd ∶ projected → Empty
+  rejectWithSites p = separate (trans (reverse (raw (step read)))
+    (unique {Γ = target} {t = copiedEnd} {A = projected} {B = branded (row copy)}
+      p (transfer (adds supplied) copied)))
+
+  reject : P.Δ ⊢ copiedEnd ∶ projected → Empty
+  reject p = rejectWithSites (transfer (adds supplied) p)
+
+  merged : In (env Collision.allZero) (branded (row terminated)) (branded (row copy))
+  merged = appEq (raw equal) Collision.collapsed
+
+  acceptedOnCollision : Collision.allZero ⊢ copiedEnd ∶ projected
+  acceptedOnCollision = convert (transfer (adds Collision.suppliedZero) copied)
+    (transfer (adds Collision.suppliedZero) fieldOK)
+    (trans (reverse merged) (reverse (raw (step read))))
