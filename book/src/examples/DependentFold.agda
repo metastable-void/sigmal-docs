@@ -84,3 +84,33 @@ installedBefore = substitute actual before
 
 installedAfter : A.Δ ⊢ sub σ reduced ∶ sub σ claim
 installedAfter = substitute actual after
+
+-- Use the fold as a proof argument. Both endpoints must keep the original type.
+import ArithmeticInstances as I
+import ArithmeticFunctions as L
+import ArithmeticVariables as V
+import ArithmeticScope as Scope
+import RawTyping true as T
+
+module Argument where
+  module P = V.Payload
+  module Fold = I.Dependent 1 P.Δ refl P.context
+  open Scope.With L.Law using (module J; copy)
+  inside = sub (liftS inner σ)
+  left = inside (call method (App (var 4) (var 0)))
+  right = inside (App (App method (var 0)) (call method (var 0)))
+  carrier = inside result
+  reflexive = App (var 3) carrier
+  original = same (App (var 4) carrier) left
+
+  formed : P.Δ ⊢ carrier ∶ U 0
+  formed = apply′ (apply′ (apply′ (variable′ (skipP (skipP (skipP (skipP hereP)))))
+    (P.lift Pr.natural)) sn) sn
+    where sn = apply′ (P.lift Pr.successorOK) (variable′ hereP)
+
+  start : P.Δ J.⊢ App reflexive left ∶ original
+  start = copy (apply′ (apply′ (variable′ (skipP (skipP (skipP hereP)))) formed)
+    (T.LambdaParts.term (T.lambdaParts installedBefore)))
+
+  finish : P.Δ J.⊢ App reflexive right ∶ original
+  finish = Fold.nextArgument reflexive (inside motive) (inside base) (inside method) (var 0) start

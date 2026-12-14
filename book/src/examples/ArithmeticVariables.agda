@@ -116,17 +116,21 @@ module Payload where
   unreduced t = W.unreduced (W.Standard.accepts (nonnegative 2) 4 (Model.necessary (nonnegative 2) 4 t))
 
 module Branches where
-  -- T : U 0, z : T, h : Nat → T → T, n : Nat.
-  Δ = param (param (param (param A.Δ (U 0)) (var 0))
-    (Pi (placed 2 N) (Pi (var 2) (var 3)))) (placed 3 N)
+  -- M : Nat → U 0, z : M Zero, h : (i : Nat) → M i → M (S i), n : Nat.
+  motive = Pi (A.here N) (U 0)
+  start = App (var 0) (placed 1 Z)
+  method = Pi (placed 2 N) (Pi (App (var 2) (var 0))
+    (App (var 3) (App (placed 4 S) (var 1))))
+  Δ = param (param (param (param A.Δ motive) start) method) (placed 3 N)
   open Use 4 (env Δ)
+  M = var 3
   z = var 2
   h = var 1
   n = var 0
-  fold = App (App (App (placed 4 (F.var 5)) (Lam (placed 4 N) (U 0) (var 4))) z) h
+  fold = App (App (App (placed 4 (F.var 5)) M) z) h
 
   initial : At 4 (env Δ) (App fold (placed 4 Z)) z
-  initial = apply h (apply z (apply (var 3) (generated L.initial)))
+  initial = apply h (apply z (apply M (generated L.initial)))
 
   advance : At 4 (env Δ) (App fold (App (placed 4 S) n)) (App (App h n) (App fold n))
-  advance = apply n (apply h (apply z (apply (var 3) (generated L.advance))))
+  advance = apply n (apply h (apply z (apply M (generated L.advance))))
