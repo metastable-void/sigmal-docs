@@ -201,6 +201,14 @@ The same reasoning applies one level deeper. For `b : &{ inner : Factory Unary; 
 
 Remove `: Factory Unary` from the binding of `api`. The call `api.make Unary.Zero` still checks. The inferred type of `make` now returns `Indexed Unary x` for an argument `x`. The record type makes no promise that this is the family stored in `F`, so `build Unary api Unary.Zero` fails at the record argument.
 
+The same literal works [directly in the call](../../examples/inline-factory.sigmal). Once the checker sees `build Unary`, it knows that the next argument must have type `Factory Unary`. This gives `make` its dependency on `F`, just as the annotation on `api` did.
+
+```sigmal
+build Unary &{ F = Indexed Unary; make = Indexed.Mark Unary; } Unary.Zero
+```
+
+[Checking a record at the call site](kernel-records.md#checking-a-record-at-the-call-site) also covers a call inside a field initializer.
+
 Replacing `p.make x` with `p.F.Mark x` fails inside `build`, even if every call supplies that literal. The body has to work for every `p : Factory A`. The [projection proof](../../examples/ProjectionIdentity.agda) shows why. If the receiver cannot reduce to a record literal, every reduct of `p.F` is still a projection. It cannot expose a declared family with its arguments. A client that needs to inspect the result also needs an elimination operation or a visible family definition. [What the prelude exposes](../compile-units.md#which-names-a-prelude-version-exports)
 
 ## Binding constructor fields

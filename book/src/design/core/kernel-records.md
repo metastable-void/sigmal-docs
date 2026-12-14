@@ -972,6 +972,26 @@ Two changes test the distinction between scope and dependency order.
 * Bind `left` to the successor of zero outside a pair. Inside `&{ left = Unary.Zero; right = left; }`, `right` gets zero. Move `right = left` before the inner binding and it gets the outer value, one. The caller passes each pair through an identity function and uses the returned `right` field as its result index.
 * Make `F` return `Unary` for every argument and keep `make = Indexed.Mark Unary`. Even if the caller ignores the entire record, the result type of `make` fails to match the new `F`. Keeping that `F` and supplying the identity function on `Unary` as `make` restores a valid record.
 
+#### Checking a record at the call site
+
+In the [inline factory example](matches.md#constructing-a-value-through-an-abstract-interface), the argument to `build Unary` needs the type `Factory Unary`. Inferring a standalone record type first would lose the dependency between `F` and `make`.
+
+The [replay](../../examples/RecordSource.agda) infers the type of the function applied to all arguments on the left. It uses the [ordinary application check](../../examples/RawChecking.agda) to expose a product. Its domain supplies the record annotation. The local definitions for the fields stay **inside the argument**. The next argument, `Unary.Zero`, still refers to the caller’s bindings.
+
+The checker keeps the entire application. An argument with extra fields fails even if the function ignores it. If the head of the function type still needs reduction when the allowance runs out, elaboration returns `unfinished`. The checker has yet to determine the argument type.
+
+Suppose `keep` returns its record argument unchanged. In `(keep &{ x = Unary.Zero; }).x`, the parentheses put the whole call to the left of the [projection](function-expressions.md#projection-and-application). Writing `p = keep &{ x = Unary.Zero; }; p.x` gives the same result. The projection reuses the binding of `p`. If the function returns `Unary` instead, its result has no field `x`.
+
+A call can also occur inside a later initializer. With `Unary` and `Indexed` from the factory example in scope, `mark` receives the earlier field `i`.
+
+```sigmal
+mark = \ (p : &{ x : Unary; }) -> Indexed Unary p.x = Indexed.Mark Unary p.x;
+take = \ (r : &{ i : Unary; v : Indexed Unary i; }) -> Indexed Unary r.i = r.v;
+take &{ i = Unary.Zero; v = mark &{ x = i; }; }
+```
+
+The result has type `Indexed Unary Unary.Zero`. Changing the inner initializer to `x = Unary.Next i;` gives `v` the wrong index. The [test](../../examples/check-identity-source.sh) checks both versions.
+
 #### Inferring the public field types
 
 For an [unannotated record](syntax.md#inferring-a-record-values-type), the checker has to express every field type outside the initializer bindings. Consider the step that checks `k = v` in context `Γ`. Suppose `v` has type `A`, and the remaining initializers yield a record type `R` in the extended context `Γ, k : A = v`.
@@ -987,7 +1007,7 @@ In the [two-field test](../../examples/record-inference.sigmal), the function st
 
 The same rule applies to a term used as an index. With the [factory example’s declarations](matches.md#constructing-a-value-through-an-abstract-interface) in scope, consider the final expression `&{ i = Unary.Zero; x = Indexed.Mark Unary i; }`. The public type of `x` is `Indexed Unary Unary.Zero`. The replay rejects a claim that the record has the dependent field `x : Indexed Unary i`.
 
-Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The reader accepts record literals as top-level bindings or as the final expression. When a unit returns or passes a record by name, the reader can rebuild the scopes once with a single binding for each record. Both passes share the [Rust limit on copying aliases](../embedded-backend-tests.md#checking-a-proof-without-a-backend). That limit does not bound substitution in Agda. Agda relies on the reader for name resolution and checks the resulting terms.
+Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The reader accepts record literals in top-level bindings, as the final expression and as arguments in calls. In this fixture, a call with a record literal argument can appear in a function body or a field initializer. The reader still excludes such calls from type annotations and products. It also requires a separate binding for a literal used directly as a field value. When a unit returns or passes a record by name, the reader can rebuild the scopes once with a single binding for each record. Both passes share the [Rust limit on copying aliases](../embedded-backend-tests.md#checking-a-proof-without-a-backend). That limit does not bound substitution in Agda. Agda relies on the reader for name resolution and checks the resulting terms.
 
 This fixture handles whole records after the last family declaration. Bindings before that declaration need explicit types or function headers. Each initializer must have a type the raw checker can infer on its own, even in an annotated record. The [surface rules](syntax.md#when-a-later-field-determines-an-earlier-fields-type) also cover initializers that need an expected type to resolve a hole or a numeric literal.
 

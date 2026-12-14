@@ -122,7 +122,9 @@ impl Budget {
         self.step()?;
         match term {
             Term::U(i) => Ok((U(i.successor()), U(i.clone()))),
-            Term::ProfileUnit(_) | Term::Row(_) | Term::Get(..) => Err(Unsupported),
+            Term::ProfileUnit(_) | Term::Row(_) | Term::Get(..) | Term::ApplyRecord(..) => {
+                Err(Unsupported)
+            }
             Term::Select(site) => self.select(ctx, site),
             Term::Var(i) => {
                 let entry = ctx.iter().rev().nth(*i).ok_or(IllTyped)?;
@@ -314,12 +316,17 @@ impl Term {
             }
             Self::ProfileUnit(_) => return Err(Unsupported),
             Self::Get(k, r) => Self::Get(*k, Box::new(here(r)?)),
-            Self::Row(fields) => {
+            Self::Row(fields) | Self::ApplyRecord(_, fields) => {
                 let mut moved = Vec::new();
                 for (i, (k, ty)) in fields.iter().enumerate() {
                     moved.push((*k, alloc::rc::Rc::new(ty.shift(depth + i, by, budget)?)));
                 }
-                Self::Row(moved)
+                match self {
+                    Self::ApplyRecord(head, _) => {
+                        Self::ApplyRecord(Box::new(head.shift(depth, by, budget)?), moved)
+                    }
+                    _ => Self::Row(moved),
+                }
             }
             Self::App(f, a) => here(f)?.app(here(a)?),
             Self::Select(site) => Self::Select(alloc::rc::Rc::new(Selection {

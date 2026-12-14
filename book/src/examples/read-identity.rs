@@ -56,6 +56,19 @@ enum Slot {
 }
 
 impl Slot {
+    fn alias(name: String, value: Rc<Term>) -> Self {
+        // Keep a call result in its own slot. Agda checks any projection from it.
+        let mut head = &*value;
+        while let Term::App(f, _) | Term::Get(_, f) = head {
+            head = f;
+        }
+        if matches!(head, Term::ApplyRecord(..)) {
+            Self::Record(name, None)
+        } else {
+            Self::Alias(name, value)
+        }
+    }
+
     fn named(&self, name: &str) -> bool {
         match self {
             Self::Local(n)
@@ -168,6 +181,7 @@ enum Term {
     App(Box<Term>, Box<Term>),
     Select(Rc<Selection>),
     Row(Vec<Field>),
+    ApplyRecord(Box<Term>, Vec<Field>),
     Get(usize, Box<Term>),
 }
 
@@ -178,6 +192,16 @@ impl Term {
 
     fn pi(domain: Self, result: Self) -> Self {
         Self::Pi(Box::new(domain), Box::new(result))
+    }
+
+    fn has_record_call(&self) -> bool {
+        match self {
+            Self::ApplyRecord(..) => true,
+            Self::Select(site) => site.receiver.has_record_call(),
+            Self::App(f, a) | Self::Pi(f, a) => f.has_record_call() || a.has_record_call(),
+            Self::Lam(_, v) | Self::Get(_, v) => v.has_record_call(),
+            _ => false,
+        }
     }
 
     // Recognize direct annotations only. Agda checks the actual type of every projection.
@@ -274,6 +298,7 @@ impl Display for Term {
                 }
                 Ok(())
             }
+            Self::ApplyRecord(..) => Err(fmt::Error),
             Self::Get(key, r) => write!(f, "(Get on {key} {r})"),
             Self::Select(site) => {
                 let (ty, body) = site.expansion.get().ok_or(fmt::Error)?;
@@ -322,13 +347,40 @@ impl Display for Definition {
                 if let Some(ty) = ty {
                     write!(f, "{ty} ")?;
                 }
-                list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
-                f.write_str(" (")?;
-                for (_, v) in fields.iter() {
-                    write!(f, "{v} ▹ ")?;
-                }
-                f.write_str("end)")
+                entries(f, fields)
             }
+        }
+    }
+}
+
+fn entries(f: &mut Formatter<'_>, fields: &[Field]) -> fmt::Result {
+    list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
+    f.write_str(" (")?;
+    for (_, v) in fields {
+        if v.has_record_call() {
+            write!(f, "{} then ", Build(v))?;
+        } else {
+            write!(f, "{v} ▹ ")?;
+        }
+    }
+    f.write_str("end)")
+}
+
+// Emit a computation in RecordSource.Body so the actual argument domain is in scope.
+struct Build<'a>(&'a Term);
+
+impl Display for Build<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Term::ApplyRecord(head, fields) => {
+                write!(f, "(operand {} ", Build(head))?;
+                entries(f, fields)?;
+                f.write_char(')')
+            }
+            Term::App(head, arg) => write!(f, "(call {} {})", Build(head), Build(arg)),
+            Term::Lam(h, v) => write!(f, "(under {h} {})", Build(v)),
+            Term::Get(k, t) if t.has_record_call() => write!(f, "(projected {k} {})", Build(t)),
+            raw => write!(f, "(finish {raw})"),
         }
     }
 }
@@ -360,6 +412,18 @@ impl Display for Reading {
             let op = match d {
                 Definition::Packed(Some(_), _) => "pack",
                 Definition::Packed(None, _) => "synthesize",
+                Definition::Given(h, v) if records && v.has_record_call() => {
+                    write!(
+                        f,
+                        " (bindValue (under {h} {}) (assign (signature {h}))",
+                        Build(v)
+                    )?;
+                    continue;
+                }
+                Definition::Inferred(_, v) if records && v.has_record_call() => {
+                    write!(f, " (bindValue {} inferLocal", Build(v))?;
+                    continue;
+                }
                 Definition::Inferred(_, v) if records => {
                     write!(f, " (inferLocal {v}")?;
                     continue;
@@ -369,7 +433,9 @@ impl Display for Reading {
             };
             write!(f, " ({op} {d}")?;
         }
-        if records {
+        if records && self.body.has_record_call() {
+            write!(f, " {}", Build(&self.body))?;
+        } else if records {
             write!(f, " (finish {})", self.body)?;
         } else {
             write!(f, " {}", self.body)?;
@@ -489,6 +555,9 @@ impl<'a> Reader<'a> {
                     head = f;
                     supplied += 1;
                 }
+                Term::ApplyRecord(..) => {
+                    return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
+                }
                 Term::Get(..) => {
                     if let Some(family) = self
                         .projected_family(scope, head)
@@ -581,6 +650,25 @@ impl<'a> Reader<'a> {
         self.brace_form("&") && self.tokens.rest.get(3).is_some_and(|t| t.text == separator)
     }
 
+    // Keep grouping around a literal transparent in both bindings and applications.
+    fn value_groups(&mut self) -> Option<usize> {
+        let start = self.tokens.rest;
+        while self.tokens.eat("(") {}
+        if self.record_form("=") {
+            Some(start.len() - self.tokens.rest.len())
+        } else {
+            self.tokens.rest = start;
+            None
+        }
+    }
+
+    fn close_groups(&mut self, groups: usize) -> Checked<()> {
+        for _ in 0..groups {
+            self.tokens.expect(")")?;
+        }
+        Ok(())
+    }
+
     fn dot_key(&mut self) -> Checked<Token<'a>> {
         if self.brace_form("@") {
             return Err(self.tokens.current().error("expected a bare or quoted key"));
@@ -619,6 +707,15 @@ impl<'a> Reader<'a> {
     fn application(&mut self, scope: &[Slot]) -> Checked<Term> {
         let mut term: Option<Term> = None;
         loop {
+            if let Some(head) = term.take() {
+                if let Some(groups) = self.value_groups() {
+                    let fields = self.keyed_fields(scope, "=")?;
+                    self.close_groups(groups)?;
+                    term = Some(Term::ApplyRecord(Box::new(head), fields));
+                    continue;
+                }
+                term = Some(head);
+            }
             let mut arg = if self.tokens.eat("(") {
                 let t = self.expr(scope)?;
                 self.tokens.expect(")")?;
@@ -672,6 +769,7 @@ impl<'a> Reader<'a> {
         if self.tokens.eat("\\") {
             return self.abstraction(scope, annotation);
         }
+        let start = self.tokens.current();
         let head = if annotation && self.empty_record() {
             Term::Row(self.keyed_fields(scope, ":")?)
         } else {
@@ -685,7 +783,22 @@ impl<'a> Reader<'a> {
         }
         let mut inner = scope.to_vec();
         inner.push(Slot::Anonymous);
-        Ok(Term::pi(head, self.expression(&inner, annotation)?))
+        let tail = self.expression(&inner, annotation)?;
+        if head.has_record_call() || tail.has_record_call() {
+            return Err(start.error("record arguments in products are outside this fixture"));
+        }
+        Ok(Term::pi(head, tail))
+    }
+
+    fn raw(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
+        let start = self.tokens.current();
+        let value = self.expression(scope, annotation)?;
+        if value.has_record_call() {
+            return Err(
+                start.error("record arguments in type annotations are outside this fixture")
+            );
+        }
+        Ok(value)
     }
 
     fn abstraction(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
@@ -707,7 +820,7 @@ impl<'a> Reader<'a> {
                 Slot::Local(self.tokens.identifier()?.key().into())
             };
             self.tokens.expect(":")?;
-            let ty = self.expr(scope)?;
+            let ty = self.raw(scope, self.empty_record())?;
             self.tokens.expect(")")?;
             scope.push(match binding {
                 Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n, None),
@@ -723,7 +836,7 @@ impl<'a> Reader<'a> {
     fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<Header> {
         let domains = self.binders(scope)?;
         self.tokens.expect("->")?;
-        let result = self.expression(scope, true)?;
+        let result = self.raw(scope, true)?;
         Ok(Header { domains, result })
     }
 
@@ -800,11 +913,15 @@ impl<'a> Reader<'a> {
                 return Err(key.error(format!("duplicate field {}", key.text)));
             }
             self.tokens.expect(separator)?;
-            let value = Rc::new(self.expr(&inner)?);
+            let value = Rc::new(if separator == ":" {
+                self.raw(&inner, self.empty_record())?
+            } else {
+                self.expr(&inner)?
+            });
             inner.push(if separator == ":" {
                 Slot::Local(key.key().into())
             } else {
-                Slot::Alias(key.key().into(), value.clone())
+                Slot::alias(key.key().into(), value.clone())
             });
             fields.push((key, value));
             if !self.tokens.eat(";") || self.tokens.peek() == "}" {
@@ -838,12 +955,12 @@ impl<'a> Reader<'a> {
                 return Err(key.error(format!("duplicate unit binding {}", key.text)));
             }
             let annotation = if self.tokens.eat(":") {
-                Some(Header::plain(self.expression(&scope, true)?))
+                Some(Header::plain(self.raw(&scope, true)?))
             } else {
                 None
             };
             self.tokens.expect("=")?;
-            if self.record_form("=") {
+            if let Some(groups) = self.value_groups() {
                 if self.empty_record()
                     || annotation.is_some()
                     || self.whole_records
@@ -869,6 +986,7 @@ impl<'a> Reader<'a> {
                         definitions.push(Definition::Inferred(OnceCell::new(), value));
                     }
                 }
+                self.close_groups(groups)?;
                 self.tokens.expect(";")?;
                 continue;
             }
@@ -910,7 +1028,10 @@ impl<'a> Reader<'a> {
             let value = Rc::new(value);
             let name = key.key().into();
             let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
-                && matches!(&*value, Term::Var(_) | Term::App(..) | Term::Get(..));
+                && matches!(
+                    &*value,
+                    Term::Var(_) | Term::App(..) | Term::Get(..) | Term::ApplyRecord(..)
+                );
             scope.push(if matches!(&*value, Term::Row(_)) {
                 Slot::RowType(name)
             } else if annotation
@@ -919,7 +1040,7 @@ impl<'a> Reader<'a> {
             {
                 Slot::Record(name, Some(value.clone()))
             } else if alias {
-                Slot::Alias(name, value.clone())
+                Slot::alias(name, value.clone())
             } else {
                 Slot::Local(name)
             });
@@ -932,12 +1053,13 @@ impl<'a> Reader<'a> {
         spans.push(self.tokens.current().start..self.tokens.end);
         let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
-        } else if self.record_form("=") {
+        } else if let Some(groups) = self.value_groups() {
             // A final literal is the same as binding it once and returning the binding.
             definitions.push(Definition::Packed(
                 None,
                 self.keyed_fields(&scope, "=")?.into(),
             ));
+            self.close_groups(groups)?;
             spans.push(spans.last().unwrap().clone());
             Term::Var(0)
         } else {
@@ -1254,7 +1376,11 @@ mod constructor_tests {
                     assert!(read(bare.as_bytes()).is_err(), "{bare}");
                 }
                 let argument = format!("{head} {op}{gap}{{}}");
-                assert!(read(argument.as_bytes()).is_err(), "{argument}");
+                if op == "&" {
+                    assert!(read(argument.as_bytes()).unwrap().contains("(operand "));
+                } else {
+                    assert!(read(argument.as_bytes()).is_err(), "{argument}");
+                }
                 let applied = format!("{field}{gap}{{}}");
                 let result = read(applied.as_bytes());
                 if op == "@" {
@@ -1617,15 +1743,56 @@ mod replay_tests {
         assert_eq!(read(b"&{}").unwrap(), read(b"r = &{}; r").unwrap());
         assert_ne!(read(b"&{}").unwrap(), read(b"{}").unwrap());
         assert_eq!(read(b"r = &{};").unwrap(), read(b"r = &{}; {}").unwrap());
-        // The fixture cannot use the token after an empty argument as a field separator.
-        for bad in [
-            r"f = \ (T : $ { 0 }) -> $ { 0 } = T; x = f &{} : T; x",
-            "r = (&{}); r",
-        ] {
-            assert_eq!(&bad[read(bad.as_bytes()).unwrap_err().range], "&");
-        }
+        assert_eq!(read(b"r = (&{}); r").unwrap(), read(b"&{}").unwrap());
+        let bad = r"f = \ (T : $ { 0 }) -> $ { 0 } = T; x = f &{} : T; x";
+        assert_eq!(&bad[read(bad.as_bytes()).unwrap_err().range], ":");
         let late = "R : $ { 0 } = &{}; D = #{ K; }; D.K";
         assert_eq!(&late[read(late.as_bytes()).unwrap_err().range], "D");
+    }
+
+    #[test]
+    fn an_inline_record_keeps_the_callers_scope() {
+        use super::read;
+        let source = include_str!("inline-factory.sigmal");
+        let raw = read(source.as_bytes()).unwrap();
+        let fields = "&{ F = Indexed Unary; make = Indexed.Mark Unary; }";
+        let grouped = source.replace(fields, &format!("(({fields}))"));
+        assert_ne!(source, grouped);
+        assert_eq!(read(grouped.as_bytes()).unwrap(), raw);
+        assert!(raw.contains("(operand (call (finish (var 0))"));
+        for (bad, name) in [
+            ("&{ F = Indexed Unary; F = Indexed Unary; }", "F"),
+            ("&{ F = make; make = Indexed.Mark Unary; }", "make"),
+            (
+                "&{ F = Indexed Unary; make = Indexed.Mark Unary; } make",
+                "make",
+            ),
+        ] {
+            let text = source.replace(fields, bad);
+            assert_eq!(&text[read(text.as_bytes()).unwrap_err().range], name);
+        }
+        for bad in [
+            "f = $ { 0 }; x : f &{} = &{}; x",
+            "f = $ { 0 }; f &{} -> $ { 1 }",
+            "f = $ { 0 }; f &{ T = &{}; }",
+            "f = $ { 0 }; f ((&{})",
+        ] {
+            assert!(read(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_projection_reuses_the_bound_call_result() {
+        use super::read;
+        let prefix = r"R = &{ x : $ { 0 }; }; keep = \ (r : R) -> R = r; E : $ { 0 } = &{};";
+        for end in [
+            "p = keep &{ x = E; }; p.x",
+            "&{ p = keep &{ x = E; }; q = p.x; }",
+        ] {
+            let raw = read(format!("{prefix} {end}").as_bytes()).unwrap();
+            assert_eq!(raw.matches("(operand ").count(), 1);
+            assert!(raw.contains("(Get on 0 (var 0))"));
+        }
     }
 
     #[test]
@@ -1755,6 +1922,16 @@ mod replay_tests {
             raw,
             expand(&source.replace("box.tools.F.Mark", r"(box . `t\u{6f}ols` . F).Mark"))
         );
+        let with_record = source.replace(
+            "kit = &{ A = Unary; F = Indexed A; };",
+            r"get = \ (p : &{ T : $ { 0 }; U : $ { 0 }; }) -> $ { 0 } = p.U;
+              kit = &{ A = Unary; F = Indexed (get &{ T = A; U = T; }); };",
+        );
+        let explicit = with_record.replace(
+            "box.tools.F.Mark z",
+            "Indexed.Mark (get &{ T = kit.A; U = T; }) z",
+        );
+        assert_eq!(expand(&with_record), expand(&explicit));
         let inside = r"((\ (T : $ { 0 }) -> $ { 0 } = A) A)";
         let under_binder = source.replace("F = Indexed A", &format!("F = Indexed {inside}"));
         let outside = r"((\ (T : $ { 0 }) -> $ { 0 } = kit.A) kit.A)";

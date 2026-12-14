@@ -391,6 +391,15 @@ An annotation can name a universe indirectly, as in this [compile unit](../../ex
 
 `Small` reduces to `$ { 0 }`, so `R` names a type. In the next binding, `R` reduces to the empty record type, so `r` is its value. The [source replay](kernel-records.md#checking-an-empty-record) checks both bindings and the returned value.
 
+A call can supply both expectations in succession.
+
+```sigmal
+pass = \ (T : $ { 0 }) (x : T) -> T = x;
+pass &{} &{}
+```
+
+The first argument must be a type in `$ { 0 }`. Substituting the empty record type for `T` makes that type the expectation for the second argument. The call returns the empty record value. [Checking the two arguments](kernel-records.md#checking-a-record-at-the-call-site)
+
 For a nonempty record, `:` introduces a field type and `=` introduces a field value. A single literal mixing field types and initializers has neither form and is rejected. A value can itself be a type, as in `&{ elementType = Nat; }`.
 
 ### Scope of record initializers

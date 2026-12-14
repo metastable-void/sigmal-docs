@@ -229,6 +229,62 @@ read_record missingEntry missing-entry.sigmal
 read_record valueAsType value-as-type.sigmal
 read_record afterEmpty after-empty.sigmal
 read_record unitAsRecord unit-as-record.sigmal
+inline=$examples/inline-factory.sigmal
+sed 's/F = Indexed Unary; make = Indexed\.Mark Unary;/make = Indexed.Mark Unary; F = Indexed Unary;/' "$inline" > inline-reversed.sigmal
+sed 's/ make = Indexed\.Mark Unary;//' "$inline" > inline-missing.sigmal
+sed 's/Indexed\.Mark Unary;/Unary.Zero;/' "$inline" > inline-wrong.sigmal
+sed '/^build Unary /,$d' "$inline" > inline-under.sigmal
+cat >> inline-under.sigmal <<'SIGMAL'
+at = \ (A : $ { 0 }) (x : A) -> Indexed A x =
+    build A &{ F = Indexed A; make = Indexed.Mark A; } x;
+at Unary Unary.Zero
+SIGMAL
+printf '%s\n' 'pass = \ (T : $ { 0 }) (x : T) -> T = x; pass &{} &{}' > inline-empty.sigmal
+printf '%s\n' 'pass = \ (x : &{}) -> &{} = x; pass (pass &{})' > inline-nested.sigmal
+sed '/^Indexed = /,$d' "$inline" > inline-ignore.sigmal
+printf '%s\n' 'ignore = \ (r : &{}) -> Unary = Unary.Zero; ignore &{}' >> inline-ignore.sigmal
+sed 's/ignore &{}$/ignore \&{ extra = Unary.Zero; }/' inline-ignore.sigmal > ignored-extra.sigmal
+printf '%s\n' 'x = $ { 0 }; x &{}' > inline-nonfunction.sigmal
+sed '/^Factory = /,$d' "$inline" > inline-field.sigmal
+cat >> inline-field.sigmal <<'SIGMAL'
+mark = \ (p : &{ x : Unary; }) -> Indexed Unary p.x = Indexed.Mark Unary p.x;
+take = \ (r : &{ i : Unary; v : Indexed Unary i; }) -> Indexed Unary r.i = r.v;
+take &{ i = Unary.Zero; v = mark &{ x = i; }; }
+SIGMAL
+sed 's/x = i;/x = Unary.Next i;/' inline-field.sigmal > wrong-inline-field.sigmal
+sed 's/^build Unary /answer = build Unary /; s/ Unary\.Zero$/ Unary.Zero; answer/' "$inline" > inline-inferred.sigmal
+cat > computed-domain.sigmal <<'SIGMAL'
+R : $ { 0 } = &{};
+Id = \ (T : $ { 0 }) -> $ { 0 } = T;
+use = \ (g : Id (R -> R)) -> R = g &{};
+use (\ (x : R) -> R = x)
+SIGMAL
+sed '/^Indexed = /,$d' "$inline" > inline-return.sigmal
+cat >> inline-return.sigmal <<'SIGMAL'
+R = &{ x : Unary; };
+keep = \ (r : R) -> R = r;
+(keep &{ x = Unary.Zero; }).x
+SIGMAL
+sed 's/^(keep \(.*\))\.x$/p = keep \1; p.x/' inline-return.sigmal > named-return.sigmal
+grep -F -x 'p = keep &{ x = Unary.Zero; }; p.x' named-return.sigmal >/dev/null
+sed 's/ignore &{}$/(ignore \&{}).x/' inline-ignore.sigmal > not-a-record.sigmal
+record_case returnedProjection inline-return.sigmal accepted unary
+record_case namedProjection named-return.sigmal accepted unary
+record_case notARecord not-a-record.sigmal rejected unary
+record_case computedDomain computed-domain.sigmal accepted emptyType
+record_case inferredCall inline-inferred.sigmal accepted
+record_case directFactory "$inline" accepted
+record_case directReversed inline-reversed.sigmal accepted
+record_case directMissing inline-missing.sigmal rejected
+record_case directWrong inline-wrong.sigmal rejected
+record_case directUnder inline-under.sigmal accepted
+record_case directField inline-field.sigmal accepted
+record_case wrongField wrong-inline-field.sigmal rejected
+record_case directEmpty inline-empty.sigmal accepted emptyType
+record_case directNested inline-nested.sigmal accepted emptyType
+record_case directIgnore inline-ignore.sigmal accepted unary
+record_case ignoredExtra ignored-extra.sigmal rejected unary
+read_record notCallable inline-nonfunction.sigmal
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -260,6 +316,15 @@ cat >> SourceRun.agda <<'AGDA'
 
   no-keys : Input.keys emptyAlias ≡ []
   no-keys = refl
+
+  non-function : check 8 notCallable (C.U 0) ≡ invalid
+  non-function = refl
+
+  empty-result : check 8 directEmpty (C.U 0) ≡ ready rejected
+  empty-result = refl
+
+  unknown-function-type : check 0 computedDomain emptyType ≡ unfinished
+  unknown-function-type = refl
 
   unknown-head : check 0 computedEmpty (C.U 0) ≡ unfinished
   unknown-head = refl

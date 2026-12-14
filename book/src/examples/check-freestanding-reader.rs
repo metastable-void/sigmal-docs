@@ -141,15 +141,7 @@ pub extern "C" fn check_proof() {
 }
 
 #[no_mangle]
-pub extern "C" fn check_levels() {
-    use sigmal_reader::replay::{check, Endpoint::Zero, Failure::*};
-
-    let mixed = include_bytes!("ordered-family.sigmal");
-    let reading = sigmal_reader::read(mixed).unwrap();
-    assert_eq!(reading.matches("(define ").count(), 2);
-    assert_eq!(reading.matches("(Let ").count(), 1);
-    assert_eq!(check(mixed, Zero, 1024), Err(Declarations));
-
+pub extern "C" fn check_calls() {
     let qualified = include_str!("qualified-constructors.sigmal");
     for source in [
         qualified,
@@ -159,6 +151,7 @@ pub extern "C" fn check_levels() {
         include_str!("record-inference.sigmal"),
         include_str!("nested-factory.sigmal"),
         include_str!("empty-record.sigmal"),
+        include_str!("inline-factory.sigmal"),
     ] {
         let reading = sigmal_reader::read(source.as_bytes()).unwrap();
         assert_eq!(
@@ -176,6 +169,17 @@ pub extern "C" fn check_levels() {
     let indexed = qualified.replace("J.Mark z", "(J z).Mark");
     let error = sigmal_reader::read(indexed.as_bytes()).unwrap_err();
     assert_eq!(&indexed[error.range], "Mark");
+}
+
+#[no_mangle]
+pub extern "C" fn check_levels() {
+    use sigmal_reader::replay::{check, Endpoint::Zero, Failure::*};
+
+    let mixed = include_bytes!("ordered-family.sigmal");
+    let reading = sigmal_reader::read(mixed).unwrap();
+    assert_eq!(reading.matches("(define ").count(), 2);
+    assert_eq!(reading.matches("(Let ").count(), 1);
+    assert_eq!(check(mixed, Zero, 1024), Err(Declarations));
 
     let (binding, _) = include_str!("wide-universe.sigmal")
         .split_once(';')
