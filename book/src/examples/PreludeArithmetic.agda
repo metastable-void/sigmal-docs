@@ -6,7 +6,7 @@ open import Agda.Builtin.Bool using (true)
 open import Agda.Builtin.Nat using (_+_)
 open import Agda.Builtin.Maybe using (just)
 open import RawTerms true
-open import RawConversion true using (U; equal; Neutral; variableHead; applied)
+open import RawConversion true using (U; equal)
 open import RawTyping true using (Context; param; local; nil; env; _⊢_∶_; substitute; module Assigns)
 import RawDefinitions true as D
 import RawExchange true as X
@@ -87,14 +87,14 @@ module Using (Law : F.Term → F.Term → Set) (fixed : ∀ {x y} → A.Equation
   old : ∀ t → sub image (sub σ t) ≡ sub S.θ t
   old t = sym (fuse (sub σ t)) ∙ cong (sub S.θ) (restore t)
 
-  domain : ∀ {h x A B C E} → Neutral (sub σ h) → Neutral (sub σ x) →
+  domain : ∀ {h x A B C E} → S.Spine (sub σ h) → S.Spine (sub σ x) →
     A.Δ ⊢ h ∶ Pi A B → A.Δ ⊢ x ∶ C → Γ J.⊢ sub σ (App h x) ∶ E → C S.~ A
   domain {A = A} {C = C} nf nx f x t = X.follows (X.reduces (D.equality (sym (old C))))
     (X.follows (Calls.domain nf nx (copy (substitute m f)) (copy (substitute m x)) t) (X.reduces (D.equality (old A))))
 
   necessary : ∀ p q {B} → Γ J.⊢ sub σ (S.literal p q) ∶ B → Canonical p q
   necessary p q t = S.fromDomain p q
-    (domain (applied (applied (applied (variableHead (k + 0)))))
-      (applied (applied (variableHead (k + 2)))) (firstThree p q) yes t)
+    (domain (S.appliedTo (S.appliedTo (S.appliedTo (S.named (k + 0)))))
+      (S.appliedTo (S.appliedTo (S.named (k + 2)))) (firstThree p q) yes t)
 
 module Later = Using A.Equation (λ e → e) S.root

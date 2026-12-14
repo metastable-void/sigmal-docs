@@ -82,7 +82,12 @@ module Model {Root : Term → Term → Set} (law : ∀ {x y} → Root x y → mo
 
 open Model {Equation} root public
 
--- Only head variables and their successive applications need inversion.
+-- The annotations determine the type of a lambda even when its body is open.
+data Spine : R.Term → Set where
+  named : ∀ i → Spine (R.var i)
+  annotated : ∀ {A B t} → Spine (R.Lam A B t)
+  appliedTo : ∀ {f a} → Spine f → Spine (R.App f a)
+
 first : ∀ {A B : Set} → C.Both A B → A
 first (C.both x _) = x
 
@@ -100,17 +105,18 @@ module Spines (Γ : T.Context) (σ : R.Sub) {Source Rel : D.Env → R.Term → R
     (X.follows (D.substAll (R.single (R.sub σ a)) codomain)
       (X.reduces (D.equality (sym (R.subSingle σ D a)))))
 
-  unique : ∀ {t A B} → C.Neutral t → Γ H.⊢ t ∶ A → Γ K.⊢ t ∶ B → A ∼ B
+  unique : ∀ {t A B} → Spine t → Γ H.⊢ t ∶ A → Γ K.⊢ t ∶ B → A ∼ B
   unique n (H.convert p _ e) q = X.follows (X.backwards (baseCase e)) (unique n p q)
   unique n p (K.convert q _ e) = X.follows (unique n p q) (respects e)
   unique () (H.table′ H.emptyRow) _
   unique () (H.table′ (H.column _ _ _)) _
-  unique (C.variableHead i) (H.variable′ p) (K.variable′ q) =
+  unique annotated (H.lambda _ _ _) (K.lambda _ _ _) = X.reduces C.equal
+  unique (named i) (H.variable′ p) (K.variable′ q) =
     X.reduces (D.equality (cong (R.sub σ) (T.lookupUnique p q)))
-  unique (C.applied {a = a} h) (H.apply′ {A} {B} f _) (K.apply′ {C} {D} g _) =
+  unique (appliedTo {a = a} h) (H.apply′ {A} {B} f _) (K.apply′ {C} {D} g _) =
     result a {A} {B} {C} {D} (unique h f g)
 
-  domain : ∀ {f x A B C E} → C.Neutral f → C.Neutral x →
+  domain : ∀ {f x A B C E} → Spine f → Spine x →
     Γ H.⊢ f ∶ R.Pi A B → Γ H.⊢ x ∶ C → Γ K.⊢ R.App f x ∶ E → C ∼ A
   domain nf nx f x (K.convert t _ _) = domain nf nx f x t
   domain nf nx f x (K.apply′ g y) =
@@ -156,8 +162,8 @@ module Reject {Rel : D.Env → R.Term → R.Term → Set}
   open Spines Δ θ {D.In} {Rel} (plain refl) respects
 
   necessary : ∀ p q {A} → Δ K.⊢ literal p q ∶ A → Canonical p q
-  necessary p q t = fromDomain p q (domain (C.applied (C.applied (C.applied (C.variableHead 0))))
-    (C.applied (C.applied (C.variableHead 2))) (firstThree p q) yes t)
+  necessary p q t = fromDomain p q (domain (appliedTo (appliedTo (appliedTo (named 0))))
+    (appliedTo (appliedTo (named 2))) (firstThree p q) yes t)
 
 open Reject {Compare} (interpret refl) public using (necessary)
 

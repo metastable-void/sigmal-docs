@@ -13,12 +13,13 @@ open import RationalBindings public using (unit; Shape)
 import RationalBindings as B
 import RationalWitness as W
 import ArithmeticSubstitution as Subst
-open import RationalLiteral using (nonnegative; reduced)
+open import RationalLiteral using (Signed; nonnegative; reduced)
 open import RationalReduction using (normalize; pair; module Reduction)
 open Reduction
 import PreludeRationals as L
 open import ArithmeticScope using (module J; copy)
-open import RationalClient using (pass; Rat; module Installed)
+open import RationalClient using (pass; Rat; module Installed; module Received)
+import FunctionConversion as FC
 
 -- 10^k − 1 gives normalize a positive denominator by construction.
 nines : Nat → Nat
@@ -39,6 +40,28 @@ bindings : ∀ p f h x → unit p f h x ⇒ App ((h [ f ]) [ p ]) x
 bindings p f h x = transport (λ t → unit p f h x ⇒ App ((h [ f ]) [ p ]) t)
   (restore p f x)
   (zeta (stay p) (zeta (stay f) (stay (App h (ren suc (ren suc x))))))
+
+inline : ∀ f h x {T} → L.Δ J.⊢ unit L.prelude f h x ∶ T →
+         L.Δ J.⊢ App ((h [ f ]) [ L.prelude ]) x ∶ T
+inline f h x {T} t = transport (λ y → L.Δ J.⊢ App ((h [ f ]) [ L.prelude ]) y ∶ T)
+  (restore L.prelude f x) (Subst.inlineBoth 29 W.Standard.installed t)
+
+-- Inlining would preserve an integer type for the whole unit as well.
+module Reject (n : Signed) (d : Nat) where
+  literal = Installed.value n d
+  callee : ∀ p f h → Shape f h → pass p ≡ ((h [ f ]) [ p ])
+  callee p ._ ._ refl = refl
+
+  expose : ∀ f h {T} → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ T →
+           L.Δ J.⊢ App (pass L.prelude) literal ∶ T
+  expose f h {T} s t = transport (λ g → L.Δ J.⊢ App g literal ∶ T)
+    (callee L.prelude f h s) (inline f h literal t)
+
+  asNat : ∀ f h → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ Get on 0 L.prelude → FC.Empty
+  asNat f h s t = Received.asNat n d (expose f h s t)
+
+  asInt : ∀ f h → Shape f h → L.Δ J.⊢ unit L.prelude f h literal ∶ Get on 1 L.prelude → FC.Empty
+  asInt f h s t = Received.asInt n d (expose f h s t)
 
 expand : Σ Nat (λ _ → Nat) → Term
 expand (u , v) = Installed.value (nonnegative u) v
@@ -70,8 +93,7 @@ module Expect (fn head : Term) (m k u v : Nat) (shape : Shape fn head)
   whole = Proof.resolved fn head shape
 
   typed : L.Δ J.⊢ R.call ∶ Rat
-  typed = transport (λ x → L.Δ J.⊢ App ((head [ fn ]) [ L.prelude ]) x ∶ Rat)
-    (restore L.prelude fn R.literal) (Subst.inlineBoth 29 W.Standard.installed whole)
+  typed = inline fn head R.literal whole
 
   returns : Steps (unit L.prelude fn head R.literal) (Installed.value (nonnegative u) v)
   returns = transport (Steps (unit L.prelude fn head R.literal)) (sym exact) (R.run shape)

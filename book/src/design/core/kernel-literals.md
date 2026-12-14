@@ -226,7 +226,9 @@ The [client proof](../../examples/RationalClient.agda) checks `pass` with an unk
 
 The prelude adds 29 declarations after `Make`. The [weakening proof](../../examples/PreludeArithmetic.agda) shifts references past them, including those in the four equations. This preserves the typing of a canonical literal. To show that the extra declarations cannot admit 2/4, the proof maps comparisons back to the earlier context. It replaces each new local definition with its body and maps each new parameter to a fixed raw term. This map only tests equality. Applying it to a shifted term recovers the original term exactly.
 
-With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators. The expanded literal never checks at `p.Nat` or `p.Int`. Their family heads differ from the head of `p.Rat`, even when the rational represents an integer. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
+With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators.
+
+Neither the expanded literal nor the result of `pass` can have type `p.Nat` or `p.Int`. The literal starts with a constructor of known type. The lambda for `pass` gives its argument and result types explicitly. For either expression, an integer typing would force two distinct family heads to agree in the [separation model](#why-another-typing-cannot-admit-24). This also rules out an integer typing when the denominator is one. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
 
 The [inlining proof](#inlining-with-arithmetic-equations-in-scope) explains how the four equations keep referring to the original declarations as the client adds and removes bindings.
 
@@ -264,6 +266,8 @@ One typing judgment covers the whole unit and the inlined application. The [arit
 **In this judgment the unit has a type exactly when the expanded pair is canonical.** For a canonical pair, the argument proof gives a typing of the call. Two uses of the ordinary `Let` rule give the whole unit type `p.Rat` with the concrete prelude substituted for `p`.
 
 For the converse, any conversion at the outside of a `Let` still requires a typing of that `Let`. The proof peels off such conversions and follows each binding into its body. At the application it recovers the typing of the argument. The [canonicality proof in that context](../../examples/PreludeArithmetic.agda) rules out `2/4` regardless of the proposed type for the unit.
+
+Could the whole unit have type `p.Nat` or `p.Int` when the rational represents an integer? The [source proof](../../examples/RationalSource.agda) rules out both types. Inlining the two definitions would preserve the proposed type and give it to the [identity call](#passing-a-rational-to-a-client), which cannot have either integer type.
 
 #### Inlining with arithmetic equations in scope
 
@@ -316,7 +320,27 @@ The proof keeps two judgments separate. Both the call and its result typecheck u
 
 In the [rational fold](../../examples/RationalFold.agda), `Rat` comes from the prelude record. With the constructor expansion of 1/2 as its base, the fold checks at `Rat`. **The call has a type exactly when the supplied pair is canonical.** Any typing of the fold gives a typing of the base argument, so the [earlier rejection proof](#why-another-typing-cannot-admit-24) still excludes 2/4.
 
-The [dependent fold proof](#when-the-fold-result-depends-on-the-input) preserves every assigned type under ordinary record conversion. With arithmetic conversion available, the result so far covers the declared type of each equation. Recovering every other assigned type in that setting remains open.
+#### Which conversions preserve the result type?
+
+A caller can check a fold at one type and use conversion to give it another. Can the caller replace the fold with its result and keep that second type?
+
+Follow the applications in `fold Rat half keep Nat.Zero` from left to right. The operator and its successive applications form the *spine* of the call. The [spine proof](../../examples/ArithmeticSpines.agda) applies to the four equations above. It uses the checked substitution for the arguments and requires a context valid under ordinary record typing.
+
+The Agda fixture records how the call got its type in a certificate called `Result`. Each certificate yields a typing derivation. This extra evidence belongs to the proof and adds no requirement to Sigmal source.
+
+| Where the type changes | What the proof allows |
+| --- | --- |
+| Inside an argument such as `half` | The caller’s arithmetic conversion |
+| On the operator or a partial application before supplying the next argument | Ordinary record conversion must justify the change |
+| On the complete call | Any sequence of the caller’s arithmetic conversions |
+
+The operator comes from a fixed prelude declaration. At each application, the proof compares the function type in the certificate with the one from the checked substitution. Ordinary conversion of two function types implies that their result types agree under the binder. Substituting the same argument keeps them equal. The proof checks that the resulting type is well formed, then replays the final conversions on the reduced term.
+
+The [rational example](../../examples/RationalFold.agda) exercises both uses of arithmetic conversion. First, the argument `half` needs a validity witness. In a second fold, the base is the witness itself. The caller converts the type of the whole fold from `Eq Bool Bool.True Bool.True` to the equality that `Make` requires. After reduction, the returned `Refl` still checks at that equality.
+
+The [dependent fold proof](#when-the-fold-result-depends-on-the-input) covers every assigned type under ordinary record conversion. **It remains open whether every arithmetic typing of the call admits a certificate.** In particular, the argument about equal function types still needs a proof for arithmetic conversion.
+
+The rejection proof needs no certificate. For the assembled prelude and the [original four equations](#using-the-generated-equations-for-conversion), it rules out `Nat` and `Int` for the rational fold even when the caller uses arithmetic conversion on partial applications.
 
 ### When two signed pairs represent the same rational
 
