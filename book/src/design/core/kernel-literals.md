@@ -162,7 +162,13 @@ Each threshold counts from the start of its own range. For 0xD800 the first bran
 
 The [Agda proof](../../examples/ScalarValidity.agda) checks the function at `Nat -> Bool` using the public brands of both types. At each split it proves that testing the remaining offset against a length gives the same answer as testing the original number against the end of the range. For every scalar the reader accepts, the function computes `Bool.True` on its number. For every number the reader rejects, it computes `Bool.False`.
 
-Computing the Boolean is one part of checking `Scalar.Make n Holds.Yes`. The witness has type `Holds Bool.True`, while the constructor expects `Holds (validScalar n)`. To use the witness, the checker must also account for that computation [inside the expected type](kernel-inductives.md#when-the-constructor-step-also-appears-in-the-type). A checker that treats the eliminator as an opaque variable cannot complete this comparison.
+### Checking the scalar witness
+
+`Scalar.Make n` expects a proof of `Holds (validScalar n)`. The only constructor, `Holds.Yes`, has type `Holds Bool.True`. The checker [replays the computation inside the expected type](kernel-inductives.md#when-the-constructor-step-also-appears-in-the-type). At 0xE000 the expected type reduces to `Holds Bool.True` and the witness checks. At 0xD800 it reduces to `Holds Bool.False` and the same witness fails.
+
+The [Agda fixture](../../examples/ScalarWitness.agda) checks the declaration of `Holds` and proves that the witness check agrees with the reader for every natural number. It first checks the Boolean expression independently of the witness. Each [constructor step](../../examples/ScalarSteps.agda) in the two nested recursions uses the [same checked substitution](../../examples/ScalarAssignments.agda) on both sides of its equation. The [preservation proof](../../examples/ScalarPreservation.agda) carries the type through the computation, even when a step returns a function that receives another argument.
+
+This proof follows the steps for `validScalar`. The function checker alone treats the recursor as opaque. It can check `Holds.Yes` against the reduced type, but it cannot find these steps on its own.
 
 ## The terminator in a C string
 

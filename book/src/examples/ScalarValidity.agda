@@ -12,7 +12,8 @@ open import FunctionTyping using (param; nil; Assigns; hereP; skipP; _⊢_∶_; 
 open import KeyPayloadTyping using (call)
 open import NumericKeys using (numeral)
 open import ScalarInstall using (Γ; N; _⇒_; useCut; natural; number)
-open import ScalarTree using (choose; module At; _↝_; _then_; beta; along)
+open import ScalarTree using (choose)
+open import ScalarPreservation using (module At; _↝_; _then_; beta; along)
 open import ResolvedKeyConversion using (up; module Read)
 open import ClosedSymbols using (local)
 open import OptionWire using (first)
@@ -72,18 +73,21 @@ module Ranges (a b c : Nat) where
   gap = choose flag no upper b
   test = choose flag yes gap a
 
+  upperOK = check on ends c
+  gapOK = check off upperOK b
+
   typed : Γ ⊢ test ∶ N ⇒ flag
-  typed = check on (check off (check on ends c) b) a
+  typed = check on gapOK a
 
   high : ∀ n → App upper (numeral n) ↝ value (n < c)
   high n with n < c in p
-  ... | true = At.below flag yes rejectRest c n p
-  ... | false = At.above flag yes rejectRest c n p then beta
+  ... | true = At.below formed on ends c n p
+  ... | false = At.above formed on ends c n p then beta
 
   middle : ∀ n → App gap (numeral n) ↝ value (ifTrue (n < b) false (n < b + c))
   middle n with n < b in p
-  ... | true = At.below flag no upper b n p
-  ... | false = At.above flag no upper b n p then
+  ... | true = At.below formed off upperOK b n p
+  ... | false = At.above formed off upperOK b n p then
                 along (high (n - b)) (cong value (move b c n p))
 
   allowed : Nat → Bool
@@ -91,8 +95,8 @@ module Ranges (a b c : Nat) where
 
   computes : ∀ n → App test (numeral n) ↝ value (allowed n)
   computes n with n < a in p
-  ... | true = At.below flag yes gap a n p
-  ... | false = At.above flag yes gap a n p then
+  ... | true = At.below formed on gapOK a n p
+  ... | false = At.above formed on gapOK a n p then
     along (middle (n - a))
       (cong₂ (λ u v → value (ifTrue u false v)) (move a b n p) (move a (b + c) n p))
 
