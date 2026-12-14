@@ -356,8 +356,8 @@ fn read_bounded(input: &[u8]) -> Result<Reading> {
     if input.len() > 512 {
         return Err(FixtureLimit);
     }
-    let stream =
-        super::reader_tokens::scan(text, |_, _| {}, |_, _| Ok(None)).map_err(|_| Unsupported)?;
+    let mut names = Vec::new();
+    let stream = super::proof_tokens(text, &mut names).map_err(|_| Unsupported)?;
     if stream.len() > 160 {
         return Err(FixtureLimit);
     }

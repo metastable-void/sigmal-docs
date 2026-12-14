@@ -545,9 +545,22 @@ check_table liftFamilies lift.sigmal
 check_table packed "$examples/packed-type.sigmal"
 sed 's/[$] { 1 }/$ { 0 }/' "$examples/packed-type.sigmal" > too-small.sigmal
 check_table tooSmall too-small.sigmal
+check_table quotedKeys "$examples/quoted-constructors.sigmal"
 emit wide "$examples/wide-universe.sigmal"
 cat >> SourceRun.agda <<'AGDA'
   open import FunctionTyping using (_⊢_∶_; universe′; let′; variable′; hereD)
+
+  open import Agda.Builtin.String using (primStringFromList)
+  open import Agda.Builtin.Char using () renaming (primNatToChar to chr)
+
+  lastKey = primStringFromList (chr 0 ∷ chr 49 ∷ chr 34 ∷ chr 92 ∷ chr 10 ∷ chr 58 ∷ chr 58 ∷ [])
+  exact-keys : quotedKeys ≡ reading
+    (decl (result (U 0))
+      (keyed (primStringFromList (chr 233 ∷ [])) (result (var 0)) ∷
+       keyed (primStringFromList (chr 101 ∷ chr 769 ∷ [])) (result (var 0)) ∷
+       keyed "" (result (var 0)) ∷ keyed lastKey (result (var 0)) ∷ []) ∷ [])
+    (var 2)
+  exact-keys = refl
 
   -- Use the typing rules directly. RawEquality.natEq would count down from 2^64.
   wide-type : nil ⊢ Reading.body wide ∶ U 0x10000000000000000

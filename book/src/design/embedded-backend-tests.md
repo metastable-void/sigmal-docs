@@ -40,7 +40,7 @@ The Wasm export `check_proof` calls [`replay::check`](../examples/replay-identit
 | Supply 513 bytes of valid UTF-8. | 5, `FixtureLimit` |
 | Retry the original request with 1,024 visits. | 0, the same checked term and type as in Rust |
 
-All calls in this test share one Wasm instance. The guest compares the returned term with the hosted reader’s bytes and checks the returned type against the zero claim written independently in the test host.
+All calls in this test share one Wasm instance. The guest compares the returned term with the hosted reader’s bytes and checks the returned type against the zero claim written independently in the test host. Spelling the declaration of `Zero` as `` `\u{5a}ero` `` produces the same term and type in the guest.
 
 A separate Wasm export, `check_levels`, inserts the binding from [the large universe example](../examples/wide-universe.sigmal) into the proof. It checks that the successor of 2⁶⁴ − 1 is 2⁶⁴. Replacing the annotation’s level with zero gives `IllTyped`. Writing `1e640` there gives `FixtureLimit` before type checking.
 

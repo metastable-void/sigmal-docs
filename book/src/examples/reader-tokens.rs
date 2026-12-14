@@ -14,9 +14,14 @@ pub(crate) type Checked<T> = Result<T, Diagnostic>;
 pub(crate) struct Token<'a> {
     pub(crate) text: &'a str,
     pub(crate) start: usize,
+    pub(crate) decoded_name: Option<&'a str>,
 }
 
 impl<'a> Token<'a> {
+    pub(crate) fn is_name(self) -> bool {
+        self.decoded_name.is_some() || name(self.text)
+    }
+
     pub(crate) fn integer_parts(self) -> Checked<(u32, &'a str, i128)> {
         if !self.text.starts_with(|c: char| c.is_ascii_digit()) {
             return Err(self.error("expected a numeral"));
@@ -100,6 +105,7 @@ fn numeral_len(source: &str, start: usize) -> Checked<usize> {
     if !valid || joined != 0 {
         return Err(Token {
             text: &source[..i + joined],
+            decoded_name: None,
             start,
         }
         .error("malformed numeral"));
@@ -157,16 +163,18 @@ pub(crate) fn name(token: &str) -> bool {
 }
 
 pub(crate) fn tokens(input: &(impl AsRef<[u8]> + ?Sized)) -> Checked<Vec<Token<'_>>> {
-    let input = input.as_ref();
-    let source = core::str::from_utf8(input).map_err(|error| {
+    scan(source_text(input.as_ref())?, |_, _| {}, |_, _| Ok(None))
+}
+
+pub(crate) fn source_text(input: &[u8]) -> Checked<&str> {
+    core::str::from_utf8(input).map_err(|error| {
         let start = error.valid_up_to();
         let end = error.error_len().map_or(input.len(), |n| start + n);
         Diagnostic {
             range: start..end,
             message: "invalid UTF-8".into(),
         }
-    })?;
-    scan(source, |_, _| {}, |_, _| Ok(None))
+    })
 }
 
 /// A doc comment precedes the token at the reported index, or the end of the unit.
@@ -174,7 +182,7 @@ pub(crate) fn tokens(input: &(impl AsRef<[u8]> + ?Sized)) -> Checked<Vec<Token<'
 pub(crate) fn scan(
     input: &str,
     mut doc: impl FnMut(usize, Range<usize>),
-    quoted_len: impl Fn(&str, usize) -> Checked<Option<usize>>,
+    mut quoted_len: impl FnMut(&str, usize) -> Checked<Option<usize>>,
 ) -> Checked<Vec<Token<'_>>> {
     let mut out = Vec::new();
     let mut source = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -221,12 +229,14 @@ pub(crate) fn scan(
         } else {
             return Err(Token {
                 text: &source[..c.len_utf8()],
+                decoded_name: None,
                 start,
             }
             .error(format!("unsupported source character {c:?}")));
         };
         out.push(Token {
             text: &source[..n],
+            decoded_name: None,
             start,
         });
         source = &source[n..];
@@ -243,6 +253,7 @@ impl<'a> Parser<'a> {
     pub(crate) fn current(&self) -> Token<'a> {
         self.rest.first().copied().unwrap_or(Token {
             text: "",
+            decoded_name: None,
             start: self.end,
         })
     }
@@ -295,7 +306,7 @@ impl<'a> Parser<'a> {
 
     pub(crate) fn identifier(&mut self) -> Checked<Token<'a>> {
         let token = self.current();
-        if !name(token.text) {
+        if !token.is_name() {
             return Err(token.error(format!("expected a name, found {:?}", token.text)));
         }
         self.rest = &self.rest[1..];

@@ -5,12 +5,17 @@ extern crate alloc;
 #[path = "comment-scanner.rs"]
 mod comments;
 #[allow(dead_code)]
+#[path = "quoted-token.rs"]
+mod quotes;
+#[allow(dead_code)]
 #[path = "reader-tokens.rs"]
 mod reader_tokens;
 #[path = "replay-identity.rs"]
 pub mod replay;
 pub use reader_tokens::Diagnostic;
-use reader_tokens::{name, tokens, Checked, Parser, Token};
+use reader_tokens::{scan, source_text, Checked, Parser, Token};
+
+include!("agda-text.rs");
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -20,6 +25,12 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::ffi::c_void;
 use core::fmt::{self, Display, Formatter, Write};
+
+impl<'a> Token<'a> {
+    fn key(self) -> &'a str {
+        self.decoded_name.unwrap_or(self.text)
+    }
+}
 
 #[derive(Clone)]
 enum Slot {
@@ -33,7 +44,7 @@ fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<
     let head = scope
         .iter()
         .rposition(|s| match s {
-            Slot::Local(n) | Slot::Family(n) => n == root.text,
+            Slot::Local(n) | Slot::Family(n) => n == root.key(),
             _ => false,
         })
         .ok_or_else(|| root.error(format!("unknown name {}", root.text)))?;
@@ -42,7 +53,7 @@ fn variable(scope: &[Slot], root: Token<'_>, key: Option<Token<'_>>) -> Checked<
             .iter()
             .rposition(|s| {
                 matches!(s,
-                    Slot::Constructor { owner, key: k } if *owner == head && k == key.text
+                    Slot::Constructor { owner, key: k } if *owner == head && k == key.key()
                 )
             })
             .ok_or_else(|| {
@@ -232,8 +243,7 @@ impl Display for Reading {
         list(f, &self.families, |f, family| {
             write!(f, "(decl {} ", family.header)?;
             list(f, &family.constructors, |f, (key, signature)| {
-                // Bare ASCII keys exclude the string delimiter and backslash.
-                write!(f, "(keyed \"{key}\" {signature})")
+                write!(f, "(keyed {} {signature})", agda_text(key))
             })?;
             f.write_char(')')
         })?;
@@ -276,7 +286,7 @@ impl<'a> Parser<'a> {
                 Term::U(i)
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
                 return Err(self.current().error("unsupported brace form in an operand"));
-            } else if name(self.peek()) && !matches!(self.peek(), "^" | "&@" | "#@") {
+            } else if self.current().is_name() && !matches!(self.peek(), "^" | "&@" | "#@") {
                 let root = self.identifier()?;
                 let key = if self.eat(".") {
                     if self.brace_form("@") {
@@ -328,7 +338,7 @@ impl<'a> Parser<'a> {
             let binding = if self.eat("_") {
                 Slot::Anonymous
             } else {
-                Slot::Local(self.identifier()?.text.into())
+                Slot::Local(self.identifier()?.key().into())
             };
             self.expect(":")?;
             domains.push(self.expr(scope)?);
@@ -385,12 +395,12 @@ impl<'a> Parser<'a> {
         self.expect("{")?;
         while !self.eat("}") {
             let k = self.identifier()?;
-            if constructors.iter().any(|(name, _)| name == k.text) {
+            if constructors.iter().any(|(name, _)| name == k.key()) {
                 return Err(k.error(format!("duplicate constructor {key}.{}", k.text)));
             }
             let signature = self.constructor(&inner, header_arity)?;
             self.expect(";")?;
-            constructors.push((k.text.into(), signature));
+            constructors.push((k.key().into(), signature));
         }
         scope.push(Slot::Family(key.into()));
         scope.extend(constructors.iter().map(|(key, _)| Slot::Constructor {
@@ -407,11 +417,13 @@ impl<'a> Parser<'a> {
         let mut scope = Vec::new();
         let mut families = Vec::new();
         let mut definitions = Vec::new();
-        while name(self.peek()) && matches!(self.rest.get(1).map(|t| t.text), Some(":" | "=")) {
+        while self.current().is_name()
+            && matches!(self.rest.get(1).map(|t| t.text), Some(":" | "="))
+        {
             let key = self.identifier()?;
             if scope
                 .iter()
-                .any(|slot| matches!(slot, Slot::Local(n) | Slot::Family(n) if n == key.text))
+                .any(|slot| matches!(slot, Slot::Local(n) | Slot::Family(n) if n == key.key()))
             {
                 return Err(key.error(format!("duplicate unit binding {}", key.text)));
             }
@@ -436,7 +448,7 @@ impl<'a> Parser<'a> {
                             key.error("this fixture needs families before local definitions")
                         );
                     }
-                    families.push(self.family(key.text, &mut scope, inner, h)?);
+                    families.push(self.family(key.key(), &mut scope, inner, h)?);
                     None
                 } else if lambda {
                     Some((h, self.expr(&inner)?))
@@ -446,7 +458,7 @@ impl<'a> Parser<'a> {
             };
             if let Some(definition) = local {
                 definitions.push(definition);
-                scope.push(Slot::Local(key.text.into()));
+                scope.push(Slot::Local(key.key().into()));
             }
             self.expect(";")?;
         }
@@ -473,8 +485,41 @@ pub fn read(input: &[u8]) -> Result<String, Diagnostic> {
 }
 
 fn parse(input: &[u8]) -> Checked<Reading> {
-    let tokens = tokens(input)?;
+    let mut names = Vec::new();
+    let tokens = proof_tokens(source_text(input)?, &mut names)?;
     parse_tokens(&tokens, input.len())
+}
+
+// Keep raw spellings for grammar and byte ranges. Only name lookup uses decoded text.
+fn proof_tokens<'a>(input: &'a str, names: &'a mut Vec<String>) -> Checked<Vec<Token<'a>>> {
+    names.clear();
+    let mut tokens = scan(
+        input,
+        |_, _| {},
+        |text, start| {
+            let Some(rest) = text.strip_prefix('`') else {
+                return Ok(None);
+            };
+            let mut src = quotes::source([rest.as_bytes()].into_iter(), false);
+            let mut bytes = Vec::new();
+            src.quoted(quotes::Quote::Name, |b| bytes.push(b))
+                .map_err(|error| Diagnostic {
+                    range: start..start + 1 + src.offset,
+                    message: format!("invalid quoted name ({error:?})"),
+                })?;
+            names.push(String::from_utf8(bytes).expect("quoted names contain UTF-8 scalars"));
+            Ok(Some(1 + src.offset))
+        },
+    )?;
+    let mut quoted = tokens.iter_mut().filter(|t| t.text.starts_with('`'));
+    for name in names {
+        quoted
+            .next()
+            .expect("each decoded name has a token")
+            .decoded_name = Some(name);
+    }
+    debug_assert!(quoted.next().is_none());
+    Ok(tokens)
 }
 
 fn parse_tokens(rest: &[Token<'_>], end: usize) -> Checked<Reading> {
@@ -524,6 +569,7 @@ pub unsafe extern "C" fn fixture_read_identity(
 
 #[cfg(test)]
 mod constructor_tests {
+    use super::reader_tokens::tokens;
     use super::*;
 
     #[test]
@@ -709,6 +755,55 @@ mod constructor_tests {
     }
 
     #[test]
+    fn quoted_names_keep_their_syntax_out_of_lookup() {
+        let control = br"D = #{ K; }; f = \ (x : D) -> D = x; f D.K";
+        let quoted = br"`D` = #{ K; }; `->` = \ (`_` : D) -> `D` = `_`; `->` D.`\u{4b}`";
+        assert_eq!(read(quoted).unwrap(), read(control).unwrap());
+        let at = read(br"`@` = #{}; `@`{}").unwrap();
+        assert!(at.ends_with("(App (var 0) (profileUnit 1))"));
+        let source = include_str!("quoted-constructors.sigmal");
+        let emitted = read(source.as_bytes()).unwrap();
+        assert_eq!(emitted.lines().count(), 1);
+        assert!(emitted.ends_with("(var 2)"));
+        for (key, slot) in [("`é`", 3), ("``", 1), (r#"`\01"\\\n::`"#, 0)] {
+            let unit = source.replace(r"`\u{65}\u{301}`", key);
+            assert!(read(unit.as_bytes())
+                .unwrap()
+                .ends_with(&format!("(var {slot})")));
+        }
+    }
+
+    #[test]
+    fn backticks_delimit_names_without_whitespace() {
+        let mut names = Vec::new();
+        let tokens = proof_tokens("x`->`y", &mut names).unwrap();
+        assert_eq!(
+            tokens.iter().map(|t| t.key()).collect::<Vec<_>>(),
+            ["x", "->", "y"]
+        );
+
+        let tokens = proof_tokens("`a\r\n::x``a\\n::x``\\\\n`", &mut names).unwrap();
+        assert_eq!(
+            tokens.iter().map(|t| t.key()).collect::<Vec<_>>(),
+            ["a\r\n::x", "a\n::x", r"\n"]
+        );
+    }
+
+    #[test]
+    fn quoted_errors_keep_original_byte_ranges() {
+        for (s, bad) in [
+            (r"D = #{ K; `\u{4b}`; };", r"`\u{4b}`"),
+            (r"D = #{}; `D` = #{};", "`D`"),
+            (r"D = #{ `é`; }; D.`e\u{301}`", r"`e\u{301}`"),
+            (r"`\u{d800}` = #{};", r"`\u{d800}"),
+            ("`é\n::z", "`é\n::z"),
+        ] {
+            let err = read(s.as_bytes()).unwrap_err();
+            assert_eq!(&s[err.range], bad);
+        }
+    }
+
+    #[test]
     fn maximal_symbol_runs_keep_their_grammatical_roles() {
         let ts = tokens("D=#{ C; }; A->$ { 0 }").unwrap();
         let runs: Vec<_> = ts
@@ -738,6 +833,16 @@ mod replay_tests {
     use super::replay::{check, Endpoint::*, Failure::*};
 
     const SOURCE: &str = include_str!("closed-identity.sigmal");
+
+    #[test]
+    fn the_claim_uses_decoded_constructor_keys() {
+        let run = |unit: &str| check(unit.as_bytes(), Zero, 1024);
+        let quoted = SOURCE
+            .replacen("Zero", r"`\u{5a}ero`", 1)
+            .replace("identity", "`λ`");
+        assert_eq!(run(&quoted).unwrap(), run(SOURCE).unwrap());
+        assert_eq!(run(&SOURCE.replace("Zero", "`Zero `")), Err(Declarations));
+    }
 
     #[test]
     fn incomplete_checks_can_finish_either_way() {

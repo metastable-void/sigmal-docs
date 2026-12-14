@@ -131,6 +131,18 @@ r = &{ `a"::b` = 7; };
 r.`a"::b`
 ```
 
+### Selecting a constructor by its decoded name
+
+This [unit](../../examples/quoted-constructors.sigmal) returns the second constructor. The family name `` `Choice` `` and the bare reference `Choice` denote the same key.
+
+```sigmal
+{{#include ../../examples/quoted-constructors.sigmal}}
+```
+
+The first key is the single scalar U+00E9. The second key and the projection both decode to U+0065 followed by U+0301. Writing the second key as `` `\u{e9}` `` instead would repeat the first key, so the declaration would fail.
+
+The third key is empty. The last starts with U+0000 and the digit `1`. A double quote, a backslash, a line feed and two colons follow. The colons stay inside the name. The [proof replay](kernel.md#reading-the-proof-from-sigmal-source) checks all four decoded keys and which constructor the unit returns.
+
 ## Comments
 
 Outside strings, quoted identifiers, and comments, the lexer reads a run of consecutive colons as a whole. A single `:` retains its grammatical role. A run of two or more starts a comment, even when it touches the preceding token. Each comment counts as whitespace between tokens.
@@ -216,7 +228,7 @@ A quoted name can contain a comment marker or a brace. The following unit return
 
 The first comment describes the binding named `:::`. The second describes its field named `{`. Each quoted form occupies one token. The brace inside the name opens no scope, and the three strings contribute no comments.
 
-The [documentation fixture](../../examples/doc-attachment.rs) enables the [quoted token scanner](../../examples/quoted-token.rs) in the [shared tokenizer](../../examples/reader-tokens.rs). It handles quoted names, injected keys and bare ASCII identifiers, including symbolic names. The proof reader keeps quoted forms disabled.
+The [documentation fixture](../../examples/doc-attachment.rs) enables the [quoted token scanner](../../examples/quoted-token.rs) in the [shared tokenizer](../../examples/reader-tokens.rs). It handles quoted names, injected keys and bare ASCII identifiers, including symbolic names. The [proof reader](kernel.md#reading-the-proof-from-sigmal-source) uses the same scanner for backtick names. Its expression grammar omits string literals and general name injection.
 
 The fixture checks that moving the first comment onto its own line preserves the attachment to the outer `b`. It also checks the constructors of `Shape`, the quoted keys above, and the byte ranges of attached and unattached comments.
 

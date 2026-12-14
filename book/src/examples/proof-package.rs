@@ -517,19 +517,7 @@ fn identity_with_domain(level: u64) -> Vec<u8> {
     bytes
 }
 
-// Agda reads "\01" as one scalar. Escape the whole key when a raw spelling is unsafe.
-fn agda_text(name: &str) -> String {
-    use std::fmt::Write;
-    if name.bytes().all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\\')) {
-        return format!("\"{name}\"");
-    }
-    let mut out = String::from("\"");
-    for ch in name.chars() {
-        write!(out, "\\x{:x}", u32::from(ch)).unwrap();
-    }
-    out.push('"');
-    out
-}
+include!("agda-text.rs");
 
 const EXPANSION_LIMIT: u64 = 65_536;
 const PRINT_LIMIT: u64 = 4 * EXPANSION_LIMIT;

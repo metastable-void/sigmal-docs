@@ -115,6 +115,8 @@ pub extern "C" fn check_proof() {
     assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(IllTyped));
     assert_eq!(check(SOURCE, Successor, 1024), Err(WrongClaim));
     let pair = check(SOURCE, Zero, 1024).unwrap();
+    let quoted = include_str!("closed-identity.sigmal").replacen("Zero", r"`\u{5a}ero`", 1);
+    assert_eq!(check(quoted.as_bytes(), Zero, 1024).unwrap(), pair);
     assert_eq!(
         pair.as_bytes().strip_prefix(ORACLE).unwrap(),
         b"(App (App (App (var 1) (var 4)) (var 3)) (var 3))"
