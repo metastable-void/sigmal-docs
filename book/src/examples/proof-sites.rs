@@ -267,6 +267,31 @@ fn different_dependencies_can_export_the_same_site() {
 }
 
 #[test]
+fn a_repacked_key_hides_the_selected_definition() {
+    let lib = library([0, 1]);
+    let packed = package(&[&lib], vec![export(record(local(7)))], u(1), u(0));
+    let root = client(&lib, &packed);
+
+    // Keep the bytes, logical units and dependency edges fixed across snapshots.
+    for selected in [0, 1] {
+        let mut pins = Snapshot::default();
+        let a = pins.add(&lib, 3, &[], &[(Here, Some(0)), (Here, Some(1))]).unwrap();
+        let b = pins.add(&packed, 4, &[a], &[(Via(0, selected), Some(7))]).unwrap();
+        let [left, right] = pins.compare(&root, a, b).unwrap();
+        assert_eq!(left == right, selected == 0);
+        assert_eq!(
+            pins.add(&packed, 4, &[a], &[(Via(0, 1 - selected), Some(7))]).unwrap_err(),
+            "conflicting pins for one logical unit"
+        );
+
+        // The equivalent direct re-export carries the selection in its body.
+        let direct = forwarding(&lib, selected);
+        let c = pins.add(&direct, 4, &[a], &[(Via(0, selected), None)]).unwrap();
+        assert_eq!(pins.compare(&client(&lib, &direct), a, c).unwrap(), [left, right]);
+    }
+}
+
+#[test]
 fn a_slot_can_be_shared_only_for_one_origin() {
     let lib = library([0, 1]);
     let fields = |i| package(&[&lib, &lib], vec![export(record(local(7))), export(record(local(i)))], u(1), u(0));

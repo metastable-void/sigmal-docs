@@ -674,6 +674,21 @@ The [replay script](../examples/check-identity-source.sh) compares the generated
 
 The Rust tests also try to give one logical unit two different dependencies. The check fails even when both dependencies forward the same site and have identical bytes. This fixture assumes the resolver supplies the correct declarations and selections. It covers only the package shapes above.
 
+#### Which declaration supplied a re-exported key?
+
+Even a fixed graph of logical units leaves a choice. Library A exports two record types with different local field keys. Unit B imports A and re-exports one of those types. A client offers the identity function from A’s first type to B’s export.
+
+If B writes a direct reference to an import, its body records both the import position and the selected declaration. If B instead writes the record type with private key slot 7, the selection disappears from the bytes.
+
+| Independently checked source of B’s slot 7 | Comparison with A’s first type |
+| --- | --- |
+| A’s first declaration | Same field key. The identity function checks. |
+| A’s second declaration | Distinct field keys. The identity function fails. |
+
+The [Rust test](../examples/proof-sites.rs) keeps every package byte, logical unit and dependency edge fixed across the two snapshots. Each selection gives the same keys as the corresponding direct reference. Trying to use both selections for B in one snapshot fails.
+
+Reading slot 7 from the bytes tells the checker which occurrences must agree. Identifying the declaration behind that slot requires independent evidence. A cache that records only the package digests and the graph of units would miss this change.
+
 #### Which claims did replay check?
 
 A successful replay establishes the [requested theorem](#checking-the-theorem-the-caller-asked-for) for the root package. It checks every declaration in the joined lists, even one that the root never uses. To give clients a theorem they can refer to, export it as a definition with a checked body. An import’s final claim and evidence pass the scope check and then drop out of the linked package.
