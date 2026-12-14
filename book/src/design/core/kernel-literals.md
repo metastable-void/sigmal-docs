@@ -136,9 +136,15 @@ In the [prelude fixture](../../examples/PreludeRationals.agda), `.arithmetic.gcd
 
 The [computation proof](../../examples/EuclidEvaluation.agda) checks that the function it evaluates is the predicate installed at the declaration of `Rat`. After substitution, the site of `Rat` occupies the former `gcd` slot. The proof follows the predicate from the function grammar into the record grammar and past six binders for `Eq`, `Refl`, `Rat`, the brand, `p` and `q`. There, the call on `p` and `q` is exactly the left side of the equality that `Make` requires.
 
-For every signed numerator and natural denominator built from constructors, the function term reduces to the Boolean returned by the reference validator. For example, −1/2 reduces to true and −2/2 to false. The proof checks the types of both endpoints in the record context.
+Using the generated equations for `Nat` and `Int`, the function term reduces to the reference validator’s answer for every signed numerator and natural denominator built from constructors. For example, −1/2 reduces to true and −2/2 to false. The proof checks the types of both endpoints in the record context.
 
-The fixture starts from hand-written core terms. To check an application of `Make` with `Refl`, we still need to show that the steps preserve typing and that kernel conversion admits them. Checking the translation from Sigmal source is a separate task.
+#### Why the record checker alone stops at the rational test
+
+For −1/2, `Make` needs a witness that `valid p q` equals `Bool.True`. The arithmetic proof above follows the generated equations. The record checker used in these fixtures treats each recursor as a function parameter. Increasing its reduction budget cannot establish this conversion.
+
+After two beta steps, the test calls the natural recursor with four arguments. They are the motive, the zero branch, the successor branch and the denominator. Each Boolean constructor takes just its brand. In this fragment, [applications of a parameter](kernel.md#comparing-applications-of-an-assumed-function) retain their argument count during reduction. The [proof](../../examples/RationalSpine.agda) shows that the installed test converts to neither Boolean in the record context, even after unfolding local definitions.
+
+A checker for the full profile must use the generated computation rules. The remaining proof must show that these steps preserve typing and justify conversion in `Make`’s witness type. All these fixtures start from hand-written core terms. Checking the translation from Sigmal source is a separate task.
 
 ### When two signed pairs represent the same rational
 

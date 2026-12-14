@@ -97,7 +97,7 @@ With a [record variable](core/kernel-records.md#checking-projections-before-the-
 
 The first profile’s [primitive signature](core/index.md#the-primitive-signature-of-the-first-profile) trusts no opaque constant. The [frontend binding inventory](compile-units.md#checking-source-without-an-open-prelude) distinguishes resolver names from profile declarations. The [prelude check](compile-units.md#checking-all-thirteen-exports-together) supplies definitions for all thirteen fields, verifies their projections and checks the calls to `TextSym` and `BytesSym` on empty strings. The [rational test](core/kernel-literals.md#computing-the-rational-test) uses a checked [gcd definition](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available). Its reduction on each pair of constructor inputs agrees with the arithmetic proof.
 
-To check `Rat.Make` with `Refl`, the kernel needs the corresponding typed conversions. Starting the profile from the empty context also requires [evidence connecting site variables to their origins](core/symbols.md#witnesses-for-the-site-parameters).
+Checking `Rat.Make` with `Refl` requires typed conversion using the generated equations for `Nat` and `Int`. The [record fragment alone](core/kernel-literals.md#why-the-record-checker-alone-stops-at-the-rational-test) leaves the first call to the natural recursor stuck. Starting the profile from the empty context also requires [evidence connecting site variables to their origins](core/symbols.md#witnesses-for-the-site-parameters).
 
 | Carrier or operation | What to check |
 | --- | --- |
