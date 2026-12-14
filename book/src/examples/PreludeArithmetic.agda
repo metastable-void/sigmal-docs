@@ -11,8 +11,10 @@ open import RawTyping true using (Context; param; local; nil; env; _⊢_∶_; su
 import RawDefinitions true as D
 import RawExchange true as X
 import ArithmeticConversion as A
-open import ArithmeticScope using (module J; copy; cast; Compare; scoped; recover; placed; module Transport)
+open import ArithmeticScope using (module With; placed)
 import ArithmeticSeparation as S
+import FunctionTerms as F
+import FunctionConversion as FC
 import RationalWitness as W
 open import RationalLiteral using (Canonical)
 open import TargetEmbedding using (embed)
@@ -42,7 +44,11 @@ respects (suc k) (local Γ A v) p (D.pastDef {v = w} q)
 
 open W.Standard using (firstThree; evaluate; yes; returns; accepts; types)
 
-module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
+module Using (Law : F.Term → F.Term → Set) (fixed : ∀ {x y} → A.Equation x y → Law x y)
+             (root : ∀ {x y} → Law x y → S.model x FC.≈ S.model y)
+             (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
+  open With Law
+  module Sound = S.Model {Law} root
   σ = shift k
   ρ = drop k Γ
   m = earlier k Γ pfx
@@ -50,8 +56,8 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
   restore : ∀ t → sub ρ (sub σ t) ≡ t
   restore t = subSub ρ σ var (keep k Γ pfx) t ∙ subId var (λ _ → refl) t
 
-  module Up = Transport {A.site} {env Γ} {A.here} {placed k} σ (Assigns.equations m) (λ _ → refl)
-  module Down = Transport {env Γ} {A.site} {placed k} {A.here} ρ (respects k Γ pfx) (λ t → restore (A.here t))
+  module Up = Transport {A.Equation} fixed {A.site} {env Γ} {A.here} {placed k} σ (Assigns.equations m) (λ _ → refl)
+  module Down = Transport {Law} (λ e → e) {env Γ} {A.site} {placed k} {A.here} ρ (respects k Γ pfx) (λ t → restore (A.here t))
 
   applyAt : ∀ {h A B x C D} →
     A.Δ ⊢ h ∶ Pi A B → A.Δ ⊢ A ∶ U 0 → A.Δ ⊢ x ∶ C → A.Compare A.site C A → B [ x ] ≡ D →
@@ -74,7 +80,7 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
 
   sound : ∀ {t u} → Compare (env Γ) t u → X.Converts (sub image t) (sub image u)
   sound {t} {u} e = X.follows (X.reduces (D.equality (sym (fuse t))))
-    (X.follows (S.interpret refl (Down.move refl (recover k Γ pfx e))) (X.reduces (D.equality (fuse u))))
+    (X.follows (Sound.interpret refl (Down.move refl (recover k Γ pfx e))) (X.reduces (D.equality (fuse u))))
 
   module Calls = S.Spines Γ image {Compare} {Compare} sound sound
 
@@ -90,3 +96,5 @@ module Later (k : Nat) (Γ : Context) (pfx : before k Γ ≡ just A.Δ) where
   necessary p q t = S.fromDomain p q
     (domain (applied (applied (applied (variableHead (k + 0)))))
       (applied (applied (variableHead (k + 2)))) (firstThree p q) yes t)
+
+module Later = Using A.Equation (λ e → e) S.root

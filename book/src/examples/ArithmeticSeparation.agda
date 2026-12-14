@@ -71,12 +71,16 @@ appCong {f} {g} {a} {b} p q = D.atVariables (R.consSub f (R.consSub a R.var))
   (R.consSub g (R.consSub b R.var)) (λ { zero → p ; (suc zero) → q ; (suc (suc _)) → X.reduces C.equal })
   (R.App (R.var 0) (R.var 1))
 
-interpret : ∀ {e x y} → e ≡ site → Compare e x y → x ~ y
-interpret p (ordinary r) = plain p r
-interpret p (generated {x} {y} r) = simulate {x} {y} (root r)
-interpret p (app f a) = appCong (interpret p f) (interpret p a)
-interpret p (reverse t) = X.backwards (interpret p t)
-interpret p (trans t u) = X.follows (interpret p t) (interpret p u)
+module Model {Root : Term → Term → Set} (law : ∀ {x y} → Root x y → model x ≈ model y) where
+  open Closure Root site here using () renaming (Compare to Relation)
+  interpret : ∀ {e x y} → e ≡ site → Relation e x y → x ~ y
+  interpret p (Closure.ordinary r) = plain p r
+  interpret p (Closure.generated {x} {y} r) = simulate {x} {y} (law r)
+  interpret p (Closure.app f a) = appCong (interpret p f) (interpret p a)
+  interpret p (Closure.reverse t) = X.backwards (interpret p t)
+  interpret p (Closure.trans t u) = X.follows (interpret p t) (interpret p u)
+
+open Model {Equation} root public
 
 -- Only head variables and their successive applications need inversion.
 first : ∀ {A B : Set} → C.Both A B → A

@@ -55,15 +55,15 @@ site = T.env (Emb.context (W.At.Δ W.Standard.Eval.fn))
 here : Term → R.Term
 here t = embed (up 4 t)
 
-module Closure (base : D.Env) (place : Term → R.Term) where
+module Closure (Root : Term → Term → Set) (base : D.Env) (place : Term → R.Term) where
   data Compare : D.Env → R.Term → R.Term → Set where
     ordinary : ∀ {e x y} → D.In e x y → Compare e x y
-    generated : ∀ {x y} → Equation x y → Compare base (place x) (place y)
+    generated : ∀ {x y} → Root x y → Compare base (place x) (place y)
     app : ∀ {e f g x y} → Compare e f g → Compare e x y → Compare e (R.App f x) (R.App g y)
     reverse : ∀ {e x y} → Compare e x y → Compare e y x
     trans : ∀ {e x y z} → Compare e x y → Compare e y z → Compare e x z
 
-open Closure site here public
+open Closure Equation site here public
 
 same : ∀ {x} → Compare site x x
 same = ordinary (D.raw C.equal)

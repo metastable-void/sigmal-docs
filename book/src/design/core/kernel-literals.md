@@ -183,7 +183,7 @@ The last two rows include the beta step that applies the selected branch to `n`.
 
 In the second row, the step function receives both `n` and the fold on that same `n`. The [substitution proof](../../examples/ArithmeticAssignments.agda) recovers `n : Nat`, `z : T` and `h : Nat -> T -> T` from the call. It obtains `T : $ { 0 }` from the motive. The same checked substitution supplies both sides of the equation.
 
-The fixture closes ordinary record conversion and these four equations under symmetry, transitivity and application. This lets the proof replace the left endpoint inside `Eq`. The [application rule](../../examples/RawTyping.agda) then gives the complete call type `Rat`. The fixture adds no rule for using the new equations under a binder.
+The fixture closes ordinary record conversion and these four equations under symmetry, transitivity and application. This lets the proof replace the left endpoint inside `Eq`. The [application rule](../../examples/RawTyping.agda) then gives the complete call type `Rat`. A [second comparison](#applying-an-equation-to-a-new-variable) tests what happens when a later binding supplies an input.
 
 #### Why another typing cannot admit 2/4
 
@@ -209,7 +209,7 @@ The prelude adds 29 declarations after `Make`. The [weakening proof](../../examp
 
 With this record, `pass` accepts the fixed constructor expansion at `p.Rat` exactly for canonical pairs. The proof covers all signed numerators and natural denominators. The expanded literal never checks at `p.Nat` or `p.Int`. Their family heads differ from the head of `p.Rat`, even when the rational represents an integer. A [source numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) such as `2.0` can still elaborate directly at an expected integer type.
 
-This result uses the four equations inside applications, with inputs from the earlier arithmetic context. The [inlining proof](#inlining-with-arithmetic-equations-in-scope) explains how to use those equations in an extended context. Rewriting inside a lambda or a record during conversion remains a separate question.
+The [inlining proof](#inlining-with-arithmetic-equations-in-scope) explains how the four equations keep referring to the original declarations as the client adds and removes bindings.
 
 #### Reading the rational client from source
 
@@ -273,7 +273,19 @@ half : Rat = 0.5;
 
 The [capture example](../../examples/SavedLiteral.agda) checks the function before and after inlining `half`. Moving the literal under `x` increases each of its variable indices by one. This keeps the references to earlier declarations intact. Two negative tests rule out keeping the old indices after removing a definition and removing `Make` itself.
 
-The proof fixes the declarations through `Make`. It covers the four equations on inputs from the original arithmetic context. Applying an equation to a newly bound variable would require a more general rule.
+#### Applying an equation to a new variable
+
+Suppose a client binds `n : Nat` after `Make`. The constructor in `magnitude (NegativeStep n)` tells the checker which branch to take. The checker can return `Nat.S n` without learning the value of `n`. Shifting an earlier calculation alone cannot do this. Every input to that calculation was already in scope before the client introduced `n`.
+
+A [second comparison](../../examples/ArithmeticFunctions.agda) adds four pairs of functions. Each pair abstracts the inputs on both sides of one [constructor equation](#using-the-generated-equations-for-conversion). The two magnitude cases bind `n`. The folds bind a constant result type `T : $ { 0 }`, a base `z : T` and a step `h : Nat -> T -> T`. The successor case also binds the predecessor. For each equation, the proof substitutes the same checked arguments into the generated call and its result. Agda checks that both functions have the same type.
+
+The [client proof](../../examples/ArithmeticVariables.agda) applies each pair to fresh variables and contracts the applications. With `T`, `z`, `h` and `n` all unknown, folding over zero returns `z`. Folding over `Nat.S n` gives `h n (fold T z h n)`.
+
+For the negative constructor, `Refl Nat (Nat.S n)` checks at `Eq Nat (magnitude (NegativeStep n)) (Nat.S n)`. Could the same calculation also return `n`? The proof interprets `n` as a universe in the untyped model. The interpretation of `Nat.S n` reduces to a lambda. A universe and a lambda cannot have a common reduct, even after reordering record fields. This rules out the wrong branch.
+
+**The stronger comparison still rejects 2/4.** In the [separation model](#why-another-typing-cannot-admit-24), the bodies of each function pair agree by beta conversion under their parameters. The same argument about the witness therefore applies. The inlining proof works for both comparisons.
+
+The rational client keeps the original input checks. The stronger comparison allows application to any raw argument, so its intermediate terms can be ill-typed. This makes the rejection result stronger. It leaves open whether each reduction preserves typing under arbitrary binders. The kernel rules are unchanged.
 
 ### When two signed pairs represent the same rational
 
