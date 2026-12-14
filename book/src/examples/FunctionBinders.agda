@@ -2,24 +2,29 @@
 
 module FunctionBinders where
 
+open import Agda.Builtin.Bool using (Bool; false)
+
+module Syntax (records : Bool) where
+  open import RawTerms records
+  -- Annotations have already been resolved in the scope of the preceding
+  -- binders. A reference to a declaration keeps its identity at each use.
+  data Header : Set where
+    result : Term → Header
+    bind : Term → Header → Header
+
+  signature : Header → Term
+  signature (result C) = C
+  signature (bind A rest) = Pi A (signature rest)
+
+  abstraction : Header → Term → Term
+  abstraction (result C) body = body
+  abstraction (bind A rest) body = Lam A (signature rest) (abstraction rest body)
+
+open Syntax false public
 open import FunctionTerms
 open import FunctionConversion using (U)
 open import FunctionTyping using (Context; nil; param; _⊢_∶_; Formed; atLevel; product; lambda)
 open import FunctionNormalization using (Outcome; outcome; accepted; rejected; module WithBudget)
-
--- Annotations have already been resolved in the scope of the preceding
--- binders. A reference to a declaration keeps its identity at each use.
-data Header : Set where
-  result : Term → Header
-  bind : Term → Header → Header
-
-signature : Header → Term
-signature (result C) = C
-signature (bind A rest) = Pi A (signature rest)
-
-abstraction : Header → Term → Term
-abstraction (result C) body = body
-abstraction (bind A rest) body = Lam A (signature rest) (abstraction rest body)
 
 bodyContext : Context → Header → Context
 bodyContext Γ (result _) = Γ

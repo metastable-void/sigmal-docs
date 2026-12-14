@@ -91,6 +91,77 @@ grep -F 'no constructor Unary.Zero in this scope' shadow.error >/dev/null
 cat > SourceRun.agda <<'AGDA'
 {-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
 module SourceRun where
+
+module Records where
+  open import RecordSource using (module Prefix; Input; recordReading; check; _∷_; []; _≡_; refl)
+  open import RecordReplay using (accepted; rejected; pending)
+  open import FamilyConstructors using (ready)
+  open import Agda.Builtin.Bool using (true)
+  import RawTerms true as R
+
+  -- Indexed Unary Unary.Zero in the installed family context.
+  atIndex : R.Term → R.Term
+  atIndex n = R.App (R.App (R.var 1) (R.var 4)) n
+  atZero = atIndex (R.var 3)
+AGDA
+factory=$examples/record-factory.sigmal
+sed 's/F = Indexed Unary; make = Indexed\.Mark Unary;/make = Indexed.Mark Unary; F = Indexed Unary;/' "$factory" > reversed-fields.sigmal
+sed 's/= p\.make x;/= Indexed.Mark A x;/' "$factory" > concrete-builder.sigmal
+sed 's/ make = Indexed\.Mark Unary;//' "$factory" > missing-builder.sigmal
+sed 's/p\.make x/p.unknown x/' "$factory" > missing-key.sigmal
+sed 's/F = Indexed Unary;/F = \\ (_ : Unary) -> $ { 0 } = Unary;/
+s/^build Unary api Unary\.Zero$/Indexed.Mark Unary Unary.Zero/' "$factory" > unused-builder.sigmal
+grep -F -x 'Indexed.Mark Unary Unary.Zero' unused-builder.sigmal >/dev/null
+sed 's/make = Indexed\.Mark Unary;/make = \\ (x : Unary) -> Unary = x;/' unused-builder.sigmal > constant.sigmal
+sed '/^Factory = /,$d' "$factory" > sibling.sigmal
+cat >> sibling.sigmal <<'SIGMAL'
+Pair : $ { 0 } = &{ left : Unary; right : Unary; };
+left : Unary = Unary.Next Unary.Zero;
+pair : Pair = &{ left = Unary.Zero; right = left; };
+keep = \ (p : Pair) -> Pair = p;
+r : Pair = keep pair;
+Indexed.Mark Unary r.right
+SIGMAL
+sed 's/left = Unary\.Zero; right = left;/right = left; left = Unary.Zero;/' sibling.sigmal > outer.sigmal
+record_case() {
+    if [ "$2" != "$factory" ] && cmp -s "$2" "$factory"; then
+        printf 'Record mutation did not change %s\n' "$2" >&2
+        exit 1
+    fi
+    printf '\n  %s : Input\n  %s = ' "$1" "$1" >> SourceRun.agda
+    ./read-identity < "$2" >> SourceRun.agda
+    printf '  %s-result : check 8 %s atZero ≡ ready %s\n  %s-result = refl\n' "$1" "$1" "$3" "$1" >> SourceRun.agda
+}
+record_case factory "$factory" accepted
+record_case reversed reversed-fields.sigmal accepted
+record_case concrete concrete-builder.sigmal rejected
+record_case missing missing-builder.sigmal rejected
+record_case absent missing-key.sigmal rejected
+record_case constant constant.sigmal accepted
+record_case unused unused-builder.sigmal rejected
+record_case sibling sibling.sigmal accepted
+record_case outerName outer.sigmal rejected
+cat >> SourceRun.agda <<'AGDA'
+
+  labels : Input.keys factory ≡ "F" ∷ "make" ∷ []
+  labels = refl
+
+  distinct : Input.keys absent ≡ "F" ∷ "make" ∷ "unknown" ∷ []
+  distinct = refl
+
+  pair-keys : Input.keys sibling ≡ "left" ∷ "right" ∷ []
+  pair-keys = refl
+
+  no-steps : check 0 factory atZero ≡ ready pending
+  no-steps = refl
+
+  atOne = atIndex (R.App (R.var 2) (R.var 3))
+  wrong-index : check 8 factory atOne ≡ ready rejected
+  wrong-index = refl
+
+  before-shadowing : check 8 outerName atOne ≡ ready accepted
+  before-shadowing = refl
+
 open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.String using (String; primStringEquality)
 open import FunctionTerms
@@ -784,24 +855,6 @@ cat >> SourceRun.agda <<'AGDA'
     ... | still _ with q
     ...   | ()
 
-    -- An abstract record can supply its own builder at a dependent field type.
-    factory : Nat → R.Term
-    factory n = RCons on 0 (R.Pi (R.var n) (C.U 0))
-                  (RCons on 1 (R.Pi (R.var (suc n)) (R.App (R.var 1) (R.var 0))) (RNil on))
-    instanceAt : Tables.Installed → Result Test.Verdict
-    instanceAt (installed (0 ∷ 2 ∷ 1 ∷ []) Γ) = ready (Test.replay 4 (context Γ) (factory 6)
-      (Rec on (0 ∷ 1 ∷ []) (factory 6)
-       (R.App (R.var 1) (R.var 6) R.▹ R.App (R.var 0) (R.var 6) R.▹ R.end)))
-    instanceAt _ = invalid
-    concrete-builder : (Tables.derive 6 nil (Reading.declarations projected)
-      FamilyConstructors.>>= instanceAt) ≡ ready Test.accepted
-    concrete-builder = refl
-
-    inputs = T.param (T.param (T.param T.nil (C.U 0)) (factory 0)) (R.var 1)
-    invoke : Nat → R.Term
-    invoke k = R.App (Get on k (R.var 1)) (R.var 0)
-    explicit-builder : Test.replay 2 inputs (invoke 0) (invoke 1) ≡ Test.accepted
-    explicit-builder = refl
 AGDA
 receiver=$examples/computed-receiver.sigmal
 check_table chosen "$receiver" 6

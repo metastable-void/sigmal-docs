@@ -959,6 +959,21 @@ The checker validates a declaration under one more assumption per field. The tai
 
 The [key checks](../../examples/LiteralInputs.agda) rule out extra entries and require **exactly one** position for each declared key. A second entry for `item` fails even when the first has the right type. Only then does the checker visit initializers in declaration order. It infers each initializer in the surrounding context and substitutes the checked value into the remaining field types. The original literal keeps its entry order. Projecting `item` still requires a well-typed `transform`.
 
+#### From a source literal to a checked call
+
+In the [factory example](matches.md#constructing-a-value-through-an-abstract-interface), the [Rust reader](../../examples/read-identity.rs) resolves the names of `Unary`, `Indexed` and their constructors. It assigns each distinct decoded field key a number within this reading. The [source replay test](../../examples/check-identity-source.sh) pins `F` to 0 and `make` to 1. These numbers have no meaning in another unit.
+
+The [Agda replay](../../examples/RecordSource.agda) checks the family declarations and uses the resulting context to check `Factory`, `api` and `build`. It infers the type of each initializer in written order and emits one local definition for each. The literal carries its original annotation, shifted under those definitions. Each entry pairs its key with a reference to the corresponding local. For `&{ make = Indexed.Mark Unary; F = Indexed Unary; }`, the local for `make` comes first. The checker still uses `F` first when it checks the entries against `Factory Unary`.
+
+The checker accepts the call with an allowance of eight steps per comparison or inspection. With zero steps, the check stays pending. Omitting `make` or projecting an unknown key fails with the larger allowance.
+
+Two changes test the distinction between scope and dependency order.
+
+* Bind `left` to the successor of zero outside a pair. Inside `&{ left = Unary.Zero; right = left; }`, `right` gets zero. Move `right = left` before the inner binding and it gets the outer value, one. The caller passes each pair through an identity function and uses the returned `right` field as its result index.
+* Make `F` return `Unary` for every argument and keep `make = Indexed.Mark Unary`. Even if the caller ignores the entire record, the result type of `make` fails to match the new `F`. Keeping that `F` and supplying the identity function on `Unary` as `make` restores a valid record.
+
+Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The fixture accepts nonempty record types and annotated top-level literals after the last family declaration. It recognizes projections from parameters and locals with direct record annotations such as `Factory A`. The surrounding definitions need explicit types or function headers. Agda checks the emitted terms and relies on the reader for the mapping from source names to slots. The reader does not reduce a computed record type to decide how to read a dot.
+
 #### Why a failed check rules out other declarations
 
 Suppose the checker exposes `R` from an annotation `T`, but another derivation checked the literal using `S`. At fixed declaration order, the two declarations have the same key sequence. The [earlier proof](../../examples/LiteralInputs.agda) transfers entry checks one field at a time. With comparison by key, even the *first* fields can differ.

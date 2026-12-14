@@ -36,6 +36,8 @@ impl<'a> Token<'a> {
 #[derive(Clone)]
 enum Slot {
     Local(String),
+    RowType(String),
+    Record(String),
     Alias(String, Rc<Term>),
     Field {
         record: Rc<str>,
@@ -52,8 +54,15 @@ enum Slot {
 
 impl Slot {
     fn named(&self, name: &str) -> bool {
-        matches!(self, Self::Local(n) | Self::Family(n) | Self::Alias(n, _) if n == name)
-            || matches!(self, Self::Field { record, .. } if record.as_ref() == name)
+        match self {
+            Self::Local(n)
+            | Self::RowType(n)
+            | Self::Record(n)
+            | Self::Family(n)
+            | Self::Alias(n, _) => n == name,
+            Self::Field { record, .. } => record.as_ref() == name,
+            Self::Constructor { .. } | Self::Anonymous => false,
+        }
     }
 }
 
@@ -154,6 +163,8 @@ enum Term {
     Lam(Box<Header>, Box<Term>),
     App(Box<Term>, Box<Term>),
     Select(Rc<Selection>),
+    Row(Vec<(usize, Rc<Term>)>),
+    Get(usize, Box<Term>),
 }
 
 impl Term {
@@ -163,6 +174,19 @@ impl Term {
 
     fn pi(domain: Self, result: Self) -> Self {
         Self::Pi(Box::new(domain), Box::new(result))
+    }
+
+    // Recognize direct annotations only. Agda checks the actual type of every projection.
+    fn record_domain(&self, scope: &[Slot]) -> bool {
+        let mut head = self;
+        while let Term::App(f, _) = head {
+            head = f;
+        }
+        match head {
+            Term::Row(_) => true,
+            Term::Var(i) => matches!(scope[scope.len() - 1 - i], Slot::RowType(_)),
+            _ => false,
+        }
     }
 
     // Only outer products bind constructor fields. Parentheses preserve them.
@@ -207,6 +231,7 @@ struct Family {
 enum Definition {
     Given(Header, Rc<Term>),
     Inferred(OnceCell<Term>, Rc<Term>),
+    Packed(Term, Vec<(usize, Rc<Term>)>),
 }
 
 enum Declaration {
@@ -217,6 +242,7 @@ enum Declaration {
 struct Reading {
     qualifications: Vec<Qualification>,
     needs_inference: bool,
+    record_keys: Vec<String>,
     // One source range per binding, followed by the final expression.
     spans: Vec<core::ops::Range<usize>>,
     declarations: Vec<Declaration>,
@@ -234,6 +260,17 @@ impl Display for Term {
             Self::Pi(a, b) => write!(f, "(Pi {a} {b})"),
             Self::Lam(h, body) => write!(f, "(abstraction {h} {body})"),
             Self::App(t, u) => write!(f, "(App {t} {u})"),
+            Self::Row(fields) => {
+                for (k, ty) in fields {
+                    write!(f, "(RCons on {k} {ty} ")?;
+                }
+                f.write_str("(RNil on)")?;
+                for _ in fields {
+                    f.write_char(')')?;
+                }
+                Ok(())
+            }
+            Self::Get(key, r) => write!(f, "(Get on {key} {r})"),
             Self::Select(site) => {
                 let (ty, body) = site.expansion.get().ok_or(fmt::Error)?;
                 write!(f, "(Let {ty} {} {body})", site.receiver)
@@ -277,13 +314,27 @@ impl Display for Definition {
             Self::Given(h, v) if h.domains.is_empty() => write!(f, "{} {v}", h.result),
             Self::Given(h, v) => write!(f, "(signature {h}) (abstraction {h} {v})"),
             Self::Inferred(cell, v) => write!(f, "{} {v}", cell.get().ok_or(fmt::Error)?),
+            Self::Packed(ty, fields) => {
+                write!(f, "{ty} ")?;
+                list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
+                f.write_str(" (")?;
+                for (_, v) in fields {
+                    write!(f, "{v} ▹ ")?;
+                }
+                f.write_str("end)")
+            }
         }
     }
 }
 
 impl Display for Reading {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("reading ")?;
+        let records = !self.record_keys.is_empty();
+        f.write_str(if records {
+            "recordReading (let open Prefix in "
+        } else {
+            "reading "
+        })?;
         list(f, &self.declarations, |f, entry| match entry {
             Declaration::Define(d) => write!(f, "(define {d})"),
             Declaration::Family(family) => {
@@ -294,11 +345,28 @@ impl Display for Reading {
                 f.write_char(')')
             }
         })?;
-        for d in &self.definitions {
-            write!(f, " (Let {d}")?;
+        if records {
+            f.write_str(") ")?;
+            list(f, &self.record_keys, |f, k| f.write_str(&agda_text(k)))?;
+            f.write_str(" (let open RecordSource in")?;
         }
-        write!(f, " {}", self.body)?;
+        for d in &self.definitions {
+            let op = match d {
+                Definition::Packed(..) => "pack",
+                _ if records => "assign",
+                _ => "Let",
+            };
+            write!(f, " ({op} {d}")?;
+        }
+        if records {
+            write!(f, " (finish {})", self.body)?;
+        } else {
+            write!(f, " {}", self.body)?;
+        }
         for _ in &self.definitions {
+            f.write_char(')')?;
+        }
+        if records {
             f.write_char(')')?;
         }
         Ok(())
@@ -311,6 +379,7 @@ struct Reader<'a> {
     tokens: Parser<'a>,
     qualifications: Vec<Qualification>,
     needs_inference: bool,
+    record_keys: Vec<String>,
     copies: replay::Budget,
 }
 
@@ -320,8 +389,18 @@ impl<'a> Reader<'a> {
             tokens: Parser { rest, end },
             qualifications: Vec::new(),
             needs_inference: false,
+            record_keys: Vec::new(),
             copies: replay::Budget::new(replay::WORK_LIMIT),
         }
+    }
+
+    // Raw record keys are small naturals. Intern decoded names once for the entire body.
+    fn record_key(&mut self, key: &str) -> usize {
+        if let Some(i) = self.record_keys.iter().position(|k| k == key) {
+            return i;
+        }
+        self.record_keys.push(key.into());
+        self.record_keys.len() - 1
     }
 
     // Retain the receiver's arguments in place. Only the head becomes a constructor.
@@ -345,6 +424,9 @@ impl<'a> Reader<'a> {
                     let root = match &scope[owner] {
                         Slot::Family(name) => name,
                         Slot::Local(_) if supplied != 0 => break,
+                        Slot::Record(_) if supplied == 0 => {
+                            return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
+                        }
                         Slot::Local(name) => {
                             return Err(key.error(format!(
                                 "no constructor {name}.{} in this scope (expected a family or a direct alias)",
@@ -398,6 +480,10 @@ impl<'a> Reader<'a> {
         self.tokens.peek() == prefix && self.tokens.rest.get(1).is_some_and(|t| t.text == "{")
     }
 
+    fn record_form(&self, separator: &str) -> bool {
+        self.brace_form("&") && self.tokens.rest.get(3).is_some_and(|t| t.text == separator)
+    }
+
     fn dot_key(&mut self) -> Checked<Token<'a>> {
         if self.brace_form("@") {
             return Err(self.tokens.current().error("expected a bare or quoted key"));
@@ -447,6 +533,8 @@ impl<'a> Reader<'a> {
                 self.tokens.rest = &self.tokens.rest[1..];
                 self.tokens.expect("}")?;
                 Term::U(i)
+            } else if self.record_form(":") {
+                Term::Row(self.keyed_fields(scope, ":")?)
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
                 return Err(self
                     .tokens
@@ -515,9 +603,13 @@ impl<'a> Reader<'a> {
                 Slot::Local(self.tokens.identifier()?.key().into())
             };
             self.tokens.expect(":")?;
-            domains.push(self.expr(scope)?);
+            let ty = self.expr(scope)?;
             self.tokens.expect(")")?;
-            scope.push(binding);
+            scope.push(match binding {
+                Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n),
+                _ => binding,
+            });
+            domains.push(ty);
             if self.tokens.peek() != "(" {
                 return Ok(domains);
             }
@@ -586,41 +678,41 @@ impl<'a> Reader<'a> {
         })
     }
 
-    // For projections of a known literal, keep each initializer as one checked let.
-    fn record(
-        &mut self,
-        name: &str,
-        scope: &mut Vec<Slot>,
-        spans: &mut Vec<core::ops::Range<usize>>,
-        definitions: &mut Vec<Definition>,
-    ) -> Checked<()> {
+    // Both forms bind earlier keys. Only value fields have definitions to unfold.
+    fn fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<(Token<'a>, Rc<Term>)>> {
         self.tokens.expect("&")?;
         self.tokens.expect("{")?;
-        let record: Rc<str> = name.into();
-        let mut inner = scope.clone();
-        let start = inner.len();
+        let mut inner = scope.to_vec();
+        let mut fields = Vec::new();
         loop {
             let key = self.tokens.identifier()?;
-            if inner[start..].iter().any(|slot| slot.named(key.key())) {
+            if inner[scope.len()..]
+                .iter()
+                .any(|slot| slot.named(key.key()))
+            {
                 return Err(key.error(format!("duplicate field {}", key.text)));
             }
-            self.tokens.expect("=")?;
+            self.tokens.expect(separator)?;
             let value = Rc::new(self.expr(&inner)?);
-            inner.push(Slot::Alias(key.key().into(), value.clone()));
-            scope.push(Slot::Field {
-                record: record.clone(),
-                key: key.key().into(),
-                value: value.clone(),
+            inner.push(if separator == ":" {
+                Slot::Local(key.key().into())
+            } else {
+                Slot::Alias(key.key().into(), value.clone())
             });
-            spans.push(key.start..key.start + key.text.len());
-            definitions.push(Definition::Inferred(OnceCell::new(), value));
+            fields.push((key, value));
             if !self.tokens.eat(";") || self.tokens.peek() == "}" {
                 self.tokens.expect("}")?;
-                break;
+                return Ok(fields);
             }
         }
-        self.needs_inference = true;
-        Ok(())
+    }
+
+    fn keyed_fields(&mut self, scope: &[Slot], separator: &str) -> Checked<Vec<(usize, Rc<Term>)>> {
+        let fields = self.fields(scope, separator)?;
+        Ok(fields
+            .into_iter()
+            .map(|(k, v)| (self.record_key(k.key()), v))
+            .collect())
     }
 
     fn unit(mut self) -> Checked<Reading> {
@@ -641,8 +733,26 @@ impl<'a> Reader<'a> {
                 None
             };
             self.tokens.expect("=")?;
-            if annotation.is_none() && self.brace_form("&") {
-                self.record(key.key(), &mut scope, &mut spans, &mut definitions)?;
+            if self.record_form("=") {
+                if let Some(h) = annotation {
+                    let fields = self.keyed_fields(&scope, "=")?;
+                    definitions.push(Definition::Packed(h.result, fields));
+                    spans.push(key.start..key.start + key.text.len());
+                    scope.push(Slot::Record(key.key().into()));
+                } else {
+                    // Direct projections of an inferred literal keep the original let expansion.
+                    let record: Rc<str> = key.key().into();
+                    for (k, value) in self.fields(&scope, "=")? {
+                        scope.push(Slot::Field {
+                            record: record.clone(),
+                            key: k.key().into(),
+                            value: value.clone(),
+                        });
+                        spans.push(k.start..k.start + k.text.len());
+                        definitions.push(Definition::Inferred(OnceCell::new(), value));
+                    }
+                    self.needs_inference = true;
+                }
                 self.tokens.expect(";")?;
                 continue;
             }
@@ -662,6 +772,11 @@ impl<'a> Reader<'a> {
                     self.tokens.expect("#")?;
                     let h = h.unwrap_or_else(|| Header::plain(Term::U(Level::default())));
                     let family = self.family(key.key(), &mut scope, inner, h)?;
+                    if !self.record_keys.is_empty() {
+                        return Err(
+                            key.error("whole records must follow the last family in this fixture")
+                        );
+                    }
                     declarations.extend(definitions.drain(..).map(Declaration::Define));
                     declarations.push(Declaration::Family(family));
                     self.tokens.expect(";")?;
@@ -676,7 +791,14 @@ impl<'a> Reader<'a> {
             let name = key.key().into();
             let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
                 && matches!(&*value, Term::Var(_) | Term::App(..));
-            scope.push(if alias {
+            scope.push(if matches!(&*value, Term::Row(_)) {
+                Slot::RowType(name)
+            } else if annotation
+                .as_ref()
+                .is_some_and(|h| h.domains.is_empty() && h.result.record_domain(&scope))
+            {
+                Slot::Record(name)
+            } else if alias {
                 Slot::Alias(name, value.clone())
             } else {
                 Slot::Local(name)
@@ -702,7 +824,11 @@ impl<'a> Reader<'a> {
                 self.tokens.peek()
             )));
         }
+        if !self.record_keys.is_empty() && self.needs_inference {
+            return Err(self.tokens.current().error("whole records require explicit bindings and direct constructor names in this fixture"));
+        }
         Ok(Reading {
+            record_keys: self.record_keys,
             qualifications: self.qualifications,
             needs_inference: self.needs_inference,
             spans,
@@ -1329,6 +1455,44 @@ mod replay_tests {
         ] {
             let error = read(s.as_bytes()).unwrap_err();
             assert_eq!(&s[error.range], key, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_whole_record_keeps_its_fields_under_the_parameter() {
+        use super::{parse, read, replay::check_at, Term::Var};
+        let source = include_str!("record-factory.sigmal");
+        let raw = read(source.as_bytes()).unwrap();
+        assert!(raw.starts_with("recordReading "));
+        assert!(raw.contains(r#"("F" ∷ "make" ∷ [])"#));
+        assert!(raw.contains("(App (Get on 1 (var 1)) (var 0))"));
+        let quoted = source.replace("p.make", r"p . `m\u{61}ke`");
+        assert_eq!(read(quoted.as_bytes()).unwrap(), raw);
+        let returned = source.replace(
+            "build Unary api Unary.Zero",
+            r"keep = \ (p : Factory Unary) -> Factory Unary = p;
+              r : Factory Unary = keep api; r.make Unary.Zero",
+        );
+        assert!(read(returned.as_bytes())
+            .unwrap()
+            .contains("(finish (App (Get on 1 (var 0))"));
+        // The function-only Rust checker must never certify the Agda-only fragment.
+        let claim = Var(1).app(Var(4)).app(Var(3));
+        assert_eq!(
+            check_at(&parse(source.as_bytes()).unwrap(), &claim, 1024),
+            Err(Unsupported)
+        );
+        for s in [
+            source.replace("p.make x", "p.F.Mark x"),
+            source.replace("p.make x", "x.Mark x"),
+            source.replace("make :", r"`\u{46}` :"),
+            source.replace("make =", r"`\u{46}` ="),
+            source.replace("F : A ->", "F : F ->"),
+            source.replace("api :", "D = #{ K; }; api :"),
+            source.replace("build Unary api Unary.Zero", "v = api; v"),
+            source.replace("build Unary api Unary.Zero", "make"),
+        ] {
+            assert!(read(s.as_bytes()).is_err(), "{s}");
         }
     }
 

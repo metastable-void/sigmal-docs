@@ -122,7 +122,7 @@ impl Budget {
         self.step()?;
         match term {
             Term::U(i) => Ok((U(i.successor()), U(i.clone()))),
-            Term::ProfileUnit(_) => Err(Unsupported),
+            Term::ProfileUnit(_) | Term::Row(_) | Term::Get(..) => Err(Unsupported),
             Term::Select(site) => self.select(ctx, site),
             Term::Var(i) => {
                 let entry = ctx.iter().rev().nth(*i).ok_or(IllTyped)?;
@@ -297,7 +297,7 @@ impl Term {
             Self::Var(i) => Self::Var(i - remove + add),
             Self::U(i) => Self::U(i.clone()),
             Self::ProfileUnit(n) if remove == 0 => Self::ProfileUnit(n + add),
-            Self::ProfileUnit(_) => return Err(Unsupported),
+            Self::ProfileUnit(_) | Self::Row(_) | Self::Get(..) => return Err(Unsupported),
             Self::App(f, a) => here(f)?.app(here(a)?),
             Self::Select(site) => Self::Select(alloc::rc::Rc::new(Selection {
                 receiver: here(&site.receiver)?,
@@ -347,6 +347,7 @@ impl Budget {
     fn define(&mut self, ctx: &mut Vec<Binding>, definition: &Definition) -> Result<()> {
         let (ty, value) = match definition {
             Definition::Given(h, body) => self.abstraction(ctx, &h.domains, &h.result, body)?,
+            Definition::Packed(..) => return Err(Unsupported),
             Definition::Inferred(annotation, body) => {
                 let (ty, value) = self.infer(ctx, body)?;
                 let _ = annotation.set(self.quote(&ty)?);
@@ -519,7 +520,7 @@ impl Reading {
                 .iter()
                 .rposition(|d| match d {
                     Definition::Given(h, v) => h.computes_receiver() || v.computes_receiver(),
-                    Definition::Inferred(..) => true,
+                    Definition::Inferred(..) | Definition::Packed(..) => true,
                 })
                 .map_or(0, |i| i + 1)
         };

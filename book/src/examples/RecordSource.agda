@@ -1,0 +1,82 @@
+{-# OPTIONS --safe --without-K --no-cumulativity --no-eta-equality #-}
+
+module RecordSource where
+
+open import Agda.Builtin.Bool using (true)
+open import Agda.Builtin.Nat using (_+_)
+open import Agda.Builtin.String using (String)
+open import Agda.Builtin.Sigma using (_,_)
+open import RawTerms true public
+open import RawTyping true using (Context; local)
+open import RawChecking true using (yes; no; incomplete)
+open import NestedChecking using (module Run)
+open import NestedTyping using (Valid; local✓; module Formed)
+open import NestedReduction using (validType)
+open import NestedReplay using (replay)
+open import RecordReplay using (Verdict)
+open import FamilyConstructors using (Result; ready; invalid; unfinished; _>>=_)
+open import ClosedIdentityReplay using (module UnitReplay)
+open import FunctionEmbedding using (context)
+import FunctionTyping as F
+
+-- Form the body in the context installed by the source declarations.
+Body = Nat → Context → Result Term
+
+finish : Term → Body
+finish t _ _ = ready t
+
+assign : Term → Term → Body → Body
+assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
+
+-- Each initializer sees exactly the preceding bindings. Keep every let
+-- even when later fields and the caller ignore its value.
+initializers : ∀ {Γ} → (b : Nat) → Valid Γ → (ks : List Nat) → Fields (slots ks) → Term → Result Term
+initializers b g [] end t = ready t
+initializers b g (k ∷ ks) (v ▹ vs) t with Run.infer b g v
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes (A , x) =
+  initializers b (local✓ g (Formed.formation (validType g x)) x) ks vs t >>= λ u →
+  ready (Let A v u)
+
+count : List Nat → Nat
+count [] = 0
+count (_ ∷ ks) = suc (count ks)
+
+refs : (ks : List Nat) → Fields (slots ks)
+refs [] = end
+refs (_ ∷ ks) = var (count ks) ▹ refs ks
+
+pack : Term → (ks : List Nat) → Fields (slots ks) → Body → Body
+pack A ks vs rest b Γ with Run.validateContext b Γ
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes g =
+  initializers b g ks vs (Rec on ks (ren (count ks +_) A) (refs ks)) >>= λ v →
+  assign A v rest b Γ
+
+record Input : Set where
+  pattern
+  constructor recordReading
+  field
+    families : List UnitReplay.Declaration
+    keys : List String
+    body : Body
+
+check : Nat → Input → Term → Result Verdict
+check b (recordReading ds _ body) expected =
+  UnitReplay.contextAfter b F.nil ds >>= λ Δ →
+  body b (context Δ) >>= λ t → ready (replay b (context Δ) expected t)
+
+open import RawConversion true public using (U)
+open import FunctionBinders using (module Syntax)
+open Syntax true public
+open import TargetEmbedding using (embed)
+profileUnit : Nat → Term
+profileUnit n = embed (UnitReplay.profileUnit n)
+
+module Prefix where
+  open import FunctionTerms public using (var; Pi; App; Let)
+  open import FunctionConversion public using (U)
+  open import FunctionBinders public using (bind; result; signature; abstraction)
+  open UnitReplay public using (decl; keyed; define; profileUnit)

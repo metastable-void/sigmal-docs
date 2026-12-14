@@ -154,7 +154,7 @@ This [unit](../../examples/projected-constructors.sigmal) stores two families wi
 
 Exchange the two family values in the record. Both fields still check at their original types. Even if we change the annotation on `p` to `Indexed Unary api.z`, the call `(api.fixed api.z).Mark` fails because `api.z` would supply an index. Remove the binding of `p` and the last call produces a value of `Fixed Unary Unary.Zero`. A consumer expecting `Indexed Unary Unary.Zero` must reject it.
 
-The [proof reader](../../examples/read-identity.rs) uses the [local definitions for the initializers](syntax.md#scope-of-record-initializers). It infers each type in written order and keeps every binding, including unused ones. A projection refers to the corresponding binding. The reader handles nonempty, unannotated record literals bound at the top level and used only through named projections. Whole records and abstract record parameters still need the record checker.
+The [proof reader](../../examples/read-identity.rs) uses the [local definitions for the initializers](syntax.md#scope-of-record-initializers). It infers each type in written order and keeps every binding, including unused ones. A projection refers to the corresponding binding. This expansion works for nonempty, unannotated literals bound at the top level and used only through named projections. Passing the record itself to a function needs its [full type](#constructing-a-value-through-an-abstract-interface).
 
 The [replay script](../../examples/check-identity-source.sh) compares the output byte for byte with the reading of the same program written with explicit local definitions. It then builds a record from the three emitted initializers, stores `z` first and replaces references to the three locals in the rest of the term with projections. [Agda’s record checker](../../examples/RecordReplay.agda) checks this same body twice in each context. The constructor references stay fixed throughout this test.
 
@@ -168,17 +168,15 @@ In the second row, the projection exposes the other family. In the third, the pr
 
 ### Constructing a value through an abstract interface
 
-A parameter `p` may hide the definition of `p.F`. To let a client construct a value, give the record a field whose type refers to `F`.
+A caller can pass a family `F` together with an operation `make` that constructs a value of `F x` for each `x`. The type of the second field refers to the first. This [complete unit](../../examples/record-factory.sigmal) passes both fields together.
 
 ```sigmal
-Factory = \ (A : $ { 0 }) -> $ { 1 } = &{
-    F : A -> $ { 0 };
-    make : \ (x : A) -> F x;
-};
-build = \ (A : $ { 0 }) (p : Factory A) (x : A) -> p.F x = p.make x;
+{{#include ../../examples/record-factory.sigmal}}
 ```
 
-The type of `p.make` suffices to check `build`. With the preceding families in scope, a caller can supply `&{ F = Indexed Unary; make = Indexed.Mark Unary; }` at `Factory Unary`. The replay checks the literal at that type and checks `p.make x` at `p.F x` under the three parameters of `build`.
+Inside `build`, the checker knows only that `p : Factory A`. Projecting `make` replaces the field variable `F` in its type with `p.F`. Applying the result to `x` gives exactly `p.F x`. At the call site, `api.F` reduces to `Indexed Unary`, so the call has type `Indexed Unary Unary.Zero`.
+
+The [source replay](kernel-records.md#from-a-source-literal-to-a-checked-call) accepts either order of the two initializers. It rejects the result at `Indexed Unary (Unary.Next Unary.Zero)`. It also rejects a version of `build` that returns `Indexed.Mark A x`. That happens to work for `api`, but the signature lets a caller supply a different family.
 
 Replacing `p.make x` with `p.F.Mark x` fails inside `build`, even if every call supplies that literal. The body has to work for every `p : Factory A`. The [projection proof](../../examples/ProjectionIdentity.agda) shows why. If the receiver cannot reduce to a record literal, every reduct of `p.F` is still a projection. It cannot expose a declared family with its arguments. A client that needs to inspect the result also needs an elimination operation or a visible family definition. [What the prelude exposes](../compile-units.md#which-names-a-prelude-version-exports)
 
