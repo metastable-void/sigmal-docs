@@ -178,7 +178,22 @@ Suppose `f` takes `x : A` and returns a value of type `B x`. Store `x` in a reco
 
 [RecordKeyPayloads.agda](../../examples/RecordKeyPayloads.agda) applies this argument to all four key constructors. Reading an empty scalar list from two differently named fields gives the same text key. Reading an empty byte list from a field of the same name gives a different key. More generally, the [record checker preserves the comparison](kernel-records.md#can-records-change-a-comparison-of-function-terms) of the original keys. The tags and payloads must agree, including the choice of site variable for a local key.
 
-The fixture starts with validated private payloads. Checking how `TextSym` and `BytesSym` obtain those sequences from the [public carriers](kernel-literals.md#replaying-text-and-byte-strings) remains open.
+#### Converting a list for a text or byte key
+
+The [public carrier examples](kernel-literals.md#replaying-text-and-byte-strings) store a list of checked scalars in the `scalars` field of `Text` and a list of `Fin 256` in the `octets` field of `ByteString`. The key constructors expect private lists of [scalar or octet trees](#keeping-invalid-payloads-out-of-keys). Even an empty list needs conversion because the two list families have different constructors.
+
+The [list conversion fixture](../../examples/SequenceKeys.agda) starts with the list obtained by projection. Suppose `encode` takes one public element to a private tree. Write `E` and `C` for the empty and nonempty constructors of the private list. The conversion follows two equations.
+
+```text
+lower Nil          = E
+lower (Cons x xs)  = C (encode x) (lower xs)
+```
+
+The checker derives the eliminator for a branded list and checks the `Nil` branch without assuming that the element type has a value. The `Cons` branch applies `encode` to the head and uses the recursive result as the private tail. Passing the public head directly to `C` fails. The fixture then checks the function with the private list constructors and the text or byte tag in place. Pairing the scalar converter with the byte tag fails.
+
+For empty text and empty bytes, the tagged results agree with the independent key reader. For any finite chain of `Cons` ending in `Nil`, the [constructor steps](kernel-inductives.md#computing-one-constructor-step) preserve the order of the elements. For example, the text key for two elements `x` and `y` reduces to `T (C (encode x) (C (encode y) E))`, omitting the uniform parameters of `T`. A variable tail leaves the recursive call waiting. A variable head stays under `encode`.
+
+The public element type and its encoder remain parameters. A complete `TextSym` or `BytesSym` must also read the designated branded field and supply a checked encoder that agrees with the [literal reader](#comparing-the-generated-text-and-byte-keys) on each element.
 
 #### Moving site references between comparisons
 
