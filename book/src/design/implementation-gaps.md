@@ -438,7 +438,15 @@ The book uses Agda to check definitions and proofs that later examples can impor
 
 A Lean formalization can represent Sigmal witnesses as data in `Type` when a program inspects them. For example, the two witnesses for 7 in the list `[7, 7]` return different positions. Encoding that family in Lean’s `Prop` would lose this distinction because Lean treats proofs of the same proposition as definitionally equal. [Sigmal membership example](core/type-system.md#two-proofs-of-membership-in-one-list) · [Lean’s rules for propositions](https://lean-lang.org/doc/reference/latest/The-Type-System/Propositions/)
 
-`mdbook build book` renders the chapters and copies the examples into `book/html/examples/`. To check the proofs, copy all the `.agda` files from that directory or from `book/src/examples/` into one empty directory. Some fixtures import their neighbors. From the copy, run this loop with Agda 2.8.0 and its built-in modules. It stops at the first error or warning and keeps generated `.agdai` files out of the book sources.
+To check all the proofs with Agda 2.8.0 and its built-in modules, run the [proof script](../examples/check-agda.sh) from the repository root.
+
+```sh
+sh book/src/examples/check-agda.sh
+```
+
+The script copies the fixtures into a temporary directory, generates a module that imports them all and runs Agda once. It treats warnings as errors and removes the temporary directory on exit.
+
+To use less memory or try the changes below, copy all the `.agda` files from `book/src/examples/` into one empty directory. After `mdbook build book`, you can also copy them from `book/html/examples/`. Some fixtures import their neighbors. Run this loop in the copy to check one fixture at a time and keep generated `.agdai` files out of the book sources.
 
 ```sh
 (

@@ -8,7 +8,7 @@ Keep Sigmal small, focused, and expressive enough for both systems code and proo
 
 Run `sh book/src/examples/check-rust-tests.sh` from the repository root to check the Rust unit tests, including the examples that call C. The book lists the [tools and separate integration tests](book/src/design/implementation-gaps.md#running-the-rust-fixtures).
 
-Run the Agda fixtures when you change a proof or a rule they model. The book gives the tested Agda version, the command that checks every fixture, and an example of a change the checker rejects. [Replaying the proof fixtures](book/src/design/implementation-gaps.md#replaying-the-proof-fixtures)
+Run the Agda fixtures when you change a proof or a rule they model. Use `sh book/src/examples/check-agda.sh` from the repository root or [check one file at a time](book/src/design/implementation-gaps.md#replaying-the-proof-fixtures) to use less memory.
 
 ## Committing and syncing
 
