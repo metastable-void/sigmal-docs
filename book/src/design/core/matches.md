@@ -211,6 +211,18 @@ build Unary &{ F = Indexed Unary; make = Indexed.Mark Unary; } Unary.Zero
 
 Replacing `p.make x` with `p.F.Mark x` fails inside `build`, even if every call supplies that literal. The body has to work for every `p : Factory A`. The [projection proof](../../examples/ProjectionIdentity.agda) shows why. If the receiver cannot reduce to a record literal, every reduct of `p.F` is still a projection. It cannot expose a declared family with its arguments. A client that needs to inspect the result also needs an elimination operation or a visible family definition. [What the prelude exposes](../compile-units.md#which-names-a-prelude-version-exports)
 
+### Returning a factory
+
+A function can also build the interface for its caller. Keep the definitions of `Unary`, `Indexed` and `Factory` above and replace the rest of the unit with the following [definitions and call](../../examples/return-factory.sigmal).
+
+```sigmal
+{{#include ../../examples/return-factory.sigmal:9:}}
+```
+
+The result annotation `Factory A` supplies the expected type of the literal. The checker verifies `make` for an arbitrary `A` before it sees the call with `Unary`. At that call, `api.make Unary.Zero` has type `api.F Unary.Zero`. Since `api.F` reduces to `Indexed Unary`, the result type reduces to `Indexed Unary Unary.Zero`.
+
+The [replay](kernel-records.md#checking-a-returned-record) also checks the same call written as `(factory Unary).make Unary.Zero`. The parentheses put the projection on the result of `factory`.
+
 ## Binding constructor fields
 
 In a match arm, write the key alone for a nullary constructor, as in `unit => 7;`. A standalone binding needs parentheses, as in `unit() = v;`, since `unit = v;` defines an ordinary name. Either pattern can eliminate a value of standard `Unit`, which has just that one constructor. [Destructuring bindings](syntax.md#destructuring-bindings)

@@ -94,11 +94,14 @@ literalAt b g A [] end with Run.formationOf b g (Run.infer b g A)
 ...   | no _ = ready (Rec on [] (RNil on) Raw.end)
 literalAt b g A (k ∷ ks) vs = assemble b g (λ _ → A) (k ∷ ks) vs (λ _ → ready)
 
-pack : Term → (ks : List Nat) → Entries ks → Body → Body
-pack A ks vs rest b Γ with Run.validateContext b Γ
+recordAt : Term → (ks : List Nat) → Entries ks → Body
+recordAt A ks vs b Γ with Run.validateContext b Γ
 ... | no _ = invalid
 ... | incomplete _ = unfinished
-... | yes g = literalAt b g A ks vs >>= λ v → assign A v rest b Γ
+... | yes g = literalAt b g A ks vs
+
+pack : Term → (ks : List Nat) → Entries ks → Body → Body
+pack A ks vs rest b Γ = recordAt A ks vs b Γ >>= λ v → assign A v rest b Γ
 
 synthesize : (ks : List Nat) → Entries ks → Body → Body
 synthesize ks vs rest b Γ with Run.validateContext b Γ
@@ -125,9 +128,17 @@ call fn arg b Γ = fn b Γ >>= λ f → arg b Γ >>= λ a → ready (App f a)
 projected : Nat → Body → Body
 projected k source b Γ = source b Γ >>= λ r → ready (Get on k r)
 
+-- The result annotation is in scope only after the last parameter.
+underResult : Header → (Term → Body) → Body
+underResult (result A) body = body A
+underResult (bind A h) body b Γ =
+  underResult h body b (param Γ A) >>= λ t → ready (Lam A (signature h) t)
+
 under : Header → Body → Body
-under (result _) body = body
-under (bind A h) body b Γ = under h body b (param Γ A) >>= λ t → ready (Lam A (signature h) t)
+under h body = underResult h (λ _ → body)
+
+returning : Header → (ks : List Nat) → Entries ks → Body
+returning h ks vs = underResult h (λ A → recordAt A ks vs)
 
 bindValue : Body → (Term → Body → Body) → Body → Body
 bindValue value put rest b Γ = value b Γ >>= λ v → put v rest b Γ

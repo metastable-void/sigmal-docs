@@ -1,0 +1,14 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Indexed = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{
+    Mark : \ (v : A) -> Indexed A v;
+};
+Factory = \ (A : $ { 0 }) -> $ { 1 } = &{
+    F : A -> $ { 0 };
+    make : \ (x : A) -> F x;
+};
+factory = \ (A : $ { 0 }) -> Factory A = &{
+    F = Indexed A;
+    make = Indexed.Mark A;
+};
+api = factory Unary;
+api.make Unary.Zero

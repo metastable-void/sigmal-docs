@@ -49,6 +49,8 @@ The [proof reader](../../examples/read-identity.rs) handles only some brace form
 
 A backslash can start the last unparenthesized argument of an application. Read its parameter list, result annotation, and optional body. The body extends to the expression’s enclosing delimiter. In `map \ (x : A) -> B = g x`, the call to `g` supplies the body of the function passed to `map`. To give `map` another argument, write `map (\ (x : A) -> B = g x) xs`. To project from the result of the application, close the application first, as in `(f \ (x : A) -> R = g x).field`.
 
+The result annotation gives the body its expected type. For example, in `use \ (A : $ { 0 }) -> Factory A = &{ F = Indexed A; make = Indexed.Mark A; }`, the checker uses `Factory A` to check the literal while `A` is still in scope. [Checking a returned record](kernel-records.md#checking-a-returned-record)
+
 Without a body, the argument denotes a function type. Thus `F \ (x : A) -> B x` passes the dependent product to `F`. The enclosing delimiter still applies. In `v : F \ (x : A) -> B x = rhs;`, the binding’s `=` ends the whole type annotation and `rhs` initializes `v`. A grouped expression can contain a function value with its own body, as in `v : F (\ (x : A) -> B = g x) = rhs;`. Each form must then typecheck at its use. [Definition annotations](syntax.md#parsing-a-block-or-compile-unit) · [Match header delimiters](matches.md#where-a-match-header-ends)
 
 Consider the following unit with the standard types and literal carriers in scope. [Source fixture](../../examples/lambda-arguments.sigmal)

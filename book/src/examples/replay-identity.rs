@@ -122,7 +122,7 @@ impl Budget {
         self.step()?;
         match term {
             Term::U(i) => Ok((U(i.successor()), U(i.clone()))),
-            Term::ProfileUnit(_) | Term::Row(_) | Term::Get(..) | Term::ApplyRecord(..) => {
+            Term::ProfileUnit(_) | Term::Row(_) | Term::Get(..) | Term::Literal(_) => {
                 Err(Unsupported)
             }
             Term::Select(site) => self.select(ctx, site),
@@ -316,15 +316,13 @@ impl Term {
             }
             Self::ProfileUnit(_) => return Err(Unsupported),
             Self::Get(k, r) => Self::Get(*k, Box::new(here(r)?)),
-            Self::Row(fields) | Self::ApplyRecord(_, fields) => {
+            Self::Row(fields) | Self::Literal(fields) => {
                 let mut moved = Vec::new();
                 for (i, (k, ty)) in fields.iter().enumerate() {
                     moved.push((*k, alloc::rc::Rc::new(ty.shift(depth + i, by, budget)?)));
                 }
                 match self {
-                    Self::ApplyRecord(head, _) => {
-                        Self::ApplyRecord(Box::new(head.shift(depth, by, budget)?), moved)
-                    }
+                    Self::Literal(_) => Self::Literal(moved),
                     _ => Self::Row(moved),
                 }
             }

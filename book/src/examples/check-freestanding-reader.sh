@@ -85,6 +85,7 @@ check 1 2 1
 check_run 'check_proof() =>' reader.wasm --run-export=check_proof
 check_run 'check_levels() =>' reader.wasm --run-export=check_levels
 check_run 'check_calls() =>' reader.wasm --run-export=check_calls
+check_run 'check_records() =>' reader.wasm --run-export=check_records
 check_run 'check_units() => i32:0' reader.wasm --run-export=check_units
 check_run 'check_rows() =>' reader.wasm --run-export=check_rows
 check_run 'check_resume() =>' reader.wasm --run-export=check_resume

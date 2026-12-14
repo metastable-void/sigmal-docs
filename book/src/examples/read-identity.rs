@@ -56,14 +56,10 @@ enum Slot {
 }
 
 impl Slot {
-    fn alias(name: String, value: Rc<Term>) -> Self {
+    fn alias(scope: &[Slot], name: String, value: Rc<Term>) -> Self {
         // Keep a call result in its own slot. Agda checks any projection from it.
-        let mut head = &*value;
-        while let Term::App(f, _) | Term::Get(_, f) = head {
-            head = f;
-        }
-        if matches!(head, Term::ApplyRecord(..)) {
-            Self::Record(name, None)
+        if matches!(&*value, Term::Get(..)) || value.record_call(scope) {
+            Self::Record(name, Some(value))
         } else {
             Self::Alias(name, value)
         }
@@ -181,7 +177,7 @@ enum Term {
     App(Box<Term>, Box<Term>),
     Select(Rc<Selection>),
     Row(Vec<Field>),
-    ApplyRecord(Box<Term>, Vec<Field>),
+    Literal(Vec<Field>),
     Get(usize, Box<Term>),
 }
 
@@ -194,31 +190,58 @@ impl Term {
         Self::Pi(Box::new(domain), Box::new(result))
     }
 
-    // Parentheses preserve the empty row until its enclosing expression chooses a use.
-    fn empty_row(&self) -> bool {
-        matches!(self, Self::Row(fields) if fields.is_empty())
-    }
-
-    fn has_record_call(&self) -> bool {
+    // Leave &{} neutral through parentheses. Only value positions need a builder.
+    fn into_value(self) -> Self {
         match self {
-            Self::ApplyRecord(..) => true,
-            Self::Select(site) => site.receiver.has_record_call(),
-            Self::App(f, a) | Self::Pi(f, a) => f.has_record_call() || a.has_record_call(),
-            Self::Lam(_, v) | Self::Get(_, v) => v.has_record_call(),
+            Self::Row(fields) if fields.is_empty() => Self::Literal(fields),
+            other => other,
+        }
+    }
+
+    fn literal_syntax(&self) -> bool {
+        matches!(self, Self::Literal(_)) || matches!(self, Self::Row(fields) if fields.is_empty())
+    }
+
+    fn needs_builder(&self) -> bool {
+        match self {
+            Self::Literal(_) => true,
+            Self::Select(site) => site.receiver.needs_builder(),
+            Self::App(f, a) | Self::Pi(f, a) => f.needs_builder() || a.needs_builder(),
+            Self::Lam(_, v) | Self::Get(_, v) => v.needs_builder(),
             _ => false,
         }
     }
 
-    // Recognize direct annotations only. Agda checks the actual type of every projection.
-    fn record_domain(&self, scope: &[Slot]) -> bool {
+    // The record checker validates these projections, including partial calls.
+    fn record_result(&self, scope: &[Slot], mut depth: usize) -> bool {
         let mut head = self;
-        while let Term::App(f, _) = head {
-            head = f;
+        loop {
+            match head {
+                Self::App(f, _) => head = f,
+                Self::Pi(_, body) => {
+                    depth += 1;
+                    head = body;
+                }
+                Self::Var(i) if *i >= depth => {
+                    return matches!(scope[scope.len() - 1 - (*i - depth)], Slot::RowType(_))
+                }
+                Self::Row(_) => return true,
+                _ => return false,
+            }
         }
-        match head {
-            Term::Row(_) => true,
-            Term::Var(i) => matches!(scope[scope.len() - 1 - i], Slot::RowType(_)),
-            _ => false,
+    }
+
+    fn record_call(&self, scope: &[Slot]) -> bool {
+        let mut head = self;
+        loop {
+            match head {
+                Self::App(_, arg) if matches!(**arg, Self::Literal(_)) => return true,
+                Self::App(f, _) => head = f,
+                Self::Get(..) => return matches!(self, Self::App(..)),
+                Self::Lam(h, _) => return h.result.record_result(scope, h.domains.len()),
+                Self::Var(i) => return matches!(scope[scope.len() - 1 - i], Slot::Record(..)),
+                _ => return false,
+            }
         }
     }
 
@@ -303,7 +326,7 @@ impl Display for Term {
                 }
                 Ok(())
             }
-            Self::ApplyRecord(..) => Err(fmt::Error),
+            Self::Literal(_) => Err(fmt::Error),
             Self::Get(key, r) => write!(f, "(Get on {key} {r})"),
             Self::Select(site) => {
                 let (ty, body) = site.expansion.get().ok_or(fmt::Error)?;
@@ -362,7 +385,7 @@ fn entries(f: &mut Formatter<'_>, fields: &[Field]) -> fmt::Result {
     list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
     f.write_str(" (")?;
     for (_, v) in fields {
-        if v.has_record_call() {
+        if v.needs_builder() {
             write!(f, "{} then ", Build(v))?;
         } else {
             write!(f, "{v} ▹ ")?;
@@ -371,20 +394,32 @@ fn entries(f: &mut Formatter<'_>, fields: &[Field]) -> fmt::Result {
     f.write_str("end)")
 }
 
-// Emit a computation in RecordSource.Body so the actual argument domain is in scope.
+fn lambda(f: &mut Formatter<'_>, h: &Header, body: &Term) -> fmt::Result {
+    if let Term::Literal(fields) = body {
+        write!(f, "(returning {h} ")?;
+        entries(f, fields)?;
+        f.write_char(')')
+    } else {
+        write!(f, "(under {h} {})", Build(body))
+    }
+}
+
+// Emit a computation in RecordSource.Body where the expected type is in scope.
 struct Build<'a>(&'a Term);
 
 impl Display for Build<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Term::ApplyRecord(head, fields) => {
-                write!(f, "(operand {} ", Build(head))?;
-                entries(f, fields)?;
-                f.write_char(')')
-            }
-            Term::App(head, arg) => write!(f, "(call {} {})", Build(head), Build(arg)),
-            Term::Lam(h, v) => write!(f, "(under {h} {})", Build(v)),
-            Term::Get(k, t) if t.has_record_call() => write!(f, "(projected {k} {})", Build(t)),
+            Term::App(head, arg) => match &**arg {
+                Term::Literal(fields) => {
+                    write!(f, "(operand {} ", Build(head))?;
+                    entries(f, fields)?;
+                    f.write_char(')')
+                }
+                _ => write!(f, "(call {} {})", Build(head), Build(arg)),
+            },
+            Term::Lam(h, v) => lambda(f, h, v),
+            Term::Get(k, t) if t.needs_builder() => write!(f, "(projected {k} {})", Build(t)),
             raw => write!(f, "(finish {raw})"),
         }
     }
@@ -417,15 +452,13 @@ impl Display for Reading {
             let op = match d {
                 Definition::Packed(Some(_), _) => "pack",
                 Definition::Packed(None, _) => "synthesize",
-                Definition::Given(h, v) if records && v.has_record_call() => {
-                    write!(
-                        f,
-                        " (bindValue (under {h} {}) (assign (signature {h}))",
-                        Build(v)
-                    )?;
+                Definition::Given(h, v) if records && v.needs_builder() => {
+                    f.write_str(" (bindValue ")?;
+                    lambda(f, h, v)?;
+                    write!(f, " (assign (signature {h}))")?;
                     continue;
                 }
-                Definition::Inferred(_, v) if records && v.has_record_call() => {
+                Definition::Inferred(_, v) if records && v.needs_builder() => {
                     write!(f, " (bindValue {} inferLocal", Build(v))?;
                     continue;
                 }
@@ -438,7 +471,7 @@ impl Display for Reading {
             };
             write!(f, " ({op} {d}")?;
         }
-        if records && self.body.has_record_call() {
+        if records && self.body.needs_builder() {
             write!(f, " {}", Build(&self.body))?;
         } else if records {
             write!(f, " (finish {})", self.body)?;
@@ -552,6 +585,16 @@ impl<'a> Reader<'a> {
 
     // Retain the receiver's arguments in place. Only the head becomes a constructor.
     fn qualify(&mut self, scope: &[Slot], mut receiver: Term, key: Token<'_>) -> Checked<Term> {
+        if receiver.record_call(scope) {
+            // A family may itself take an empty record type as an argument.
+            let Some(family) = self
+                .projected_family(scope, &receiver)
+                .map_err(|_| key.error(COPY_LIMIT))?
+            else {
+                return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
+            };
+            receiver = family;
+        }
         let mut head = &mut receiver;
         let mut supplied = 0;
         loop {
@@ -559,9 +602,6 @@ impl<'a> Reader<'a> {
                 Term::App(f, _) => {
                     head = f;
                     supplied += 1;
-                }
-                Term::ApplyRecord(..) => {
-                    return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
                 }
                 Term::Get(..) => {
                     if let Some(family) = self
@@ -571,10 +611,7 @@ impl<'a> Reader<'a> {
                         *head = family;
                         continue;
                     }
-                    if supplied == 0 {
-                        return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
-                    }
-                    break;
+                    return Ok(Term::Get(self.record_key(key.key()), Box::new(receiver)));
                 }
                 Term::Var(i) => {
                     let owner = scope.len() - 1 - *i;
@@ -712,15 +749,6 @@ impl<'a> Reader<'a> {
     fn application(&mut self, scope: &[Slot]) -> Checked<Term> {
         let mut term: Option<Term> = None;
         loop {
-            if let Some(head) = term.take() {
-                if let Some(groups) = self.value_groups() {
-                    let fields = self.keyed_fields(scope, "=")?;
-                    self.close_groups(groups)?;
-                    term = Some(Term::ApplyRecord(Box::new(head), fields));
-                    continue;
-                }
-                term = Some(head);
-            }
             let mut arg = if self.tokens.eat("(") {
                 let t = self.expr(scope)?;
                 self.tokens.expect(")")?;
@@ -737,6 +765,8 @@ impl<'a> Reader<'a> {
                 Term::U(i)
             } else if self.record_form(":") {
                 Term::Row(self.keyed_fields(scope, ":")?)
+            } else if self.record_form("=") {
+                Term::Literal(self.keyed_fields(scope, "=")?)
             } else if self.brace_form("&") || self.brace_form("#") || self.brace_form("@") {
                 return Err(self
                     .tokens
@@ -749,8 +779,10 @@ impl<'a> Reader<'a> {
             } else {
                 break;
             };
-            if arg.empty_row() && term.is_none() {
-                return Ok(arg);
+            if arg.literal_syntax() {
+                let Some(head) = term else { return Ok(arg) };
+                term = Some(head.app(arg.into_value()));
+                continue;
             }
             while self.tokens.eat(".") {
                 let key = self.dot_key()?;
@@ -758,7 +790,6 @@ impl<'a> Reader<'a> {
             }
             term = Some(match term {
                 None => arg,
-                Some(f) if arg.empty_row() => Term::ApplyRecord(Box::new(f), Vec::new()),
                 Some(f) => f.app(arg),
             });
         }
@@ -780,7 +811,7 @@ impl<'a> Reader<'a> {
         }
         let start = self.tokens.current();
         let head = self.application(scope)?;
-        if !head.empty_row() && self.tokens.eat("\\") {
+        if !head.literal_syntax() && self.tokens.eat("\\") {
             return Ok(head.app(self.abstraction(scope, annotation)?));
         }
         if !self.tokens.eat("->") {
@@ -789,7 +820,7 @@ impl<'a> Reader<'a> {
         let mut inner = scope.to_vec();
         inner.push(Slot::Anonymous);
         let tail = self.expression(&inner, annotation)?;
-        if head.has_record_call() || tail.has_record_call() {
+        if head.needs_builder() || tail.needs_builder() {
             return Err(start.error("record arguments in products are outside this fixture"));
         }
         Ok(Term::pi(head, tail))
@@ -798,7 +829,7 @@ impl<'a> Reader<'a> {
     fn raw(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
         let start = self.tokens.current();
         let value = self.expression(scope, annotation)?;
-        if value.has_record_call() {
+        if value.needs_builder() {
             return Err(
                 start.error("record arguments in type annotations are outside this fixture")
             );
@@ -809,7 +840,7 @@ impl<'a> Reader<'a> {
     fn initializer(&mut self, scope: &[Slot]) -> Checked<Term> {
         let start = self.tokens.current();
         let value = self.expr(scope)?;
-        if value.empty_row() {
+        if value.literal_syntax() {
             return Err(start.error("bind a record literal separately in this fixture"));
         }
         Ok(value)
@@ -819,7 +850,10 @@ impl<'a> Reader<'a> {
         let mut inner = scope.to_vec();
         let h = self.lambda_header(&mut inner)?;
         if !annotation && self.tokens.eat("=") {
-            return Ok(Term::Lam(Box::new(h), Box::new(self.initializer(&inner)?)));
+            return Ok(Term::Lam(
+                Box::new(h),
+                Box::new(self.expr(&inner)?.into_value()),
+            ));
         }
         Ok(h.signature())
     }
@@ -837,9 +871,10 @@ impl<'a> Reader<'a> {
             let ty = self.raw(scope, false)?;
             self.tokens.expect(")")?;
             scope.push(match binding {
-                Slot::Local(n) if ty.record_domain(scope) => Slot::Record(n, None),
+                Slot::Local(n) if ty.record_result(scope, 0) => Slot::Record(n, None),
                 _ => binding,
             });
+
             domains.push(ty);
             if self.tokens.peek() != "(" {
                 return Ok(domains);
@@ -935,7 +970,7 @@ impl<'a> Reader<'a> {
             inner.push(if separator == ":" {
                 Slot::Local(key.key().into())
             } else {
-                Slot::alias(key.key().into(), value.clone())
+                Slot::alias(&inner, key.key().into(), value.clone())
             });
             fields.push((key, value));
             if !self.tokens.eat(";") || self.tokens.peek() == "}" {
@@ -1030,17 +1065,13 @@ impl<'a> Reader<'a> {
                     self.tokens.expect(";")?;
                     continue;
                 }
-                let value = if h.is_some() {
-                    self.initializer(&inner)?
-                } else {
-                    self.expr(&inner)?
-                };
-                match (h, value) {
+                match (h, self.expr(&inner)?) {
+                    (Some(h), v) => (Some(h), v.into_value()),
                     (None, Term::Lam(h, body)) => (Some(*h), *body),
                     local => local,
                 }
             };
-            if value.empty_row() {
+            if matches!(&value, Term::Row(fields) if fields.is_empty()) {
                 let fields = Rc::<[Field]>::from([]);
                 definitions.push(Definition::Packed(
                     annotation.map(|h| h.result),
@@ -1053,19 +1084,17 @@ impl<'a> Reader<'a> {
             let value = Rc::new(value);
             let name = key.key().into();
             let alias = annotation.as_ref().is_none_or(|h| h.domains.is_empty())
-                && matches!(
-                    &*value,
-                    Term::Var(_) | Term::App(..) | Term::Get(..) | Term::ApplyRecord(..)
-                );
+                && matches!(&*value, Term::Var(_) | Term::App(..) | Term::Get(..));
             scope.push(if matches!(&*value, Term::Row(_)) {
                 Slot::RowType(name)
-            } else if annotation
+            } else if let Some(h) = annotation
                 .as_ref()
-                .is_some_and(|h| h.domains.is_empty() && h.result.record_domain(&scope))
+                .filter(|h| h.result.record_result(&scope, h.domains.len()))
             {
-                Slot::Record(name, Some(value.clone()))
+                // A stripped function body still needs its formal parameters.
+                Slot::Record(name, h.domains.is_empty().then(|| value.clone()))
             } else if alias {
-                Slot::alias(name, value.clone())
+                Slot::alias(&scope, name, value.clone())
             } else {
                 Slot::Local(name)
             });
@@ -1076,24 +1105,17 @@ impl<'a> Reader<'a> {
             self.tokens.expect(";")?;
         }
         spans.push(self.tokens.current().start..self.tokens.end);
-        // A final literal is the same as binding it once and returning the binding.
-        let mut bind_literal = |fields| {
-            definitions.push(Definition::Packed(None, fields));
-            spans.push(spans.last().unwrap().clone());
-            Term::Var(0)
-        };
         let body = if self.tokens.rest.is_empty() {
             Term::ProfileUnit(scope.len())
-        } else if let Some(groups) = self.value_groups() {
-            let fields = self.keyed_fields(&scope, "=")?;
-            self.close_groups(groups)?;
-            bind_literal(fields.into())
         } else {
-            let value = self.expr(&scope)?;
-            if value.empty_row() {
-                bind_literal(Rc::from([]))
-            } else {
-                value
+            match self.expr(&scope)?.into_value() {
+                // Bind a final literal once and return the binding.
+                Term::Literal(fields) => {
+                    definitions.push(Definition::Packed(None, fields.into()));
+                    spans.push(spans.last().unwrap().clone());
+                    Term::Var(0)
+                }
+                other => other,
             }
         };
         if !self.tokens.rest.is_empty() {
@@ -1803,11 +1825,7 @@ mod replay_tests {
                 "{grouped}"
             );
         }
-        for bad in [
-            "&{} {}",
-            "&{ x = (&{}); }",
-            r"f = \ (x : &{}) -> &{} = (&{}); f",
-        ] {
+        for bad in ["&{} {}", "&{ x = (&{}); }"] {
             assert!(read(bad.as_bytes()).is_err(), "{bad}");
         }
         let call = r"F = \ (A : $ { 0 }) -> $ { 0 } = A; F (&{}) -> &{}";
@@ -1815,6 +1833,42 @@ mod replay_tests {
             .unwrap_err()
             .message
             .contains("in products"));
+    }
+
+    #[test]
+    fn a_returned_record_is_checked_under_the_function_parameters() {
+        use super::read;
+        let s = include_str!("return-factory.sigmal");
+        let raw = read(s.as_bytes()).unwrap();
+        assert!(raw.contains("(returning (bind (U 0) (result (App (var 1) (var 0))))"));
+        assert_eq!(raw.matches("(App (var 0) (var 6))").count(), 1);
+        assert!(raw.contains("(Get on 1 (var 0))"));
+        let grouped = s
+            .replace("= &{\n    F =", "= ((&{\n    F =")
+            .replace("\n};\napi", "\n}));\napi");
+        assert_ne!(grouped, s);
+        assert_eq!(read(grouped.as_bytes()).unwrap(), raw);
+        for (bad, key) in [
+            (s.replace("F = Indexed A;", "F = Indexed A; F = A;"), "F"),
+            (s.replace("F = Indexed A;", "F = make;"), "make"),
+            (s.replace("api = factory Unary;", "api = factory A;"), "A"),
+        ] {
+            assert_eq!(&bad[read(bad.as_bytes()).unwrap_err().range], key);
+        }
+    }
+
+    #[test]
+    fn returning_an_empty_record_preserves_grouping() {
+        use super::read;
+        for result in ["&{}", "$ { 0 }"] {
+            let s = format!(r"f = \ (x : &{{}}) -> {result} = &{{}}; f &{{}}");
+            let raw = read(s.as_bytes()).unwrap();
+            assert!(raw.contains("(returning "));
+            assert_eq!(
+                read(s.replace("= &{};", "= (&{});").as_bytes()).unwrap(),
+                raw
+            );
+        }
     }
 
     #[test]
@@ -1860,6 +1914,10 @@ mod replay_tests {
             assert_eq!(raw.matches("(operand ").count(), 1);
             assert!(raw.contains("(Get on 0 (var 0))"));
         }
+        let nested = r"U = #{ Z; }; R = &{ x : U; }; B = &{ i : R; }; f = \ (r : R) -> B = &{ i = r; }; p = (f &{ x = U.Z; }).i; p.x";
+        let raw = read(nested.as_bytes()).unwrap();
+        assert_eq!(raw.matches("(operand ").count(), 1);
+        assert!(raw.contains("(Get on 0 (var 0))"));
     }
 
     #[test]

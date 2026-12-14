@@ -140,35 +140,44 @@ pub extern "C" fn check_proof() {
     );
 }
 
+fn check_call(source: &str) {
+    let reading = sigmal_reader::read(source.as_bytes()).unwrap();
+    assert_eq!(
+        unsafe {
+            check_identity_reader(
+                source.as_ptr(),
+                source.len(),
+                reading.as_ptr(),
+                reading.len(),
+            )
+        },
+        0
+    );
+}
+
 #[no_mangle]
 pub extern "C" fn check_calls() {
     let qualified = include_str!("qualified-constructors.sigmal");
+    check_call(qualified);
+    check_call(include_str!("computed-receiver.sigmal"));
+    check_call(include_str!("projected-constructors.sigmal"));
+    let indexed = qualified.replace("J.Mark z", "(J z).Mark");
+    let error = sigmal_reader::read(indexed.as_bytes()).unwrap_err();
+    assert_eq!(&indexed[error.range], "Mark");
+}
+
+#[no_mangle]
+pub extern "C" fn check_records() {
     for source in [
-        qualified,
-        include_str!("computed-receiver.sigmal"),
-        include_str!("projected-constructors.sigmal"),
         include_str!("record-factory.sigmal"),
         include_str!("record-inference.sigmal"),
         include_str!("nested-factory.sigmal"),
         include_str!("empty-record.sigmal"),
         include_str!("inline-factory.sigmal"),
+        include_str!("return-factory.sigmal"),
     ] {
-        let reading = sigmal_reader::read(source.as_bytes()).unwrap();
-        assert_eq!(
-            unsafe {
-                check_identity_reader(
-                    source.as_ptr(),
-                    source.len(),
-                    reading.as_ptr(),
-                    reading.len(),
-                )
-            },
-            0
-        );
+        check_call(source);
     }
-    let indexed = qualified.replace("J.Mark z", "(J z).Mark");
-    let error = sigmal_reader::read(indexed.as_bytes()).unwrap_err();
-    assert_eq!(&indexed[error.range], "Mark");
 }
 
 #[no_mangle]

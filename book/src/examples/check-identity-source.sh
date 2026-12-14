@@ -290,6 +290,42 @@ record_case groupedEmpty grouped-empty.sigmal accepted emptyType
 record_case directIgnore inline-ignore.sigmal accepted unary
 record_case ignoredExtra ignored-extra.sigmal rejected unary
 read_record notCallable inline-nonfunction.sigmal
+returned=$examples/return-factory.sigmal
+sed '/^api = /,$d' "$returned" > return-unused.sigmal
+printf '%s\n' 'Indexed.Mark Unary Unary.Zero' >> return-unused.sigmal
+sed '/^    make = /d' return-unused.sigmal > return-missing.sigmal
+sed 's/make = Indexed\.Mark A;/make = Unary.Zero;/' return-unused.sigmal > return-wrong.sigmal
+sed '/^api = /,$d' "$returned" > return-direct.sigmal
+printf '%s\n' '(factory Unary).make Unary.Zero' >> return-direct.sigmal
+sed 's/\.make Unary\.Zero/.F.Mark Unary.Zero/' return-direct.sigmal > return-opaque.sigmal
+sed 's/(A : $ { 0 }) -> Factory A =/(A : $ { 0 }) (_ : A) -> Factory A =/' return-direct.sigmal > return-partial.sigmal
+sed 's/^api = factory Unary;/m = factory; api = m Unary;/' "$returned" > return-alias.sigmal
+sed '/^factory = /,$d' "$returned" > return-higher.sigmal
+cat >> return-higher.sigmal <<'SIGMAL'
+use = \ (m : \ (A : $ { 0 }) -> Factory A) -> (m Unary).F Unary.Zero = (m Unary).make Unary.Zero;
+use \ (A : $ { 0 }) -> Factory A = &{ make = Indexed.Mark A; F = Indexed A; }
+SIGMAL
+cat > return-unapplied.sigmal <<'SIGMAL'
+R = &{ a : $ { 0 }; };
+keep = \ (r : R) (s : R) -> R = r;
+keep.a.K
+SIGMAL
+printf '%s\n' 'val = \ (x : &{}) -> &{} = &{}; val &{}' > return-value.sigmal
+printf '%s\n' 'ty = \ (x : &{}) -> $ { 0 } = &{}; ty &{}' > return-type.sigmal
+printf '%s\n' 'id = \ (T : $ { 1 }) -> $ { 1 } = T; ty = \ (x : &{}) -> id ($ { 0 }) = &{}; ty &{}' > return-computed.sigmal
+record_case returnedFactory "$returned" accepted
+record_case returnDirect return-direct.sigmal accepted
+record_case returnAlias return-alias.sigmal accepted
+record_case returnHigher return-higher.sigmal accepted
+record_case returnPartial return-partial.sigmal rejected
+record_case returnOpaque return-opaque.sigmal rejected
+record_case returnUnused return-unused.sigmal accepted
+record_case returnMissing return-missing.sigmal rejected
+record_case returnWrong return-wrong.sigmal rejected
+record_case returnUnapplied return-unapplied.sigmal rejected emptyType
+record_case returnValue return-value.sigmal accepted emptyType
+record_case returnType return-type.sigmal accepted '(C.U 0)'
+record_case returnComputed return-computed.sigmal accepted '(C.U 0)'
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -321,6 +357,12 @@ cat >> SourceRun.agda <<'AGDA'
 
   no-keys : Input.keys emptyAlias ≡ []
   no-keys = refl
+
+  wrong-return-index : check 8 returnedFactory (atIndex one) ≡ ready rejected
+  wrong-return-index = refl
+
+  unknown-result : check 0 returnComputed (C.U 0) ≡ unfinished
+  unknown-result = refl
 
   non-function : check 8 notCallable (C.U 0) ≡ invalid
   non-function = refl
