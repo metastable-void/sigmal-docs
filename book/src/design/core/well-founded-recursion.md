@@ -92,3 +92,23 @@ The numerical result of this Euclidean algorithm is independent of which accessi
 The general argument has one premise about `step`. Choose a relation expressing agreement of results at each input `x`. Suppose `step x f` and `step x g` agree whenever `f y edge` and `g y edge` agree for every smaller `y` and every `edge : R y x`. To compare two calls, open their accessibility witnesses. For each edge, induction on the first witness gives agreement between the two child calls. The premise then gives agreement at `x`.
 
 For Euclid the relation is equality of numbers at each dividend. The [fixture](../../examples/WellFounded.agda) checks that premise and proves the resulting equality for arbitrary inputs and witnesses. It needs neither function extensionality nor equality between accessibility witnesses. Both continuations receive the same decrease evidence. A step that inspects that evidence requires a separate argument before a compiler can erase it. At an opaque witness, kernel reduction can still stop. A backend that omits the witness would also have to justify its replacement computation under the [lowering rules](../compilation.md#erasure-and-storage-at-an-entry-point).
+
+### Computing gcd before the prelude is available
+
+The prelude must supply a gcd test before it can export `Rat`. The natural family and its recursor already suffice to implement Euclid’s algorithm. This version uses a bound on the number of steps and needs no accessibility witness in the program.
+
+Let `.naturals` supply the same `Nat` that the prelude will export. The [compile unit](../../examples/bounded-euclid.sigmal) returns a function.
+
+```sigmal
+{{#include ../../examples/bounded-euclid.sigmal}}
+```
+
+For divisor `S k`, start a counter at `k`. Each tick subtracts one, except that a tick at zero resets the counter to `k`. For division by 3 the successive values are 2, 1, 0, 2, 1, 0. Subtracting each from 2 gives remainders 0, 1, 2, 0, 1, 2.
+
+The [arithmetic proof](../../examples/BoundedEuclid.agda) shows that the counter plus the remainder from the division proof above always equals `k`. At a wrap the previous remainder was `k`. At any other step the counter decreases by one as the remainder increases by one. This proves that `rest a k` returns the same remainder as the `value` field returned by `divide a (Nat.S k)`.
+
+The second argument of `gcd` bounds the number of Euclidean steps. For all `a` and `b` with `b ≤ n`, `run n a b` gives the same result as the version that recurses on accessibility. At `b = 0` both return `a`. For `b = S k` the remainder is at most `k`, so the next call fits the smaller bound. The induction covers every dividend because the old divisor becomes the next dividend.
+
+Using the dividend as the bound fails. For inputs 1 and 5, one step reaches `run 0 5 1` and returns 5. Starting at `run 5 1 5` gives 1. A rational validator using the shorter bound would reject the reduced fraction 1/5.
+
+The [term fixture](../../examples/EuclidTerm.agda) uses the natural recursor at two constant motives. Counting and subtraction produce a `Nat`. Recursion on the step bound produces a function of type `Nat -> Nat -> Nat`, so each step can change both arguments. The [reduction proof](../../examples/EuclidEvaluation.agda) follows the checked term on all numeral inputs. It links this version to the [rational test](kernel-literals.md#computing-the-rational-test).

@@ -1,0 +1,25 @@
+&{ Nat; } = .naturals;
+
+tick = \ (k : Nat) (c : Nat) -> Nat = ^ c {
+    Zero => k;
+    S(i) => i;
+};
+count = \ (k : Nat) (a : Nat) -> Nat = ^ a {
+    Zero => k;
+    S(i) => tick k (count k i);
+};
+minus = \ (k : Nat) (c : Nat) -> Nat = ^ c {
+    Zero => k;
+    S(i) => tick Nat.Zero (minus k i);
+};
+rest = \ (a : Nat) (k : Nat) -> Nat = minus k (count k a);
+
+run = \ (n : Nat) -> Nat -> Nat -> Nat = ^ n {
+    Zero => \ (a : Nat) (_b : Nat) -> Nat = a;
+    S(i) => \ (a : Nat) (b : Nat) -> Nat = ^ b {
+        Zero => a;
+        S(k) => run i b (rest a k);
+    };
+};
+gcd = \ (a : Nat) (b : Nat) -> Nat = run b a b;
+gcd

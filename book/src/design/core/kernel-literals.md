@@ -130,7 +130,15 @@ The [evaluation proof](../../examples/RationalEvaluation.agda) starts with the c
 
 There is no equation for an unknown function. After substituting a definition, a reduction of the call to a numeral suffices to finish the second case. The proof checks zero, one and every number of the form `S (S j)` separately. Only one produces `Bool.True`.
 
-The constant-one example above uses an ordinary checked function in the same slot. Its test reduces to true at 2/4 and false at −1/0. A proof that the actual implementation returns the mathematical gcd must come from the implementation itself.
+The constant-one example above uses an ordinary checked function in the same slot. Its test reduces to true at 2/4 and false at −1/0. The function’s type alone cannot rule it out.
+
+In the [prelude fixture](../../examples/PreludeRationals.agda), `.arithmetic.gcd` corresponds to the function returned by [a bounded implementation of Euclid’s algorithm](well-founded-recursion.md#computing-gcd-before-the-prelude-is-available). Both units use the same `Nat` declaration. The fixture substitutes the function into `valid` before checking the witness type in `Rat.Make`. Neither `valid` nor `gcd` remains an open parameter.
+
+The [computation proof](../../examples/EuclidEvaluation.agda) checks that the function it evaluates is the predicate installed at the declaration of `Rat`. After substitution, the site of `Rat` occupies the former `gcd` slot. The proof follows the predicate from the function grammar into the record grammar and past six binders for `Eq`, `Refl`, `Rat`, the brand, `p` and `q`. There, the call on `p` and `q` is exactly the left side of the equality that `Make` requires.
+
+For every signed numerator and natural denominator built from constructors, the function term reduces to the Boolean returned by the reference validator. For example, −1/2 reduces to true and −2/2 to false. The proof checks the types of both endpoints in the record context.
+
+The fixture starts from hand-written core terms. To check an application of `Make` with `Refl`, we still need to show that the steps preserve typing and that kernel conversion admits them. Checking the translation from Sigmal source is a separate task.
 
 ### When two signed pairs represent the same rational
 
