@@ -1346,14 +1346,15 @@ discard-invalid : run both BadDiscard.client ≡ invalid
 discard-invalid = refl
 
 -- Exercise all three points at which this client can finish.
+-- FAILED(2026-12-14): Composing proofs of closed evaluations -> Agda exhausted its heap. Now: Check the result directly here and in imported.
 larger : ∀ k → 20 ≤ k → B.evaluate k both (var 4) client ≡ ready three
-larger k le = B.preserve 20 k le both (var 4) client (λ ()) ∙ value
+larger k le = B.preserve 20 k le both (var 4) client (λ ())
 
 bad-result : ∀ k → 20 ≤ k → B.evaluate k both (var 4) WrongResult.client ≡ invalid
-bad-result k le = B.preserve 20 k le both (var 4) WrongResult.client (λ ()) ∙ wrong-result
+bad-result k le = B.preserve 20 k le both (var 4) WrongResult.client (λ ())
 
 bad-binding : ∀ k → 20 ≤ k → B.evaluate k both (var 4) BadDiscard.client ≡ invalid
-bad-binding k le = B.preserve 20 k le both (var 4) BadDiscard.client (λ ()) ∙ discard-invalid
+bad-binding k le = B.preserve 20 k le both (var 4) BadDiscard.client (λ ())
 
 prefix-without-reduction : Using.elaborate 0 both Prefix.client ≡ ready (expected (var 2))
 prefix-without-reduction = refl
@@ -1408,7 +1409,7 @@ transport : ∀ b t v → normal 20 both (var 4) t ≡ ready v → Transferred b
 transport b t v = transferResult 20 both (var 4) t {v} (transfer b)
 
 imported : ∀ b → Transferred b checkedClient three
-imported b = transport b checkedClient three value
+imported b = transport b checkedClient three refl
 
 -- In the imported context the brand occupies slot 2 after adding f and g.
 atBrand : Nat → Term
