@@ -78,7 +78,7 @@ The proof uses the two [constructor steps](kernel-inductives.md#computing-one-co
 
 Returning `r` unchanged in the successor branch would still give a function of type `Nat -> Sym`. It would send every numeral to the key for zero. To see which check catches the error, replace `(App (var 7) v)` with `v` in `step` in a [scratch copy of the fixture](../implementation-gaps.md#replaying-the-proof-fixtures). The proof of `tally (suc k)` fails.
 
-With an unknown `n : Nat`, the eliminator waits. The calculation covers every numeral and adds no rule for reducing a call on a variable.
+With an unknown `n : Nat`, the eliminator in `lower n` waits. The outer `number` constructor is already visible. A client can [observe this distinction when checking a type index](../compile-units.md#when-two-symbol-constructors-agree-pointwise).
 
 ### Checking the first constructor names
 

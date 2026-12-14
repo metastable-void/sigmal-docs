@@ -557,6 +557,22 @@ The [checker fixture](../examples/PreludeReplay.agda) replays both bodies after 
 
 The result depends on what the checker can unfold. In the [combined fixture](#checking-the-prelude-against-the-defining-families), the original `NatSym` is a checked lambda. In `\ (n : Nat) -> Sym = original n`, applying that lambda to `n` exposes its body under the new binder. The resulting function converts to the original by ordinary reduction. All thirteen exports agree, including the function itself. This check uses no η rule.
 
+#### When two symbol constructors agree pointwise
+
+Suppose a provider first inspects the argument, then passes it unchanged to `NatSym`. Can the caller still return `w` directly?
+
+```sigmal
+{{#include ../examples/pointwise-keys.sigmal}}
+```
+
+At `Nat.Zero` or `Nat.S k`, the match selects an arm and both functions make the same call. Even an unknown `k` suffices. Each arm of `same` can therefore return a reflexivity proof without unfolding `original`.
+
+Now take a variable `n` and the [numeric key definition](core/symbols.md#checking-the-conversion-from-nat-to-a-numeric-key) `original n = number (lower n)`. The checker sees the constructor `number` immediately. The match in `selected n` waits for the outer constructor of `n`. With `P` a variable, comparing `P (original n)` and `P (selected n)` requires comparing these different normal forms. Returning `w` directly fails. A constant family such as `\ (_ : Sym) -> $ { 0 } = Nat` can discard the key.
+
+The caller in `byProof` [transports the witness](core/type-system.md#conversion-and-proofs) along `same n`. The motive varies the second key `k`. In the `Refl` arm that key is `original n`, so `w` checks. The proof works for every input without identifying the two functions.
+
+The [Agda fixture](../examples/DelayedKey.agda) checks the constructor cases and the failed comparisons in the [simply typed fragment](core/kernel-inductives.md#comparing-open-terms-with-natural-number-recursion). It models the visible tag with successor and the count with `copyNat`. The last section checks the dependent transport in Agda.
+
 Whether the first prelude accepts a provider whose symbol constructor agrees only pointwise remains open. The standard operations themselves must compute their specified keys. [Symbol bootstrap contract](#bootstrapping-key-notation)
 
 ### Checking source without an open prelude
