@@ -125,6 +125,7 @@ impl Budget {
                 let domain = ctx.pop().unwrap().ty;
                 Ok((U(i.max(j)), Pi(Box::new(domain), Box::new(result))))
             }
+            Term::Lam(h, body) => self.abstraction(ctx, &h.domains, &h.result, body),
             Term::App(f, a) => {
                 let (Pi(domain, result), fun) = self.infer(ctx, f)? else {
                     return Err(IllTyped);
@@ -139,40 +140,28 @@ impl Budget {
         }
     }
 
-    fn binding(
+    fn abstraction(
         &mut self,
         ctx: &mut Vec<Binding>,
         domains: &[Term],
         result: &Term,
-        body: Option<&Term>,
-    ) -> Result<Binding> {
+        body: &Term,
+    ) -> Result<(Normal, Normal)> {
         if let Some((a, rest)) = domains.split_first() {
             let (_, domain) = self.formation(ctx, a)?;
             ctx.push(Binding::opaque(domain));
-            let inner = self.binding(ctx, rest, result, body)?;
+            let (inner, value) = self.abstraction(ctx, rest, result, body)?;
             let domain = ctx.pop().unwrap().ty;
-            let ty = Pi(Box::new(domain), Box::new(inner.ty));
-            let value = match inner.value {
-                None => None,
-                Some(v) => Some(Lam(
-                    Box::new(self.change(&ty, 0, Change::Lift(0))?),
-                    Box::new(v),
-                )),
-            };
-            return Ok(Binding { ty, value });
+            let ty = Pi(Box::new(domain), Box::new(inner));
+            let annotation = self.change(&ty, 0, Change::Lift(0))?;
+            return Ok((ty, Lam(Box::new(annotation), Box::new(value))));
         }
         let (_, ty) = self.formation(ctx, result)?;
-        let Some(body) = body else {
-            return Ok(Binding::opaque(ty));
-        };
         let (actual, value) = self.infer(ctx, body)?;
         if actual != ty {
             return Err(IllTyped);
         }
-        Ok(Binding {
-            ty,
-            value: Some(value),
-        })
+        Ok((ty, value))
     }
 }
 
@@ -219,74 +208,102 @@ impl Normal {
         }
         Ok(agreed)
     }
+}
 
-    // Remove header indices under the constructor's own binders. Nothing
-    // may refer to a removed slot, even inside a function-valued field.
-    fn lower(&self, depth: usize, count: usize) -> Result<Term> {
+// Move the original syntax. Reduction may discard a reference to an index.
+impl Term {
+    fn relocate(&self, depth: usize, remove: usize, add: usize) -> Result<Term> {
+        let here = |t: &Term| t.relocate(depth, remove, add);
         Ok(match self {
-            Var(i) if *i < depth => Term::Var(*i),
-            Var(i) if *i < depth + count => return Err(EscapingIndex),
-            Var(i) => Term::Var(i - count),
-            U(i) => Term::U(i.clone()),
-            App(f, a) => f.lower(depth, count)?.app(a.lower(depth, count)?),
-            Pi(a, b) => Term::pi(a.lower(depth, count)?, b.lower(depth + 1, count)?),
-            Lam(..) => return Err(Unsupported),
+            Self::Var(i) if *i < depth => Self::Var(*i),
+            Self::Var(i) if *i < depth + remove => return Err(EscapingIndex),
+            Self::Var(i) => Self::Var(i - remove + add),
+            Self::U(i) => Self::U(i.clone()),
+            Self::ProfileUnit(_) => return Err(Unsupported),
+            Self::App(f, a) => here(f)?.app(here(a)?),
+            Self::Pi(a, b) => Self::pi(here(a)?, b.relocate(depth + 1, remove, add)?),
+            Self::Lam(h, body) => Self::Lam(
+                Box::new(h.relocate(depth, remove, add)?),
+                Box::new(body.relocate(depth + h.domains.len(), remove, add)?),
+            ),
         })
     }
 }
 
+impl Header {
+    fn relocate(&self, depth: usize, remove: usize, add: usize) -> Result<Self> {
+        let mut domains = Vec::new();
+        for (i, a) in self.domains.iter().enumerate() {
+            domains.push(a.relocate(depth + i, remove, add)?);
+        }
+        let result = self.result.relocate(depth + domains.len(), remove, add)?;
+        Ok(Self { domains, result })
+    }
+
+    fn callable(&self, params: usize, ctor: &Header) -> Result<Term> {
+        let mut ty = ctor
+            .relocate(0, self.domains.len() - params, 0)?
+            .signature();
+        for (i, a) in self.domains[..params].iter().enumerate().rev() {
+            ty = Term::pi(a.relocate(i, 0, 1)?, ty);
+        }
+        Ok(ty)
+    }
+}
+
 impl Budget {
-    // Families precede definitions. With only opaque entries, their signatures
-    // cannot reduce away a reference to an index before the scope check.
-    fn derive(&mut self, families: &[Family]) -> Result<(Vec<Binding>, Vec<usize>)> {
+    fn derive(
+        &mut self,
+        families: &[Family],
+        mut installed: impl FnMut(&Term),
+    ) -> Result<(Vec<Binding>, Vec<usize>)> {
         let mut ctx = Vec::new();
         let mut splits = Vec::new();
         for family in families {
             let h = &family.header;
-            let Term::U(result_level) = &h.result else {
-                return Err(IllTyped);
-            };
-            let kind = self.binding(&mut ctx, &h.domains, &h.result, None)?;
-            let mut header = self.change(&kind.ty, 0, Change::Lift(1))?;
-            ctx.push(kind);
+            let signature = h.clone().signature();
+            let (_, kind) = self.formation(&mut ctx, &signature)?;
+            let mut header = self.change(&kind, 0, Change::Lift(1))?;
+            ctx.push(Binding::opaque(kind));
+            installed(&signature);
             let base = ctx.len();
-            while let Pi(a, b) = header {
+            let width = h.domains.len();
+            for _ in 0..width {
+                let Pi(a, b) = header else {
+                    return Err(IllTyped);
+                };
                 ctx.push(Binding::opaque(*a));
                 header = *b;
             }
-            let width = h.domains.len();
+            let U(result_level) = header else {
+                return Err(IllTyped);
+            };
             let mut params = width;
-            let mut signatures = Vec::new();
             for (_, ctor) in &family.constructors {
                 for (i, field) in ctor.domains.iter().enumerate() {
                     let (level, ty) = self.formation(&mut ctx, field)?;
-                    if &level > result_level {
+                    if level > result_level {
                         return Err(IllTyped);
                     }
                     params = params.min(ty.prefix(width, i, true)?);
                     ctx.push(Binding::opaque(ty));
                 }
-                let (_, mut ty) = self.formation(&mut ctx, &ctor.result)?;
+                let (_, ty) = self.formation(&mut ctx, &ctor.result)?;
                 params = params.min(ty.prefix(width, ctor.domains.len(), false)?);
-                while ctx.len() > base + width {
-                    ty = Pi(Box::new(ctx.pop().unwrap().ty), Box::new(ty));
-                }
-                signatures.push(ty);
+                ctx.truncate(base + width);
             }
 
-            // Check each callable with only the family in scope before installing siblings.
-            let header = ctx.split_off(base);
-            let mut siblings = Vec::new();
-            for signature in signatures {
-                let mut callable = signature.lower(0, width - params)?;
-                for a in header[..params].iter().rev() {
-                    callable = Term::pi(a.ty.lower(0, 0)?, callable);
+            // Derive in the scope of self, then shift past earlier constructors.
+            ctx.truncate(base);
+            for (i, (_, ctor)) in family.constructors.iter().enumerate() {
+                let mut callable = h.callable(params, ctor)?;
+                if i != 0 {
+                    callable = callable.relocate(0, 0, i)?;
                 }
                 let (_, ty) = self.formation(&mut ctx, &callable)?;
-                let ty = self.change(&ty, 0, Change::Lift(siblings.len()))?;
-                siblings.push(Binding::opaque(ty));
+                ctx.push(Binding::opaque(ty));
+                installed(&callable);
             }
-            ctx.extend(siblings);
             splits.push(params);
         }
         Ok((ctx, splits))
@@ -336,11 +353,14 @@ fn requested(unit: &Reading, endpoint: Endpoint) -> Result<Term> {
 // The caller supplies the claim in the scope after all family declarations.
 pub(super) fn check_at(unit: &Reading, claim: &Term, allowance: u32) -> Result<()> {
     let mut budget = Budget(allowance);
-    let (mut ctx, _) = budget.derive(&unit.families)?;
+    let (mut ctx, _) = budget.derive(&unit.families, |_| {})?;
     let (_, expected) = budget.formation(&mut ctx, claim)?;
     for (h, value) in &unit.definitions {
-        let entry = budget.binding(&mut ctx, &h.domains, &h.result, Some(value))?;
-        ctx.push(entry);
+        let (ty, value) = budget.abstraction(&mut ctx, &h.domains, &h.result, value)?;
+        ctx.push(Binding {
+            ty,
+            value: Some(value),
+        });
     }
     let (actual, _) = budget.infer(&mut ctx, &unit.body)?;
     if actual != budget.change(&expected, 0, Change::Lift(unit.definitions.len()))? {
@@ -386,7 +406,10 @@ pub fn check(input: &[u8], endpoint: Endpoint, allowance: u32) -> Result<String>
 #[cfg(not(any(identity_reader_library, identity_reader_no_std)))]
 pub(super) fn declarations(input: &[u8]) -> Result<String> {
     let unit = read_bounded(input)?;
-    let (ctx, splits) = match Budget(WORK_LIMIT).derive(&unit.families) {
+    let mut context = String::from("nil");
+    let (_, splits) = match Budget(WORK_LIMIT).derive(&unit.families, |ty| {
+        context = format!("(param {context} {ty})")
+    }) {
         Err(IllTyped) => return Ok("invalid".into()),
         Err(EscapingIndex) => return Ok("unavailable".into()),
         Err(Incomplete) => return Err(FixtureLimit),
@@ -396,10 +419,6 @@ pub(super) fn declarations(input: &[u8]) -> Result<String> {
     for n in splits {
         use core::fmt::Write;
         write!(params, "{n} ∷ ").unwrap();
-    }
-    let mut context = String::from("nil");
-    for entry in ctx {
-        context = format!("(param {context} {})", entry.ty.lower(0, 0)?);
     }
     Ok(format!("ready (installed ({params}[]) {context})"))
 }

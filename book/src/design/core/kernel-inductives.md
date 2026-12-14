@@ -160,7 +160,23 @@ The constructor returns `Box B` where the header has `Box A`, so `Box` has zero 
 
 Compare [`Lift01`](universes.md#a-lift-as-an-ordinary-library-type). Its constructor takes the type `A` as a uniform parameter and stores only a value of that type. The storage bound applies to fields. A field of function type counts its domain as well as its result, so storing `$ { 1 } -> Unary` requires level two.
 
-The Rust reader requires family declarations to precede local definitions. No transparent definition can hide a reference to an index in this fragment. The fixture handles structural families at [literal finite levels](source-literals.md#reading-a-numeral-at-an-expected-integer-type), with direct children and children returned by functions. It treats earlier family heads as distinct variables. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+The Rust reader requires family declarations to precede local definitions. It handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. An inline call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+
+### When reduction hides an index
+
+To infer the parameter prefix, compare the arguments after reduction. To check that the constructor can be called, remove the indices from the original resolved signature. This [unit](../../examples/computed-constructor.sigmal) needs both checks.
+
+```sigmal
+{{#include ../../examples/computed-constructor.sigmal}}
+```
+
+The result of `At` reduces to `D tag k`. Both constructors preserve `tag`, and `Start` fixes the second argument at zero. The caller therefore supplies `tag` and `k` to `D.At`. The final call has type `D Unary.Zero (Unary.Next Unary.Zero)`.
+
+In the result of `At`, change `(\ (_ : Unary) -> Unary = k) Unary.Zero` to `(\ (_ : Unary) -> Unary = k) i`. The result still reduces to `D tag k`. Once the checker removes the index binder, the constructor has no value for `i` to pass to the function. The same problem arises if only a lambda’s result annotation mentions `i`. The [Rust checker](../../examples/replay-identity.rs) and [Agda replay](../../examples/check-identity-source.sh) report `unavailable` in both cases. Writing `k` directly for the second argument of `D` restores the original result without referring to `i`.
+
+A function call can also expose a recursive occurrence. In a family `D` at level zero, a field of type `(\ (T : $ { 0 }) -> $ { 0 } = T) D` stores a direct child. Changing the body to `T -> Unary` makes the field take a child as input. The [positivity check](#finding-children-in-a-checked-field-type) rejects that declaration.
+
+Now try `(\ (_ : $ { 0 }) -> $ { 0 } = Unary) (D -> Unary)`. The application checks in the constructor’s scope, which includes `D`. The field type reduces to `Unary`, so a constructor call can supply `Unary.Zero` and a match gets no recursive hypothesis for that field. Scope checking needs a binding for every reference in the signature. Positivity concerns the children in the resulting field type.
 
 ### Replaying the recorded split
 

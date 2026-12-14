@@ -42,6 +42,8 @@ The Wasm export `check_proof` calls [`replay::check`](../examples/replay-identit
 
 All calls in this test share one Wasm instance. The guest compares the returned term with the hosted reader’s bytes and checks the returned type against the zero claim written independently in the test host. Spelling the declaration of `Zero` as `` `\u{5a}ero` `` produces the same term and type in the guest.
 
+The same guest checks [a proof with an inline function](core/function-expressions.md#checking-a-call-with-an-inline-function). The function returns its argument. Changing its body to return the successor leaves the proof with the wrong endpoint and gives `IllTyped`.
+
 A separate Wasm export, `check_levels`, inserts the binding from [the large universe example](../examples/wide-universe.sigmal) into the proof. It checks that the successor of 2⁶⁴ − 1 is 2⁶⁴. Replacing the annotation’s level with zero gives `IllTyped`. Writing `1e640` there gives `FixtureLimit` before type checking.
 
 The [combined test](../examples/check-identity-source.sh) checks both constructor orders and a successful successor proof. In the returned type, slots 0, 1 and 4 refer to `Refl`, `Same` and `Unary`. If `Zero` precedes `Next` in the source, `Zero` occupies slot 3 and `Next` slot 2. Reversing the two exchanges their slots. A different declaration gives `Declarations` with status 1. The checker reports `Unsupported` for syntax outside the fragment or when it needs the profile’s `Unit` constructor.

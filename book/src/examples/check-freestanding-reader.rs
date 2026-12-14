@@ -115,6 +115,10 @@ pub extern "C" fn check_proof() {
     assert_eq!(check(bad.as_bytes(), Zero, 1024), Err(IllTyped));
     assert_eq!(check(SOURCE, Successor, 1024), Err(WrongClaim));
     let pair = check(SOURCE, Zero, 1024).unwrap();
+    let inline = include_str!("lambda-proof.sigmal");
+    assert!(check(inline.as_bytes(), Zero, 1024).is_ok());
+    let shifted = inline.replace("= x;", "= Unary.Next x;");
+    assert_eq!(check(shifted.as_bytes(), Zero, 1024), Err(IllTyped));
     let quoted = include_str!("closed-identity.sigmal").replacen("Zero", r"`\u{5a}ero`", 1);
     assert_eq!(check(quoted.as_bytes(), Zero, 1024).unwrap(), pair);
     assert_eq!(

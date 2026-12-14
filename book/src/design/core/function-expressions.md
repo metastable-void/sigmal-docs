@@ -61,6 +61,25 @@ The field `bare` is 11. Both `x` and `11` are arguments of `second`. The field `
 
 The field `scoped` is 13. In the result annotation of `readOuter`, `AsNat` receives the function type `\ (y : Nat) -> Nat`. The following `=` starts the body of `readOuter`. There the inner parameter is out of scope, so `y` refers to the earlier binding of 13. Removing that binding leaves the body with an unbound name.
 
+### Checking a call with an inline function
+
+This [compile unit](../../examples/lambda-proof.sigmal) passes the identity function to `atZero`. The last two lines require the result to be zero.
+
+```sigmal
+{{#include ../../examples/lambda-proof.sigmal}}
+```
+
+Run `./read-identity --check-zero < lambda-proof.sigmal` with the [proof reader](kernel.md#checking-the-identity-proof-in-rust). The call reduces first to `(\ (x : Unary) -> Unary = x) Unary.Zero`, then to `Unary.Zero`. Parentheses around the argument to `atZero` or around the function that defines `atZero` give the same resolved term. Changing the argument’s body to `Unary.Next x` leaves the call well typed, but the proof fails.
+
+Now replace the binding of `n` with these two bindings.
+
+```sigmal
+AsUnary = \ (_ : $ { 0 }) -> $ { 0 } = Unary;
+n : AsUnary \ (y : Unary) -> Unary = Unary.Zero;
+```
+
+Here `AsUnary` receives the type `Unary -> Unary`. The final `=` introduces the initializer of `n`. The [replay script](../../examples/check-identity-source.sh) checks both versions of the proof in Rust and Agda.
+
 ### Checking the grouping grammar
 
 The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. An application consumes successive projected operands from the left. Only the first operand can start with a root dot. A backslash after those operands begins the final argument. Its body and the right side of an arrow extend to the enclosing delimiter. In a match header, that can be the colon before the motive or the brace before the arms. A nested match first consumes its own header and arms. In a result or definition annotation, the next available `=` at that depth belongs to the enclosing function or definition. Parentheses start a fresh expression.

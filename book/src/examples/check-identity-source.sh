@@ -60,6 +60,11 @@ sed 's/^proof :/apply = \\ (f : Unary -> Unary) (x : Unary) -> Unary = f x; proo
 s/identity Unary Unary.Zero/apply (identity Unary) Unary.Zero/' "$source_unit" > higher.sigmal
 sed 's/^proof :/pick = \\ (x : Unary) (y : Unary) -> Unary = x; proof :/
 s/identity Unary Unary.Zero/pick Unary.Zero (Unary.Next Unary.Zero)/' "$source_unit" > capture.sigmal
+sed 's/^atZero = /atZero = (/; s/f Unary.Zero;$/f Unary.Zero);/
+s/^n : .*/n : Unary = atZero (\\ (x : Unary) -> Unary = x);/' "$examples/lambda-proof.sigmal" > grouped.sigmal
+sed 's/^n : .*/n : Unary = atZero \\ (x : Unary) -> Unary = Unary.Next x;/' "$examples/lambda-proof.sigmal" > shifted.sigmal
+sed 's/^n : .*/n : Unary = (\\ (A : $ { 0 }) (x : A) -> A = x) Unary Unary.Zero;/' "$examples/lambda-proof.sigmal" > inline-direct.sigmal
+sed 's/^n : .*/AsUnary = \\ (_ : $ { 0 }) -> $ { 0 } = Unary; n : AsUnary \\ (y : Unary) -> Unary = Unary.Zero;/' "$examples/lambda-proof.sigmal" > product.sigmal
 sed 's/^proof :/u : $ { 2 } = $ { 1 }; proof :/' "$source_unit" > universe.sigmal
 sed 's/u : $ { 2 }/u : $ { 3 }/' universe.sigmal > wrong-level.sigmal
 sed 's/^proof :/bad : $ { 0 } = $ { 0 }; proof :/' "$source_unit" > unused.sigmal
@@ -104,17 +109,17 @@ module Tables where
   data Installed : Set where
     installed : List Nat → Context → Installed
 
-  derive : Context → List Declaration → Result Installed
-  derive Γ [] = ready (installed [] Γ)
-  derive Γ (d ∷ ds) = SourceKeys.prepare 0 Γ d >>= λ where
+  derive : Nat → Context → List Declaration → Result Installed
+  derive _ Γ [] = ready (installed [] Γ)
+  derive fuel Γ (d ∷ ds) = SourceKeys.prepare fuel Γ d >>= λ where
     (checked h n cs) →
-      derive (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds >>= λ where
+      derive fuel (SourceKeys.bindConstructors (param Γ (signature h)) cs) ds >>= λ where
         (installed ps Δ) → ready (installed (n ∷ ps) Δ)
 open Tables using (installed)
 AGDA
 check_table() {
     emit "$1" "$2"
-    printf '  %s-table : Tables.derive nil (Reading.declarations %s) ≡ ' "$1" "$1" >> SourceRun.agda
+    printf '  %s-table : Tables.derive %s nil (Reading.declarations %s) ≡ ' "$1" "${3:-0}" "$1" >> SourceRun.agda
     ./read-identity --derive < "$2" >> SourceRun.agda
     printf '  %s-table = refl\n' "$1" >> SourceRun.agda
 }
@@ -179,6 +184,11 @@ for order in zeroFirst nextFirst; do
     check_proof successor one accepted
     emit_identity higher higher.sigmal accepted 8
     emit_identity capture capture.sigmal accepted 8
+    emit_identity bareLambda "$examples/lambda-proof.sigmal" accepted 8
+    emit_identity groupedLambda grouped.sigmal accepted 8
+    emit_identity shiftedLambda shifted.sigmal IllTyped 8
+    emit_identity directLambda inline-direct.sigmal accepted 8
+    emit_identity productArgument product.sigmal accepted 8
     emit_identity higherSort universe.sigmal accepted 8
     emit_identity wrongLevel wrong-level.sigmal IllTyped 8
     emit_identity unused unused.sigmal IllTyped 8
@@ -191,6 +201,9 @@ for order in zeroFirst nextFirst; do
     emit_identity swappedSignatures signatures.sigmal Declarations
 
     cat >> SourceRun.agda <<'AGDA'
+  same-argument : bareLambda ≡ groupedLambda
+  same-argument = refl
+
   renamed-binders : renamed ≡ original
   renamed-binders = refl
 
@@ -499,7 +512,7 @@ printf '\nmodule ConstructorTables where\n' >> SourceRun.agda
 table_case() {
     sed -n '/^Unary = /p' "$source_unit" > declarations.sigmal
     printf '%s\n' "$2" >> declarations.sigmal
-    check_table "$1" declarations.sigmal
+    check_table "$1" declarations.sigmal "${3:-0}"
 }
 table_case emptyFamily 'D = \ (A : $ { 0 }) (x : A) -> $ { 0 } = #{};'
 table_case originalAck 'D = \ (n : Unary) -> $ { 0 } = #{ Ack; };'
@@ -569,8 +582,34 @@ cat >> SourceRun.agda <<'AGDA'
   packed-type : checkReadingAt 0 packed (App (var 1) (var 4)) ≡ ready accepted
   packed-type = refl
 
-  storage-bound : Tables.derive nil (Reading.declarations tooSmall) ≡ invalid
+  storage-bound : Tables.derive 0 nil (Reading.declarations tooSmall) ≡ invalid
   storage-bound = refl
+AGDA
+table_case productResult 'D = \ (A : $ { 0 }) -> A -> $ { 0 } = #{};'
+table_case computedSort 'D = \ (i : Unary) -> (\ (_ : Unary) -> $ { 1 } = $ { 0 }) i = #{ Here; };' 4
+table_case exposedChild 'D = #{ Leaf; C(x : (\ (T : $ { 0 }) -> $ { 0 } = T) D); };' 4
+table_case negativeChild 'D = #{ C(x : (\ (T : $ { 0 }) -> $ { 0 } = T -> Unary) D); };' 4
+table_case ignoredDomain 'D = #{ C(x : (\ (_ : $ { 0 }) -> $ { 0 } = Unary) (D -> Unary)); }; D.C Unary.Zero' 4
+table_case fieldScope 'D = \ (i : Unary) -> $ { 0 } = #{
+    C : \ (k : (\ (_ : Unary) -> $ { 0 } = Unary) i) -> D k;
+};' 4
+check_table computed "$examples/computed-constructor.sigmal" 4
+sed 's/= k) Unary.Zero/= k) i/' "$examples/computed-constructor.sigmal" > lost-argument.sigmal
+check_table lostArgument lost-argument.sigmal 4
+sed 's/-> Unary = k/-> (\\ (_ : Unary) -> $ { 0 } = Unary) i = k/' "$examples/computed-constructor.sigmal" > lost-annotation.sigmal
+check_table lostAnnotation lost-annotation.sigmal 4
+cat >> SourceRun.agda <<'AGDA'
+  computed-call : checkReadingAt 4 computed (App (App (var 2) (var 4)) one) ≡ ready accepted
+  computed-call = refl
+
+  ignored-index : checkReadingAt 4 lostArgument (App (App (var 2) (var 4)) one) ≡ unavailable
+  ignored-index = refl
+
+  ignored-annotation : checkReadingAt 4 lostAnnotation (App (App (var 2) (var 4)) one) ≡ unavailable
+  ignored-annotation = refl
+
+  discarded-domain : checkReadingAt 4 ignoredDomain (var 1) ≡ ready accepted
+  discarded-domain = refl
 AGDA
 table_case otherHead 'D = #{ C : Unary; };'
 table_case otherSort 'D = \ (A : $ { 0 }) -> A = #{};'

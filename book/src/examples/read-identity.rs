@@ -140,12 +140,13 @@ impl Display for Level {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Term {
     Var(usize),
     U(Level),
     ProfileUnit(usize),
     Pi(Box<Term>, Box<Term>),
+    Lam(Box<Header>, Box<Term>),
     App(Box<Term>, Box<Term>),
 }
 
@@ -170,13 +171,20 @@ impl Term {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Header {
     domains: Vec<Term>,
     result: Term,
 }
 
 impl Header {
+    fn signature(self) -> Term {
+        self.domains
+            .into_iter()
+            .rev()
+            .fold(self.result, |rest, domain| Term::pi(domain, rest))
+    }
+
     fn plain(result: Term) -> Self {
         Self {
             domains: Vec::new(),
@@ -203,6 +211,7 @@ impl Display for Term {
             Self::U(i) => write!(f, "(U {i})"),
             Self::ProfileUnit(n) => write!(f, "(profileUnit {n})"),
             Self::Pi(a, b) => write!(f, "(Pi {a} {b})"),
+            Self::Lam(h, body) => write!(f, "(abstraction {h} {body})"),
             Self::App(t, u) => write!(f, "(App {t} {u})"),
         }
     }
@@ -312,23 +321,33 @@ impl<'a> Parser<'a> {
     }
 
     fn expr(&mut self, scope: &[Slot]) -> Checked<Term> {
+        self.expression(scope, false)
+    }
+
+    // At annotation depth the enclosing definition or function owns the next '='.
+    fn expression(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
         if self.eat("\\") {
-            let mut inner = scope.to_vec();
-            let domains = self.binders(&mut inner)?;
-            self.expect("->")?;
-            let result = self.expr(&inner)?;
-            return Ok(domains
-                .into_iter()
-                .rev()
-                .fold(result, |rest, domain| Term::pi(domain, rest)));
+            return self.abstraction(scope, annotation);
         }
-        let domain = self.application(scope)?;
+        let head = self.application(scope)?;
+        if self.eat("\\") {
+            return Ok(head.app(self.abstraction(scope, annotation)?));
+        }
         if !self.eat("->") {
-            return Ok(domain);
+            return Ok(head);
         }
         let mut inner = scope.to_vec();
         inner.push(Slot::Anonymous);
-        Ok(Term::pi(domain, self.expr(&inner)?))
+        Ok(Term::pi(head, self.expression(&inner, annotation)?))
+    }
+
+    fn abstraction(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
+        let mut inner = scope.to_vec();
+        let h = self.lambda_header(&mut inner)?;
+        if !annotation && self.eat("=") {
+            return Ok(Term::Lam(Box::new(h), Box::new(self.expr(&inner)?)));
+        }
+        Ok(h.signature())
     }
 
     fn binders(&mut self, scope: &mut Vec<Slot>) -> Checked<Vec<Term>> {
@@ -353,8 +372,7 @@ impl<'a> Parser<'a> {
     fn lambda_header(&mut self, scope: &mut Vec<Slot>) -> Checked<Header> {
         let domains = self.binders(scope)?;
         self.expect("->")?;
-        let result = self.expr(scope)?;
-        self.expect("=")?;
+        let result = self.expression(scope, true)?;
         Ok(Header { domains, result })
     }
 
@@ -429,7 +447,7 @@ impl<'a> Parser<'a> {
             }
             let typed = self.eat(":");
             let local = if typed {
-                let ty = self.expr(&scope)?;
+                let ty = self.expression(&scope, true)?;
                 self.expect("=")?;
                 Some((Header::plain(ty), self.expr(&scope)?))
             } else {
@@ -437,7 +455,9 @@ impl<'a> Parser<'a> {
                 let mut inner = scope.clone();
                 let lambda = self.eat("\\");
                 let h = if lambda {
-                    self.lambda_header(&mut inner)?
+                    let h = self.lambda_header(&mut inner)?;
+                    self.expect("=")?;
+                    h
                 } else {
                     Header::plain(Term::U(Level::default()))
                 };
@@ -452,6 +472,8 @@ impl<'a> Parser<'a> {
                     None
                 } else if lambda {
                     Some((h, self.expr(&inner)?))
+                } else if let Term::Lam(h, body) = self.expr(&scope)? {
+                    Some((*h, *body))
                 } else {
                     return Err(key.error("this fixture needs a lambda or an annotated value"));
                 }
@@ -887,6 +909,81 @@ mod replay_tests {
         ));
         assert_eq!(check(big.as_bytes(), Zero, 256), Err(Incomplete));
         assert_eq!(check(big.as_bytes(), Zero, u32::MAX), Err(FixtureLimit));
+    }
+
+    #[test]
+    fn inline_functions_and_annotation_boundaries() {
+        let unit = include_str!("lambda-proof.sigmal");
+        let run = |s: &str| check(s.as_bytes(), Zero, 1024);
+        let call = r"atZero \ (x : Unary) -> Unary = x";
+        let grouped = r"atZero (\ (x : Unary) -> Unary = x)";
+        assert_eq!(
+            run(unit).unwrap(),
+            run(&unit.replace(call, grouped)).unwrap()
+        );
+        let wrapped = unit
+            .replace("atZero = \\", "atZero = (\\")
+            .replace("f Unary.Zero;", "f Unary.Zero);");
+        assert_eq!(run(unit).unwrap(), run(&wrapped).unwrap());
+        let apply = r"apply = \ (f : Unary -> Unary) (y : Unary) -> Unary = f y;";
+        let example = unit.replace("n : Unary =", &format!("{apply} n : Unary ="));
+        let arg = r"\ (x : Unary) -> Unary = x";
+        assert!(run(&example.replace(call, &format!("apply ({arg}) Unary.Zero"))).is_ok());
+        assert_eq!(
+            run(&example.replace(call, &format!("apply {arg} Unary.Zero"))),
+            Err(IllTyped)
+        );
+
+        let add = |s| run(&unit.replace("n : Unary =", &format!("{s} n : Unary =")));
+        let scope = unit.replace(
+            &format!("n : Unary = {call};"),
+            r"y : Unary = Unary.Zero;
+            U = \ (_ : $ { 0 }) -> $ { 0 } = Unary;
+            read = \ (_ : Unary) -> U \ (y : Unary) -> Unary = y;
+            n : Unary = read (Unary.Next y);",
+        );
+        run(&scope).unwrap();
+        assert_eq!(
+            run(&scope.replace("read = \\ (_", "read = \\ (y")),
+            Err(IllTyped)
+        );
+        assert!(add(r"T = \ (_ : Unary -> Unary) -> $ { 0 } = Unary;
+            value : T (\ (x : Unary) -> Unary = x) = Unary.Zero;")
+        .is_ok());
+        assert_eq!(
+            add(r"bad : Unary = (\ (_ : Unary) -> Unary = Unary.Zero) Unary;"),
+            Err(IllTyped)
+        );
+    }
+
+    #[test]
+    fn normalization_cannot_supply_a_missing_index() {
+        use super::{parse, replay::check_at, Term::Var as v};
+
+        // Nearest first: At, Start, D, Next, Zero, Unary.
+        let source = include_str!("computed-constructor.sigmal");
+        let run = |s: &str| {
+            check_at(
+                &parse(s.as_bytes()).unwrap(),
+                &v(2).app(v(4)).app(v(3).app(v(4))),
+                1024,
+            )
+        };
+        assert_eq!(run(source), Ok(()));
+        assert_eq!(
+            run(&source.replace("= k) Unary.Zero", "= k) i")),
+            Err(EscapingIndex)
+        );
+        let annotation = source.replace(
+            "-> Unary = k",
+            r"-> (\ (_ : Unary) -> $ { 0 } = Unary) i = k",
+        );
+        assert_eq!(run(&annotation), Err(EscapingIndex));
+        let swapped = source.replace(
+            "D.At Unary.Zero (Unary.Next Unary.Zero)",
+            "D.At (Unary.Next Unary.Zero) Unary.Zero",
+        );
+        assert_eq!(run(&swapped), Err(WrongClaim));
     }
 
     #[test]
