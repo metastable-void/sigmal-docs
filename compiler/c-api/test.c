@@ -23,6 +23,11 @@ int main(void) {
     sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };
     sigmal_unit units[] = {{ B("test"), B("42") }};
     result r = {0};
+    sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
+        "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");
+    assert(sigmal_compile(counter, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && r.has_ir);
+    r = (result){0};
     sigmal_bytes identity = { identity_source, sizeof identity_source };
     sigmal_bytes invalid_identity = { invalid_identity_source, sizeof invalid_identity_source };
     assert(sigmal_compile(identity, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);

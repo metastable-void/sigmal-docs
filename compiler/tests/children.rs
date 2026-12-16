@@ -17,6 +17,28 @@ fn reject(src: &str) {
 }
 
 #[test]
+fn nested_children_keep_their_positions_through_a_long_fold() {
+    let src = r"N = .std.core.Nat;
+    &{ U32; wrapAdd; wrapMul; } = .machine;
+    T = \ (n : N) -> $ { 0 } = #{
+        Tip : \ (i : N) -> U32 -> T i;
+        Fork : \ (k : N) -> &{ left : T k; right : U32 -> T k; } -> T (N.S k);
+    };
+    grow = \ (n : N) -> T n = ^ n {
+        Zero => T.Tip 0 42;
+        S(k) => T.Fork k (&{ left = grow k; right = \ (x : U32) -> T k = T.Tip k x; });
+    };
+    score = \ (n : N) (t : T n) -> U32 = ^ t {
+        Tip(_, m) => m;
+        Fork(k, f) => wrapAdd (wrapMul (score k f.left) 3) (score k (f.right 7));
+    };
+    score 512 (grow 512)";
+    let expected = (0..512).fold(42u32, |a, _| a.wrapping_mul(3).wrapping_add(7));
+    assert_eq!(check(src).as_u32(), Some(expected));
+    reject(&src.replace("score k f.left", "score n f.left"));
+}
+
+#[test]
 fn nested_fields_with_the_same_last_key_have_different_answers() {
     for tree in [
         PAIR.to_owned(),

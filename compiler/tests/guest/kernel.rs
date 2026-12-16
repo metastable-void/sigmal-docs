@@ -84,6 +84,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("context", example!("refined-defaults-context")),
         ("choose", example!("refined-defaults")),
         ("expanded", example!("refined-defaults-explicit")),
+        ("right", example!("fold-right")),
+        ("join", example!("join-block")),
         ("left", example!("fold-left")),
         ("append", example!("fold-digits")),
         ("map", example!("vector-map")),
@@ -100,6 +102,25 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(result.as_u32(), Some(42));
     assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    compiler.check(example!("deep-vector")).unwrap();
+    write(
+        0xe9,
+        b"Compared all 4096 vector elements after substitution\n",
+    );
+    let join = compiler.check(b".join").unwrap();
+    let value = compiler
+        .check(b".join 4294967295 42")
+        .unwrap()
+        .as_u32()
+        .unwrap();
+    let image = join.link("joinBlock", 2, Target::X86_64).unwrap();
+    unsafe { native::join(&image, value) };
+    write(0x550, &image);
+    write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
+    write(
+        0xe9,
+        b"Block hash agreed with the vector proof and 256 byte steps\n",
+    );
     compiler.check(example!("vector-lookup-proof")).unwrap();
     assert_eq!(
         compiler.check(b".lookupWord 0 17 42").unwrap().as_u32(),

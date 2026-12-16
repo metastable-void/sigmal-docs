@@ -474,21 +474,19 @@ impl Kernel {
 
     pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
         self.step(depth)?;
-        let Some((index, mut fields)) = self.select_arm(subject)? else {
+        if elim.recursive {
+            return self.reduce(subject, &elim, depth);
+        }
+        let Some((index, fields)) = self.select_arm(subject)? else {
             return self.put(Node::Cases { subject, elim });
         };
-        let branch = *elim
-            .arms
-            .get(index)
-            .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-        if elim.recursive {
-            for (_, children) in self.children(elim.family, index, &fields, depth + 1)? {
-                fields.push(children.reduce(self, &elim, depth + 1)?);
-            }
-        }
+        self.apply_arm(elim.arm(index)?, &fields, depth)
+    }
+
+    fn apply_arm(&mut self, branch: Id, fields: &[Id], depth: usize) -> Result<Id> {
         self.apply_fields(
             branch,
-            &fields,
+            fields,
             &BTreeMap::new(),
             &mut RewriteMemo::new(),
             depth + 1,
@@ -667,10 +665,7 @@ impl Kernel {
                             unreachable!()
                         };
                         if let Some((index, fields)) = selected {
-                            term = *elim
-                                .arms
-                                .get(index)
-                                .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+                            term = elim.arm(index)?;
                             if !fields.is_empty() {
                                 value = self.apply_fields(term, &fields, map, memo, depth + 1)?;
                                 parent

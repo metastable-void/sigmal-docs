@@ -25,6 +25,41 @@ fn reject(src: &str) {
 }
 
 #[test]
+fn deep_vector_equality_checks_the_last_element_after_substitution() {
+    let src = include_str!("../../book/src/examples/deep-vector.sigmal");
+    let mut c = vectors();
+    c.check(src.as_bytes()).unwrap();
+    reject(&src.replace("fill 42 4095", "fill 43 4095"));
+    c.limits.nodes = 16_384;
+    let e = c.check(src.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert!(e.message.contains("term limit"));
+}
+
+#[test]
+fn long_vector_products_agree_with_the_structural_power() {
+    let src = include_str!("../../book/src/examples/join-block.sigmal");
+    let c = vectors();
+    for width in [0, 1, 256, 1024, 4096] {
+        let body = src.replace("width = 256", &format!("width = {width}"));
+        let unit = c.check(body.as_bytes()).unwrap();
+        let ir = unit.llvm_ir("joinBlock", 2).unwrap();
+        let factor = 257u32.wrapping_pow(width);
+        assert!(ir.contains(&format!("mul i32 %arg0, {factor}")));
+        assert_eq!(ir.matches("mul i32").count(), 1);
+        assert_eq!(ir.matches("add i32").count(), 1);
+        assert!(!ir.contains("call ") && !ir.contains("br "));
+    }
+    reject(&src.replace("k 257 (fill k)", "k 258 (fill k)"));
+    reject(&src.replace("Eq.Refl (product width)", "Eq.Refl (product 255)"));
+    c.check(
+        src.replace("Eq.Refl (product width)", "same width")
+            .as_bytes(),
+    )
+    .unwrap();
+}
+
+#[test]
 fn the_two_book_folds_keep_argument_order() {
     let c = vectors();
     for (x, y) in [(0, 0), (4, 2), (9, 8), (u32::MAX, 1)] {

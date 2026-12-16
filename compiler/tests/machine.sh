@@ -8,6 +8,8 @@ check_machine() (
         case $2 in
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
+            join) "$cli" "$1" joinBlock 2 --unit "vector=$examples/vector-family.sigmal" \
+                --unit "right=$examples/fold-right.sigmal" < "$examples/join-block.sigmal" ;;
             crc) "$cli" "$1" crc32Words 2 < "$examples/crc32.sigmal" ;;
             patch) "$cli" "$1" patchDelta 3 --fold-u8 scan --store-u8 store < "$examples/fold-patch.sigmal" ;;
             update) "$cli" "$1" crcUpdate bytes/1 < "$examples/crc32-update.sigmal" ;;
@@ -15,7 +17,7 @@ check_machine() (
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc update patch; do
+    for module in ram device reader shifts crc update patch join; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -83,11 +85,12 @@ EOF
     }
     word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" \
         -C "link-arg=$work/${prefix}crc.so" -C "link-arg=$work/${prefix}update.so" \
-        -C "link-arg=$work/${prefix}patch.so" > "$work/cases.wast"
+        -C "link-arg=$work/${prefix}patch.so" -C "link-arg=$work/${prefix}join.so" > "$work/cases.wast"
     machine_entry ir reader > "$work/word.ll"
     machine_entry ir shifts >> "$work/word.ll"
     machine_entry ir crc >> "$work/word.ll"
     machine_entry ir patch >> "$work/word.ll"
+    machine_entry ir join >> "$work/word.ll"
     machine_entry x86_64-ir update >> "$work/word.ll"
     "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
     "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
@@ -96,9 +99,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc update patch; do
+        for module in ram device visit reader shifts crc update patch join; do
             case $module in
-                ram|device|reader|shifts|crc|update|patch) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update|patch|join) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -117,8 +120,9 @@ EOF
     cmp "${prefix}crc.wasm" machine.5.wasm
     cmp "${prefix}update.wasm" machine.6.wasm
     cmp "${prefix}patch.wasm" machine.7.wasm
+    cmp "${prefix}join.wasm" machine.8.wasm
     spectest-interp machine.json
-    echo 'Byte views, folds across stores, callbacks, word decoding, shifts and CRC-32 passed on x86-64 and Wasm.'
+    echo 'Byte views, folds across stores, callbacks, word decoding, shifts, block hashes and CRC-32 passed on x86-64 and Wasm.'
 )
 
 # The three fields occupy four ABI slots. Every order runs the same program

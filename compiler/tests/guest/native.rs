@@ -171,6 +171,17 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn join(elf: &[u8], checked: u32) {
+    type Join = unsafe extern "C" fn(u32, u32) -> u32;
+    let join: Join = unsafe { transmute(runtime::install(10, code(elf, b"joinBlock\0"))) };
+    assert_eq!(unsafe { join(u32::MAX, 42) }, checked);
+    let scan = |seed| (0..=255u32).fold(seed, |h: u32, b| h.wrapping_mul(257).wrapping_add(b));
+    let right = scan(0);
+    for left in [0, 1, 0x1234_5678, u32::MAX] {
+        assert_eq!(unsafe { join(left, right) }, scan(left));
+    }
+}
+
 pub unsafe fn patch(elf: &[u8]) {
     type Patch = unsafe extern "C" fn(*const u8, *mut u8, u32, u32, u32) -> u32;
     let patch: Patch = unsafe { transmute(runtime::install(9, code(elf, b"patchDelta\0"))) };

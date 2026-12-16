@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+Vec = .vector;
+U32 = .machine.U32;
+fill = \ (last : U32) (n : Nat) -> Vec U32 (Nat.S n) = ^ n {
+    Zero => Vec.Cons U32 0 last (Vec.Nil U32);
+    S(k) => Vec.Cons U32 (Nat.S k) 7 (fill last k);
+};
+block = \ (x : U32) -> Vec U32 4096 = fill x 4095;
+Eq = \ (x : Vec U32 4096) (y : Vec U32 4096) -> $ { 0 } = #{ Refl : Eq x x; };
+proof : Eq (block 42) (fill 42 4095) = Eq.Refl (block 42);
+proof

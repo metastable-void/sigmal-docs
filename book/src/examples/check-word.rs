@@ -13,6 +13,7 @@ unsafe extern "C" {
         aligned: u32,
     ) -> u32;
     fn patchDelta(read: *const u8, write: *mut u8, start: u32, len: u32, value: u32) -> u32;
+    fn joinBlock(left: u32, right: u32) -> u32;
     fn crc32Words(lo: u32, hi: u32) -> u32;
     fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
@@ -113,7 +114,30 @@ fn patches() {
     );
 }
 
+// The right-hand block starts at zero. A direct scan of the same bytes
+// from the left-hand state must give the combined hash.
+fn joins() {
+    for pattern in 0..=255u8 {
+        let block: [u8; 256] = core::array::from_fn(|i| pattern.wrapping_mul(i as u8));
+        let scan = |seed| {
+            block.iter().fold(seed, |h: u32, &b| {
+                h.wrapping_mul(257).wrapping_add(u32::from(b))
+            })
+        };
+        let right = scan(0);
+        for left in [0, 1, 0x1234_5678, u32::MAX] {
+            let expected = scan(left);
+            assert_eq!(unsafe { joinBlock(left, right) }, expected);
+            println!(
+                "(assert_return (invoke $join \"joinBlock\" (i32.const {left}) \
+                (i32.const {right})) (i32.const {expected}))"
+            );
+        }
+    }
+}
+
 fn main() {
+    joins();
     chunks();
     patches();
     // The decoder in check-machine.wast uses the same nine bytes.

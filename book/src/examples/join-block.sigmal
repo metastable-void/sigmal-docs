@@ -1,0 +1,27 @@
+Nat = .std.core.Nat;
+&{ U32; wrapMul; wrapAdd; } = .machine;
+Vec = .vector;
+factor = \ (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S(k) => wrapMul 257 (factor k);
+};
+fill = \ (n : Nat) -> Vec U32 n = ^ n {
+    Zero => Vec.Nil U32;
+    S(k) => Vec.Cons U32 k 257 (fill k);
+};
+product = \ (n : Nat) -> U32 = .right U32 U32 wrapMul 1 n (fill n);
+Eq = \ (a : U32) (b : U32) -> $ { 0 } = #{ Refl : Eq a a; };
+scale = \ (a : U32) (b : U32) (p : Eq a b) -> Eq (wrapMul 257 a) (wrapMul 257 b) =
+    ^ p : (\ (z : U32) (_ : Eq a z) -> $ { 0 } = Eq (wrapMul 257 a) (wrapMul 257 z)) {
+        Refl => Eq.Refl (wrapMul 257 a);
+    };
+Law = \ (n : Nat) -> $ { 0 } = Eq (factor n) (product n);
+same = \ (n : Nat) -> Law n = ^ n : Law {
+    Zero => Eq.Refl 1;
+    S(k) => scale (factor k) (product k) (same k);
+};
+width = 256;
+check : Law width = Eq.Refl (product width);
+\ (left : U32) (right : U32) -> U32 = ^ check {
+    Refl => wrapAdd (wrapMul left (factor width)) right;
+}

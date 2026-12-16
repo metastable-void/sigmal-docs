@@ -243,6 +243,38 @@ The [natural number unit](../examples/naturals.sigmal) supplies the standard `Na
 
 Try replacing `add k x` with `add n x`. The latter calls `add` on the original input. The checker rejects the call even if the surrounding code discards its answer. In the arms of a named function’s defining match, the name refers to that function. An unsupported recursive call produces a diagnostic even when an outer function has the same name. [Structural recursion](core/type-system.md#a-recursive-call-in-a-match-arm)
 
+## Combining hashes of fixed-size blocks
+
+Suppose a program has already hashed a prefix and the next 256 bytes separately. It can compute the hash of the combined input from those two words, without reading the bytes again.
+
+Start at zero. For each byte `b`, replace the current hash `h` with `257 * h + b`, wrapping at 32 bits. After one byte the prefix contributes `257 * left`. Each additional byte multiplies that contribution by 257 again. If `right` is the hash of the last 256 bytes starting at zero, the combined hash is `left * 257^256 + right` modulo 2³². The caller must supply a right block of the agreed length. Its hash alone cannot establish that length.
+
+```sigmal
+{{#include ../examples/join-block.sigmal}}
+```
+
+The example computes the multiplier two ways. `factor` recurses on the length. `product` builds a vector containing that many copies of 257 and folds it with multiplication. The induction proof `same` shows that the two multipliers agree for every length. At the chosen width, `check` also makes the checker compute both sides directly. This proof concerns the multiplier. The [test caller](../examples/check-word.rs) checks the whole calculation against a byte-by-byte scan on x86-64 and Wasm.
+
+```sh
+target/release/sigmalc ir joinBlock 2 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit right=book/src/examples/fold-right.sigmal \
+    < book/src/examples/join-block.sigmal
+```
+
+The caller passes only the two hashes. The length, vector and equality proof have all reduced before LLVM sees the function.
+
+```llvm
+define i32 @joinBlock(i32 %arg0, i32 %arg1) {
+entry:
+  %v0 = mul i32 %arg0, 2139160577
+  %v1 = add i32 %v0, %arg1
+  ret i32 %v1
+}
+```
+
+The checker uses an explicit stack for [structural recursion](core/kernel-inductives.md#generating-the-branch-hypotheses). In a vector of length 256, it saves each `Cons` arm’s fields until it reaches `Nil`. It then applies the arms from the end of the vector back to the start. Each arm receives its fields followed by the answers for its children in declaration order. If the tail is still unknown, the recursive match waits at the tail’s own index. The checker charges steps and arena nodes as it goes. Evaluating `same` at a concrete length repeats both computations for each shorter prefix. That is why `check` uses reflexivity at the chosen length.
+
 ## Using a decrease proof
 
 The [accessibility example](../examples/accessibility-clause.sigmal) defines `seven` with a clause `^ (down = proof x)`. The checker expands the clause to a call to [`.std.core.wfRec`](core/well-founded-recursion.md#surface-shorthand). A concrete certificate lets the example return `7`. When the proof is a variable, the recursor waits for its constructor even though `seven` ignores the callback.
@@ -1106,9 +1138,11 @@ sh compiler/check-guest.sh
 
 The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
+The kernel [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The first has an unknown final element until the caller supplies it. The kernel then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
+
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls ten x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls eleven x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
@@ -1122,7 +1156,7 @@ For the [eight-byte CRC-32](#computing-crc-32-over-eight-bytes), the kernel call
 
 The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice and a starting checksum. Rust and C compile it for both targets. The kernel splits `123456789` at each of the ten possible positions and checks that the result is always `0xcbf4_3926`.
 
-Each of the ten functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+Each of these functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -1132,7 +1166,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 28 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 30 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -1145,7 +1179,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 28 output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the guest’s output files on the host as well.
 
 ### What the kernel supplies
 
@@ -1178,9 +1212,9 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Nested binders and recursive evaluation can still reach the depth limit.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Nested binders and calls into other computations can still reach the depth limit.
 
-The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
+The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It computes each child’s answer even when a branch ignores that answer. A large input can therefore exhaust the step or node budget. If a function field hides the next constructor behind a match on its argument, applying the function can resume a suspended match inside the current call. A long chain of these applications can still hit the nesting limit. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. For example, distinguishing `100` from `101` by stripping successors can exceed the limit. Supplying both arms avoids that proof. The prototype cannot in general compare fields whose types need a separate transport or infer that a value differs from a strict subterm of itself.
 

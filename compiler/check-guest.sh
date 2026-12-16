@@ -86,6 +86,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=updatewasm,path=$work/guest-update.wasm" -device isa-debugcon,iobase=0x54d,chardev=updatewasm \
     -chardev "file,id=patchelf,path=$work/guest-patch.so" -device isa-debugcon,iobase=0x54e,chardev=patchelf \
     -chardev "file,id=patchwasm,path=$work/guest-patch.wasm" -device isa-debugcon,iobase=0x54f,chardev=patchwasm \
+    -chardev "file,id=joinelf,path=$work/guest-join.so" -device isa-debugcon,iobase=0x550,chardev=joinelf \
+    -chardev "file,id=joinwasm,path=$work/guest-join.wasm" -device isa-debugcon,iobase=0x551,chardev=joinwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -109,6 +111,8 @@ grep -Fxq 'Native CRC-32 matched at every split of nine digits' "$work/log"
 grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 grep -Fxq 'Native byte folds saw deltas 25 and 0 across a store, empty range skipped' "$work/log"
+grep -Fxq 'Compared all 4096 vector elements after substitution' "$work/log"
+grep -Fxq 'Block hash agreed with the vector proof and 256 byte steps' "$work/log"
 . ./compiler/tests/machine.sh
 check_machine guest-
 grep -Fxq 'Checked signed division proofs and linked both arithmetic callers' "$work/log"

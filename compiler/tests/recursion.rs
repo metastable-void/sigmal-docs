@@ -226,11 +226,41 @@ fn recursive_names_cannot_escape_through_records_or_inner_functions() {
     ] {
         reject(&PRE.replace("count k i", body));
     }
-    let src = format!("{PRE} count 1 200");
-    assert_eq!(
-        Compiler::new().check(src.as_bytes()).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+}
+
+#[test]
+fn a_function_can_resume_a_recursive_match_inside_an_application() {
+    let src = r"N = .std.core.Nat;
+    O = #{ End; L(f : N -> O); };
+    pick = \ (a : O) (i : N) -> O = ^ i { Zero => a; S(_) => a; };
+    tower = \ (n : N) -> O = ^ n { Zero => O.End; S(k) => O.L (pick (tower k)); };
+    height = \ (t : O) -> N = ^ t { End => 0; L(f) => N.S (height (f 0)); };
+    height (tower 200)";
+    assert_eq!(nat(&src.replace("tower 200", "tower 4")), 4);
+    let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert!(e.message.contains("depth limit"));
+}
+
+#[test]
+fn a_long_structural_recursion_uses_the_work_budget() {
+    for (n, expected) in [(200, 1), (201, 0), (4096, 1)] {
+        assert_eq!(nat(&format!("{PRE} count 1 {n}")), expected);
+    }
+    for (n, steps, nodes, message) in [
+        (u128::MAX, 1_000_000, 131_072, "step limit"),
+        (4096, 20_000, 131_072, "step limit"),
+        (4096, 1_000_000, 2_000, "term limit"),
+    ] {
+        let mut c = Compiler::new();
+        c.limits.steps = steps;
+        c.limits.nodes = nodes;
+        let src = format!("{PRE} count 1 {n}");
+        let e = c.check(src.as_bytes()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert!(e.message.contains(message), "{e}");
+        assert!(!e.span.is_empty());
+    }
 }
 
 #[test]

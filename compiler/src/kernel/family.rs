@@ -24,6 +24,13 @@ pub struct Eliminator {
 }
 
 impl Eliminator {
+    pub(super) fn arm(&self, index: usize) -> Result<Id> {
+        self.arms
+            .get(index)
+            .copied()
+            .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))
+    }
+
     // Substitution visits the family and motive before the constructor arms.
     pub(super) fn part_mut(&mut self, index: usize) -> Option<&mut Id> {
         match index {
