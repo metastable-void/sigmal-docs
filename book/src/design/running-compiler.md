@@ -818,9 +818,25 @@ printf '%s\n' '.entry (.division.quotient)' |
     "$cli" ir wordQuotient 2 --callback-u32 fail/1 "$@"
 ```
 
-The [proof unit](../examples/division-proof.sigmal) checks the displayed cases. It also checks that −2³¹ divided by 1 gives −2³¹ and divided by itself gives 1. Each proof covers the given inputs. The [export adapter](../examples/division-entry.sigmal) passes a successful word to its caller. On failure it calls `fail(state, code)` once and returns the callback’s answer. Code 1 means a zero divisor and code 2 means quotient overflow.
+The [proof unit](../examples/division-proof.sigmal) checks the displayed cases. It also checks that −2³¹ divided by 1 gives −2³¹ and divided by itself gives 1. Each of these proofs covers the given inputs.
+
+The [export adapter](../examples/division-entry.sigmal) passes a successful word to its caller. On failure it calls `fail(state, code)` once and returns the callback’s answer. Code 1 means a zero divisor and code 2 means quotient overflow.
 
 Run `sh compiler/check.sh --llvm` for both targets. The [C adapter](../examples/check-division.c) verifies the callback count, code and returned word. This test and the [separate LLVM fixture](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) use the same [C caller](../examples/wasm-i32-operations.txt) to compare results with division in 64 bits. The test covers 70,068 pairs, including divisors on either side of powers of two.
+
+### Returning a result with its proof
+
+The same unit also checks an equality before the caller supplies either input. Here `Out` is the result type, `same` is equality at that type, and `refl` constructs the proof when both sides agree by conversion.
+
+```sigmal
+{{#include ../examples/division-proof.sigmal:20:24}}
+```
+
+The second field ties the first to `quotient x d`, including the result on failure. Changing only `value` to `quotient d x` or `remainder x d` invalidates the proof. This checks which computation the record returns. Proving the division algorithm correct for all inputs would require a separate argument about its steps.
+
+Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. Under a binder, the checker renames the bound variables and starts a fresh comparison.
+
+Only `value` reaches the export. The [guest test](#booting-a-rust-kernel-in-qemu) compiles `checkedQuotient` inside the kernel and `quotient` on the host. Both routes have to produce the same Wasm and ELF bytes.
 
 ## Reading a word in either byte order
 
@@ -959,7 +975,7 @@ The kernel checks the [port-transfer proofs](#checking-the-program-with-a-model)
 
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the quotient, remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
+The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
 The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 22 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
@@ -1007,7 +1023,7 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. When substituting into a chain of binary word operations, the checker keeps pending operands on an explicit stack and reuses shared results within that substitution. Each visit still costs a step. Other forms of nesting and comparisons of open terms can reach the depth limit.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. When substituting into a chain of binary word operations, the checker keeps pending operands on an explicit stack and reuses shared results within that substitution. Each visit still costs a step. The checker also [shares comparisons](#returning-a-result-with-its-proof) across binary operations and matches. Other forms of nesting, including comparisons under many binders, can reach the depth limit.
 
 The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 

@@ -373,6 +373,31 @@ fn signed_quotient_overflow_does_not_make_the_remainder_fail() {
 }
 
 #[test]
+fn a_quotient_witness_must_use_the_same_inputs_in_order() {
+    let mut compiler = division();
+    let proof = include_str!("../../book/src/examples/division-proof.sigmal");
+    compiler.add_unit("proofs", proof.as_bytes()).unwrap();
+    let entry = Export::new("wordQuotient", 2)
+        .with_operations(&[("fail", CallbackU32(1))])
+        .unwrap();
+    let direct = compiler.check(b".entry (.division.quotient)").unwrap();
+    let projected = compiler.check(b".entry (.proofs.checkedQuotient)").unwrap();
+    assert_eq!(
+        entry.llvm_ir(&direct).unwrap(),
+        entry.llvm_ir(&projected).unwrap()
+    );
+    for wrong in [
+        proof.replace("value = quotient x d", "value = quotient d x"),
+        proof.replace("value = quotient x d", "value = remainder x d"),
+        proof.replace("proof = refl (quotient x d)", "proof = refl (quotient x x)"),
+    ] {
+        let error = compiler.check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(wrong[error.span].contains("refl"));
+    }
+}
+
+#[test]
 fn a_signed_division_export_keeps_one_copy_of_each_step() {
     let compiler = division();
     for op in ["quotient", "remainder"] {

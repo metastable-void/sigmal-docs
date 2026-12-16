@@ -707,14 +707,63 @@ impl Kernel {
         Ok(v)
     }
 
+    // DECISION(2026-12-17): Remember input pairs before unfolding them. Why: shared operands can otherwise take exponential work.
+    //   Nodes are immutable and acyclic. All pending comparisons must succeed,
+    //   and a mismatch or error discards the set. Nested calls get a fresh set.
     pub fn equal(&mut self, a: Id, b: Id, depth: usize) -> Result<bool> {
-        self.step(depth)?;
-        if a == b {
-            return Ok(true);
+        let mut pending = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut next = Some((a, b, depth));
+        while let Some((left, right, depth)) = next {
+            self.step(depth)?;
+            if left != right && seen.insert((left, right)) {
+                let d = depth + 1;
+                let a = self.unfold_gcd(left, d)?;
+                let b = self.unfold_gcd(right, d)?;
+                // Structural descent uses the worklist. Unfolding code
+                // still consumes depth even if it exposes another match.
+                let level = if (a, b) == (left, right) { depth } else { d };
+                match (self.get(a), self.get(b)) {
+                    (Node::Binary(p, u, x), Node::Binary(q, v, y)) => {
+                        if p != q {
+                            return Ok(false);
+                        }
+                        pending.push((*x, *y, level));
+                        pending.push((*u, *v, level));
+                    }
+                    (
+                        Node::Cases {
+                            subject: x,
+                            elim: l,
+                        },
+                        Node::Cases {
+                            subject: y,
+                            elim: r,
+                        },
+                    ) => {
+                        if l.recursive != r.recursive || l.arms.len() != r.arms.len() {
+                            return Ok(false);
+                        }
+                        for (&u, &v) in l.arms.iter().zip(&r.arms).rev() {
+                            pending.push((u, v, level));
+                        }
+                        pending.push((l.motive, r.motive, level));
+                        pending.push((*x, *y, level));
+                        pending.push((l.family, r.family, level));
+                    }
+                    _ => {
+                        if !self.equal_other(a, b, d)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            next = pending.pop();
         }
-        let d = depth + 1;
-        let a = self.unfold_gcd(a, d)?;
-        let b = self.unfold_gcd(b, d)?;
+        Ok(true)
+    }
+
+    fn equal_other(&mut self, a: Id, b: Id, d: usize) -> Result<bool> {
         use Node::*;
         match (self.get(a), self.get(b)) {
             (Literal(x), Literal(y)) => return Ok(x == y),
@@ -722,34 +771,12 @@ impl Kernel {
             _ => {}
         }
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
+            (Binary(..), Binary(..)) | (Cases { .. }, Cases { .. }) => {
+                unreachable!("handled by the comparison stack")
+            }
             (Natural(x), Natural(y)) => x == y,
             (Family(x), Family(y)) => self.equal_families(&x, &y, d)?,
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
-            (
-                Cases {
-                    subject: x,
-                    elim: a,
-                },
-                Cases {
-                    subject: y,
-                    elim: b,
-                },
-            ) => {
-                if a.recursive != b.recursive
-                    || a.arms.len() != b.arms.len()
-                    || !self.equal(a.family, b.family, d)?
-                    || !self.equal(x, y, d)?
-                    || !self.equal(a.motive, b.motive, d)?
-                {
-                    return Ok(false);
-                }
-                for (l, r) in a.arms.into_iter().zip(b.arms) {
-                    if !self.equal(l, r, d)? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
             (Byte(x), Byte(y)) => x == y,
             (Word(x), Word(y)) => x == y,
             (Builtin(x), Builtin(y)) => x == y,
@@ -771,9 +798,6 @@ impl Kernel {
             }
             (App(f, x), App(g, y)) | (Max(f, x), Max(g, y)) => {
                 self.equal(f, g, d)? && self.equal(x, y, d)?
-            }
-            (Binary(p, u, x), Binary(q, v, y)) => {
-                p == q && self.equal(u, v, d)? && self.equal(x, y, d)?
             }
             (Projection(u, x), Projection(v, y)) => x == y && self.equal(u, v, d)?,
             (Row(xs), Row(ys)) if xs.len() == ys.len() => {
@@ -816,6 +840,125 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_word_comparisons_visit_each_pair_once_and_keep_operand_order() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let one = k.put(Node::Word(1))?;
+        let mut a = k.binary(Op::Sub, x, one)?;
+        let mut b = k.binary(Op::Sub, x, one)?;
+        let mut c = k.binary(Op::Sub, one, x)?;
+        for _ in 0..10_000 {
+            a = k.binary(Op::Add, a, a)?;
+            b = k.binary(Op::Add, b, b)?;
+            c = k.binary(Op::Add, c, c)?;
+        }
+        k.remaining = 20_003;
+        assert!(k.equal(a, b, 0)?);
+        assert_eq!(k.remaining, 0);
+        k.remaining = 20_002;
+        assert_eq!(k.equal(a, b, 0).unwrap_err().kind, crate::ErrorKind::Limit);
+        k.remaining = 60_000;
+        assert!(!k.equal(a, c, 0)?);
+        let left = k.binary(Op::Add, a, a)?;
+        let right = k.binary(Op::Add, b, c)?;
+        assert!(!k.equal(left, right, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn sharing_under_a_lambda_does_not_identify_a_free_operand() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let left = k.binary(Op::Sub, x, y)?;
+        let right = k.binary(Op::Sub, y, y)?;
+        let f = k.put(Node::Lam { var: x, body: left })?;
+        let g = k.put(Node::Lam {
+            var: y,
+            body: right,
+        })?;
+        assert!(!k.equal(f, g, 0)?);
+        let bound = k.binary(Op::Sub, x, x)?;
+        let h = k.put(Node::Lam {
+            var: x,
+            body: bound,
+        })?;
+        assert!(k.equal(h, g, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_applications_are_compared_once_per_parent() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let f = k.put(Node::Var)?;
+        let x = k.put(Node::Var)?;
+        let tower = |k: &mut Kernel| -> Result<Id> {
+            let mut term = x;
+            for _ in 0..18 {
+                let applied = k.apply(f, term, 0)?;
+                term = k.binary(Op::Add, applied, applied)?;
+            }
+            Ok(term)
+        };
+        let a = tower(&mut k)?;
+        let b = tower(&mut k)?;
+        k.remaining = 200;
+        assert!(k.equal(a, b, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_arms_reuse_the_comparison_before_unfolding_gcd() -> Result<()> {
+        let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
+        let gcd = k.gcd.unwrap();
+        let x = k.put(Node::Var)?;
+        let d = k.put(Node::Var)?;
+        let test = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: NAT })?;
+        let tower = |k: &mut Kernel| -> Result<Id> {
+            let mut term = x;
+            for _ in 0..11 {
+                let call = k.specialize(gcd, &[term, d], 0)?;
+                term = k.cases(
+                    test,
+                    Box::new(Eliminator {
+                        family: BOOL,
+                        motive,
+                        arms: alloc::vec![call, call],
+                        recursive: false,
+                    }),
+                    0,
+                )?;
+            }
+            Ok(term)
+        };
+        let a = tower(&mut k)?;
+        let b = tower(&mut k)?;
+        k.remaining = 10_000;
+        assert!(k.equal(a, b, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn comparing_suspended_calls_still_charges_unfolding_depth() -> Result<()> {
+        let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
+        let gcd = k.gcd.unwrap();
+        let a = k.put(Node::Var)?;
+        let b = k.put(Node::Var)?;
+        let mut x = b;
+        let mut y = b;
+        for _ in 0..96 {
+            x = k.specialize(gcd, &[a, x], 0)?;
+            y = k.specialize(gcd, &[a, y], 0)?;
+        }
+        let error = k.equal(x, y, 0).unwrap_err();
+        assert_eq!(error.kind, crate::ErrorKind::Limit);
+        assert_eq!(error.message, "normalization depth limit exceeded");
+        Ok(())
+    }
 
     #[test]
     fn shared_word_operands_charge_each_visit_and_reduce_once() -> Result<()> {

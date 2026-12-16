@@ -16,4 +16,15 @@ overflow : same (quotient 0x8000_0000 0xffff_ffff) (trap Fault.Overflow) = refl 
 exact : same (remainder 0x8000_0000 0xffff_ffff) (ok 0) = refl (ok 0);
 least : same (quotient 0x8000_0000 1) (ok 0x8000_0000) = refl (ok 0x8000_0000);
 one : same (quotient 0x8000_0000 0x8000_0000) (ok 1) = refl (ok 1);
-&{ overflow = overflow; exact = exact; }
+
+withWitness = \ (x : U32) (d : U32) -> &{
+    value : Out;
+    proof : same value (quotient x d);
+} = &{ value = quotient x d; proof = refl (quotient x d); };
+checkedQuotient = \ (x : U32) (d : U32) -> Out = (withWitness x d).value;
+&{
+    overflow = overflow;
+    exact = exact;
+    withWitness = withWitness;
+    checkedQuotient = checkedQuotient;
+}

@@ -325,7 +325,9 @@ fn division(compiler: &Compiler, target: Target) {
             .object(&unit, target)
             .unwrap()
     };
-    let quotient = operation("wordQuotient", b".entry (.division.quotient)");
+    // The host compiles the direct quotient. Here the value comes from
+    // the dependent record, so the byte comparison also checks erasure.
+    let quotient = operation("wordQuotient", b".entry (.proofs.checkedQuotient)");
     let remainder = operation("wordRemainder", b".entry (.division.remainder)");
     let shift = compiler
         .check(b".machine.shiftLeft")
@@ -476,9 +478,10 @@ pub extern "C" fn main() -> i32 {
         )
         .unwrap();
     compiler
-        .check(include_bytes!(
-            "../../../book/src/examples/division-proof.sigmal"
-        ))
+        .add_unit(
+            "proofs",
+            include_bytes!("../../../book/src/examples/division-proof.sigmal"),
+        )
         .unwrap();
     // A different tag for Some must fail at the corresponding proof arm.
     let bad = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/bad-tag.sigmal"));
