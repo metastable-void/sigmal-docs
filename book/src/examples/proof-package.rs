@@ -96,10 +96,6 @@ impl<'a> Scope<'a> {
         usize::try_from(*n).ok().filter(|n| *n < self.visible).ok_or("family reference out of scope".into())
     }
 
-    fn all(self, items: &Item) -> Checked<()> {
-        list(items)?.iter().try_for_each(|t| self.term(t))
-    }
-
     /// Each telescope entry is in scope for the entries after it.
     fn telescope(self, items: &Item) -> Checked<Self> {
         let items = list(items)?;
@@ -123,69 +119,72 @@ impl<'a> Scope<'a> {
     }
 
     fn term(self, t: &Item) -> Checked<()> {
-        match list(t)? {
-            [Uint(0), Uint(i)] if *i < self.locals => Ok(()),
-            [Uint(0), Uint(_)] => Err("variable out of scope".into()),
-            [Uint(1), Uint(n)] if *n < self.definitions => Ok(()),
-            [Uint(1), Uint(_)] => Err("definition reference out of scope".into()),
-            [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => Ok(()),
-            [Uint(19), carrier, payload] => literal(carrier, payload),
-            // Form 20 carries a level expression. Direct numeral levels use form 2.
-            [Uint(20), level] => match list(level)? {
-                [Uint(19), ..] => Err("form 20 cannot wrap a compact literal".into()),
-                _ => self.term(level),
-            },
-            [Uint(3 | 4), domain, body] => self.term(domain).and_then(|()| self.under(1).term(body)),
-            [Uint(5), f, a] => self.term(f).and_then(|()| self.term(a)),
-            [Uint(6), ty, value, body] => {
-                self.term(ty)?;
-                self.term(value)?;
-                self.under(1).term(body)
-            }
-            [Uint(7), fields] => {
-                for (i, (_, rest)) in keyed(fields)?.into_iter().enumerate() {
-                    let [ty] = rest else { return Err("field type expected".into()) };
-                    self.under(i as u64).term(ty)?;
+        let mut pending = vec![(self, t)];
+        while let Some((scope, t)) = pending.pop() {
+            match list(t)? {
+                [Uint(0), Uint(i)] if *i < scope.locals => {}
+                [Uint(0), Uint(_)] => return Err("variable out of scope".into()),
+                [Uint(1), Uint(n)] if *n < scope.definitions => {}
+                [Uint(1), Uint(_)] => return Err("definition reference out of scope".into()),
+                [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => {}
+                [Uint(19), carrier, payload] => literal(carrier, payload)?,
+                // Form 20 carries a level expression. Direct numeral levels use form 2.
+                [Uint(20), level] => {
+                    if matches!(list(level)?, [Uint(19), ..]) {
+                        return Err("form 20 cannot wrap a compact literal".into());
+                    }
+                    pending.push((scope, level));
                 }
-                Ok(())
-            }
-            [Uint(8), ty, fields] => {
-                self.term(ty)?;
-                for (_, rest) in keyed(fields)? {
-                    let [value] = rest else { return Err("field value expected".into()) };
-                    self.term(value)?;
+                // Push children in reverse so we visit the domain before the body.
+                [Uint(3 | 4), domain, body] => pending.extend([(scope.under(1), body), (scope, domain)]),
+                [Uint(5), f, a] => pending.extend([(scope, a), (scope, f)]),
+                [Uint(6), ty, value, body] => pending.extend([(scope.under(1), body), (scope, value), (scope, ty)]),
+                [Uint(7), fields] => {
+                    for (i, (_, rest)) in keyed(fields)?.into_iter().enumerate().rev() {
+                        let [ty] = rest else { return Err("field type expected".into()) };
+                        pending.push((scope.under(i as u64), ty));
+                    }
                 }
-                Ok(())
-            }
-            [Uint(9), record, k] => key(k).and_then(|_| self.term(record)),
-            // A numeral applies one constructor to another a counted number of times.
-            [Uint(18), zero, successor, Uint(_)] => match (list(zero)?, list(successor)?) {
-                ([Uint(11), ..], [Uint(11), ..]) => self.term(zero).and_then(|()| self.term(successor)),
-                _ => Err("a numeral names two constructors".into()),
-            },
-            [Uint(10), Uint(n)] => self.family(n).map(|_| ()),
-            [Uint(11), Uint(n), k] => {
-                let family = self.families.get(self.family(n)?).ok_or("constructors are not declared yet")?;
-                let found = keyed(&family[2])?.iter().any(|c| c.0 == k);
-                if found { Ok(()) } else { Err("unknown constructor key".into()) }
-            }
-            [Uint(12), Uint(n), Uint(_), parameters, motive, branches, indices, scrutinee] => {
-                let family = self.families.get(self.family(n)?).ok_or("constructors are not declared yet")?;
-                let (constructors, branches) = (keyed(&family[2])?, keyed(branches)?);
-                // One branch for each constructor key of the family.
-                if branches.len() != constructors.len() || !constructors.iter().all(|c| branches.iter().any(|b| b.0 == c.0)) {
-                    return Err("branches do not match the constructors".into());
+                [Uint(8), ty, fields] => {
+                    for (_, rest) in keyed(fields)?.into_iter().rev() {
+                        let [value] = rest else { return Err("field value expected".into()) };
+                        pending.push((scope, value));
+                    }
+                    pending.push((scope, ty));
                 }
-                for (_, rest) in branches {
-                    let [branch] = rest else { return Err("branch expected".into()) };
-                    self.term(branch)?;
+                [Uint(9), record, k] => {
+                    key(k)?;
+                    pending.push((scope, record));
                 }
-                self.all(parameters)?;
-                self.all(indices)?;
-                self.term(motive).and_then(|()| self.term(scrutinee))
+                [Uint(18), zero, successor, Uint(_)] => match (list(zero)?, list(successor)?) {
+                    ([Uint(11), ..], [Uint(11), ..]) => pending.extend([(scope, successor), (scope, zero)]),
+                    _ => return Err("a numeral names two constructors".into()),
+                },
+                [Uint(10), Uint(n)] => { scope.family(n)?; }
+                [Uint(11), Uint(n), k] => {
+                    let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
+                    if !keyed(&family[2])?.iter().any(|c| c.0 == k) {
+                        return Err("unknown constructor key".into());
+                    }
+                }
+                [Uint(12), Uint(n), Uint(_), parameters, motive, branches, indices, scrutinee] => {
+                    let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
+                    let (constructors, branches) = (keyed(&family[2])?, keyed(branches)?);
+                    if branches.len() != constructors.len() || !constructors.iter().all(|c| branches.iter().any(|b| b.0 == c.0)) {
+                        return Err("branches do not match the constructors".into());
+                    }
+                    pending.extend([(scope, scrutinee), (scope, motive)]);
+                    pending.extend(list(indices)?.iter().rev().map(|t| (scope, t)));
+                    pending.extend(list(parameters)?.iter().rev().map(|t| (scope, t)));
+                    for (_, rest) in branches.into_iter().rev() {
+                        let [branch] = rest else { return Err("branch expected".into()) };
+                        pending.push((scope, branch));
+                    }
+                }
+                _ => return Err("unknown term form".into()),
             }
-            _ => Err("unknown term form".into()),
         }
+        Ok(())
     }
 }
 
@@ -253,8 +252,15 @@ fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
     Ok(Package { profile: profile.to_owned(), families: seen, definitions: bodies, claim: claim.clone(), evidence: evidence.clone() })
 }
 
-fn node(form: u64, fields: Vec<Item>) -> Item {
-    Array([vec![Uint(form)], fields].concat())
+// The fixture generators edit the fields of a known array.
+fn unpack(mut item: Item) -> Vec<Item> {
+    let Array(fields) = &mut item else { unreachable!() };
+    std::mem::take(fields)
+}
+
+fn node(form: u64, mut fields: Vec<Item>) -> Item {
+    fields.insert(0, Uint(form));
+    Array(fields)
 }
 
 fn sha256(input: &[u8]) -> [u8; 32] {
@@ -339,51 +345,82 @@ fn missing_site(slot: u64) -> String {
     format!("missing local site identity for slot {slot}, so replay is incomplete")
 }
 
-fn linked_key(k: &Item) -> Checked<Item> {
+fn linked_key(k: &Item) -> Checked<()> {
     match list(key(k)?)? {
         [Uint(3), Uint(slot)] => Err(missing_site(*slot)),
-        _ => Ok(k.clone()),
+        _ => Ok(()),
     }
 }
 
 /// Rewrites a term's own and imported references to positions in the linked lists.
 fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
-    let go = |t: &Item| relink(t, own, imports);
-    let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
-    let entries = |items: &Item| -> Checked<Item> {
-        let entry = |e: &Item| match list(e)? {
-            [k, t] => Ok(Array(vec![linked_key(k)?, go(t)?])),
-            _ => Err("keyed entry expected".to_string()),
+    fn items(t: &mut Item) -> Checked<&mut [Item]> {
+        match t {
+            Array(fields) => Ok(fields),
+            _ => Err("array expected".into()),
+        }
+    }
+    fn entries<'a>(fields: &'a mut Item, pending: &mut Vec<&'a mut Item>) -> Checked<()> {
+        for entry in items(fields)?.iter_mut().rev() {
+            let [k, value] = items(entry)? else { return Err("keyed entry expected".into()) };
+            linked_key(k)?;
+            pending.push(value);
+        }
+        Ok(())
+    }
+
+    let mut result = t.clone();
+    let mut pending = vec![&mut result];
+    while let Some(term) = pending.pop() {
+        let Array(fields) = term else { return Err("array expected".into()) };
+        // Once we select a base, an imported reference has the same shape as a local one.
+        let base = if let [Uint(form @ 14..=17), Uint(i), ..] = fields.as_slice() {
+            let base = usize::try_from(*i).ok().and_then(|n| imports.get(n)).ok_or("import reference out of scope")?;
+            fields[0] = Uint(match form { 14 => 10, 15 => 11, 16 => 1, _ => 12 });
+            fields.remove(1);
+            *base
+        } else {
+            own
         };
-        Ok(Array(list(items)?.iter().map(entry).collect::<Checked<_>>()?))
-    };
-    let import = |i: &u64| usize::try_from(*i).ok().and_then(|n| imports.get(n)).copied()
-        .ok_or_else(|| "import reference out of scope".to_string());
-    let family = |b: Base, n: &u64| if *n < b.families { Ok(Uint(b.family + n)) } else { Err("family reference out of scope".to_string()) };
-    let eliminator = |f: Item, rest: &[Item]| -> Checked<Item> {
-        let [level, parameters, motive, branches, indices, scrutinee] = rest else { return Err("eliminator expected".into()) };
-        Ok(node(12, vec![f, level.clone(), each(parameters)?, go(motive)?, entries(branches)?, each(indices)?, go(scrutinee)?]))
-    };
-    Ok(match list(t)? {
-        [Uint(0 | 2), _] => t.clone(),
-        [Uint(13), Uint(slot)] => return Err(missing_site(*slot)),
-        [Uint(19), ..] => t.clone(),
-        [Uint(1), Uint(n)] if *n < own.definitions => node(1, vec![Uint(own.definition + n)]),
-        [Uint(16), Uint(i), Uint(n)] if *n < import(i)?.definitions => node(1, vec![Uint(import(i)?.definition + n)]),
-        [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),
-        [Uint(form @ (3 | 4 | 5 | 6 | 20)), rest @ ..] => node(*form, rest.iter().map(go).collect::<Checked<_>>()?),
-        [Uint(7), fields] => node(7, vec![entries(fields)?]),
-        [Uint(8), ty, fields] => node(8, vec![go(ty)?, entries(fields)?]),
-        [Uint(9), record, k] => node(9, vec![go(record)?, linked_key(k)?]),
-        [Uint(18), zero, successor, n] => node(18, vec![go(zero)?, go(successor)?, n.clone()]),
-        [Uint(10), Uint(n)] => node(10, vec![family(own, n)?]),
-        [Uint(11), Uint(n), k] => node(11, vec![family(own, n)?, linked_key(k)?]),
-        [Uint(12), Uint(n), rest @ ..] => eliminator(family(own, n)?, rest)?,
-        [Uint(14), Uint(i), Uint(n)] => node(10, vec![family(import(i)?, n)?]),
-        [Uint(15), Uint(i), Uint(n), k] => node(11, vec![family(import(i)?, n)?, linked_key(k)?]),
-        [Uint(17), Uint(i), Uint(n), rest @ ..] => eliminator(family(import(i)?, n)?, rest)?,
-        _ => return Err("unknown term form".into()),
-    })
+        match fields.as_mut_slice() {
+            [Uint(0 | 2), _] | [Uint(19), ..] => {}
+            [Uint(13), Uint(slot)] => return Err(missing_site(*slot)),
+            [Uint(1), Uint(n)] if *n < base.definitions => *n += base.definition,
+            [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),
+            [Uint(3 | 4 | 5 | 6 | 20), rest @ ..] => pending.extend(rest.iter_mut().rev()),
+            [Uint(7), fields] => entries(fields, &mut pending)?,
+            [Uint(8), ty, fields] => {
+                entries(fields, &mut pending)?;
+                pending.push(ty);
+            }
+            [Uint(9), record, k] => {
+                linked_key(k)?;
+                pending.push(record);
+            }
+            [Uint(18), zero, successor, _] => pending.extend([successor, zero]),
+            [Uint(form @ (10..=12)), Uint(n), rest @ ..] => {
+                if *n >= base.families {
+                    return Err("family reference out of scope".into());
+                }
+                *n += base.family;
+                match (*form, rest) {
+                    (10, []) => {}
+                    (11, [k]) => linked_key(k)?,
+                    (12, [_, parameters, motive, branches, indices, scrutinee]) => {
+                        pending.push(scrutinee);
+                        pending.extend(items(indices)?.iter_mut().rev());
+                        entries(branches, &mut pending)?;
+                        pending.push(motive);
+                        pending.extend(items(parameters)?.iter_mut().rev());
+                    }
+                    (12, _) => return Err("eliminator expected".into()),
+                    _ => return Err("unknown term form".into()),
+                }
+            }
+            _ => return Err("unknown term form".into()),
+        }
+    }
+    Ok(result)
 }
 
 impl Linked {
@@ -402,7 +439,8 @@ impl Linked {
             let mut relinked = Vec::new();
             for constructor in list(constructors)? {
                 let [k, fields, result] = list(constructor)? else { return Err("constructor expected".into()) };
-                relinked.push(Array(vec![linked_key(k)?, each(fields)?, go(result)?]));
+                linked_key(k)?;
+                relinked.push(Array(vec![k.clone(), each(fields)?, go(result)?]));
             }
             self.families.push(Array(vec![each(binders)?, go(result)?, Array(relinked)]));
         }
@@ -475,7 +513,7 @@ fn numeral_identity(n: u64) -> Vec<u8> {
             _ => item.clone(),
         }
     }
-    let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+    let mut package = unpack(decode(&closed_identity()).unwrap());
     let constructor = |name: &str| node(11, vec![Uint(0), Array(vec![Uint(0), Text(name.into())])]);
     let numeral = node(18, vec![constructor("Zero"), constructor("Next"), Uint(n)]);
     for part in &mut package[6..8] {
@@ -498,7 +536,7 @@ fn bytes(item: &Item) -> Vec<u8> {
 
 /// The closed identity proof as a library package and a client that imports it.
 fn split_identity() -> (Vec<u8>, Vec<u8>) {
-    let Array(mut library) = decode(&closed_identity()).unwrap() else { unreachable!() };
+    let mut library = unpack(decode(&closed_identity()).unwrap());
     // The library proves only that the first universe has a type.
     (library[6], library[7]) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
     let mut base = Vec::new();
@@ -574,49 +612,77 @@ fn render_term(t: &Item, slots: &[Item], locals: u64, syntax: Syntax) -> Checked
 fn print_term(
     t: &Item, slots: &[Item], locals: u64, syntax: Syntax, depth: u32, left: &mut u64,
 ) -> Checked<String> {
-    let depth = depth.checked_sub(1).ok_or(PRINT_EXHAUSTED)?;
-    let cost = match list(t)? {
-        [Uint(18), _, _, Uint(n)] if *n <= EXPANSION_LIMIT => 1 + n,
-        _ => 1,
-    };
-    *left = left.checked_sub(cost).ok_or(PRINT_EXHAUSTED)?;
+    enum Step<'a> {
+        Emit(&'a Item, u64, u32),
+        Close,
+    }
+    use Step::*;
     let prefix = if matches!(syntax, Syntax::Package) { "Wire." } else { "" };
-    let global = |wanted: &Item| -> Checked<String> {
-        let level = slots.iter().position(|key| key == wanted).ok_or("reference without a slot")?;
-        if matches!(syntax, Syntax::Package) {
-            return Ok(format!("(Wire.global {level})"));
+    let mut pending = vec![Emit(t, locals, depth)];
+    let mut out = String::new();
+    while let Some(step) = pending.pop() {
+        let Emit(t, locals, depth) = step else {
+            out.push(')');
+            continue;
+        };
+        let depth = depth.checked_sub(1).ok_or(PRINT_EXHAUSTED)?;
+        let cost = match list(t)? {
+            // One visit here, one per application, and the two constructor references.
+            [Uint(18), _, _, Uint(n)] if *n <= EXPANSION_LIMIT => 3 + n,
+            _ => 1,
+        };
+        *left = left.checked_sub(cost).ok_or(PRINT_EXHAUSTED)?;
+        let global = |wanted: &Item| -> Checked<String> {
+            let level = slots.iter().position(|key| key == wanted).ok_or("reference without a slot")?;
+            if matches!(syntax, Syntax::Package) {
+                return Ok(format!("(Wire.global {level})"));
+            }
+            Ok(format!("(var {})", locals + (slots.len() - 1 - level) as u64))
+        };
+        if !out.is_empty() { out.push(' '); }
+        let child = |t| Emit(t, locals, depth);
+        let under = |t| Emit(t, locals + 1, depth);
+        match list(t)? {
+            [Uint(0), Uint(i)] => out += &format!("({prefix}var {i})"),
+            [Uint(2), Uint(l)] => out += &format!("({prefix}U {l})"),
+            [Uint(3), domain, codomain] => {
+                out += &format!("({prefix}Pi");
+                pending.extend([Close, under(codomain), child(domain)]);
+            }
+            [Uint(4), domain, body] => match syntax {
+                Syntax::Package => {
+                    out += "(Wire.Lam";
+                    pending.extend([Close, under(body), child(domain)]);
+                }
+                Syntax::Tele if list(body)? == [Uint(0), Uint(0)] => {
+                    out += "(teleIdentity";
+                    pending.extend([Close, child(domain)]);
+                }
+                _ => return Err("lambda outside the fixture, so replay is incomplete".into()),
+            },
+            [Uint(5), f, a] => {
+                out += &format!("({prefix}App");
+                pending.extend([Close, child(a), child(f)]);
+            }
+            [Uint(6), ty, value, body] => {
+                out += &format!("({prefix}Let");
+                pending.extend([Close, under(body), child(value), child(ty)]);
+            }
+            [Uint(1 | 10 | 11), ..] => out += &global(t)?,
+            [Uint(18), zero, successor, Uint(n)] if *n <= EXPANSION_LIMIT => {
+                if depth == 0 { return Err(PRINT_EXHAUSTED.into()); }
+                let open = format!("({prefix}App {} ", global(successor)?);
+                for _ in 0..*n { out += &open; }
+                out += &global(zero)?;
+                for _ in 0..*n { out.push(')'); }
+            }
+            [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
+            [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
+            [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
+            _ => return Err("form without a replay spelling, so replay is incomplete".into()),
         }
-        Ok(format!("(var {})", locals + (slots.len() - 1 - level) as u64))
-    };
-    let mut emit = |t, locals| print_term(t, slots, locals, syntax, depth, left);
-    Ok(match list(t)? {
-        [Uint(0), Uint(i)] => format!("({prefix}var {i})"),
-        [Uint(2), Uint(l)] => format!("({prefix}U {l})"),
-        [Uint(3), domain, codomain] => format!("({prefix}Pi {} {})",
-            emit(domain, locals)?, emit(codomain, locals + 1)?),
-        [Uint(4), domain, body] => match syntax {
-            Syntax::Package => format!("({prefix}Lam {} {})", emit(domain, locals)?, emit(body, locals + 1)?),
-            Syntax::Tele if list(body)? == [Uint(0), Uint(0)] =>
-                format!("(teleIdentity {})", emit(domain, locals)?),
-            _ => return Err("lambda outside the fixture, so replay is incomplete".into()),
-        },
-        [Uint(5), f, a] => format!("({prefix}App {} {})", emit(f, locals)?, emit(a, locals)?),
-        [Uint(6), ty, value, body] => format!("({prefix}Let {} {} {})",
-            emit(ty, locals)?, emit(value, locals)?, emit(body, locals + 1)?),
-        [Uint(1 | 10 | 11), ..] => global(t)?,
-        [Uint(18), zero, successor, Uint(n)] if *n <= EXPANSION_LIMIT => {
-            let open = format!("({prefix}App {} ", emit(successor, locals)?);
-            let mut out = String::new();
-            for _ in 0..*n { out.push_str(&open); }
-            out.push_str(&emit(zero, locals)?);
-            for _ in 0..*n { out.push(')'); }
-            out
-        }
-        [Uint(18), ..] => return Err("the numeral is too large to expand here, so replay is incomplete".into()),
-        [Uint(19), ..] => return Err("the replay model has no carriers, so replay is incomplete".into()),
-        [Uint(20), ..] => return Err("the replay model requires a numeral level, so replay is incomplete".into()),
-        _ => return Err("form without a replay spelling, so replay is incomplete".into()),
-    })
+    }
+    Ok(out)
 }
 
 // Tele's header follows Nat, Zero and S. The assumed split is [u | len].
@@ -634,15 +700,30 @@ fn header_level(input: &[u8]) -> Checked<String> {
 
 // Keep the compact payload until Agda resolves the carrier and expands the numeral.
 fn level_fragment(t: &Item) -> Checked<String> {
-    Ok(match list(t)? {
-        [Uint(5), f, a] => format!("(H.apply {} {})", level_fragment(f)?, level_fragment(a)?),
-        [Uint(6), ty, value, body] => format!("(H.bindAt {} {} {})",
-            level_fragment(ty)?, level_fragment(value)?, level_fragment(body)?),
-        [Uint(19), carrier, Uint(n)] if list(carrier)? == [Uint(0)] && *n <= EXPANSION_LIMIT =>
-            format!("(H.numeral {n})"),
-        [Uint(19), ..] => return Err("literal outside the header fixture, so replay is incomplete".into()),
-        _ => format!("(H.ordinary {})", agda_term(t, &[], 0)?),
-    })
+    let mut out = String::new();
+    let mut pending = vec![Some(t)];
+    while let Some(step) = pending.pop() {
+        let Some(t) = step else {
+            out.push(')');
+            continue;
+        };
+        if !out.is_empty() { out.push(' '); }
+        match list(t)? {
+            [Uint(5), f, a] => {
+                out += "(H.apply";
+                pending.extend([None, Some(a), Some(f)]);
+            }
+            [Uint(6), ty, value, body] => {
+                out += "(H.bindAt";
+                pending.extend([None, Some(body), Some(value), Some(ty)]);
+            }
+            [Uint(19), carrier, Uint(n)] if list(carrier)? == [Uint(0)] && *n <= EXPANSION_LIMIT =>
+                out += &format!("(H.numeral {n})"),
+            [Uint(19), ..] => return Err("literal outside the header fixture, so replay is incomplete".into()),
+            _ => out += &format!("(H.ordinary {})", agda_term(t, &[], 0)?),
+        }
+    }
+    Ok(out)
 }
 
 // An open family fragment. The ambient binders are Nat, Zero and S, oldest first.
@@ -699,10 +780,12 @@ fn successor_level(i: u8) -> Checked<String> {
 const MISSING_BODY: &str = "opaque definition supplies no evidence for closed replay under first";
 
 fn telescope(binders: &[Item], result: &Item, slots: &[Item], locals: u64) -> Checked<String> {
-    Ok(match binders {
-        [] => format!("(result {})", agda_term(result, slots, locals)?),
-        [first, rest @ ..] => format!("(bind {} {})", agda_term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
-    })
+    let mut out = String::new();
+    for (i, ty) in binders.iter().enumerate() {
+        out += &format!("(bind {} ", agda_term(ty, slots, locals + i as u64)?);
+    }
+    let result = agda_term(result, slots, locals + binders.len() as u64)?;
+    Ok(format!("{out}(result {result}){}", ")".repeat(binders.len())))
 }
 
 fn agda_families(p: &Package) -> Checked<(String, Vec<Item>)> {
@@ -894,8 +977,8 @@ fn literal_checks() -> String {
 // The root keeps its own claim and evidence, and every imported declaration.
 fn import_checks() {
     let (base, client) = split_identity();
-    let Array(mut lib) = decode(&base).unwrap() else { unreachable!() };
-    let Array(mut root) = decode(&client).unwrap() else { unreachable!() };
+    let mut lib = unpack(decode(&base).unwrap());
+    let mut root = unpack(decode(&client).unwrap());
     let pin = |root: &[Item], source: &[u8]| {
         let mut pinned = root.to_vec();
         pinned[3] = Array(vec![Bytes(sha256(source).to_vec())]);
@@ -927,7 +1010,7 @@ fn import_checks() {
         emit(name, &joined);
     };
     unused("unused", &base);
-    let Array(changed) = decode(&identity_with_domain(1)).unwrap() else { unreachable!() };
+    let changed = unpack(decode(&identity_with_domain(1)).unwrap());
     // Use the definition's type and lambda directly, with no declarations in scope.
     for (name, package) in [("direct", &lib), ("wrongDomain", &changed)] {
         let mut bare = package[..4].to_vec();
@@ -1070,7 +1153,7 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--premise-checks") {
         // P n = Same Unary Zero n. Export (n : Unary) -> (Unary -> P n) -> P n.
-        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let mut package = unpack(decode(&closed_identity()).unwrap());
         let var = |i| node(0, vec![Uint(i)]);
         let unary = node(10, vec![Uint(0)]);
         let zero = node(11, vec![Uint(0), node(0, vec![Text("Zero".into())])]);
@@ -1292,7 +1375,7 @@ mod tests {
     #[cfg_attr(test, test)]
     #[cfg_attr(proof_positions_wasm, no_mangle)]
     fn direct_evidence_under_a_binder() {
-        let Array(mut p) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let mut p = unpack(decode(&closed_identity()).unwrap());
         let unary = node(10, vec![Uint(0)]);
         let zero = node(11, vec![Uint(0), node(0, vec![Text("Zero".into())])]);
         p[6] = node(3, vec![unary.clone(), unary.clone()]);
@@ -1357,7 +1440,7 @@ mod tests {
         let large = numeral_identity(u64::MAX);
         assert_eq!(large.len(), numeral_identity(3).len() + 3 * 8);
         assert!(to_agda(&read(&large).unwrap()).unwrap_err().contains("incomplete"));
-        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let mut package = unpack(decode(&closed_identity()).unwrap());
         let unary = node(10, vec![Uint(0)]);
         package[7] = node(18, vec![unary.clone(), unary, Uint(1)]);
         assert!(read(&bytes(&Array(package))).unwrap_err().contains("two constructors"));
@@ -1366,7 +1449,7 @@ mod tests {
     // Reading validates the evidence's encoding and scope without checking its type.
     #[cfg(test)]
     fn with_evidence(term: Item) -> Checked<Package> {
-        let Array(mut package) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let mut package = unpack(decode(&closed_identity()).unwrap());
         package[7] = term.clone();
         let parsed = read(&bytes(&Array(package)))?;
         assert_eq!(bytes(&parsed.evidence), bytes(&term));
@@ -1524,7 +1607,7 @@ mod tests {
         let arrow = node(3, vec![var(0), var(1)]);
         assert!(read(local(var(3), arrow, var(4))).unwrap()
             .ends_with("(H.Tele.letAt (var 3) (Pi (var 0) (var 1)) (var 4))"));
-        let Array(mut family) = example_u else { unreachable!() };
+        let mut family = unpack(example_u);
         let Array(constructors) = &mut family[2] else { unreachable!() };
         let entries = |cs| Array(vec![Array(vec![var(2), var(3)]), node(20, vec![var(1)]), Array(cs)]);
         let end = constructors[0].clone();
@@ -1547,7 +1630,6 @@ mod tests {
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    #[cfg(test)]
     fn package_bytes(
         imports: &[&[u8]], families: Vec<Item>, definitions: Vec<Item>, claim: Item, proof: Item,
     ) -> Vec<u8> {
@@ -1631,6 +1713,77 @@ mod tests {
         link(&client(u(0)), &resolve).unwrap();
     }
 
+    #[cfg_attr(test, test)]
+    #[cfg_attr(proof_positions_wasm, no_mangle)]
+    fn nested_package() {
+        // The outer package and innermost reference each use one array.
+        let u = |i| node(2, vec![Uint(i)]);
+        let defs = || vec![Array(vec![u(1), u(0)])];
+        let library = package_bytes(&[], vec![], defs(), u(1), u(0));
+        let nested = |mut body| {
+            for _ in 0..DEPTH_LIMIT - 2 {
+                body = node(6, vec![u(1), u(0), body]);
+            }
+            body
+        };
+        let reference = node(16, vec![Uint(0), Uint(0)]);
+        let root = package_bytes(&[&library], vec![], vec![], u(1), nested(reference));
+        let joined = link(&root, &|_| Some(library.clone())).unwrap();
+        let expected = package_bytes(&[], vec![], defs(), u(1), nested(node(1, vec![Uint(0)])));
+        assert_eq!(joined, expected);
+        assert_eq!(to_agda(&read(&joined).unwrap()).unwrap_err(), PRINT_EXHAUSTED);
+
+        // Across all those binders the oldest local is still in scope.
+        let local = |i| package_bytes(&[], vec![], vec![], u(1), nested(node(0, vec![Uint(i)])));
+        let count = (DEPTH_LIMIT - 2) as u64;
+        read(&local(count - 1)).unwrap();
+        assert_eq!(read(&local(count)).unwrap_err(), "variable out of scope");
+        assert_eq!(level_fragment(&nested(u(0))).unwrap().matches("H.bindAt").count(), count as usize);
+    }
+
+    #[test]
+    fn array_nesting_and_lengths() {
+        let mut input = vec![0x81; DEPTH_LIMIT];
+        input.push(0);
+        assert_eq!(bytes(&decode(&input).unwrap()), input);
+        input.pop();
+        *input.last_mut().unwrap() = 0x80;
+        assert_eq!(bytes(&decode(&input).unwrap()), input);
+        input.insert(0, 0x81);
+        assert!(decode(&input).unwrap_err().contains("incomplete"));
+
+        // A malformed last item still has a complete, deeply nested sibling to drop.
+        input.remove(0);
+        input[0] = 0x82;
+        input.push(0xff);
+        assert!(decode(&input).unwrap_err().contains("reserved"));
+        let mut huge = vec![0x9b];
+        huge.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert_eq!(decode(&huge).unwrap_err(), "truncated input");
+    }
+
+    #[test]
+    fn malformed_import_before_scope_checking() {
+        // The linker sees the malformed variable before checking its index.
+        let mut index = Uint(0);
+        for _ in 0..DEPTH_LIMIT - 2 {
+            index = Array(vec![index]);
+        }
+        let u = |i| node(2, vec![Uint(i)]);
+        let bad = package_bytes(&[], vec![], vec![], node(0, vec![index]), u(0));
+        let root = package_bytes(&[&bad], vec![], vec![], u(1), u(0));
+        assert_eq!(link(&root, &|_| Some(bad.clone())).unwrap_err(), "unknown term form");
+    }
+
+    #[test]
+    fn flat_telescope() {
+        let slot = node(1, vec![Uint(0)]);
+        let fields = vec![slot.clone(); 8192];
+        let printed = telescope(&fields, &slot, std::slice::from_ref(&slot), 3).unwrap();
+        assert!(printed.starts_with("(bind (var 3) (bind (var 4) "));
+        assert!(printed.ends_with(&format!("(result (var 8195)){}", ")".repeat(fields.len()))));
+    }
+
     #[test]
     fn long_chain_of_shallow_packages() {
         let kind = || node(2, vec![Uint(1)]);
@@ -1663,17 +1816,17 @@ mod tests {
         assert_eq!(to_agda(&read(&linked).unwrap()).unwrap(), whole);
         assert!(link(&client, &store(vec![])).unwrap_err().contains("replay is incomplete"));
         // Only the client's claim survives linking, but the digest covers the entire library.
-        let Array(mut other) = decode(&base).unwrap() else { unreachable!() };
+        let mut other = unpack(decode(&base).unwrap());
         (other[6], other[7]) = (node(2, vec![Uint(2)]), node(2, vec![Uint(1)]));
         let other = bytes(&Array(other));
         assert!(link(&client, &|_| Some(other.clone())).unwrap_err().contains("digest differs"));
-        let Array(mut updated) = decode(&client).unwrap() else { unreachable!() };
+        let mut updated = unpack(decode(&client).unwrap());
         updated[3] = Array(vec![Bytes(sha256(&other).to_vec())]);
         assert_eq!(link(&bytes(&Array(updated)), &store(vec![other])).unwrap(), linked);
 
         // A library that makes identity opaque has another digest.
         let changed: Vec<u8> = {
-            let Array(mut p) = decode(&base).unwrap() else { unreachable!() };
+            let mut p = unpack(decode(&base).unwrap());
             let Array(defs) = &mut p[5] else { unreachable!() };
             defs[0] = Array(vec![list(&defs[0]).unwrap()[0].clone()]);
             bytes(&Array(p))
@@ -1688,7 +1841,7 @@ mod tests {
         let unary = |i| node(14, vec![Uint(i), Uint(0)]);
         // Link against the new digest. The second client would check with just
         // the signature if the printer silently trusted the missing body.
-        let Array(mut repinned) = decode(&client).unwrap() else { unreachable!() };
+        let mut repinned = unpack(decode(&client).unwrap());
         repinned[3] = Array(vec![Bytes(sha256(&changed).to_vec())]);
         let f = node(16, vec![Uint(0), Uint(0)]);
         let z = node(15, vec![Uint(0), Uint(0), node(0, vec![Text("Zero".into())])]);
@@ -1707,7 +1860,7 @@ mod tests {
             (7, node(19, vec![Array(vec![Uint(6)]), Bytes(vec![1])])),
             (7, node(12, vec![Uint(0), Uint(0), Array(vec![]), small.clone(), Array(vec![]), Array(vec![]), small.clone()])),
         ] {
-            let Array(mut library) = decode(&base).unwrap() else { unreachable!() };
+            let mut library = unpack(decode(&base).unwrap());
             library[i] = term;
             let bad = bytes(&Array(library));
             let reason = read(&bad).unwrap_err();
@@ -1750,7 +1903,7 @@ mod tests {
     #[cfg_attr(proof_positions_wasm, no_mangle)]
     fn profile_and_import_positions() {
         let (base, client) = split_identity();
-        let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
+        let mut p = unpack(decode(&client).unwrap());
         let from_base = |_: &[u8]| Some(base.clone());
         assert_eq!(link(&client, &from_base).unwrap(), closed_identity());
         p[2] = Text(String::new());
@@ -1763,7 +1916,7 @@ mod tests {
         p[7] = node(14, vec![Uint(1 << 32), Uint(0)]);
         assert_eq!(link(&bytes(&Array(p.clone())), &from_base).unwrap_err(), "import reference out of scope");
 
-        let Array(mut own) = decode(&base).unwrap() else { unreachable!() };
+        let mut own = unpack(decode(&base).unwrap());
         own[7] = node(10, vec![Uint(0)]);
         read(&bytes(&Array(own.clone()))).unwrap();
         own[7] = node(10, vec![Uint(1 << 32)]);
@@ -1781,7 +1934,7 @@ mod tests {
 
     #[test]
     fn replay_requires_the_named_profile() {
-        let Array(mut p) = decode(&closed_identity()).unwrap() else { unreachable!() };
+        let mut p = unpack(decode(&closed_identity()).unwrap());
         p[2] = Text("second".into());
         let other = read(&bytes(&Array(p))).unwrap();
         assert!(to_agda(&other).unwrap_err().contains("profile"));
@@ -1790,7 +1943,7 @@ mod tests {
     #[test]
     fn site_numbers_alone_cannot_identify_local_symbols() {
         let (base, client) = split_identity();
-        let Array(mut p) = decode(&client).unwrap() else { unreachable!() };
+        let mut p = unpack(decode(&client).unwrap());
         let local = Array(vec![Uint(3), Uint(42)]);
         let field = Array(vec![local.clone(), node(2, vec![Uint(0)])]);
         let family = node(14, vec![Uint(0), Uint(0)]);
@@ -1809,7 +1962,7 @@ mod tests {
     #[test]
     fn records_and_eliminators() {
         let families = closed_identity();
-        let Array(mut package) = decode(&families).unwrap() else { unreachable!() };
+        let mut package = unpack(decode(&families).unwrap());
         let text = |s: &str| Array(vec![Uint(0), Text(s.into())]);
         let (var, unary) = (|i| node(0, vec![Uint(i)]), node(10, vec![Uint(0)]));
         let entries = |items: Vec<(&str, Item)>| Array(items.into_iter().map(|(k, t)| Array(vec![text(k), t])).collect());

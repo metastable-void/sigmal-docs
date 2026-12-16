@@ -623,7 +623,15 @@ The Agda checker receives terms from the Rust reader. A verdict about the origin
 
 The fixture handles definitions, the claim and the evidence in the finite function fragment. The family, record and open-level fixtures cover narrower cases. An unsupported form, a missing [definition body](#when-a-library-omits-a-definitions-body) or an exhausted allowance leaves replay incomplete. A failed typing judgment rejects the package.
 
-The reader allows 128 nested calls and 262,144 term visits per printed term, including a visit for each expanded numeral application. The checker gives [each normalization request](core/kernel.md#checking-raw-input) its own reduction allowance. Reconstructing a nested lambda can check the surrounding context again. Neither limit bounds the total work.
+#### How deep a package can the fixture read?
+
+The [CBOR reader](../examples/cbor-items.rs) allows 4,096 arrays on a path, counting the outer package and any empty array at the end. Each child needs at least one byte. If an array declares more children than there are bytes left in the input, the reader reports truncation before allocating space for the children. If the next array exceeds the nesting allowance, the check is incomplete. Version 1 sets no limit on nesting.
+
+Linking leaves the depth of each surviving term unchanged. It rewrites references in place and appends declarations to flat lists. The [package test](../examples/proof-package.rs) places an imported definition reference under 4,094 local bindings. The package, the bindings and the reference use all 4,096 arrays. The linker must produce the same bytes as a package with the definition in place and a local definition reference at the bottom. Replacing the reference with variable 4,093 selects the oldest binder. Variable 4,094 is out of scope.
+
+The printer stops earlier. For each term it translates for Agda, the printer allows 128 terms along a path and 262,144 visits in all. Printing a numeral counts the numeral, both constructor references and each expanded application. The deeply nested package passes linking and scope checking but exhausts the printer’s allowance. Its typing judgment remains open.
+
+The checker gives [each normalization request](core/kernel.md#checking-raw-input) its own reduction allowance. Reconstructing a nested lambda can check the surrounding context again. These allowances do not bound the total work.
 
 For example, define `D₀ = U 0` and `Dᵢ₊₁ = Dᵢ -> Dᵢ`. A [557-byte test package](../examples/proof-package.rs) claims `D₄₀` and supplies the identity function on `D₃₉`. The reader prints 40 products, each referring twice to the previous definition. Expanding `D₄₀` as a tree would create 2⁴⁰ occurrences of `U 0`. The test stops at the reader. A checker can share subterms or delay substitutions if it preserves binder scope and conversion. If it cannot finish within its resources, it must leave the check incomplete.
 
@@ -684,7 +692,7 @@ Each output is 134 bytes. The first SHA-256 digest below identifies the output w
 a6ef5d6818b0d1fb832b5a4aa60f41bba473c7f64f28e77cc440056645041d00
 ```
 
-The Rust fixture keeps the current import path on an explicit stack. It releases each decoded package after placing its declarations and saving its claim and evidence for scope checking. A test links a chain of 4,096 imports. Decoding nested terms within a package still uses recursion.
+The Rust fixture keeps the current import path on an explicit stack. It releases each decoded package after placing its declarations and saving its claim and evidence for scope checking. A test links a chain of 4,096 imports. The reader uses separate stacks for [nested terms within a package](#how-deep-a-package-can-the-fixture-read).
 
 #### A constructor field that uses an imported type
 

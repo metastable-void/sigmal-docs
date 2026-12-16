@@ -78,8 +78,8 @@ fn row(k: Item, t: Item) -> Item {
 
 pub(super) fn checks() {
     let (base, root) = split_identity();
-    let Array(mut library) = decode(&base).unwrap() else { unreachable!() };
-    let Array(mut client) = decode(&root).unwrap() else { unreachable!() };
+    let mut library = unpack(decode(&base).unwrap());
+    let mut client = unpack(decode(&root).unwrap());
     let var = |i| node(0, vec![Uint(i)]);
     let n = node(10, vec![Uint(0)]);
     let z = node(11, vec![Uint(0), label("Zero")]);

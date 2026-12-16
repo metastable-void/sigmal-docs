@@ -1,5 +1,5 @@
-// Deterministic CBOR items shared by the package and layout fixtures.
-#[derive(Clone, Debug, PartialEq)]
+// Deterministic CBOR items shared by the proof, layout and binding fixtures.
+#[derive(Debug, PartialEq)]
 enum Item {
     Uint(u64),
     Bytes(Vec<u8>),
@@ -9,8 +9,47 @@ enum Item {
 #[allow(unused_imports)]
 use Item::{Array, Bytes, Text, Uint};
 
+// A rejected package can already contain a complete, deeply nested child.
+// Empty each array before Rust drops it, including on error paths.
+impl Drop for Item {
+    fn drop(&mut self) {
+        let Array(children) = self else { return };
+        let mut pending = std::mem::take(children);
+        while let Some(mut child) = pending.pop() {
+            if let Array(items) = &mut child {
+                pending.append(items);
+            }
+        }
+    }
+}
+
+impl Clone for Item {
+    fn clone(&self) -> Item {
+        fn shallow(item: &Item) -> Item {
+            match item {
+                Uint(n) => Uint(*n),
+                Text(s) => Text(s.clone()),
+                Bytes(b) => Bytes(b.clone()),
+                Array(items) => Array(Vec::with_capacity(items.len())),
+            }
+        }
+        let mut copy = shallow(self);
+        let (Array(items), Array(children)) = (self, &mut copy) else { return copy };
+        let mut pending = vec![(items, children)];
+        while let Some((items, children)) = pending.pop() {
+            children.extend(items.iter().map(shallow));
+            for (from, to) in items.iter().zip(children) {
+                if let (Array(src), Array(dst)) = (from, to) {
+                    pending.push((src, dst));
+                }
+            }
+        }
+        copy
+    }
+}
+
 type Checked<T> = Result<T, String>;
-const DEPTH_LIMIT: u32 = 4096;
+const DEPTH_LIMIT: usize = 4096;
 
 fn encode(item: &Item, out: &mut Vec<u8>) {
     // Deterministic CBOR: the shortest head and a definite length.
@@ -26,29 +65,34 @@ fn encode(item: &Item, out: &mut Vec<u8>) {
         out.push(major << 5 | info);
         out.extend_from_slice(tail);
     }
-    match item {
-        Uint(n) => head(0, *n, out),
-        Bytes(b) => {
-            head(2, b.len() as u64, out);
-            out.extend_from_slice(b);
-        }
-        Text(t) => {
-            head(3, t.len() as u64, out);
-            out.extend_from_slice(t.as_bytes());
-        }
-        Array(items) => {
-            head(4, items.len() as u64, out);
-            items.iter().for_each(|i| encode(i, out));
+    let mut pending = vec![item];
+    while let Some(item) = pending.pop() {
+        match item {
+            Uint(n) => head(0, *n, out),
+            Bytes(b) => {
+                head(2, b.len() as u64, out);
+                out.extend_from_slice(b);
+            }
+            Text(t) => {
+                head(3, t.len() as u64, out);
+                out.extend_from_slice(t.as_bytes());
+            }
+            Array(items) => {
+                head(4, items.len() as u64, out);
+                pending.extend(items.iter().rev());
+            }
         }
     }
 }
 
-fn decode(input: &[u8]) -> Checked<Item> {
-    fn item(input: &mut &[u8], depth: u32) -> Checked<Item> {
+fn decode(mut input: &[u8]) -> Checked<Item> {
+    // Each frame holds a declared length and the children actually read.
+    let mut arrays: Vec<(usize, Vec<Item>)> = Vec::new();
+    'read: loop {
         let mut take = |n: u64| -> Checked<&[u8]> {
             let n = usize::try_from(n).ok().filter(|n| *n <= input.len()).ok_or("truncated input")?;
             let (head, rest) = input.split_at(n);
-            *input = rest;
+            input = rest;
             Ok(head)
         };
         let first = take(1)?[0];
@@ -67,18 +111,33 @@ fn decode(input: &[u8]) -> Checked<Item> {
             }
             _ => return Err("indefinite or reserved length".into()),
         };
-        Ok(match first >> 5 {
+        let mut value = match first >> 5 {
             0 => Uint(n),
             2 => Bytes(take(n)?.to_vec()),
             3 => Text(String::from_utf8(take(n)?.to_vec()).map_err(|_| "text is not UTF-8")?),
-            4 if depth == DEPTH_LIMIT => return Err("nesting limit reached".into()),
-            4 => Array((0..n).map(|_| item(input, depth + 1)).collect::<Checked<_>>()?),
+            4 => {
+                // Every child needs at least one byte. Never reserve from an unchecked count.
+                let len = usize::try_from(n).ok().filter(|&n| n <= input.len()).ok_or("truncated input")?;
+                if arrays.len() == DEPTH_LIMIT {
+                    return Err("array nesting limit, check incomplete".into());
+                }
+                if len != 0 {
+                    arrays.push((len, Vec::new()));
+                    continue;
+                }
+                Array(Vec::new())
+            }
             _ => return Err("unsupported major type".into()),
-        })
+        };
+        while let Some((len, children)) = arrays.last_mut() {
+            children.push(value);
+            if children.len() < *len {
+                continue 'read;
+            }
+            value = Array(arrays.pop().unwrap().1);
+        }
+        return if input.is_empty() { Ok(value) } else { Err("trailing bytes".into()) };
     }
-    let mut rest = input;
-    let value = item(&mut rest, 0)?;
-    if rest.is_empty() { Ok(value) } else { Err("trailing bytes".into()) }
 }
 
 fn list(item: &Item) -> Checked<&[Item]> {
