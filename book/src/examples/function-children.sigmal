@@ -1,0 +1,16 @@
+&{ Nat; } = .std.core.prelude;
+S = Nat.S;
+Tree = \ (i : Nat) -> $ { 0 } = #{
+    Tip : \ (n : Nat) -> Tree n;
+    Fork : (Nat -> &{ index : Nat; left : Tree index; right : Tree (S index); }) -> Tree 0;
+};
+follow = \ (i : Nat) (t : Tree i) -> Nat = ^ t {
+    Tip(n) => n;
+    Fork(f) => {
+        r = f 3;
+        follow (S r.index) r.right
+    };
+};
+children = \ (n : Nat) -> &{ index : Nat; left : Tree index; right : Tree (S index); } =
+    &{ index = n; left = Tree.Tip n; right = Tree.Tip (S n); };
+follow 0 (Tree.Fork children)

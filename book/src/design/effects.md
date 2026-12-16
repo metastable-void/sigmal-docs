@@ -32,16 +32,7 @@ In a frame `f`, the request `f.op` has type `Op f.X` and its continuation accept
 A program is either a finished result or a request whose continuation describes the rest of the program. This example fixes the answer types of operations and the final result type `A` in `$ { 0 }`.
 
 ```sigmal
-Free =
-  \ (Op : $ { 0 } -> $ { 0 }) (A : $ { 0 }) -> $ { 1 }
-  = #{
-      Pure : A -> Free Op A;
-      Step : &{
-        X  : $ { 0 };
-        op : Op X;
-        k  : X -> Free Op A;
-      } -> Free Op A;
-    };
+{{#include ../examples/free.sigmal:1:10}}
 ```
 
 The frame stores a type `X : $ { 0 }`. That field places the frame, and this definition of `Free Op A`, in `$ { 1 }`. The level matters when choosing a dictionary. The [Monad example](typeclasses.md) expects a constructor from `$ { 0 }` to `$ { 0 }`. A sequencing dictionary for this particular encoding must use its actual input and output universes.
@@ -61,6 +52,12 @@ For fixed `Op`, this dictionary sequences the displayed `Free`. All names in it 
 ```
 
 The dictionary type lives in `$ { 1 }`. Each operation quantifies over small types, and its largest computation type is `Free Op B : $ { 1 }`. For `p : Free Op A` and `g : A -> Free Op B`, the two equations are `bind A B (Pure a) g = g a` and `bind A B (Step f) g = Step f′`. The new frame keeps `f.X` and `f.op` and uses `λ x. bind A B (f.k x) g` as its continuation. The [recursor for continuation children](core/kernel-inductives.md#a-continuation-as-a-family-of-children) justifies that recursive occurrence by taking the motive at `p` to be `(A -> Free Op B) -> Free Op B` and applying the result to `g`.
+
+In the [executable example](../examples/free.sigmal), `bind` matches on its last parameter `p`. Each arm returns a function of `g`. The recursive call in the new continuation selects the child `f.k x` and passes `g` to its result.
+
+```sigmal
+{{#include ../examples/free.sigmal:12:21}}
+```
 
 The interpreter below can return a computation in a smaller carrier `M : $ { 0 } -> $ { 0 }`. Its `m.bind` sequences that carrier. Supplying the small-carrier dictionary where the displayed `Free` dictionary is required fails the carrier-type check.
 
@@ -112,6 +109,14 @@ For a machine operation, the target implementation defines how to execute the re
 ### When a handler can return a pure value
 
 Fix `Op : $ { 0 } -> $ { 0 }`. Given a pure answer function `answer : \ (X : $ { 0 }) -> Op X -> X`, the interpreter can return an ordinary `A` from every `Free Op A`. On `Pure a`, return `a`. On `Step f`, obtain `answer f.X f.op` and apply the branch’s recursive hypothesis to that answer.
+
+The [same compile unit](../examples/free.sigmal) defines this interpreter as `run`.
+
+```sigmal
+{{#include ../examples/free.sigmal:23:27}}
+```
+
+The [two offers example](running-compiler.md#interpreting-two-requests) supplies a handler and compiles a pair of requests to ordinary word arithmetic. Both `bind` and `run` follow the continuation in `f.k`. Replacing `f.k (answer f.X f.op)` with `p` asks for the result on the parent and fails the termination check.
 
 The converse uses a program that asks just one question. To answer a request `op : Op X` using an extractor `run : \ (A : $ { 0 }) -> Free Op A -> A`, construct a step with answer type `X`, request `op`, and continuation `Free.Pure Op X`. Apply `run X` to that step. If `run` was built from `answer` as above, the result reduces to `answer X op`. An [abort request expecting an empty answer](errors.md#an-abort-request-with-an-empty-answer-type) therefore rules out both pure functions for its signature.
 

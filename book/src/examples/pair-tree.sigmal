@@ -1,0 +1,29 @@
+&{ Nat; } = .std.core.prelude;
+add = \ (x : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => x;
+    S(k) => Nat.S (add x k);
+};
+PairTree = #{
+    End;
+    Branch : &{
+        left : &{ tag : Nat; child : PairTree; };
+        right : &{ child : PairTree; };
+    } -> PairTree;
+};
+score = \ (t : PairTree) -> Nat = ^ t {
+    End => 1;
+    Branch(f) => {
+        l = score f.left.child;
+        add (add l l) (score f.right.child)
+    };
+};
+join = \ (a : PairTree) (b : PairTree) -> PairTree =
+    PairTree.Branch (&{
+        left = &{ tag = 0; child = a; };
+        right = &{ child = b; };
+    });
+both = join PairTree.End PairTree.End;
+&{
+    deeperLeft = score (join both PairTree.End);
+    deeperRight = score (join PairTree.End both);
+}

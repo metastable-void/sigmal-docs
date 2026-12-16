@@ -206,6 +206,34 @@ For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `
 
 Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
+## Recursing through fields and functions
+
+In the [pair tree](core/kernel-inductives.md#recursive-children-inside-nested-fields), both nested records have a field named `child`. The score doubles the contribution from the left. The tests get `7` for a deeper left subtree and `5` for a deeper right subtree, even when the declaration lists the right field first.
+
+A [function returning a record](core/kernel-inductives.md#when-a-function-returns-a-record-of-children) can choose a different pair of children at each argument. For `r = f 3`, the right child has index `Nat.S r.index`. Calling `follow _ r.right` lets the checker infer that index. Supplying `Nat.S (f 0).index` fails because `f` can return different indices at `0` and `3`.
+
+```sh
+target/release/sigmalc check < book/src/examples/pair-tree.sigmal
+target/release/sigmalc check < book/src/examples/function-children.sigmal
+```
+
+The compiler also checks a call on `(g 3).take 4` when `g` returns a record whose `take` field selects a child. Projection and application each follow one step in the constructor’s declared field type. Both arguments reach the recursive result.
+
+## Interpreting two requests
+
+The [Free library](effects.md#the-free-construction) represents a computation as a result or a request with a continuation. Here each request offers two answers. The handler `first` chooses the incremented word, and `bind` passes it to the next step.
+
+```sigmal
+{{#include ../examples/two-offers.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir addTwo 1 --unit free=book/src/examples/free.sigmal \
+    < book/src/examples/two-offers.sigmal
+```
+
+The input word is unknown during compilation. The handler always selects the first field, so the generated function contains two additions. Change `pair.first` to `pair.second` in the handler. The function now contains two subtractions. Starting at `40` gives `42` with the first handler and `38` with the second. Neither handler performs I/O.
+
 ## Choosing a result at runtime
 
 The [comparison example](../examples/compare-words.sigmal) takes two unsigned words. It returns `0` when the first is smaller, `1` when the two are equal and `2` when the first is greater.
@@ -486,7 +514,7 @@ sh compiler/check-guest.sh
 
 The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The resolver reads all nine units from the boot image.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links both the generic addition and the vector implementation of `addTwo` and compares their bytes. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 
@@ -525,9 +553,9 @@ These limits describe this implementation. The [language specification](index.md
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
-| Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
+| Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
-| Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. |
+| Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose [all thirteen standard names](compile-units.md#which-names-a-prelude-version-exports). |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
@@ -536,6 +564,6 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [build binding](#linking-a-separately-compiled-function) can call one nullary function returning `U32`. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership and effects, and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion with a decrease proof remains open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

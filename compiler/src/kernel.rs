@@ -2,7 +2,9 @@
 //! Terms and types share the same arena. Each parameter has a unique slot.
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
+mod children;
 mod family;
+pub use children::Children;
 pub use family::{Eliminator, FamilyDef};
 
 use crate::{Diagnostic, Limits, Result, syntax::Literal};
@@ -387,10 +389,8 @@ impl Kernel {
             .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
         let mut body = self.specialize(branch, &fields, depth + 1)?;
         if elim.recursive {
-            for child in self.direct_children(elim.family, index, &fields, depth + 1)? {
-                let mut child_elim = elim.clone();
-                child_elim.family = child.ty;
-                let answer = self.cases(child.value, child_elim, depth + 1)?;
+            for (_, children) in self.children(elim.family, index, &fields, depth + 1)? {
+                let answer = children.reduce(self, &elim, depth + 1)?;
                 body = self.apply(body, answer, depth + 1)?;
             }
         }

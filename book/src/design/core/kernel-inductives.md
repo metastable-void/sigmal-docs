@@ -826,37 +826,12 @@ Each head step preserves the scrutinee’s type and gives a conversion from the 
 The two fields named `child` in this declaration belong to different records. Their projections must remain distinct when generating induction hypotheses.
 
 ```sigmal
-&{ Nat; } = .std.core.prelude;
-add = .addNat;
-PairTree = #{
-    End;
-    Branch : &{
-        left : &{ tag : Nat; child : PairTree; };
-        right : &{ child : PairTree; };
-    } -> PairTree;
-};
-score = \ (t : PairTree) -> Nat = ^ t {
-    End => 1;
-    Branch(f) => {
-        l = score f.left.child;
-        add (add l l) (score f.right.child)
-    };
-};
-join = \ (a : PairTree) (b : PairTree) -> PairTree =
-    PairTree.Branch (&{
-        left = &{ tag = 0; child = a; };
-        right = &{ child = b; };
-    });
-both = join PairTree.End PairTree.End;
-&{
-    deeperLeft = score (join both PairTree.End);
-    deeperRight = score (join PairTree.End both);
-}
+{{#include ../../examples/pair-tree.sigmal}}
 ```
 
 For a motive `P`, the `Branch` arm takes the frame `f` and one record of hypotheses. Its type has fields `left : P (f.left.child)` and `right : P (f.right.child)`. The `tag` contributes no child. Each inner record contributes just one, so `ih.left` is already the hypothesis about `f.left.child`. Using the innermost key for both hypotheses would lose which subtree each describes. A checker can enumerate the two independent fields in either order and still build the same record by key.
 
-The [recursive calls in the arm](type-system.md#a-recursive-call-in-a-match-arm) become `ih.left` and `ih.right`. The resolver supplies `.addNat : Nat -> Nat -> Nat` as ordinary addition. A branch over two leaves scores 3. Placing that branch on the left gives `deeperLeft = 7`. Placing it on the right gives `deeperRight = 5`. The [Agda example](../../examples/PositiveFields.agda) checks both results.
+The [recursive calls in the arm](type-system.md#a-recursive-call-in-a-match-arm) become `ih.left` and `ih.right`. The local `add` recurses on its second argument. A branch over two leaves scores 3. Placing that branch on the left gives `deeperLeft = 7`. Placing it on the right gives `deeperRight = 5`. The [Agda example](../../examples/PositiveFields.agda) checks both results.
 
 In `PairTree.Branch`, changing the type of `right` to `&@ Frame { child : PairTree; }` puts the recursive occurrence inside the payload argument of a [nominal record wrapper](#expansion-of-a-nominal-record). The first profile rejects that nested inductive application. A nominal field such as `&@ Meta { tag : Nat; }` is admissible because its payload is free of `PairTree`. The enclosing tree itself can have a brand (`PairTree = #@ Tree { … };`) and still use the original structural frame to expose both children.
 
@@ -895,25 +870,10 @@ The proof covers the generated hypotheses. Checking the branch result still requ
 
 #### When a function returns a record of children
 
-A single call can supply several children. Here the left child has the index stored in the record, and the right child has the next index. The resolver supplies natural number successor at `.successor`.
+A single call can supply several children. Here the left child has the index stored in the record, and the right child has the next index. The local binding `S` names the natural number successor.
 
 ```sigmal
-&{ Nat; } = .std.core.prelude;
-S = .successor;
-Tree = \ (i : Nat) -> $ { 0 } = #{
-    Tip : \ (n : Nat) -> Tree n;
-    Fork : (Nat -> &{ index : Nat; left : Tree index; right : Tree (S index); }) -> Tree 0;
-};
-follow = \ (i : Nat) (t : Tree i) -> Nat = ^ t {
-    Tip(n) => n;
-    Fork(f) => {
-        r = f 3;
-        follow (S r.index) r.right
-    };
-};
-children = \ (n : Nat) -> &{ index : Nat; left : Tree index; right : Tree (S index); } =
-    &{ index = n; left = Tree.Tip n; right = Tree.Tip (S n); };
-follow 0 (Tree.Fork children)
+{{#include ../../examples/function-children.sigmal}}
 ```
 
 The `Fork` arm receives `f` and a function `ih`. For each `a`, let `r = f a`. The result of `ih a` has these two fields.
@@ -973,7 +933,7 @@ In the branch, `(stats f.right.child).leaves` becomes `ih.right.leaves`. The pat
 
 The [projection proof](../../examples/RecordChildren.agda) works directly on the generated record literal. Substituting the caller’s arguments throughout the result and then projecting gives the same term and type as projecting first and substituting into that leaf. The [function example](../../examples/RecordFunctionReplay.agda) supplies `z` for the argument `a` and reads `right`. Writing `r = f z`, the result is `rec (S r.index) r.right`. Both projections use `f z`.
 
-This proof covers a fixed tree of fields under the argument binders. The [joint typing proof](kernel-records.md#typing-the-projection-and-its-reduct) covers projections from literals, but the executable checker here still represents fields by selectors. An arbitrary alternation of functions and records remains outside this test.
+The Agda fixture represents fields by selectors and covers a fixed tree of fields under the argument binders. The [joint typing proof](kernel-records.md#typing-the-projection-and-its-reduct) covers projections from literals. The [Rust compiler tests](../running-compiler.md#recursing-through-fields-and-functions) also cover a function that returns a record containing another function.
 
 ### Why a constructor step preserves its motive
 

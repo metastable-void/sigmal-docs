@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 mod transport;
 
-use super::functions::{Definition, Recursion};
+use super::functions::{Definition, Hypothesis, Recursion};
 use super::*;
 use crate::ErrorKind;
 use alloc::collections::BTreeSet;
@@ -426,34 +426,37 @@ impl Checker<'_> {
                 None => expected,
             };
             self.transport_arm(&mut extra, &mut scope, &pattern)?;
-            let mut answers = Vec::new();
             let keys = self.refine_arm(family, &pattern, &mut scope)?;
+            let mut answers = Vec::new();
             if let Some(f) = definition {
                 if fixed.is_some() {
-                    for child in self
-                        .kernel
-                        .direct_children(input.ty, index, &pattern.vars, 0)?
+                    for (root, children) in
+                        self.kernel.children(input.ty, index, &pattern.vars, 0)?
                     {
-                        let ty = match motive {
-                            Some(m) => self.kernel.apply_motive(m, child, 0)?,
-                            None => f.result,
-                        };
-                        let value = self.kernel.put(Node::Var)?;
-                        answers.push((child, Item { value, ty }));
+                        let var = self.kernel.put(Node::Var)?;
+                        answers.push(Hypothesis {
+                            root,
+                            children,
+                            var,
+                        });
                     }
                 }
                 self.recursion.push(Recursion {
                     definition: f.clone(),
                     fixed,
-                    answers: answers.clone(),
+                    motive,
+                    answers,
                     called: false,
                 });
             }
             let outer = core::mem::replace(&mut self.key_refinements, keys);
             let item = self.term(&arm.body, &mut scope, target, depth);
             self.key_refinements = outer;
+            let mut slots = Vec::new();
             if definition.is_some() {
-                *called |= self.recursion.pop().unwrap().called;
+                let call = self.recursion.pop().unwrap();
+                *called |= call.called;
+                slots.extend(call.answers.into_iter().map(|answer| answer.var));
             }
             let item = item?;
             if let Some(f) = definition {
@@ -463,8 +466,8 @@ impl Checker<'_> {
                         "recursive function escaped its defining match",
                     ));
                 }
-                for &(_, answer) in &answers {
-                    recursive |= self.kernel.mentions(item.value, answer.value)?;
+                for &slot in &slots {
+                    recursive |= self.kernel.mentions(item.value, slot)?;
                 }
             }
             if target.is_none() {
@@ -479,10 +482,10 @@ impl Checker<'_> {
                 }
                 result = Some(item.ty);
             }
-            checked.push((pattern, answers, item.value));
+            checked.push((pattern, slots, item.value));
         }
         let mut values = Vec::with_capacity(checked.len());
-        for (mut pattern, answers, mut body) in checked {
+        for (mut pattern, slots, mut body) in checked {
             if recursive {
                 // Each unfolding sees its own constructor, even when an arm
                 // refers to the original parameter by name.
@@ -496,9 +499,7 @@ impl Checker<'_> {
                         .zip(args[uniform..].iter().copied()),
                 );
                 body = self.kernel.rewrite(body, &map, 0)?;
-                pattern
-                    .vars
-                    .extend(answers.into_iter().map(|(_, answer)| answer.value));
+                pattern.vars.extend(slots);
             }
             values.push((pattern, body));
         }

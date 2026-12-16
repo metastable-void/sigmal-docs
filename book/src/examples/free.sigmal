@@ -1,0 +1,28 @@
+Free =
+  \ (Op : $ { 0 } -> $ { 0 }) (A : $ { 0 }) -> $ { 1 }
+  = #{
+      Pure : A -> Free Op A;
+      Step : &{
+        X  : $ { 0 };
+        op : Op X;
+        k  : X -> Free Op A;
+      } -> Free Op A;
+    };
+
+bind = \ (Op : $ { 0 } -> $ { 0 }) (A : $ { 0 }) (B : $ { 0 }) (p : Free Op A)
+         -> (A -> Free Op B) -> Free Op B = ^ p {
+    Pure(x) => \ (g : A -> Free Op B) -> Free Op B = g x;
+    Step(f) => \ (g : A -> Free Op B) -> Free Op B =
+        Free.Step Op B (&{
+            X = f.X;
+            op = f.op;
+            k = \ (x : X) -> Free Op B = bind Op A B (f.k x) g;
+        });
+};
+
+run = \ (Op : $ { 0 } -> $ { 0 }) (answer : \ (X : $ { 0 }) -> Op X -> X)
+        (A : $ { 0 }) (p : Free Op A) -> A = ^ p {
+    Pure(x) => x;
+    Step(f) => run Op answer A (f.k (answer f.X f.op));
+};
+&{ Free = Free; bind = bind; run = run; }

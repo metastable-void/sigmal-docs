@@ -1,0 +1,11 @@
+&{ Free; bind; run; } = .free;
+&{ U32; wrapAdd; wrapSub; } = .machine;
+Offer = \ (X : $ { 0 }) -> $ { 0 } = &{ first : X; second : X; };
+first = \ (X : $ { 0 }) (pair : Offer X) -> X = pair.first;
+step = \ (n : U32) -> Free Offer U32 =
+    Free.Step Offer U32 (&{
+        X = U32;
+        op = &{ first = wrapAdd 1 n; second = wrapSub n 1; };
+        k = Free.Pure Offer U32;
+    });
+\ (input : U32) -> U32 = run Offer first U32 (bind Offer U32 U32 (step input) step)

@@ -155,9 +155,21 @@ pub extern "C" fn main() -> i32 {
     compiler.add_unit("加算", source).unwrap();
     assert!(compiler.check(b".missing").is_err());
     let checked = compiler.check("⊕ = .加算; ⊕".as_bytes()).unwrap();
+    compiler
+        .add_unit(
+            "free",
+            include_bytes!("../../../book/src/examples/free.sigmal"),
+        )
+        .unwrap();
+    let handled = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/two-offers.sigmal"
+        ))
+        .unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = mapped.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, handled.link("addTwo", 1, target).unwrap());
         assert!(!bytes.is_empty());
         let tag = i32::from(target == Target::X86_64);
         let ok = unsafe {
@@ -173,6 +185,10 @@ pub extern "C" fn main() -> i32 {
         write(port, &bytes);
         external(&compiler, target, tag);
     }
+    write(
+        0xe9,
+        b"Two handled requests compiled to addTwo on both targets\n",
+    );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0
 }

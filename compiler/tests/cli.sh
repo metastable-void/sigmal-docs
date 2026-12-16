@@ -67,6 +67,11 @@ test -s "$tmp/err"
     < book/src/examples/map-add-two.sigmal > "$tmp/map.ll"
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/direct.ll"
 cmp "$tmp/map.ll" "$tmp/direct.ll"
+"$cli" check < book/src/examples/pair-tree.sigmal
+"$cli" check < book/src/examples/function-children.sigmal
+"$cli" ir addTwo 1 --unit free=book/src/examples/free.sigmal \
+    < book/src/examples/two-offers.sigmal > "$tmp/handled.ll"
+cmp "$tmp/handled.ll" "$tmp/direct.ll"
 
 "$cli" ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal > "$tmp/out"
 test "$(grep -c 'call i32 @other()' "$tmp/out")" -eq 1
