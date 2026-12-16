@@ -1,0 +1,12 @@
+&{ U32; ltWord; } = .machine;
+&{ Sym; NatSym; BytesSym; } = .std.core.prelude;
+a = NatSym 65;
+b = BytesSym b"A";
+Pair = &{ @{ a } : U32; @{ b } : U32; };
+Slot = \ (k : Sym) -> $ { 0 } = #{ First : Slot a; Second : Slot b; };
+get = \ (p : Pair) (k : Sym) (s : Slot k) -> U32 =
+    ^ s { First => p.@{ k }; Second => p.@{ k }; };
+\ (flag : U32) (x : U32) (y : U32) -> U32 = {
+    p : Pair = &{ @{ b } = y; @{ a } = x; };
+    ^ ltWord flag 1 { True => get p a Slot.First; False => get p b Slot.Second; }
+}

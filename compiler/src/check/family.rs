@@ -129,6 +129,18 @@ impl Checker<'_> {
             self_var,
             level,
         };
+        let mut keys = alloc::collections::BTreeSet::new();
+        let mut labels = Vec::with_capacity(signatures.len());
+        for (key, _) in signatures {
+            let label = self.key(key, &mut scope, depth)?;
+            if !keys.insert(label.clone()) {
+                return Err(Diagnostic::new(
+                    key.span.clone(),
+                    "duplicate constructor key",
+                ));
+            }
+            labels.push(label);
+        }
         // The self binder is outside the header parameters. A parameter
         // with the same name shadows it throughout the signatures.
         if let Some(key) = name
@@ -145,14 +157,7 @@ impl Checker<'_> {
 
         let mut prefix = header.binders.len();
         let mut constructors = Vec::with_capacity(signatures.len());
-        let mut keys = alloc::collections::BTreeSet::new();
-        for (key, source) in signatures {
-            if !keys.insert(key) {
-                return Err(Diagnostic::new(
-                    source.span.clone(),
-                    "duplicate constructor key",
-                ));
-            }
+        for (key, (_, source)) in labels.into_iter().zip(signatures) {
             let sig = self.signature(source, &scope, &header, true, depth)?;
             header
                 .inspect(&mut self.kernel, sig, &mut prefix)
@@ -160,7 +165,7 @@ impl Checker<'_> {
                     span: source.span.clone(),
                     ..e
                 })?;
-            constructors.push((key.clone(), sig));
+            constructors.push((key, sig));
         }
 
         // Re-read the original signatures with the index names unavailable.

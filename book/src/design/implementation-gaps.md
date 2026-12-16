@@ -177,7 +177,9 @@ A level [denotes an ordinal below ω + ω](core/universes.md#what-a-level-denote
 - A [key in a family application](core/kernel-records.md#keeping-an-unknown-key-in-a-type) can stay unknown. A dependent record can also store the [key and its payload](collections.md#searching-a-list-by-a-symbol-value) in two fields with fixed labels.
 - [Decision 84](core/kernel-records.md#forwarding-a-stored-level) permits a generic call to forward a checked static level. A specific universe still requires conversion. The checker cannot execute device operations or opaque host calls to obtain a concrete key or level.
 
-The current core requires concrete record labels. Whether to admit `&{ @{ k } : Nat; }` directly for an unrestricted `k : Sym` remains open. With several unresolved keys, formation would need to establish distinctness under substitution. Labels computed from earlier field values pose the same problem.
+The [Rust compiler](running-compiler.md#checking-computed-keys) checks both selector examples and the record formed inside a match. It handles a bare index variable when the constructor result supplies its concrete symbol. More general index refinements remain open.
+
+The current core requires concrete labels. A [later label](core/syntax.md#scope-of-record-initializers) can use an earlier field if the expression reduces to a symbol. An unrestricted `k : Sym` still leaves `&{ @{ k } : Nat; }` unresolved. Allowing several such keys would require a way to establish distinctness under substitution.
 
 ### K5. Definitional equality
 

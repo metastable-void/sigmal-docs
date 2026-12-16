@@ -235,6 +235,36 @@ impl Checker<'_> {
         Ok(Some(fixed))
     }
 
+    // An arm can settle a static key without changing the type of any
+    // surrounding term. Keep only concrete assignments to variable slots.
+    pub(super) fn arm_keys(
+        &mut self,
+        family: &Instance,
+        pattern: &Pattern,
+    ) -> Result<BTreeMap<Id, Symbol>> {
+        let mut keys = self.key_refinements.clone();
+        if family.args.len() == family.parameters {
+            return Ok(keys);
+        }
+        let (_, args) = self.kernel.spine(pattern.constructor.ty)?;
+        let mut conflicts = BTreeSet::new();
+        for (&var, &value) in family.args.iter().zip(&args).skip(family.parameters) {
+            if !matches!(self.kernel.get(var), Node::Var) || conflicts.contains(&var) {
+                continue;
+            }
+            let Some(key) = self.resolved_symbol(value) else {
+                continue;
+            };
+            if keys.get(&var).is_some_and(|old| *old != key) {
+                keys.remove(&var);
+                conflicts.insert(var);
+            } else {
+                keys.insert(var, key);
+            }
+        }
+        Ok(keys)
+    }
+
     pub(super) fn cases(
         &mut self,
         expr: &Expr,
@@ -248,11 +278,14 @@ impl Checker<'_> {
         };
         let input = self.term(subject, env, None, depth)?;
         let family = self.instance(input)?;
-        let def = self.kernel.family(family.head)?;
-        let mut ordered = alloc::vec![None; def.constructors.len()];
+        let count = self.kernel.family(family.head)?.constructors.len();
+        let mut ordered = alloc::vec![None; count];
         for arm in arms {
-            let i = def
-                .index(&arm.key.text)
+            let key = self.key(&arm.key, env, depth)?;
+            let i = self
+                .kernel
+                .family(family.head)?
+                .index(&key)
                 .map_err(|err| err.at(&arm.key.span))?;
             if ordered[i].replace(arm).is_some() {
                 return Err(Diagnostic::new(arm.key.span.clone(), "duplicate match arm"));
@@ -261,7 +294,10 @@ impl Checker<'_> {
         if let Some(i) = ordered.iter().position(Option::is_none) {
             return Err(Diagnostic::new(
                 subject.span.clone(),
-                format!("missing match arm for {:?}", def.constructors[i].0),
+                format!(
+                    "missing match arm for {}",
+                    self.kernel.family(family.head)?.constructors[i].0
+                ),
             ));
         }
         let motive = motive
@@ -299,7 +335,8 @@ impl Checker<'_> {
                 None => expected,
             };
             let mut answers = Vec::new();
-            let item = if let Some(f) = &definition {
+            let keys = self.arm_keys(&family, &pattern)?;
+            if let Some(f) = &definition {
                 if fixed.is_some() {
                     for child in self
                         .kernel
@@ -318,9 +355,15 @@ impl Checker<'_> {
                     fixed,
                     answers: answers.clone(),
                 });
-                let item = self.term(&arm.body, &mut scope, target, depth);
+            }
+            let outer = core::mem::replace(&mut self.key_refinements, keys);
+            let item = self.term(&arm.body, &mut scope, target, depth);
+            self.key_refinements = outer;
+            if definition.is_some() {
                 self.recursion.pop();
-                let item = item?;
+            }
+            let item = item?;
+            if let Some(f) = &definition {
                 if self.kernel.mentions(item.value, f.marker.value)? {
                     return Err(Diagnostic::new(
                         arm.body.span.clone(),
@@ -330,10 +373,7 @@ impl Checker<'_> {
                 for &(_, answer) in &answers {
                     recursive |= self.kernel.mentions(item.value, answer.value)?;
                 }
-                item
-            } else {
-                self.term(&arm.body, &mut scope, target, depth)?
-            };
+            }
             if target.is_none() {
                 self.closed_result(item.ty, &pattern, &arm.body)?;
                 if let Some(ty) = result

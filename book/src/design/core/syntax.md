@@ -408,7 +408,18 @@ For a nonempty record, `:` introduces a field type and `=` introduces a field va
 
 ### Scope of record initializers
 
-A value field binds its key as a name for later **initializers in source order**. Resolve its own initializer in the scope just before that field. A matching outer name is therefore visible in the field's own initializer and is shadowed for subsequent initializers. These binders end at the record's closing brace. A duplicate key, including a duplicate discovered by normalizing a computed label, is an error.
+Read the fields in source order. Resolve each label and its initializer in the scope just before that field. The field then binds its name in **both the labels and the initializers** of later fields. These bindings shadow outer names until the closing brace. A computed text key binds the same name as its quoted spelling.
+
+```sigmal
+&{ TextSym; } = .std.core.prelude;
+k = TextSym "outer";
+r = &{ k = TextSym "inner"; @{ k } = 7; copy = inner; };
+r.copy
+```
+
+The label `@{ k }` uses `r`’s first field, so the second field is `inner` and the result is `7`. Adding `inner = 8;` would repeat a key. A [selection binding](#destructuring-bindings) such as `&{ k; @{ k } = n; } = r;` instead resolves both selectors before binding either local. Here it would look for the missing field `outer`.
+
+The same scope rule applies to field declarations in a record type. An earlier field there stands for an arbitrary value of its declared type. In `&{ k : Sym; @{ k } : Nat; }`, the first field hides any outer `k`, and the second label fails to reduce to a concrete key. [Collisions between computed keys](kernel-records.md#collisions-between-computed-keys)
 
 For example, suppose `A` outside the literal denotes `Bool`. In `&{ A = Nat; x = A; }`, the value of `x` is the type `Nat`. In `&{ x = A; A = Nat; }`, the value of `x` is the type `Bool`. Reordering the source can [change which binding an initializer refers to](kernel-records.md#from-a-source-literal-to-a-checked-call). The [structural comparison of already elaborated records](kernel-records.md#structural-comparison) still matches their keys. When two independent initializers each introduce a nominal type, an exchange preserves [the brand at each field key](symbols.md#exchanging-fields-that-introduce-nominal-types).
 

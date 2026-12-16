@@ -6,7 +6,7 @@ impl Checker<'_> {
         if let Some(id) = site.get() {
             return Ok(*id);
         }
-        let id = self.kernel.put(Node::Atom)?;
+        let id = self.kernel.put(Node::LocalSymbol)?;
         Ok(*site.get_or_init(|| id))
     }
 
@@ -21,6 +21,22 @@ impl Checker<'_> {
             }
             Identity::Computed(expr) => Ok(self.term(expr, env, Some(SYM), depth)?.value),
         }
+    }
+
+    pub(super) fn key(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Symbol> {
+        if let Identity::Text(name) = &key.name {
+            return Ok(Symbol::Text(name.clone()));
+        }
+        let value = self.identity(&key.name, env, depth)?;
+        self.resolved_symbol(value).ok_or_else(|| {
+            Diagnostic::new(key.span.clone(), "key must reduce to a concrete symbol")
+        })
+    }
+
+    pub(super) fn resolved_symbol(&self, value: Id) -> Option<Symbol> {
+        self.kernel
+            .symbol(value)
+            .or_else(|| self.key_refinements.get(&value).cloned())
     }
 
     // Compare the unapplied declaration. A different family may happen to

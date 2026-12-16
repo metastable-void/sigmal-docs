@@ -21,7 +21,7 @@ pub(crate) struct Expr {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Key {
-    pub text: String,
+    pub name: Identity,
     pub span: Range<usize>,
 }
 
@@ -45,9 +45,9 @@ pub(crate) enum Form {
     Lambda(Option<String>, Rc<Expr>, Rc<Expr>, Rc<Expr>),
     Pi(Option<String>, Rc<Expr>, Rc<Expr>),
     Block(Vec<Binding>, Option<Rc<Expr>>),
-    Record(Vec<(String, Expr)>),
-    Row(Option<Identity>, Vec<(String, Expr)>),
-    Enum(Option<Identity>, Vec<(String, Expr)>),
+    Record(Vec<(Key, Expr)>),
+    Row(Option<Identity>, Vec<(Key, Expr)>),
+    Enum(Option<Identity>, Vec<(Key, Expr)>),
     ImplicitResult,
     Match(Rc<Expr>, Option<Rc<Expr>>, Vec<Arm>),
 }
@@ -60,8 +60,15 @@ pub(crate) struct Arm {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum Target {
+    Same,
+    Named(String, Range<usize>),
+    Discard,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum Binding {
     Define(Option<String>, Option<Expr>, Expr),
-    Open(Option<Vec<(Key, Option<Key>)>>, Expr),
+    Open(Option<Vec<(Key, Target)>>, Expr),
     Destructure(Key, Vec<Option<String>>, Expr),
 }

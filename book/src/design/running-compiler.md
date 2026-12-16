@@ -185,6 +185,32 @@ target/release/sigmalc check < book/src/examples/one-key.sigmal
 target/release/sigmalc check < book/src/examples/pointwise-keys.sigmal
 ```
 
+## Checking computed keys
+
+This unit returns `7`. The first field shadows the outer `k` when the checker resolves the next label.
+
+```sh
+target/release/sigmalc check <<'EOF'
+&{ TextSym; } = .std.core.prelude;
+k = TextSym "outer";
+r = &{ k = TextSym "inner"; @{ k } = 7; copy = inner; };
+r.copy
+EOF
+```
+
+The [quoted keys](../examples/quoted-keys.sigmal) unit distinguishes CRLF from LF inside a name. In the [selected record](core/kernel-records.md#forming-a-record-type-after-refining-its-key) unit, matching on the selector tells the checker which key to use. The two calls read `7` from the text field `size` and `11` from the numeric field `0`.
+
+```sh
+target/release/sigmalc check < book/src/examples/quoted-keys.sigmal
+target/release/sigmalc check < book/src/examples/selected-record.sigmal
+```
+
+The [word selector](../examples/select-word.sigmal) takes three machine words. A zero flag selects the first value by the natural key `65`. Any other flag selects the second value by the byte key `b"A"`. The checker resolves the keys in separate match arms. The generated function needs only an integer comparison and a selection.
+
+```sh
+target/release/sigmalc ir selectWord 3 < book/src/examples/select-word.sigmal
+```
+
 ## Checking several units
 
 The [identity function](../examples/level-identity.sigmal) takes a universe level, a type at that level and a value of the type. The [second unit](../examples/level-api.sigmal) returns a record containing the function. The [client](../examples/level-client.sigmal) applies it at two levels.
@@ -249,11 +275,12 @@ These limits describe this implementation. The [language specification](index.md
 | --- | --- |
 | Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
-| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
+| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
 | Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
-| Resolver | A table of source units. The built-in `.std.core` and its `prelude` expose `Nat`, `Unit`, `unit`, `Bool`, `Sym`, `Text`, `ByteString`, `CString`, `TextSym`, `NatSym` and `BytesSym`. |
+| Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
+| Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose `Nat`, `Unit`, `unit`, `Bool`, `Sym`, `Text`, `ByteString`, `CString`, `TextSym`, `NatSym` and `BytesSym`. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
@@ -261,4 +288,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. Computed keys work in nominal identity positions. Field and constructor labels still require written names. The prototype also lacks lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. Ordinary lexical bindings still require written names. The prototype also lacks lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

@@ -5,7 +5,7 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form, Identity, Key, Site},
+    syntax::{Arm, Binding, Expr, Form, Identity, Key, Site, Target},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -181,24 +181,26 @@ impl Parser {
         self.tokens[self.next - 1].span.end
     }
 
-    fn lookup_key(&mut self) -> Result<Key, Diagnostic> {
-        // The decoded name may have a different length from its source
-        // spelling, and grouping parentheses can widen the expression span.
-        let span = self.token().span.clone();
-        Ok(Key {
-            text: self.key()?,
-            span,
-        })
-    }
-
-    fn key(&mut self) -> Result<String, Diagnostic> {
-        if self.brace_form("@") {
-            return Err(self.unsupported("computed names and keys are unsupported"));
-        }
-        if self.at("_") || is_name(self.token()) {
-            return Ok(self.take_text());
-        }
-        Err(self.error("expected a field or constructor key"))
+    fn lookup_key(&mut self) -> Result<(Key, usize), Diagnostic> {
+        let start = self.token().span.start;
+        let (name, depth) = if self.brace_form("@") {
+            self.next += 2;
+            let expr = self.expression(Context::EXPRESSION)?;
+            self.require("}", "expected '}' after key expression")?;
+            let depth = expr.depth;
+            (Identity::Computed(expr.share()), depth)
+        } else if self.at("_") || is_name(self.token()) {
+            (Identity::Text(self.take_text()), 0)
+        } else {
+            return Err(self.error("expected a field or constructor key"));
+        };
+        Ok((
+            Key {
+                name,
+                span: start..self.previous_end(),
+            },
+            depth,
+        ))
     }
 
     fn binder_name(&mut self) -> Result<Option<String>, Diagnostic> {
@@ -230,6 +232,11 @@ impl Parser {
         let mut depth = 0;
         let mut result = None;
         while !self.at_end(end) {
+            let after_key = if self.brace_form("@") {
+                self.closers[self.next + 1] + 1
+            } else {
+                self.next + 1
+            };
             let (binding, binding_depth) =
                 if self.brace_form("&") && self.punct_at(self.closers[self.next + 1] + 1, "=") {
                     self.open_binding()?
@@ -239,8 +246,8 @@ impl Parser {
                 {
                     self.definition()?
                 } else if (self.at("_") || is_name(self.token()))
-                    && self.punct_at(self.next + 1, "(")
-                    && self.punct_at(self.closers[self.next + 1] + 1, "=")
+                    && self.punct_at(after_key, "(")
+                    && self.punct_at(self.closers[after_key] + 1, "=")
                 {
                     if self.at("_") {
                         return Err(self.unsupported("lexical defaults are unsupported"));
@@ -300,20 +307,23 @@ impl Parser {
 
     fn open_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
         self.next += 2;
+        let mut depth = 0;
         let selectors = if self.eat("...") {
             None
         } else {
             let mut selectors = Vec::new();
             loop {
                 let discard = self.at("_");
-                let key = self.lookup_key()?;
+                let (key, key_depth) = self.lookup_key()?;
+                depth = depth.max(key_depth);
                 let target = if self.eat("=") {
                     let span = self.token().span.clone();
-                    self.binder_name()?.map(|text| Key { text, span })
+                    self.binder_name()?
+                        .map_or(Target::Discard, |text| Target::Named(text, span))
                 } else if discard {
                     return Err(self.error("expected a local name for the '_' field"));
                 } else {
-                    Some(key.clone())
+                    Target::Same
                 };
                 selectors.push((key, target));
                 if !self.eat(";") || self.at("}") {
@@ -326,16 +336,19 @@ impl Parser {
         self.require("=", "expected '=' after record selection")?;
         let value = self.expression(Context::EXPRESSION)?;
         self.require(";", "expected ';' after record binding")?;
-        Ok((Binding::Open(selectors, value.expr), value.depth))
+        Ok((Binding::Open(selectors, value.expr), value.depth.max(depth)))
     }
 
     fn constructor_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
-        let key = self.lookup_key()?;
+        let (key, depth) = self.lookup_key()?;
         let binders = self.pattern_binders(true)?;
         self.require("=", "expected '=' after constructor binding pattern")?;
         let value = self.expression(Context::EXPRESSION)?;
         self.require(";", "expected ';' after constructor binding")?;
-        Ok((Binding::Destructure(key, binders, value.expr), value.depth))
+        Ok((
+            Binding::Destructure(key, binders, value.expr),
+            value.depth.max(depth),
+        ))
     }
 
     fn expression(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
@@ -463,15 +476,15 @@ impl Parser {
     fn operand(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
         let mut expression = if self.eat(".") {
             let start = self.tokens[self.next - 1].span.start;
-            let name = self.lookup_key()?;
-            Parsed::new(start..self.previous_end(), Form::Root(name), 0)?
+            let (name, depth) = self.lookup_key()?;
+            Parsed::new(start..self.previous_end(), Form::Root(name), depth)?
         } else {
             self.atom(context)?
         };
         while self.eat(".") {
-            let name = self.lookup_key()?;
+            let (name, key_depth) = self.lookup_key()?;
             let span = expression.expr.span.start..self.previous_end();
-            let depth = expression.depth;
+            let depth = expression.depth.max(key_depth);
             expression = Parsed::new(span, Form::Project(expression.share(), name), depth)?;
         }
         Ok(expression)
@@ -543,17 +556,12 @@ impl Parser {
             self.require("}", "expected an empty anonymous identity")?;
             return Ok((Identity::Local(Site::default()), 0));
         }
-        if self.brace_form("@") {
-            self.next += 2;
-            if self.eat("}") {
-                return Ok((Identity::Local(Site::default()), 0));
-            }
-            let expr = self.expression(Context::EXPRESSION)?;
-            self.require("}", "expected '}' after identity expression")?;
-            let depth = expr.depth;
-            return Ok((Identity::Computed(expr.share()), depth));
+        if self.brace_form("@") && self.punct_at(self.next + 2, "}") {
+            self.next += 3;
+            return Ok((Identity::Local(Site::default()), 0));
         }
-        Ok((Identity::Text(self.key()?), 0))
+        let (key, depth) = self.lookup_key()?;
+        Ok((key.name, depth))
     }
 
     fn record(
@@ -565,7 +573,8 @@ impl Parser {
         let mut fields = Vec::new();
         let mut is_row = identity.is_some();
         while !self.at("}") {
-            let key = self.key()?;
+            let (key, key_depth) = self.lookup_key()?;
+            depth = depth.max(key_depth);
             if fields.is_empty() && identity.is_none() {
                 is_row = self.at(":");
             }
@@ -602,7 +611,8 @@ impl Parser {
         let mut constructors = Vec::new();
         while !self.eat("}") {
             let start = self.token().span.start;
-            let key = self.key()?;
+            let (key, key_depth) = self.lookup_key()?;
+            depth = depth.max(key_depth);
             let signature = if self.eat(":") {
                 self.expression(Context::EXPRESSION)?
             } else {
@@ -671,7 +681,8 @@ impl Parser {
             .max(motive.as_ref().map_or(0, |expr| expr.depth));
         let mut arms = Vec::new();
         while !self.eat("}") {
-            let key = self.lookup_key()?;
+            let (key, key_depth) = self.lookup_key()?;
+            depth = depth.max(key_depth);
             let binders = if self.at("(") {
                 self.pattern_binders(false)?
             } else {
@@ -712,20 +723,27 @@ fn is_name(token: &Token) -> bool {
 mod tests {
     use super::*;
 
+    fn spelling(key: &Key) -> &str {
+        let Identity::Text(name) = &key.name else {
+            panic!("{key:?}")
+        };
+        name
+    }
+
     #[test]
     fn projection_and_application() {
         let tree = parse(".f .g x.y (.z)").unwrap();
         let Form::Apply(function, last) = tree.kind else {
             panic!("{tree:?}")
         };
-        assert!(matches!(&last.kind, Form::Root(name) if name.text == "z"));
+        assert!(matches!(&last.kind, Form::Root(name) if spelling(name) == "z"));
         let Form::Apply(function, argument) = &function.kind else {
             panic!("{function:?}")
         };
         assert!(matches!(&argument.kind, Form::Project(base, name)
-            if name.text == "y" && matches!(&base.kind, Form::Var(name) if name == "x")));
+            if spelling(name) == "y" && matches!(&base.kind, Form::Var(name) if name == "x")));
         assert!(matches!(&function.kind, Form::Project(base, name)
-            if name.text == "g" && matches!(&base.kind, Form::Root(name) if name.text == "f")));
+            if spelling(name) == "g" && matches!(&base.kind, Form::Root(name) if spelling(name) == "f")));
     }
 
     #[test]
@@ -770,11 +788,18 @@ mod tests {
         else {
             panic!("{bindings:?}")
         };
-        assert!(matches!(&root.kind, Form::Root(name) if name.text == "machine"));
+        assert!(matches!(&root.kind, Form::Root(name) if spelling(name) == "machine"));
         assert_eq!(
             selectors
                 .iter()
-                .map(|(key, name)| (key.text.as_str(), name.as_ref().map(|k| k.text.as_str())))
+                .map(|(key, name)| (
+                    spelling(key),
+                    match name {
+                        Target::Named(n, _) => Some(n.as_str()),
+                        Target::Same => Some(spelling(key)),
+                        Target::Discard => None,
+                    }
+                ))
                 .collect::<Vec<_>>(),
             [
                 ("}", Some("name")),
@@ -786,9 +811,11 @@ mod tests {
         let Form::Record(fields) = &result.kind else {
             panic!("{result:?}")
         };
-        assert_eq!(fields[0].0, "...");
-        assert!(matches!(&fields[0].1.kind, Form::Row(None, fields) if fields[0].0 == "->"));
-        assert_eq!(fields[1].0, "}");
+        assert_eq!(spelling(&fields[0].0), "...");
+        assert!(
+            matches!(&fields[0].1.kind, Form::Row(None, fields) if spelling(&fields[0].0) == "->")
+        );
+        assert_eq!(spelling(&fields[1].0), "}");
     }
 
     #[test]
@@ -799,7 +826,7 @@ mod tests {
         };
         let keys = constructors
             .iter()
-            .map(|(key, _)| key.as_str())
+            .map(|(key, _)| spelling(key))
             .collect::<Vec<_>>();
         assert_eq!(keys, ["Idle", "}", "^"]);
         assert!(
@@ -816,12 +843,12 @@ mod tests {
         let Form::Enum(None, constructors) = tree.kind else {
             panic!("{tree:?}");
         };
-        assert_eq!(constructors[0].0, "Next");
+        assert_eq!(spelling(&constructors[0].0), "Next");
         assert!(
             matches!(&constructors[0].1.kind, Form::Pi(None, _, codomain)
             if matches!(&codomain.kind, Form::Var(name) if name == "Unary"))
         );
-        assert_eq!(constructors[1].0, "Keep");
+        assert_eq!(spelling(&constructors[1].0), "Keep");
         assert!(
             matches!(&constructors[1].1.kind, Form::Pi(Some(name), _, codomain)
             if name == "x" && matches!(&codomain.kind, Form::Pi(None, _, result)
@@ -836,8 +863,8 @@ mod tests {
             panic!("{tree:?}");
         };
         assert!(matches!(&scrutinee.kind, Form::Project(inner, key)
-            if key.text == "&" && matches!(&inner.kind, Form::Match(_, None, arms) if arms[0].key.text == "True")));
-        assert_eq!(arms[0].key.text, "=>");
+            if spelling(key) == "&" && matches!(&inner.kind, Form::Match(_, None, arms) if spelling(&arms[0].key) == "True")));
+        assert_eq!(spelling(&arms[0].key), "=>");
         assert!(matches!(arms[0].body.kind, Form::Block(_, Some(_))));
 
         assert!(parse("^ r.`@` { C => 7; }").is_ok());
@@ -876,7 +903,7 @@ mod tests {
         assert!(matches!(&scrutinee.kind, Form::Match(_, Some(prior), _)
             if matches!(&prior.kind, Form::Match(_, None, _))));
         assert!(matches!(&motive.kind, Form::Var(name) if name == "Q"));
-        assert_eq!(arms[0].key.text, "B");
+        assert_eq!(spelling(&arms[0].key), "B");
         assert_eq!(
             arms[0].binders,
             [None, Some(String::from("_")), Some(String::from("y"))]
@@ -896,9 +923,9 @@ mod tests {
         else {
             panic!("{bindings:?}");
         };
-        assert_eq!(a.text, "Only");
+        assert_eq!(spelling(a), "Only");
         assert!(no_binders.is_empty());
-        assert_eq!(b.text, "_");
+        assert_eq!(spelling(b), "_");
         assert_eq!(binders, &[None, Some(String::from("y"))]);
         assert!(matches!(parse("Ctor(x)").unwrap().kind, Form::Apply(_, _)));
     }
@@ -916,10 +943,7 @@ mod tests {
 
     #[test]
     fn match_delimiters() {
-        assert_eq!(
-            parse("^ r.@ { k } { C => 7; }").unwrap_err().kind,
-            crate::ErrorKind::Unsupported
-        );
+        assert!(parse("^ r.@ { k } { C => 7; }").is_ok());
         for source in [
             "#{ C }",
             "#{ C(); }",
@@ -950,10 +974,11 @@ mod tests {
             "_ (A) = a;",
             "Ctor(x,) = y;",
             "&{} = r;",
-            "f r.@ { k }",
+            "f r.@{}",
         ] {
             assert!(parse(source).is_err(), "{source}");
         }
+        assert!(parse("f r.@ { k }").is_ok());
         assert!(parse("f r.@ ({ k })").is_ok());
         assert!(parse("f `=`").is_ok());
     }
@@ -961,6 +986,7 @@ mod tests {
     #[test]
     fn limits_deep_spines_and_groups() {
         for source in [
+            "r.@{".repeat(MAX_DEPTH) + "k" + &"}".repeat(MAX_DEPTH),
             "f x ".repeat(MAX_DEPTH),
             ".root".repeat(MAX_DEPTH + 1),
             "A -> ".repeat(MAX_DEPTH) + "A",

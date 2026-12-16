@@ -55,9 +55,42 @@ impl Op {
     }
 }
 
+/// A resolved key contains no variables. Local symbols use the declaring
+/// site's arena slot for the lifetime of this checking request.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Symbol {
+    Text(String),
+    Nat(u128),
+    Bytes(Vec<u8>),
+    Local(Id),
+}
+
+impl core::fmt::Display for Symbol {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(s) => write!(f, "{s:?}"),
+            Self::Nat(n) => write!(f, "@{{ NatSym {n} }}"),
+            Self::Bytes(bytes) => {
+                f.write_str("@{ BytesSym b\"")?;
+                for byte in bytes {
+                    write!(f, "\\x{byte:02x}")?;
+                }
+                f.write_str("\" }")
+            }
+            Self::Local(_) => f.write_str("(local symbol)"),
+        }
+    }
+}
+
+impl From<&str> for Symbol {
+    fn from(name: &str) -> Self {
+        Self::Text(name.into())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Field {
-    pub name: String,
+    pub name: Symbol,
     pub var: Id,
     pub ty: Id,
 }
@@ -74,6 +107,7 @@ pub enum Node {
     Var,
     // Opaque constants compare by their arena slot, which survives substitution.
     Atom,
+    LocalSymbol,
     Literal(Literal),
     Natural(u128),
     U32,
@@ -91,8 +125,8 @@ pub enum Node {
     Builtin(Op),
     Binary(Op, Id, Id),
     Row(Vec<Field>),
-    Record(Vec<(String, Id)>),
-    Projection(Id, String),
+    Record(Vec<(Symbol, Id)>),
+    Projection(Id, Symbol),
 }
 
 pub const U32: Id = 0;
@@ -322,7 +356,21 @@ impl Kernel {
         Ok(body)
     }
 
-    pub fn project(&mut self, obj: Id, key: &str) -> Result<Id> {
+    /// The caller has checked the expression at Sym and reduced it.
+    pub fn symbol(&self, value: Id) -> Option<Symbol> {
+        match *self.get(value) {
+            Node::LocalSymbol => Some(Symbol::Local(value)),
+            Node::App(head, arg) => match (head, self.get(arg)) {
+                (TEXT_SYM, Node::Literal(Literal::Text(s))) => Some(Symbol::Text(s.clone())),
+                (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(*n)),
+                (BYTES_SYM, Node::Literal(Literal::Bytes(b))) => Some(Symbol::Bytes(b.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn project(&mut self, obj: Id, key: &Symbol) -> Result<Id> {
         if let Node::Record(fields) = self.get(obj) {
             return fields
                 .iter()
@@ -330,22 +378,19 @@ impl Kernel {
                 .map(|(_, v)| *v)
                 .ok_or_else(|| Diagnostic::new(0..0, "missing value field"));
         }
-        self.put(Node::Projection(obj, key.into()))
+        self.put(Node::Projection(obj, key.clone()))
     }
 
-    pub fn field_type(&mut self, row: &[Field], obj: Id, key: &str, depth: usize) -> Result<Id> {
+    pub fn field_type(&mut self, row: &[Field], obj: Id, key: &Symbol, depth: usize) -> Result<Id> {
         let mut mapping = BTreeMap::new();
         for field in row {
             self.step(0)?;
-            if field.name == key {
+            if &field.name == key {
                 return self.rewrite(field.ty, &mapping, depth);
             }
             mapping.insert(field.var, self.project(obj, &field.name)?);
         }
-        Err(Diagnostic::new(
-            0..0,
-            alloc::format!("unknown field {key:?}"),
-        ))
+        Err(Diagnostic::new(0..0, alloc::format!("unknown field {key}")))
     }
 
     pub fn replace(&mut self, body: Id, var: Id, arg: Id, depth: usize) -> Result<Id> {
@@ -379,6 +424,7 @@ impl Kernel {
         let v = match *self.get(id) {
             Node::Var
             | Node::Atom
+            | Node::LocalSymbol
             | Node::Literal(_)
             | Node::Natural(_)
             | Node::Word(_)
@@ -616,8 +662,8 @@ mod tests {
             ("inside".into(), product),
         ]))?;
         let replaced = k.replace(pair, y, ZERO, 0)?;
-        let outside = k.project(replaced, "outside")?;
-        let inside = k.project(replaced, "inside")?;
+        let outside = k.project(replaced, &"outside".into())?;
+        let inside = k.project(replaced, &"inside".into())?;
         assert!(matches!(k.get(outside), Node::App(_, ZERO)));
         let Node::Pi { var, result, .. } = *k.get(inside) else {
             panic!("expected product")

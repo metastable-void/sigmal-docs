@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod block;
 mod cases;
 mod family;
 mod functions;
@@ -15,6 +16,7 @@ struct Checker<'a> {
     resolved: Env,
     path: Vec<String>,
     recursion: Vec<functions::Recursion>,
+    key_refinements: BTreeMap<Id, Symbol>,
 }
 
 pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
@@ -24,6 +26,7 @@ pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
         resolved: Env::new(),
         path: Vec::new(),
         recursion: Vec::new(),
+        key_refinements: BTreeMap::new(),
     };
     let result = checker.unit(source, 0)?;
     Ok(Checked {
@@ -167,7 +170,7 @@ impl Checker<'_> {
         self.record(fields)
     }
 
-    fn record(&mut self, fields: Vec<(String, Item)>) -> Result<Item> {
+    fn record(&mut self, fields: Vec<(Symbol, Item)>) -> Result<Item> {
         let mut row = Vec::new();
         let mut values = Vec::new();
         for (name, item) in fields {
@@ -271,7 +274,15 @@ impl Checker<'_> {
                 .get(name)
                 .copied()
                 .ok_or_else(|| Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))),
-            Form::Root(key) => self.root(&key.text, d).map_err(|err| err.at(&key.span)),
+            Form::Root(key) => {
+                let Symbol::Text(name) = self.key(key, env, d)? else {
+                    return Err(
+                        Diagnostic::unsupported("the resolver accepts only text keys")
+                            .at(&key.span),
+                    );
+                };
+                self.root(&name, d).map_err(|err| err.at(&key.span))
+            }
             Form::Number(text) => {
                 let ty = expected.unwrap_or(NAT);
                 if !matches!(ty, U32 | NAT) {
@@ -327,92 +338,15 @@ impl Checker<'_> {
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
                 let obj = self.term(base, env, None, d)?;
-                self.field(obj, &key.text).map_err(|err| err.at(&key.span))
+                let name = self.key(key, env, d)?;
+                self.field(obj, &name).map_err(|err| err.at(&key.span))
             }
-            Form::Block(bindings, result) => {
-                let mut scope = env.clone();
-                let mut defined = alloc::collections::BTreeSet::new();
-                let mut pending = Vec::new();
-                for binding in bindings {
-                    match binding {
-                        Binding::Define(name, ann, expr) => {
-                            let ty = ann
-                                .as_ref()
-                                .map(|a| self.type_of(a, &mut scope, d).map(|(t, _)| t))
-                                .transpose()?;
-                            let item = self.named_term(expr, &mut scope, ty, d, name.as_deref())?;
-                            if let Some(key) = name {
-                                define(&mut scope, &mut defined, key, item, &expr.span)?;
-                            }
-                        }
-                        Binding::Destructure(key, names, expr) => {
-                            let input = self.term(expr, &mut scope, None, d)?;
-                            let family = self.instance(input).map_err(|err| err.at(&expr.span))?;
-                            let def = self.kernel.family(family.head)?;
-                            def.index(&key.text).map_err(|err| err.at(&key.span))?;
-                            if def.constructors.len() != 1 {
-                                return Err(Diagnostic::new(
-                                    expr.span.clone(),
-                                    "binding requires a single possible constructor",
-                                ));
-                            }
-                            let pattern =
-                                self.pattern(&family, 0, names, &mut scope, &mut defined, expr)?;
-                            pending.push((family, pattern));
-                        }
-                        Binding::Open(keys, expr) => {
-                            let obj = self.term(expr, &mut scope, None, d)?;
-                            let obj = self.payload(obj).map_err(|err| err.at(&expr.span))?;
-                            let Node::Row(row) = self.kernel.get(obj.ty) else {
-                                return Err(Diagnostic::new(
-                                    expr.span.clone(),
-                                    "expected a record to open",
-                                ));
-                            };
-                            let keys = keys.clone().unwrap_or_else(|| {
-                                row.iter()
-                                    .map(|f| {
-                                        let key = Key {
-                                            text: f.name.clone(),
-                                            span: expr.span.clone(),
-                                        };
-                                        (key.clone(), Some(key))
-                                    })
-                                    .collect()
-                            });
-                            // A discard still has to name a field. Two selectors
-                            // may read the same field under different local names.
-                            for (key, _) in &keys {
-                                if !scope_contains(row, &key.text) {
-                                    return Err(Diagnostic::new(
-                                        key.span.clone(),
-                                        format!("unknown field {:?}", key.text),
-                                    ));
-                                }
-                            }
-                            for (key, name) in keys {
-                                let Some(name) = name else { continue };
-                                let field = self
-                                    .field(obj, &key.text)
-                                    .map_err(|err| err.at(&key.span))?;
-                                define(&mut scope, &mut defined, &name.text, field, &name.span)?;
-                            }
-                        }
-                    }
-                }
-                let mut tail = match result {
-                    Some(last) => self.term(last, &mut scope, expected, d),
-                    None => Ok(Item {
-                        value: UNIT,
-                        ty: UNIT_TYPE,
-                    }),
-                }?;
-                for (family, pattern) in pending.into_iter().rev() {
-                    self.closed_result(tail.ty, &pattern, e)?;
-                    let branch = self.abstract_fields(pattern, tail.value)?;
-                    tail = self.finish_match(&family, None, tail.ty, alloc::vec![branch], false)?;
-                }
-                Ok(tail)
+            Form::Block(..) => {
+                // A constructor binding refines the rest of this block only.
+                let outer = self.key_refinements.clone();
+                let result = self.block(e, env, expected, d);
+                self.key_refinements = outer;
+                result
             }
             Form::Enum(..) | Form::ImplicitResult => Err(Diagnostic::new(
                 e.span.clone(),
@@ -427,21 +361,13 @@ impl Checker<'_> {
                 let mut scope = env.clone();
                 let mut row = Vec::new();
                 let mut levels = Vec::new();
-                for (name, a) in fields {
-                    if levels.len() >= 256 {
-                        return Err(Diagnostic::limit("record field limit exceeded"));
-                    }
-                    if scope_contains(&row, name) {
-                        return Err(Diagnostic::new(a.span.clone(), "duplicate record key"));
-                    }
+                let mut seen = alloc::collections::BTreeSet::new();
+                for (key, a) in fields {
+                    let name = self.field_key(key, &mut scope, d, &mut seen)?;
                     let (ty, level) = self.type_of(a, &mut scope, d)?;
                     let var = self.kernel.put(Node::Var)?;
-                    scope.insert(name.clone(), Item { value: var, ty });
-                    row.push(Field {
-                        name: name.clone(),
-                        var,
-                        ty,
-                    });
+                    bind_field(&mut scope, &name, Item { value: var, ty });
+                    row.push(Field { name, var, ty });
                     levels.push((var, level));
                 }
                 let mut level = ZERO;
@@ -484,7 +410,7 @@ impl Checker<'_> {
         }
     }
 
-    fn field(&mut self, obj: Item, key: &str) -> Result<Item> {
+    fn field(&mut self, obj: Item, key: &Symbol) -> Result<Item> {
         let (head, args) = self.kernel.spine(obj.value)?;
         if let Node::Family(def) = self.kernel.get(head) {
             let index = def.index(key)?;
@@ -556,23 +482,39 @@ impl Checker<'_> {
         self.application(operator, operand, env, depth + 1, true)
     }
 
+    fn field_key(
+        &mut self,
+        key: &Key,
+        scope: &mut Env,
+        depth: usize,
+        seen: &mut alloc::collections::BTreeSet<Symbol>,
+    ) -> Result<Symbol> {
+        if seen.len() >= 256 {
+            return Err(Diagnostic::limit("record field limit exceeded"));
+        }
+        let name = self.key(key, scope, depth)?;
+        if !seen.insert(name.clone()) {
+            return Err(Diagnostic::new(key.span.clone(), "duplicate record key"));
+        }
+        Ok(name)
+    }
+
     fn literal(
         &mut self,
-        fields: &[(String, Expr)],
+        fields: &[(Key, Expr)],
         env: &Env,
         expected: Option<Id>,
         d: usize,
     ) -> Result<Item> {
-        if fields.len() > 256 {
-            return Err(Diagnostic::limit("record field limit exceeded"));
-        }
+        let mut seen = alloc::collections::BTreeSet::new();
         let mut scope = env.clone();
         let Some(ty) = expected else {
             let mut values = Vec::with_capacity(fields.len());
-            for (name, expr) in fields {
+            for (key, expr) in fields {
+                let name = self.field_key(key, &mut scope, d, &mut seen)?;
                 let item = self.term(expr, &mut scope, None, d)?;
-                scope.insert(name.clone(), item);
-                values.push((name.clone(), item));
+                bind_field(&mut scope, &name, item);
+                values.push((name, item));
             }
             return self.record(values);
         };
@@ -582,75 +524,101 @@ impl Checker<'_> {
         if row.len() != fields.len() {
             return Err(Diagnostic::new(0..0, "record has the wrong field set"));
         }
-        let mut by_key: BTreeMap<_, _> = row.iter().map(|f| (&f.name, f)).collect();
+        let row = row.clone();
+        let by_key: BTreeMap<_, _> = row.iter().map(|f| (&f.name, f)).collect();
         let mut ordered = Vec::with_capacity(fields.len());
-        for (key, expr) in fields {
-            let field = by_key.remove(key).ok_or_else(|| {
-                Diagnostic::new(
-                    expr.span.clone(),
-                    format!("unexpected or repeated field {key:?}"),
-                )
-            })?;
-            ordered.push(field.clone());
-        }
-        let reordered = row.iter().zip(&ordered).any(|(a, b)| a.var != b.var);
         let mut known = BTreeMap::new();
         let mut checked = BTreeMap::new();
         let mut unavailable = BTreeMap::new();
-        if reordered {
-            // Test whether a field type still mentions an unavailable slot by
-            // renaming just those slots. The renamed type stays local to this test.
-            for field in &ordered {
-                unavailable.insert(field.var, self.kernel.put(Node::Var)?);
+        let mut hints = BTreeMap::new();
+        let mut symbols = BTreeMap::new();
+        let mut blocked = false;
+        let mut partial = env.clone();
+        let last_label = fields
+            .iter()
+            .rposition(|(key, _)| matches!(key.name, Identity::Computed(_)));
+        for (i, (key, expr)) in fields.iter().enumerate() {
+            let name = self.field_key(key, &mut partial, d, &mut seen)?;
+            let Some(&field) = by_key.get(&name) else {
+                return Err(Diagnostic::new(
+                    key.span.clone(),
+                    format!("unexpected field {name}"),
+                ));
+            };
+            ordered.push(field);
+            // Until source order diverges from declaration order, all
+            // dependencies are available. Rename outstanding slots to test
+            // whether a reordered field still depends on any of them.
+            if unavailable.is_empty() && row[i].var != field.var {
+                for later in &row[i..] {
+                    unavailable.insert(later.var, self.kernel.put(Node::Var)?);
+                }
             }
-            let mut hints = BTreeMap::new();
-            let mut blocked = false;
-            let mut partial = env.clone();
-            for (field, (name, expr)) in ordered.iter().zip(fields) {
-                let expected = self.kernel.rewrite(field.ty, &known, 0)?;
+            let expected = self.kernel.rewrite(field.ty, &known, 0)?;
+            let ready = if unavailable.is_empty() {
+                true
+            } else {
                 let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
-                if self.kernel.equal(renamed, expected, 0)? {
-                    if blocked && matches!(expr.kind, Form::Apply(..)) {
-                        // A call can reveal a constant result before its
-                        // argument is available. Check the actual call below.
-                        match self.hint(expr, &mut partial, Some(expected), d) {
-                            Ok(item) if self.kernel.equal(item.ty, expected, 0)? => {
-                                hints.insert(field.var, item.value);
-                            }
-                            Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
-                            _ => {}
+                self.kernel.equal(renamed, expected, 0)?
+            };
+            if ready {
+                match self.term(expr, &mut partial, Some(expected), d) {
+                    Ok(item) => {
+                        unavailable.remove(&field.var);
+                        known.insert(field.var, item.value);
+                        bind_field(&mut partial, &name, item);
+                        checked.insert(field.var, item);
+                        continue;
+                    }
+                    Err(e)
+                        if !blocked
+                            || e.kind == crate::ErrorKind::Limit
+                            || matches!(&expr.kind, Form::Var(key) if partial.contains_key(key)) =>
+                    {
+                        return Err(e);
+                    }
+                    _ => {}
+                }
+                if matches!(expr.kind, Form::Apply(..)) {
+                    // A constant result can help type a deferred field.
+                    // The replay below must still check the entire call.
+                    match self.hint(expr, &mut partial, Some(expected), d) {
+                        Ok(item) if self.kernel.equal(item.ty, expected, 0)? => {
+                            hints.insert(field.var, item.value);
                         }
-                    } else {
-                        match self.term(expr, &mut partial, Some(expected), d) {
-                            Ok(item) => {
-                                unavailable.remove(&field.var);
-                                known.insert(field.var, item.value);
-                                partial.insert(name.clone(), item);
-                                checked.insert(field.var, item);
-                                continue;
-                            }
-                            Err(e)
-                                if !blocked
-                                    || e.kind == crate::ErrorKind::Limit
-                                    || matches!(&expr.kind, Form::Var(key) if partial.contains_key(key)) =>
-                            {
-                                return Err(e);
-                            }
-                            _ => {}
-                        }
+                        Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
+                        _ => {}
                     }
                 }
-                blocked = true;
-                // A deferred field shadows any outer binding of the same name.
-                partial.remove(name);
+            } else if last_label.is_some_and(|last| i < last) && matches!(name, Symbol::Text(_)) {
+                // The expression synthesizes its own type. Let later labels
+                // use it, but keep it out of substitutions into the row
+                // until its declared type has also been checked.
+                match self.term(expr, &mut partial, None, d) {
+                    Ok(item) if item.ty == SYM => {
+                        bind_field(&mut partial, &name, item);
+                        symbols.insert(field.var, item);
+                        blocked = true;
+                        continue;
+                    }
+                    Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
+                    _ => {}
+                }
             }
-            for (slot, value) in hints {
-                unavailable.remove(&slot);
-                known.insert(slot, value);
+            blocked = true;
+            // A deferred field shadows any outer binding of the same name,
+            // including in later computed labels.
+            if let Symbol::Text(text) = &name {
+                partial.remove(text);
             }
         }
+        for (slot, value) in hints {
+            unavailable.remove(&slot);
+            known.insert(slot, value);
+        }
         let mut values = Vec::with_capacity(fields.len());
-        for (field, (name, expr)) in ordered.iter().zip(fields) {
+        for (field, (_, expr)) in ordered.into_iter().zip(fields) {
+            let name = &field.name;
             let item = if let Some(&item) = checked.get(&field.var) {
                 item
             } else {
@@ -659,12 +627,22 @@ impl Checker<'_> {
                     let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
                     if !self.kernel.equal(renamed, expected, 0)? {
                         return Err(Diagnostic::unsupported(format!(
-                            "cannot determine the type of {name:?} from later initializers"
+                            "cannot determine the type of {name} from later initializers"
                         )));
                     }
                     unavailable.remove(&field.var);
                 }
-                let item = self.term(expr, &mut scope, Some(expected), d)?;
+                let item = if let Some(symbol) = symbols.get(&field.var) {
+                    if !self.kernel.equal(symbol.ty, expected, 0)? {
+                        return Err(Diagnostic::new(
+                            expr.span.clone(),
+                            "symbol does not have the declared field type",
+                        ));
+                    }
+                    *symbol
+                } else {
+                    self.term(expr, &mut scope, Some(expected), d)?
+                };
                 if let Some(guess) = known.insert(field.var, item.value)
                     && !self.kernel.equal(guess, item.value, 0)?
                 {
@@ -675,7 +653,7 @@ impl Checker<'_> {
                 }
                 item
             };
-            scope.insert(name.clone(), item);
+            bind_field(&mut scope, name, item);
             values.push((name.clone(), item.value));
         }
         Ok(Item {
@@ -685,8 +663,14 @@ impl Checker<'_> {
     }
 }
 
-fn scope_contains(row: &[Field], name: &str) -> bool {
-    row.iter().any(|field| field.name == name)
+fn bind_field(scope: &mut Env, key: &Symbol, item: Item) {
+    if let Symbol::Text(name) = key {
+        scope.insert(name.clone(), item);
+    }
+}
+
+fn scope_contains(row: &[Field], name: &Symbol) -> bool {
+    row.iter().any(|field| &field.name == name)
 }
 
 fn define(

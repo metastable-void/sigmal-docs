@@ -10,7 +10,7 @@ pub struct FamilyDef {
     pub head_type: Id,
     pub self_var: Id,
     pub parameters: usize,
-    pub constructors: Vec<(String, Id)>,
+    pub constructors: Vec<(Symbol, Id)>,
 }
 
 /// A plain match binds just the fields. A recursive match then binds one
@@ -24,10 +24,10 @@ pub struct Eliminator {
 }
 
 impl FamilyDef {
-    pub fn index(&self, key: &str) -> Result<usize> {
+    pub fn index(&self, key: &Symbol) -> Result<usize> {
         self.constructors
-            .binary_search_by(|(k, _)| k.as_str().cmp(key))
-            .map_err(|_| Diagnostic::new(0..0, format!("unknown constructor {key:?}")))
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .map_err(|_| Diagnostic::new(0..0, format!("unknown constructor {key}")))
     }
 }
 
@@ -248,7 +248,8 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Atom | Literal(_) | Natural(_) | U32 | Word(_) | Builtin(_) => {}
+                Var | Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Word(_) | Builtin(_) => {
+                }
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {
