@@ -546,7 +546,7 @@ Version 1 stores a resolved declaration before the [parameter split](core/kernel
 
 For example, `Same A x y` has three header binders. In the encoded result `Same A x x` of `Refl`, the arguments have variable numbers 2, 1, 1. Only `A` and `x` are uniform. Removing the binder for `y` changes the numbers to 1, 0, 0. Using the old numbers in the checked constructor would change which variables they denote.
 
-The package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. It takes 195 bytes. The [Rust fixture](../examples/proof-package.rs) writes it, reads it back, and prints the term that the Agda replay reads. That text equals the output of the source reader on the same unit, byte for byte, so the [identity replay](core/kernel.md#reading-the-proof-from-sigmal-source) checks the same judgment from either input. The script compares the two readings before running Agda.
+The 195-byte package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. The [Rust fixture](../examples/proof-package.rs) encodes and decodes the package. Agda reconstructs its missing lambda annotations and checks that the declarations and core term equal those read from [Sigmal source](core/kernel.md#reading-the-proof-from-sigmal-source). The test repeats the comparison with both endpoints set to the successor of zero.
 
 Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derived-symbol-identity) when the reader prints a term for Agda. For example, U+0000 followed by the digit `1` must remain distinct from U+0001. In Agda, `"\01"` denotes the latter. The fixture prints the two scalars as `"\x0\x31"` and checks the characters Agda reads back. These escapes belong to the fixture’s Agda output. [Sigmal source escapes](core/source-literals.md#escapes-and-line-endings)
 
@@ -566,9 +566,29 @@ A package can present the identity function itself as evidence. Its claim is the
  [4, [2, 0], [4, [0, 0], [0, 0]]]]
 ```
 
-Form 4 records a domain and a body. The [reader](../examples/proof-package.rs) takes the missing codomain from the corresponding product in the claim, just as it does for a local definition. The codomain is already under the right binder. Inside the second lambda, slot 1 names the type `A` and slot 0 names the value to return.
+Form 4 stores `[4, A, t]`. To reconstruct the [core lambda](core/index.md#abstract-grammar), check `A` as a type in the current context. Extend the context with a fresh parameter `x : A` and infer `t : B` there. Build `(lam x A B t)` with type `(Pi x A B)`. Both `B` and `t` are already under the binder. Inside the second lambda above, slot 0 names the value to return and slot 1 names its type `A`.
+
+Apply the same rule to every occurrence of form 4, including a lambda inside another term. The body uses [annotated core syntax](core/index.md#abstract-grammar). For example, a record literal carries its record type and a constructor reference identifies its family. Check the completed term against any required type by [conversion](core/kernel.md#checking-rules). A local definition inside `t` substitutes its initializer into the inferred result type when leaving scope. The parameter `x` stays bound. The inferred annotation adds no bytes to the package.
+
+The [Agda fixture](../examples/PackageLambdas.agda) proves two facts for the finite function fragment. A checked domain and a typing derivation for the body suffice to type the completed lambda. If the same body checks at two result types under that domain, the two annotations give convertible lambdas.
+
+Reconstruction alone establishes neither the package claim nor the caller’s request. The fixture binds each definition in order and ends with `let proof : claim = evidence in proof`. It checks this whole term against the [caller’s independently supplied type](#checking-the-theorem-the-caller-asked-for) in the checked family context. In particular, a wrong claim cannot pass just because the evidence would check at the caller’s type.
 
 The reader keeps both written domains. The [replay test](../examples/check-identity-source.sh) checks the result against the independently declared identity type. Changing the first lambda’s domain to `[2, 1]` leaves every reference in scope but fails replay. Even a constant function returning `$ { 0 }` at the claimed type `$ { 0 } -> $ { 1 }` fails if the lambda declares its unused argument at `$ { 1 }`.
+
+#### A lambda in function position
+
+Here the evidence applies the identity function to `U 0`. The claim `U 1` describes the result of the call. It supplies no product for the lambda.
+
+```text
+["sigmal-proof", 1, "first", [], [], [],
+ [2, 1],
+ [5, [4, [2, 1], [0, 0]], [2, 0]]]
+```
+
+Under `x : U 1`, the body `x` has type `U 1`. The function therefore has type `U 1 -> U 1`, and the argument `U 0` checks. Changing the domain to `U 0` makes the argument fail. Even a constant function must receive a well-typed argument. In `[5, [4, [2, 1], [2, 0]], [5, [2, 0], [2, 0]]]`, the argument applies `U 0` to itself. Reject it before a reduction can discard it.
+
+The result type can also depend on the argument. Take the [identity function](#a-lambda-as-the-proof) above and raise its outer domain to `U 1`. Its type becomes `(A : U 1) -> A -> A`. Applying it to `U 0` gives a function of type `U 0 -> U 0`. The [tests](../examples/check-identity-source.sh) also pass a lambda as an argument and check a claim that computes to this product.
 
 #### A function type behind two aliases
 
@@ -582,13 +602,30 @@ Keep the evidence above. Give the identity type a name `T`, then define `Alias` 
  [4, [2, 0], [4, [0, 0], [0, 0]]]]
 ```
 
-The reader follows the two transparent definitions to find the product. It copies only the codomain into the lambda annotation. Agda still checks both definitions, the original claim and the lambda’s written domains. Changing the declared universe of `T` to `[2, 0]` fails, as does changing the first lambda’s domain to `[2, 1]`.
+The checker infers the same function type as before. It unfolds `Alias` and `T` during conversion. Changing the declared universe of `T` to `[2, 0]` fails when checking the definition. Changing the lambda’s first domain to `[2, 1]` fails when comparing the products.
 
-The same rule works for a definition, a local initializer and a lambda under another binder. Global references keep their declaration numbers until the reader prints them at the new binder depth. In the test with [two imports](#importing-another-package), import 0 contributes one definition before import 1 supplies `T` and `Alias`. The client’s claim `[16, 1, 1]` becomes `[1, 2]`, and `Alias` now refers to `[1, 1]`.
+The same rule works for a definition, a local initializer and a lambda under another binder. The [reader](../examples/proof-package.rs) assigns slots to the linked declarations in order, oldest first. Within a package definition, claim or proof, Agda converts a slot `i` to variable `d − 1 − i` at context depth `d`. Local variables already count from the nearest binder. In the test with [two imports](#importing-another-package), import 0 contributes one definition before import 1 supplies `T` and `Alias`. The client’s claim `[16, 1, 1]` becomes `[1, 2]`, and `Alias` now refers to `[1, 1]`.
 
-The fixture [requires a body for every definition](#when-a-library-omits-a-definitions-body). It reports incomplete replay if finding a product requires looking up a local variable’s value or reducing an application.
+#### A reference under two binders
 
-A copied codomain can contain more lambdas that need their own copies. For each term it prints, the fixture allows 128 nested calls and 262,144 visits to terms, counting each expanded numeral application as an extra visit. Exhausting either allowance leaves the proof unchecked.
+Let slot 0 hold `T = U 0` and slot 1 hold `F = U 0 -> U 0`. Both have type `U 1`. Consider the claim `(x : T) -> (y : F) -> T`. Under `x` and `y` the context has depth four. The result reference `[1, 0]` names `T` at variable 3. Changing it to `[1, 1]` selects `F` at variable 2. Both claims are well formed.
+
+| Result reference | Lambda body | Caller requests | Outcome |
+| --- | --- | --- | --- |
+| `T` | `x` | `T -> F -> T` | Accept |
+| `F` | `x` | `T -> F -> F` | Reject the evidence |
+| `F` | `y` | `T -> F -> F` | Accept |
+| `F` | `y` | `T -> F -> T` | The proof checks at its own claim. The request fails. |
+
+#### What the fixture checks
+
+The Agda checker receives terms from the Rust reader. A verdict about the original bytes also depends on correct decoding, linking and slot assignment in Rust. The source comparisons and the [two-binder test](#a-reference-under-two-binders) check particular inputs. They leave correctness of the reader on arbitrary bytes open.
+
+The fixture handles definitions, the claim and the evidence in the finite function fragment. The family, record and open-level fixtures cover narrower cases. An unsupported form, a missing [definition body](#when-a-library-omits-a-definitions-body) or an exhausted allowance leaves replay incomplete. A failed typing judgment rejects the package.
+
+The reader allows 128 nested calls and 262,144 term visits per printed term, including a visit for each expanded numeral application. The checker gives [each normalization request](core/kernel.md#checking-raw-input) its own reduction allowance. Reconstructing a nested lambda can check the surrounding context again. Neither limit bounds the total work.
+
+For example, define `D₀ = U 0` and `Dᵢ₊₁ = Dᵢ -> Dᵢ`. A [557-byte test package](../examples/proof-package.rs) claims `D₄₀` and supplies the identity function on `D₃₉`. The reader prints 40 products, each referring twice to the previous definition. Expanding `D₄₀` as a tree would create 2⁴⁰ occurrences of `U 0`. The test stops at the reader. A checker can share subterms or delay substitutions if it preserves binder scope and conversion. If it cannot finish within its resources, it must leave the check incomplete.
 
 ### Importing another package
 
@@ -845,7 +882,7 @@ This fixture handles a projection as the function body. It reports incomplete re
 
 Form 18 abbreviates a count of successor applications to a zero. It names both constructors, so it adds no trusted rule. A checker may expand `[18, z, s, n]` to `s` applied *n* times to `z` and check that term, or keep the numeral compact when its typing and comparisons agree with the expansion. A numeral whose two terms are not constructor references is rejected. [Literal replay](core/kernel-literals.md#replaying-a-payload)
 
-The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. The Agda replay text of that package equals the source reader’s output on the unit with `Unary.Next Unary.Zero` written out, and the script compares them. The numeral 0 gives the text of the original package. The fixture prints up to 65,536 applications per numeral. At 65,537 the package still passes the scope check, but the printer reports incomplete replay. That limit belongs to the fixture. A numeral of 2⁶⁴ − 1 takes just eight bytes more than the numeral 3.
+The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. After [lambda reconstruction](#a-lambda-as-the-proof), Agda checks that the declarations and term equal those read from source with `Unary.Next Unary.Zero` written out. For the numeral 0, the Rust reader prints the same replay input as for an explicit `Unary.Zero`. The fixture prints up to 65,536 applications per numeral. At 65,537 the package still passes the scope check, but the printer reports incomplete replay. That limit belongs to the fixture. A numeral of 2⁶⁴ − 1 takes just eight bytes more than the numeral 3.
 
 ### A compact literal in a package
 
@@ -966,7 +1003,7 @@ Now let `A : $ { u }`. A tail that omits `A` can drop its slot. A tail that uses
 { id : A -> A = \ (x : A) -> A = x; u }
 ```
 
-The encoding is `[6, [3, [0, 0], [0, 1]], [4, [0, 0], [0, 0]], [0, 4]]`. The reader takes the lambda’s domain from form 4 and the codomain from the declared product under the binder. Changing the written domain to `Nat` makes the initializer ill-typed even though the body of the block ignores `id`. With the original domain the block reduces to `u`, preserving the uniform parameter. Returning `len` instead ends the prefix.
+The encoding is `[6, [3, [0, 0], [0, 1]], [4, [0, 0], [0, 0]], [0, 4]]`. The lambda body returns its parameter, so its inferred type is the written domain shifted under one binder. Here the domain is slot 0 and the inferred codomain is slot 1. Changing the written domain to `Nat` makes the initializer ill-typed even though the body of the block ignores `id`. With the original domain the block reduces to `u`, preserving the uniform parameter. Returning `len` instead ends the prefix.
 
 The [Agda proof](../examples/CarrierReplay.agda) uses the finite checker to get a candidate derivation at the level computed for `u = 0`. The variable `u` in the argument stays abstract. The proof then rebuilds the typing of the argument and its normal form for every finite level of `A`. Changing that level preserves the local definitions. One conversion proof therefore relates the argument to that normal form at every level.
 

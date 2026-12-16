@@ -38,7 +38,7 @@ module Build {E} (service : Normalizer E) where
   body : Context → Body → Result E Term
   body Γ b = andThen (inspect (validateContext Γ)) λ g → extend g b
 
-finish : ∀ {E} → Result E Term → Family.Result Term
+finish : ∀ {E A} → Result E A → Family.Result A
 finish (done t) = Family.ready t
 finish invalid = Family.invalid
 finish (stopped _) = Family.unfinished

@@ -20,15 +20,14 @@ sed '/^::: /d' "$source_unit" > plain-proof.sigmal
 ./read-identity < plain-proof.sigmal > plain.term
 cmp with-doc.term plain.term
 
-# The portable package for this unit decodes to the same term, which Agda replays below.
+# Agda compares the reconstructed packages with the source readings below.
 rustc --edition=2021 -Dwarnings --test "$examples/proof-package.rs" -o check-package
 ./check-package
 rustc --edition=2021 -Dwarnings "$examples/proof-package.rs" -o proof-package
 ./proof-package --agda > package.term
-cmp with-doc.term package.term
 # A client package that imports the library by digest links to the same term.
 ./proof-package --linked --agda > linked.term
-cmp with-doc.term linked.term
+cmp package.term linked.term
 
 # Compare the reader's verdicts with the Agda validators, then reverse one verdict.
 ./proof-package --literal-checks > PackageLiterals.agda
@@ -46,8 +45,6 @@ sed 's/) Unary.Zero =$/) (Unary.Next Unary.Zero) =/' "$source_unit" > endpoint.s
 sed 's/Unary\.Zero/(Unary.Next Unary.Zero)/g' "$source_unit" > successor.sigmal
 # A package that writes each endpoint as the numeral 1 reads as this successor unit.
 ./proof-package --one --agda > one.term
-./read-identity < successor.sigmal > successor.term
-cmp one.term successor.term
 sed 's/Refl/Fixed/g' "$source_unit" > key.sigmal
 sed 's/Refl : Same A x x;/Refl : Same A x y;/' "$source_unit" > family.sigmal
 sed -e '/^identity = /s/A/Unary/g' -e '/^identity = /s/= x;/= Unary.Zero;/' "$source_unit" > shadow.sigmal
@@ -509,6 +506,8 @@ open import FunctionNormalization using (accepted; rejected; unfinished)
 open import Agda.Builtin.Maybe using (just)
 open import ClosedIdentityReplay using (atEndpoints; module UnitReplay)
 open UnitReplay
+import PackageLambdas as Packages
+module Wire = Packages.Forms
 data Impossible : Set where
 
 open Tables using (installed)
@@ -644,59 +643,128 @@ AGDA
     grep -F 'duplicate constructor Unary.Zero' duplicate.error >/dev/null
 done
 
-printf '\nmodule PackageDomain where\n  changed : Reading\n  changed = ' >> SourceRun.agda
+printf '\nmodule PackageDomain where\n  original one changed : Packages.Input\n  original = ' >> SourceRun.agda
+cat package.term >> SourceRun.agda
+printf '  one = ' >> SourceRun.agda
+cat one.term >> SourceRun.agda
+printf '  changed = ' >> SourceRun.agda
 ./proof-package --changed-domain --agda >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
-  same-declarations : Reading.declarations changed ≡ expectedDeclarations zeroFirst
+  original-source : Packages.elaborate 3 original ≡ ready Cases-zeroFirst.original
+  original-source = refl
+
+  successor-source : Packages.elaborate 3 one ≡ ready Cases-zeroFirst.successor
+  successor-source = refl
+
+  same-declarations : Packages.Input.families changed ≡ expectedDeclarations zeroFirst
   same-declarations = refl
 
-  wrong-domain : replayReading zeroFirst 3 changed same-declarations ≡ just rejected
+  wrong-domain : Packages.check 3 changed exported ≡ ready rejected
   wrong-domain = refl
 
 module ImportClaims where
-  badWitness unused badBody direct wrongDomain unusedDomain : Reading
-  aliasChain linkedAlias badAlias badLambda defined localProof nested : Reading
+  badWitness unused badBody direct wrongDomain unusedDomain : Packages.Input
+  aliasChain linkedAlias badAlias badLambda defined localProof nested : Packages.Input
+  inlineId badArgument discarded dependent computed localType : Packages.Input
+  passed badBodyType badBinder localResult bodyCall : Packages.Input
+  firstType nextType secondValue : Packages.Input
 AGDA
 ./proof-package --import-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
 
-  direct-proof : checkReadingAt 1 direct identityType ≡ ready accepted
+  function-position : Packages.check 3 inlineId (U 1) ≡ ready accepted
+  function-position = refl
+
+  domain-mismatch : Packages.check 3 badArgument (U 1) ≡ ready rejected
+  domain-mismatch = refl
+
+  discarded-argument : Packages.check 3 discarded (U 1) ≡ ready rejected
+  discarded-argument = refl
+
+  endo = Pi (U 0) (U 0)
+
+  dependent-result : Packages.check 3 dependent endo ≡ ready accepted
+  dependent-result = refl
+
+  computed-type : Packages.check 3 computed endo ≡ ready accepted
+  computed-type = refl
+
+  needs-reduction : Packages.check 0 computed endo ≡ ready unfinished
+  needs-reduction = refl
+
+  local-type : Packages.check 3 localType endo ≡ ready accepted
+  local-type = refl
+
+  lambda-argument : Packages.check 3 passed endo ≡ ready accepted
+  lambda-argument = refl
+
+  invalid-body : Packages.check 3 badBodyType endo ≡ invalid
+  invalid-body = refl
+
+  invalid-domain : Packages.check 3 badBinder (U 1) ≡ invalid
+  invalid-domain = refl
+
+  local-result : Packages.check 3 localResult endo ≡ ready accepted
+  local-result = refl
+
+  body-needs-reduction : Packages.check 0 bodyCall endo ≡ FamilyConstructors.unfinished
+  body-needs-reduction = refl
+
+  body-retried : Packages.check 3 bodyCall endo ≡ ready accepted
+  body-retried = refl
+
+  takeFirst = Pi (U 0) (Pi endo (U 0))
+  takeSecond = Pi (U 0) (Pi endo endo)
+
+  first-slot : Packages.check 4 firstType takeFirst ≡ ready accepted
+  first-slot = refl
+
+  neighbouring-slot : Packages.check 4 nextType takeSecond ≡ ready rejected
+  neighbouring-slot = refl
+
+  second-slot : Packages.check 4 secondValue takeSecond ≡ ready accepted
+  second-slot = refl
+
+  changed-request : Packages.check 4 secondValue takeFirst ≡ ready rejected
+  changed-request = refl
+
+  direct-proof : Packages.check 1 direct identityType ≡ ready accepted
   direct-proof = refl
 
-  mismatched-domain : checkReadingAt 1 wrongDomain identityType ≡ ready rejected
+  mismatched-domain : Packages.check 1 wrongDomain identityType ≡ ready rejected
   mismatched-domain = refl
 
-  ignored-binder : checkReadingAt 1 unusedDomain (Pi (U 0) (U 1)) ≡ ready rejected
+  ignored-binder : Packages.check 1 unusedDomain (Pi (U 0) (U 1)) ≡ ready rejected
   ignored-binder = refl
 
-  aliased-proof : checkReadingAt 4 aliasChain identityType ≡ ready accepted
+  aliased-proof : Packages.check 4 aliasChain identityType ≡ ready accepted
   aliased-proof = refl
 
-  linked-alias : checkReadingAt 4 linkedAlias identityType ≡ ready accepted
+  linked-alias : Packages.check 4 linkedAlias identityType ≡ ready accepted
   linked-alias = refl
 
-  wrong-alias-level : checkReadingAt 4 badAlias identityType ≡ ready rejected
+  wrong-alias-level : Packages.check 4 badAlias identityType ≡ invalid
   wrong-alias-level = refl
 
-  wrong-aliased-domain : checkReadingAt 4 badLambda identityType ≡ ready rejected
+  wrong-aliased-domain : Packages.check 4 badLambda identityType ≡ ready rejected
   wrong-aliased-domain = refl
 
-  named-definition : checkReadingAt 4 defined identityType ≡ ready accepted
+  named-definition : Packages.check 4 defined identityType ≡ ready accepted
   named-definition = refl
 
-  nested-let : checkReadingAt 4 localProof identityType ≡ ready accepted
+  nested-let : Packages.check 4 localProof identityType ≡ ready accepted
   nested-let = refl
 
-  nested-product : checkReadingAt 4 nested (Pi (U 0) identityType) ≡ ready accepted
+  nested-product : Packages.check 4 nested (Pi (U 0) identityType) ≡ ready accepted
   nested-product = refl
 
-  wrong-witness : checkReadingAt 3 badWitness (U 1) ≡ ready rejected
+  wrong-witness : Packages.check 3 badWitness (U 1) ≡ ready rejected
   wrong-witness = refl
 
-  unused-control : checkReadingAt 3 unused (U 1) ≡ ready accepted
+  unused-control : Packages.check 3 unused (U 1) ≡ ready accepted
   unused-control = refl
 
-  unused-body : checkReadingAt 3 badBody (U 1) ≡ ready rejected
+  unused-body : Packages.check 3 badBody (U 1) ≡ ready rejected
   unused-body = refl
 
 module PinnedImports where
@@ -788,7 +856,7 @@ cat >> SourceRun.agda <<'AGDA'
   new-introduction = refl
 
 module Premises where
-  given function guessed narrowed omitted zeroUse oneUse : Reading
+  given function guessed narrowed omitted zeroUse oneUse : Packages.Input
 AGDA
 ./proof-package --premise-checks >> SourceRun.agda
 cat >> SourceRun.agda <<'AGDA'
@@ -796,9 +864,9 @@ cat >> SourceRun.agda <<'AGDA'
   resultAtN = atEndpoints (var 3) (var 6) (var 5) (var 1)
   requested = Pi (var 4) (Pi (Pi (var 5) resultAtN) resultAtN)
 
-  request : (r : Reading) → Reading.declarations r ≡ expectedDeclarations zeroFirst →
+  request : (r : Packages.Input) → Packages.Input.families r ≡ expectedDeclarations zeroFirst →
             Term → Result FunctionNormalization.Outcome
-  request (reading ds term) refl = checkReadingAt 3 (reading ds term)
+  request r@(Packages.package ds term) refl = Packages.check 3 r
 
   takes-proof : request given refl requested ≡ ready accepted
   takes-proof = refl
@@ -1384,6 +1452,10 @@ stale-body : replayReading nextFirst 3
 stale-body = refl
 
 module HeaderLevels where
+  -- In the Tele fixture a lambda returns its parameter. Its type moves under that binder.
+  teleIdentity : Term → Term
+  teleIdentity A = Lam A (ren suc A) (var 0)
+
   open import FunctionTyping using (_⊢_∶_; universe′)
   import UniformFieldLevels as L
   import HeaderBindings as H

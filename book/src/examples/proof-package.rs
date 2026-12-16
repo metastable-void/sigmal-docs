@@ -1,8 +1,7 @@
 //! Reads and writes the portable proof package and checks its scopes.
 //! Test with `rustc --edition=2021 --test proof-package.rs -o check-package`.
 //! As a program it prints the closed identity package: hex by default, or the
-//! term text of the Agda replay fixture with `--agda`.
-// shortcut: recover codomains from products and global aliases until the checker can supply them.
+//! input to the Agda replay fixture with `--agda`.
 
 include!("cbor-items.rs");
 
@@ -524,63 +523,57 @@ const PRINT_LIMIT: u64 = 4 * EXPANSION_LIMIT;
 const PRINT_DEPTH: u32 = 128;
 const PRINT_EXHAUSTED: &str = "term expansion limit, so replay is incomplete";
 
-// Global references stay absolute until printing. Aliases share a borrowed codomain.
-type Slot<'a> = (Item, Option<&'a Item>);
+// Only package expressions go through the general lambda reconstruction step.
+#[derive(Clone, Copy)]
+enum Syntax { Core, Package, Tele }
 
-fn codomain<'a>(ty: &'a Item, slots: &[Slot<'a>]) -> Checked<Option<&'a Item>> {
-    Ok(match list(ty)? {
-        [Uint(3), _, result] => Some(result),
-        [Uint(1), _] => slots.iter().find(|(key, _)| key == ty).and_then(|(_, result)| *result),
-        _ => None,
-    })
+fn agda_term(t: &Item, slots: &[Item], locals: u64) -> Checked<String> {
+    render_term(t, slots, locals, Syntax::Core)
 }
 
-fn agda_initializer(ty: &Item, value: &Item, slots: &[Slot<'_>], locals: u64) -> Checked<String> {
+fn render_term(t: &Item, slots: &[Item], locals: u64, syntax: Syntax) -> Checked<String> {
     let mut left = PRINT_LIMIT;
-    print_term(value, Some(ty), slots, locals, PRINT_DEPTH, &mut left)
-}
-
-fn agda_term(t: &Item, slots: &[Slot<'_>], locals: u64) -> Checked<String> {
-    let mut left = PRINT_LIMIT;
-    print_term(t, None, slots, locals, PRINT_DEPTH, &mut left)
+    print_term(t, slots, locals, syntax, PRINT_DEPTH, &mut left)
 }
 
 fn print_term(
-    t: &Item, expected: Option<&Item>, slots: &[Slot<'_>], locals: u64, depth: u32, left: &mut u64,
+    t: &Item, slots: &[Item], locals: u64, syntax: Syntax, depth: u32, left: &mut u64,
 ) -> Checked<String> {
-    // A copied codomain can itself contain lets with annotated lambdas.
     let depth = depth.checked_sub(1).ok_or(PRINT_EXHAUSTED)?;
     let cost = match list(t)? {
         [Uint(18), _, _, Uint(n)] if *n <= EXPANSION_LIMIT => 1 + n,
         _ => 1,
     };
     *left = left.checked_sub(cost).ok_or(PRINT_EXHAUSTED)?;
+    let prefix = if matches!(syntax, Syntax::Package) { "Wire." } else { "" };
     let global = |wanted: &Item| -> Checked<String> {
-        let level = slots.iter().position(|(key, _)| key == wanted).ok_or("reference without a slot")?;
+        let level = slots.iter().position(|key| key == wanted).ok_or("reference without a slot")?;
+        if matches!(syntax, Syntax::Package) {
+            return Ok(format!("(Wire.global {level})"));
+        }
         Ok(format!("(var {})", locals + (slots.len() - 1 - level) as u64))
     };
-    let mut emit = |t, ty, locals| print_term(t, ty, slots, locals, depth, left);
+    let mut emit = |t, locals| print_term(t, slots, locals, syntax, depth, left);
     Ok(match list(t)? {
-        [Uint(0), Uint(i)] => format!("(var {i})"),
-        [Uint(2), Uint(l)] => format!("(U {l})"),
-        [Uint(3), domain, codomain] => format!("(Pi {} {})",
-            emit(domain, None, locals)?, emit(codomain, None, locals + 1)?),
-        [Uint(4), domain, body] => {
-            // Keep the written domain. The expected product supplies only the codomain.
-            let ty = expected.ok_or("lambda without an expected type, so replay is incomplete")?;
-            let result = codomain(ty, slots)?.ok_or("expected product unavailable, so replay is incomplete")?;
-            format!("(Lam {} {} {})", emit(domain, None, locals)?, emit(result, None, locals + 1)?,
-                emit(body, Some(result), locals + 1)?)
-        }
-        [Uint(5), f, a] => format!("(App {} {})", emit(f, None, locals)?, emit(a, None, locals)?),
-        [Uint(6), ty, value, body] => format!("(Let {} {} {})",
-            emit(ty, None, locals)?, emit(value, Some(ty), locals)?, emit(body, None, locals + 1)?),
+        [Uint(0), Uint(i)] => format!("({prefix}var {i})"),
+        [Uint(2), Uint(l)] => format!("({prefix}U {l})"),
+        [Uint(3), domain, codomain] => format!("({prefix}Pi {} {})",
+            emit(domain, locals)?, emit(codomain, locals + 1)?),
+        [Uint(4), domain, body] => match syntax {
+            Syntax::Package => format!("({prefix}Lam {} {})", emit(domain, locals)?, emit(body, locals + 1)?),
+            Syntax::Tele if list(body)? == [Uint(0), Uint(0)] =>
+                format!("(teleIdentity {})", emit(domain, locals)?),
+            _ => return Err("lambda outside the fixture, so replay is incomplete".into()),
+        },
+        [Uint(5), f, a] => format!("({prefix}App {} {})", emit(f, locals)?, emit(a, locals)?),
+        [Uint(6), ty, value, body] => format!("({prefix}Let {} {} {})",
+            emit(ty, locals)?, emit(value, locals)?, emit(body, locals + 1)?),
         [Uint(1 | 10 | 11), ..] => global(t)?,
         [Uint(18), zero, successor, Uint(n)] if *n <= EXPANSION_LIMIT => {
-            let open = format!("(App {} ", emit(successor, None, locals)?);
+            let open = format!("({prefix}App {} ", emit(successor, locals)?);
             let mut out = String::new();
             for _ in 0..*n { out.push_str(&open); }
-            out.push_str(&emit(zero, None, locals)?);
+            out.push_str(&emit(zero, locals)?);
             for _ in 0..*n { out.push(')'); }
             out
         }
@@ -658,8 +651,8 @@ fn tele_fragment(input: &[u8]) -> Checked<String> {
     let child = match list(p)? {
         [Uint(6), Array(ty), value, body] if matches!(&ty[..], [Uint(20), _]) =>
             format!("(H.Tele.letAt {} {} {})", agda_term(&ty[1], &[], 7)?,
-                agda_term(value, &[], 7)?, agda_term(body, &[], 8)?),
-        _ => format!("(H.Tele.plain {})", agda_term(p, &[], 7)?),
+                agda_term(value, &[], 7)?, render_term(body, &[], 8, Syntax::Tele)?),
+        _ => format!("(H.Tele.plain {})", render_term(p, &[], 7, Syntax::Tele)?),
     };
     Ok(format!("H.Tele.source {} {} {child}", agda_term(e, &[], 5)?, agda_term(t, &[], 6)?))
 }
@@ -670,14 +663,14 @@ fn successor_level(i: u8) -> Checked<String> {
 
 const MISSING_BODY: &str = "opaque definition supplies no evidence for closed replay under first";
 
-fn telescope(binders: &[Item], result: &Item, slots: &[Slot<'_>], locals: u64) -> Checked<String> {
+fn telescope(binders: &[Item], result: &Item, slots: &[Item], locals: u64) -> Checked<String> {
     Ok(match binders {
         [] => format!("(result {})", agda_term(result, slots, locals)?),
         [first, rest @ ..] => format!("(bind {} {})", agda_term(first, slots, locals)?, telescope(rest, result, slots, locals + 1)?),
     })
 }
 
-fn agda_families(p: &Package) -> Checked<(String, Vec<Slot<'_>>)> {
+fn agda_families(p: &Package) -> Checked<(String, Vec<Item>)> {
     if p.profile != "first" {
         return Err("unknown kernel profile, so replay is incomplete".into());
     }
@@ -687,7 +680,7 @@ fn agda_families(p: &Package) -> Checked<(String, Vec<Slot<'_>>)> {
     for (n, family) in p.families.iter().enumerate() {
         let binders = list(&family[0])?;
         let header = telescope(binders, &family[1], &slots, 0)?;
-        slots.push((node(10, vec![Uint(n as u64)]), None));
+        slots.push(node(10, vec![Uint(n as u64)]));
         let mut constructors = String::new();
         for (k, rest) in keyed(&family[2])? {
             let [Uint(0), Text(name)] = list(k)? else { return Err("text key expected".into()) };
@@ -695,37 +688,26 @@ fn agda_families(p: &Package) -> Checked<(String, Vec<Slot<'_>>)> {
             constructors += &format!("(keyed {} {fields}) ∷ ", agda_text(name));
         }
         for (k, _) in keyed(&family[2])? {
-            slots.push((node(11, vec![Uint(n as u64), k.clone()]), None));
+            slots.push(node(11, vec![Uint(n as u64), k.clone()]));
         }
         declarations += &format!("(decl {header} ({constructors}[])) ∷ ");
     }
     Ok((declarations, slots))
 }
 
-/// Prints the package as the term text that the Agda replay fixture reads.
+/// Keep both parts of form 4. Agda infers the codomain under the written binder.
 fn to_agda(p: &Package) -> Checked<String> {
     let (declarations, mut slots) = agda_families(p)?;
-    let (mut lets, mut close) = (String::new(), String::new());
+    let mut out = format!("Packages.package ({declarations}[]) ");
+    let emit = |t: &Item, slots: &[Item]| render_term(t, slots, 0, Syntax::Package);
     for (n, definition) in p.definitions.iter().enumerate() {
         let [ty, body] = &definition[..] else { return Err(MISSING_BODY.into()) };
-        // Peel one product for each leading lambda to recover the annotated abstraction.
-        let (mut binders, mut result, mut inner) = (Vec::new(), ty, body);
-        let mut written = Vec::new();
-        while let ([Uint(3), domain, codomain], [Uint(4), annotation, next]) = (list(result)?, list(inner)?) {
-            binders.push(domain.clone());
-            written.push(annotation.clone());
-            (result, inner) = (codomain, next);
-        }
-        let signature = telescope(&binders, result, &slots, 0)?;
-        let lambda = telescope(&written, result, &slots, 0)?;
-        let value = agda_initializer(result, inner, &slots, written.len() as u64)?;
-        lets += &format!("(Let (signature {signature}) (abstraction {lambda} {value}) ");
-        close.push(')');
-        slots.push((node(1, vec![Uint(n as u64)]), codomain(body, &slots)?));
+        out += &format!("(Wire.Let {} {} ", emit(ty, &slots)?, emit(body, &slots)?);
+        slots.push(node(1, vec![Uint(n as u64)]));
     }
-    let claim = agda_term(&p.claim, &slots, 0)?;
-    let evidence = agda_initializer(&p.claim, &p.evidence, &slots, 0)?;
-    Ok(format!("reading ({declarations}[]) {lets}(Let {claim} {evidence} (var 0)){close}"))
+    let claim = emit(&p.claim, &slots)?;
+    let evidence = emit(&p.evidence, &slots)?;
+    Ok(format!("{out}(Wire.Let {claim} {evidence} (Wire.var 0)){}", ")".repeat(p.definitions.len())))
 }
 
 /// Literals a reader accepts, then literals it rejects.
@@ -931,6 +913,35 @@ fn import_checks() {
         p.extend([Array(vec![]), Array(definitions), claim, evidence]);
         bytes(&Array(p))
     };
+    let lam = |a, b| node(4, vec![a, b]);
+    let call = |f, a| node(5, vec![f, a]);
+    let id = || lam(u(1), var(0));
+    let arrow = || node(3, vec![u(0), u(0)]);
+    emit("inlineId", &package(vec![], u(1), call(id(), u(0))));
+    emit("badArgument", &package(vec![], u(1), call(lam(u(0), var(0)), u(0))));
+    emit("discarded", &package(vec![], u(1), call(lam(u(1), u(0)), call(u(0), u(0)))));
+    emit("dependent", &package(vec![], arrow(), call(lam(u(1), lam(var(0), var(0))), u(0))));
+    emit("computed", &package(vec![], call(id(), arrow()), lam(u(0), var(0))));
+    let local_ty = node(6, vec![u(1), arrow(),
+        node(6, vec![var(0), lam(u(0), var(0)), var(0)])]);
+    emit("localType", &package(vec![], arrow(), local_ty));
+
+    emit("passed", &package(vec![], arrow(), call(lam(arrow(), var(0)), lam(u(0), var(0)))));
+    emit("badBodyType", &package(vec![], arrow(), lam(u(0), call(var(0), var(0)))));
+    emit("badBinder", &package(vec![], u(1), lam(call(u(0), u(0)), u(0))));
+    let bound = node(6, vec![u(1), u(0), node(6, vec![var(0), var(1), var(0)])]);
+    emit("localResult", &package(vec![], arrow(), lam(u(0), bound)));
+
+    let function = node(6, vec![call(id(), arrow()), lam(u(0), var(0)), call(var(0), var(1))]);
+    emit("bodyCall", &package(vec![], arrow(), lam(u(0), function)));
+
+    // T and F are both types in U 1. The result refers to one of them under two binders.
+    for (name, result, index) in [("firstType", 0, 1), ("nextType", 1, 1), ("secondValue", 1, 0)] {
+        let defs = vec![Array(vec![u(1), u(0)]), Array(vec![u(1), arrow()])];
+        let claim = node(3, vec![def(0), node(3, vec![def(1), def(result)])]);
+        emit(name, &package(defs, claim, lam(def(0), lam(def(1), var(index)))));
+    }
+
     let aliases = |i| vec![Array(vec![u(i), ty.clone()]), Array(vec![u(1), def(0)])];
     emit("aliasChain", &package(aliases(1), def(1), witness.clone()));
     emit("badAlias", &package(aliases(0), def(1), witness.clone()));
@@ -1252,37 +1263,49 @@ mod tests {
         p[6] = node(3, vec![unary.clone(), unary.clone()]);
         p[7] = node(4, vec![unary.clone(), zero]);
         let printed = to_agda(&read(&bytes(&Array(p.clone()))).unwrap()).unwrap();
-        // The codomain and the body see the extra binder. The domain does not.
-        assert!(printed.ends_with("(Let (Pi (var 5) (var 6)) (Lam (var 5) (var 6) (var 5)) (var 0)))"));
-        // The expected type stays a reference. Resolve the borrowed codomain at its use.
+        // The declaration slots stay fixed even under binders.
+        assert!(printed.ends_with("(Wire.Let (Wire.Pi (Wire.global 0) (Wire.global 0)) (Wire.Lam (Wire.global 0) (Wire.global 1)) (Wire.var 0)))"));
+        // An alias adds a slot. Its product never becomes part of the lambda.
         let ty = std::mem::replace(&mut p[6], node(1, vec![Uint(1)]));
         let Array(ds) = &mut p[5] else { unreachable!() };
         ds.push(Array(vec![node(2, vec![Uint(0)]), ty]));
         let aliased = to_agda(&read(&bytes(&Array(p.clone()))).unwrap()).unwrap();
-        assert!(aliased.ends_with("(Let (var 0) (Lam (var 6) (var 7) (var 6)) (var 0))))"));
+        assert!(aliased.ends_with("(Wire.Let (Wire.global 6) (Wire.Lam (Wire.global 0) (Wire.global 1)) (Wire.var 0))))"));
 
-        // No product supplies a codomain for the second lambda.
+        // A type mismatch still reaches the checker.
         p[7] = node(4, vec![unary, p[7].clone()]);
-        assert!(to_agda(&read(&bytes(&Array(p))).unwrap()).unwrap_err().contains("incomplete"));
+        let nested = to_agda(&read(&bytes(&Array(p))).unwrap()).unwrap();
+        assert!(nested.contains("(Wire.Lam (Wire.global 0) (Wire.Lam (Wire.global 0) (Wire.global 1)))"));
     }
 
     #[test]
-    fn copied_codomains_share_the_print_limit() {
+    fn lambdas_share_the_print_limit() {
+        let u = node(2, vec![Uint(1)]);
+        let id = node(4, vec![u.clone(), node(0, vec![Uint(0)])]);
+        let call = app(id, vec![u]);
+        let render = |depth, mut left| print_term(&call, &[], 0, Syntax::Package, depth, &mut left);
+        assert_eq!(render(3, 5).unwrap(), "(Wire.App (Wire.Lam (Wire.U 1) (Wire.var 0)) (Wire.U 1))");
+        assert_eq!(render(3, 4).unwrap_err(), PRINT_EXHAUSTED);
+        assert_eq!(render(2, 5).unwrap_err(), PRINT_EXHAUSTED);
+    }
+
+    #[test]
+    fn repeated_type_references_stay_shared() {
+        let u = |n| node(2, vec![Uint(n)]);
         let def = |i| node(1, vec![Uint(i)]);
-        let local = node(0, vec![Uint(0)]);
-        let u = node(2, vec![Uint(0)]);
-        let id = node(4, vec![u.clone(), local.clone()]);
-        let bind = |body| node(6, vec![def(0), id.clone(), body]);
-        let result = bind(bind(u.clone()));
-        let slots = [(def(0), Some(&u)), (def(1), Some(&result))];
-        // Each of the two inner lambdas borrows the first product's codomain.
-        let render = |depth, mut left| print_term(&id, Some(&def(1)), &slots, 0, depth, &mut left);
-        assert!(render(5, 16).is_ok());
-        assert_eq!(render(5, 15).unwrap_err(), PRINT_EXHAUSTED);
-        assert_eq!(render(4, 16).unwrap_err(), PRINT_EXHAUSTED);
-        for ty in [local, app(def(0), vec![u.clone()])] {
-            assert!(agda_initializer(&ty, &id, &slots, 1).unwrap_err().contains("incomplete"));
+        let mut definitions = vec![Array(vec![u(1), u(0)])];
+        for i in 0..40 {
+            definitions.push(Array(vec![u(1), node(3, vec![def(i), def(i)])]));
         }
+        let id = node(4, vec![def(39), node(0, vec![Uint(0)])]);
+        let input = bytes(&Array(vec![
+            Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(vec![]),
+            Array(vec![]), Array(definitions), def(40), id,
+        ]));
+        assert_eq!(input.len(), 557);
+        let printed = to_agda(&read(&input).unwrap()).unwrap();
+        assert_eq!(printed.matches("Wire.Pi").count(), 40);
+        assert_eq!(printed.matches("Wire.global").count(), 82);
     }
 
     #[test]
@@ -1290,9 +1313,9 @@ mod tests {
         let whole = to_agda(&read(&closed_identity()).unwrap()).unwrap();
         assert_eq!(to_agda(&read(&numeral_identity(0)).unwrap()).unwrap(), whole);
         let three = to_agda(&read(&numeral_identity(3)).unwrap()).unwrap();
-        assert!(three.ends_with("(App (var 3) (App (var 3) (App (var 3) (var 4))))) (var 0)))"), "{three}");
+        assert!(three.ends_with("(Wire.App (Wire.global 2) (Wire.App (Wire.global 2) (Wire.App (Wire.global 2) (Wire.global 1))))) (Wire.var 0)))"), "{three}");
         let limit = to_agda(&read(&numeral_identity(65_536)).unwrap()).unwrap();
-        assert_eq!(limit.len(), whole.len() + 3 * 65_536 * "(App (var 3) )".len());
+        assert_eq!(limit.len(), whole.len() + 3 * 65_536 * "(Wire.App (Wire.global 2) )".len());
         let over = read(&numeral_identity(65_537)).unwrap();
         assert!(to_agda(&over).unwrap_err().contains("incomplete"));
         // A large numeral stays small in the package. This reader does not expand it.
@@ -1428,17 +1451,17 @@ mod tests {
         // The same global reference gains a slot only in the body.
         let global = node(10, vec![Uint(0)]);
         let binding = node(6, vec![node(2, vec![Uint(0)]), global.clone(), global.clone()]);
-        assert_eq!(agda_term(&binding, &[(global, None)], 2).unwrap(), "(Let (U 0) (var 2) (var 3))");
+        assert_eq!(agda_term(&binding, &[global], 2).unwrap(), "(Let (U 0) (var 2) (var 3))");
     }
 
     #[test]
     fn nested_initializer_domains() {
         let g = node(10, vec![Uint(0)]);
         let x = node(0, vec![Uint(0)]);
-        let ty = node(3, vec![g.clone(), node(3, vec![x.clone(), g.clone()])]);
         let value = node(4, vec![g.clone(), node(4, vec![x, g.clone()])]);
-        assert_eq!(agda_initializer(&ty, &value, &[(g, None)], 2).unwrap(),
-            "(Lam (var 2) (Pi (var 0) (var 4)) (Lam (var 0) (var 4) (var 4)))");
+        assert_eq!(render_term(&value, &[g], 2, Syntax::Package).unwrap(),
+            "(Wire.Lam (Wire.global 0) (Wire.Lam (Wire.var 0) (Wire.global 0)))");
+        assert!(render_term(&value, &[], 2, Syntax::Tele).unwrap_err().contains("incomplete"));
     }
 
     #[test]
