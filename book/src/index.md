@@ -28,6 +28,8 @@ In a [bare Wasm test](design/embedded-backend-tests.md#checking-a-proof-without-
 
 The [Rust compiler](design/running-compiler.md) checks the two `Signal` units above together and computes `1`. Its integration tests also check the [universe-generic identity function](examples/level-identity.sigmal) across three compile units. It can [check a proof of identity](design/running-compiler.md#checking-an-identity-proof) and [compile a function that uses an equality witness](design/running-compiler.md#from-a-proof-to-a-machine-operation). Separate fixtures exercise parts of the design beyond the compiler’s current subset.
 
+[Planned editor support](design/index.md#editor-support) includes a language server and syntax highlighting for common editors.
+
 ## Licensing
 
 The specification and its fixtures are dedicated to the public domain under `CC0-1.0`. The Rust reference implementation uses `Apache-2.0 OR MPL-2.0`, at the user’s choice. [CC0 dedication](https://spdx.org/licenses/CC0-1.0.html) · [Apache License 2.0](https://spdx.org/licenses/Apache-2.0.html) · [Mozilla Public License 2.0](https://spdx.org/licenses/MPL-2.0.html)

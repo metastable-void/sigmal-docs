@@ -23,6 +23,10 @@ Sigmal aims to keep the language small and focused while giving programmers enou
 - **Keep choices local or explicit.** The language has no global registry. A caller can supply an implementation as an argument or select a lexical default. A resolver supplies the import root, and a versioned kernel profile identifies the trusted rules for a check. Importing one unit cannot install an instance, a symbol, or a reduction rule for unrelated units. [Lexical defaults](typeclasses.md#lexical-defaults) · [Kernel profiles](core/index.md#trusted-reduction-rules)
 - **Leave the development environment to the implementation.** A compile unit is a value-producing unit of input. A resolver can supply it from a file, an object store, a database row, or memory. Even the development host can lack a filesystem. The same program can be checked wherever its logical inputs and selected profile are available. A target supplies the facilities its entry point requires. Rust and LLVM are choices for the first reference implementation. [Resolution](compile-units.md#resolver) · [Compilation](compilation.md)
 
+## Editor support
+
+We plan to provide a language server that implements the Language Server Protocol (LSP) and syntax highlighting for common editors. The server should use the compiler’s [resolver](compile-units.md) so it can check an unsaved buffer against other compile units, wherever the host stores them. Highlighting should follow Sigmal’s [token rules](core/source-tokens.md). For example, `default` is an ordinary name and `!!` is one identifier.
+
 ## Language reference
 
 - [Type system](core/type-system.md) covers dependent functions, structural records, and inductive families.
