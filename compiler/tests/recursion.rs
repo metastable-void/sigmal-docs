@@ -279,3 +279,51 @@ fn the_induction_proof_computes_at_closed_and_open_successors() {
     reject(&src.replace("(zeroLeft 3)", "(zeroLeft 2)"));
     reject(&src.replace("(zeroLeft i)", "(zeroLeft (Nat.S i))"));
 }
+
+#[test]
+fn a_typo_before_the_first_call_does_not_disappear_behind_the_base_case() {
+    let source = r"N = .std.core.Nat;
+        T = #{ Base; Loop(x : T); };
+        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop(_) => N; };
+        step = \ (t : T) (_ : P t) -> P (T.Loop t) = 1;
+        f = \ (t : T) -> P t = ^ t {
+            Base => 0;
+            Loop(x) => step x (f x);
+        };
+        f (T.Loop T.Base)";
+    assert_eq!(nat(source), 1);
+    let typo = source.replace("step x", "typo x");
+    let mut c = Compiler::new();
+    let err = c.check(typo.as_bytes()).unwrap_err();
+    let start = typo.find("typo").unwrap();
+    let base = typo.find("Base => 0").unwrap() + "Base => ".len();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert_eq!(err.span, base..base + 1);
+    assert!(err.message.contains("unbound name \"typo\""), "{err}");
+    assert!(
+        err.message.contains(&format!("{start}..{}", start + 4)),
+        "{err}"
+    );
+    let explicit = typo.replace("P t = ^ t {", "P t = ^ t : P {");
+    let err = c.check(explicit.as_bytes()).unwrap_err();
+    assert_eq!(&explicit[err.span.clone()], "typo");
+    assert_eq!(err.message.lines().count(), 1);
+
+    let same = source.replace("Base => 0", "Base => typo");
+    let err = c.check(same.as_bytes()).unwrap_err();
+    assert_eq!(err.span, base..base + 4);
+    assert_eq!(err.message.lines().count(), 1);
+
+    let huge = "340282366920938463463374607431768211456";
+    let limited = source.replace("step x (f x)", huge);
+    let err = c.check(limited.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Limit);
+    assert_eq!(&limited[err.span], huge);
+
+    c.add_unit("bad", b"typo").unwrap();
+    let other = source.replace("step x", ".bad x");
+    let err = c.check(other.as_bytes()).unwrap_err();
+    assert_eq!(err.unit, None);
+    assert_eq!(err.span, base..base + 1);
+    assert_eq!(err.message.lines().count(), 1);
+}

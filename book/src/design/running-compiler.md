@@ -63,6 +63,8 @@ Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at
 
 With the original step, change `^ n : Law` to `^ n`. The checker infers the same claim from the return type `Law n` of `zeroLeft`. The step still has to prove `Law (Nat.S k)` using `Law k`. The match in `congS` needs its explicit motive because `congS` makes no recursive call.
 
+A typo can stop the checker before it reaches the first recursive call. If checking with a fixed result and checking with an inferred motive fail at different places in the same unit, the diagnostic can show both byte ranges. Writing the motive explicitly selects the second interpretation.
+
 ## Checking a choice after an index changes
 
 The [choice example](../examples/refined-defaults.sigmal) takes vectors `xs` and `ys` of lengths `n` and `m` and a proof that the lengths agree. Before the match, a default for length `n` selects `xs`. Inside the `Refl` arm, both registered vectors have the required length. A local registration selects `ys` there. Remove that registration and the checker reports the ambiguity at the second hole.

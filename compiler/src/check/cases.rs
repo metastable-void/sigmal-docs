@@ -376,6 +376,26 @@ impl Checker<'_> {
         match self.check_arms(&plan, Some(inferred), fixed, &mut recursive_call) {
             Err(e) if called || e.kind == ErrorKind::Limit => Err(e),
             result if recursive_call => result,
+            // Both checks may fail before reaching the first self-call.
+            // Keep the ordinary diagnostic and identify the other failure
+            // without copying a stack of nested alternative diagnostics.
+            Err(e)
+                if e.unit == original.unit
+                    && !e.span.is_empty()
+                    && e.span != original.span
+                    && !original.message.contains('\n') =>
+            {
+                Err(Diagnostic {
+                    message: format!(
+                        "{}\nWith an inferred recursive motive, {} (bytes {}..{})",
+                        original.message,
+                        e.message.lines().next().unwrap_or_default(),
+                        e.span.start,
+                        e.span.end,
+                    ),
+                    ..original
+                })
+            }
             _ => Err(original),
         }
     }
