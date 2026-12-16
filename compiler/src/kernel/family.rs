@@ -227,7 +227,8 @@ impl Kernel {
         Ok(true)
     }
 
-    // Query a fresh outer slot, never a binder introduced by the term.
+    // Look for a free occurrence. Entering a binder with the queried
+    // slot hides it in the body but leaves the domain in scope.
     pub fn mentions(&mut self, term: Id, var: Id) -> Result<bool> {
         use Node::*;
         let mut seen = BTreeSet::new();

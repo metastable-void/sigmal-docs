@@ -302,6 +302,27 @@ For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `
 
 Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
+## Binding constructor fields together
+
+The following match needs both fields of `Mk`. The flag tells the checker whether to compute the successor of `n`.
+
+```sigmal
+&{ Nat; Bool; } = .std.core.prelude;
+Pair = #{ Mk(n : Nat)(b : Bool); };
+read = \ (p : Pair) -> Nat = ^ p {
+    Mk(n, b) => ^ b { True => 0; False => Nat.S n; };
+};
+read (Pair.Mk 340282366920938463463374607431768211455 Bool.True)
+```
+
+The result is `0`. The integer is 2¹²⁸ − 1, the largest natural number the prototype can represent. With `Bool.True`, the checker can select the zero branch as soon as it substitutes the two fields. It never computes the successor. Replace `Bool.True` with `Bool.False` and the checker reports a representation limit. Using `41` and `Bool.False` gives `42`.
+
+The [test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/naturals.rs) covers both a direct match and a match inside a function. The checker still checks the types of both arms. When the flag sits inside another constructor, the inner match can use it before computing the successor. In a recursive match, the arm receives the induction hypotheses along with the fields.
+
+Two matches can share a calculation even when they use different names for their fields. The checker records which values it substituted. Before reusing a result under a different substitution, it checks that every free variable in the calculation still has the same value. The [regression test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.rs) doubles `1` through 23 pairs of matches and gets `8,388,608`.
+
+Ordinary curried calls still take one argument at a time. A function taking `n` first and `b` second can reach the 128-bit limit while processing the first argument, before it receives `Bool.True`.
+
 ## Recursing through fields and functions
 
 In the [pair tree](core/kernel-inductives.md#recursive-children-inside-nested-fields), both nested records have a field named `child`. The score doubles the contribution from the left. The tests get `7` for a deeper left subtree and `5` for a deeper right subtree, even when the declaration lists the right field first.
@@ -855,7 +876,7 @@ The same unit also checks an equality before the caller supplies either input. H
 
 The second field ties the first to `quotient x d`, including the result on failure. Changing only `value` to `quotient d x` or `remainder x d` invalidates the proof. This checks which computation the record returns. Proving the division algorithm correct for all inputs would require a separate argument about its steps.
 
-Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. When two lambdas already bind the same internal variable, their bodies can reuse those comparisons. For different binders the checker opens both bodies with one fresh variable and starts a fresh comparison.
+Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. When two lambdas bind different internal variables, the checker gives their parameters one fresh name. It only rewrites a body that uses its parameter. For a pattern like `S(_)`, this lets the checker reuse the comparison of a shared result even across separately written matches.
 
 Only `value` reaches the export. The [guest test](#booting-a-rust-kernel-in-qemu) compiles `checkedQuotient` inside the kernel and `quotient` on the host. Both routes have to produce the same Wasm and ELF bytes.
 

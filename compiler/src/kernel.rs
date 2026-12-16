@@ -17,6 +17,9 @@ use alloc::{
 
 pub type Id = usize;
 
+type Substitution = alloc::rc::Rc<BTreeMap<Id, Id>>;
+type RewriteMemo = BTreeMap<Id, (Substitution, Id)>;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
     pub value: Id,
@@ -428,23 +431,68 @@ impl Kernel {
         Ok(Some((index, fields)))
     }
 
+    // Bind all the fields and induction hypotheses before entering an
+    // arm. A later field can decide a match on an earlier one's value.
+    fn apply_fields(
+        &mut self,
+        mut body: Id,
+        fields: &[Id],
+        ambient: &BTreeMap<Id, Id>,
+        memo: &mut RewriteMemo,
+        depth: usize,
+    ) -> Result<Id> {
+        let mut bindings = BTreeMap::new();
+        // Carry only free bindings. An unrelated replacement can force
+        // the checker to rebuild an otherwise closed recursive call.
+        for (&key, &arg) in ambient {
+            if self.mentions(body, key)? {
+                bindings.insert(key, arg);
+            }
+        }
+        for (i, &field) in fields.iter().enumerate() {
+            if !bindings.contains_key(&body)
+                && Some(body) != self.gcd
+                && let Node::Lam { var, body: next } = *self.get(body)
+            {
+                self.step(depth)?;
+                bindings.insert(var, field);
+                body = next;
+            } else {
+                // A replacement for the function itself takes precedence.
+                let f = self.rewrite(body, &bindings, depth + 1)?;
+                return self.specialize(f, &fields[i..], depth);
+            }
+        }
+        if bindings
+            .first_key_value()
+            .is_none_or(|(&min, _)| body < min)
+        {
+            return Ok(body);
+        }
+        self.rebuild(body, &Substitution::new(bindings), memo, depth + 1)
+    }
+
     pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
         self.step(depth)?;
-        let Some((index, fields)) = self.select_arm(subject)? else {
+        let Some((index, mut fields)) = self.select_arm(subject)? else {
             return self.put(Node::Cases { subject, elim });
         };
         let branch = *elim
             .arms
             .get(index)
             .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-        let mut body = self.specialize(branch, &fields, depth + 1)?;
         if elim.recursive {
             for (_, children) in self.children(elim.family, index, &fields, depth + 1)? {
-                let answer = children.reduce(self, &elim, depth + 1)?;
-                body = self.apply(body, answer, depth + 1)?;
+                fields.push(children.reduce(self, &elim, depth + 1)?);
             }
         }
-        Ok(body)
+        self.apply_fields(
+            branch,
+            &fields,
+            &BTreeMap::new(),
+            &mut RewriteMemo::new(),
+            depth + 1,
+        )
     }
 
     /// The caller has checked the expression at Sym and reduced it.
@@ -491,17 +539,36 @@ impl Kernel {
         self.rewrite(body, &BTreeMap::from([(var, arg)]), depth)
     }
 
-    // A cached result is valid only for one substitution. Renaming a
-    // binder changes that substitution, even if the original term is shared.
+    // Sibling matches can share a continuation even when their pattern
+    // variables differ. Check the changed keys only on a cross-arm hit.
+    fn cached(&mut self, term: Id, map: &Substitution, memo: &RewriteMemo) -> Result<Option<Id>> {
+        let Some((old, value)) = memo.get(&term) else {
+            return Ok(None);
+        };
+        if !Substitution::ptr_eq(old, map) {
+            for &key in old.keys().chain(map.keys()) {
+                if old.get(&key) != map.get(&key) && self.mentions(term, key)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(*value))
+    }
+
     pub fn rewrite(&mut self, id: Id, map: &BTreeMap<Id, Id>, depth: usize) -> Result<Id> {
-        self.rebuild(id, map, &mut BTreeMap::new(), depth)
+        self.rebuild(
+            id,
+            &Substitution::new(map.clone()),
+            &mut RewriteMemo::new(),
+            depth,
+        )
     }
 
     fn rebuild(
         &mut self,
         id: Id,
-        map: &BTreeMap<Id, Id>,
-        memo: &mut BTreeMap<Id, Id>,
+        map: &Substitution,
+        memo: &mut RewriteMemo,
         depth: usize,
     ) -> Result<Id> {
         self.rebuild_node(id, map, memo, depth, false)
@@ -510,8 +577,8 @@ impl Kernel {
     fn rebuild_node(
         &mut self,
         id: Id,
-        map: &BTreeMap<Id, Id>,
-        memo: &mut BTreeMap<Id, Id>,
+        map: &Substitution,
+        memo: &mut RewriteMemo,
         depth: usize,
         mut affected: bool,
     ) -> Result<Id> {
@@ -523,7 +590,7 @@ impl Kernel {
             Combine(Id, Id),
             Project(Id),
             Subject(Id, bool),
-            Selected(Id, Vec<Id>),
+            Selected(Id),
             Part(Id, Id, Box<Eliminator>, usize),
         }
         let mut pending = Vec::new();
@@ -531,7 +598,9 @@ impl Kernel {
         loop {
             let level = depth + usize::from(!pending.is_empty());
             self.step(level)?;
-            let mut value = if let Some(&v) = map.get(&term).or_else(|| memo.get(&term)) {
+            let mut value = if let Some(&v) = map.get(&term) {
+                v
+            } else if let Some(v) = self.cached(term, map, memo)? {
                 v
             } else if self.gcd == Some(term)
                 || map.first_key_value().is_none_or(|(&min, _)| term < min)
@@ -602,17 +671,20 @@ impl Kernel {
                                 .arms
                                 .get(index)
                                 .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-                            pending.push(Pending::Selected(parent, fields));
+                            if !fields.is_empty() {
+                                value = self.apply_fields(term, &fields, map, memo, depth + 1)?;
+                                parent
+                            } else {
+                                pending.push(Pending::Selected(parent));
+                                break;
+                            }
                         } else {
                             term = elim.family;
                             pending.push(Pending::Part(parent, value, elim.clone(), 0));
+                            break;
                         }
-                        break;
                     }
-                    Pending::Selected(parent, fields) => {
-                        value = self.specialize(value, &fields, d)?;
-                        parent
-                    }
+                    Pending::Selected(parent) => parent,
                     Pending::Part(parent, subject, mut elim, index) => {
                         *elim.part_mut(index).unwrap() = value;
                         if let Some(&mut next) = elim.part_mut(index + 1) {
@@ -624,7 +696,7 @@ impl Kernel {
                         parent
                     }
                 };
-                memo.insert(parent, value);
+                memo.insert(parent, (map.clone(), value));
             }
         }
     }
@@ -632,8 +704,8 @@ impl Kernel {
     fn rebuild_other(
         &mut self,
         id: Id,
-        map: &BTreeMap<Id, Id>,
-        memo: &mut BTreeMap<Id, Id>,
+        map: &Substitution,
+        memo: &mut RewriteMemo,
         depth: usize,
         mut affected: bool,
     ) -> Result<Id> {
@@ -666,7 +738,7 @@ impl Kernel {
                     affected = self.mentions(id, key)?;
                 }
                 if !affected {
-                    memo.insert(id, id);
+                    memo.insert(id, (map.clone(), id));
                     return Ok(id);
                 }
                 let mut rename = map.contains_key(&var);
@@ -678,7 +750,7 @@ impl Kernel {
                 }
                 let (fresh, body) = if rename {
                     let fresh = self.put(Node::Var)?;
-                    let mut inner = map.clone();
+                    let mut inner = (**map).clone();
                     inner.insert(var, fresh);
                     (fresh, self.rewrite(body, &inner, d)?)
                 } else {
@@ -699,7 +771,7 @@ impl Kernel {
             } => {
                 let domain = self.rebuild(domain, map, memo, d)?;
                 let fresh = self.put(Node::Var)?;
-                let mut inner = map.clone();
+                let mut inner = (**map).clone();
                 inner.insert(var, fresh);
                 let result = self.rewrite(result, &inner, d)?;
                 self.put(Node::Pi {
@@ -723,7 +795,7 @@ impl Kernel {
             }
             Node::Row(ref row) => {
                 let mut row = row.clone();
-                let mut inner = map.clone();
+                let mut inner = (**map).clone();
                 for f in &mut row {
                     f.ty = self.rewrite(f.ty, &inner, d)?;
                     let var = self.put(Node::Var)?;
@@ -740,7 +812,7 @@ impl Kernel {
                 self.put(Node::Record(fields))?
             }
         };
-        memo.insert(id, v);
+        memo.insert(id, (map.clone(), v));
         Ok(v)
     }
 
@@ -761,10 +833,20 @@ impl Kernel {
                 // still consumes depth even if it exposes another match.
                 let level = if (a, b) == (left, right) { depth } else { d };
                 match (self.get(a), self.get(b)) {
-                    // Both bodies already use the same neutral variable. Keep
-                    // comparisons shared with other arms, charging binder depth.
-                    (Node::Lam { var: x, body: u }, Node::Lam { var: y, body: v }) if x == y => {
-                        pending.push((*u, *v, d));
+                    (Node::Lam { var: x, body: u }, Node::Lam { var: y, body: v }) => {
+                        let (x, mut u, y, mut v) = (*x, *u, *y, *v);
+                        // Avoid copying shared arms when a field is ignored.
+                        // Different live binders still need one fresh slot.
+                        if x != y {
+                            let fresh = self.put(Node::Var)?;
+                            if self.mentions(u, x)? {
+                                u = self.replace(u, x, fresh, d)?;
+                            }
+                            if self.mentions(v, y)? {
+                                v = self.replace(v, y, fresh, d)?;
+                            }
+                        }
+                        pending.push((u, v, d));
                     }
                     (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
                         pending.push((*x, *y, level));
@@ -823,7 +905,8 @@ impl Kernel {
             _ => {}
         }
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
-            (App(..), App(..))
+            (Lam { .. }, Lam { .. })
+            | (App(..), App(..))
             | (Max(..), Max(..))
             | (Projection(..), Projection(..))
             | (Binary(..), Binary(..))
@@ -849,9 +932,7 @@ impl Kernel {
                     result: t,
                 },
             ) => self.equal(u, v, d)? && self.equal_under(x, s, y, t, d)?,
-            (Lam { var: x, body: s }, Lam { var: y, body: t }) | (Bound(x, s), Bound(y, t)) => {
-                self.equal_under(x, s, y, t, d)?
-            }
+            (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,
             (Row(xs), Row(ys)) if xs.len() == ys.len() => {
                 let receiver = self.put(Var)?;
                 for x in &xs {
@@ -1173,6 +1254,49 @@ mod tests {
             result = body;
         }
         assert_eq!(k.project(result, &"value".into())?, ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn a_shared_arm_must_still_use_each_constructors_own_field() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let field = k.put(Node::Var)?;
+        let body = k.binary(Op::Add, x, field)?;
+        let branch = k.put(Node::Lam { var: field, body })?;
+        let base = k.put(Node::Word(40))?;
+        let map = BTreeMap::from([(x, base)]);
+        let mut memo = RewriteMemo::new();
+        for n in [1, 2, 1] {
+            let arg = k.put(Node::Word(n))?;
+            let value = k.apply_fields(branch, &[arg], &map, &mut memo, 0)?;
+            assert!(matches!(k.get(value), Node::Word(v) if *v == 40 + n));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paired_lambdas_distinguish_shadowed_and_outer_variables() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let a = k.put(Node::Var)?;
+        let b = k.put(Node::Var)?;
+        for (x, y) in [(a, b), (b, a)] {
+            let shadow = k.lambdas(&[(x, NAT), (x, NAT)], x)?;
+            let inner = k.lambdas(&[(x, NAT), (y, NAT)], y)?;
+            let outer = k.lambdas(&[(x, NAT), (y, NAT)], x)?;
+            assert!(k.equal(shadow, inner, 0)? && k.equal(inner, shadow, 0)?);
+            assert!(!k.equal(shadow, outer, 0)? && !k.equal(outer, shadow, 0)?);
+            let first = k.lambdas(&[(x, NAT), (y, NAT)], x)?;
+            // The first field is free y. The second field binds a slot
+            // with the same name. Substituting the latter must leave y free.
+            let empty = BTreeMap::new();
+            let mut memo = RewriteMemo::new();
+            assert_eq!(k.apply_fields(first, &[y, ZERO], &empty, &mut memo, 0)?, y);
+            assert_eq!(
+                k.apply_fields(shadow, &[y, ZERO], &empty, &mut memo, 0)?,
+                ZERO
+            );
+        }
         Ok(())
     }
 

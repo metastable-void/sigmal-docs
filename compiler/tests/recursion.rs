@@ -89,18 +89,31 @@ fn recursive_equations_hold_on_open_inputs_and_compare_all_arms() {
 
 #[test]
 fn repeated_field_patterns_share_the_comparison_with_the_other_arm() {
-    let source = r"N = .std.core.Nat;
-Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
-run = \ (n : N) (x : N) -> N = {
-    f = \ (v : N) -> N = ^ n { S(_) => v; Zero => v; };
-    twice = \ (g : N -> N) (v : N) -> N = g (g v);
-    twice (twice (twice (twice f))) x
-};
-\ (n : N) (x : N) -> Eq (run n x) (run n x) = Eq.Refl (run n x)";
+    let step = r"\ (n : N) (x : N) -> N = {
+        f = \ (v : N) -> N = ^ n { S(_) => v; Zero => v; };
+        twice = \ (g : N -> N) (v : N) -> N = g (g v);
+        twice (twice (twice (twice f))) x
+    }";
+    let source = format!(
+        r"N = .std.core.Nat;
+        Eq = \ (x : N) (y : N) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+        run = {step};
+        copy = {step};
+        \ (n : N) (x : N) -> Eq (run n x) (run n x) = Eq.Refl (copy n x)"
+    );
     let mut compiler = Compiler::new();
     compiler.limits.steps = 50_000;
     compiler.check(source.as_bytes()).unwrap();
-    let wrong = source.replace("Refl (run n x)", "Refl (run n n)");
+    let shared = source.replace("Refl (copy n x)", "Refl (run n x)");
+    compiler.check(shared.as_bytes()).unwrap();
+    let used = source.replace("S(_) => v", "S(k) => k");
+    compiler.check(used.as_bytes()).unwrap();
+    let wrong_arm = used.replacen("S(k) => k", "S(k) => v", 1);
+    assert_eq!(
+        compiler.check(wrong_arm.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    let wrong = source.replace("Refl (copy n x)", "Refl (copy n n)");
     assert_eq!(
         compiler.check(wrong.as_bytes()).unwrap_err().kind,
         ErrorKind::Invalid

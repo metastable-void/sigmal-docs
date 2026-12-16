@@ -74,6 +74,57 @@ fn a_match_sees_one_constructor_even_at_the_numeric_limit() {
 }
 
 #[test]
+fn a_later_field_can_rule_out_an_overflow_in_an_earlier_field() {
+    let read = r"&{ Nat; Bool; } = .std.core.prelude;
+        Pair = #{ Mk(n : Nat)(b : Bool); };
+        read = \ (p : Pair) -> Nat = ^ p {
+            Mk(n, b) => ^ b { True => 0; False => Nat.S n; };
+        };";
+    let max = u128::MAX;
+    let src = format!("{read} read (Pair.Mk {max} Bool.True)");
+    assert_eq!(check(&src).as_nat(), Some(0));
+    error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
+    assert_eq!(
+        check(&format!("{read} read (Pair.Mk 41 Bool.False)")).as_nat(),
+        Some(42)
+    );
+    let immediate = format!(
+        r"&{{ Nat; Bool; }} = .std.core.prelude;
+        Pair = #{{ Mk(n : Nat)(b : Bool); }};
+        ^ Pair.Mk {max} Bool.True {{
+            Mk(n, b) => ^ b {{ True => 0; False => Nat.S n; }};
+        }}"
+    );
+    assert_eq!(check(&immediate).as_nat(), Some(0));
+}
+
+#[test]
+fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
+    let wrapped = r"&{ Nat; Bool; } = .std.core.prelude;
+        Wrap = #{ W(b : Bool); };
+        Row = #{ Mk(n : Nat)(w : Wrap)(base : Nat); };
+        read = \ (row : Row) -> Nat = ^ row {
+            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => Nat.S n; }; };
+        };";
+    let src = format!(
+        "{wrapped} read (Row.Mk {} (Wrap.W Bool.True) 42)",
+        u128::MAX
+    );
+    assert_eq!(check(&src).as_nat(), Some(42));
+    error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
+
+    let tree = r"Nat = .std.core.Nat;
+        Tree = #{ Leaf; Node(n : Nat)(child : Tree); };
+        fold = \ (t : Tree) -> Nat = ^ t {
+            Leaf => 0;
+            Node(n, child) => ^ fold child { Zero => 0; S(_) => Nat.S n; };
+        };";
+    let src = format!("{tree} fold (Tree.Node {} Tree.Leaf)", u128::MAX);
+    assert_eq!(check(&src).as_nat(), Some(0));
+    error(&src.replace("Leaf => 0", "Leaf => 1"), ErrorKind::Limit);
+}
+
+#[test]
 fn a_successor_in_a_level_uses_the_same_constructor() {
     let src = r"&{ Nat; } = .std.core.prelude;
         S = Nat.S;

@@ -335,6 +335,29 @@ fn constant_shifts_and_rotations_agree_with_word_arithmetic() {
 }
 
 #[test]
+fn sibling_patterns_reuse_calculations_from_before_their_fields() {
+    for pattern in ["W(_) => prev", "W(b) => ^ b { True => prev; False => 0; }"] {
+        let mut source = String::from(
+            r"&{ U32; wrapAdd; } = .machine;
+            Bool = .std.core.Bool;
+            Wrap = #{ W(b : Bool); };
+            f = \ (w : Wrap) (v : Wrap) -> U32 = {
+                a0 : U32 = ^ w { W(b) => ^ b { True => 1; False => 0; }; };
+            ",
+        );
+        for i in 1..=23 {
+            let arm = pattern.replace("prev", &format!("a{}", i - 1));
+            source.push_str(&format!(
+                "a{i} = wrapAdd (^ w {{ {arm}; }}) (^ v {{ {arm}; }});\n"
+            ));
+        }
+        source.push_str("a23 }; f (Wrap.W Bool.True) (Wrap.W Bool.True)");
+        let c = Compiler::new();
+        assert_eq!(c.check(source.as_bytes()).unwrap().as_u32(), Some(1 << 23));
+    }
+}
+
+#[test]
 fn a_checksum_reuses_the_word_from_each_of_64_matches() {
     let source = include_bytes!("../../book/src/examples/crc32.sigmal");
     let mut compiler = Compiler::new();
