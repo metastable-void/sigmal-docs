@@ -477,6 +477,23 @@ read_record argumentIndependent selector-independent.sigmal
 read_record argumentUnbound selector-unbound.sigmal
 read_record argumentInferred selector-inferred.sigmal
 read_record argumentWrong selector-wrong.sigmal
+# The inferred type of r.i must expose a record before the second lookup.
+projected=$examples/selector-projection.sigmal
+sed 's/^r\.i\.X$/r.i.other/' "$projected" > selector-absent.sigmal
+cat > selector-tail.sigmal <<'SIGMAL'
+f = \ (x : &{ X : $ { 0 }; copy : X; x : X; }) -> $ { 1 } = &{ X : $ { 0 }; copy : X; x : X; };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{ X = &{}; x = &{}; copy = x; }; T = f i; };
+r.i.x
+SIGMAL
+cat > selector-swap.sigmal <<'SIGMAL'
+f = \ (x : &{ Y : $ { 0 }; X : $ { 0 }; }) -> $ { 1 } = &{ X : $ { 0 }; Y : $ { 0 }; };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{ X = &{}; Y = &{}; }; T = f i; };
+r.i.X
+SIGMAL
+read_record computedRow "$projected"
+read_record absentKey selector-absent.sigmal
+read_record throughTail selector-tail.sigmal
+record_case swappedRow selector-swap.sigmal accepted '(C.U 0)'
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -571,6 +588,25 @@ cat >> SourceRun.agda <<'AGDA'
 
   domain-alone-insufficient : check 8 argumentWrong emptyType ≡ invalid
   domain-alone-insufficient = refl
+
+  -- The same reduction budget applies before both successful and failed lookups.
+  before-row : check 4 computedRow (C.U 0) ≡ ready pending
+  before-row = refl
+
+  before-absence : check 4 absentKey (C.U 0) ≡ ready pending
+  before-absence = refl
+
+  field-type : check 5 computedRow (C.U 0) ≡ ready accepted
+  field-type = refl
+
+  wrong-field-type : check 5 computedRow emptyType ≡ ready rejected
+  wrong-field-type = refl
+
+  missing-after-reduction : check 5 absentKey (C.U 0) ≡ ready rejected
+  missing-after-reduction = refl
+
+  dependent-tail : check 16 throughTail emptyType ≡ ready accepted
+  dependent-tail = refl
 
   wrong-return-index : check 8 returnedFactory (atIndex one) ≡ ready rejected
   wrong-return-index = refl

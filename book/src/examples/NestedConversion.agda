@@ -3,7 +3,7 @@
 module NestedConversion where
 
 open import Agda.Builtin.Bool using (true)
-open import Agda.Builtin.Sigma using (Σ; _,_)
+open import Agda.Builtin.Sigma using (Σ; _,_; fst; snd)
 open import RawTerms true
 open import RawConversion true using (Both; both; Empty; Steps; stop; _then_; U;
   One; ordinarySteps; fromSteps; piSteps) renaming (product to parts)
@@ -12,6 +12,7 @@ open import RawExchange true using (Converts; Permutes; meet-up-to-order; via; s
 open import RawDefinitions true using (expand; Env)
 open import RawTyping true using (_⊢_∶_; Valid; env; atLevel; module Judgments)
 open import DeclarationCode using (Code; unique; plain; product; sort; _∷′_) renaming (empty to end′)
+open DeclarationCode.Image using (image; correct)
 open import DeclarationSteps using (forward; reflect)
 open import CheckedCodes using (module Encoding)
 open import RecordConversion using (Limit; unfinished; Result; answer; exhausted; run; still; Normal)
@@ -71,17 +72,26 @@ required c d l r e f n m p with meet-up-to-order
   (follows (backwards (reduces (fromSteps l))) (follows (toCodes c d p) (reduces (fromSteps r))))
 ... | via ps h qs rewrite fixed e n ps | fixed f m qs = h
 
+-- Align the proof of reduction with the code computed from its endpoint.
+atImage : ∀ {t x a} → Code t a → Steps t x →
+          Σ (Code x (image x)) (λ _ → Steps a (image x))
+atImage c ps with push c ps
+... | _ , both e p rewrite correct e = e , p
+
+-- Inspect only the two normal forms before choosing a verdict. Computing
+-- the evidence for that verdict can force the entire typing derivation.
 finish : ∀ {t u a b} → Code t a → Code u b → Result t → Result u → Judgment Limit (Meets t u)
 finish c d exhausted _ = incomplete unfinished
 finish c d (answer _ _ _) exhausted = incomplete unfinished
-finish c d (answer x ps n) (answer y qs m) with push c ps | push d qs
-... | a , both e l | b , both f r with Order.check a b
-...   | yes h = yes (join ps e h f qs)
-...   | no h = no (λ p → h (required c d l r e f n m p))
+finish c d (answer x ps n) (answer y qs m) with Order.check (image x) (image y)
+... | yes h = yes (join ps (fst (atImage c ps)) h (fst (atImage d qs)) qs)
+... | no h = no λ p →
+  let l = atImage c ps
+      r = atImage d qs
+  in h (required c d (snd l) (snd r) (fst l) (fst r) n m p)
 
 module Compare {C : Env → Term → Term → Set} {Γ t u T V} (g : Judgments.Valid C Γ)
   (x : Judgments._⊢_∶_ C Γ t T) (y : Judgments._⊢_∶_ C Γ u V) where
-  open Agda.Builtin.Sigma using (snd)
   left = sub (expand (env Γ)) t
   right = sub (expand (env Γ)) u
   c = snd (Encoding.expandedTerm C g x)
@@ -109,10 +119,9 @@ module Compare {C : Env → Term → Term → Set} {Γ t u T V} (g : Judgments.V
   ...   | ()
   complete n l r | answer _ _ _ | exhausted with r refl
   ...   | ()
-  complete n l r | answer _ ps _ | answer _ qs _ with push c ps | push d qs
-  ...   | a , both _ _ | b , both _ _ with Order.check a b
-  ...     | yes _ = proved
-  ...     | no _ = refuted
+  complete n l r | answer x ps _ | answer y qs _ with Order.check (image x) (image y)
+  ...   | yes _ = proved
+  ...   | no _ = refuted
 
 settles : Halts → ∀ {Γ t u i j} (g : Valid Γ) (x : Γ ⊢ t ∶ U i) (y : Γ ⊢ u ∶ U j) →
           Eventually (λ n → Settled (Compare.check g x y n))

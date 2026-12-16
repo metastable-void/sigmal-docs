@@ -4,16 +4,18 @@ module NestedInputs where
 
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
+open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+open import RawDefinitions true using (dropRaised)
 open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawConversion true using (U; Both; both; Absent; none; miss; Empty; Select; first; skip;
   projectβ; stayFields; singleStep; stay)
 open import RawEquality true using (Decide; yes; no; natEq)
-open import RawTyping true using (env; Covers; Field; head; next)
+open import RawTyping true using (env; Covers; Field; head; next; subField)
 open import RecordConversion using (absent)
 open import RecordReduction using (Distinct; empty; extend; later-key)
 open import RecordHeads using (recordType)
 open import CheckedCodes using (module Encoding)
-open import NestedFields using (distinct; matches; generic; lookup; entry)
+open import NestedFields using (distinct; matches; generic; entry)
 open import NestedTyping
 open import NestedApplications using (In; reverse; compose)
 open import NestedTransport using (argument; subRow)
@@ -55,13 +57,34 @@ impossible g h t n (get′ {on} d u f) with table d | encode u
 ... | _ , b | _ , c with entry b c f
 ...   | p , _ = later-key (covers g d h (unique g u t) n) p refl
 
+-- Search the written tail under its binder. When leaving it, put the
+-- earlier projection into the selected type and restore the receiver.
+past : ∀ r j {k B A} → Field on (ren suc r) k B A →
+       Field on r k (B [ Get on j r ]) (A [ Get on j r ])
+past r j p with subField (single (Get on j r)) p
+... | q rewrite dropRaised (Get on j r) r = q
+
+select : ∀ r k R → Maybe (Σ Term (Field on r k R))
+select r k (RCons on j A B) with natEq k j
+... | yes refl = just (A , head)
+... | no n with select (ren suc r) k B
+...   | nothing = nothing
+...   | just (D , f) = just (D [ Get on j r ] , next (past r j f))
+select r k _ = nothing
+
+missingKey : ∀ {Γ R ks i} r k → Row on Γ ks R i → select r k R ≡ nothing → Absent k ks
+missingKey r k emptyRow _ = none
+missingKey r k (column {j} {B = B} _ _ b) failed with natEq k j | failed
+... | yes refl | ()
+... | no n | p with select (ren suc r) k B in q | p
+...   | just _ | ()
+...   | nothing | _ = miss n (missingKey (ren suc r) k b q)
+
 projectAt : ∀ {Γ r T} → Valid Γ → Γ ⊢ r ∶ T → ∀ k → Exposes Γ T recordType →
             Decide (Σ Term (λ A → Γ ⊢ Get on k r ∶ A))
-projectAt g t k (declaration {ks} h _ eq) with absent k ks
-... | yes n = no (λ { (_ , p) → impossible g h (convert t (table′ h) eq) n p })
-... | no n with table h | encode t
-...   | _ , b | _ , c with lookup b c (position (distinct b) n)
-...     | A , both f _ = yes (A , get′ h (convert t (table′ h) eq) f)
+projectAt {r = r} g t k (declaration {R = R} h _ eq) with select r k R in p
+... | just (A , f) = yes (A , get′ h (convert t (table′ h) eq) f)
+... | nothing = no (λ { (_ , u) → impossible g h (convert t (table′ h) eq) (missingKey r k h p) u })
 
 -- Projection types mention the whole literal. Entry checking inserts
 -- each initializer instead. The projection step relates these two tails.

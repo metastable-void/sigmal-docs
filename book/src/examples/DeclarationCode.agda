@@ -122,23 +122,59 @@ extend inner p (suc i) = Rename.term {suc} refl (p i)
 module Substitute = Lift terms Related (λ p → p) extend (λ _ → refl)
   (λ σ → expandShift σ (liftS inner σ) (λ _ → refl)) subPin
 
--- Different derivations for the same term produce identical codes.
-mutual
-  unique : ∀ {t a b} → Code t a → Code t b → a ≡ b
-  unique index index = refl
-  unique (plain _ a) (plain _ b) = cong (node _) (uniqueFields a b)
-  unique (plain () _) (record′ blank)
-  unique (plain () _) (record′ (add _ _ _))
-  unique (record′ blank) (plain () _)
-  unique (record′ (add _ _ _)) (plain () _)
-  unique (record′ a) (record′ b) = uniqueTable a b mark
+module Image where
+  open import Agda.Builtin.Sigma using (Σ; _,_)
 
-  uniqueFields : ∀ {ds} {xs ys zs : Fields ds} → Codes xs ys → Codes xs zs → ys ≡ zs
-  uniqueFields empty empty = refl
-  uniqueFields (a ∷′ xs) (b ∷′ ys) = cong₂ _▹_ (unique a b) (uniqueFields xs ys)
+  -- Compute a comparison term from syntax. The checker uses it only with
+  -- a Code witness. The fallback in columns cannot certify a malformed row.
+  Columns = Σ (List Nat) (λ ks → Fields (slots ks))
 
-  uniqueTable : ∀ {R ks ls xs ys} → Table R ks xs → Table R ls ys →
-                (f : ∀ js → Fields (slots js) → Term) → f ks xs ≡ f ls ys
-  uniqueTable blank blank f = refl
-  uniqueTable (add {k} {a = t} _ a xs) (add _ b ys) f with unique a b
-  ... | refl = uniqueTable xs ys (λ js zs → f (k ∷ js) (ren suc t ▹ subFields (pin k) zs))
+  prepend : Nat → Term → Columns → Columns
+  prepend k a (ks , xs) = (k ∷ ks) , (ren suc a ▹ subFields (pin k) xs)
+
+  marked : Columns → Term
+  marked (ks , xs) = mark ks xs
+
+  mutual
+    image : Term → Term
+    image (var i) = var i
+    image (RNil on) = mark [] end
+    image (RCons on k A B) = marked (prepend k (image A) (columns B))
+    image (node f ts) = node f (images ts)
+
+    images : ∀ {ds} → Fields ds → Fields ds
+    images end = end
+    images (t ▹ ts) = image t ▹ images ts
+
+    columns : Term → Columns
+    columns (RCons on k A B) = prepend k (image A) (columns B)
+    columns _ = [] , end
+
+  direct : ∀ {f} → Direct f → ∀ ts → image (node f ts) ≡ node f (images ts)
+  direct atom _ = refl
+  direct sort _ = refl
+  direct product _ = refl
+  direct function _ = refl
+  direct apply _ = refl
+  direct bind _ = refl
+  direct value _ = refl
+  direct read _ = refl
+
+  mutual
+    correct : ∀ {t a} → Code t a → image t ≡ a
+    correct index = refl
+    correct (plain f h) = direct f _ ∙ cong (node _) (correctFields h)
+    correct (record′ blank) = refl
+    correct (record′ (add n a d)) rewrite correct a | correctTable d = refl
+
+    correctFields : ∀ {ds} {ts us : Fields ds} → Codes ts us → images ts ≡ us
+    correctFields empty = refl
+    correctFields (t ∷′ ts) = cong₂ _▹_ (correct t) (correctFields ts)
+
+    correctTable : ∀ {R ks xs} → Table R ks xs → columns R ≡ (ks , xs)
+    correctTable blank = refl
+    correctTable (add n a d) rewrite correct a | correctTable d = refl
+
+-- Both derivations agree with the same computation on the source term.
+unique : ∀ {t a b} → Code t a → Code t b → a ≡ b
+unique c d = sym (Image.correct c) ∙ Image.correct d

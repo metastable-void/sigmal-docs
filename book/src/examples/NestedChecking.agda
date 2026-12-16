@@ -11,7 +11,7 @@ open import RawChecking true using (module Using; module Model; Judgment)
 open import RecordConversion using (Limit)
 open import RecordHeads using (sort; arrow; recordType)
 open import RecordChecking using (adapt; finished)
-open import NestedTyping using (atLevel; unique)
+open import NestedTyping using (unique; Formed)
 open import NestedApplications using (In)
 open import NestedReduction using (validType)
 open import NestedTransport using (subRow; argument)
@@ -44,7 +44,9 @@ asProduct = adapt (λ { (H.function A B a p) → head A B a p })
                   (λ { (head A B a p) → H.function A B a p })
 
 limited : Nat → Conversion Limit
-Conversion.compare (limited b) g (atLevel _ p) (atLevel _ q) = Compare.check g p q b
+-- Project only the evidence the comparison needs. Pattern matching on
+-- atLevel here would evaluate the type preservation proof before comparison.
+Conversion.compare (limited b) g p q = Compare.check g (Formed.formation p) (Formed.formation q) b
 Conversion.asSort (limited b) g a = asSort (H.expose b g a sort)
 Conversion.asProduct (limited b) g a = asProduct (H.expose b g a arrow)
 Conversion.asRecord (limited b) on g a = H.expose b g a recordType
@@ -57,7 +59,7 @@ open Persistence
 
 query-stable : ∀ b d q → Settled (query (limited b) q) →
                query (limited (b + d)) q ≡ query (limited b) q
-query-stable b d (compareTypes g (atLevel _ p) (atLevel _ q)) = Compare.persists g p q b d
+query-stable b d (compareTypes g p q) = Compare.persists g (Formed.formation p) (Formed.formation q) b d
 query-stable b d (exposeSort g a) done =
   cong asSort (H.stable b d g a sort (λ e → finished done (cong asSort e)))
 query-stable b d (exposeProduct g a) done =

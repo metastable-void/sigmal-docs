@@ -5,7 +5,7 @@ module NestedHeads where
 open import Agda.Builtin.Bool using (true)
 open import RawTerms true
 open import Agda.Builtin.Maybe using (just)
-open import Agda.Builtin.Sigma using (_,_)
+open import Agda.Builtin.Sigma using (Σ; _,_; snd)
 open import RawConversion true using (U; Steps; stop; _then_)
 open import RawDefinitions true using (expand)
 open import RawTyping true using (Context; env)
@@ -50,20 +50,24 @@ required a n (function _ _ _ eq) = forced a n refl eq
 required a n (declaration emptyRow _ eq) = forced a n refl eq
 required a n (declaration (column _ _ _) _ eq) = forced a n refl eq
 
-recover : ∀ {Γ T x A k i} → Valid Γ → Γ ⊢ T ∶ U i → Γ ⊢ x ∶ U i → Γ ⊢ x ∶ A →
+-- The reduced term already gives the declaration. Keep the derivation
+-- that recovers its keys and checks its exact level in the proof argument.
+rowAt : ∀ {Γ R A i} → Valid Γ → Γ ⊢ R ∶ U i → Γ ⊢ R ∶ A → shape R ≡ just recordType →
+        Σ (List Nat) (λ ks → Row on Γ ks R i)
+rowAt g t (convert p _ _) eq = rowAt g t p eq
+rowAt g t p@(table′ {on} h) _ with universeLevels (unique g t p)
+... | refl = _ , h
+
+recover : ∀ {Γ T x k i} → Valid Γ → Γ ⊢ T ∶ U i → Γ ⊢ x ∶ U i →
           In (env Γ) T x → shape x ≡ just k → Exposes Γ T k
-recover g t a (convert p _ _) eq h = recover g t a p eq h
-recover g t a (universe′ i) eq refl = level i eq
-recover g t a p@(product _ _) eq refl = function _ _ (atLevel _ p) eq
-recover g t a p@(table′ {on} emptyRow) eq refl with universeLevels (unique g a p)
-... | refl = declaration emptyRow t eq
-recover g t a p@(table′ {on} h@(column _ _ _)) eq refl with universeLevels (unique g a p)
-... | refl = declaration h t eq
+recover {x = U i} g t a eq refl = level i eq
+recover {x = Pi A B} g t a eq refl = function A B (atLevel _ a) eq
+recover {k = recordType} g t a eq h = declaration (snd (rowAt g a a h)) t eq
 
 supplyHead : ∀ {Γ T x k} → Valid Γ → Formed Γ T → Steps (sub (expand (env Γ)) T) x →
              shape x ≡ just k → Exposes Γ T k
-supplyHead g (atLevel _ a) ps h =
-  let t = formedResult g a ps in recover g a t t (resultEq g a ps) h
+supplyHead g t ps h = recover g a (formedResult g a ps) (resultEq g a ps) h
+  where a = Formed.formation t
 
 -- A projection can have used an arbitrary convertible row. Get a
 -- reduction of the inferred type to a row before attaching a level.

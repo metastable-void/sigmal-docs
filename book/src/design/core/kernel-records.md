@@ -465,9 +465,13 @@ Suppose `package` has type `R` from the previous example and `item` has type `pa
 The [nested comparison](../../examples/NestedConversion.agda) uses a fresh receiver for **each** declaration. In [the example with two fields named `A`](#structural-comparison), call the outer receiver `p` and the inner one `c`. The type of `item` becomes `p.A` in `FromOuter` and `c.A` in `FromInner`. Those projections differ even when a particular value happens to store the same type in both places.
 
 1. Check both terms in the same valid context. Each declaration must have a complete list of distinct, resolved keys. Its field types may use earlier fields in its own order.
-2. Expand local definitions. [Every checked term](../../examples/CheckedCodes.agda) has a [representation](../../examples/DeclarationCode.agda) that groups the field types of each declaration under one receiver binder. Replace references to earlier fields with projections from that receiver. A wrapper keeps this table distinct from an ordinary literal. Only a declaration can produce this wrapper. Projection from it has no reduction rule.
-3. Reduce each original term, including its annotations and the bodies under binders. Carry its representation along at each step. If either side runs out of steps, the comparison is incomplete.
+2. Expand local definitions and reduce each term, including its annotations and the bodies under binders. If either side runs out of steps, the comparison is incomplete.
+3. Build the [comparison representation](../../examples/DeclarationCode.agda) from each normal form. Group the field types of each declaration under one receiver binder. Replace references to earlier fields with projections from that receiver. A wrapper keeps this table distinct from an ordinary literal. Only a declaration can produce this wrapper. Projection from it has no reduction rule.
 4. [Compare the tables and literal entries by key](#comparing-terms-after-reduction). The comparison can sort this representation freely. Sorting a source declaration could put a field before a binder it uses.
+
+[Every checked term](../../examples/CheckedCodes.agda) has a representation. The [`Image.correct` proof](../../examples/DeclarationCode.agda) shows that computing it from the normal form gives the same result as carrying it through every reduction step. The checker can decide the comparison without evaluating the whole preservation proof.
+
+Step 1 matters. In the Agda fixture, `RCons on 0 (U 0) (RNil on)` declares one field. Replace its tail with `var 0` and the representation still contains that one field. The [raw checker](../../examples/RawChecking.agda) rejects the second input because the tail must itself be a declaration.
 
 The [field proof](../../examples/NestedFields.agda) gives an exact test. Each key must occur on both sides, and its two types must convert at the fresh receiver. The [converse proof](../../examples/LiteralAgreement.agda) brings each matching entry to the front by exchanges of distinct keys. The proof needs actual key membership. In raw syntax, projecting `k` from an empty literal gets stuck. A second literal could store that very expression at `k`. Comparing projection results alone would miss the absent key.
 
@@ -902,6 +906,8 @@ Given a checked receiver `r : T` and a resolved key, [projection inference](../.
 
 Take the three-field declaration above. Looking for `item`, the checker passes `Carrier` and substitutes `r.Carrier` into both later types. It then passes `transform` and finds `item : r.Carrier`. Looking for `transform` instead gives `r.Carrier → r.Carrier`. The second occurrence still refers to `r` under the function’s parameter. Each lookup visits fewer keys at the next step, even when substitution makes the remaining types larger.
 
+The [checker that compares declarations by key](../../examples/NestedInputs.agda) can also search the declaration in its written order and specialize just the selected type. Each time the search passes a binder, it shifts the receiver into the new scope. On the way back it substitutes the corresponding projection for that binder. For `map : X -> Y`, looking up `p.inner.map` gives `p.inner.X -> p.inner.Y`. The second `p.inner` still refers to the original receiver under the function parameter. The [lookup proof](../../examples/NestedReplay.agda) checks this even when `Y` precedes `X` in the declaration.
+
 If the key is absent, the checker can reject the projection without specializing any field types. A different derivation would have to give the same receiver a [convertible type](kernel.md#preservation-under-every-reduction). The [lookup proof](../../examples/RawRecordTransport.agda) transports its field selection to the declaration just searched. This would put the missing key in that declaration.
 
 If the checker runs out of steps before it exposes the record, even a request for a missing key stays incomplete. For an annotation that takes one `let` step to expose this declaration, zero steps leave both `r.item` and `r.missing` undecided. One step suffices to infer the first type and reject the second projection. Larger allowances preserve either completed result.
@@ -1097,6 +1103,20 @@ This is the same constraint as in [`chooseByte x`](syntax.md#when-a-later-field-
 The [scope proof](../../examples/InitializerScope.agda) shows why a direct call can constrain the earlier field. Given a lookup that restores the function expression under the intervening bindings, any typing of that call assigns its argument the recovered domain up to conversion. Even a different field such as `j = id i` can supply the constraint. The replay uses the first such domain it can infer, checks every call in written order, then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
 
 The [replay](../../examples/RecordSource.agda) recognizes only direct applications in raw terms. It does not search inside `f (id i)`, an earlier argument of `f i x`, or a call that still needs to elaborate a literal. In `&{ i = &{}; n = &{}; T = f n; }` the call constrains `n`. If `i : T`, the replay cannot yet use that intervening field and reports `unavailable`. This outcome leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
+
+#### Projecting through a computed field type
+
+In [this unit](../../examples/selector-projection.sigmal), the domain of `f` fixes the type of `i`. It also tells us that `X = &{}` supplies a type.
+
+```sigmal
+{{#include ../../examples/selector-projection.sigmal}}
+```
+
+Outside the literal, `r.i` has type `r.T`. To check `r.i.X`, first reduce `r.T` until it exposes `&{ X : $ { 0 }; }`. The checker can then look up `X`. The expression `r.i.X` has type `$ { 0 }` and evaluates to the empty record type. Replacing `X` with `other` in the final expression fails at that lookup.
+
+The [source replay](../../examples/check-identity-source.sh) gives each inspection and comparison its own reduction allowance. With four steps, both lookups remain undecided. With five, the replay accepts `r.i.X` at `$ { 0 }` and rejects both a claim that it has the empty record type and a request for `r.i.other`. These counts describe the fixture’s reduction order.
+
+The [Agda tests](../../examples/NestedReplay.agda) also leave the typing evidence abstract. They compute the selected type, reject a missing key and compare nested declarations without inspecting how the checker proved the inputs well formed. The evidence is still required.
 
 #### Checking an empty record
 

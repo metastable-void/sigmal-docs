@@ -77,3 +77,36 @@ missing : replay 0 Γ Fixed.one (Rec on [] Fixed.one end) ≡ rejected
 missing = refl
 surplus : replay 0 Γ Fixed.one (Rec on (8 ∷ 9 ∷ []) Fixed.one (var 0 ▹ var 0 ▹ end)) ≡ rejected
 surplus = refl
+
+-- These tests leave the typing evidence abstract. A verdict that needs to
+-- inspect a derivation before it can return an answer cannot reduce here.
+module WithAbstractEvidence where
+  open import NestedChecking using (module Conversion; limited; Typed)
+  open import NestedTyping using (Valid; Formed)
+  open import RawEquality true using (Judgment; yes; no; incomplete)
+  open import RecordConversion using (Limit)
+  open import Agda.Builtin.Sigma using (_,_)
+  open import Agda.Builtin.Maybe using (Maybe; just; nothing)
+
+  reordered-field : ∀ {Ψ} (g : Valid Ψ) (a : Formed Ψ (box original)) (b : Formed Ψ (box swapped)) →
+                    outcome (Conversion.compare (limited 0) g a b) ≡ accepted
+  reordered-field _ _ _ = refl
+
+  changed-field : ∀ {Ψ} (g : Valid Ψ) (a : Formed Ψ (box original)) (b : Formed Ψ (box wrong)) →
+                  outcome (Conversion.compare (limited 0) g a b) ≡ rejected
+  changed-field _ _ _ = refl
+
+  inferred : ∀ {Ψ t} → Judgment Limit (Typed Ψ t) → Maybe Term
+  inferred (yes (A , _)) = just A
+  inferred (no _) = nothing
+  inferred (incomplete _) = nothing
+
+  receiver = Get on 5 (var 0)
+  third-field : ∀ (g : Valid (param nil (box swapped))) →
+    inferred (Run.infer 0 g (Get on 2 receiver)) ≡
+    just (Pi (Get on 0 receiver) (Get on 1 (ren suc receiver)))
+  third-field _ = refl
+
+  absent-field : ∀ (g : Valid (param nil (box swapped))) →
+    outcome (Run.infer 0 g (Get on 3 receiver)) ≡ rejected
+  absent-field _ = refl
