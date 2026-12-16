@@ -170,10 +170,7 @@ fn defining_name_shadows_an_outer_binding_even_in_unsupported_shapes() {
         P = \ (_ : N) -> $ { 0 } = N;
         f = \ (x : N) -> N = 99;
         { f = \ (n : N) -> N = ^ n : P { Zero => 0; S(i) => f i; }; f 1 }";
-    assert_eq!(
-        Compiler::new().check(src.as_bytes()).unwrap_err().kind,
-        ErrorKind::Unsupported
-    );
+    assert_eq!(nat(src), 0);
     assert_eq!(nat(&src.replace("S(i) => f i", "S(i) => i")), 0);
     assert_eq!(nat(&src.replace("n : P", "n")), 0);
     reject(
@@ -207,4 +204,49 @@ fn recursive_names_cannot_escape_through_records_or_inner_functions() {
         Compiler::new().check(src.as_bytes()).unwrap_err().kind,
         ErrorKind::Limit
     );
+}
+
+#[test]
+fn induction_proves_additive_identity_for_an_arbitrary_input() {
+    let src = include_str!("../../book/src/examples/zero-left.sigmal");
+    Compiler::new().check(src.as_bytes()).unwrap();
+    reject(&src.replace("congS (add 0 k) k (zeroLeft k)", "Eq.Refl (Nat.S k)"));
+    reject(&src.replace("Eq.Refl 0;", "Eq.Refl 1;"));
+    reject(&src.replace("(zeroLeft k)", "(zeroLeft n)"));
+    reject(&src.replace("Eq (add 0 n) n", "Eq (add 0 n) (Nat.S n)"));
+    let instantiated = format!("^ ({{ {src} }} 7) {{ Refl => 42; }}");
+    assert_eq!(nat(&instantiated), 42);
+}
+
+#[test]
+fn a_recursive_motive_must_be_valid_again_at_the_child() {
+    let src = r"N = .std.core.Nat;
+        Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
+        f = \ (n : N) -> Eq n n = ^ n : (\ (_ : N) -> $ { 0 } = Eq n n) {
+            Zero => Eq.Refl n; S(k) => f k;
+        }; f";
+    assert_eq!(
+        Compiler::new().check(src.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let plain = src.replace("S(k) => f k", "S(k) => Eq.Refl n");
+    Compiler::new().check(plain.as_bytes()).unwrap();
+    let fixed = plain.replace(r" : (\ (_ : N) -> $ { 0 } = Eq n n)", "");
+    Compiler::new().check(fixed.as_bytes()).unwrap();
+}
+
+#[test]
+fn the_induction_proof_computes_at_closed_and_open_successors() {
+    let proof = include_str!("../../book/src/examples/zero-left.sigmal");
+    let declarations = proof.strip_suffix("zeroLeft\n").unwrap();
+    let test = r"ProofEq = \ (n : Nat) (x : Law n) (y : Law n) -> $ { 0 } = #{ R : ProofEq n x x; };
+    atThree : ProofEq 3 (zeroLeft 3) (Eq.Refl 3) = ProofEq.R 3 (Eq.Refl 3);
+    atStep = \ (i : Nat) ->
+        ProofEq (Nat.S i) (zeroLeft (Nat.S i)) (congS (add 0 i) i (zeroLeft i))
+        = ProofEq.R (Nat.S i) (zeroLeft (Nat.S i));
+    atStep";
+    let src = [declarations, test].concat();
+    Compiler::new().check(src.as_bytes()).unwrap();
+    reject(&src.replace("(zeroLeft 3)", "(zeroLeft 2)"));
+    reject(&src.replace("(zeroLeft i)", "(zeroLeft (Nat.S i))"));
 }

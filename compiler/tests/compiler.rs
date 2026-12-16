@@ -448,3 +448,21 @@ fn nested_reordered_literals_share_the_checking_budget() {
         ErrorKind::Limit
     );
 }
+
+#[test]
+fn emitted_selects_use_the_checked_match_motives() {
+    let src = r"&{ ... } = .machine; Bool = .std.core.Bool;
+        truth = \ (_ : Bool) -> $ { 0 } = Bool;
+        word = \ (_ : Bool) -> $ { 0 } = U32;
+        \ (x : U32) (y : U32) -> U32 = {
+            le = ^ ltWord x y : truth { True => Bool.True; False => eqWord x y; };
+            ^ le : word { True => x; False => y; }
+        }";
+    let plain = src.replace(" : truth {", " {").replace(" : word {", " {");
+    assert_eq!(
+        check(src).llvm_ir("minimum", 2).unwrap(),
+        check(&plain).llvm_ir("minimum", 2).unwrap()
+    );
+    rejects(&src.replace("^ le : word", "^ le : truth"));
+    rejects(&src.replace("x y : truth", "x y : word"));
+}

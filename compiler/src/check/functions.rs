@@ -22,12 +22,13 @@ pub(super) struct Definition {
     pub marker: Item,
     pub binders: Vec<(Id, Id)>,
     pub result: Id,
+    pub level: Id,
 }
 
 pub(super) struct Recursion {
     pub definition: Definition,
     pub fixed: Option<usize>,
-    pub answers: Vec<(Id, Id)>,
+    pub answers: Vec<(Id, Item)>,
 }
 
 impl Checker<'_> {
@@ -41,7 +42,7 @@ impl Checker<'_> {
         let body = body_of(expr);
         let mut scope = env.clone();
         let mut binders = Vec::new();
-        let result = loop {
+        let (result, level) = loop {
             let Form::Lambda(param, domain, annotation, inner) = &expr.kind else {
                 unreachable!()
             };
@@ -55,7 +56,7 @@ impl Checker<'_> {
             }
             binders.push((var, ty));
             if core::ptr::eq(body, inner.as_ref()) {
-                break self.type_of(annotation, &mut scope, depth)?.0;
+                break self.type_of(annotation, &mut scope, depth)?;
             }
             expr = inner;
         };
@@ -73,6 +74,7 @@ impl Checker<'_> {
                 },
                 binders: binders.clone(),
                 result,
+                level,
             };
             let item = self.cases(body, &mut scope, Some(result), depth, Some(definition))?;
             if !self.kernel.equal(item.ty, result, 0)? {
@@ -124,7 +126,7 @@ impl Checker<'_> {
             return Err(Diagnostic {
                 span: expr.span.clone(),
                 ..Diagnostic::unsupported(
-                    "recursive calls need a match on the final parameter, with its indices just before it and a fixed result type",
+                    "recursive calls need a match on the final parameter, with its indices just before it and a uniform motive",
                 )
             });
         };
@@ -166,10 +168,7 @@ impl Checker<'_> {
         let value = self.term(arg, env, Some(expected), depth)?.value;
         for (child, answer) in answers {
             if self.kernel.equal(value, child, 0)? {
-                return Ok(Some(Item {
-                    value: answer,
-                    ty: definition.result,
-                }));
+                return Ok(Some(answer));
             }
         }
         Err(Diagnostic::new(

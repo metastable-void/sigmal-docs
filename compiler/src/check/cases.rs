@@ -167,12 +167,6 @@ impl Checker<'_> {
         ))
     }
 
-    fn at_constructor(&mut self, motive: Id, parameters: usize, item: Item) -> Result<Id> {
-        let (_, args) = self.kernel.spine(item.ty)?;
-        let f = self.kernel.specialize(motive, &args[parameters..], 0)?;
-        self.kernel.apply(f, item.value, 0)
-    }
-
     pub(super) fn finish_match(
         &mut self,
         family: &Instance,
@@ -193,7 +187,6 @@ impl Checker<'_> {
         };
         let elim = alloc::boxed::Box::new(Eliminator {
             family: family.input.ty,
-            result: ty,
             motive,
             arms,
             recursive,
@@ -203,8 +196,13 @@ impl Checker<'_> {
     }
 
     // The last parameters of a fold are exactly the index variables followed
-    // by the value. No fixed argument or result may change as we descend.
-    fn fold_header(&mut self, f: &Definition, family: &Instance) -> Result<Option<usize>> {
+    // by the value. The family parameters and motive stay fixed as we descend.
+    fn fold_header(
+        &mut self,
+        f: &Definition,
+        family: &Instance,
+        motive: Option<Id>,
+    ) -> Result<Option<usize>> {
         let (params, indices) = family.args.split_at(family.parameters);
         let Some((subject, prefix)) = f.binders.split_last() else {
             return Ok(None);
@@ -213,13 +211,19 @@ impl Checker<'_> {
             return Ok(None);
         };
         if subject.0 != family.input.value
-            || self.kernel.mentions(f.result, subject.0)?
             || !prefix[fixed..].iter().map(|(var, _)| var).eq(indices)
         {
             return Ok(None);
         }
+        for &(var, _) in &f.binders[fixed..] {
+            if self.kernel.mentions(f.level, var)?
+                || self.kernel.mentions(motive.unwrap_or(f.result), var)?
+            {
+                return Ok(None);
+            }
+        }
         for &index in indices {
-            if self.kernel.mentions(f.result, index)? || self.kernel.mentions(family.head, index)? {
+            if self.kernel.mentions(family.head, index)? {
                 return Ok(None);
             }
             for &param in params {
@@ -244,12 +248,6 @@ impl Checker<'_> {
         };
         let input = self.term(subject, env, None, depth)?;
         let family = self.instance(input)?;
-        let fixed = match &definition {
-            Some(f) if motive.is_none() && matches!(subject.kind, Form::Var(_)) => {
-                self.fold_header(f, &family)?
-            }
-            _ => None,
-        };
         let def = self.kernel.family(family.head)?;
         let mut ordered = alloc::vec![None; def.constructors.len()];
         for arm in arms {
@@ -271,8 +269,14 @@ impl Checker<'_> {
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
             .transpose()?;
+        let fixed = match &definition {
+            Some(f) if matches!(subject.kind, Form::Var(_)) => {
+                self.fold_header(f, &family, motive)?
+            }
+            _ => None,
+        };
         let mut result = match motive {
-            Some(m) => Some(self.at_constructor(m, family.parameters, input)?),
+            Some(m) => Some(self.kernel.apply_motive(m, input, 0)?),
             None => expected,
         };
         let mut checked = Vec::with_capacity(ordered.len());
@@ -292,7 +296,7 @@ impl Checker<'_> {
                 &arm.body,
             )?;
             let target = match motive {
-                Some(m) => Some(self.at_constructor(m, family.parameters, pattern.constructor)?),
+                Some(m) => Some(self.kernel.apply_motive(m, pattern.constructor, 0)?),
                 None => expected,
             };
             let mut answers = Vec::new();
@@ -302,7 +306,12 @@ impl Checker<'_> {
                         .kernel
                         .direct_children(input.ty, index, &pattern.vars, 0)?
                     {
-                        answers.push((child.value, self.kernel.put(Node::Var)?));
+                        let ty = match motive {
+                            Some(m) => self.kernel.apply_motive(m, child, 0)?,
+                            None => f.result,
+                        };
+                        let value = self.kernel.put(Node::Var)?;
+                        answers.push((child.value, Item { value, ty }));
                     }
                 }
                 self.recursion.push(Recursion {
@@ -320,7 +329,7 @@ impl Checker<'_> {
                     ));
                 }
                 for &(_, answer) in &answers {
-                    recursive |= self.kernel.mentions(item.value, answer)?;
+                    recursive |= self.kernel.mentions(item.value, answer.value)?;
                 }
                 item
             } else {
@@ -357,7 +366,7 @@ impl Checker<'_> {
                 body = self.kernel.rewrite(body, &map, 0)?;
                 pattern
                     .vars
-                    .extend(answers.into_iter().map(|(_, answer)| answer));
+                    .extend(answers.into_iter().map(|(_, answer)| answer.value));
             }
             values.push(self.abstract_fields(pattern, body)?);
         }

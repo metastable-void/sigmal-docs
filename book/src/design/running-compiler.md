@@ -33,6 +33,18 @@ In the [dependent match on Unit](../examples/unit-elimination.sigmal), the resul
 
 A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
+## Checking a proof by induction
+
+The [addition example](../examples/zero-left.sigmal) proves that adding zero on the left leaves any natural number unchanged. Run `target/release/sigmalc check < book/src/examples/zero-left.sigmal`.
+
+```sigmal
+{{#include ../examples/zero-left.sigmal}}
+```
+
+`add` recurses on its second argument. At zero, both sides of the claim reduce to `0`, so reflexivity suffices. For a successor, the checker needs a proof that `Nat.S (add 0 k)` equals `Nat.S k`. The recursive call `zeroLeft k` proves the equality for the predecessor. The helper `congS` applies the successor constructor to both sides.
+
+Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof. The annotation `^ n : Law` gives it the claim to check at each constructor and the claim available for each recursive child.
+
 ## Checking lengths and universe levels
 
 The [vector family](../examples/vector-family.sigmal) stores the length of the tail in each `Cons` constructor. Its result index is the successor of that length. Try the family with a separate client.
@@ -47,6 +59,13 @@ EOF
 ```
 
 The result index `Nat.S 0` converts to `1`. Changing the annotation to `Vec Nat 2` fails. The match returns `42`. The prototype requires both arms even though the length rules out `Nil`. Its tests also supply `Nat` and `Vec` to the [record rebuilding proofs](../examples/record-rebuild.sigmal).
+
+The [vector map](../examples/vector-map.sigmal) may change the element type from `A` to `B`. Its result still has the input length. The motive gives the recursive call type `Vec B k` at the tail, so the `Cons` arm returns a vector of length `Nat.S k`.
+
+```sh
+target/release/sigmalc check --unit vector=book/src/examples/vector-family.sigmal \
+    < book/src/examples/vector-map.sigmal
+```
 
 The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
 
@@ -173,7 +192,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
 | Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
-| Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The result type must be independent of the indices and the matched parameter. A step may return a function. |
+| Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Nat`, `Unit` and `Bool` have distinct brands. |
 | Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
@@ -181,4 +200,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, dependent result types for recursion, and recursion with a decrease proof remain open. The prototype also lacks user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. The prototype also lacks user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

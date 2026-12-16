@@ -18,7 +18,6 @@ pub struct FamilyDef {
 #[derive(Debug, Clone)]
 pub struct Eliminator {
     pub family: Id,
-    pub result: Id,
     pub motive: Id,
     pub arms: Vec<Id>,
     pub recursive: bool,
@@ -125,6 +124,15 @@ impl Kernel {
             signature = result;
         }
         Ok(children)
+    }
+
+    // A motive takes the indices of this particular value, then the value.
+    // Branches, induction hypotheses and code generation share this rule.
+    pub fn apply_motive(&mut self, motive: Id, item: Item, depth: usize) -> Result<Id> {
+        let (head, args) = self.spine(item.ty)?;
+        let parameters = self.family(head)?.parameters;
+        let f = self.specialize(motive, &args[parameters..], depth)?;
+        self.apply(f, item.value, depth)
     }
 
     pub fn specialize(&mut self, mut f: Id, args: &[Id], depth: usize) -> Result<Id> {
@@ -244,7 +252,7 @@ impl Kernel {
                 }
                 Record(fields) => work.extend(fields.iter().map(|(_, v)| *v)),
                 Cases { subject, elim } => {
-                    work.extend([elim.family, *subject, elim.result, elim.motive]);
+                    work.extend([elim.family, *subject, elim.motive]);
                     work.extend(&elim.arms);
                 }
                 Family(def) => {

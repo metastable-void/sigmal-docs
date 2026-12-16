@@ -42,3 +42,6 @@ if "$cli" check < "$tmp/changed.sigmal" > "$tmp/out" 2> "$tmp/err"; then
 fi
 test ! -s "$tmp/out"
 test -s "$tmp/err"
+
+"$cli" check < book/src/examples/zero-left.sigmal
+"$cli" check --unit vector=book/src/examples/vector-family.sigmal < book/src/examples/vector-map.sigmal

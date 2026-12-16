@@ -146,3 +146,53 @@ fn two_indices_change_together_in_a_recursive_arm() {
     reject(&src.replace("walk x y tail", "walk i j g"));
     reject(&src.replace("walk x y tail", "walk x y g"));
 }
+
+#[test]
+fn mapping_changes_the_element_type_and_preserves_the_length() {
+    let src = include_str!("../../book/src/examples/vector-map.sigmal");
+    let mut c = vectors();
+    c.add_unit("map", src.as_bytes()).unwrap();
+    let client = r"&{ Nat; } = .std.core.prelude;
+        &{ U32; wrapAdd; } = .machine;
+        V = .vector;
+        xs = (V Nat).Cons 1 1 ((V Nat).Cons 0 2 (V.Nil Nat));
+        fill = \ (_ : Nat) -> U32 = 21;
+        ys : V U32 2 = .map Nat U32 fill 2 xs;
+        .left U32 U32 wrapAdd 2 ys 0";
+    assert_eq!(c.check(client.as_bytes()).unwrap().as_u32(), Some(42));
+    assert_eq!(
+        c.check(client.replace("ys : V U32 2", "ys : V U32 0").as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+    reject(&src.replace("(map A B f k tail)", "(Vec.Nil B)"));
+    reject(&src.replace("map A B f k tail", "map A B f (Nat.S k) tail"));
+    reject(&src.replace("B k (f x)", "B n (f x)"));
+    reject(&src.replace("= Vec B k)", "= Vec A k)"));
+}
+
+#[test]
+fn mapping_a_constructor_reduces_even_with_an_unknown_tail() {
+    let mut c = vectors();
+    c.add_unit(
+        "map",
+        include_bytes!("../../book/src/examples/vector-map.sigmal"),
+    )
+    .unwrap();
+    let src = r"N = .std.core.Nat;
+    V = .vector;
+    Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+    step = \ (k : N) (x : N) (tail : V N k) ->
+        Eq (V N (N.S k))
+           (.map N N N.S (N.S k) (V.Cons N k x tail))
+           (V.Cons N k (N.S x) (.map N N N.S k tail))
+        = Eq.Refl (V N (N.S k)) (V.Cons N k (N.S x) (.map N N N.S k tail));
+    step";
+    c.check(src.as_bytes()).unwrap();
+    let bad = src.replace("V.Cons N k x tail", "V.Cons N k (N.S x) tail");
+    assert_eq!(
+        c.check(bad.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}

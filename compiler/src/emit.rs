@@ -2,7 +2,7 @@
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
     Checked, Diagnostic, Result,
-    kernel::{BOOL, Id, Node, Op, U32, bool_index},
+    kernel::{BOOL, Id, Item, Node, Op, U32, bool_index},
 };
 use alloc::{
     collections::BTreeMap,
@@ -70,10 +70,8 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
             Node::Word(n) => n.to_string(),
             Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
             Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
-            Node::Cases { subject, ref elim }
-                if elim.family == BOOL && matches!(elim.result, U32 | BOOL) =>
-            {
-                let result = elim.result;
+            Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                let motive = elim.motive;
                 let arms = &elim.arms;
                 let no = arms[bool_index(false)];
                 let yes = arms[bool_index(true)];
@@ -82,7 +80,22 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
                     continue;
                 }
                 // All supported instructions are pure and defined for every input.
-                let ty = if result == BOOL { "i1" } else { "i32" };
+                let ty = match k.apply_motive(
+                    motive,
+                    Item {
+                        ty: BOOL,
+                        value: subject,
+                    },
+                    0,
+                )? {
+                    BOOL => "i1",
+                    U32 => "i32",
+                    _ => {
+                        return Err(Diagnostic::unsupported(
+                            "a runtime match must return Bool or U32",
+                        ));
+                    }
+                };
                 let reg = format!("%v{}", names.len());
                 writeln!(
                     ir,

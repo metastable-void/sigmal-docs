@@ -446,7 +446,6 @@ impl Kernel {
                     // A child can take another arm. Substitute the fixed arguments
                     // in every branch before reducing a recursive match.
                     elim.family = self.rebuild(elim.family, map, memo, d)?;
-                    elim.result = self.rebuild(elim.result, map, memo, d)?;
                     elim.motive = self.rebuild(elim.motive, map, memo, d)?;
                     for branch in &mut elim.arms {
                         *branch = self.rebuild(*branch, map, memo, d)?;
@@ -488,7 +487,6 @@ impl Kernel {
                     || a.arms.len() != b.arms.len()
                     || !self.equal(a.family, b.family, d)?
                     || !self.equal(x, y, d)?
-                    || !self.equal(a.result, b.result, d)?
                     || !self.equal(a.motive, b.motive, d)?
                 {
                     return Ok(false);
