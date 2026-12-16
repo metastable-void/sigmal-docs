@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use std::io::{self, Read, Write};
 
+// The CLI uses std. Keep its unwinder in the executable on GNU/Linux.
+#[cfg(all(feature = "llvm", target_env = "gnu"))]
+#[link(name = "gcc_eh", kind = "static")]
+unsafe extern "C" {}
+
 const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature.";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {

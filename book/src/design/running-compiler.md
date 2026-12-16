@@ -258,7 +258,7 @@ assert_eq!(unit.as_nat(), Some(1));
 
 The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
-For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The current C interface uses the host Rust runtime and accepts complete buffers. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
+For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The C interface accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
 
 Use distinct unit keys and leave `std` and `machine` to the compiler. A duplicate or reserved key fails the C request with `SIGMAL_REQUEST_FAILED`. The receiver gets that key and the range `[0,0)`. The C interface validates the operation, any required target and the requested export before checking the source. For example, asking for a 65-argument export fails the request even if the source has a type error. Rust callers can check the export name and arity up front with `sigmal::validate_export(name, arity)`. A checker that runs out of steps reports `SIGMAL_CHECK_INCOMPLETE`. [Request outcomes](compiler-library.md#what-a-request-returns)
 
@@ -276,7 +276,9 @@ Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/
 
 ## Building the embedded backends
 
-The optional backend currently builds on x86-64 Linux. It needs a C++17 compiler, LLVM 20.1 with the X86 and WebAssembly targets, matching LLD headers and static archives, and development libraries for `LLVM-20`, `stdc++`, `z` and `zstd`. Set `LLVM_CONFIG` to the path of `llvm-config-20` if needed. Set `LLD_PREFIX` if LLD’s `include` and `lib` directories live under a different prefix. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It checks that the expected storage calls in private copies of the LLD archives resolve to the in-memory adapter.
+The optional backend builds on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with X86 and WebAssembly enabled, and matching LLD headers and static archives. Install the static archives listed by `llvm-config-20 --link-static --libnames all`, including Polly if listed. LLD initializes every target in its build. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
+
+Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
 
 ```sh
 cargo build --locked --offline --release --workspace --all-features
@@ -289,6 +291,37 @@ wasm-interp add.wasm -r addTwo -a i32:40
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
 Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all four versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+
+The dynamic GNU/Linux build still loads glibc’s separate math library and the ELF loader alongside `libc.so.6`. For a compiler with no shared dependencies on x86-64 GNU/Linux, build the host tools and archives with the static C runtime. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
+
+```sh
+RUSTFLAGS="-Ctarget-feature=+crt-static -Crelocation-model=static" \
+    cargo build --locked --offline --release --workspace --all-features --target x86_64-unknown-linux-gnu
+```
+
+For a static C executable, link the caller with `libsigmal_c_api.a` from the same directory, followed by `-lm`. Use `cc -static -no-pie` to match the relocation model above. For a position-independent executable, use the ordinary hosted archive instead.
+
+Use matching native archives for the host C runtime. A compiler built with GNU archives can emit code for a musl target. Building the compiler itself for musl needs libraries built for musl.
+
+## Booting a Rust kernel in QEMU
+
+The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation and WABT.
+
+```sh
+sh compiler/check-guest.sh
+```
+
+The kernel first requests a missing unit, then checks `.addTwo` against a source unit in its boot image. Rust asks the library for a Wasm module and an ELF shared object. A C caller uses `sigmal_compile` to check a missing dependency and retry with the source unit in place. It compares both results with Rust’s output. The kernel sends each artifact to a separate QEMU debug port.
+
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares both guest artifacts byte for byte with the CLI outputs before executing them on the host. Both must return `42` for `addTwo(40)`.
+
+### What the kernel supplies
+
+The Rust compiler and caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
+
+This is a test environment for trusted inputs. It runs with interrupts disabled, uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. A firmware port needs its own startup and runtime support. The Rust bare target and GNU code exchange only integer and pointer arguments. The script links Rust’s soft-float helpers privately. The native backend uses the GNU floating-point ABI.
+
+The script reports image size, peak combined heap growth and anonymous mappings, and an estimate of application stack use from a fill pattern. The last two measurements exclude page tables, boot and service stacks, and the loaded image.
 
 ## What the prototype accepts
 

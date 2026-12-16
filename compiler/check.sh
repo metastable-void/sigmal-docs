@@ -61,10 +61,16 @@ fi
 
 cargo test "$@" --locked --offline --workspace --all-features
 cargo build "$@" --locked --offline --workspace --all-features
-libdir=$("${LLVM_CONFIG:-llvm-config-20}" --libdir)
-check_c -DTEST_LLVM "-L$libdir" -lLLVM-20 -lstdc++ -lz -lzstd
+check_c -DTEST_LLVM -static-libgcc
+for image in "$cli" "$work/client"; do
+    readelf -d "$image" > "$work/dependencies"
+    if grep NEEDED "$work/dependencies" | grep -Ev '\[(libc\.so\.6|libm\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]'; then
+        echo "unbundled backend dependency in $image" >&2
+        exit 1
+    fi
+done
 src=book/src/examples/compare-words.sigmal
-"$cli" wasm32 compare 2 < "$src" > "$work/compare.wasm"
+PATH=/nonexistent "$cli" wasm32 compare 2 < "$src" > "$work/compare.wasm"
 wasm-validate "$work/compare.wasm"
 words='0 1 2147483647 2147483648 4294967295'
 for x in $words; do

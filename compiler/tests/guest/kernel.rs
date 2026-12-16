@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+//! A single-core test kernel. Boot and syscall entry live in boot.S.
+#![no_std]
+extern crate sigmal_c_api as _;
+mod runtime;
+
+use core::{arch::asm, ptr};
+use sigmal::{Compiler, Target};
+
+unsafe extern "C" {
+    fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
+    fn free(ptr: *mut u8);
+    fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
+    -> i32;
+}
+
+// The static C runtime allocates from this kernel's heap and anonymous pages.
+#[unsafe(no_mangle)]
+extern "C" fn sigmal_alloc(size: usize, alignment: usize) -> *mut u8 {
+    let mut p = ptr::null_mut();
+    let align = alignment.max(size_of::<*mut u8>());
+    if unsafe { posix_memalign(&mut p, align, size) } == 0 {
+        p
+    } else {
+        ptr::null_mut()
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sigmal_free(p: *mut u8, _: usize, _: usize) {
+    unsafe { free(p) }
+}
+
+fn write(port: u16, bytes: &[u8]) {
+    for &byte in bytes {
+        unsafe { asm!("out dx, al", in("dx") port, in("al") byte) };
+    }
+}
+
+fn exit(code: u32) -> ! {
+    unsafe { asm!("out dx, eax", in("dx") 0xf4u16, in("eax") code) };
+    loop {
+        unsafe { asm!("hlt") }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sigmal_abort() -> ! {
+    write(0xe9, b"kernel panic\n");
+    exit(1)
+}
+
+// The static runtime calls main after setting up TLS and C++ constructors.
+#[unsafe(no_mangle)]
+pub extern "C" fn main() -> i32 {
+    write(0xe9, b"Sigmal kernel ready\n");
+    runtime::start_compilation();
+    let mut compiler = Compiler::new();
+    let source = include_bytes!("../../../book/src/examples/add-two.sigmal");
+    compiler.add_unit("addTwo", source).unwrap();
+    assert!(compiler.check(b".missing").is_err());
+    let checked = compiler.check(b".addTwo").unwrap();
+    for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
+        let bytes = checked.link("addTwo", 1, target).unwrap();
+        assert!(!bytes.is_empty());
+        let tag = i32::from(target == Target::X86_64);
+        let ok = unsafe {
+            check_c(
+                source.as_ptr(),
+                source.len(),
+                tag,
+                bytes.as_ptr(),
+                bytes.len(),
+            )
+        };
+        assert_eq!(ok, 1);
+        write(port, &bytes);
+    }
+    write(0xe9, b"Rust and C agree on Wasm and ELF\n");
+    0
+}

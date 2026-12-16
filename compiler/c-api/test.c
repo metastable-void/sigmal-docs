@@ -9,7 +9,9 @@ static void receive(void *ctx, int32_t status, sigmal_bytes output,
                     sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
     result *r = ctx;
     size_t i;
-    (void)message;
+    assert((output.ptr == NULL) == (output.len == 0));
+    assert((message.ptr == NULL) == (message.len == 0));
+    assert((unit.ptr == NULL) == (unit.len == 0));
     r->named_unit = unit.len == 4 && memcmp(unit.ptr, "test", 4) == 0;
     r->output_len = output.len;
     r->called++; r->status = status; r->start = start; r->end = end;

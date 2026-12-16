@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use std::{
-    ffi::c_void,
-    panic::{AssertUnwindSafe, catch_unwind},
-    slice, str,
-};
+#![cfg_attr(target_os = "none", no_std)]
+
+extern crate alloc;
+#[cfg(target_os = "none")]
+mod freestanding;
+
+use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use core::{ffi::c_void, mem, slice, str};
+#[cfg(not(target_os = "none"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -19,7 +24,11 @@ pub struct Unit {
 type Receiver = unsafe extern "C" fn(*mut c_void, i32, Bytes, Bytes, Bytes, usize, usize);
 fn bytes(s: &[u8]) -> Bytes {
     Bytes {
-        ptr: s.as_ptr(),
+        ptr: if s.is_empty() {
+            core::ptr::null()
+        } else {
+            s.as_ptr()
+        },
         len: s.len(),
     }
 }
@@ -52,8 +61,8 @@ unsafe fn run(
         &[]
     } else {
         if units.is_null()
-            || !(units as usize).is_multiple_of(std::mem::align_of::<Unit>())
-            || count > isize::MAX as usize / std::mem::size_of::<Unit>()
+            || !(units as usize).is_multiple_of(mem::align_of::<Unit>())
+            || count > isize::MAX as usize / mem::size_of::<Unit>()
         {
             return Err(invalid("invalid unit table"));
         }
@@ -139,10 +148,12 @@ pub unsafe extern "C" fn sigmal_compile(
     ctx: *mut c_void,
 ) -> i32 {
     let Some(receiver) = receiver else { return 5 };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        run(source, units, count, operation, export, arity, target)
-    }));
-    let result = result.unwrap_or_else(|_| Err((5, "compiler panic".into(), None, 0, 0)));
+    let request = || unsafe { run(source, units, count, operation, export, arity, target) };
+    #[cfg(target_os = "none")]
+    let result = request();
+    #[cfg(not(target_os = "none"))]
+    let result = catch_unwind(AssertUnwindSafe(request))
+        .unwrap_or_else(|_| Err((5, "compiler panic".into(), None, 0, 0)));
     match result {
         Ok(output) => {
             unsafe { receiver(ctx, 0, bytes(&output), bytes(&[]), bytes(&[]), 0, 0) };

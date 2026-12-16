@@ -3,9 +3,8 @@
 use std::{
     env,
     ffi::OsStr,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 // Each hook must match an undefined reference in each listed LLD archive.
@@ -43,15 +42,16 @@ fn main() {
     if env::var_os("CARGO_FEATURE_LLVM").is_none() {
         return;
     }
-    for variable in ["LLVM_CONFIG", "LLD_PREFIX", "CXX"] {
+    for variable in ["LLVM_CONFIG", "LLD_PREFIX", "CXX", "LIBRARY_PATH"] {
         println!("cargo:rerun-if-env-changed={variable}");
     }
     println!("cargo:rerun-if-changed=native/adapter.cpp");
+    let host = env::var("HOST").unwrap();
+    let target = env::var("TARGET").unwrap();
     assert!(
-        env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
-            && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
-            && env::var_os("HOST") == env::var_os("TARGET"),
-        "the LLVM feature requires a native x86-64 Linux build"
+        host.starts_with("x86_64-unknown-linux-")
+            && (host == target || target == "x86_64-unknown-none"),
+        "build the LLVM backend on x86-64 Linux for the host or x86_64-unknown-none"
     );
 
     let config = env::var_os("LLVM_CONFIG").unwrap_or_else(|| "llvm-config-20".into());
@@ -68,7 +68,11 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
 
     let cxx = env::var_os("CXX").unwrap_or_else(|| "c++".into());
-    run(Command::new(cxx)
+    let mut compile = Command::new(&cxx);
+    if config_value(&config, "--has-rtti") == "NO" {
+        compile.arg("-fno-rtti");
+    }
+    run(compile
         .args(["-std=c++17", "-fPIC", "-fno-exceptions", "-DNDEBUG", "-I"])
         .arg(config_value(&config, "--includedir"))
         .arg("-I")
@@ -108,31 +112,99 @@ fn main() {
         }
     }
 
-    // Cargo bundles this archive in the rlib for downstream link steps.
-    let mut ar = Command::new(bin.join("llvm-ar"))
-        .arg("-M")
-        .current_dir(&out)
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("start llvm-ar");
-    ar.stdin
-        .take()
-        .expect("llvm-ar stdin")
-        .write_all(b"create libsigmal_backend.a\naddmod adapter.o\naddlib liblldWasm.a\naddlib liblldELF.a\naddlib liblldCommon.a\nsave\nend\n")
-        .expect("send llvm-ar archive script");
-    assert!(
-        ar.wait().expect("wait for llvm-ar").success(),
-        "llvm-ar failed"
-    );
+    // LLD initializes every configured LLVM target. Resolve the archive cycle
+    // here so downstream Rust and C callers need no LLVM installation.
+    let libdir = PathBuf::from(config_value(&config, "--libdir"));
+    let components = stdout(Command::new(&config).args(["--link-static", "--libnames", "all"]));
+    let system = stdout(Command::new(&config).args(["--link-static", "--system-libs", "all"]));
+    let mut link = Command::new(&cxx);
+    // Resolve COMDAT duplicates before localizing. Otherwise the final link
+    // could discard a private definition in favor of a caller's C++ template.
+    link.current_dir(&out).args([
+        "-nostdlib",
+        "-no-pie",
+        "-r",
+        "-o",
+        "combined.o",
+        "adapter.o",
+        "-Wl,--force-group-allocation,-Bstatic,--start-group",
+        "liblldWasm.a",
+        "liblldELF.a",
+        "liblldCommon.a",
+    ]);
+    let mut add = |name: &str| {
+        let mut path = libdir.join(name);
+        if !path.is_file() {
+            // The C++ toolchain also searches split packages in LIBRARY_PATH.
+            path = PathBuf::from(config_value(&cxx, &format!("-print-file-name={name}")));
+        }
+        assert!(path.is_file(), "missing static archive {name}");
+        let path = path.canonicalize().expect("resolve static archive");
+        println!("cargo:rerun-if-changed={}", path.display());
+        link.arg(path);
+    };
+    for archive in components.split_whitespace() {
+        add(archive);
+    }
+    add("libstdc++.a");
+    for flag in system.split_whitespace() {
+        match flag {
+            "-lrt" | "-ldl" | "-lm" | "-lpthread" => (),
+            _ => {
+                let name = flag
+                    .strip_prefix("-l")
+                    .unwrap_or_else(|| panic!("expected -lNAME from llvm-config, found {flag}"));
+                add(&format!("lib{name}.a"));
+            }
+        }
+    }
+    add("libgcc_eh.a");
+    add("libgcc.a");
+    run(link.arg("-Wl,--end-group"));
 
+    // Keep the backend's C++ symbols private even when the caller uses LLVM.
+    run(Command::new(bin.join("llvm-objcopy"))
+        .current_dir(&out)
+        .args([
+            "--keep-global-symbol=sigmal_emit_object",
+            "--keep-global-symbol=sigmal_link_object",
+            "combined.o",
+            "backend.o",
+        ]));
+    let symbols = stdout(Command::new(bin.join("llvm-nm")).current_dir(&out).args([
+        "--extern-only",
+        "--format=posix",
+        "backend.o",
+    ]));
+    for line in symbols.lines() {
+        let mut columns = line.split_whitespace();
+        let name = columns.next().unwrap();
+        match columns.next().unwrap() {
+            "T" if matches!(name, "sigmal_emit_object" | "sigmal_link_object") => (),
+            "w" | "v" => (), // Optional weak references.
+            "U" if !["_Z", "LLVM", "lld", "ZSTD_", "xml"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix)) => {}
+            _ => panic!("unexpected external backend symbol: {line}"),
+        }
+    }
+    std::fs::remove_file(out.join("combined.o")).expect("remove intermediate object");
+    run(Command::new(bin.join("llvm-ar")).current_dir(&out).args([
+        "rcs",
+        "libsigmal_embedded.a",
+        "backend.o",
+    ]));
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!(
-        "cargo:rustc-link-search=native={}",
-        config_value(&config, "--libdir")
-    );
-    println!("cargo:rustc-link-lib=static=sigmal_backend");
-    for library in ["LLVM-20", "stdc++", "z", "zstd"] {
-        println!("cargo:rustc-link-lib=dylib={library}");
+    println!("cargo:rustc-link-lib=static=sigmal_embedded");
+    if host == target {
+        if host.ends_with("-gnu") {
+            let unwind = PathBuf::from(config_value(&cxx, "-print-file-name=libgcc_eh.a"));
+            println!(
+                "cargo:rustc-link-search=native={}",
+                unwind.parent().unwrap().display()
+            );
+        }
+        println!("cargo:rustc-link-lib=m");
     }
 }
 

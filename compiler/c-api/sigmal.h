@@ -6,6 +6,20 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* A freestanding C host supplies these functions. Return fresh, disjoint
+   storage aligned to alignment (a power of two), or null on failure.
+   Deallocation receives the original pointer, size and alignment. None of
+   these functions may unwind. sigmal_abort must not return. */
+#ifdef SIGMAL_FREESTANDING
+void *sigmal_alloc(size_t size, size_t alignment);
+void sigmal_free(void *ptr, size_t size, size_t alignment);
+#ifdef __cplusplus
+[[noreturn]]
+#else
+_Noreturn
+#endif
+void sigmal_abort(void);
+#endif
 typedef struct { const uint8_t *ptr; size_t len; } sigmal_bytes;
 typedef struct { sigmal_bytes name, source; } sigmal_unit;
 typedef int32_t sigmal_status;
@@ -27,6 +41,7 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    pointer is allowed for an empty range. Names and exports must be UTF-8.
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
+   Empty callback ranges always have a null pointer and zero length.
    SIGMAL_CHECK ignores export_name and arity. Only SIGMAL_OBJECT and
    SIGMAL_LINK use target. The compiler validates the operation, target and
    export request before checking source. Duplicate or reserved unit

@@ -58,7 +58,7 @@ struct Destination {
 };
 
 extern "C" bool sigmal_emit_object(bool wasm, const char *ir, size_t length,
-                                   void *context, Receive receive) {
+                                   void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   static bool initialized = false;
   if (!initialized) {
@@ -186,7 +186,7 @@ static_assert(std::is_same_v<decltype(&sigmal_lld_remove), decltype(&lld::unlink
 
 extern "C" bool sigmal_link_object(bool wasm, const char *object, size_t length,
                                    const char *symbol, size_t symbolLength,
-                                   void *context, Receive receive) {
+                                   void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
   LinkRequest request{{object, length}, {}};
