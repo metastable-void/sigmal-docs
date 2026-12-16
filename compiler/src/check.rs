@@ -220,12 +220,7 @@ impl Checker<'_> {
         } else {
             self.infer(e, env, expected, depth + 1, name)
         }
-        .map_err(|mut err| {
-            if err.unit.is_none() && err.span == (0..0) {
-                err.span = e.span.clone();
-            }
-            err
-        })?;
+        .map_err(|err| err.at(&e.span))?;
         if let Some(ty) = expected {
             if !self.kernel.equal(item.ty, ty, 0)? {
                 return Err(Diagnostic::new(
@@ -257,7 +252,7 @@ impl Checker<'_> {
                 .get(name)
                 .copied()
                 .ok_or_else(|| Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))),
-            Form::Root(key) => self.root(key, d),
+            Form::Root(key) => self.root(&key.text, d).map_err(|err| err.at(&key.span)),
             Form::Number(text) => {
                 let ty = expected.unwrap_or(NAT);
                 if !matches!(ty, U32 | NAT) {
@@ -313,7 +308,7 @@ impl Checker<'_> {
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
                 let obj = self.term(base, env, None, d)?;
-                self.field(obj, key)
+                self.field(obj, &key.text).map_err(|err| err.at(&key.span))
             }
             Form::Block(bindings, result) => {
                 let mut scope = env.clone();
@@ -333,9 +328,10 @@ impl Checker<'_> {
                         }
                         Binding::Destructure(key, names, expr) => {
                             let input = self.term(expr, &mut scope, None, d)?;
-                            let family = self.instance(input)?;
+                            let family = self.instance(input).map_err(|err| err.at(&expr.span))?;
                             let def = self.kernel.family(family.head)?;
-                            if def.constructors.len() != 1 || def.constructors[0].0 != *key {
+                            def.index(&key.text).map_err(|err| err.at(&key.span))?;
+                            if def.constructors.len() != 1 {
                                 return Err(Diagnostic::new(
                                     expr.span.clone(),
                                     "binding requires a single possible constructor",
@@ -355,18 +351,28 @@ impl Checker<'_> {
                             };
                             let keys = keys.clone().unwrap_or_else(|| {
                                 row.iter()
-                                    .map(|f| (f.name.clone(), Some(f.name.clone())))
+                                    .map(|f| {
+                                        (
+                                            Key {
+                                                text: f.name.clone(),
+                                                span: expr.span.clone(),
+                                            },
+                                            Some(f.name.clone()),
+                                        )
+                                    })
                                     .collect()
                             });
                             let mut seen = alloc::collections::BTreeSet::new();
                             for (key, name) in keys {
-                                if !seen.insert(key.clone()) {
+                                if !seen.insert(key.text.clone()) {
                                     return Err(Diagnostic::new(
-                                        expr.span.clone(),
+                                        key.span.clone(),
                                         "duplicate field selector",
                                     ));
                                 }
-                                let field = self.field(obj, &key)?;
+                                let field = self
+                                    .field(obj, &key.text)
+                                    .map_err(|err| err.at(&key.span))?;
                                 if let Some(k) = name {
                                     define(&mut scope, &mut defined, &k, field, expr)?;
                                 }

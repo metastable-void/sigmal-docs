@@ -12,7 +12,8 @@ use alloc::{
 };
 use core::fmt::Write;
 
-pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
+/// Check the export request independently of the source and the function's type.
+pub fn validate_export(name: &str, arity: usize) -> Result<()> {
     if name.is_empty()
         || name.len() > 255
         || !name.as_bytes()[0].is_ascii_alphabetic()
@@ -24,8 +25,13 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
         ));
     }
     if arity > 64 {
-        return Err(Diagnostic::limit("export arity exceeds 64"));
+        return Err(Diagnostic::unsupported("export arity exceeds 64"));
     }
+    Ok(())
+}
+
+pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
+    validate_export(name, arity)?;
     let mut ir = format!("define i32 @{name}(");
     let mut k = unit.kernel.clone();
     let mut value = unit.result.value;

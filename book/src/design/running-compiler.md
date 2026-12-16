@@ -149,9 +149,11 @@ let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
 assert_eq!(unit.as_nat(), Some(1));
 ```
 
-The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Diagnostics identify the input by its key and a half-open byte range. Keep the supplied snapshot for interpreting those ranges.
+The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The current C interface uses the host Rust runtime and accepts complete buffers. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
+
+Use distinct unit keys and leave `std` and `machine` to the compiler. A duplicate or reserved key fails the C request with `SIGMAL_REQUEST_FAILED`. The receiver gets that key and the range `[0,0)`. The C interface validates the operation, any required target and the requested export before checking the source. For example, asking for a 65-argument export fails the request even if the source has a type error. Rust callers can check the export name and arity up front with `sigmal::validate_export(name, arity)`. A checker that runs out of steps reports `SIGMAL_CHECK_INCOMPLETE`. [Request outcomes](compiler-library.md#what-a-request-returns)
 
 ## When a later field determines a type
 

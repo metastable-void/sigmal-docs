@@ -28,6 +28,12 @@ fi
 test ! -s "$tmp/out"
 grep -q 'Usage:' "$tmp/err"
 
+if printf '%s\n' 'missing' | "$cli" ir answer 65 > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+grep -q 'export arity exceeds 64' "$tmp/err"
+
 closed=book/src/examples/closed-identity.sigmal
 "$cli" check < "$closed" > "$tmp/out" 2> "$tmp/err"
 test ! -s "$tmp/out"

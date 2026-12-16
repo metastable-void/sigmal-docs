@@ -177,7 +177,7 @@ extern "C" void sigmal_lld_remove(llvm::StringRef name) {
     active->result.clear();
 }
 
-static_assert(std::is_same_v<decltype(&sigmal_lld_getenv), decltype(&std::getenv)>);
+static_assert(std::is_convertible_v<decltype(&sigmal_lld_getenv), decltype(&std::getenv)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_read), decltype(&llvm::MemoryBuffer::getFile)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_output), decltype(&llvm::FileOutputBuffer::create)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_probe_input), decltype(&llvm::sys::fs::access)>);

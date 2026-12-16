@@ -38,6 +38,31 @@ int main(void) {
     assert(r.status == SIGMAL_REQUEST_FAILED);
     assert(sigmal_compile(B(".absent"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
     assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    units[0].source = B("\xef\xbb\xbfU = #{ Z; };\r\n\xe2\x80\x83U.Bad");
+    assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.named_unit && r.start == 22 && r.end == 25);
+    units[0].source = B("&{ id = .id; }");
+    assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
+    assert(r.named_unit && r.start == 9 && r.end == 11);
+    {
+        sigmal_unit table[] = {{ B("test"), B("&{ id=.x.no; }") }, { B("x"), B("&{ id = 7; }") }};
+        assert(sigmal_compile(B(".test"), table, 2, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+        assert(r.named_unit && r.start == 9 && r.end == 11);
+        table[1] = table[0];
+        assert(sigmal_compile(B("0"), table, 2, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.named_unit && r.start == 0 && r.end == 0);
+    }
+    assert(sigmal_compile(B("missing"), 0, 0, 99, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(B("missing"), 0, 0, SIGMAL_LINK, B("answer"), 0, 99, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(B("missing"), 0, 0, SIGMAL_IR, B("answer"), 65, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(B("missing"), 0, 0, SIGMAL_IR, B("answer"), 64, 99, receive, &r) == SIGMAL_REJECTED);
+    assert(sigmal_compile(B(".missing"), 0, 0, SIGMAL_IR, B(""), 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(source, 0, 0, SIGMAL_CHECK, empty, 65, 99, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(source, 0, 0, SIGMAL_IR, B("answer"), 0, 99, receive, &r) == SIGMAL_OK);
+    {
+        sigmal_unit reserved = { B("std"), B("0") };
+        assert(sigmal_compile(source, &reserved, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    }
     units[0].source = B("missing");
     assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.named_unit && r.start == 0 && r.end == 7);

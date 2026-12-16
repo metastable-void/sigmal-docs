@@ -251,12 +251,11 @@ impl Checker<'_> {
         let def = self.kernel.family(family.head)?;
         let mut ordered = alloc::vec![None; def.constructors.len()];
         for arm in arms {
-            let i = def.index(&arm.key)?;
+            let i = def
+                .index(&arm.key.text)
+                .map_err(|err| err.at(&arm.key.span))?;
             if ordered[i].replace(arm).is_some() {
-                return Err(Diagnostic::new(
-                    arm.body.span.clone(),
-                    "duplicate match arm",
-                ));
+                return Err(Diagnostic::new(arm.key.span.clone(), "duplicate match arm"));
             }
         }
         if let Some(i) = ordered.iter().position(Option::is_none) {

@@ -96,6 +96,8 @@ In the following tests, bytes `[9,11)` in the wrapper `.api` have three differen
 | `&{ id = .id; }` | The provider fails while delivering `id`. | `SIGMAL_PROVIDER_FAILED` |
 | `&{ id=.x.no; }` | The resolver supplies `.x` with only an `id` field. The projection `no` fails. | `SIGMAL_REJECTED` |
 
+The [reference compiler](running-compiler.md#checking-several-units) now reproduces the `U.Bad` example and both lookup errors at `[9,11)` in Rust and C. Its resolver accepts complete buffers. The provider failure in the middle row requires the separate reader fixture.
+
 If the producer arrives in full but contains just the unbound name `missing`, the error points to `[0,7)` in `.id` itself. The same text and offsets in the entry unit would identify a different error. The [Wasm caller](embedded-backend-tests.md#reading-source-from-a-reusable-c-buffer) also tests a read that fails just before the end of a UTF-8 sequence.
 
 A missing token can be cited at the end of a complete unit with `[len,len)`. For the complete byte input `28 F0 9F`, the reader instead cites the two bytes of an unfinished UTF-8 sequence at `[1,3)`. If the provider stops after that prefix without confirming the end, report an input failure unless the full input can be recovered. A range attributed to the selected revision needs a verified source prefix. [Incomplete input](#when-the-provider-cannot-finish-a-lookup) A confirmed missing unit can be identified by its logical key without a source range. A [local symbol’s identity](core/symbols.md#identity-of-a-local-symbol) uses its normalized defining site and survives changes to these source offsets.

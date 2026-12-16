@@ -14,7 +14,7 @@ enum {
     SIGMAL_REJECTED = 1,
     SIGMAL_CHECK_INCOMPLETE = 2,
     SIGMAL_INPUT_MISSING = 3,
-    SIGMAL_PROVIDER_FAILED = 4,
+    SIGMAL_PROVIDER_FAILED = 4, /* Reserved for provider callbacks. */
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
@@ -27,6 +27,10 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    pointer is allowed for an empty range. Names and exports must be UTF-8.
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
+   SIGMAL_CHECK ignores export_name and arity. Only SIGMAL_OBJECT and
+   SIGMAL_LINK use target. The compiler validates the operation, target and
+   export request before checking source. Duplicate or reserved unit
+   keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */
 sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size_t count,
                        int32_t operation, sigmal_bytes export_name, size_t arity,

@@ -44,6 +44,9 @@ unsafe fn run(
     target: i32,
 ) -> Result<Vec<u8>, Failure> {
     let invalid = |s: &str| (5, s.to_owned(), None, 0, 0);
+    if !matches!(operation, 0..=3) || (matches!(operation, 2 | 3) && !matches!(target, 0 | 1)) {
+        return Err(invalid("invalid operation or target"));
+    }
     let source = unsafe { read(source) }.map_err(invalid)?;
     let units = if count == 0 {
         &[]
@@ -71,27 +74,33 @@ unsafe fn run(
             d.span.end,
         )
     };
+    let export = if operation == 0 {
+        ""
+    } else {
+        let name = str::from_utf8(unsafe { read(export) }.map_err(invalid)?)
+            .map_err(|_| invalid("invalid export name"))?;
+        sigmal::validate_export(name, arity).map_err(diag)?;
+        name
+    };
     for unit in units {
         let name = str::from_utf8(unsafe { read(unit.name) }.map_err(invalid)?)
             .map_err(|_| invalid("invalid unit name"))?;
         compiler
             .add_unit(name, unsafe { read(unit.source) }.map_err(invalid)?)
-            .map_err(diag)?;
+            .map_err(|d| match d.kind {
+                sigmal::ErrorKind::Invalid => (5, d.message, d.unit, 0, 0),
+                _ => diag(d),
+            })?;
     }
     let checked = compiler.check(source).map_err(diag)?;
     if operation == 0 {
         return Ok(Vec::new());
     }
-    let export = str::from_utf8(unsafe { read(export) }.map_err(invalid)?)
-        .map_err(|_| invalid("invalid export name"))?;
     if operation == 1 {
         return checked
             .llvm_ir(export, arity)
             .map(String::into_bytes)
             .map_err(diag);
-    }
-    if !matches!(operation, 2 | 3) || !matches!(target, 0 | 1) {
-        return Err(invalid("invalid operation or target"));
     }
     #[cfg(not(feature = "llvm"))]
     {

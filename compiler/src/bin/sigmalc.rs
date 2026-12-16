@@ -19,6 +19,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or(USAGE)?
                 .parse::<usize>()
                 .map_err(|_| "invalid arity")?;
+            sigmal::validate_export(name, arity)?;
             (name.as_str(), arity, 3)
         }
         _ => return Err(USAGE.into()),

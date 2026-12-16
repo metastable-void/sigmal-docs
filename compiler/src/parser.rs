@@ -5,7 +5,7 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form},
+    syntax::{Arm, Binding, Expr, Form, Key},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -181,6 +181,16 @@ impl Parser {
         self.tokens[self.next - 1].span.end
     }
 
+    fn lookup_key(&mut self) -> Result<Key, Diagnostic> {
+        // The decoded name may have a different length from its source
+        // spelling, and grouping parentheses can widen the expression span.
+        let span = self.token().span.clone();
+        Ok(Key {
+            text: self.key()?,
+            span,
+        })
+    }
+
     fn key(&mut self) -> Result<String, Diagnostic> {
         if self.brace_form("@") {
             return Err(self.unsupported("computed names and keys are unsupported"));
@@ -296,13 +306,13 @@ impl Parser {
             let mut selectors = Vec::new();
             loop {
                 let discard = self.at("_");
-                let key = self.key()?;
+                let key = self.lookup_key()?;
                 let target = if self.eat("=") {
                     self.binder_name()?
                 } else if discard {
                     return Err(self.error("expected a local name for the '_' field"));
                 } else {
-                    Some(key.clone())
+                    Some(key.text.clone())
                 };
                 selectors.push((key, target));
                 if !self.eat(";") || self.at("}") {
@@ -319,7 +329,7 @@ impl Parser {
     }
 
     fn constructor_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
-        let key = self.key()?;
+        let key = self.lookup_key()?;
         let binders = self.pattern_binders(true)?;
         self.require("=", "expected '=' after constructor binding pattern")?;
         let value = self.expression(Context::EXPRESSION)?;
@@ -452,13 +462,13 @@ impl Parser {
     fn operand(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
         let mut expression = if self.eat(".") {
             let start = self.tokens[self.next - 1].span.start;
-            let name = self.key()?;
+            let name = self.lookup_key()?;
             Parsed::new(start..self.previous_end(), Form::Root(name), 0)?
         } else {
             self.atom(context)?
         };
         while self.eat(".") {
-            let name = self.key()?;
+            let name = self.lookup_key()?;
             let span = expression.expr.span.start..self.previous_end();
             let depth = expression.depth;
             expression = Parsed::new(span, Form::Project(expression.share(), name), depth)?;
@@ -611,7 +621,7 @@ impl Parser {
             .max(motive.as_ref().map_or(0, |expr| expr.depth));
         let mut arms = Vec::new();
         while !self.eat("}") {
-            let key = self.key()?;
+            let key = self.lookup_key()?;
             let binders = if self.at("(") {
                 self.pattern_binders(false)?
             } else {
@@ -658,14 +668,14 @@ mod tests {
         let Form::Apply(function, last) = tree.kind else {
             panic!("{tree:?}")
         };
-        assert!(matches!(&last.kind, Form::Root(name) if name == "z"));
+        assert!(matches!(&last.kind, Form::Root(name) if name.text == "z"));
         let Form::Apply(function, argument) = &function.kind else {
             panic!("{function:?}")
         };
         assert!(matches!(&argument.kind, Form::Project(base, name)
-            if name == "y" && matches!(&base.kind, Form::Var(name) if name == "x")));
+            if name.text == "y" && matches!(&base.kind, Form::Var(name) if name == "x")));
         assert!(matches!(&function.kind, Form::Project(base, name)
-            if name == "g" && matches!(&base.kind, Form::Root(name) if name == "f")));
+            if name.text == "g" && matches!(&base.kind, Form::Root(name) if name.text == "f")));
     }
 
     #[test]
@@ -710,11 +720,11 @@ mod tests {
         else {
             panic!("{bindings:?}")
         };
-        assert!(matches!(&root.kind, Form::Root(name) if name == "machine"));
+        assert!(matches!(&root.kind, Form::Root(name) if name.text == "machine"));
         assert_eq!(
             selectors
                 .iter()
-                .map(|(key, name)| (key.as_str(), name.as_deref()))
+                .map(|(key, name)| (key.text.as_str(), name.as_deref()))
                 .collect::<Vec<_>>(),
             [
                 ("}", Some("name")),
@@ -776,8 +786,8 @@ mod tests {
             panic!("{tree:?}");
         };
         assert!(matches!(&scrutinee.kind, Form::Project(inner, key)
-            if key == "&" && matches!(&inner.kind, Form::Match(_, None, arms) if arms[0].key == "True")));
-        assert_eq!(arms[0].key, "=>");
+            if key.text == "&" && matches!(&inner.kind, Form::Match(_, None, arms) if arms[0].key.text == "True")));
+        assert_eq!(arms[0].key.text, "=>");
         assert!(matches!(arms[0].body.kind, Form::Block(_, Some(_))));
 
         assert!(parse("^ r.`@` { C => 7; }").is_ok());
@@ -816,7 +826,7 @@ mod tests {
         assert!(matches!(&scrutinee.kind, Form::Match(_, Some(prior), _)
             if matches!(&prior.kind, Form::Match(_, None, _))));
         assert!(matches!(&motive.kind, Form::Var(name) if name == "Q"));
-        assert_eq!(arms[0].key, "B");
+        assert_eq!(arms[0].key.text, "B");
         assert_eq!(
             arms[0].binders,
             [None, Some(String::from("_")), Some(String::from("y"))]
@@ -836,9 +846,9 @@ mod tests {
         else {
             panic!("{bindings:?}");
         };
-        assert_eq!(a, "Only");
+        assert_eq!(a.text, "Only");
         assert!(no_binders.is_empty());
-        assert_eq!(b, "_");
+        assert_eq!(b.text, "_");
         assert_eq!(binders, &[None, Some(String::from("y"))]);
         assert!(matches!(parse("Ctor(x)").unwrap().kind, Form::Apply(_, _)));
     }

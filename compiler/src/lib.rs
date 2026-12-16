@@ -20,6 +20,8 @@ mod lexer;
 mod parser;
 mod syntax;
 
+pub use emit::validate_export;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Invalid,
@@ -52,6 +54,14 @@ impl Diagnostic {
             kind: ErrorKind::Unsupported,
             ..Self::new(0..0, message)
         }
+    }
+
+    // Errors from a dependency already refer to that unit's own input.
+    fn at(mut self, span: &Range<usize>) -> Self {
+        if self.unit.is_none() && self.span == (0..0) {
+            self.span = span.clone();
+        }
+        self
     }
 
     fn limit(message: impl Into<String>) -> Self {
@@ -110,14 +120,20 @@ impl Compiler {
 
     /// Install an immutable source unit under a key such as `id` for `.id`.
     pub fn add_unit(&mut self, key: &str, source: &[u8]) -> Result<()> {
-        if matches!(key, "std" | "machine") || self.units.contains_key(key) {
-            return Err(Diagnostic::new(0..0, "duplicate resolver key"));
-        }
-        if source.len() > self.limits.source_bytes {
-            return Err(Diagnostic::limit("source byte limit exceeded"));
-        }
-        self.units.insert(key.into(), source.to_vec());
-        Ok(())
+        let error = if matches!(key, "std" | "machine") {
+            Diagnostic::new(0..0, "reserved resolver key")
+        } else if self.units.contains_key(key) {
+            Diagnostic::new(0..0, "duplicate resolver key")
+        } else if source.len() > self.limits.source_bytes {
+            Diagnostic::limit("source byte limit exceeded")
+        } else {
+            self.units.insert(key.into(), source.to_vec());
+            return Ok(());
+        };
+        Err(Diagnostic {
+            unit: Some(key.into()),
+            ..error
+        })
     }
 
     /// Check the entry and all referenced units, including discarded definitions.
