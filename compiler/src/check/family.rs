@@ -81,7 +81,7 @@ impl Checker<'_> {
             let (ty, _) = self.type_of(domain, &mut scope, depth)?;
             let var = self.kernel.put(Node::Var)?;
             if let Some(key) = param {
-                scope.insert(key.clone(), Item { value: var, ty });
+                scope.names.insert(key.clone(), Item { value: var, ty });
             }
             names.push(param.as_deref());
             binders.push((var, ty));
@@ -146,7 +146,7 @@ impl Checker<'_> {
         if let Some(key) = name
             && !names.contains(&Some(key))
         {
-            scope.insert(
+            scope.names.insert(
                 key.into(),
                 Item {
                     value: public_self,
@@ -179,9 +179,9 @@ impl Checker<'_> {
                     ));
                 }
                 if let Some(key) = names[i]
-                    && scope.get(key).is_some_and(|entry| entry.value == var)
+                    && scope.names.get(key).is_some_and(|entry| entry.value == var)
                 {
-                    scope.remove(key);
+                    scope.names.remove(key);
                 }
             }
             for ((_, signature), (_, source)) in constructors.iter_mut().zip(signatures) {
@@ -245,7 +245,7 @@ impl Checker<'_> {
             }
             let var = self.kernel.put(Node::Var)?;
             if let Some(name) = name {
-                scope.insert(name.clone(), Item { value: var, ty });
+                scope.names.insert(name.clone(), Item { value: var, ty });
             }
             fields.push((var, ty));
             expr = result;

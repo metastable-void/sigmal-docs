@@ -34,6 +34,8 @@ target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
 
 The compiler also checks [Euclid’s algorithm](book/src/examples/bounded-euclid.sigmal). A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses it to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
 
+The [generic addition example](book/src/design/running-compiler.md#selecting-a-local-addition-function) uses a local default to supply an implementation of `+`. The QEMU kernel compiles that example through both library interfaces.
+
 Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words.
 
 ## Working on the specification

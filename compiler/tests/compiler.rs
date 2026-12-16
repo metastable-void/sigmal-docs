@@ -203,7 +203,9 @@ fn resource_failures_are_distinct_from_bad_source() {
     assert_eq!(c.check(&[0xff]).unwrap_err().span, 0..1);
     assert_eq!(c.check(b"1e-9999999").unwrap_err().kind, ErrorKind::Limit);
     assert_eq!(
-        c.check(b"_ (.std.core.Nat) = 3; 42").unwrap_err().kind,
+        c.check(b"@{ .std.core.TextSym \"key\" } = 3; 42")
+            .unwrap_err()
+            .kind,
         ErrorKind::Unsupported
     );
     for src in ["(".repeat(70) + "0" + &")".repeat(70), "1 ".repeat(32769)] {

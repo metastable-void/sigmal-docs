@@ -121,7 +121,7 @@ pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
     let mut compiler = Compiler::new();
-    let source = include_bytes!("../../../book/src/examples/add-two.sigmal");
+    let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
     assert!(compiler.check(b".missing").is_err());
     let checked = compiler.check("⊕ = .加算; ⊕".as_bytes()).unwrap();

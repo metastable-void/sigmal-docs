@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 mod block;
 mod cases;
+mod defaults;
 mod family;
 mod functions;
+mod inference;
 mod nominal;
 mod numeral;
 
 use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
-type Env = BTreeMap<String, Item>;
+#[derive(Clone, Default)]
+struct Env {
+    names: BTreeMap<String, Item>,
+    defaults: Vec<defaults::Registration>,
+    lookup_indices: Vec<(Id, Id)>,
+}
 
 struct Checker<'a> {
     compiler: &'a Compiler,
     kernel: &'a mut Kernel,
-    resolved: Env,
+    resolved: BTreeMap<String, Item>,
     path: Vec<String>,
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
@@ -33,7 +40,7 @@ impl<'a> Checker<'a> {
         Self {
             compiler,
             kernel,
-            resolved: Env::new(),
+            resolved: BTreeMap::new(),
             path: Vec::new(),
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
@@ -54,7 +61,7 @@ impl<'a> Checker<'a> {
             )
         })?;
         let body = parser::parse(source)?;
-        self.term(&body, &mut Env::new(), None, depth)
+        self.term(&body, &mut Env::default(), None, depth)
     }
 
     fn root(&mut self, key: &str, depth: usize) -> Result<Item> {
@@ -108,7 +115,7 @@ impl<'a> Checker<'a> {
                     })?;
                     fields.push((name.into(), Item { value, ty }));
                 }
-                let mut exports = Env::new();
+                let mut exports = Env::default();
                 for (name, item) in &fields {
                     bind_field(&mut exports, name, *item);
                 }
@@ -285,10 +292,15 @@ impl<'a> Checker<'a> {
                     Literal::CString(_) => C_STRING,
                 },
             }),
-            Form::Var(name) => env
-                .get(name)
-                .copied()
-                .ok_or_else(|| Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))),
+            Form::Hole => Err(Diagnostic::new(
+                e.span.clone(),
+                "'_' needs an argument position",
+            )),
+            Form::Var(name) => {
+                env.names.get(name).copied().ok_or_else(|| {
+                    Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))
+                })
+            }
             Form::Root(key) => {
                 let Symbol::Text(name) = self.key(key, env, d)? else {
                     return Err(
@@ -313,7 +325,7 @@ impl<'a> Checker<'a> {
                 let mut scope = env.clone();
                 let var = self.kernel.put(Node::Var)?;
                 if let Some(k) = name {
-                    scope.insert(
+                    scope.names.insert(
                         k.clone(),
                         Item {
                             value: var,
@@ -333,6 +345,7 @@ impl<'a> Checker<'a> {
                     ty: self.kernel.put(Node::Sort(level))?,
                 })
             }
+            Form::Apply(..) if inference::has_hole(e) => self.inferred_call(e, env, expected, d),
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
                 let obj = self.term(base, env, None, d)?;
@@ -459,7 +472,7 @@ impl<'a> Checker<'a> {
                 return Ok(Item { value, ty });
             }
         }
-        let x = self.term(operand, env, Some(domain), d)?.value;
+        let x = self.argument(operand, env, domain, d)?.value;
         Ok(Item {
             value: self.kernel.apply(f.value, x, 0)?,
             ty: self.kernel.replace(result, var, x, 0)?,
@@ -531,6 +544,7 @@ impl<'a> Checker<'a> {
         let mut hints = BTreeMap::new();
         let mut symbols = BTreeMap::new();
         let mut blocked = false;
+        let mut shared = false;
         let mut partial = env.clone();
         let last_label = fields
             .iter()
@@ -559,7 +573,21 @@ impl<'a> Checker<'a> {
                 let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
                 self.kernel.equal(renamed, expected, 0)?
             };
-            if ready {
+            // A later type-producing call may share a hole with an earlier
+            // initializer. Give the earlier call the first chance to fill it.
+            let mut defer = false;
+            if ready && blocked && inference::field_call(expr).is_some() {
+                for prior in &ordered[..i] {
+                    if !checked.contains_key(&prior.var)
+                        && self.kernel.mentions(prior.ty, field.var)?
+                    {
+                        shared = true;
+                        defer = true;
+                        break;
+                    }
+                }
+            }
+            if ready && !defer {
                 match self.term(expr, &mut partial, Some(expected), d) {
                     Ok(item) => {
                         unavailable.remove(&field.var);
@@ -571,7 +599,7 @@ impl<'a> Checker<'a> {
                     Err(e)
                         if !blocked
                             || e.kind == crate::ErrorKind::Limit
-                            || matches!(&expr.kind, Form::Var(key) if partial.contains_key(key)) =>
+                            || matches!(&expr.kind, Form::Var(key) if partial.names.contains_key(key)) =>
                     {
                         return Err(e);
                     }
@@ -607,12 +635,20 @@ impl<'a> Checker<'a> {
             // A deferred field shadows any outer binding of the same name,
             // including in later computed labels.
             if let Symbol::Text(text) = &name {
-                partial.remove(text);
+                partial.names.remove(text);
             }
         }
         for (slot, value) in hints {
             unavailable.remove(&slot);
             known.insert(slot, value);
+        }
+        if shared {
+            let group = self.shared_calls(&ordered, fields, &checked, &known, env, d)?;
+            for (var, item) in group {
+                unavailable.remove(&var);
+                known.insert(var, item.value);
+                checked.insert(var, item);
+            }
         }
         let mut values = Vec::with_capacity(fields.len());
         for (field, (_, expr)) in ordered.into_iter().zip(fields) {
@@ -663,7 +699,7 @@ impl<'a> Checker<'a> {
 
 fn bind_field(scope: &mut Env, key: &Symbol, item: Item) {
     if let Symbol::Text(name) = key {
-        scope.insert(name.clone(), item);
+        scope.names.insert(name.clone(), item);
     }
 }
 
@@ -684,6 +720,6 @@ fn define(
             format!("duplicate definition {key:?}"),
         ));
     }
-    env.insert(key.into(), item);
+    env.names.insert(key.into(), item);
     Ok(())
 }

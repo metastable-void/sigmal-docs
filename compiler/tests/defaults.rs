@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Checked, Compiler, ErrorKind};
+
+const HEADER: &str = r"
+&{ Nat; Bool; Rat; } = .std.core.prelude;
+&{ U32; wrapAdd; } = .machine;
+S = Nat.S;
+identity = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
+same = \ (A : $ { 0 }) (x : A) (y : A) -> A = x;
+";
+
+fn check(body: &str) -> Checked {
+    Compiler::new()
+        .check(format!("{HEADER}{body}").as_bytes())
+        .unwrap()
+}
+
+fn reject(body: &str) -> String {
+    let source = format!("{HEADER}{body}");
+    let err = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid, "{body}: {err}");
+    assert!(err.span.end <= source.len());
+    err.message
+}
+
+#[test]
+fn registration_reads_the_previous_scope_and_shadows_only_afterwards() {
+    let fixture = include_str!("../../book/src/examples/default-initializer.sigmal");
+    for (path, n) in [
+        ("named", 9),
+        ("inner.before", 3),
+        ("inner.after", 4),
+        ("outside", 3),
+    ] {
+        assert_eq!(check(&format!("{{ {fixture} }}.{path}")).as_nat(), Some(n));
+    }
+    assert!(reject("N = Nat; _ (N) = 2; _ (Nat) = 3; 0").contains("duplicate default"));
+    assert!(reject("_ (Nat) = S _; 0").contains("Nat"));
+    reject("_ (Nat) = Bool.True; 0");
+    reject("_ (Nat) = 1; _");
+    reject("_ = 3; S _");
+    reject("_ = { _ (Nat) = 3; S _ }; S _");
+    assert_eq!(
+        check("default = 2; _ (Nat) = default; S _").as_nat(),
+        Some(3)
+    );
+}
+
+#[test]
+fn defaults_do_not_cross_resolver_boundaries() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "producer",
+        b"Nat = .std.core.prelude.Nat; _ (Nat) = 3; &{ n = Nat.S _; }",
+    )
+    .unwrap();
+    c.add_unit("consumer", b".std.core.prelude.Nat.S _")
+        .unwrap();
+    assert!(
+        c.check(b"&{ ... } = .producer; .std.core.prelude.Nat.S _")
+            .is_err()
+    );
+    assert!(
+        c.check(b"_ (.std.core.prelude.Nat) = 7; .consumer")
+            .is_err()
+    );
+    assert_eq!(
+        c.check(b"_ (.std.core.prelude.Nat) = 7; .producer.n")
+            .unwrap()
+            .as_nat(),
+        Some(4)
+    );
+}
+
+#[test]
+fn generic_references_are_fixed_before_specialization() {
+    let pick = r"pickBoth = \ (A : $ { 0 }) (B : $ { 0 }) (a : A) (b : B)
+              -> &{ first : A; second : B; } = {
+        _ (A) = a;
+        _ (B) = b;
+        &{ first = identity 0 A _; second = identity 0 B _; }
+    };";
+    assert_eq!(
+        check(&format!("{pick} (pickBoth Nat Nat 11 22).second")).as_nat(),
+        Some(22)
+    );
+    reject(r"_ (Nat) = 2; f = \ (A : $ { 0 }) -> A = identity 0 A _; f Nat");
+}
+
+#[test]
+fn typed_arguments_and_results_take_priority_over_defaults() {
+    let defaults = "_ (Nat) = 3; _ ($ { 0 }) = Nat;";
+    assert_eq!(
+        check(&format!("{defaults} identity 0 _ _")).as_nat(),
+        Some(3)
+    );
+    check(&format!("{defaults} identity _ _ Bool.True"));
+    assert!(reject(&format!("{defaults} t : Bool = identity 0 _ _; t")).contains("Bool"));
+    check(&format!("{defaults} f : U32 -> U32 = identity 0 _; f 3"));
+    assert_eq!(
+        check(&format!("{defaults} wrapAdd (identity 0 _ 7) 1")).as_u32(),
+        Some(8)
+    );
+    assert_eq!(check("same _ 7 (wrapAdd 1 2)").as_u32(), Some(7));
+    reject("identity 1 _ Bool.True");
+    reject("same _ Bool.True Nat.Zero");
+    reject("same _ 42 Bool.True");
+}
+
+#[test]
+fn numerals_share_a_carrier_across_a_call() {
+    for body in [
+        "same _ 1 0.5",
+        "same _ 2e0 1",
+        "same _ (identity 0 _ 1) 0.5",
+        "same _ 1 (identity 0 _ 0.5)",
+    ] {
+        check(&format!("x = {body}; y : Rat = x; y"));
+    }
+    assert_eq!(check("same _ 1 2").as_nat(), Some(1));
+    assert_eq!(check("_ ($ { 0 }) = U32; same _ 1 2").as_u32(), Some(1));
+    reject("_ ($ { 0 }) = U32; same _ 1 0.5");
+    reject("wrapAdd { x = identity 0 _ 7; x } 1");
+}
+
+#[test]
+fn solving_under_binders_preserves_scope() {
+    let fixture = include_str!("../../book/src/examples/inferred-function-arguments.sigmal");
+    for (path, n) in [("first", 23), ("second", 7)] {
+        assert_eq!(check(&format!("{{ {fixture} }}.{path}")).as_nat(), Some(n));
+    }
+    let (setup, _) = fixture.split_once("&{ first =").unwrap();
+    reject(&format!("{setup} applyAt _ (idAt _)"));
+    reject(&format!("{setup} atNat _ idAt"));
+}
+
+#[test]
+fn dictionary_selection_elaborates_to_ordinary_addition() {
+    let source = include_str!("../../book/src/examples/default-add.sigmal");
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let direct = Compiler::new()
+        .check(include_bytes!("../../book/src/examples/add-two.sigmal"))
+        .unwrap();
+    assert_eq!(
+        checked.llvm_ir("addTwo", 1).unwrap(),
+        direct.llvm_ir("addTwo", 1).unwrap()
+    );
+}
+
+#[test]
+fn infer_only_injective_arguments() {
+    let header = format!(
+        "{HEADER} Vec = {{ {} }}; ",
+        include_str!("../../book/src/examples/vector-family.sigmal")
+    );
+    let setup = r"two = Vec.Cons Nat 1 10 (Vec.Cons Nat 0 20 (Vec.Nil Nat));
+        first = \ (n : Nat) (_ : Vec Nat (S n)) -> Nat = n;
+        double = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(k) => S (S (double k)); };
+        pairs = \ (n : Nat) (_ : Vec Nat (double n)) -> Nat = n;";
+    let c = Compiler::new();
+    let call = |body: &str| c.check(format!("{header}{setup}{body}").as_bytes());
+    assert_eq!(call("_ (Nat) = 42; first _ two").unwrap().as_nat(), Some(1));
+    assert_eq!(call("_ (Nat) = 1; pairs _ two").unwrap().as_nat(), Some(1));
+    assert_eq!(call("pairs _ two").unwrap_err().kind, ErrorKind::Invalid);
+    assert_eq!(
+        call("_ (Nat) = 42; pairs _ two").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn erased_arguments_and_candidates_still_need_checked_types() {
+    let erased = r"drop = \ (A : $ { 0 }) (_ : A) -> Nat = 1;";
+    reject(&format!("{erased} drop _ _"));
+    reject(&format!("{erased} drop _ Nat"));
+    reject(&format!("{erased} _ ($ {{ 0 }}) = Nat; drop _ 0.5"));
+    reject(
+        r"atNat = \ (A : $ { 0 }) (get : \ (T : $ { 0 }) -> A) -> A = get Nat;
+              Wrap = \ (T : $ { 0 }) -> $ { 0 } = #{ Empty; More(x : T); };
+              maker = \ (T : $ { 0 }) -> Wrap T = (Wrap T).Empty;
+              atNat _ maker",
+    );
+    check("identity 1 _ Bool");
+    check("identity _ _ Nat");
+    check("identity _ _ (identity 0 Nat)");
+}
+
+#[test]
+fn infer_structural_and_projected_types() {
+    assert_eq!(
+        check("r = &{ n = 7; }; (identity 0 _ r).n").as_nat(),
+        Some(7)
+    );
+    assert_eq!(check("(identity 0 _ (&{ n = 8; })).n").as_nat(), Some(8));
+    check(
+        r"Packet = &{ A : $ { 0 }; item : A; };
+            get = \ (p : Packet) -> p.A = identity 0 _ p.item;
+            get (&{ A = Nat; item = 10; })",
+    );
+}
+
+#[test]
+fn field_order_selects_the_first_eligible_default_in_a_shared_group() {
+    let fixture = include_str!("../../book/src/examples/record-initializers.sigmal");
+    let source = format!("Nat = .std.core.prelude.Nat; U8 = .machine.U32; {fixture}");
+    let c = Compiler::new();
+    let get =
+        |input: &str, path: &str| c.check(format!("{{ {input} }}.{path}").as_bytes()).unwrap();
+    assert_eq!(get(&source, "byte").as_u32(), Some(17));
+    assert_eq!(get(&source, "count").as_nat(), Some(37));
+    assert_eq!(get(&source, "second").as_u32(), Some(17));
+    let test = |input: &str| {
+        c.check(format!("A = {{ {input} }}.carrier; x : A = 7; x").as_bytes())
+            .unwrap()
+    };
+    assert_eq!(test(&source).as_u32(), Some(7));
+    let fields = "    item = { _ ($ { 0 }) = U8; identity 0 _ 7 };\n    copy = { _ ($ { 0 }) = Nat; identity 0 _ 7 };";
+    let (a, b) = fields.split_once('\n').unwrap();
+    assert_eq!(
+        test(&source.replace(fields, &format!("{b}\n{a}"))).as_nat(),
+        Some(7)
+    );
+}
+
+#[test]
+fn an_equal_hole_can_still_supply_a_missing_default() {
+    let src = r"R = &{ A : $ { 0 }; x : A; y : A; };
+        pair : R = &{
+            x = identity 0 _ 1;
+            y = { _ ($ { 0 }) = U32; identity 0 _ 2 };
+            A = identity 1 ($ { 0 }) _;
+        }; pair.x";
+    assert_eq!(check(src).as_u32(), Some(1));
+    reject(&src.replace("0 _ 1;", "0 _ 1.2;"));
+    reject(
+        &src.replace("0 _ 1;", "0 _ Bool.True;")
+            .replace("0 _ 2 ", "0 _ 0 "),
+    );
+}
+
+#[test]
+fn refinement_detects_a_new_ambiguity_without_revisiting_previous_choices() {
+    let fixture = include_str!("../../book/src/examples/refined-defaults.sigmal");
+    let mut c = Compiler::new();
+    c.add_unit(
+        "vector",
+        include_bytes!("../../book/src/examples/vector-family.sigmal"),
+    )
+    .unwrap();
+    let source = format!(
+        r"{HEADER}
+        Vec = .vector;
+        Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
+        {fixture}"
+    );
+    let ambiguous = source.replace("_ (Vec Nat n) = ys;", "");
+    let err = c.check(ambiguous.as_bytes()).unwrap_err();
+    let end = ambiguous.rfind("_;").unwrap();
+    assert_eq!(err.span, end..end + 1);
+    assert!(err.message.contains("ambiguous default"));
+    for name in ["_ (Vec Nat n)", "_ (Vec Nat m)"] {
+        let i = ambiguous.find(name).unwrap();
+        assert!(err.message.contains(&format!("{i}..{}", i + 1)));
+    }
+    for explicit in ["previous", "xs"] {
+        let src = ambiguous.replace(
+            "current = identity 0 (Vec Nat n) _;",
+            &format!("current = {explicit};"),
+        );
+        c.check(src.as_bytes()).unwrap();
+    }
+    c.check(
+        source
+            .replace("_ (Vec Nat n) = ys;", "_ (Vec Nat n) = xs;")
+            .as_bytes(),
+    )
+    .unwrap();
+    let transport = ambiguous
+        .replace("_ (Vec Nat n) = xs;", "")
+        .replace("previous = identity 0 (Vec Nat n) _;", "previous = xs;");
+    assert!(c.check(transport.as_bytes()).is_err());
+}
+
+#[test]
+fn a_short_budget_cannot_change_the_selected_value() {
+    let src = br"&{ U32; wrapAdd; } = .machine;
+        _ (U32) = 11;
+        { T = U32; _ (T) = 22; wrapAdd _ 0 }";
+    let mut c = Compiler::new();
+    let mut completed = false;
+    for steps in 0..256 {
+        c.limits.steps = steps;
+        match c.check(src) {
+            Ok(value) => {
+                completed = true;
+                assert_eq!(value.as_u32(), Some(22));
+            }
+            Err(e) => {
+                assert!(!completed);
+                assert_eq!(e.kind, ErrorKind::Limit);
+            }
+        }
+    }
+    assert!(completed);
+}

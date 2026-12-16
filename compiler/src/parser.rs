@@ -250,9 +250,10 @@ impl Parser {
                     && self.punct_at(self.closers[after_key] + 1, "=")
                 {
                     if self.at("_") {
-                        return Err(self.unsupported("lexical defaults are unsupported"));
+                        self.registration()?
+                    } else {
+                        self.constructor_binding()?
                     }
-                    self.constructor_binding()?
                 } else {
                     let expression = self.expression(Context::EXPRESSION)?;
                     depth = depth.max(expression.depth);
@@ -302,6 +303,20 @@ impl Parser {
         Ok((
             Binding::Define(name, annotation.map(|expr| expr.expr), value.expr),
             depth,
+        ))
+    }
+
+    fn registration(&mut self) -> Result<(Binding, usize), Diagnostic> {
+        let span = self.token().span.clone();
+        self.next += 2;
+        let ty = self.expression(Context::EXPRESSION)?;
+        self.require(")", "expected ')' after default type")?;
+        self.require("=", "expected '=' in default registration")?;
+        let value = self.expression(Context::EXPRESSION)?;
+        self.require(";", "expected ';' after default")?;
+        Ok((
+            Binding::Register(span, ty.expr, value.expr),
+            ty.depth.max(value.depth),
         ))
     }
 
@@ -534,7 +549,10 @@ impl Parser {
             self.next += 3;
             return Parsed::new(start..self.previous_end(), Form::Local(Site::default()), 0);
         }
-        if self.brace_form("@") || self.at("_") {
+        if self.eat("_") {
+            return Parsed::new(start..self.previous_end(), Form::Hole, 0);
+        }
+        if self.brace_form("@") {
             return Err(self.unsupported("unsupported expression form"));
         }
         let kind = if let Kind::Literal(value) = &self.token().kind {
@@ -961,6 +979,26 @@ mod tests {
     }
 
     #[test]
+    fn default_discard_and_constructor_bindings_are_distinct() {
+        let source = "_ = f _; _ ({ A = Nat; A }) = 7; `_` (x) = y; f _ (T)";
+        let Form::Block(bindings, Some(result)) = parse(source).unwrap().kind else {
+            panic!()
+        };
+        assert!(matches!(
+            &bindings[..],
+            [
+                Binding::Define(None, None, _),
+                Binding::Register(_, _, _),
+                Binding::Destructure(_, _, _)
+            ]
+        ));
+        let Form::Apply(f, _) = &result.kind else {
+            panic!()
+        };
+        assert!(matches!(&f.kind, Form::Apply(_, x) if matches!(x.kind, Form::Hole)));
+    }
+
+    #[test]
     fn rejects_unfinished_and_unsupported_forms() {
         for source in [
             "{ x = 1 }",
@@ -970,8 +1008,9 @@ mod tests {
             "x.",
             "(x : A) -> A",
             "\\ -> A",
-            "f _",
-            "_ (A) = a;",
+            "_ () = a;",
+            "_ (A) = a",
+            "_ (A, B) = a;",
             "Ctor(x,) = y;",
             "&{} = r;",
             "f r.@{}",

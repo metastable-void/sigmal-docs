@@ -37,6 +37,7 @@ pub(crate) enum Form {
     Literal(Literal),
     Local(Site),
     Var(String),
+    Hole,
     Root(Key),
     Number(String),
     Sort(Rc<Expr>),
@@ -69,6 +70,7 @@ pub(crate) enum Target {
 #[derive(Debug, Clone)]
 pub(crate) enum Binding {
     Define(Option<String>, Option<Expr>, Expr),
+    Register(Range<usize>, Expr, Expr),
     Open(Option<Vec<(Key, Target)>>, Expr),
     Destructure(Key, Vec<Option<String>>, Expr),
 }

@@ -31,7 +31,8 @@ impl Checker<'_> {
             value: BOOL,
             ty: TYPE,
         };
-        let mut env = Env::from([("Nat".into(), nat)]);
+        let mut env = Env::default();
+        env.names.insert("Nat".into(), nat);
         let signed = parser::parse("#@{} { Nonnegative(n : Nat); NegativeStep(n : Nat); }")?;
         let int = self.term(&signed, &mut env, Some(TYPE), 0)?;
         self.int = Some(int.value);
@@ -143,7 +144,7 @@ fn limit() -> Diagnostic {
 }
 
 // The lexer has already validated the digits, separators and exponent.
-fn decimal(text: &str) -> bool {
+pub(super) fn decimal(text: &str) -> bool {
     !text.starts_with("0x") && text.contains(['.', 'e', 'E'])
 }
 

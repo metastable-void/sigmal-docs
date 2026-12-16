@@ -235,12 +235,13 @@ impl Checker<'_> {
         Ok(Some(fixed))
     }
 
-    // An arm can settle a static key without changing the type of any
-    // surrounding term. Keep only concrete assignments to variable slots.
-    pub(super) fn arm_keys(
+    // Keep index equations local to the arm. Static key lookup also
+    // needs a concrete symbol for the refined variable.
+    pub(super) fn refine_arm(
         &mut self,
         family: &Instance,
         pattern: &Pattern,
+        scope: &mut Env,
     ) -> Result<BTreeMap<Id, Symbol>> {
         let mut keys = self.key_refinements.clone();
         if family.args.len() == family.parameters {
@@ -251,6 +252,9 @@ impl Checker<'_> {
         for (&var, &value) in family.args.iter().zip(&args).skip(family.parameters) {
             if !matches!(self.kernel.get(var), Node::Var) || conflicts.contains(&var) {
                 continue;
+            }
+            if !self.kernel.mentions(value, var)? {
+                scope.lookup_indices.push((var, value));
             }
             let Some(key) = self.resolved_symbol(value) else {
                 continue;
@@ -319,7 +323,7 @@ impl Checker<'_> {
         for (index, arm) in ordered.into_iter().flatten().enumerate() {
             let mut scope = env.clone();
             if let Some(f) = &definition {
-                scope.insert(f.name.clone(), f.marker);
+                scope.names.insert(f.name.clone(), f.marker);
             }
             let mut defined = BTreeSet::new();
             let pattern = self.pattern(
@@ -335,7 +339,7 @@ impl Checker<'_> {
                 None => expected,
             };
             let mut answers = Vec::new();
-            let keys = self.arm_keys(&family, &pattern)?;
+            let keys = self.refine_arm(&family, &pattern, &mut scope)?;
             if let Some(f) = &definition {
                 if fixed.is_some() {
                     for child in self

@@ -1,0 +1,6 @@
+&{ U32; wrapAdd; } = .machine;
+Add = \ (A : $ { 0 }) -> $ { 0 } = &@{} { add : A -> A -> A; };
++ = \ (A : $ { 0 }) (ops : Add A) (a : A) (b : A) -> A = ops.add a b;
+_ (Add U32) = &{ add = wrapAdd; };
+inc = \ (x : U32) -> U32 = + _ _ 1 x;
+\ (x : U32) -> U32 = inc (inc x)

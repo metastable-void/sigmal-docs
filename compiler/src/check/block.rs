@@ -15,8 +15,14 @@ impl Checker<'_> {
         let mut scope = env.clone();
         let mut defined = alloc::collections::BTreeSet::new();
         let mut pending = Vec::new();
+        let base = scope.defaults.len();
         for binding in bindings {
             match binding {
+                Binding::Register(span, ty, expr) => {
+                    let ty = self.type_of(ty, &mut scope, d)?.0;
+                    let item = self.term(expr, &mut scope, Some(ty), d)?;
+                    self.register(&mut scope, base, item, span)?;
+                }
                 Binding::Define(name, ann, expr) => {
                     let ty = ann
                         .as_ref()
@@ -41,7 +47,7 @@ impl Checker<'_> {
                     }
                     let pattern =
                         self.pattern(&family, 0, names, &mut scope, &mut defined, expr)?;
-                    self.key_refinements = self.arm_keys(&family, &pattern)?;
+                    self.key_refinements = self.refine_arm(&family, &pattern, &mut scope)?;
                     pending.push((family, pattern));
                 }
                 Binding::Open(keys, expr) => {

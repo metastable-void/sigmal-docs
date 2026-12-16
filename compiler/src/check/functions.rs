@@ -52,7 +52,7 @@ impl Checker<'_> {
                 if name == Some(key) {
                     name = None;
                 }
-                scope.insert(key.clone(), Item { value: var, ty });
+                scope.names.insert(key.clone(), Item { value: var, ty });
             }
             binders.push((var, ty));
             if core::ptr::eq(body, inner.as_ref()) {
@@ -111,7 +111,7 @@ impl Checker<'_> {
         let Form::Var(key) = &head.kind else {
             return Ok(None);
         };
-        let Some(item) = env.get(key) else {
+        let Some(item) = env.names.get(key) else {
             return Ok(None);
         };
         let Some(call) = self
@@ -151,7 +151,7 @@ impl Checker<'_> {
             prefix.iter().rev().zip(&definition.binders).enumerate()
         {
             let ty = self.kernel.rewrite(domain, &supplied, 0)?;
-            let value = self.term(actual, env, Some(ty), depth)?.value;
+            let value = self.argument(actual, env, ty, depth)?.value;
             if i < fixed && !self.kernel.equal(value, var, 0)? {
                 return Err(Diagnostic::new(
                     actual.span.clone(),
@@ -165,7 +165,7 @@ impl Checker<'_> {
         // instance determined by the supplied indices.
         let domain = definition.binders.last().unwrap().1;
         let expected = self.kernel.rewrite(domain, &supplied, 0)?;
-        let value = self.term(arg, env, Some(expected), depth)?.value;
+        let value = self.argument(arg, env, expected, depth)?.value;
         for (child, answer) in answers {
             if self.kernel.equal(value, child, 0)? {
                 return Ok(Some(answer));
