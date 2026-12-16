@@ -127,6 +127,41 @@ The [comparison example](../examples/compare-words.sigmal) takes two unsigned wo
 
 Run `target/release/sigmalc ir compare 2 < book/src/examples/compare-words.sigmal`. Both comparisons return the standard `Bool`. The compiler looks up each arm by constructor key, so reversing the order of `True` and `False` preserves the result. Here it emits an unsigned comparison, an equality test and two LLVM `select` instructions. Both alternatives contain only total, pure operations that can run on every input.
 
+## Checking nominal structs and enums
+
+Run `target/release/sigmalc check < book/src/examples/standard-identities.sigmal` to check this unit.
+
+```sigmal
+{{#include ../examples/standard-identities.sigmal}}
+```
+
+The type annotation on `short` selects the same constructor as `Id.Wrap`. Both `projected` and `matched` evaluate to 7. Try replacing `read explicit` with `read (&{ value = 7; })`. The parameter of `read` supplies the expected type `Id`, so this also checks. If you bind `r = &{ value = 7; };` first, `r` has a structural type. Pass it as `read (Id.Wrap r)`.
+
+Each `&@{}` or `#@{}` introduces its own identity. Two units can also share one by importing a key or using the same text key. The [hand-written wrapper](core/kernel-inductives.md#the-same-wrapper-from-another-compile-unit) shows why the family declaration and the payload still have to agree.
+
+A selective binding such as `&{ value = a; value = b; } = short;` gives both names the value 7. Repeating a destination name is an error. The prototype checks the pure projections. The [ownership rules](owned-fields.md#selecting-the-same-field-twice) will also distinguish copying a number from moving the same handle twice.
+
+An enum keeps its declared parameters even when its constructors store no data. For example, `F = \ (A : $ { 0 }) -> $ { 0 } = #@{} { K; };` gives distinct types `F Nat` and `F Bool`. If the body is instead `{ X = #@{} { K; }; X }`, the inner family `X` has no parameters and uses nothing from `A`. Both calls then return the same type. [Family parameters](core/kernel-inductives.md#inferring-the-parameter-prefix)
+
+## Compiling a complex product
+
+The [generic multiplication function](core/numbers.md#complex-numbers-over-a-component-type) takes its scalar operations as arguments. This client uses wrapping `U32` arithmetic and returns the real part of the product.
+
+```sigmal
+{{#include ../examples/complex-real.sigmal}}
+```
+
+The arithmetic unit also defines addition on complex numbers. Give its resolver the [type of an addition dictionary](../examples/add-dictionary.sigmal) under the key `Add`.
+
+```sh
+target/release/sigmalc ir complexReal 4 \
+    --unit Add=book/src/examples/add-dictionary.sigmal \
+    --unit complex=book/src/examples/complex-arithmetic.sigmal \
+    < book/src/examples/complex-real.sigmal
+```
+
+For inputs `7 2 8 7`, the result is `7 × 8 − 2 × 7 = 42`. For `1 2 3 4`, the result wraps to `4294967291`. The emitted function takes four words. Only two multiplications and one subtraction remain after specialization and projection.
+
 ## Checking string and symbol values
 
 The checker compares decoded values. For example, the two spellings of the same text below produce the same symbol, so reflexivity checks.
@@ -142,6 +177,13 @@ EOF
 ```
 
 Replace `\u{e9}` with `e\u{301}` and the proof fails. Those two scalars differ from the single scalar in `key`. The compiler also keeps the symbol constructors distinct. For example, `TextSym "A"`, `NatSym 65` and `BytesSym b"A"` give three keys. [Symbol identity](core/symbols.md#text-derived-symbol-identity)
+
+Two more examples use symbols in types. The [single-key example](core/kernel-records.md#keeping-an-unknown-key-in-a-type) returns 17 after checking the key of the supplied number. The [pointwise proof](compile-units.md#when-two-symbol-constructors-agree-pointwise) uses an equality witness to move a value between two types that depend on a symbol.
+
+```sh
+target/release/sigmalc check < book/src/examples/one-key.sigmal
+target/release/sigmalc check < book/src/examples/pointwise-keys.sigmal
+```
 
 ## Checking several units
 
@@ -197,7 +239,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all three versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all three versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ## What the prototype accepts
 
@@ -207,8 +249,8 @@ These limits describe this implementation. The [language specification](index.md
 | --- | --- |
 | Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
-| Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
-| Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
+| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
+| Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
 | Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` expose `Nat`, `Unit`, `unit`, `Bool`, `Sym`, `Text`, `ByteString`, `CString`, `TextSym`, `NatSym` and `BytesSym`. |
@@ -219,4 +261,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. The prototype also lacks user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. Computed keys work in nominal identity positions. Field and constructor labels still require written names. The prototype also lacks lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

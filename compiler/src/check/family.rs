@@ -83,14 +83,14 @@ impl Checker<'_> {
             if let Some(key) = param {
                 scope.insert(key.clone(), Item { value: var, ty });
             }
-            names.push(param);
+            names.push(param.as_deref());
             binders.push((var, ty));
-            if matches!(body.kind, Form::Enum(_)) {
+            if matches!(body.kind, Form::Enum(..)) {
                 sort = self.type_of(result, &mut scope, depth)?.0;
             }
             e = body;
         }
-        let Form::Enum(signatures) = &e.kind else {
+        let Form::Enum(identity, signatures) = &e.kind else {
             unreachable!()
         };
         let Node::Sort(level) = *self.kernel.get(sort) else {
@@ -99,8 +99,31 @@ impl Checker<'_> {
                 "family result must be a universe",
             ));
         };
-        let head_type = self.kernel.products(&binders, sort)?;
+        let public_type = self.kernel.products(&binders, sort)?;
         let self_var = self.kernel.put(Node::Var)?;
+        // A nominal declaration is a structural family partially applied to
+        // its key. Inside each signature self takes the bound key instead.
+        let (brand, head_type, public_self) = if let Some(identity) = identity {
+            let key = self.identity(identity, &mut scope, depth)?;
+            for &(var, _) in &binders {
+                if self.kernel.mentions(key, var)? {
+                    return Err(Diagnostic::unsupported(
+                        "a nominal family key cannot yet depend on its header parameters",
+                    ));
+                }
+            }
+            let var = self.kernel.put(Node::Var)?;
+            binders.insert(0, (var, SYM));
+            names.insert(0, None);
+            let ty = self.kernel.put(Node::Pi {
+                var,
+                domain: SYM,
+                result: public_type,
+            })?;
+            (Some(key), ty, self.kernel.apply(self_var, var, 0)?)
+        } else {
+            (None, public_type, self_var)
+        };
         let header = Header {
             binders,
             self_var,
@@ -109,13 +132,13 @@ impl Checker<'_> {
         // The self binder is outside the header parameters. A parameter
         // with the same name shadows it throughout the signatures.
         if let Some(key) = name
-            && !names.iter().any(|param| param.as_deref() == Some(key))
+            && !names.contains(&Some(key))
         {
             scope.insert(
                 key.into(),
                 Item {
-                    value: self_var,
-                    ty: head_type,
+                    value: public_self,
+                    ty: public_type,
                 },
             );
         }
@@ -187,9 +210,13 @@ impl Checker<'_> {
             parameters: prefix,
             constructors,
         })))?;
+        let value = match brand {
+            Some(key) => self.kernel.apply(value, key, 0)?,
+            None => value,
+        };
         Ok(Item {
             value,
-            ty: head_type,
+            ty: public_type,
         })
     }
 

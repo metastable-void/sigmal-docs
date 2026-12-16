@@ -2,6 +2,7 @@
 mod cases;
 mod family;
 mod functions;
+mod nominal;
 
 use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
@@ -217,7 +218,7 @@ impl Checker<'_> {
             return Err(Diagnostic::limit("source checking depth limit exceeded"));
         }
         self.kernel.step(depth)?;
-        let item = if matches!(functions::body_of(e).kind, Form::Enum(_)) {
+        let item = if matches!(functions::body_of(e).kind, Form::Enum(..)) {
             self.inductive(name, e, env, expected, depth + 1)
         } else {
             self.infer(e, env, expected, depth + 1, name)
@@ -250,6 +251,14 @@ impl Checker<'_> {
             return Ok(answer);
         }
         match &e.kind {
+            Form::Local(site) if binding.is_some() => Ok(Item {
+                value: self.local_symbol(site)?,
+                ty: SYM,
+            }),
+            Form::Local(_) => Err(Diagnostic::new(
+                e.span.clone(),
+                "a local symbol needs a named definition or a nominal type",
+            )),
             Form::Literal(literal) => Ok(Item {
                 value: self.kernel.put(Node::Literal(literal.clone()))?,
                 ty: match literal {
@@ -333,7 +342,7 @@ impl Checker<'_> {
                                 .transpose()?;
                             let item = self.named_term(expr, &mut scope, ty, d, name.as_deref())?;
                             if let Some(key) = name {
-                                define(&mut scope, &mut defined, key, item, expr)?;
+                                define(&mut scope, &mut defined, key, item, &expr.span)?;
                             }
                         }
                         Binding::Destructure(key, names, expr) => {
@@ -353,6 +362,7 @@ impl Checker<'_> {
                         }
                         Binding::Open(keys, expr) => {
                             let obj = self.term(expr, &mut scope, None, d)?;
+                            let obj = self.payload(obj).map_err(|err| err.at(&expr.span))?;
                             let Node::Row(row) = self.kernel.get(obj.ty) else {
                                 return Err(Diagnostic::new(
                                     expr.span.clone(),
@@ -362,30 +372,30 @@ impl Checker<'_> {
                             let keys = keys.clone().unwrap_or_else(|| {
                                 row.iter()
                                     .map(|f| {
-                                        (
-                                            Key {
-                                                text: f.name.clone(),
-                                                span: expr.span.clone(),
-                                            },
-                                            Some(f.name.clone()),
-                                        )
+                                        let key = Key {
+                                            text: f.name.clone(),
+                                            span: expr.span.clone(),
+                                        };
+                                        (key.clone(), Some(key))
                                     })
                                     .collect()
                             });
-                            let mut seen = alloc::collections::BTreeSet::new();
-                            for (key, name) in keys {
-                                if !seen.insert(key.text.clone()) {
+                            // A discard still has to name a field. Two selectors
+                            // may read the same field under different local names.
+                            for (key, _) in &keys {
+                                if !scope_contains(row, &key.text) {
                                     return Err(Diagnostic::new(
                                         key.span.clone(),
-                                        "duplicate field selector",
+                                        format!("unknown field {:?}", key.text),
                                     ));
                                 }
+                            }
+                            for (key, name) in keys {
+                                let Some(name) = name else { continue };
                                 let field = self
                                     .field(obj, &key.text)
                                     .map_err(|err| err.at(&key.span))?;
-                                if let Some(k) = name {
-                                    define(&mut scope, &mut defined, &k, field, expr)?;
-                                }
+                                define(&mut scope, &mut defined, &name.text, field, &name.span)?;
                             }
                         }
                     }
@@ -404,12 +414,16 @@ impl Checker<'_> {
                 }
                 Ok(tail)
             }
-            Form::Enum(_) | Form::ImplicitResult => Err(Diagnostic::new(
+            Form::Enum(..) | Form::ImplicitResult => Err(Diagnostic::new(
                 e.span.clone(),
                 "unexpected constructor result",
             )),
             Form::Match(..) => self.cases(e, env, expected, d, None),
-            Form::Row(fields) => {
+            Form::Row(identity, fields) => {
+                let brand = identity
+                    .as_ref()
+                    .map(|b| self.identity(b, env, d))
+                    .transpose()?;
                 let mut scope = env.clone();
                 let mut row = Vec::new();
                 let mut levels = Vec::new();
@@ -435,10 +449,16 @@ impl Checker<'_> {
                     let bound = self.kernel.bound(var, level)?;
                     level = self.kernel.max(l, bound)?;
                 }
-                Ok(Item {
-                    value: self.kernel.put(Node::Row(row))?,
-                    ty: self.kernel.put(Node::Sort(level))?,
-                })
+                let payload = self.kernel.put(Node::Row(row))?;
+                let ty = self.kernel.put(Node::Sort(level))?;
+                let value = match brand {
+                    Some(key) => {
+                        let wrapper = self.kernel.record_wrapper(ty)?;
+                        self.kernel.specialize(wrapper, &[key, payload], 0)?
+                    }
+                    None => payload,
+                };
+                Ok(Item { value, ty })
             }
             Form::Record(fields) => {
                 if fields.is_empty()
@@ -447,6 +467,16 @@ impl Checker<'_> {
                     return Ok(Item {
                         value: self.kernel.put(Node::Row(Vec::new()))?,
                         ty: TYPE,
+                    });
+                }
+                if let Some(ty) = expected
+                    && let Some((head, args)) = self.wrapper(ty)?
+                {
+                    let payload = self.literal(fields, env, Some(args[1]), d)?;
+                    let wrap = self.kernel.constructor(head, 0, &args)?;
+                    return Ok(Item {
+                        value: self.kernel.apply(wrap.value, payload.value, 0)?,
+                        ty,
                     });
                 }
                 self.literal(fields, env, expected, d)
@@ -460,6 +490,7 @@ impl Checker<'_> {
             let index = def.index(key)?;
             return self.kernel.constructor(head, index, &args);
         }
+        let obj = self.payload(obj)?;
         let Node::Row(row) = self.kernel.get(obj.ty).clone() else {
             return Err(Diagnostic::new(0..0, "projection requires a record"));
         };
@@ -663,11 +694,11 @@ fn define(
     defined: &mut alloc::collections::BTreeSet<String>,
     key: &str,
     item: Item,
-    at: &Expr,
+    at: &core::ops::Range<usize>,
 ) -> Result<()> {
     if !defined.insert(key.into()) {
         return Err(Diagnostic::new(
-            at.span.clone(),
+            at.clone(),
             format!("duplicate definition {key:?}"),
         ));
     }

@@ -62,7 +62,7 @@ impl Checker<'_> {
                         value: slot,
                         ty: domain,
                     },
-                    at,
+                    &at.span,
                 )?;
             }
             constructor.value = self.kernel.apply(constructor.value, slot, 0)?;

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::*;
+
+impl Checker<'_> {
+    pub(super) fn local_symbol(&mut self, site: &Site) -> Result<Id> {
+        if let Some(id) = site.get() {
+            return Ok(*id);
+        }
+        let id = self.kernel.put(Node::Atom)?;
+        Ok(*site.get_or_init(|| id))
+    }
+
+    pub(super) fn identity(&mut self, key: &Identity, env: &mut Env, depth: usize) -> Result<Id> {
+        match key {
+            Identity::Local(site) => self.local_symbol(site),
+            Identity::Text(name) => {
+                let text = self
+                    .kernel
+                    .put(Node::Literal(Literal::Text(name.clone())))?;
+                self.kernel.apply(TEXT_SYM, text, 0)
+            }
+            Identity::Computed(expr) => Ok(self.term(expr, env, Some(SYM), depth)?.value),
+        }
+    }
+
+    // Compare the unapplied declaration. A different family may happen to
+    // take the same field at one particular payload type.
+    pub(super) fn wrapper(&mut self, ty: Id) -> Result<Option<(Id, [Id; 2])>> {
+        let (head, args) = self.kernel.spine(ty)?;
+        let [key, payload] = args.as_slice() else {
+            return Ok(None);
+        };
+        if !matches!(self.kernel.get(*payload), Node::Row(_)) {
+            return Ok(None);
+        }
+        let Node::Family(family) = self.kernel.get(head) else {
+            return Ok(None);
+        };
+        let Node::Pi {
+            domain: SYM,
+            result,
+            ..
+        } = *self.kernel.get(family.head_type)
+        else {
+            return Ok(None);
+        };
+        let Node::Pi { domain: sort, .. } = *self.kernel.get(result) else {
+            return Ok(None);
+        };
+        if !matches!(self.kernel.get(sort), Node::Sort(_)) {
+            return Ok(None);
+        }
+        let expected = self.kernel.record_wrapper(sort)?;
+        Ok(self
+            .kernel
+            .equal(head, expected, 0)?
+            .then_some((head, [*key, *payload])))
+    }
+
+    pub(super) fn payload(&mut self, value: Item) -> Result<Item> {
+        let Some((_, [_, row])) = self.wrapper(value.ty)? else {
+            return Ok(value);
+        };
+        let family = self.instance(value)?;
+        let var = self.kernel.put(Node::Var)?;
+        let branch = self.kernel.put(Node::Lam { var, body: var })?;
+        self.finish_match(&family, None, row, alloc::vec![branch], false)
+    }
+}

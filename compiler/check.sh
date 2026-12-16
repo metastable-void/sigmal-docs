@@ -79,6 +79,19 @@ for x in $words; do
 done
 "$cli" x86_64 compare 2 < "$src" > "$work/libcompare.so"
 
+set -- --unit Add=book/src/examples/add-dictionary.sigmal --unit complex=book/src/examples/complex-arithmetic.sigmal
+src=book/src/examples/complex-real.sigmal
+"$cli" wasm32 complexReal 4 "$@" < "$src" > "$work/complex.wasm"
+wasm-validate "$work/complex.wasm"
+check_real_part() {
+    result=$(wasm-interp "$work/complex.wasm" -r complexReal -a "i32:$1" -a "i32:$2" -a "i32:$3" -a "i32:$4")
+    test "$result" = "complexReal(i32:$1, i32:$2, i32:$3, i32:$4) => i32:$5"
+}
+check_real_part 7 2 8 7 42
+check_real_part 1 2 3 4 4294967291
+check_real_part 4294967295 2147483648 2 1 2147483646
+"$cli" x86_64 complexReal 4 "$@" < "$src" > "$work/libcomplex.so"
+
 set -- --unit vector=book/src/examples/vector-family.sigmal --unit left=book/src/examples/fold-left.sigmal
 "$cli" wasm32 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/digits.wasm"
 wasm-validate "$work/digits.wasm"
@@ -104,7 +117,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sig
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
     "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
-    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -o "$work/call"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

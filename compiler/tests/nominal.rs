@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind};
+
+fn check(src: &str) -> sigmal::Checked {
+    Compiler::new()
+        .check(src.as_bytes())
+        .unwrap_or_else(|e| panic!("{e}\n{src}"))
+}
+
+fn reject(src: &str) {
+    let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid, "{e}\n{src}");
+}
+
+const PRELUDE: &str = "&{ ... } = .std.core.prelude;";
+
+#[test]
+fn the_written_wrapper_and_record_sugar_convert() {
+    let src = include_str!("../../book/src/examples/nominal-wrap.sigmal");
+    let program = format!("{PRELUDE} {src}");
+    for (key, value) in [("first", 7), ("second", 11)] {
+        assert_eq!(
+            check(&format!("({{ {program} }}).{key}")).as_nat(),
+            Some(value)
+        );
+    }
+    reject(&program.replace("Wrap : R ->", "wrap : R ->"));
+    reject(&program.replace("\"Item\"", "\"item\""));
+    reject(&program.replace("Wrap : R ->", "Wrap : &{ Wrap : Nat; } ->"));
+    reject(&program.replace(
+        "make (&{ Wrap = 11; })",
+        "({ r : Row = &{ Wrap = 11; }; r })",
+    ));
+
+    let header = program.split("created :").next().unwrap();
+    assert_eq!(
+        check(&format!("{header} t : Manual = &{{ Wrap = 9; }}; t.Wrap")).as_nat(),
+        Some(9)
+    );
+    reject(&format!(
+        r#"{header} \ (P : $ {{ 0 }}) -> RecordBox (TextSym "Item") P = &{{ Wrap = 0; }}"#
+    ));
+    reject(&format!(
+        "{header} bad : $ {{ 1 }} = &@ Item {{ Wrap : Nat; }}; bad"
+    ));
+}
+
+#[test]
+fn selected_fields_project_out_of_one_dependent_payload() {
+    let src = r"Nat = .std.core.Nat;
+        Package = &@{} { Carrier : $ { 0 }; item : Carrier; };
+        carrier = \ (p : Package) -> $ { 0 } = p.Carrier;
+        selected = \ (p : Package) -> carrier p = { &{ item = x; } = p; x };
+        opened = \ (p : Package) -> p.Carrier = { &{ ... } = p; item };
+        matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap(r) => r.item; };
+        matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap(r) = p; r.Carrier };
+        readAtMatched = \ (p : Package) -> matchedCarrier p = ^ p : matchedCarrier { Wrap(r) => r.item; };
+        p : Package = &{ Carrier = Nat; item = 7; };";
+    for f in ["selected", "opened", "matched", "readAtMatched"] {
+        assert_eq!(check(&format!("{src} {f} p")).as_nat(), Some(7));
+    }
+    reject(&src.replace(
+        "^ p : carrier { Wrap(r) => r.item; }",
+        "{ Wrap(r) = p; r.item }",
+    ));
+    reject(&src.replace("^ p : matchedCarrier { Wrap(r) => r.item; }", "selected p"));
+}
+
+#[test]
+fn fresh_sites_follow_the_introduction_not_its_uses() {
+    let sites = include_str!("../../book/src/examples/nominal-sites.sigmal");
+    let src = format!(
+        "{PRELUDE} t = {{ {sites} }}.shared;
+        x : t.first = &{{ value = 7; }}; y : t.second = x; y.value"
+    );
+    assert_eq!(check(&src).as_nat(), Some(7));
+    reject(&src.replace(".shared", ".separate"));
+    let src = format!(
+        r"{PRELUDE}
+        get = \ (_ : Nat) -> Sym = {{ k : Sym = (@{{}}); k }};
+        X = &@ @{{ get 0 }} {{}}; Y = &@ @{{ get 1 }} {{}};
+        x : X = &{{}}; y : Y = x; y"
+    );
+    check(&src);
+    reject(&src.replace("@{ get 1 }", "@{}"));
+    reject(&src.replace("@{ get 1 }", "{}"));
+    for bad in [
+        "@{}",
+        "_ = @{};",
+        "x = &{ k = @{}; }; x",
+        "k : .std.core.Nat = @{}; k",
+        "x = &@ Tag { n = 3; }; x",
+        "&@ x",
+        "#@{}",
+        "&@ @{ 3 } {}",
+    ] {
+        reject(bad);
+    }
+}
+
+#[test]
+fn the_same_exported_site_survives_aliases_but_not_a_second_unit() {
+    let mut c = Compiler::new();
+    let producer = b"k = @{}; T = &@ @{ k } {}; x : T = &{}; &{ k = k; T = T; x = x; }";
+    for key in ["a", "b"] {
+        c.add_unit(key, producer).unwrap();
+    }
+    c.add_unit("again", b".a").unwrap();
+    c.add_unit("rewritten", b"&@ @{ .again.k } {}").unwrap();
+    c.check(b"x : .rewritten = .a.x; y : .again.T = x; y")
+        .unwrap();
+    assert_eq!(
+        c.check(b"x : .rewritten = .b.x; x").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    c.add_unit("status", b"#@{} { Ready; }").unwrap();
+    c.check(b"S = .status; ready : S = S.Ready; ready").unwrap();
+}
+
+#[test]
+fn supplied_keys_are_ordinary_symbol_values() {
+    let src = r#"
+        &{ Nat; TextSym; } = .std.core.prelude;
+        Tag = @{};
+        Named = &@ Tag { v : Nat; };
+        Local = &@ @{ Tag } { v : Nat; };
+        n : Named = &{ v = 7; };
+        same : &@ @{ TextSym "Tag" } { v : Nat; } = n;
+        same.v"#;
+    assert_eq!(check(src).as_nat(), Some(7));
+    reject(&src.replace(r#"&@ @{ TextSym "Tag" } { v : Nat; }"#, "Local"));
+    reject(&src.replace(r#"TextSym "Tag""#, r#"TextSym "tag""#));
+    reject(&src.replace(r#"TextSym "Tag""#, r#".std.core.BytesSym b"Tag""#));
+    assert_eq!(
+        check(&src.replace("Named = &@ Tag", "Named = &@ `Tag`")).as_nat(),
+        Some(7)
+    );
+    reject("X = &@{} {}; Y = &@{} {}; x : X = &{}; y : Y = x; y");
+    reject("X = #@{} { A; }; Y = #@{} { A; }; y : Y = X.A; y");
+}
+
+#[test]
+fn enumeration_parameters_indices_and_recursive_calls_keep_the_brand() {
+    let src = r"Nat = .std.core.Nat;
+        Box = \ (A : $ { 0 }) -> $ { 0 } = #@{} { Wrap : A -> Box A; };
+        unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap(x) => x; };
+        unbox (Box.Wrap Nat 7)";
+    assert_eq!(check(src).as_nat(), Some(7));
+    let mut c = Compiler::new();
+    let vector =
+        include_str!("../../book/src/examples/vector-family.sigmal").replace("#{", "#@ Vector {");
+    c.add_unit("vector", vector.as_bytes()).unwrap();
+    c.add_unit(
+        "map",
+        include_bytes!("../../book/src/examples/vector-map.sigmal"),
+    )
+    .unwrap();
+    let call = b"N = .std.core.Nat; V = .vector; xs = V.Cons N 0 41 (V.Nil N);
+        ^ .map N N N.S 1 xs { Nil => 0; Cons(_, x, _) => x; }";
+    assert_eq!(c.check(call).unwrap().as_nat(), Some(42));
+    let captured = r"&{ Nat; Bool; } = .std.core.prelude;
+        f = \ (A : $ { 0 }) -> $ { 0 } = { X = #@{} { K(x : A); }; X };
+        one : f Nat = (f Nat).K 1; same : f Nat = one; same";
+    check(captured);
+    reject(&captured.replace("same : f Nat", "same : f Bool"));
+}
+
+#[test]
+fn nominal_sites_in_shared_annotations_and_rechecked_signatures() {
+    let src = r"Nat = .std.core.Nat;
+        f = \ (n : Nat) (x : &@{} { a : Nat; }) -> Nat = x.a; f 0 (&{ a = 7; })";
+    assert_eq!(check(src).as_nat(), Some(7));
+    let indexed = r"N = .std.core.Nat;
+        I = \ (n : N) -> $ { 0 } = #@{} { Z : &@{} {} -> I 0; };
+        ^ I.Z (&{}) { Z(_) => 7; }";
+    assert_eq!(check(indexed).as_nat(), Some(7));
+}
+
+#[test]
+fn book_examples_compute_with_ordinary_constructors() {
+    let src = include_str!("../../book/src/examples/standard-identities.sigmal");
+    for key in ["projected", "matched"] {
+        assert_eq!(check(&format!("{{ {src} }}.{key}")).as_nat(), Some(7));
+    }
+    check(include_str!(
+        "../../book/src/examples/bool-unit-profile.sigmal"
+    ));
+    let nat = include_str!("../../book/src/examples/nat-profile.sigmal");
+    check(nat);
+    reject(&nat.replace("Nat.S Alias.Zero", "Nat.S Copy.Zero"));
+}
+
+#[test]
+fn a_generic_complex_number_uses_the_supplied_operations() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "Add",
+        include_bytes!("../../book/src/examples/add-dictionary.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "complex",
+        include_bytes!("../../book/src/examples/complex-arithmetic.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "real",
+        include_bytes!("../../book/src/examples/complex-real.sigmal"),
+    )
+    .unwrap();
+
+    let ir = c
+        .check(b".real")
+        .unwrap()
+        .llvm_ir("complexReal", 4)
+        .unwrap();
+    assert_eq!(ir.matches("mul i32").count(), 2);
+    assert_eq!(ir.matches("sub i32").count(), 1);
+    for (args, expected) in [
+        ("7 2 8 7", 42),
+        ("1 2 3 4", u32::MAX - 4),
+        ("4294967295 2147483648 2 1", 2147483646),
+    ] {
+        assert_eq!(
+            c.check(format!(".real {args}").as_bytes())
+                .unwrap()
+                .as_u32(),
+            Some(expected)
+        );
+    }
+
+    let src = r"&{ U32; wrapAdd; wrapSub; } = .machine;
+        scalar : .Add 0 U32 = &{ add = wrapAdd; };
+        ops = .complex.liftAdd 0 U32 scalar;
+        z = ops.add (&{ re = 37; im = 7; }) (&{ re = 5; im = 3; });
+        z.re";
+    assert_eq!(c.check(src.as_bytes()).unwrap().as_u32(), Some(42));
+    let subtract = src.replace("add = wrapAdd", "add = wrapSub");
+    assert_eq!(c.check(subtract.as_bytes()).unwrap().as_u32(), Some(32));
+}
+
+#[test]
+fn nominal_markers_in_name_and_operand_positions() {
+    let src = include_str!("../../book/src/examples/marker-names.sigmal");
+    for (key, expected) in [("direct", 7), ("first", 9), ("second", 11)] {
+        assert_eq!(
+            check(&format!("{{ {src} }}.{key}")).as_nat(),
+            Some(expected)
+        );
+    }
+    let shadowed = src.replace("#@ = identity;", "#@ = `&@`;");
+    assert_eq!(check(&format!("{{ {shadowed} }}.second")).as_nat(), Some(9));
+    reject(&src.replace("`&@` 7", "&@ 7"));
+    check("N = .std.core.Nat; &@@ = \\ (x : N) -> N = x; &@@ 3");
+}
+
+#[test]
+fn a_nominal_enum_and_its_full_structural_expansion_agree() {
+    let src = r"&{ ... } = .std.core.prelude;
+        Box = \ (A : $ { 0 }) -> $ { 0 } = #@ Item { Wrap : A -> Box A; };
+        Row = &{ n : Nat; };
+        Id = &@ Item { n : Nat; };
+        x : Box Row = &{ n = 42; };
+        y : Id = x;
+        z : Box Row = Id.Wrap (&{ n = y.n; });
+        z.n";
+    assert_eq!(check(src).as_nat(), Some(42));
+    reject(&src.replace("Id = &@ Item", "Id = &@ Other"));
+    reject(&src.replace("Id = &@ Item { n : Nat", "Id = &@ Item { n : Bool"));
+    let reused = r"&{ ... } = .std.core.prelude;
+        k = @{};
+        X = #@ @{ k } { A; B(x : Nat); };
+        Y = #@ @{ k } { B(x : Nat); A; };
+        y : Y = X.B 7; ^ y { A => 0; B(n) => n; }";
+    assert_eq!(check(reused).as_nat(), Some(7));
+    reject(&reused.replace("Y = #@ @{ k }", "Y = #@ k"));
+    let shadowed = r"Sym = .std.core.Sym; k = @{};
+        X = \ (k : Sym) -> $ { 0 } = #@ @{ k } { A; }; X";
+    assert_eq!(
+        Compiler::new().check(shadowed.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn a_pure_field_can_have_two_distinct_local_names() {
+    let src = r"Package = &@{} { A : $ { 0 }; item : A; };
+        choose = \ (p : Package) -> p.A = {
+            &{ item = first; item = _; item = second; } = p;
+            also : p.A = first;
+            second
+        };
+        choose (&{ A = .std.core.Nat; item = 7; })";
+    for declaration in ["&@{}", "&"] {
+        let program = src.replace("&@{}", declaration);
+        assert_eq!(check(&program).as_nat(), Some(7));
+        let duplicate = program.replace("item = _", "A = first");
+        let e = Compiler::new().check(duplicate.as_bytes()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid);
+        assert!(e.message.contains("duplicate definition"));
+        assert_eq!(&duplicate[e.span.clone()], "first");
+        assert_eq!(e.span.start, duplicate.find("A = first").unwrap() + 4);
+        reject(&program.replace("item = _", "missing = _"));
+    }
+}
+
+#[test]
+fn wildcard_opens_even_reserved_looking_names_from_a_call() {
+    let src = r"Nat = .std.core.Nat;
+        Packet = \ (A : $ { 0 }) -> $ { 0 } = &@{} { _ : A; `` : A; };
+        make = \ (n : Nat) -> Packet Nat = &{ _ = n; `` = 42; };
+        &{ ... } = make 7;
+        `_`";
+    assert_eq!(check(src).as_nat(), Some(7));
+    assert_eq!(check(&src.replace("`_`", "``")).as_nat(), Some(42));
+    reject(&src.replace("&{ ... }", "`_` = 3; &{ ... }"));
+    reject(&src.replace("&{ ... }", "&{ _; }"));
+}
+
+#[test]
+fn a_wrapper_preserves_the_payload_and_result_universes() {
+    let src = r#"&{ ... } = .std.core.prelude;
+        W = \ (k : Sym) (P : $ { 1 }) -> $ { 1 } = #{ Wrap : P -> W k P; };
+        R = &{ n : Nat; T : $ { 0 }; };
+        Id = &@ Item { n : Nat; T : $ { 0 }; };
+        x : Id = &{ n = 7; T = Nat; };
+        y : W (TextSym "Item") R = x;
+        y.n"#;
+    assert_eq!(check(src).as_nat(), Some(7));
+    let higher = src.replace("-> $ { 1 }", "-> $ { 2 }");
+    let error = Compiler::new().check(higher.as_bytes()).unwrap_err();
+    assert_eq!(&higher[error.span], "x");
+    assert!(error.message.contains("expected type"));
+}
+
+#[test]
+fn a_header_parameter_survives_even_when_no_field_uses_it() {
+    let src = r"&{ Nat; Bool; } = .std.core.prelude;
+        f = \ (A : $ { 0 }) -> $ { 0 } = #@{} { K; };
+        x : f Nat = (f Nat).K; y : f Bool = x; y";
+    let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+    assert_eq!(&src[e.span], "x");
+    assert!(e.message.contains("expected type"));
+    // The inner X has no parameters and captures nothing from its caller.
+    check(&src.replace("= #@{} { K; };", "= { X = #@{} { K; }; X };"));
+}
+
+#[test]
+fn an_indexed_enum_matches_a_family_with_a_leading_key_parameter() {
+    let src = r#"&{ ... } = .std.core.prelude;
+        D = \ (n : Nat) -> $ { 0 } = #@ Marker {
+            Z : D 0;
+            S : \ (k : Nat) -> D k -> D (Nat.S k);
+        };
+        W = \ (b : Sym) (n : Nat) -> $ { 0 } = #{
+            S : \ (k : Nat) -> W b k -> W b (Nat.S k);
+            Z : W b 0;
+        };
+        w = W (TextSym "Marker");
+        t : w 1 = D.S 0 D.Z;
+        ^ t { Z => 0; S(k, _) => Nat.S k; }"#;
+    assert_eq!(check(src).as_nat(), Some(1));
+    reject(&src.replace("W b (Nat.S k)", "W b k"));
+    reject(&src.replace("TextSym \"Marker\"", "TextSym \"Other\""));
+}

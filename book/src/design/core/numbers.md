@@ -46,6 +46,8 @@ The numeric library can represent a complex number as a branded record with real
 {{#include ../../examples/complex-arithmetic.sigmal}}
 ```
 
+The [compiler example](../running-compiler.md#compiling-a-complex-product) specializes `multiply` to wrapping `U32` arithmetic. Its tests also pass two different implementations to `liftAdd` and check that each result uses the supplied operation.
+
 For example, `z : Complex 0 Rat = &{ re = 0.5; im = 0.25; };` stores one half and one quarter exactly. The following examples use the same multiplication body. Each caller specializes it with the component type and the three scalar operations.
 
 | Component type | Inputs as (real, imaginary) | Product |

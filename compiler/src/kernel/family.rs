@@ -32,6 +32,30 @@ impl FamilyDef {
 }
 
 impl Kernel {
+    // W (b : Sym) (R : U l) : U l, with Wrap : R -> W b R.
+    pub fn record_wrapper(&mut self, sort: Id) -> Result<Id> {
+        let self_var = self.put(Node::Var)?;
+        let key = self.put(Node::Var)?;
+        let payload = self.put(Node::Var)?;
+        let value = self.put(Node::Var)?;
+        let parameters = [(key, SYM), (payload, sort)];
+        let head_type = self.products(&parameters, sort)?;
+        let result = self.specialize(self_var, &[key, payload], 0)?;
+        let wrap = self.put(Node::Pi {
+            var: value,
+            domain: payload,
+            result,
+        })?;
+        let signature = self.products(&parameters, wrap)?;
+        self.put(Node::Family(Box::new(FamilyDef {
+            brand: None,
+            head_type,
+            self_var,
+            parameters: parameters.len(),
+            constructors: vec![("Wrap".into(), signature)],
+        })))
+    }
+
     pub fn products(&mut self, binders: &[(Id, Id)], mut result: Id) -> Result<Id> {
         for &(var, domain) in binders.iter().rev() {
             result = self.put(Node::Pi {

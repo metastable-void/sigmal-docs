@@ -5,7 +5,7 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form, Key},
+    syntax::{Arm, Binding, Expr, Form, Identity, Key, Site},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -308,11 +308,12 @@ impl Parser {
                 let discard = self.at("_");
                 let key = self.lookup_key()?;
                 let target = if self.eat("=") {
-                    self.binder_name()?
+                    let span = self.token().span.clone();
+                    self.binder_name()?.map(|text| Key { text, span })
                 } else if discard {
                     return Err(self.error("expected a local name for the '_' field"));
                 } else {
-                    Some(key.text.clone())
+                    Some(key.clone())
                 };
                 selectors.push((key, target));
                 if !self.eat(";") || self.at("}") {
@@ -496,16 +497,31 @@ impl Parser {
         }
         if self.brace_form("&") {
             self.next += 2;
-            return self.record(start);
+            return self.record(start, None, 0);
         }
         if self.brace_form("#") {
             self.next += 2;
-            return self.enumeration(start);
+            return self.enumeration(start, None, 0);
         }
         if self.eat("^") {
             return self.match_expression(start);
         }
-        if self.at("#@") || self.at("&@") || self.brace_form("@") || self.at("_") {
+        if self.at("#@") || self.at("&@") {
+            let record = self.at("&@");
+            self.next += 1;
+            let (identity, depth) = self.identity()?;
+            self.require("{", "expected a body after the type identity")?;
+            return if record {
+                self.record(start, Some(identity), depth)
+            } else {
+                self.enumeration(start, Some(identity), depth)
+            };
+        }
+        if self.brace_form("@") && self.punct_at(self.next + 2, "}") {
+            self.next += 3;
+            return Parsed::new(start..self.previous_end(), Form::Local(Site::default()), 0);
+        }
+        if self.brace_form("@") || self.at("_") {
             return Err(self.unsupported("unsupported expression form"));
         }
         let kind = if let Kind::Literal(value) = &self.token().kind {
@@ -522,13 +538,35 @@ impl Parser {
         Parsed::new(start..self.previous_end(), kind, 0)
     }
 
-    fn record(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+    fn identity(&mut self) -> Result<(Identity, usize), Diagnostic> {
+        if self.eat("{") {
+            self.require("}", "expected an empty anonymous identity")?;
+            return Ok((Identity::Local(Site::default()), 0));
+        }
+        if self.brace_form("@") {
+            self.next += 2;
+            if self.eat("}") {
+                return Ok((Identity::Local(Site::default()), 0));
+            }
+            let expr = self.expression(Context::EXPRESSION)?;
+            self.require("}", "expected '}' after identity expression")?;
+            let depth = expr.depth;
+            return Ok((Identity::Computed(expr.share()), depth));
+        }
+        Ok((Identity::Text(self.key()?), 0))
+    }
+
+    fn record(
+        &mut self,
+        start: usize,
+        identity: Option<Identity>,
+        mut depth: usize,
+    ) -> Result<Parsed, Diagnostic> {
         let mut fields = Vec::new();
-        let mut depth = 0;
-        let mut is_row = false;
+        let mut is_row = identity.is_some();
         while !self.at("}") {
             let key = self.key()?;
-            if fields.is_empty() {
+            if fields.is_empty() && identity.is_none() {
                 is_row = self.at(":");
             }
             self.require(
@@ -548,16 +586,20 @@ impl Parser {
         }
         self.require("}", "expected '}' after record fields")?;
         let kind = if is_row {
-            Form::Row(fields)
+            Form::Row(identity, fields)
         } else {
             Form::Record(fields)
         };
         Parsed::new(start..self.previous_end(), kind, depth)
     }
 
-    fn enumeration(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+    fn enumeration(
+        &mut self,
+        start: usize,
+        identity: Option<Identity>,
+        mut depth: usize,
+    ) -> Result<Parsed, Diagnostic> {
         let mut constructors = Vec::new();
-        let mut depth = 0;
         while !self.eat("}") {
             let start = self.token().span.start;
             let key = self.key()?;
@@ -570,7 +612,11 @@ impl Parser {
             depth = depth.max(signature.depth);
             constructors.push((key, signature.expr));
         }
-        Parsed::new(start..self.previous_end(), Form::Enum(constructors), depth)
+        Parsed::new(
+            start..self.previous_end(),
+            Form::Enum(identity, constructors),
+            depth,
+        )
     }
 
     fn implicit_constructor_signature(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
@@ -728,7 +774,7 @@ mod tests {
         assert_eq!(
             selectors
                 .iter()
-                .map(|(key, name)| (key.text.as_str(), name.as_deref()))
+                .map(|(key, name)| (key.text.as_str(), name.as_ref().map(|k| k.text.as_str())))
                 .collect::<Vec<_>>(),
             [
                 ("}", Some("name")),
@@ -741,14 +787,14 @@ mod tests {
             panic!("{result:?}")
         };
         assert_eq!(fields[0].0, "...");
-        assert!(matches!(&fields[0].1.kind, Form::Row(fields) if fields[0].0 == "->"));
+        assert!(matches!(&fields[0].1.kind, Form::Row(None, fields) if fields[0].0 == "->"));
         assert_eq!(fields[1].0, "}");
     }
 
     #[test]
     fn nullary_families_keep_constructor_keys() {
         let tree = parse("#{ Idle; `}`; ^; }").unwrap();
-        let Form::Enum(constructors) = tree.kind else {
+        let Form::Enum(None, constructors) = tree.kind else {
             panic!("{tree:?}");
         };
         let keys = constructors
@@ -761,13 +807,13 @@ mod tests {
                 .iter()
                 .all(|(_, sig)| matches!(sig.kind, Form::ImplicitResult))
         );
-        assert!(matches!(parse("#{}").unwrap().kind, Form::Enum(keys) if keys.is_empty()));
+        assert!(matches!(parse("#{}").unwrap().kind, Form::Enum(None, keys) if keys.is_empty()));
     }
 
     #[test]
     fn constructor_signatures() {
         let tree = parse("#{ Next : Unary -> Unary; Keep(x : A)(_ : P x); }").unwrap();
-        let Form::Enum(constructors) = tree.kind else {
+        let Form::Enum(None, constructors) = tree.kind else {
             panic!("{tree:?}");
         };
         assert_eq!(constructors[0].0, "Next");

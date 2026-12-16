@@ -32,6 +32,8 @@ target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
 
 The compiler also checks [Euclid’s algorithm](book/src/examples/bounded-euclid.sigmal). A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses it to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
 
+Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words.
+
 ## Working on the specification
 
 Edit chapters under `book/src/` and list new chapters in `book/src/SUMMARY.md`. From the repository root, use [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4) to preview your changes.

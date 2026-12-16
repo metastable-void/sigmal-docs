@@ -269,13 +269,10 @@ A producer whose entire source is `#@{} { Ready; }` returns a type directly. The
 At the start of any operand, the exact unquoted token `&@` or `#@` starts a nominal type and requires its identity and body. This also applies to arguments and match headers. Thus `&@ x` is incomplete even if the current scope binds a function named `&@`. Quote the name to call that function. After a dot, either token supplies the field key directly.
 
 ```sigmal
-&@ = \ (x : Nat) -> Nat = x;
-#@ = \ (_ : Nat) -> Nat = 9;
-r = &{ &@ = `#@`; #@ = `&@`; };
-&{ direct = `&@` 7; first = r.&@ 7; second = r.#@ 11; }
+{{#include ../../examples/marker-names.sigmal}}
 ```
 
-With `Nat` in scope, the unit returns 7, 9, and 11 respectively. The two definitions and the field labels put the markers in name positions. A longer symbolic run such as `&@@` is an ordinary identifier even at the start of an operand. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
+The unit returns 7, 9, and 11 respectively. The two definitions and the field labels put the markers in name positions. The alias `identity` saves the outer function before the first field [shadows it](#scope-of-record-initializers). Writing `` #@ = `&@`; `` in the second field would instead copy the first field’s function and give 9 for both projections. A longer symbolic run such as `&@@` is an ordinary identifier even at the start of an operand. [Symbolic tokens](source-tokens.md#classifying-a-symbolic-run)
 
 ### Destructuring bindings
 

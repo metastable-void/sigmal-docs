@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use alloc::{rc::Rc, string::String, vec::Vec};
-use core::ops::Range;
+use core::{cell::OnceCell, ops::Range};
+
+// Each parse belongs to one append-only arena. An introduction binds one
+// slot, even in a shared annotation or a rechecked signature. No slot leaves the request.
+pub(crate) type Site = Rc<OnceCell<usize>>;
+
+#[derive(Debug, Clone)]
+pub(crate) enum Identity {
+    Local(Site),
+    Text(String),
+    Computed(Rc<Expr>),
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Expr {
@@ -24,6 +35,7 @@ pub(crate) enum Literal {
 #[derive(Debug, Clone)]
 pub(crate) enum Form {
     Literal(Literal),
+    Local(Site),
     Var(String),
     Root(Key),
     Number(String),
@@ -34,8 +46,8 @@ pub(crate) enum Form {
     Pi(Option<String>, Rc<Expr>, Rc<Expr>),
     Block(Vec<Binding>, Option<Rc<Expr>>),
     Record(Vec<(String, Expr)>),
-    Row(Vec<(String, Expr)>),
-    Enum(Vec<(String, Expr)>),
+    Row(Option<Identity>, Vec<(String, Expr)>),
+    Enum(Option<Identity>, Vec<(String, Expr)>),
     ImplicitResult,
     Match(Rc<Expr>, Option<Rc<Expr>>, Vec<Arm>),
 }
@@ -50,6 +62,6 @@ pub(crate) struct Arm {
 #[derive(Debug, Clone)]
 pub(crate) enum Binding {
     Define(Option<String>, Option<Expr>, Expr),
-    Open(Option<Vec<(Key, Option<String>)>>, Expr),
+    Open(Option<Vec<(Key, Option<Key>)>>, Expr),
     Destructure(Key, Vec<Option<String>>, Expr),
 }

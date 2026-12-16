@@ -1,0 +1,9 @@
+&{ U32; wrapAdd; wrapSub; wrapMul; } = .machine;
+&{ Complex; multiply; } = .complex;
+C = Complex 0 U32;
+product = multiply 0 U32 wrapAdd wrapSub wrapMul;
+\ (a : U32) (b : U32) (c : U32) (d : U32) -> U32 = {
+    x : C = &{ re = a; im = b; };
+    y : C = &{ re = c; im = d; };
+    (product x y).re
+}

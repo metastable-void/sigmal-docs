@@ -1,0 +1,6 @@
+Nat = .std.core.Nat;
+&@ = \ (x : Nat) -> Nat = x;
+#@ = \ (_ : Nat) -> Nat = 9;
+identity = `&@`;
+r = &{ &@ = `#@`; #@ = identity; };
+&{ direct = `&@` 7; first = r.&@ 7; second = r.#@ 11; }

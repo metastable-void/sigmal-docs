@@ -107,3 +107,20 @@ fn reject_cross_carrier_assignments_and_bad_escapes() {
         assert_eq!(e.kind, ErrorKind::Invalid, "{src}: {e}");
     }
 }
+
+#[test]
+fn symbol_indices_need_conversion_or_transport() {
+    let c = Compiler::new();
+    let one = include_str!("../../book/src/examples/one-key.sigmal");
+    assert_eq!(c.check(one.as_bytes()).unwrap().as_nat(), Some(17));
+    let mixup = one.replace("At.Put size Nat 17", r#"At.Put (TextSym "count") Nat 17"#);
+    let pointwise = include_str!("../../book/src/examples/pointwise-keys.sigmal");
+    c.check(pointwise.as_bytes()).unwrap();
+    let (prefix, _) = pointwise.split_once("^ (same n)").unwrap();
+    let no_transport = format!("{prefix}w; byProof");
+    for src in [mixup, no_transport] {
+        let err = c.check(src.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid, "{err}");
+        assert!(err.message.contains("expected type"), "{err}");
+    }
+}

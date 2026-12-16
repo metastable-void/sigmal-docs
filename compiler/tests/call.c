@@ -5,8 +5,12 @@
 extern uint32_t addTwo(uint32_t);
 extern uint32_t compare(uint32_t, uint32_t);
 extern uint32_t append(uint32_t, uint32_t);
+extern uint32_t complexReal(uint32_t, uint32_t, uint32_t, uint32_t);
 
 int main(void) {
+    assert(complexReal(7, 2, 8, 7) == 42);
+    assert(complexReal(1, 2, 3, 4) == UINT32_MAX - 4);
+    assert(complexReal(UINT32_MAX, 0x80000000, 2, 1) == 0x7ffffffe);
     assert(append(4, 2) == 42);
     assert(append(0, 2) == 2);
     assert(append(UINT32_MAX, 2) == UINT32_MAX - 7);
