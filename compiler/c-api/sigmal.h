@@ -8,8 +8,10 @@ extern "C" {
 #endif
 /* A freestanding C host supplies these functions. Return fresh, disjoint
    storage aligned to alignment (a power of two), or null on failure.
-   Deallocation receives the original pointer, size and alignment. None of
-   these functions may unwind. sigmal_abort must not return. */
+   Deallocation receives the original pointer, size and alignment. These
+   hooks can run under the backend lock. They must never reenter the compiler
+   or unwind.
+   sigmal_abort must not return. */
 #ifdef SIGMAL_FREESTANDING
 void *sigmal_alloc(size_t size, size_t alignment);
 void sigmal_free(void *ptr, size_t size, size_t alignment);
@@ -149,6 +151,47 @@ sigmal_status sigmal_build_resolved(const sigmal_request *request,
                                     const sigmal_resolver *resolver,
                                     const sigmal_binding *bindings, size_t count,
                                     sigmal_receiver receiver, void *ctx);
+
+/* Keep the older sigmal_build entry points for a combined result callback.
+   sigmal_build_into separates error reporting from artifact delivery. */
+typedef struct sigmal_artifact sigmal_artifact;
+typedef struct {
+    sigmal_artifact **out;
+    sigmal_offer accept;
+    sigmal_receiver diagnostic;
+    void *ctx;
+} sigmal_delivery;
+
+/* Use the request and lifetime rules of sigmal_build. A non-null resolver
+   selects sigmal_build_resolved rules. A positive binding count selects
+   sigmal_build_operations rules. The resolver and bindings can be combined.
+   For IR, object or link output, set exactly one of out and accept. For
+   SIGMAL_CHECK set neither. The diagnostic receiver is required. It runs
+   once on failure with empty output, and never on success. A missing
+   diagnostic receiver returns SIGMAL_REQUEST_FAILED without callbacks.
+
+   accept gets the complete bytes once after a successful build and may
+   use them until it returns. Return SIGMAL_OK to accept. Any other value
+   causes SIGMAL_REQUEST_FAILED. Both callbacks receive ctx and must return
+   normally. Both run outside the linker lock.
+
+   out must be a fresh, aligned, exclusively writable slot disjoint from
+   the request and its inputs through return. The library overwrites the
+   slot without reading or releasing an old handle. On failure the slot
+   holds NULL. Success transfers one handle and its release obligation. */
+sigmal_status sigmal_build_into(const sigmal_request *request,
+                                const sigmal_resolver *resolver,
+                                const sigmal_binding *bindings, size_t count,
+                                sigmal_delivery delivery);
+
+/* Supply a live handle and a writable length. The view remains immutable at
+   the same address across requests until release. A null handle or empty
+   artifact returns NULL and writes length zero.
+   Copying a handle adds no owner. After all readers finish, release exactly
+   once on the calling thread through this library. Keep the allocator and
+   library available through release. Releasing NULL does nothing. */
+const unsigned char *sigmal_artifact_view(const sigmal_artifact *artifact, size_t *length);
+void sigmal_artifact_release(sigmal_artifact *artifact);
 #ifdef __cplusplus
 }
 #endif

@@ -135,7 +135,139 @@ static void test_resolver(void) {
     assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
 }
 
+struct observed {
+    sigmal_bytes expected;
+    int errors, offers, decline;
+    sigmal_status status;
+    const sigmal_request *nested;
+};
+
+static void report(void *ctx, sigmal_status status, sigmal_bytes output,
+                   sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    struct observed *obs = ctx;
+    assert(status != SIGMAL_OK && message.ptr && message.len && !output.ptr && !output.len);
+    (void)unit;
+    assert(start <= end);
+    obs->errors++;
+    obs->status = status;
+}
+
+static sigmal_status accept_artifact(void *ctx, sigmal_bytes bytes) {
+    struct observed *obs = ctx;
+    obs->offers++;
+    assert(bytes.len == obs->expected.len && !memcmp(bytes.ptr, obs->expected.ptr, bytes.len));
+    if (obs->nested) {
+        sigmal_artifact *nested = NULL;
+        sigmal_delivery output = { &nested, NULL, report, ctx };
+        assert(sigmal_build_into(obs->nested, NULL, NULL, 0, output) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *data = sigmal_artifact_view(nested, &length);
+        assert(length == bytes.len && data != bytes.ptr && !memcmp(bytes.ptr, data, length));
+        sigmal_artifact_release(nested);
+        assert(!memcmp(bytes.ptr, obs->expected.ptr, bytes.len));
+    }
+    return obs->decline ? SIGMAL_REQUEST_FAILED : SIGMAL_OK;
+}
+
+static void test_delivery(int32_t operation, int32_t target) {
+    sigmal_request req = {0};
+    req.source = operation >= SIGMAL_BYTES_IR
+        ? B("&{ ... } = .machine; foldBytes (\\ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b)) 0")
+        : B("answer : .machine.U32 = 42; answer");
+    req.operation = operation;
+    req.export_name = B("answer");
+    req.target = target;
+    struct observed obs = {0};
+    sigmal_artifact *first = NULL;
+    sigmal_delivery output = {&first, NULL, report, &obs};
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    assert(first && !obs.errors && !obs.offers);
+    size_t length;
+    const uint8_t *ptr = sigmal_artifact_view(first, &length);
+    assert(ptr && length);
+    obs.expected = (sigmal_bytes){ptr, length};
+
+    sigmal_request bad = req;
+    bad.source = B(".absent");
+    sigmal_artifact *later = NULL;
+    output.out = &later;
+    assert(sigmal_build_into(&bad, NULL, NULL, 0, output) == SIGMAL_INPUT_MISSING);
+    assert(!later && obs.errors == 1 && obs.status == SIGMAL_INPUT_MISSING);
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    size_t fresh;
+    const uint8_t *next = sigmal_artifact_view(later, &fresh);
+    assert(next != ptr && fresh == length && !memcmp(ptr, next, length));
+    sigmal_artifact_release(later);
+
+    output.out = NULL;
+    output.accept = accept_artifact;
+    assert(sigmal_build_into(&bad, NULL, NULL, 0, output) == SIGMAL_INPUT_MISSING);
+    assert(obs.errors == 2 && obs.offers == 0);
+    obs.decline = 1;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(obs.errors == 3 && obs.offers == 1 && obs.status == SIGMAL_REQUEST_FAILED);
+    obs.decline = 0;
+    obs.nested = &req;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    assert(obs.errors == 3 && obs.offers == 2);
+    assert(sigmal_artifact_view(first, &fresh) == ptr && fresh == length);
+    sigmal_artifact_release(first);
+}
+
+static void test_delivery_selection(void) {
+    sigmal_request req = {0};
+    req.source = B(".id");
+    req.operation = SIGMAL_IR;
+    req.export_name = B("answer");
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("id"), B("x : .machine.U32 = 42; x"), 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    struct observed obs = {0};
+    size_t empty = 1;
+    assert(!sigmal_artifact_view(NULL, &empty) && !empty);
+    sigmal_artifact *slot = (sigmal_artifact *)&row;
+    sigmal_delivery output = { &slot, accept_artifact, report, &obs };
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && !obs.offers && obs.errors == 1 && !row.reads);
+    output.accept = NULL;
+    slot = (sigmal_artifact *)&row;
+    output.diagnostic = NULL;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && !obs.offers && obs.errors == 1 && !row.reads);
+    output.diagnostic = report;
+    slot = (sigmal_artifact *)&row;
+    assert(sigmal_build_into(NULL, NULL, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && obs.errors == 2);
+    output.out = NULL;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(obs.errors == 3 && !row.reads);
+    req.operation = SIGMAL_CHECK;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_OK);
+    assert(obs.errors == 3 && row.reads == 1);
+    output.out = &slot;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && obs.errors == 4 && row.reads == 1);
+    req.operation = SIGMAL_IR;
+    row.status = SIGMAL_PROVIDER_FAILED;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_PROVIDER_FAILED);
+    assert(!slot && obs.errors == 5 && row.reads == 2);
+    row.status = SIGMAL_OK;
+    assert(sigmal_build_into(&req, &resolver, NULL, 0, output) == SIGMAL_OK);
+    assert(slot && !obs.offers && obs.errors == 5 && row.reads == 3);
+    sigmal_artifact_release(slot);
+}
+
 int main(void) {
+    test_delivery_selection();
+    test_delivery(SIGMAL_IR, SIGMAL_WASM32);
+    test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
+#ifdef TEST_LLVM
+    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+        test_delivery(SIGMAL_OBJECT, target);
+        test_delivery(SIGMAL_LINK, target);
+        test_delivery(SIGMAL_BYTES_OBJECT, target);
+        test_delivery(SIGMAL_BYTES_LINK, target);
+    }
+#endif
     test_resolver();
     sigmal_bytes source = B("&{ ... } = .machine; answer : U32 = wrapAdd 40 2; answer");
     sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };

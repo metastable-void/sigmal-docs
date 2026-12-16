@@ -595,7 +595,9 @@ assert_eq!(unit.as_nat(), Some(1));
 
 The returned `Checked` value also offers `as_u8`, `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
-For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. The [embedding contract](compiler-library.md) describes the planned handoff of owned artifacts.
+For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
+
+LLD writes directly into the [final Rust buffer](compiler-library.md#returning-a-complete-artifact). The library finds an aligned range inside the allocation, even when a byte vector starts at an odd address. A custom allocator need only provide the alignment it receives. Its hooks can run under the backend lock, so they must never call back into the compiler.
 
 Use distinct unit keys and leave `std` and `machine` to the compiler. A duplicate or reserved key fails the C request with `SIGMAL_REQUEST_FAILED`. The receiver gets that key and the range `[0,0)`. The C interface validates the operation, any required target and the requested export before checking the source. For example, asking for a 65-argument export fails the request even if the source has a type error. Rust callers can check the export name and arity up front with `sigmal::validate_export(name, arity)`. A checker that runs out of steps reports `SIGMAL_CHECK_INCOMPLETE`. [Request outcomes](compiler-library.md#what-a-request-returns)
 
@@ -777,6 +779,48 @@ let image = unsafe { sigmal::link_objects(target, "answer", &inputs)? };
 Here `checked` is the checked entry unit and `other` holds the provider object. To emit and link in one request, call `unsafe { binding.link(&checked, target, &inputs[1..]) }`. Use `None` for a missing object. A present empty buffer is an invalid object.
 
 In C, zero-initialize a [`sigmal_request`](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). Set `import_u32` to the external name for IR, object or linked output. For `SIGMAL_LINK`, pass only the dependencies in `objects`. To reuse a saved entry, select `SIGMAL_LINK_OBJECTS` and put the entry first. Leave the source, units, import name and arity empty on this second route. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) exercises both routes through `sigmal_build`.
+
+### Keeping or borrowing an artifact
+
+A linker can take its entry object straight from an earlier request. With an owned result the object stays readable until you release it, even if another request fails in the meantime. Use borrowed delivery if you only need the bytes for one call.
+
+In Rust, `link_artifact` returns an `Artifact` that owns the buffer LLD wrote. Borrow it with `as_bytes` or use `deliver` to lend the bytes to a receiver once. `deliver` releases the buffer when the receiver returns and passes its `Result` through unchanged. This example needs the `llvm` feature.
+
+```rust,ignore
+use sigmal::{Compiler, Target};
+
+let unit = Compiler::new().check(b"answer : .machine.U32 = 42; answer")?;
+let link = || unit.link_artifact("answer", 0, Target::Wasm32);
+let module = link()?;
+let delivery = link()?.deliver(|bytes| {
+    (bytes == module.as_bytes()).then_some(()).ok_or("images differ")
+});
+assert_eq!(delivery, Ok(()));
+drop(unit);
+assert!(module.as_bytes().starts_with(b"\0asm"));
+```
+
+For saved objects, use `Artifact::link_objects`. For a bound entry or a byte fold, use `BoundExport::link_artifact` or `Export::link_byte_fold_artifact`. To keep an object or IR the same way, pass the object vector or `ir.into_bytes()` to `Artifact::from`. The older link methods return `Vec<u8>`. Like `Artifact::into_vec`, they may need to move the bytes to the front of the allocation.
+
+In C, `sigmal_build_into` accepts the same request as `sigmal_build` plus an optional [resolver](#reading-source-on-demand), an optional [operation table](#passing-ram-and-callbacks-to-a-function) and a delivery descriptor. For IR, object or linked output, choose one destination. For `SIGMAL_CHECK`, leave both destinations null. Always supply a diagnostic receiver. It runs once on failure with empty output and the failure status.
+
+Here `request` asks for a linked module, `report` is a `sigmal_receiver` and `consume` finishes reading before it returns.
+
+```c
+sigmal_artifact *module = NULL;
+sigmal_delivery delivery = { .out = &module, .diagnostic = report, .ctx = ctx };
+sigmal_status status = sigmal_build_into(&request, NULL, NULL, 0, delivery);
+if (status == SIGMAL_OK) {
+    size_t length;
+    const unsigned char *data = sigmal_artifact_view(module, &length);
+    consume(data, length);
+    sigmal_artifact_release(module);
+}
+```
+
+Give each owned build a fresh slot. On failure the slot holds `NULL`. Releasing a live handle ends every borrow of its bytes. Release it exactly once, through the library that issued it, on the calling thread. Keep the library and allocator available until then. [Handle lifetime](compiler-library.md#reading-and-releasing-an-owned-result)
+
+For a borrowed result, leave `out` null and set `accept` to a function taking `void *ctx` and `sigmal_bytes`. Return `SIGMAL_OK` to accept. Any other return value causes `SIGMAL_REQUEST_FAILED`. The receiver runs after the backend releases its lock. The [C tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) start a second build inside the receiver and verify that the first bytes stay readable.
 
 ## Calling foreign functions in sequence
 
@@ -1286,6 +1330,10 @@ The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice a
 Each of these functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
+
+The kernel deliberately places byte vectors at odd addresses. The C caller [takes ownership](#keeping-or-borrowing-an-artifact) of the entry object and reuses it in several links. It checks the object's odd address and the linked image's alignment. A missing provider leaves a null handle. After a retry the caller releases the new result. While borrowing another image it starts two builds. The first returns the same bytes at a different address. The second reports a missing provider. The caller checks the original bytes again, then declines delivery with all further Rust allocations disabled. The first image and the entry must remain readable at their original addresses.
+
+The kernel also tests three allocation failures. It refuses a C handle, the Rust copy of an LLVM object and the buffer LLD needs for its image. Each failure must give the caller a diagnostic and a null handle. A later build must reproduce the original bytes. The kernel counts live allocations through the Rust allocator and checks that the count returns to its starting value. This count excludes storage the native runtimes allocate directly. The object and link tests refuse a single allocation so the compiler can still allocate a diagnostic. Sustained memory exhaustion can abort the kernel.
 
 The kernel checks the [port-transfer proofs](#checking-the-program-with-a-model). The Rust and C callers each compile the [conditional calls](#calling-foreign-functions-in-sequence) and link the device provider from the boot image. The host runs the resulting Wasm module and ELF library and checks that the write happens only on a nonzero sample.
 

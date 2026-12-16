@@ -21,6 +21,7 @@
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetMachine.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -31,7 +32,6 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
@@ -46,15 +46,15 @@ namespace {
 std::mutex backendMutex;
 }
 
-using Receive = void (*)(void *, const char *, size_t);
+using Receive = bool (*)(void *, const char *, size_t);
+using Allocate = uint8_t *(*)(void *, size_t, size_t);
 
 struct Destination {
   void *context;
   Receive receive;
 
   bool ok(llvm::StringRef bytes) const {
-    receive(context, bytes.data(), bytes.size());
-    return true;
+    return receive(context, bytes.data(), bytes.size());
   }
 
   bool error(llvm::StringRef message) const {
@@ -124,7 +124,12 @@ struct ObjectBuffer {
 namespace {
 struct LinkRequest {
   llvm::StringMap<llvm::StringRef> inputs;
-  std::vector<uint8_t> result;
+  void *context;
+  Allocate allocate;
+  bool requested = false;
+  bool committed = false;
+
+  LinkRequest(void *context, Allocate allocate) : context(context), allocate(allocate) {}
 };
 
 LinkRequest *active = nullptr;
@@ -133,18 +138,19 @@ constexpr llvm::StringLiteral outputName = "sigmal-output";
 
 class Output : public llvm::FileOutputBuffer {
   LinkRequest &request;
-  mutable std::vector<uint8_t> bytes;
+  uint8_t *bytes;
+  size_t size;
 
 public:
-  Output(LinkRequest &request, size_t size)
-      : FileOutputBuffer(outputName), request(request), bytes(size) {}
+  Output(LinkRequest &request, uint8_t *bytes, size_t size)
+      : FileOutputBuffer(outputName), request(request), bytes(bytes), size(size) {}
 
-  uint8_t *getBufferStart() const override { return bytes.data(); }
-  uint8_t *getBufferEnd() const override { return bytes.data() + bytes.size(); }
-  size_t getBufferSize() const override { return bytes.size(); }
+  uint8_t *getBufferStart() const override { return bytes; }
+  uint8_t *getBufferEnd() const override { return bytes + size; }
+  size_t getBufferSize() const override { return size; }
 
   llvm::Error commit() override {
-    request.result = std::move(bytes);
+    request.committed = true;
     return llvm::Error::success();
   }
 };
@@ -171,9 +177,16 @@ sigmal_lld_read(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::A
 
 extern "C" llvm::Expected<std::unique_ptr<llvm::FileOutputBuffer>>
 sigmal_lld_output(llvm::StringRef name, size_t size, unsigned) {
-  if (!active || name != outputName || size == 0)
+  if (!active || active->requested || name != outputName || size == 0)
     return llvm::createStringError(std::errc::invalid_argument, "unexpected output request");
-  return std::unique_ptr<llvm::FileOutputBuffer>(new Output(*active, size));
+  active->requested = true;
+  // Rust owns this zeroed allocation for the entire link. LLD only borrows it.
+  auto *bytes = active->allocate(active->context, size, alignof(std::max_align_t));
+  if (!bytes)
+    return llvm::createStringError(std::errc::not_enough_memory, "cannot allocate link output");
+  if (reinterpret_cast<uintptr_t>(bytes) % alignof(std::max_align_t) != 0)
+    return llvm::createStringError(std::errc::invalid_argument, "misaligned link output");
+  return std::unique_ptr<llvm::FileOutputBuffer>(new Output(*active, bytes, size));
 }
 
 extern "C" std::error_code sigmal_lld_probe_input(const llvm::Twine &, llvm::sys::fs::AccessMode) {
@@ -188,7 +201,7 @@ extern "C" std::error_code sigmal_lld_probe_output(llvm::StringRef name) {
 
 extern "C" void sigmal_lld_remove(llvm::StringRef name) {
   if (active && name == outputName)
-    active->result.clear();
+    active->committed = false;
 }
 
 static_assert(std::is_convertible_v<decltype(&sigmal_lld_getenv), decltype(&std::getenv)>);
@@ -312,10 +325,10 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
 extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
                                     const ObjectBuffer *objects, size_t count,
                                     const char *symbol, size_t symbolLength, size_t *failed,
-                                    void *context, Receive receive) noexcept {
+                                    void *context, Receive receive, Allocate allocate) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
-  LinkRequest request;
+  LinkRequest request(context, allocate);
   Calls calls;
   bool callbacks = false;
   llvm::StringRef exportName(symbol, symbolLength);
@@ -363,7 +376,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
     lld::exitLld(result.retCode ? result.retCode : 1);
   if (result.retCode != 0)
     return dest.error(diagnostic.empty() ? "LLD link failed" : diagnostic);
-  if (request.result.empty())
+  if (!request.committed)
     return dest.error("LLD returned no output");
-  return dest.ok({reinterpret_cast<const char *>(request.result.data()), request.result.size()});
+  return true;
 }

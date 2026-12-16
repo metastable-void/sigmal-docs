@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::{
+    Binding, Bindings, Bytes, Failure, Receiver, Request, Resolver, bytes, execute, invalid, run,
+};
+use alloc::{alloc::alloc, boxed::Box};
+use core::{alloc::Layout, ffi::c_void, ptr};
+use sigmal::Artifact;
+
+type Accept = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
+
+#[repr(C)]
+pub struct Delivery {
+    out: *mut *mut Artifact,
+    accept: Option<Accept>,
+    diagnostic: Option<Receiver>,
+    ctx: *mut c_void,
+}
+
+// Reserve the handle before invoking the provider or backend. A failed
+// request drops this box. Publishing it after success cannot allocate.
+fn reserve() -> Result<Box<Artifact>, Failure> {
+    let handle = unsafe { alloc(Layout::new::<Artifact>()).cast::<Artifact>() };
+    if handle.is_null() {
+        return Err(invalid("cannot allocate artifact handle"));
+    }
+    // The global allocator and layout match Box<Artifact> exactly.
+    unsafe {
+        handle.write(Artifact::default());
+        Ok(Box::from_raw(handle))
+    }
+}
+
+/// Build with either borrowed or owned artifact delivery.
+///
+/// # Safety
+/// See sigmal.h. The output slot must be fresh, aligned and exclusively
+/// writable through return. All callbacks must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    bindings: *const Binding,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let Delivery {
+        out,
+        accept,
+        diagnostic,
+        ctx,
+    } = delivery;
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = |request: Request| {
+        if !out.is_aligned() {
+            return Err(invalid("misaligned artifact output slot"));
+        }
+        let owner = match (request.operation, out.is_null(), accept) {
+            (0, true, None) => None,
+            (0, _, _) => return Err(invalid("a check takes no output destination")),
+            (_, false, None) => Some(reserve()?),
+            (_, true, Some(_)) => None,
+            _ => return Err(invalid("select exactly one artifact destination")),
+        };
+        let inputs = (!resolver.is_null()).then_some(resolver);
+        let table = (count != 0).then_some((Bindings::Operations(bindings), count));
+        let output = unsafe { run(request, table, inputs)? };
+        if let Some(mut handle) = owner {
+            *handle = output;
+            unsafe { out.write(Box::into_raw(handle)) };
+        } else if let Some(accept) = accept {
+            output.deliver(|data| {
+                if unsafe { accept(ctx, bytes(data)) } == 0 {
+                    Ok(())
+                } else {
+                    Err(invalid("artifact delivery declined"))
+                }
+            })?;
+        }
+        Ok(())
+    };
+    unsafe { execute(request, report, ctx, job) }
+}
+
+/// Lend the entire result until release.
+///
+/// # Safety
+/// Pass null or a live handle from this library. The writable length must be
+/// aligned and disjoint from the handle and the artifact.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_artifact_view(
+    artifact: *const Artifact,
+    length: *mut usize,
+) -> *const u8 {
+    let view = bytes(unsafe { artifact.as_ref() }.map_or(&[], Artifact::as_bytes));
+    unsafe { length.write(view.len) };
+    view.ptr
+}
+
+/// # Safety
+/// Pass null or a live handle exactly once, after all readers finish.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_artifact_release(artifact: *mut Artifact) {
+    if !artifact.is_null() {
+        unsafe { drop(Box::from_raw(artifact)) };
+    }
+}

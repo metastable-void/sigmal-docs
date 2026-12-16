@@ -2,14 +2,15 @@
 #![cfg_attr(target_os = "none", no_std)]
 
 extern crate alloc;
+mod artifact;
 #[cfg(target_os = "none")]
 mod freestanding;
 mod resolver;
 use resolver::Resolver;
 
-use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
-use sigmal::Operation;
+use sigmal::{Artifact, Operation};
 #[cfg(not(target_os = "none"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -83,7 +84,7 @@ unsafe fn read<'a>(b: Bytes) -> Result<&'a [u8], &'static str> {
     }
     Ok(unsafe { slice::from_raw_parts(b.ptr, b.len) })
 }
-type Failure = (i32, String, Option<String>, usize, usize);
+type Failure = (i32, Cow<'static, str>, Option<String>, usize, usize);
 
 unsafe fn table<'a, T>(ptr: *const T, count: usize) -> Result<&'a [T], Failure> {
     if count == 0 {
@@ -95,8 +96,8 @@ unsafe fn table<'a, T>(ptr: *const T, count: usize) -> Result<&'a [T], Failure> 
     Ok(unsafe { slice::from_raw_parts(ptr, count) })
 }
 
-fn invalid(s: &str) -> Failure {
-    (5, s.to_owned(), None, 0, 0)
+fn invalid(s: &'static str) -> Failure {
+    (5, Cow::Borrowed(s), None, 0, 0)
 }
 
 unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
@@ -104,11 +105,27 @@ unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
         .map_err(|_| invalid("invalid UTF-8 name"))
 }
 
+fn diag(d: sigmal::Diagnostic) -> Failure {
+    (
+        match d.kind {
+            sigmal::ErrorKind::Invalid | sigmal::ErrorKind::DependencyCycle => 1,
+            sigmal::ErrorKind::Limit => 2,
+            sigmal::ErrorKind::InputMissing => 3,
+            sigmal::ErrorKind::ProviderFailed => 4,
+            sigmal::ErrorKind::Unsupported | sigmal::ErrorKind::Backend => 5,
+        },
+        d.message.into(),
+        d.unit,
+        d.span.start,
+        d.span.end,
+    )
+}
+
 unsafe fn run(
     request: Request,
     bindings: Option<(Bindings, usize)>,
     resolver: Option<*const Resolver>,
-) -> Result<Vec<u8>, Failure> {
+) -> Result<Artifact, Failure> {
     let Request {
         source,
         units,
@@ -160,21 +177,6 @@ unsafe fn run(
                 .ok_or_else(|| invalid("missing resolver callback"))?;
             Some(((!entry.is_empty()).then_some(entry), lookup, r.ctx))
         }
-    };
-    let diag = |d: sigmal::Diagnostic| {
-        (
-            match d.kind {
-                sigmal::ErrorKind::Invalid | sigmal::ErrorKind::DependencyCycle => 1,
-                sigmal::ErrorKind::Limit => 2,
-                sigmal::ErrorKind::InputMissing => 3,
-                sigmal::ErrorKind::ProviderFailed => 4,
-                sigmal::ErrorKind::Unsupported | sigmal::ErrorKind::Backend => 5,
-            },
-            d.message,
-            d.unit,
-            d.span.start,
-            d.span.end,
-        )
     };
     let mut binding = sigmal::Export::new("", arity);
     let entry = if operation != 0 {
@@ -236,7 +238,7 @@ unsafe fn run(
             inputs.push(sigmal::LinkInput { key, bytes });
         }
         if operation == 4 {
-            return unsafe { sigmal::link_objects(target, binding.name, &inputs) }.map_err(diag);
+            return unsafe { Artifact::link_objects(target, binding.name, &inputs) }.map_err(diag);
         }
     }
     #[cfg(not(feature = "llvm"))]
@@ -254,7 +256,7 @@ unsafe fn run(
         compiler
             .add_unit(name, unsafe { read(unit.source) }.map_err(invalid)?)
             .map_err(|d| match d.kind {
-                sigmal::ErrorKind::Invalid => (5, d.message, d.unit, 0, 0),
+                sigmal::ErrorKind::Invalid => (5, d.message.into(), d.unit, 0, 0),
                 _ => diag(d),
             })?;
     }
@@ -266,18 +268,20 @@ unsafe fn run(
     }
     .map_err(diag)?;
     let Some(entry) = entry else {
-        return Ok(Vec::new());
+        return Ok(Artifact::default());
     };
     if operation == BYTES_IR {
         return binding
             .byte_fold_ir(&checked, target)
             .map(String::into_bytes)
+            .map(Artifact::from)
             .map_err(diag);
     }
     if operation == 1 {
         return entry
             .llvm_ir(&checked)
             .map(String::into_bytes)
+            .map(Artifact::from)
             .map_err(diag);
     }
     #[cfg(not(feature = "llvm"))]
@@ -287,13 +291,21 @@ unsafe fn run(
     #[cfg(feature = "llvm")]
     {
         if operation == BYTES_OBJECT {
-            binding.byte_fold_object(&checked, target).map_err(diag)
+            binding
+                .byte_fold_object(&checked, target)
+                .map(Artifact::from)
+                .map_err(diag)
         } else if operation == BYTES_LINK {
-            binding.link_byte_fold(&checked, target).map_err(diag)
+            binding
+                .link_byte_fold_artifact(&checked, target)
+                .map_err(diag)
         } else if operation == 2 {
-            entry.object(&checked, target).map_err(diag)
+            entry
+                .object(&checked, target)
+                .map(Artifact::from)
+                .map_err(diag)
         } else {
-            unsafe { entry.link(&checked, target, &inputs) }.map_err(diag)
+            unsafe { entry.link_artifact(&checked, target, &inputs) }.map_err(diag)
         }
     }
 }
@@ -418,11 +430,35 @@ unsafe fn build(
     ctx: *mut c_void,
 ) -> i32 {
     let Some(receiver) = receiver else { return 5 };
+    unsafe {
+        execute(request, receiver, ctx, |request| {
+            let output = run(request, bindings, resolver)?;
+            receiver(
+                ctx,
+                0,
+                bytes(output.as_bytes()),
+                bytes(&[]),
+                bytes(&[]),
+                0,
+                0,
+            );
+            Ok(())
+        })
+    }
+}
+
+// Both delivery interfaces use the same request validation and failure path.
+unsafe fn execute(
+    request: *const Request,
+    receiver: Receiver,
+    ctx: *mut c_void,
+    build: impl FnOnce(Request) -> Result<(), Failure>,
+) -> i32 {
     let request = || {
         if request.is_null() || !request.is_aligned() {
             return Err(invalid("invalid build request"));
         }
-        unsafe { run(*request, bindings, resolver) }
+        build(unsafe { *request })
     };
     #[cfg(target_os = "none")]
     let result = request();
@@ -430,10 +466,7 @@ unsafe fn build(
     let result = catch_unwind(AssertUnwindSafe(request))
         .unwrap_or_else(|_| Err((5, "compiler panic".into(), None, 0, 0)));
     match result {
-        Ok(output) => {
-            unsafe { receiver(ctx, 0, bytes(&output), bytes(&[]), bytes(&[]), 0, 0) };
-            0
-        }
+        Ok(()) => 0,
         Err((status, message, unit, start, end)) => {
             unsafe {
                 receiver(

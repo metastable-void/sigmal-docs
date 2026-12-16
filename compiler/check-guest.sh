@@ -43,10 +43,13 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
 ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
+    -u sigmal_build_into -u sigmal_artifact_view -u sigmal_artifact_release \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
     --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
     --keep-global-symbol=sigmal_build_operations --keep-global-symbol=sigmal_build_resolved \
+    --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_artifact_view \
+    --keep-global-symbol=sigmal_artifact_release \
     "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \

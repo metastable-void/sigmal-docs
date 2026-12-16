@@ -5,7 +5,11 @@ extern crate sigmal_c_api as _;
 mod native;
 mod runtime;
 
-use core::{arch::asm, ptr};
+use core::{
+    arch::asm,
+    ptr,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+};
 use sigmal::{Compiler, Export, LinkInput, Lookup, Operation, ProviderError, Target, link_objects};
 
 #[repr(C)]
@@ -20,26 +24,49 @@ unsafe extern "C" {
     fn check_machine(target: i32, cases: *const Bytes) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
-    fn check_external(target: i32, cases: *const Bytes) -> i32;
+    fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
+    fn check_object_failure(target: i32, source: *const Bytes) -> i32;
+    fn check_handle_failure() -> i32;
+    fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
     -> i32;
+}
+
+static REFUSE_ALLOCATIONS: AtomicBool = AtomicBool::new(false);
+static REFUSE_SIZE: AtomicUsize = AtomicUsize::new(0);
+static LIVE_ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn refuse_allocations() {
+    REFUSE_ALLOCATIONS.store(true, Relaxed);
 }
 
 // The static C runtime allocates from this kernel's heap and anonymous pages.
 #[unsafe(no_mangle)]
 extern "C" fn sigmal_alloc(size: usize, alignment: usize) -> *mut u8 {
+    if REFUSE_ALLOCATIONS.load(Relaxed) {
+        return ptr::null_mut();
+    }
+    if size != 0 && REFUSE_SIZE.load(Relaxed) == size {
+        REFUSE_SIZE.store(0, Relaxed);
+        return ptr::null_mut();
+    }
     let mut p = ptr::null_mut();
     let align = alignment.max(size_of::<*mut u8>());
-    if unsafe { posix_memalign(&mut p, align, size) } == 0 {
-        p
+    // Force byte vectors to start at odd addresses so every LLD image
+    // needs an aligned subrange, including those returned to C.
+    let offset = usize::from(alignment == 1);
+    if unsafe { posix_memalign(&mut p, align, size + offset) } == 0 {
+        LIVE_ALLOCATIONS.fetch_add(1, Relaxed);
+        unsafe { p.add(offset) }
     } else {
         ptr::null_mut()
     }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn sigmal_free(p: *mut u8, _: usize, _: usize) {
-    unsafe { free(p) }
+unsafe extern "C" fn sigmal_free(p: *mut u8, _: usize, alignment: usize) {
+    LIVE_ALLOCATIONS.fetch_sub(1, Relaxed);
+    unsafe { free(p.sub(usize::from(alignment == 1))) }
 }
 
 fn write(port: u16, bytes: &[u8]) {
@@ -326,10 +353,11 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
         .unwrap();
     let good = provider.object("other", 0, target).unwrap();
     let unrelated = provider.object("unrelated", 0, target).unwrap();
+    let binding = binding.with_calls(&[]).unwrap();
     let link = |bytes: Option<&[u8]>| {
         // All present inputs were compiled in this guest.
         unsafe {
-            binding.link(
+            binding.link_artifact(
                 &continuation,
                 target,
                 &[LinkInput {
@@ -339,14 +367,18 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
             )
         }
     };
-    let image = link(Some(&good)).unwrap();
+    let result = link(Some(&good)).unwrap();
+    let image = result.as_bytes();
     let error = link(Some(&unrelated)).unwrap_err();
     assert!(error.message.contains("other"));
     assert_eq!(
         link(None).unwrap_err().kind,
         sigmal::ErrorKind::InputMissing
     );
-    assert_eq!(image, link(Some(&good)).unwrap());
+    link(Some(&good))
+        .unwrap()
+        .deliver(|bytes| (bytes == image).then_some(()).ok_or("different image"))
+        .unwrap();
     let saved = [
         LinkInput {
             key: "entry",
@@ -362,12 +394,27 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
         unsafe { link_objects(target, "answer", &saved) }.unwrap()
     );
 
-    let cases = [source.as_slice(), &entry, &good, &unrelated, &image].map(|b| Bytes {
+    let cases = [source.as_slice(), &entry, &good, &unrelated, image].map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
     });
-    assert_eq!(unsafe { check_external(tag, cases.as_ptr()) }, 1);
-    write(if target == Target::Wasm32 { 0xe6 } else { 0xe5 }, &image);
+    let before = LIVE_ALLOCATIONS.load(Relaxed);
+    REFUSE_SIZE.store(entry.len(), Relaxed);
+    let failed = unsafe { check_object_failure(tag, &cases[0]) };
+    assert_eq!(REFUSE_SIZE.swap(0, Relaxed), 0);
+    assert_eq!(failed, 1);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+    // LLD reserves the image plus up to max_align_t - 1 bytes on x86-64.
+    REFUSE_SIZE.store(image.len() + 15, Relaxed);
+    let failed = unsafe { check_output_failure(tag, &cases[1], &cases[2]) };
+    assert_eq!(REFUSE_SIZE.swap(0, Relaxed), 0);
+    assert_eq!(failed, 1);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+    let passed = unsafe { check_external(tag, cases.as_ptr(), refuse_allocations) };
+    assert!(REFUSE_ALLOCATIONS.swap(false, Relaxed));
+    assert_eq!(passed, 1);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+    write(if target == Target::Wasm32 { 0xe6 } else { 0xe5 }, image);
 }
 
 fn checksum(compiler: &Compiler, target: Target, tag: i32) {
@@ -511,6 +558,12 @@ fn option(compiler: &Compiler, target: Target) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
+    let before = LIVE_ALLOCATIONS.load(Relaxed);
+    refuse_allocations();
+    let rejected = unsafe { check_handle_failure() };
+    REFUSE_ALLOCATIONS.store(false, Relaxed);
+    assert_eq!(rejected, 1);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
     let (stacked, mapped, indexed) = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
@@ -675,6 +728,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Rust and C retried a failed source read and linked addTwo\n",
+    );
+    write(
+        0xe9,
+        b"Owned artifacts survived relinking, allocation refusal and declined delivery\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

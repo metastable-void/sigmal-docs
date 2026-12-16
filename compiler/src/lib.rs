@@ -198,6 +198,44 @@ impl Compiler {
     }
 }
 
+/// An immutable output backed by the library's global allocator. The owner
+/// can outlive the compiler. Dropping it releases the original allocation.
+#[derive(Debug, Default)]
+pub struct Artifact {
+    storage: Vec<u8>,
+    start: usize,
+}
+
+impl From<Vec<u8>> for Artifact {
+    fn from(storage: Vec<u8>) -> Self {
+        Self { storage, start: 0 }
+    }
+}
+
+impl Artifact {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.storage[self.start..]
+    }
+
+    /// Reuse the allocation. If LLD needed an aligned subrange, move the
+    /// image to the start of the vector before returning it.
+    pub fn into_vec(mut self) -> Vec<u8> {
+        if self.start != 0 {
+            self.storage.copy_within(self.start.., 0);
+            self.storage.truncate(self.storage.len() - self.start);
+        }
+        self.storage
+    }
+
+    /// Lend the result once, release it and pass the receiver's error through.
+    pub fn deliver<E>(
+        self,
+        accept: impl FnOnce(&[u8]) -> core::result::Result<(), E>,
+    ) -> core::result::Result<(), E> {
+        accept(self.as_bytes())
+    }
+}
+
 /// Bind a field of a continuation-based entry to a target operation.
 /// The target caller supplies pointers in descriptor order, before the
 /// ordinary U32 inputs. Its memory grants must cover every reached access.
@@ -287,6 +325,13 @@ impl<'a> Export<'a> {
     /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
     #[cfg(feature = "llvm")]
     pub fn link_byte_fold(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        self.link_byte_fold_artifact(unit, target)
+            .map(Artifact::into_vec)
+    }
+
+    /// Keep the fold in the buffer LLD wrote.
+    #[cfg(feature = "llvm")]
+    pub fn link_byte_fold_artifact(self, unit: &Checked, target: Target) -> Result<Artifact> {
         let obj = self.byte_fold_object(unit, target)?;
         let input = LinkInput {
             key: "sigmal.o",
@@ -411,6 +456,20 @@ impl BoundExport<'_> {
         target: Target,
         dependencies: &[LinkInput<'_>],
     ) -> Result<Vec<u8>> {
+        unsafe { self.link_artifact(unit, target, dependencies) }.map(Artifact::into_vec)
+    }
+
+    /// Link the entry and keep the buffer LLD wrote.
+    ///
+    /// # Safety
+    /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
+    #[cfg(feature = "llvm")]
+    pub unsafe fn link_artifact(
+        &self,
+        unit: &Checked,
+        target: Target,
+        dependencies: &[LinkInput<'_>],
+    ) -> Result<Artifact> {
         let obj = self.object(unit, target)?;
         let mut inputs = Vec::with_capacity(1 + dependencies.len());
         inputs.push(LinkInput {
@@ -418,7 +477,7 @@ impl BoundExport<'_> {
             bytes: Some(&obj),
         });
         inputs.extend_from_slice(dependencies);
-        unsafe { link_objects(target, self.export.name, &inputs) }
+        unsafe { Artifact::link_objects(target, self.export.name, &inputs) }
     }
 }
 
@@ -478,8 +537,16 @@ impl Checked {
 
     #[cfg(feature = "llvm")]
     pub fn link(&self, export: &str, arity: usize, target: Target) -> Result<Vec<u8>> {
+        self.link_artifact(export, arity, target)
+            .map(Artifact::into_vec)
+    }
+
+    /// Link a self-contained entry and keep the buffer LLD wrote.
+    #[cfg(feature = "llvm")]
+    pub fn link_artifact(&self, export: &str, arity: usize, target: Target) -> Result<Artifact> {
+        let entry = Export::new(export, arity).with_calls(&[])?;
         // The only object is produced by our own backend.
-        unsafe { Export::new(export, arity).link(self, target, &[]) }
+        unsafe { entry.link_artifact(self, target, &[]) }
     }
 }
 

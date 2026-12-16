@@ -106,8 +106,11 @@ static void check_link(void *ctx, sigmal_status status, sigmal_bytes output,
         if (status == SIGMAL_INPUT_MISSING) {
             test->passed = unit.len == 8 && !memcmp(unit.ptr, "provider", 8);
         } else {
-            for (size_t i = 0; i + 5 <= message.len; ++i)
-                if (!memcmp(message.ptr + i, "other", 5))
+            sigmal_bytes needle = test->expected;
+            if (!needle.len)
+                needle = (sigmal_bytes){(const uint8_t *)"other", 5};
+            for (size_t i = 0; i + needle.len <= message.len; ++i)
+                if (!memcmp(message.ptr + i, needle.ptr, needle.len))
                     test->passed = 1;
         }
     }
@@ -141,14 +144,147 @@ int check_checksum(int32_t target, const sigmal_bytes *cases) {
     return expect(&request, SIGMAL_OK, cases[UPDATED_IMAGE]);
 }
 
-int check_external(int32_t target, const sigmal_bytes *cases) {
-    enum { SOURCE, ENTRY, GOOD, UNRELATED, IMAGE };
+static int same_view(const sigmal_artifact *artifact, sigmal_bytes expected) {
+    size_t len;
+    const uint8_t *ptr = sigmal_artifact_view(artifact, &len);
+    return len == expected.len && len && ptr != expected.ptr &&
+           !memcmp(ptr, expected.ptr, len);
+}
+
+struct offer_check {
+    struct link_check error;
+    sigmal_bytes image;
+    const sigmal_request *request;
+    void (*refuse)(void);
+    int offers, equal;
+};
+
+static sigmal_status decline(void *ctx, sigmal_bytes bytes) {
+    struct offer_check *check = ctx;
+    check->offers++;
+    sigmal_artifact *nested = NULL;
+    sigmal_delivery delivery = {&nested, NULL, check_link, &check->error};
+    check->equal = !sigmal_build_into(check->request, NULL, NULL, 0, delivery) &&
+                   nested && same_view(nested, bytes);
+    sigmal_artifact_release(nested);
+
+    sigmal_request missing = *check->request;
+    sigmal_object inputs[] = {missing.objects[0], {TEXT("provider"), NULL}};
+    missing.objects = inputs;
+    missing.object_count = 2;
+    check->equal = check->equal && expect(&missing, SIGMAL_INPUT_MISSING, TEXT("")) &&
+                   bytes.len == check->image.len &&
+                   !memcmp(bytes.ptr, check->image.ptr, bytes.len);
+    /* Declining and reporting it must work with no more Rust allocations. */
+    check->refuse();
+    return SIGMAL_REQUEST_FAILED;
+}
+
+static sigmal_request entry_request(int32_t target, sigmal_bytes source) {
     sigmal_request request = {0};
-    request.source = cases[SOURCE];
     request.operation = SIGMAL_OBJECT;
+    request.source = source;
     request.target = target;
     request.export_name = TEXT("answer");
     request.import_u32 = TEXT("other");
+    return request;
+}
+
+static int keep_artifacts(int32_t target, sigmal_bytes source, sigmal_bytes entry,
+                          sigmal_bytes other, sigmal_bytes expected, void (*refuse)(void)) {
+    sigmal_artifact *object = NULL, *first = NULL, *later = NULL;
+    struct link_check test = {{0}, SIGMAL_INPUT_MISSING, 0, 0};
+    sigmal_delivery delivery = {&object, NULL, check_link, &test};
+    sigmal_request request = entry_request(target, source);
+    int ok = 0;
+    if (sigmal_build_into(&request, NULL, NULL, 0, delivery) || !object ||
+        !same_view(object, entry))
+        goto done;
+    sigmal_bytes saved;
+    saved.ptr = sigmal_artifact_view(object, &saved.len);
+    if (!((uintptr_t)saved.ptr & 1))
+        goto done;
+    sigmal_object inputs[] = {{TEXT("entry"), &saved}, {TEXT("provider"), &other}};
+    request.operation = SIGMAL_LINK_OBJECTS;
+    request.source = request.import_u32 = TEXT("");
+    request.objects = inputs;
+    request.object_count = 2;
+    delivery.out = &first;
+    if (sigmal_build_into(&request, NULL, NULL, 0, delivery) || !first ||
+        !same_view(first, expected))
+        goto done;
+    size_t length;
+    const uint8_t *view = sigmal_artifact_view(first, &length);
+    if ((uintptr_t)view % _Alignof(max_align_t))
+        goto done;
+    delivery.out = &later;
+    inputs[1].contents = NULL;
+    if (sigmal_build_into(&request, NULL, NULL, 0, delivery) != SIGMAL_INPUT_MISSING ||
+        later || test.calls != 1 || !test.passed)
+        goto done;
+    inputs[1].contents = &other;
+    if (sigmal_build_into(&request, NULL, NULL, 0, delivery) || !later ||
+        !same_view(later, expected) || test.calls != 1)
+        goto done;
+    sigmal_artifact_release(later);
+    later = NULL;
+    struct offer_check borrowed = {
+        {TEXT("artifact delivery declined"), SIGMAL_REQUEST_FAILED, 0, 0},
+        expected, &request, refuse, 0, 0
+    };
+    delivery = (sigmal_delivery){NULL, decline, check_link, &borrowed};
+    if (sigmal_build_into(&request, NULL, NULL, 0, delivery) != SIGMAL_REQUEST_FAILED ||
+        borrowed.offers != 1 || !borrowed.equal || borrowed.error.calls != 1 ||
+        !borrowed.error.passed)
+        goto done;
+    size_t len;
+    ok = sigmal_artifact_view(first, &len) == view && len == length &&
+         same_view(first, expected) && sigmal_artifact_view(object, &len) == saved.ptr &&
+         len == saved.len && same_view(object, entry);
+done:
+    sigmal_artifact_release(later);
+    sigmal_artifact_release(first);
+    sigmal_artifact_release(object);
+    return ok;
+}
+
+static int expect_allocation_failure(const sigmal_request *request, sigmal_bytes message) {
+    struct link_check test = {message, SIGMAL_REQUEST_FAILED, 0, 0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery delivery = {&artifact, NULL, check_link, &test};
+    sigmal_status status = sigmal_build_into(request, NULL, NULL, 0, delivery);
+    int ok = status == SIGMAL_REQUEST_FAILED && !artifact && test.calls == 1 && test.passed;
+    sigmal_artifact_release(artifact);
+    return ok;
+}
+
+int check_handle_failure(void) {
+    sigmal_request request = {0};
+    request.source = TEXT("x : .machine.U32 = 42; x");
+    request.operation = SIGMAL_IR;
+    request.export_name = TEXT("answer");
+    return expect_allocation_failure(&request, TEXT("cannot allocate artifact handle"));
+}
+
+int check_object_failure(int32_t target, const sigmal_bytes *source) {
+    sigmal_request request = entry_request(target, *source);
+    return expect_allocation_failure(&request, TEXT("cannot allocate backend reply"));
+}
+
+int check_output_failure(int32_t target, const sigmal_bytes *entry, const sigmal_bytes *other) {
+    sigmal_object inputs[] = {{TEXT("entry"), entry}, {TEXT("provider"), other}};
+    sigmal_request request = {0};
+    request.operation = SIGMAL_LINK_OBJECTS;
+    request.target = target;
+    request.export_name = TEXT("answer");
+    request.objects = inputs;
+    request.object_count = 2;
+    return expect_allocation_failure(&request, TEXT("cannot allocate link output"));
+}
+
+int check_external(int32_t target, const sigmal_bytes *cases, void (*refuse)(void)) {
+    enum { SOURCE, ENTRY, GOOD, UNRELATED, IMAGE };
+    sigmal_request request = entry_request(target, cases[SOURCE]);
     if (!expect(&request, SIGMAL_OK, cases[ENTRY]))
         return 0;
 
@@ -171,7 +307,9 @@ int check_external(int32_t target, const sigmal_bytes *cases) {
     request.source = request.import_u32 = TEXT("");
     request.objects = inputs;
     request.object_count = 2;
-    return expect(&request, SIGMAL_OK, cases[IMAGE]);
+    if (!expect(&request, SIGMAL_OK, cases[IMAGE]))
+        return 0;
+    return keep_artifacts(target, cases[SOURCE], cases[ENTRY], cases[GOOD], cases[IMAGE], refuse);
 }
 
 int check_transfer(int32_t target, const sigmal_bytes *cases) {
