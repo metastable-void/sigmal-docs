@@ -124,6 +124,17 @@ fn numerals_share_a_carrier_across_a_call() {
 }
 
 #[test]
+fn ordinary_nested_calls_share_constraints_in_a_recursive_arm() {
+    check(
+        r"fraction = \ (n : Nat) -> Rat = ^ n {
+        Zero => { t = same _ (identity 0 _ 1) 0.5; t };
+        S(k) => fraction k;
+    };
+    fraction 1",
+    );
+}
+
+#[test]
 fn solving_under_binders_preserves_scope() {
     let fixture = include_str!("../../book/src/examples/inferred-function-arguments.sigmal");
     for (path, n) in [("first", 23), ("second", 7)] {

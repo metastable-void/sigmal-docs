@@ -184,7 +184,7 @@ target/release/sigmalc ir append 2 \
 
 For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `42`. The length and both constructors are known at compile time. That lets the compiler unfold both steps, leaving word arithmetic on the two arguments. The exported function accepts any two unsigned words and wraps modulo 2³².
 
-Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(k, x, tail)` supplies `tail : Vec A k`. Each recursive call must pass `k` with that tail. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
+Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
 ## Choosing a result at runtime
 
@@ -464,7 +464,9 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first requests a missing unit. The Rust caller then registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. A C caller uses `sigmal_compile` to check a missing dependency and retry with the same source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It reports `Vector proof checked and fold returned 42` over the debug port. The resolver reads all seven dependencies from the boot image.
+
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. A C caller uses `sigmal_compile` to check a missing dependency and retry with the same source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 

@@ -17,6 +17,17 @@ struct Env {
     defaults: Vec<defaults::Registration>,
     lookup_indices: Vec<(Id, Id)>,
     transported: BTreeMap<Id, Item>,
+    binders: Vec<Item>,
+}
+
+impl Env {
+    // A later type may expose a binder whose name was discarded or shadowed.
+    // Inference can use the slot's type without making its name visible.
+    fn fresh_binder(&mut self, kernel: &mut Kernel, ty: Id) -> Result<Id> {
+        let value = kernel.put(Node::Var)?;
+        self.binders.push(Item { value, ty });
+        Ok(value)
+    }
 }
 
 struct Checker<'a> {
@@ -272,7 +283,7 @@ impl<'a> Checker<'a> {
     ) -> Result<Item> {
         if !self.recursion.is_empty()
             && matches!(e.kind, Form::Apply(..) | Form::Var(_))
-            && let Some(answer) = self.recursive_call(e, env, d)?
+            && let Some(answer) = self.recursive_call(e, env, expected, d)?
         {
             return Ok(answer);
         }
@@ -325,7 +336,7 @@ impl<'a> Checker<'a> {
             Form::Pi(name, dom, result) => {
                 let (domain, a) = self.type_of(dom, env, d)?;
                 let mut scope = env.clone();
-                let var = self.kernel.put(Node::Var)?;
+                let var = scope.fresh_binder(self.kernel, domain)?;
                 if let Some(k) = name {
                     scope.names.insert(
                         k.clone(),
@@ -347,7 +358,9 @@ impl<'a> Checker<'a> {
                     ty: self.kernel.put(Node::Sort(level))?,
                 })
             }
-            Form::Apply(..) if inference::has_hole(e) => self.inferred_call(e, env, expected, d),
+            Form::Apply(..) if inference::has_hole(e) => {
+                self.inferred_call(e, env, expected, d, None)
+            }
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
                 let obj = self.term(base, env, None, d)?;
@@ -378,7 +391,7 @@ impl<'a> Checker<'a> {
                 for (key, a) in fields {
                     let name = self.field_key(key, &mut scope, d, &mut seen)?;
                     let (ty, level) = self.type_of(a, &mut scope, d)?;
-                    let var = self.kernel.put(Node::Var)?;
+                    let var = scope.fresh_binder(self.kernel, ty)?;
                     bind_field(&mut scope, &name, Item { value: var, ty });
                     row.push(Field { name, var, ty });
                     levels.push((var, level));

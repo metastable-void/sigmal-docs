@@ -28,7 +28,7 @@ pub(super) struct Definition {
 pub(super) struct Recursion {
     pub definition: Definition,
     pub fixed: Option<usize>,
-    pub answers: Vec<(Id, Item)>,
+    pub answers: Vec<(Item, Item)>,
 }
 
 impl Checker<'_> {
@@ -47,7 +47,7 @@ impl Checker<'_> {
                 unreachable!()
             };
             let (ty, _) = self.type_of(domain, &mut scope, depth)?;
-            let var = self.kernel.put(Node::Var)?;
+            let var = scope.fresh_binder(self.kernel, ty)?;
             if let Some(key) = param {
                 if name == Some(key) {
                     name = None;
@@ -94,34 +94,38 @@ impl Checker<'_> {
         Ok(Item { value, ty })
     }
 
+    pub(super) fn recursive_head(&self, mut head: &Expr, env: &Env) -> Option<&Recursion> {
+        while let Form::Apply(f, _) = &head.kind {
+            head = f;
+        }
+        let Form::Var(name) = &head.kind else {
+            return None;
+        };
+        let item = env.names.get(name)?;
+        self.recursion
+            .iter()
+            .rev()
+            .find(|c| c.definition.marker.value == item.value)
+    }
+
     // An exact call to the defining name denotes an answer supplied by the
     // recursor. Extra arguments apply to that answer in the ordinary way.
     pub(super) fn recursive_call(
         &mut self,
         expr: &Expr,
         env: &mut Env,
+        expected: Option<Id>,
         depth: usize,
     ) -> Result<Option<Item>> {
+        let Some(call) = self.recursive_head(expr, env) else {
+            return Ok(None);
+        };
         let mut head = expr;
         let mut args = Vec::new();
         while let Form::Apply(f, arg) = &head.kind {
             args.push(arg.as_ref());
             head = f;
         }
-        let Form::Var(key) = &head.kind else {
-            return Ok(None);
-        };
-        let Some(item) = env.names.get(key) else {
-            return Ok(None);
-        };
-        let Some(call) = self
-            .recursion
-            .iter()
-            .rev()
-            .find(|c| c.definition.marker.value == item.value)
-        else {
-            return Ok(None);
-        };
         let Some(fixed) = call.fixed else {
             return Err(Diagnostic {
                 span: expr.span.clone(),
@@ -130,49 +134,54 @@ impl Checker<'_> {
                 )
             });
         };
-        if args.len() > call.definition.binders.len() {
-            return Ok(None);
-        }
         if args.len() < call.definition.binders.len() {
             return Err(Diagnostic::new(
                 expr.span.clone(),
                 "recursive call needs every parameter",
             ));
         }
-        // Check source arguments now, including any the surrounding term
-        // might later discard by beta reduction or an unused local binding.
+        // Use the ordinary argument checker, keeping the defining name
+        // neutral. The temporary application can never escape this method.
         let answers = call.answers.clone();
         let definition = call.definition.clone();
+        let checked = self.inferred_call(expr, env, expected, depth, Some(definition.marker))?;
+        let (marker, values) = self.kernel.spine(checked.value)?;
+        debug_assert_eq!(marker, definition.marker.value);
+        args.reverse();
+        let (prefix, extra) = values.split_at(definition.binders.len());
         let mut supplied = BTreeMap::new();
-        // The source spine has the last argument first. Keep it aside until
-        // the earlier arguments determine the expected family instance.
-        let (arg, prefix) = args.split_first().unwrap();
-        for (i, (actual, &(var, domain))) in
-            prefix.iter().rev().zip(&definition.binders).enumerate()
-        {
-            let ty = self.kernel.rewrite(domain, &supplied, 0)?;
-            let value = self.argument(actual, env, ty, depth)?.value;
+        for (i, (&value, &(var, _))) in prefix.iter().zip(&definition.binders).enumerate() {
             if i < fixed && !self.kernel.equal(value, var, 0)? {
                 return Err(Diagnostic::new(
-                    actual.span.clone(),
+                    args[i].span.clone(),
                     "recursive call changes a fixed argument",
                 ));
             }
             supplied.insert(var, value);
         }
-        // Simultaneous substitution keeps free occurrences of later header
-        // variables in actual arguments intact. The child must check at the
-        // instance determined by the supplied indices.
-        let domain = definition.binders.last().unwrap().1;
-        let expected = self.kernel.rewrite(domain, &supplied, 0)?;
-        let value = self.argument(arg, env, expected, depth)?.value;
+        let &(var, domain) = definition.binders.last().unwrap();
+        let instance = self.kernel.rewrite(domain, &supplied, 0)?;
         for (child, answer) in answers {
-            if self.kernel.equal(value, child, 0)? {
-                return Ok(Some(answer));
+            if self.kernel.equal(supplied[&var], child.value, 0)?
+                && self.kernel.equal(instance, child.ty, 0)?
+            {
+                // A left fold applies its recursive answer to the updated
+                // accumulator. Check the answer's type before that application.
+                let ty = self.kernel.rewrite(definition.result, &supplied, 0)?;
+                if !self.kernel.equal(ty, answer.ty, 0)? {
+                    return Err(Diagnostic::new(
+                        expr.span.clone(),
+                        "recursive result has the wrong type",
+                    ));
+                }
+                return Ok(Some(Item {
+                    value: self.kernel.specialize(answer.value, extra, 0)?,
+                    ty: checked.ty,
+                }));
             }
         }
         Err(Diagnostic::new(
-            arg.span.clone(),
+            args[prefix.len() - 1].span.clone(),
             "recursive argument must be a direct child",
         ))
     }

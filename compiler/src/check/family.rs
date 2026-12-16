@@ -79,7 +79,7 @@ impl Checker<'_> {
         let mut sort = expected.unwrap_or(TYPE);
         while let Form::Lambda(param, domain, result, body) = &e.kind {
             let (ty, _) = self.type_of(domain, &mut scope, depth)?;
-            let var = self.kernel.put(Node::Var)?;
+            let var = scope.fresh_binder(self.kernel, ty)?;
             if let Some(key) = param {
                 scope.names.insert(key.clone(), Item { value: var, ty });
             }
@@ -243,7 +243,7 @@ impl Checker<'_> {
                     "stored field exceeds the family universe",
                 ));
             }
-            let var = self.kernel.put(Node::Var)?;
+            let var = scope.fresh_binder(self.kernel, ty)?;
             if let Some(name) = name {
                 scope.names.insert(name.clone(), Item { value: var, ty });
             }

@@ -75,7 +75,7 @@ impl Checker<'_> {
                     self.register(&mut local, base, item, span)?;
                 }
                 let start = call.pending.len();
-                let item = call.collect(self, tail, &mut local, d + 1)?;
+                let item = call.collect(self, tail, &mut local, d + 1, None)?;
                 // Only deferred record expressions need the named bindings.
                 if !call.pending[start..]
                     .iter()
@@ -142,9 +142,10 @@ impl Checker<'_> {
         env: &mut Env,
         expected: Option<Id>,
         d: usize,
+        recursive_head: Option<Item>,
     ) -> Result<Item> {
         let mut call = Call::default();
-        let item = call.collect(self, expr, env, d)?;
+        let item = call.collect(self, expr, env, d, recursive_head)?;
         let equation = expected.map(|want| (item.ty, want));
         call.solve(self, env, equation.as_slice(), d)?;
         Ok(Item {
@@ -161,6 +162,7 @@ impl<'a> Call<'a> {
         expr: &'a Expr,
         env: &mut Env,
         d: usize,
+        recursive_head: Option<Item>,
     ) -> Result<Item> {
         let mut head = expr;
         let mut args = Vec::new();
@@ -168,7 +170,10 @@ impl<'a> Call<'a> {
             args.push(x.as_ref());
             head = f;
         }
-        let mut f = c.term(head, env, None, d + args.len() - 1)?;
+        let mut f = match recursive_head {
+            Some(marker) => marker,
+            None => c.term(head, env, None, d + args.len() - 1)?,
+        };
         for (i, x) in args.into_iter().enumerate().rev() {
             let Node::Pi {
                 var,
@@ -182,8 +187,8 @@ impl<'a> Call<'a> {
                 Form::Hole => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d + i)?),
                 Form::Number(_) | Form::Record(_) => None,
-                Form::Apply(..) if has_hole(x) && c.recursion.is_empty() => {
-                    Some(self.collect(c, x, env, d + i + 1)?)
+                Form::Apply(..) if has_hole(x) && c.recursive_head(x, env).is_none() => {
+                    Some(self.collect(c, x, env, d + i + 1, None)?)
                 }
                 _ => Some(c.term(x, env, None, d + i)?),
             };
@@ -462,6 +467,7 @@ fn candidate_type(
         .iter()
         .rev()
         .chain(env.names.values())
+        .chain(&env.binders)
         .find(|x| x.value == term)
     {
         return Ok(Some(item.ty));

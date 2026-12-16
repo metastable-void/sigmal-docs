@@ -54,7 +54,7 @@ impl Checker<'_> {
                     "too many constructor field binders",
                 ));
             };
-            let slot = self.kernel.put(Node::Var)?;
+            let slot = scope.fresh_binder(self.kernel, domain)?;
             if let Some(key) = name {
                 define(
                     scope,
@@ -358,7 +358,7 @@ impl Checker<'_> {
                             None => f.result,
                         };
                         let value = self.kernel.put(Node::Var)?;
-                        answers.push((child.value, Item { value, ty }));
+                        answers.push((child, Item { value, ty }));
                     }
                 }
                 self.recursion.push(Recursion {

@@ -68,7 +68,7 @@ fn indices_and_their_children_travel_together() {
     ] {
         reject(&RIGHT.replace("seed k tail", &format!("seed {bad}")));
     }
-    reject(&LEFT.replace("step k tail", "step n xs"));
+    reject(&LEFT.replace("step _ tail", "step n xs"));
     reject(&RIGHT.replace(
         "fold A B step seed k tail",
         "fold A B step (step x seed) k tail",
@@ -142,6 +142,15 @@ fn two_indices_change_together_in_a_recursive_arm() {
         };
         walk 1 2 (Grid.Turn 1 1 (Grid.Turn 0 1 Grid.Start))";
     assert_eq!(vectors().check(src.as_bytes()).unwrap().as_nat(), Some(1));
+    let inferred = src.replace(
+        "Turn(x, y, tail) => walk x y tail",
+        "Turn(_, _, tail) => walk _ _ tail",
+    );
+    assert_eq!(
+        vectors().check(inferred.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    reject(&inferred.replace("walk _ _ tail", "walk _ _ g"));
     reject(&src.replace("walk x y tail", "walk y x tail"));
     reject(&src.replace("walk x y tail", "walk i j g"));
     reject(&src.replace("walk x y tail", "walk x y g"));
@@ -152,6 +161,8 @@ fn mapping_changes_the_element_type_and_preserves_the_length() {
     let src = include_str!("../../book/src/examples/vector-map.sigmal");
     let mut c = vectors();
     c.add_unit("map", src.as_bytes()).unwrap();
+    let inferred = src.replace("map A B f k tail", "map _ _ f _ tail");
+    c.add_unit("shortMap", inferred.as_bytes()).unwrap();
     let client = r"&{ Nat; } = .std.core.prelude;
         &{ U32; wrapAdd; } = .machine;
         V = .vector;
@@ -159,7 +170,14 @@ fn mapping_changes_the_element_type_and_preserves_the_length() {
         fill = \ (_ : Nat) -> U32 = 21;
         ys : V U32 2 = .map Nat U32 fill 2 xs;
         .left U32 U32 wrapAdd 2 ys 0";
-    assert_eq!(c.check(client.as_bytes()).unwrap().as_u32(), Some(42));
+    for unit in [".map", ".shortMap"] {
+        assert_eq!(
+            c.check(client.replace(".map", unit).as_bytes())
+                .unwrap()
+                .as_u32(),
+            Some(42)
+        );
+    }
     assert_eq!(
         c.check(client.replace("ys : V U32 2", "ys : V U32 0").as_bytes())
             .unwrap_err()
@@ -194,5 +212,75 @@ fn mapping_a_constructor_reduces_even_with_an_unknown_tail() {
     assert_eq!(
         c.check(bad.as_bytes()).unwrap_err().kind,
         ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn recursive_calls_infer_the_child_index_before_defaults() {
+    let right = RIGHT.replace("fold A B step seed k tail", "fold _ _ step seed _ tail");
+    let mut c = vectors();
+    for short in [LEFT, right.as_str()] {
+        let shadowed = short.replace("Vec = .vector;", "Vec = .vector; _ (Nat) = 99;");
+        for source in [short, shadowed.as_str()] {
+            c.check(source.as_bytes()).unwrap();
+            reject(&source.replace("_ tail", "_ xs"));
+            reject(&source.replace("_ tail", "_ (Vec.Nil A)"));
+        }
+    }
+    // Naming the tail length A hides the parameter's spelling but must
+    // not make the type itself unavailable to argument inference.
+    c.check(
+        LEFT.replace("Cons(_, x, tail)", "Cons(A, x, tail)")
+            .as_bytes(),
+    )
+    .unwrap();
+    reject(&LEFT.replace("Cons(_, x, tail)", "Cons(B, x, tail)"));
+    let explicit = LEFT
+        .replace("Cons(_, x, tail)", "Cons(k, x, tail)")
+        .replace("foldFrom _ _ step _ tail", "foldFrom A B step k tail");
+    c.add_unit("explicit", explicit.as_bytes()).unwrap();
+    c.add_unit("rightShort", right.as_bytes()).unwrap();
+    let expanded = DIGITS.replace(".left ", ".explicit ");
+    let emit = |source: &str| {
+        c.check(source.as_bytes())
+            .unwrap()
+            .llvm_ir("append", 2)
+            .unwrap()
+    };
+    assert_eq!(emit(DIGITS), emit(&expanded));
+    let right_digits = DIGITS.replace(
+        ".left U32 U32 append 2 (cons 1 x (cons 0 y nil)) 0",
+        ".rightShort U32 U32 append 0 2 (cons 1 x (cons 0 y nil))",
+    );
+    for (src, expected) in [(DIGITS, 42), (&right_digits, 60)] {
+        assert_eq!(
+            c.check(format!("{{ {src} }} 4 2").as_bytes())
+                .unwrap()
+                .as_u32(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn a_hole_cannot_bypass_the_termination_check() {
+    let src = RIGHT.replace("fold A B step seed k tail", "fold A B step seed _ tail");
+    reject(&src.replace("seed _ tail", "(step x seed) _ tail"));
+    reject(&src.replace("seed _ tail", "seed _ xs"));
+    reject(&src.replace("seed _ tail", "seed _ (Vec.Nil A)"));
+    reject(&src.replace("seed _ tail", "seed _"));
+    reject(&src.replace(
+        "step x (fold A B step seed _ tail)",
+        "{ _ = fold _ _ step seed _ xs; seed }",
+    ));
+    let child = src.replace(
+        "step x (fold A B step seed _ tail)",
+        "{ _ (Vec A k) = tail; step x (fold A B step seed k _) }",
+    );
+    vectors().check(child.as_bytes()).unwrap();
+    reject(
+        &child
+            .replace("Vec A k) = tail", "Vec A n) = xs")
+            .replace("seed k _", "seed n _"),
     );
 }

@@ -57,6 +57,7 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
+grep -Fxq 'Vector proof checked and fold returned 42' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 
 src=book/src/examples/add-two.sigmal

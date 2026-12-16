@@ -207,7 +207,9 @@ For a left fold, let recursion on the vector return a function that accepts the 
 {{#include ../../examples/fold-left.sigmal}}
 ```
 
-Here the motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`. Replace the prefix `foldFrom A B step k tail` with that hypothesis. The remaining application becomes `ih (step acc x)`. The accumulator can change freely within its type. Moving the call back to the parent `xs` still fails the structural check, even inside the lambda. For elements `a` then `b`, applying the result to `seed` reduces to `step (step seed a) b`. The empty vector returns `seed`. [Ordered folds](../collections.md#ordered-folds)
+In `Cons(_, x, tail)`, the first pattern position discards the name of the tail length. Call that length `k`. The type of `tail` is still `Vec A k`. In the recursive call, `step : B -> A -> B` fixes the two type arguments, and `tail` fixes the length. Even with a default of `99` for `Nat`, [ordinary inference](lexical-defaults.md#resolving-argument-holes) gives `foldFrom A B step k tail`.
+
+The motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`. Replace the checked prefix `foldFrom A B step k tail` with that hypothesis. The remaining application becomes `ih (step acc x)`. The accumulator can change freely within its type. Moving the call back to the parent `xs` still fails the structural check, even inside the lambda. For elements `a` then `b`, applying the result to `seed` reduces to `step (step seed a) b`. The empty vector returns `seed`. [Ordered folds](../collections.md#ordered-folds)
 
 A function result can also take an accumulator whose type changes with its length. The [vector reversal derivation](indexed-elimination.md#an-accumulator-with-a-dependent-type) checks this case with the same recursor.
 

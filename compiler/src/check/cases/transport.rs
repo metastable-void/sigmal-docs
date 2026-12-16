@@ -78,7 +78,7 @@ impl Checker<'_> {
         };
         for arg in args {
             let ty = self.kernel.apply(arg.family, index, 0)?;
-            let value = self.kernel.put(Node::Var)?;
+            let value = scope.fresh_binder(self.kernel, ty)?;
             scope
                 .transported
                 .insert(arg.original.value, Item { ty, value });

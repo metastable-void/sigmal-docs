@@ -57,6 +57,31 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
+fn check_vectors() {
+    macro_rules! example {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../book/src/examples/", $name, ".sigmal"))
+        };
+    }
+    let units: &[(&str, &[u8])] = &[
+        ("vector", example!("vector-family")),
+        ("id", example!("level-identity")),
+        ("context", example!("refined-defaults-context")),
+        ("choose", example!("refined-defaults")),
+        ("expanded", example!("refined-defaults-explicit")),
+        ("left", example!("fold-left")),
+        ("append", example!("fold-digits")),
+    ];
+    let mut compiler = Compiler::new();
+    for &(key, source) in units {
+        compiler.add_unit(key, source).unwrap();
+    }
+    compiler.check(example!("refined-defaults-proof")).unwrap();
+    let result = compiler.check(b".append 4 2").unwrap();
+    assert_eq!(result.as_u32(), Some(42));
+    write(0xe9, b"Vector proof checked and fold returned 42\n");
+}
+
 fn external(compiler: &Compiler, target: Target, tag: i32) {
     let source = include_bytes!("../../../book/src/examples/return-word.sigmal");
     let continuation = compiler.check(source).unwrap();
@@ -120,6 +145,7 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
+    check_vectors();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
