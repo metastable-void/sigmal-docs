@@ -298,26 +298,7 @@ impl Checker<'_> {
                     ty: self.kernel.put(Node::Sort(level))?,
                 })
             }
-            Form::Apply(operator, operand) => {
-                let f = self.term(operator, env, None, d)?;
-                let Node::Pi {
-                    var,
-                    domain,
-                    result,
-                } = *self.kernel.get(f.ty)
-                else {
-                    return Err(Diagnostic::new(
-                        operator.span.clone(),
-                        "expected a function",
-                    ));
-                };
-                let x = self.term(operand, env, Some(domain), d)?.value;
-                let ty = self.kernel.replace(result, var, x, 0)?;
-                Ok(Item {
-                    value: self.kernel.apply(f.value, x, 0)?,
-                    ty,
-                })
-            }
+            Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
                 let obj = self.term(base, env, None, d)?;
                 self.field(obj, key)
@@ -510,6 +491,61 @@ impl Checker<'_> {
         })
     }
 
+    fn application(
+        &mut self,
+        operator: &Expr,
+        operand: &Expr,
+        env: &mut Env,
+        d: usize,
+        preview: bool,
+    ) -> Result<Item> {
+        let f = if preview {
+            self.hint(operator, env, None, d)?
+        } else {
+            self.term(operator, env, None, d)?
+        };
+        let Node::Pi {
+            var,
+            domain,
+            result,
+        } = *self.kernel.get(f.ty)
+        else {
+            return Err(Diagnostic::new(
+                operator.span.clone(),
+                "expected a function",
+            ));
+        };
+        // A constant function can tell us a later field's value while its
+        // argument waits for a type. The normal pass still checks the argument.
+        if preview && let Node::Lam { var: binder, body } = *self.kernel.get(f.value) {
+            let fresh = self.kernel.put(Node::Var)?;
+            let ty = self.kernel.replace(result, var, fresh, 0)?;
+            let value = self.kernel.replace(body, binder, fresh, 0)?;
+            if self.kernel.equal(ty, result, 0)? && self.kernel.equal(value, body, 0)? {
+                return Ok(Item { value, ty });
+            }
+        }
+        let x = self.term(operand, env, Some(domain), d)?.value;
+        Ok(Item {
+            value: self.kernel.apply(f.value, x, 0)?,
+            ty: self.kernel.replace(result, var, x, 0)?,
+        })
+    }
+
+    fn hint(
+        &mut self,
+        e: &Expr,
+        env: &mut Env,
+        expected: Option<Id>,
+        depth: usize,
+    ) -> Result<Item> {
+        let Form::Apply(operator, operand) = &e.kind else {
+            return self.term(e, env, expected, depth);
+        };
+        self.kernel.step(depth)?;
+        self.application(operator, operand, env, depth + 1, true)
+    }
+
     fn literal(
         &mut self,
         fields: &[(String, Expr)],
@@ -520,47 +556,122 @@ impl Checker<'_> {
         if fields.len() > 256 {
             return Err(Diagnostic::limit("record field limit exceeded"));
         }
-        let row = match expected.map(|id| self.kernel.get(id)) {
-            Some(Node::Row(row)) if row.len() == fields.len() => Some(row.clone()),
-            Some(_) => {
-                return Err(Diagnostic::new(
-                    0..0,
-                    "record has the wrong type or field set",
-                ));
-            }
-            None => None,
-        };
         let mut scope = env.clone();
-        let mut values = Vec::new();
+        let Some(ty) = expected else {
+            let mut values = Vec::with_capacity(fields.len());
+            for (name, expr) in fields {
+                let item = self.term(expr, &mut scope, None, d)?;
+                scope.insert(name.clone(), item);
+                values.push((name.clone(), item));
+            }
+            return self.record(values);
+        };
+        let Node::Row(row) = self.kernel.get(ty) else {
+            return Err(Diagnostic::new(0..0, "expected a record type"));
+        };
+        if row.len() != fields.len() {
+            return Err(Diagnostic::new(0..0, "record has the wrong field set"));
+        }
+        let mut by_key: BTreeMap<_, _> = row.iter().map(|f| (&f.name, f)).collect();
+        let mut ordered = Vec::with_capacity(fields.len());
+        for (key, expr) in fields {
+            let field = by_key.remove(key).ok_or_else(|| {
+                Diagnostic::new(
+                    expr.span.clone(),
+                    format!("unexpected or repeated field {key:?}"),
+                )
+            })?;
+            ordered.push(field.clone());
+        }
+        let reordered = row.iter().zip(&ordered).any(|(a, b)| a.var != b.var);
         let mut known = BTreeMap::new();
-        let mut seen = alloc::collections::BTreeSet::new();
-        for (name, expr) in fields {
-            if !seen.insert(name.as_str()) {
-                return Err(Diagnostic::new(expr.span.clone(), "duplicate record key"));
+        let mut checked = BTreeMap::new();
+        let mut unavailable = BTreeMap::new();
+        if reordered {
+            // Test whether a field type still mentions an unavailable slot by
+            // renaming just those slots. The renamed type stays local to this test.
+            for field in &ordered {
+                unavailable.insert(field.var, self.kernel.put(Node::Var)?);
             }
-            let field =
-                if let Some(row) = &row {
-                    Some(row.iter().find(|x| x.name == *name).ok_or_else(|| {
-                        Diagnostic::new(expr.span.clone(), "unexpected record field")
-                    })?)
-                } else {
-                    None
-                };
-            let ty = field
-                .map(|f| self.kernel.rewrite(f.ty, &known, 0))
-                .transpose()?;
-            let item = self.term(expr, &mut scope, ty, d)?;
-            if let Some(f) = field {
-                known.insert(f.var, item.value);
+            let mut hints = BTreeMap::new();
+            let mut blocked = false;
+            let mut partial = env.clone();
+            for (field, (name, expr)) in ordered.iter().zip(fields) {
+                let expected = self.kernel.rewrite(field.ty, &known, 0)?;
+                let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
+                if self.kernel.equal(renamed, expected, 0)? {
+                    if blocked && matches!(expr.kind, Form::Apply(..)) {
+                        // A call can reveal a constant result before its
+                        // argument is available. Check the actual call below.
+                        match self.hint(expr, &mut partial, Some(expected), d) {
+                            Ok(item) if self.kernel.equal(item.ty, expected, 0)? => {
+                                hints.insert(field.var, item.value);
+                            }
+                            Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
+                            _ => {}
+                        }
+                    } else {
+                        match self.term(expr, &mut partial, Some(expected), d) {
+                            Ok(item) => {
+                                unavailable.remove(&field.var);
+                                known.insert(field.var, item.value);
+                                partial.insert(name.clone(), item);
+                                checked.insert(field.var, item);
+                                continue;
+                            }
+                            Err(e)
+                                if !blocked
+                                    || e.kind == crate::ErrorKind::Limit
+                                    || matches!(&expr.kind, Form::Var(key) if partial.contains_key(key)) =>
+                            {
+                                return Err(e);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                blocked = true;
+                // A deferred field shadows any outer binding of the same name.
+                partial.remove(name);
             }
+            for (slot, value) in hints {
+                unavailable.remove(&slot);
+                known.insert(slot, value);
+            }
+        }
+        let mut values = Vec::with_capacity(fields.len());
+        for (field, (name, expr)) in ordered.iter().zip(fields) {
+            let item = if let Some(&item) = checked.get(&field.var) {
+                item
+            } else {
+                let expected = self.kernel.rewrite(field.ty, &known, 0)?;
+                if !unavailable.is_empty() {
+                    let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
+                    if !self.kernel.equal(renamed, expected, 0)? {
+                        return Err(Diagnostic::unsupported(format!(
+                            "cannot determine the type of {name:?} from later initializers"
+                        )));
+                    }
+                    unavailable.remove(&field.var);
+                }
+                let item = self.term(expr, &mut scope, Some(expected), d)?;
+                if let Some(guess) = known.insert(field.var, item.value)
+                    && !self.kernel.equal(guess, item.value, 0)?
+                {
+                    return Err(Diagnostic::new(
+                        expr.span.clone(),
+                        "inconsistent record initializer",
+                    ));
+                }
+                item
+            };
             scope.insert(name.clone(), item);
-            values.push((name.clone(), item));
+            values.push((name.clone(), item.value));
         }
-        let mut item = self.record(values)?;
-        if let Some(ty) = expected {
-            item.ty = ty;
-        }
-        Ok(item)
+        Ok(Item {
+            value: self.kernel.put(Node::Record(values))?,
+            ty,
+        })
     }
 }
 

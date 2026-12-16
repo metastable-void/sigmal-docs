@@ -1,0 +1,7 @@
+&{ U32; } = .machine;
+choose = \ (_ : U32) -> $ { 0 } = U32;
+r : &{ A : $ { 0 }; x : A; } = &{
+    x = 7;
+    A = choose x;
+};
+r.x

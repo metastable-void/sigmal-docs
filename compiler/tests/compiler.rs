@@ -343,3 +343,108 @@ fn a_match_can_compute_the_next_boolean_scrutinee() {
         Some(1)
     );
 }
+
+#[test]
+fn later_initializers_determine_earlier_field_types() {
+    for source in [
+        include_str!("../../book/src/examples/field-alias.sigmal"),
+        include_str!("../../book/src/examples/crossing-argument.sigmal"),
+        include_str!("../../book/src/examples/named-argument.sigmal"),
+        include_str!("../../book/src/examples/empty-arguments.sigmal"),
+        include_str!("../../book/src/examples/nested-argument.sigmal"),
+        include_str!("../../book/src/examples/forward-initializer.sigmal"),
+    ] {
+        check(source);
+    }
+    let choose = r"&{ U32; } = .machine;
+        choose = \ (x : U32) -> $ { 0 } = U32;
+        R = &{ A : $ { 0 }; x : A; };";
+    let unit = check(include_str!("../../book/src/examples/later-carrier.sigmal"));
+    assert_eq!(unit.as_u32(), Some(7));
+    assert!(unit.llvm_ir("seven", 0).unwrap().contains("ret i32 7"));
+    rejects(&format!(
+        "{choose} r : R = &{{ x = 7; A = choose missing; }}; r.x"
+    ));
+    rejects(&format!(
+        "{choose} r : R = &{{ x = 7; A = choose {{}}; }}; r.x"
+    ));
+    rejects(&format!(
+        "{choose} r : R = &{{ x = 7; A = choose x; x = 2; }}; r.x"
+    ));
+    rejects(&format!(
+        "{choose} r : R = &{{ x = later; A = U32; }}; later = 7; r.x"
+    ));
+}
+
+#[test]
+fn later_fields_do_not_extend_lexical_scope_backwards() {
+    let src = r"&{ Nat; } = .std.core.prelude;
+        A = 3;
+        r : &{ A : $ { 0 }; x : A; } = &{ x = A; A = Nat; };
+        r.x";
+    assert_eq!(check(src).as_nat(), Some(3));
+    rejects(
+        r"&{ Nat; } = .std.core.prelude;
+        r : &{ A : $ { 0 }; x : A; } = &{ x = A; A = Nat; }; r.x",
+    );
+    rejects(
+        r"&{ Nat; } = .std.core.prelude;
+        earlier = Nat;
+        r : &{ A : $ { 0 }; earlier : Nat; x : A; } = &{
+            earlier = 3; x = 7; A = earlier;
+        }; r.x",
+    );
+}
+
+#[test]
+fn a_hint_cannot_hide_a_domain_error_or_capture_a_name() {
+    check(&format!(
+        "Output = 7; {}",
+        include_str!("../../book/src/examples/field-alias.sigmal")
+    ));
+    let src = r"&{ Nat; } = .std.core.prelude;
+        g = \ (_ : Nat) (_ : .machine.U32) -> $ { 0 } = Nat;
+        r : &{ A : $ { 0 }; n : A; } = &{ n = 7; A = g n n; };
+        r.n";
+    rejects(src);
+    let outer = r"&{ Nat; } = .std.core.prelude;
+        U = Nat;
+        r : &{ U : $ { 0 }; V : $ { 0 }; x : V; } = &{ x = 7; V = U; U = &{}; };
+        r.x";
+    assert_eq!(check(outer).as_nat(), Some(7));
+    let blocked = r"&{ Nat; } = .std.core.prelude;
+        kindOf = \ (_ : Nat) -> $ { 0 } = Nat;
+        r : &{ A : $ { 0 }; kindOf : A; } = &{ kindOf = 7; A = kindOf 7; }; r";
+    assert!(Compiler::new().check(blocked.as_bytes()).is_err());
+}
+
+#[test]
+fn a_result_that_inspects_an_unknown_argument_needs_more_inference() {
+    let src = br"&{ ... } = .machine;
+        pick = \ (x : U32) -> $ { 0 } = ^ eqWord x 7 { True => U32; False => .std.core.Nat; };
+        r : &{ A : $ { 0 }; x : A; } = &{ x = 7; A = pick x; };
+        r.x";
+    assert_eq!(
+        Compiler::new().check(src).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn nested_reordered_literals_share_the_checking_budget() {
+    let mut ty = String::from("&{}");
+    let mut value = String::from("&{}");
+    for _ in 0..16 {
+        ty = format!("&{{ A : $ {{ 0 }}; x : A; r : {ty}; }}");
+        value = format!("&{{ x = 7; A = Nat; r = {value}; }}");
+    }
+    let program = format!("Nat = .std.core.Nat; r : {ty} = {value}; r");
+    let mut c = Compiler::new();
+    c.limits.steps = 20_000;
+    c.check(program.as_bytes()).unwrap();
+    c.limits.steps = 100;
+    assert_eq!(
+        c.check(program.as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}

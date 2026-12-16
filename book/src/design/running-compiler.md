@@ -51,6 +51,18 @@ The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm`
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The current C interface uses the host Rust runtime and accepts complete buffers. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
 
+## When a later field determines a type
+
+In [this record](../examples/later-carrier.sigmal), `x` needs the type stored in `A`, and the initializer for `A` mentions `x`.
+
+```sigmal
+{{#include ../examples/later-carrier.sigmal}}
+```
+
+The result of `choose` is always `U32`. That tells the checker how to read `7`. The checker still verifies that `x` is a valid argument to `choose` and that the actual result agrees with the type used for `x`. Replacing `choose x` with `choose {}` fails because the empty block has type `Unit`. Writing `x = A` would require an outer binding named `A`. Later fields supply type information without entering the lexical scope of earlier initializers.
+
+Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/later-carrier.sigmal`. The result is a function returning `7`. The current checker can still get stuck when a later call must inspect a value whose type is unknown. [Record rules and examples](core/kernel-records.md#when-a-later-call-needs-the-current-field)
+
 ## Building the embedded backends
 
 The optional backend currently builds on x86-64 Linux. It needs a C++17 compiler, LLVM 20.1 with the X86 and WebAssembly targets, matching LLD headers and static archives, and development libraries for `LLVM-20`, `stdc++`, `z` and `zstd`. Set `LLVM_CONFIG` to the path of `llvm-config-20` if needed. Set `LLD_PREFIX` if LLD’s `include` and `lib` directories live under a different prefix. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It checks that the expected storage calls in private copies of the LLD archives resolve to the in-memory adapter.
@@ -75,7 +87,7 @@ These limits describe this implementation. The [language specification](index.md
 | --- | --- |
 | Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
-| Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A dependent expectation works when the required values are already available. |
+| Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
 | Families | Structural families of nullary constructors, qualified selection and exhaustive matches with a common result type. The compiler checks every arm. An empty match needs an expected type. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Unit` and `Bool` have distinct brands. |
 | Integers | Whole numbers default to `Nat`, currently bounded by the compiler’s 128-bit representation. Exact integral decimals work at an expected `Nat` or `U32`. |
