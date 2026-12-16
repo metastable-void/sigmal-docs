@@ -169,6 +169,7 @@ impl<'a> Checker<'a> {
             ("U32", U32),
             ("U8", U8),
             ("widen", WIDEN),
+            ("lowByte", LOW_BYTE),
         ] {
             let ty = k.primitive_type(value)?;
             fields.push((name.into(), Item { value, ty }));

@@ -3,7 +3,8 @@
 use crate::{
     Checked, Diagnostic, Export, Result, Target,
     kernel::{
-        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U32, WIDEN, bool_index,
+        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN,
+        bool_index,
     },
 };
 use alloc::{
@@ -98,50 +99,71 @@ fn emit_value(
     ir: &mut String,
 ) -> Result<String> {
     // The checked term is a DAG. Emit a shared operation once, after its inputs.
-    let mut stack = vec![(value, false)];
-    while let Some((id, visited)) = stack.pop() {
+    enum Task {
+        Visit,
+        Cast(&'static str, Id, &'static str),
+        Binary(Op, Id, Id),
+        Select(Choice),
+    }
+    use Task::*;
+    let mut stack = vec![(value, Visit)];
+    while let Some((id, task)) = stack.pop() {
         if names.contains_key(&id) {
             continue;
         }
         k.step(0)?;
-        let operand = match *k.get(id) {
-            Node::Word(n) => n.to_string(),
-            Node::Byte(n) => n.to_string(),
-            Node::App(WIDEN, byte) => {
-                if !visited {
-                    stack.extend([(id, true), (byte, false)]);
+        let operand = match task {
+            Visit => match *k.get(id) {
+                Node::Word(n) => n.to_string(),
+                Node::Byte(n) => n.to_string(),
+                Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
+                Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
+                Node::App(WIDEN, x) => {
+                    stack.extend([(id, Cast("zext i8", x, "i32")), (x, Visit)]);
                     continue;
                 }
+                Node::App(LOW_BYTE, x) => {
+                    stack.extend([(id, Cast("trunc i32", x, "i8")), (x, Visit)]);
+                    continue;
+                }
+                Node::Binary(op, a, b) => {
+                    stack.extend([(id, Binary(op, a, b)), (b, Visit), (a, Visit)]);
+                    continue;
+                }
+                _ => {
+                    let choice = Choice::lower(k, id)?;
+                    let Choice {
+                        subject, yes, no, ..
+                    } = choice;
+                    stack.extend([
+                        (id, Select(choice)),
+                        (no, Visit),
+                        (yes, Visit),
+                        (subject, Visit),
+                    ]);
+                    continue;
+                }
+            },
+            Cast(op, arg, ty) => {
                 let reg = format!("%v{}", names.len());
-                writeln!(ir, "  {reg} = zext i8 {} to i32", names[&byte]).unwrap();
+                writeln!(ir, "  {reg} = {op} {} to {ty}", names[&arg]).unwrap();
                 reg
             }
-            Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
-            Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
-            Node::Cases { subject, ref elim } if elim.family == BOOL => {
-                let motive = elim.motive;
-                let arms = &elim.arms;
-                let no = arms[bool_index(false)];
-                let yes = arms[bool_index(true)];
-                if !visited {
-                    stack.extend([(id, true), (no, false), (yes, false), (subject, false)]);
-                    continue;
-                }
+            Binary(op, a, b) => instruction(ir, &names, op, a, b),
+            Select(Choice {
+                subject,
+                yes,
+                no,
+                ty,
+            }) => {
                 // All supported instructions are pure and defined for every input.
-                let ty = match k.apply_motive(
-                    motive,
-                    Item {
-                        ty: BOOL,
-                        value: subject,
-                    },
-                    0,
-                )? {
+                let ty = match ty {
                     BOOL => "i1",
                     U8 => "i8",
                     U32 => "i32",
                     _ => {
                         return Err(Diagnostic::unsupported(
-                            "a runtime match must return Bool, U8 or U32",
+                            "a runtime selection must yield Bool, U8 or U32",
                         ));
                     }
                 };
@@ -154,22 +176,115 @@ fn emit_value(
                 .unwrap();
                 reg
             }
-            Node::Binary(op, a, b) => {
-                if !visited {
-                    stack.extend([(id, true), (b, false), (a, false)]);
-                    continue;
-                }
-                instruction(ir, &names, op, a, b)
-            }
-            _ => {
-                return Err(Diagnostic::unsupported(
-                    "export did not reduce to machine arithmetic",
-                ));
-            }
         };
         names.insert(id, operand);
     }
     Ok(names.remove(&value).unwrap())
+}
+
+// Follow the receiver of a stuck application, projection or match to
+// the Bool that picks its value. Replay the same uses in both arms in the
+// private emission arena. This optimization has no role in conversion.
+struct Choice {
+    subject: Id,
+    yes: Id,
+    no: Id,
+    ty: Id,
+}
+
+impl Choice {
+    fn lower(k: &mut Kernel, mut id: Id) -> Result<Self> {
+        let mut uses = vec![];
+        let (subject, motive, yes, no) = loop {
+            k.step(0)?;
+            let receiver = match *k.get(id) {
+                Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                    break (
+                        subject,
+                        elim.motive,
+                        elim.arms[bool_index(true)],
+                        elim.arms[bool_index(false)],
+                    );
+                }
+                Node::App(f, _) => f,
+                Node::Projection(obj, _) => obj,
+                Node::Cases { subject, .. } => subject,
+                _ => {
+                    return Err(Diagnostic::unsupported(
+                        "export did not reduce to machine arithmetic",
+                    ));
+                }
+            };
+            uses.push(id);
+            id = receiver;
+        };
+
+        // A fresh value tests independence even when the actual condition
+        // also appears elsewhere in the motive or in a subsequent argument.
+        let fresh = k.put(Node::Var)?;
+        let ty = k.apply_motive(
+            motive,
+            Item {
+                ty: BOOL,
+                value: fresh,
+            },
+            0,
+        )?;
+        let mut choice = Self {
+            subject,
+            yes,
+            no,
+            ty,
+        };
+        for usage in uses.into_iter().rev() {
+            k.step(0)?;
+            if k.mentions(choice.ty, fresh)? {
+                return Err(Diagnostic::unsupported(
+                    "runtime choice has a dependent intermediate type",
+                ));
+            }
+            match k.get(usage).clone() {
+                Node::App(_, arg) => {
+                    let Node::Pi { var, result, .. } = *k.get(choice.ty) else {
+                        return Err(Diagnostic::unsupported("expected a callable choice"));
+                    };
+                    choice.ty = k.replace(result, var, arg, 0)?;
+                    choice.map(|f| k.apply(f, arg, 0))?;
+                }
+                Node::Projection(_, key) => {
+                    let Node::Row(row) = k.get(choice.ty).clone() else {
+                        return Err(Diagnostic::unsupported("expected a record choice"));
+                    };
+                    choice.ty = k.field_type(&row, fresh, &key, 0)?;
+                    choice.map(|r| k.project(r, &key))?;
+                }
+                Node::Cases { elim, .. } => {
+                    choice.ty = k.apply_motive(
+                        elim.motive,
+                        Item {
+                            ty: choice.ty,
+                            value: fresh,
+                        },
+                        0,
+                    )?;
+                    choice.map(|value| k.cases(value, elim.clone(), 0))?;
+                }
+                _ => unreachable!(),
+            }
+        }
+        Ok(choice)
+    }
+
+    fn map(&mut self, mut f: impl FnMut(Id) -> Result<Id>) -> Result<()> {
+        let yes = f(self.yes)?;
+        self.no = if self.yes == self.no {
+            yes
+        } else {
+            f(self.no)?
+        };
+        self.yes = yes;
+        Ok(())
+    }
 }
 
 fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: Id) -> String {

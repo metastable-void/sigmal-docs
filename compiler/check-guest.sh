@@ -5,7 +5,10 @@ set -efu
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-guest.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+work=$(cd "$work" && pwd)
 cc=${CC:-cc}
+. ./compiler/tests/option.sh
+option_objects
 tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 target_dir=${CARGO_TARGET_DIR:-target}
 guest=compiler/tests/guest
@@ -17,7 +20,7 @@ RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static"
     cargo build --locked --offline --release --target "$host" -p sigmal --features cli,llvm --bin sigmalc
 cli=$target_dir/$host/release/sigmalc
 cargo build --locked --offline --release --target "$bare" --workspace --features llvm --lib
-rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
+WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
     -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
     --extern "sigmal=$target_dir/$bare/release/libsigmal.rlib" \
     --extern "sigmal_c_api=$target_dir/$bare/release/libsigmal_c_api.rlib" \
@@ -55,6 +58,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=answer,path=$work/answer.wasm" -device isa-debugcon,iobase=0xe6,chardev=answer \
     -chardev "file,id=sumwasm,path=$work/checksum.wasm" -device isa-debugcon,iobase=0xe4,chardev=sumwasm \
     -chardev "file,id=sumelf,path=$work/libchecksum.so" -device isa-debugcon,iobase=0xe3,chardev=sumelf \
+    -chardev "file,id=opts,path=$work/guest-option.wasm" -device isa-debugcon,iobase=0xe2,chardev=opts \
+    -chardev "file,id=optelf,path=$work/guest-option.so" -device isa-debugcon,iobase=0xe1,chardev=optelf \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -68,6 +73,8 @@ grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 
 grep -Fxq 'Rust and C compiled checksum for Wasm and ELF' "$work/log"
 sh book/src/examples/check-checksum.sh --compiler "$cli" "$work/checksum.wasm" "$work/libchecksum.so"
+grep -Fxq 'Checked the Option proof and linked the two-byte codec' "$work/log"
+check_option "$work/guest-option.so" "$work/guest-option.wasm"
 src=book/src/examples/add-two.sigmal
 "$cli" wasm32 addTwo 1 < "$src" > "$work/reference.wasm"
 "$cli" x86_64 addTwo 1 < "$src" > "$work/reference.so"

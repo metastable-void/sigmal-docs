@@ -1,0 +1,6 @@
+&{ ... } = .machine;
+step = \ (a : U32) -> U8 -> U32 = ^ eqWord a 0 {
+    True => widen;
+    False => \ (_ : U8) -> U32 = a;
+};
+foldBytes step 0

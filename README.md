@@ -36,6 +36,8 @@ The compiler checks two versions of Euclid’s algorithm. [One version](book/src
 
 The [generic addition example](book/src/design/running-compiler.md#selecting-a-local-addition-function) uses a local default to supply an implementation of `+`. The QEMU kernel compiles that example through both library interfaces, calls the generated x86-64 function and checks that `addTwo(40)` returns `42`.
 
+The [two-byte codec](book/src/design/option-wire.md#running-the-reference-compiler) proves that decoding a value after encoding it recovers the original. C and Wasm callers also check every possible byte pair, including malformed inputs the encoder never produces.
+
 Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words.
 
 ## Working on the specification

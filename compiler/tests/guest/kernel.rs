@@ -169,6 +169,49 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
     write(if target == Target::Wasm32 { 0xe4 } else { 0xe3 }, &image);
 }
 
+fn option(compiler: &Compiler, target: Target) {
+    let decode = compiler.check(b".words.decodePair").unwrap();
+    let encode = compiler.check(b".words.encodePair").unwrap();
+    let decoder = decode.object("decodePair", 2, target).unwrap();
+    let input = |key, bytes| LinkInput {
+        key,
+        bytes: Some(bytes),
+    };
+    // Only our own compiler and the C compiler building this kernel supply objects.
+    match target {
+        Target::X86_64 => {
+            let adapter = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/adapter.elf.o"));
+            let objects = [input("decode", &decoder), input("adapter", adapter)];
+            let binding = Export::new("encodePair", 1);
+            let image = unsafe { binding.link(&encode, target, &objects) }.unwrap();
+            write(0xe1, &image);
+        }
+        Target::Wasm32 => {
+            let encoder = encode.object("encodePair", 1, target).unwrap();
+            let adapter = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/adapter.wasm.o"));
+            let caller = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/caller.wasm.o"));
+            let objects = [
+                input("decode", &decoder),
+                input("encode", &encoder),
+                input("adapter", adapter),
+                input("caller", caller),
+            ];
+            let entry = compiler
+                .check(include_bytes!(
+                    "../../../book/src/examples/return-word.sigmal"
+                ))
+                .unwrap();
+            let binding = Export {
+                name: "runWire",
+                arity: 0,
+                import_u32: Some("runCaller"),
+            };
+            let image = unsafe { binding.link(&entry, target, &objects) }.unwrap();
+            write(0xe2, &image);
+        }
+    }
+}
+
 // The static runtime calls main after setting up TLS and C++ constructors.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
@@ -197,6 +240,29 @@ pub extern "C" fn main() -> i32 {
             include_bytes!("../../../book/src/examples/checksum-inputs.sigmal"),
         )
         .unwrap();
+    compiler
+        .add_unit(
+            "wireInputs",
+            include_bytes!("../../../book/src/examples/option-inputs.sigmal"),
+        )
+        .unwrap();
+    compiler
+        .add_unit(
+            "codec",
+            include_bytes!("../../../book/src/examples/option-codec.sigmal"),
+        )
+        .unwrap();
+    compiler
+        .add_unit(
+            "words",
+            include_bytes!("../../../book/src/examples/option-words.sigmal"),
+        )
+        .unwrap();
+    // A different tag for Some must fail at the corresponding proof arm.
+    let bad = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/bad-tag.sigmal"));
+    let error = compiler.check(bad).unwrap_err();
+    assert_eq!(error.kind, sigmal::ErrorKind::Invalid);
+    assert_eq!(&bad[error.span], b"Eq.Refl Out (ok (some b))");
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = mapped.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
@@ -221,7 +287,12 @@ pub extern "C" fn main() -> i32 {
         write(port, &bytes);
         external(&compiler, target, tag);
         checksum(&compiler, target, tag);
+        option(&compiler, target);
     }
+    write(
+        0xe9,
+        b"Checked the Option proof and linked the two-byte codec\n",
+    );
     write(0xe9, b"Rust and C compiled checksum for Wasm and ELF\n");
     write(
         0xe9,

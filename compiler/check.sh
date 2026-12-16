@@ -133,6 +133,9 @@ else
     done
 fi
 sh book/src/examples/check-checksum.sh --compiler "$cli"
+. ./compiler/tests/option.sh
+option_objects
+check_option
 "$cli" wasm32 pick 1 > "$work/pick.wasm" <<'EOF'
 &{ ... } = .machine;
 choose = \ (x : U32) -> U8 = ^ eqWord x 0 { False => 128; True => 255; };

@@ -151,6 +151,7 @@ pub const WIDEN: Id = 20;
 pub const BYTES: Id = 21;
 pub const MEMORY: Id = 22;
 pub const FOLD_BYTES: Id = 23;
+pub const LOW_BYTE: Id = 24;
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
 const NAT_ZERO: usize = 1;
@@ -228,6 +229,7 @@ impl Kernel {
             BYTES,
             MEMORY,
             FOLD_BYTES,
+            LOW_BYTE,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -242,6 +244,7 @@ impl Kernel {
             NAT_SYM => self.arrows(&[NAT], SYM),
             BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
             WIDEN => self.arrows(&[U8], U32),
+            LOW_BYTE => self.arrows(&[U32], U8),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -326,6 +329,11 @@ impl Kernel {
 
     pub fn apply(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
         self.step(depth)?;
+        if f == LOW_BYTE
+            && let Node::Word(n) = *self.get(arg)
+        {
+            return self.put(Node::Byte(n as u8));
+        }
         if f == WIDEN
             && let Node::Byte(n) = *self.get(arg)
         {

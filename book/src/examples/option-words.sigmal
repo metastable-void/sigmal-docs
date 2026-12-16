@@ -1,0 +1,35 @@
+&{ ... } = .wireInputs;
+&{ U32; widen; lowByte; wrapMul; wrapAdd; eqWord; ltWord; } = .machine;
+Wire = &{ tag : U8; payload : U8; };
+MaybeByte = Option U8;
+Out = Result MaybeByte Unit;
+codec : &{
+    encode : MaybeByte -> Wire;
+    decode : Wire -> Out;
+    roundTrip : \ (x : MaybeByte) -> Eq Out (.codec.decode (.codec.encode x)) (Result.Ok MaybeByte Unit x);
+} = .codec;
+
+decodePair = \ (tag : U32) (payload : U32) -> U32 =
+    ^ ltWord tag 256 {
+        False => 257;
+        True => ^ ltWord payload 256 {
+            False => 257;
+            True => ^ codec.decode (&{ tag = lowByte tag; payload = lowByte payload; }) {
+                Err(_) => 257;
+                Ok(value) => ^ value { None => 256; Some(b) => widen b; };
+            };
+        };
+    };
+encodePair = \ (value : U32) -> U32 =
+    ^ ltWord value 257 {
+        False => 65536;
+        True => {
+            x : MaybeByte = ^ eqWord value 256 {
+                True => Option.None U8;
+                False => Option.Some U8 (lowByte value);
+            };
+            pair = codec.encode x;
+            wrapAdd (wrapMul 256 (widen pair.tag)) (widen pair.payload)
+        };
+    };
+&{ decodePair = decodePair; encodePair = encodePair; }

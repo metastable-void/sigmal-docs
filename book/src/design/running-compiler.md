@@ -420,7 +420,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT and LLVM’s `llc` to test both builds. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc` and a Clang build that can target wasm32. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ### Building the compiler for glibc
 
@@ -542,7 +542,7 @@ target/release/sigmalc x86_64 checksum bytes --unit "$inputs" < "$src" > libchec
 
 The word `bytes` selects the calling convention. A native caller passes a `const uint8_t *` and a `size_t`. Wasm takes an offset and count as two `i32` values. The [one-page memory contract](compilation.md#a-memory-contract-for-the-checksum-fixture) gives the caller the upper 32 KiB. Keep every byte in the slice readable and unchanged until the call returns. A zero count permits a null native pointer or the Wasm end offset `65536`.
 
-When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice, with a constant `U32` seed. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. A match that selects a function to apply to the byte still fails during export. Checking the program reads no caller memory.
+When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice, with a constant `U32` seed. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. It can also [select the function](#choosing-a-function-while-reading-bytes) that receives the byte. Checking the program reads no caller memory.
 
 The generated loop tests the unsigned index before each read. It visits bytes in increasing order and returns the seed immediately on empty input. This adapter is for ordinary shared storage. It does not provide volatile device reads, validate the caller’s grant or retain a pointer after return.
 
@@ -556,9 +556,25 @@ All three Rust methods take the export name and target. Even the IR depends on t
 
 Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
 
+## Choosing a function while reading bytes
+
+This [fold](../examples/first-nonzero.sigmal) returns the first nonzero byte as a word. It returns zero if the input is empty or all its bytes are zero.
+
+```sigmal
+{{#include ../examples/first-nonzero.sigmal}}
+```
+
+When the accumulator is zero, the step picks `widen`. Otherwise it picks a function that ignores the next byte and returns the accumulator. For input `00 80 FF`, the successive results are `0`, `128` and `128`. This is a full fold. It does not promise to stop reading at the first nonzero byte.
+
+Run `target/release/sigmalc wasm32-ir first bytes < book/src/examples/first-nonzero.sigmal` to see how the compiler handles the choice. It applies both functions to the same byte and selects between two words. The output needs no function pointer. The same technique works for projecting a field from a selected record or matching on a selected constructor. The [two-byte codec](option-wire.md#running-the-reference-compiler) uses both.
+
+This transformation runs during code generation. It leaves kernel conversion and the checked proof unchanged. The compiler can evaluate both alternatives because the supported operations are pure and defined on all their inputs. The byte load remains inside the loop.
+
+Each intermediate type must be independent of the value being replaced. For example, if one branch needs a byte and the other needs a word, a second match on the same condition could supply an argument with the right dependent type. The checker can accept such a program. The current backend rejects that export because applying the same argument in both branches would be ill-typed. It can still compile a call whose condition reduces during checking. Repeatedly moving an operation into both arms can also exhaust the request’s step or node budget.
+
 ## Booting a Rust kernel in QEMU
 
-The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation and WABT.
+The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
 
 ```sh
 sh compiler/check-guest.sh
@@ -574,7 +590,9 @@ This test relies on a trusted function with the C signature `uint32_t addTwo(uin
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all six guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
+The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
+
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all eight guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -587,7 +605,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the six output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the eight output files on the host as well.
 
 ### What the kernel supplies
 
@@ -616,7 +634,7 @@ These limits describe this implementation. The [language specification](index.md
 | Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
-| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U8`, `U32` or `Bool`. The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
+| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [build binding](#linking-a-separately-compiled-function) can call one nullary function returning `U32`. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

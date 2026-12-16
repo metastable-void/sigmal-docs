@@ -41,7 +41,32 @@ cc -std=c11 -O2 check-option-wire.c codec.o -o check-wire
 
 For bare Wasm, compile the Rust file with `--target wasm32-unknown-unknown` and the C file with a freestanding wasm32 C compiler. Link both objects with `wasm-ld --no-entry --export=check_option_wire`. Calling that export must return zero. The C caller uses its own two-byte arrays in the instance’s linear memory.
 
-To check a Sigmal backend, run the same callers against exports built from the checked producer and an adapter with these grants. The Agda proof concerns the pure functions. The native and Wasm tests exercise concrete pointer, length, and result representations.
+The [reference compiler test](#running-the-reference-compiler) runs the same callers against exports built from the checked producer and an adapter with these grants. The Agda proof concerns the pure functions. The native and Wasm tests exercise concrete pointer, length, and result representations.
+
+## Running the reference compiler
+
+Run `sh compiler/check.sh --llvm` with the [embedded backend prerequisites](running-compiler.md#building-the-embedded-backends) and a Clang build that targets wasm32. Set `CLANG` to select the executable. The test uses the same [producer](../examples/option-codec.sigmal) and [C caller](../examples/check-option-wire.c) as the independent fixture below.
+
+The [resolver unit](../examples/option-inputs.sigmal) defines `Option`, `Result` and `Eq` with distinct nominal identities. It supplies the byte comparison by widening each operand and comparing two unsigned words. The [consumer](../examples/option-words.sigmal) specifies the expected signature of the codec and converts its results to words for the foreign callers.
+
+```sigmal
+{{#include ../examples/option-words.sigmal}}
+```
+
+The left side of the requested equality applies the exported decoder to the output of the exported encoder. Replacing the producer’s law with `Eq Out (ok x) (ok x)` still gives a valid proof in the producer. The consumer rejects the changed claim before it requests machine code. It also rejects a producer that proves the original claim and then exports a different encoder. The claim must hold at an unknown `x`, where the checker cannot yet reduce either function by choosing a constructor.
+
+The consumer makes two functions available to the [C adapter](../examples/option-adapter.c).
+
+| Function | Input | Result |
+| --- | --- | --- |
+| `decodePair` | A tag and payload as unsigned words | The decoder’s result code. Either input above 255 gives 257. |
+| `encodePair` | A payload from 0 to 255, or 256 for `None` | The tag times 256 plus the payload. Inputs above 256 give 65536, outside the two-byte range. |
+
+The adapter checks the length before reading either input byte. It checks for the out-of-range result before writing either output byte. Storing the tag first and the payload second fixes the byte order independently of native endianness. The Sigmal functions call the checked `encode` and `decode`. A [runtime choice](running-compiler.md#choosing-a-function-while-reading-bytes) of constructor or record reduces to selections on scalar values during emission.
+
+On x86-64 the host links the ordinary C caller against the generated shared library. For Wasm the [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/option.sh) supplies the C caller itself as a link input. The exported `runWire` returns its status through a [single imported call](running-compiler.md#linking-a-separately-compiled-function). The linked module has no imports.
+
+Both callers must accept exactly 257 of the 65,536 pairs. Changing the encoder’s tag for `Some` to 2 breaks the proof and produces no object. Accepting nonzero padding after tag zero preserves the proof, but both callers then return 1 for the first mismatch at `00 01`.
 
 ## Running the callers from the Sigmal source
 
@@ -59,7 +84,7 @@ Encoding `Some` with tag 2 and returning `ok none` from the last successful arm 
 
 The reader translates the normal forms of `encode` and `decode` to Rust and appends the adapter with the two C signatures above. With rustc 1.100.0, the C caller returned zero on x86-64 Linux and through the bare Wasm export, whose module has no imports. The script then changes the first `False => invalid;` to `False => ok none;`. The reader accepts this unit, because every encoded value still round-trips. Both callers return 1 at the pair `00 01`. The round-trip proof alone does not make the decoder reject extra encodings.
 
-This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. The reader compares first-order values under corresponding binders. It checks the proof’s motive and arms separately. Comparing functions or two stuck proof terms requires a more general checker. Checking this unit through the general reference frontend and the embedded backends remains an integration test.
+This reader handles byte numerals, annotated lambdas, records and projections, constructors of four known families, and matches with at most one binder per arm. It requires a one-argument definition for each export and a proof by an explicit match on the argument with the declared motive. It diagnoses a partially applied constructor in the scrutinee and an equality missing an endpoint. The reader compares first-order values under corresponding binders. It checks the proof’s motive and arms separately. Comparing functions or two stuck proof terms requires a more general checker. The [reference compiler](#running-the-reference-compiler) checks this producer with the same frontend it uses for other Sigmal programs.
 
 ### Checking the branches the encoder never reaches
 
