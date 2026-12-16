@@ -48,10 +48,11 @@ fn main() {
     println!("cargo:rerun-if-changed=native/adapter.cpp");
     let host = env::var("HOST").unwrap();
     let target = env::var("TARGET").unwrap();
+    let bare = target == "x86_64-unknown-none";
+    let musl = target == "x86_64-unknown-linux-musl";
     assert!(
-        host.starts_with("x86_64-unknown-linux-")
-            && (host == target || target == "x86_64-unknown-none"),
-        "build the LLVM backend on x86-64 Linux for the host or x86_64-unknown-none"
+        host.starts_with("x86_64-unknown-linux-") && (host == target || musl || bare),
+        "build the LLVM backend on x86-64 Linux for the host, x86_64-unknown-linux-musl or x86_64-unknown-none"
     );
 
     let config = env::var_os("LLVM_CONFIG").unwrap_or_else(|| "llvm-config-20".into());
@@ -60,6 +61,13 @@ fn main() {
         version.starts_with("20.1."),
         "expected LLVM 20.1, found {version}"
     );
+    if musl {
+        let triple = config_value(&config, "--host-target");
+        assert!(
+            triple.starts_with("x86_64-") && triple.ends_with("-linux-musl"),
+            "the compiler target {target} needs LLVM built for x86-64 musl, found {triple}"
+        );
+    }
     let bin = PathBuf::from(config_value(&config, "--bindir"));
     let lld = env::var_os("LLD_PREFIX").map_or_else(
         || PathBuf::from(config_value(&config, "--prefix")),
@@ -196,8 +204,8 @@ fn main() {
     ]));
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=sigmal_embedded");
-    if host == target {
-        if host.ends_with("-gnu") {
+    if !bare {
+        if musl || target.ends_with("-gnu") {
             let unwind = PathBuf::from(config_value(&cxx, "-print-file-name=libgcc_eh.a"));
             println!(
                 "cargo:rustc-link-search=native={}",

@@ -13,7 +13,7 @@ cargo build --locked --offline --release -p sigmal --features cli
 target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
 ```
 
-Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
+Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. On x86-64 Linux, a dynamically linked CLI uses the toolchain’s static `libgcc_eh.a` for unwinding. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
 
 ## Checking an identity proof
 
@@ -309,6 +309,8 @@ The last two commands use WABT with support for invoking a named export. The cal
 
 Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT and LLVM’s `llc` to test both builds. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all four versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
+### Building the compiler for glibc
+
 The dynamic GNU/Linux build still loads glibc’s separate math library and the ELF loader alongside `libc.so.6`. For a compiler with no shared dependencies on x86-64 GNU/Linux, build the host tools and archives with the static C runtime. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
 
 ```sh
@@ -318,7 +320,47 @@ RUSTFLAGS="-Ctarget-feature=+crt-static -Crelocation-model=static" \
 
 For a static C executable, link the caller with `libsigmal_c_api.a` from the same directory, followed by `-lm`. Use `cc -static -no-pie` to match the relocation model above. For a position-independent executable, use the ordinary hosted archive instead.
 
-Use matching native archives for the host C runtime. A compiler built with GNU archives can emit code for a musl target. Building the compiler itself for musl needs libraries built for musl.
+### Building the compiler for musl
+
+The GNU/Linux CLI can emit code for a musl target. To run the compiler itself on x86-64 musl, use LLVM, LLD, the C++ runtime and their dependencies built for x86-64 musl. The build checks LLVM’s host triple with `"$LLVM_CONFIG" --host-target`. It relies on you to supply matching LLD and runtime archives.
+
+On an x86-64 Linux build machine, install the Rust `x86_64-unknown-linux-musl` target. Set `CC` and `CXX` to the musl C and C++ drivers. Set `LLVM_CONFIG` and `LLD_PREFIX` as above. The build machine must be able to run the selected LLVM tools. Use native object archives or a toolchain that can read the archives’ link-time optimization data.
+
+```sh
+target=x86_64-unknown-linux-musl
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$CC"
+cargo build --locked --offline --release --workspace --all-features --target "$target"
+RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static" \
+    cargo build --locked --offline --release --workspace --all-features \
+    --target "$target" --target-dir target/dynamic
+```
+
+With the default target directory, the first Cargo command builds a static CLI under `target/x86_64-unknown-linux-musl/release/`. The second builds a dynamic CLI under `target/dynamic/x86_64-unknown-linux-musl/release/`. Each directory also contains the Rust library and the C archive.
+
+The dynamic CLI includes the static unwinder. Rust’s linker may still need to find the musl toolchain’s `libgcc_s` and `libgcc.a` at build time. If the cross toolchain keeps the GCC libraries outside the search path, add each missing directory with `-Lnative=...` in `RUSTFLAGS` before building.
+
+For a C caller, link the same unwinder after the compiler archive. This [example](../examples/compile-wasm.c) supplies the source in memory and writes the Wasm module to standard output before the callback returns.
+
+```c
+{{#include ../examples/compile-wasm.c}}
+```
+
+```sh
+unwind=$("$CXX" -print-file-name=libgcc_eh.a)
+src=book/src/examples/compile-wasm.c
+"$CC" -Icompiler/c-api "$src" "target/$target/release/libsigmal_c_api.a" \
+    "$unwind" -static -Wl,--no-dynamic-linker -o client-static
+"$CC" -Icompiler/c-api "$src" "target/dynamic/$target/release/libsigmal_c_api.a" \
+    "$unwind" -static-libgcc -o client-dynamic
+./client-static > static.wasm
+./client-dynamic > dynamic.wasm
+cmp static.wasm dynamic.wasm
+wasm-interp static.wasm -r answer
+```
+
+The last command prints `answer() => i32:42`.
+
+Run `sh compiler/check.sh --musl --release` on a machine that can run both builds. The script runs the backend checks and inspects the CLI, the example above and the C test client with `readelf`. The static programs must have no interpreter or shared dependencies. Each dynamic program must use the musl loader and list only musl libc. With the same LLVM and LLD build, the two CLIs must produce identical bytes for `addTwo` on both targets. Both builds of the C example must produce the same Wasm module for `answer`.
 
 ## Linking a separately compiled function
 

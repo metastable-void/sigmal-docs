@@ -4,6 +4,8 @@ Sigmal is a total formal language for systems programming. It aims for a minimal
 
 The [Rust reference compiler](compiler/) checks a subset of Sigmal and exposes Rust and C interfaces. It can compile functions on 32-bit unsigned integers to bare WebAssembly modules and x86-64 ELF shared libraries. The Rust library uses `core` and `alloc`. A [minimal Rust kernel in QEMU](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles source from memory through both the Rust and C interfaces and can [link a separately compiled function](book/src/design/running-compiler.md#linking-a-separately-compiled-function).
 
+On [x86-64 Linux with musl](book/src/design/running-compiler.md#building-the-compiler-for-musl), the static CLI has no shared dependencies. The dynamic CLI loads only musl libc. Both include LLVM and LLD when built with the `llvm` feature.
+
 In a Sigmal driver, the function that decodes a byte is pure. A program can prove a property of that decoder for every possible input. Reading the byte from a device requires an explicit capability, and the read happens when the target executes the operation. The same decoder can serve in the driver and in its proof.
 
 [Read the specification](https://www.sigmal.org/) or [browse the book on GitHub](book/src/SUMMARY.md).

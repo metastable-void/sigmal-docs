@@ -1,14 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-# Run from the workspace root. Pass --llvm to exercise both backends.
+# Run from the workspace root. --musl tests both backends with each runtime linkage.
 set -eu
 llvm=no
+musl=no
 profile=debug
 for flag do
     case "$flag" in
         --llvm) llvm=yes ;;
+        --musl) llvm=yes; musl=yes ;;
         --release) profile=release ;;
-        *) echo 'usage: sh compiler/check.sh [--llvm] [--release]' >&2; exit 2 ;;
+        *) echo 'usage: sh compiler/check.sh [--llvm | --musl] [--release]' >&2; exit 2 ;;
     esac
 done
 set --
@@ -32,7 +34,15 @@ case $(uname -s) in
     Darwin|FreeBSD|NetBSD|OpenBSD) host_libs="-lm -lpthread" ;;
     *) host_libs="-ldl -lm -lpthread" ;;
 esac
-bin=${CARGO_TARGET_DIR:-target}/$profile
+bin=${CARGO_TARGET_DIR:-target}
+if [ "$musl" = yes ]; then
+    target=x86_64-unknown-linux-musl
+    set -- "$@" --target "$target"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:-$cc}
+    unwind=$("${CXX:-c++}" -print-file-name=libgcc_eh.a)
+    bin=$bin/$target
+fi
+bin=$bin/$profile
 cli=$bin/sigmalc
 
 check_c() {
@@ -51,24 +61,77 @@ check_c() {
     )
 }
 
+check_musl() {
+    linkage=$1
+    shift
+    check_c -DTEST_LLVM "$unwind" "$@"
+    "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api book/src/examples/compile-wasm.c \
+        "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$unwind" "$@" -o "$work/example"
+    for image in "$cli" "$work/client" "$work/example"; do
+        LC_ALL=C readelf -ldW "$image" > "$work/dependencies"
+        if [ "$linkage" = static ]; then
+            if grep -E 'INTERP|NEEDED' "$work/dependencies"; then
+                echo "unexpected dynamic dependency in $image" >&2
+                exit 1
+            fi
+        else
+            if ! grep -q 'interpreter: .*/ld-musl-x86_64\.so\.1]' "$work/dependencies"; then
+                echo "missing musl interpreter in $image" >&2
+                exit 1
+            fi
+            libs=$(awk '/\(NEEDED\)/ {print $NF}' "$work/dependencies")
+            case $libs in
+                '[libc.so]'|'[libc.musl-x86_64.so.1]') ;;
+                *) echo "expected only musl libc in $image, found $libs" >&2; exit 1 ;;
+            esac
+        fi
+    done
+    PATH=/nonexistent "$work/example" > "$work/answer.$linkage"
+    test "$(wasm-interp "$work/answer.$linkage" -r answer)" = 'answer() => i32:42'
+    for t in wasm32 x86_64; do
+        PATH=/nonexistent "$cli" "$t" addTwo 1 < book/src/examples/add-two.sigmal > "$work/$t.$linkage"
+    done
+}
+
+if [ "$musl" = yes ]; then
+    (
+        export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static"
+        cargo build "$@" --locked --offline --workspace --all-features
+        sh compiler/tests/cli.sh "$cli"
+        check_musl dynamic -static-libgcc
+    )
+    export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
+fi
 cargo test "$@" --locked --offline --workspace --features cli
 cargo build "$@" --locked --offline --workspace --features cli
 sh compiler/tests/cli.sh "$cli"
-check_c
+if [ "$musl" = yes ]; then
+    check_c "$unwind" -static -Wl,--no-dynamic-linker
+else
+    check_c
+fi
 if [ "$llvm" != yes ]; then
     exit 0
 fi
 
 cargo test "$@" --locked --offline --workspace --all-features
 cargo build "$@" --locked --offline --workspace --all-features
-check_c -DTEST_LLVM -static-libgcc
-for image in "$cli" "$work/client"; do
-    readelf -d "$image" > "$work/dependencies"
-    if grep NEEDED "$work/dependencies" | grep -Ev '\[(libc\.so\.6|libm\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]'; then
-        echo "unbundled backend dependency in $image" >&2
-        exit 1
-    fi
-done
+if [ "$musl" = yes ]; then
+    check_musl static -static -Wl,--no-dynamic-linker
+    for t in wasm32 x86_64 answer; do
+        cmp "$work/$t.static" "$work/$t.dynamic"
+    done
+    echo 'Static and dynamic musl dependency and output checks passed.'
+else
+    check_c -DTEST_LLVM -static-libgcc
+    for image in "$cli" "$work/client"; do
+        readelf -d "$image" > "$work/dependencies"
+        if grep NEEDED "$work/dependencies" | grep -Ev '\[(libc\.so\.6|libm\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]'; then
+            echo "unbundled backend dependency in $image" >&2
+            exit 1
+        fi
+    done
+fi
 # llc supplies the symbol-free and wrong-width fixtures for the object checks.
 llvm_bin=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 printf '%s\n' '!<arch>' > "$work/empty.a"

@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use std::io::{self, Read, Write};
 
-// The CLI uses std. Keep its unwinder in the executable on GNU/Linux.
-#[cfg(all(feature = "llvm", target_env = "gnu"))]
-#[link(name = "gcc_eh", kind = "static")]
+// The Rust standard library can introduce unwind references after the
+// linker has scanned native libraries. Include the full static unwinder.
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    any(target_env = "gnu", target_env = "musl"),
+    not(target_feature = "crt-static")
+))]
+#[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
 const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
