@@ -173,8 +173,11 @@ The [pair counter](../examples/decrease-two.sigmal) uses the callback. It counts
 ```sh
 target/release/sigmalc check < book/src/examples/accessibility-clause.sigmal
 target/release/sigmalc check < book/src/examples/decrease-equivalence.sigmal
+target/release/sigmalc check < book/src/examples/proved-euclid.sigmal
 target/release/sigmalc ir countPairs 1 < book/src/examples/decrease-two.sigmal
 ```
+
+The [Euclidean algorithm](core/well-founded-recursion.md#euclids-algorithm) proves that each remainder is smaller than the current divisor. The last lines check `gcd 21 15 = 3` by reflexivity. Try changing the two occurrences of `3` on the proof line to `6`. The checker rejects the equality.
 
 Starting at `4`, the counter visits `2` and then `0`. The resulting function adds one twice. Change the last line to `count 5` for three additions. The [short-write example](effects.md#sending-the-remaining-bytes-after-a-short-write) uses the same rule when the next input is the suffix of a list.
 
@@ -526,7 +529,7 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. The resolver reads every input from the boot image.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 

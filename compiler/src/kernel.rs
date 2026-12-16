@@ -441,8 +441,8 @@ impl Kernel {
         self.rewrite(body, &BTreeMap::from([(var, arg)]), depth)
     }
 
-    // A cached result is valid only for one substitution. Entering a binder
-    // changes that substitution, even if the original term is shared.
+    // A cached result is valid only for one substitution. Renaming a
+    // binder changes that substitution, even if the original term is shared.
     pub fn rewrite(&mut self, id: Id, map: &BTreeMap<Id, Id>, depth: usize) -> Result<Id> {
         self.rebuild(id, map, &mut BTreeMap::new(), depth)
     }
@@ -453,6 +453,17 @@ impl Kernel {
         map: &BTreeMap<Id, Id>,
         memo: &mut BTreeMap<Id, Id>,
         depth: usize,
+    ) -> Result<Id> {
+        self.rebuild_node(id, map, memo, depth, false)
+    }
+
+    fn rebuild_node(
+        &mut self,
+        id: Id,
+        map: &BTreeMap<Id, Id>,
+        memo: &mut BTreeMap<Id, Id>,
+        depth: usize,
+        mut affected: bool,
     ) -> Result<Id> {
         self.step(depth)?;
         if let Some(&v) = map.get(&id).or_else(|| memo.get(&id)) {
@@ -480,10 +491,35 @@ impl Kernel {
                 self.put(Node::Constructor(family, index))?
             }
             Node::Lam { var, body } | Node::Bound(var, body) => {
-                let fresh = self.put(Node::Var)?;
-                let mut inner = map.clone();
-                inner.insert(var, fresh);
-                let body = self.rewrite(body, &inner, d)?;
+                // Nested branches can share a large open computation. Keep
+                // the same cache unless shadowing or capture forces a rename.
+                for &key in map.keys().rev() {
+                    if affected {
+                        break;
+                    }
+                    affected = self.mentions(id, key)?;
+                }
+                if !affected {
+                    memo.insert(id, id);
+                    return Ok(id);
+                }
+                let mut rename = map.contains_key(&var);
+                for &arg in map.values() {
+                    if rename {
+                        break;
+                    }
+                    rename = self.mentions(arg, var)?;
+                }
+                let (fresh, body) = if rename {
+                    let fresh = self.put(Node::Var)?;
+                    let mut inner = map.clone();
+                    inner.insert(var, fresh);
+                    (fresh, self.rewrite(body, &inner, d)?)
+                } else {
+                    // A free key in this lambda or level bound is also
+                    // free in its body. Don't scan the entire chain again.
+                    (var, self.rebuild_node(body, map, memo, d, true)?)
+                };
                 if matches!(self.get(id), Node::Lam { .. }) {
                     self.put(Node::Lam { var: fresh, body })?
                 } else {
@@ -712,6 +748,121 @@ mod tests {
             panic!("expected product")
         };
         assert!(matches!(k.get(result), Node::App(_, arg) if *arg == var));
+        Ok(())
+    }
+
+    #[test]
+    fn a_telescope_does_not_rescan_its_wide_result_at_each_binder() -> Result<()> {
+        let mut k = Kernel::new(Limits {
+            steps: 4096,
+            ..Limits::default()
+        })?;
+        let x = k.put(Node::Var)?;
+        let mut fields = alloc::vec![("value".into(), x)];
+        for i in 1..=512 {
+            fields.push((Symbol::Nat(i), k.natural(i)?));
+        }
+        let mut term = k.put(Node::Record(fields))?;
+        for _ in 0..60 {
+            let var = k.put(Node::Var)?;
+            term = k.put(Node::Lam { var, body: term })?;
+        }
+        let mut result = k.replace(term, x, ZERO, 0)?;
+        for _ in 0..60 {
+            let Node::Lam { body, .. } = *k.get(result) else {
+                panic!("expected a lambda")
+            };
+            result = body;
+        }
+        assert_eq!(k.project(result, &"value".into())?, ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn conversion_opens_both_sides_with_one_fresh_slot() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let f = k.put(Node::Var)?;
+        let x = k.put(Node::Var)?;
+        let outer = k.put(Node::Lam { var: x, body: f })?;
+        let inner = k.put(Node::Lam { var: x, body: x })?;
+        let second = k.replace(outer, f, inner, 0)?;
+        let a = k.put(Node::Var)?;
+        let b = k.put(Node::Var)?;
+        let binders = [(a, NAT), (b, NAT)];
+        let first = k.lambdas(&binders, a)?;
+        let last = k.lambdas(&binders, b)?;
+        assert!(k.equal(second, last, 0)? && k.equal(last, second, 0)?);
+        assert!(!k.equal(second, first, 0)? && !k.equal(first, second, 0)?);
+        let one = k.natural(1)?;
+        assert_eq!(k.specialize(second, &[ZERO, one], 0)?, one);
+        Ok(())
+    }
+
+    #[test]
+    fn an_inner_binder_does_not_scope_over_its_domain() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let body = k.put(Node::Lam { var: y, body: x })?;
+        let product = k.put(Node::Pi {
+            var: y,
+            domain: y,
+            result: y,
+        })?;
+        let fun = k.replace(body, x, product, 0)?;
+        let result = k.apply(fun, NAT, 0)?;
+        assert!(k.equal(result, product, 0)?);
+        assert!(k.mentions(result, y)?);
+
+        let level = k.max(x, y)?;
+        let bound = k.bound(y, level)?;
+        let changed = k.replace(bound, x, ZERO, 0)?;
+        let expected = k.bound(y, y)?;
+        assert!(k.equal(changed, expected, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_substitution_cannot_capture_a_free_argument() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let body = k.put(Node::App(x, y))?;
+        let fun = k.put(Node::Lam { var: y, body })?;
+        let result = k.replace(fun, x, y, 0)?;
+        assert!(k.mentions(result, y)?);
+        let call = k.apply(result, ZERO, 0)?;
+        assert!(matches!(k.get(call), Node::App(f, ZERO) if *f == y));
+
+        let level = k.max(x, y)?;
+        let bound = k.bound(y, level)?;
+        let open = k.replace(bound, x, y, 0)?;
+        assert!(k.mentions(open, y)?);
+        let closed = k.replace(open, y, ZERO, 0)?;
+        let expected = k.bound(y, y)?;
+        assert!(k.equal(closed, expected, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_lambda_bodies_respect_shadowing_in_a_simultaneous_substitution() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let f = k.put(Node::Var)?;
+        let body = k.put(Node::App(x, y))?;
+        let inside = k.put(Node::Lam { var: y, body })?;
+        let pair = k.put(Node::Record(alloc::vec![
+            ("outside".into(), body),
+            ("inside".into(), inside),
+        ]))?;
+        let result = k.rewrite(pair, &BTreeMap::from([(x, f), (y, ZERO)]), 0)?;
+        let outside = k.project(result, &"outside".into())?;
+        let inside = k.project(result, &"inside".into())?;
+        assert!(matches!(k.get(outside), Node::App(g, ZERO) if *g == f));
+        let one = k.natural(1)?;
+        let call = k.apply(inside, one, 0)?;
+        assert!(matches!(k.get(call), Node::App(g, arg) if *g == f && *arg == one));
         Ok(())
     }
 

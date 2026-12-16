@@ -59,6 +59,7 @@ cat "$work/log"
 test "$status" -eq 85
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
+grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
 grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"

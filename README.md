@@ -32,7 +32,7 @@ target/debug/sigmalc check < book/src/examples/zero-left.sigmal
 target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
 ```
 
-The compiler also checks [Euclid’s algorithm](book/src/examples/bounded-euclid.sigmal). A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses it to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
+The compiler checks two versions of Euclid’s algorithm. [One version](book/src/examples/proved-euclid.sigmal) proves that each remainder is smaller than its divisor. The [other](book/src/examples/bounded-euclid.sigmal) bounds the number of steps in advance. A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses the second version to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
 
 The [generic addition example](book/src/design/running-compiler.md#selecting-a-local-addition-function) uses a local default to supply an implementation of `+`. The QEMU kernel compiles that example through both library interfaces, calls the generated x86-64 function and checks that `addTwo(40)` returns `42`.
 

@@ -73,6 +73,8 @@ cmp "$tmp/map.ll" "$tmp/direct.ll"
     < book/src/examples/two-offers.sigmal > "$tmp/handled.ll"
 cmp "$tmp/handled.ll" "$tmp/direct.ll"
 "$cli" check < book/src/examples/accessibility-clause.sigmal
+"$cli" check < book/src/examples/decrease-equivalence.sigmal
+"$cli" check < book/src/examples/proved-euclid.sigmal
 "$cli" ir addTwo 1 < book/src/examples/decrease-two.sigmal > "$tmp/decrease.ll"
 cmp "$tmp/decrease.ll" "$tmp/direct.ll"
 "$cli" check --unit io=book/src/examples/write-types.sigmal \

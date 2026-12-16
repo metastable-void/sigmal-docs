@@ -69,19 +69,15 @@ The counter supplies `(certs n).here` as its certificate. Its step receives the 
 
 ## Euclid’s algorithm
 
-Assume `accessible b` supplies accessibility for strict less-than on `Nat`. Let `divide a b` return `None` at zero divisor and `Some r` otherwise. Its record contains `r.value`, the remainder of dividing `a` by `b`, and `r.smaller`, evidence that the remainder is less than `b`.
+The [complete Sigmal example](../../examples/proved-euclid.sigmal) defines `accessible b` for strict less-than on `Nat`. It also defines `divide a b`, which returns `None` at zero divisor and `Some r` otherwise. The record contains `r.value`, the remainder of dividing `a` by `b`, and `r.smaller`, evidence that the remainder is less than `b`.
 
 ```sigmal
-gcdAt = \ (b : Nat) ^ (down = accessible b) -> Nat -> Nat =
-    \ (a : Nat) -> Nat = ^ divide a b {
-        None => a;
-        Some(r) => down r.value r.smaller b;
-    };
-gcd = \ (a : Nat) (b : Nat) -> Nat = gcdAt b a;
-gcd 21 15
+{{#include ../../examples/proved-euclid.sigmal:gcd}}
 ```
 
 Here `down r.value r.smaller` returns a function that takes the next dividend. Calling it with `b` takes the next step. The divisors are 15, 6, 3, and 0, giving result 3. Replacing `r.value` with `b` in the call would require evidence that `b < b`. The stored proof has the wrong type. An abstract user comparison returning a Boolean supplies no such proof either.
+
+The Sigmal example uses the same observation twice. If `y < S k`, either `y` is `k` or `y < k`. To build the accessibility witness for `S k`, use the witness for `k` in the first case and one of its children in the second. To increment a remainder modulo `S k`, reset `y` to zero in the first case. In the second, `y < k` proves that `S y < S k`. The final `Eq.Refl` checks the result for these inputs. [Run the example](../running-compiler.md#using-a-decrease-proof)
 
 The [standalone Agda fixture](../../examples/WellFounded.agda) checks the library expansion, constructs the accessibility and remainder witnesses, and reduces `gcd 21 15` and `gcd 21 0` by reflexivity. Run `agda --no-libraries WellFounded.agda` in a scratch directory containing the fixture.
 

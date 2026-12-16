@@ -208,3 +208,26 @@ fn short_writes_keep_exactly_the_unconsumed_suffix() {
         ErrorKind::Invalid
     );
 }
+
+#[test]
+fn euclid_recurses_on_a_proved_remainder() {
+    let src = include_str!("../../book/src/examples/proved-euclid.sigmal");
+    let (header, _) = src.split_once("result = gcd 21 15;").unwrap();
+    assert_eq!(check(src).as_nat(), Some(3));
+    for (a, b, result) in [
+        (0, 0, 0),
+        (21, 0, 21),
+        (0, 15, 15),
+        (15, 15, 15),
+        (8, 4, 4),
+        (1, 5, 1),
+        (12, 18, 6),
+        (34, 21, 1),
+    ] {
+        let src = format!("{header}gcd {a} {b}");
+        assert_eq!(check(&src).as_nat(), Some(result), "{a}, {b}");
+    }
+    reject(&src.replace("3 = Eq.Refl 3", "6 = Eq.Refl 6"));
+    reject(&src.replace("down r.value r.smaller", "down b r.smaller"));
+    reject(&src.replace("down r.value r.smaller", "down (S r.value) r.smaller"));
+}

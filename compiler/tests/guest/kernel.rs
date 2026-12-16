@@ -88,6 +88,12 @@ fn check_examples() -> sigmal::Checked {
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
     compiler.check(example!("write-suffix")).unwrap();
     write(0xe9, b"Short write proved the remaining suffix is [42]\n");
+    let gcd = compiler.check(example!("proved-euclid")).unwrap();
+    assert_eq!(gcd.as_nat(), Some(3));
+    write(
+        0xe9,
+        b"Euclid computed gcd(21, 15) = 3 with a decrease proof\n",
+    );
     compiler.check(b".addTwo").unwrap()
 }
 
