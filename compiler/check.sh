@@ -79,6 +79,17 @@ for x in $words; do
 done
 "$cli" x86_64 compare 2 < "$src" > "$work/libcompare.so"
 
+set -- --unit vector=book/src/examples/vector-family.sigmal --unit left=book/src/examples/fold-left.sigmal
+"$cli" wasm32 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/digits.wasm"
+wasm-validate "$work/digits.wasm"
+for pair in 4:42 0:2 4294967295:4294967288; do
+    input=${pair%:*}
+    output=${pair#*:}
+    result=$(wasm-interp "$work/digits.wasm" -r append -a "i32:$input" -a i32:2)
+    test "$result" = "append(i32:$input, i32:2) => i32:$output"
+done
+"$cli" x86_64 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/libdigits.so"
+
 for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal; do
     set --
     if [ "$src" = book/src/examples/counted-add.sigmal ]; then
@@ -93,7 +104,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sig
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
     "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
-    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -o "$work/call"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

@@ -20,12 +20,13 @@ pub(super) fn body_of(mut e: &Expr) -> &Expr {
 pub(super) struct Definition {
     pub name: String,
     pub marker: Item,
-    binders: Vec<(Id, Id)>,
-    result: Id,
+    pub binders: Vec<(Id, Id)>,
+    pub result: Id,
 }
 
 pub(super) struct Recursion {
     pub definition: Definition,
+    pub fixed: Option<usize>,
     pub answers: Vec<(Id, Id)>,
 }
 
@@ -59,12 +60,10 @@ impl Checker<'_> {
             expr = inner;
         };
         let ty = self.kernel.products(&binders, result)?;
-        let subject = binders.last().unwrap().0;
+        // A defining match owns the name in its arms even if this version
+        // cannot yet elaborate a recursive call with its particular header.
         let item = if let Some(name) = name
-            && let Form::Match(input, None, _) = &body.kind
-            && let Form::Var(key) = &input.kind
-            && scope.get(key).is_some_and(|v| v.value == subject)
-            && !self.kernel.mentions(result, subject)?
+            && matches!(body.kind, Form::Match(..))
         {
             let definition = Definition {
                 name: name.into(),
@@ -75,7 +74,14 @@ impl Checker<'_> {
                 binders: binders.clone(),
                 result,
             };
-            self.cases(body, &mut scope, Some(result), depth, Some(definition))?
+            let item = self.cases(body, &mut scope, Some(result), depth, Some(definition))?;
+            if !self.kernel.equal(item.ty, result, 0)? {
+                return Err(Diagnostic::new(
+                    body.span.clone(),
+                    "match does not have the declared result type",
+                ));
+            }
+            item
         } else {
             self.term(body, &mut scope, Some(result), depth)?
         };
@@ -114,6 +120,14 @@ impl Checker<'_> {
         else {
             return Ok(None);
         };
+        let Some(fixed) = call.fixed else {
+            return Err(Diagnostic {
+                span: expr.span.clone(),
+                ..Diagnostic::unsupported(
+                    "recursive calls need a match on the final parameter, with its indices just before it and a fixed result type",
+                )
+            });
+        };
         if args.len() > call.definition.binders.len() {
             return Ok(None);
         }
@@ -127,29 +141,40 @@ impl Checker<'_> {
         // might later discard by beta reduction or an unused local binding.
         let answers = call.answers.clone();
         let definition = call.definition.clone();
-        for (i, (arg, &(slot, ty))) in args.into_iter().rev().zip(&definition.binders).enumerate() {
-            let value = self.term(arg, env, Some(ty), depth)?.value;
-            if i + 1 == definition.binders.len() {
-                for (child, answer) in answers {
-                    if self.kernel.equal(value, child, 0)? {
-                        return Ok(Some(Item {
-                            value: answer,
-                            ty: definition.result,
-                        }));
-                    }
-                }
+        let mut supplied = BTreeMap::new();
+        // The source spine has the last argument first. Keep it aside until
+        // the earlier arguments determine the expected family instance.
+        let (arg, prefix) = args.split_first().unwrap();
+        for (i, (actual, &(var, domain))) in
+            prefix.iter().rev().zip(&definition.binders).enumerate()
+        {
+            let ty = self.kernel.rewrite(domain, &supplied, 0)?;
+            let value = self.term(actual, env, Some(ty), depth)?.value;
+            if i < fixed && !self.kernel.equal(value, var, 0)? {
                 return Err(Diagnostic::new(
-                    arg.span.clone(),
-                    "recursive argument must be a direct child",
-                ));
-            }
-            if !self.kernel.equal(value, slot, 0)? {
-                return Err(Diagnostic::new(
-                    arg.span.clone(),
+                    actual.span.clone(),
                     "recursive call changes a fixed argument",
                 ));
             }
+            supplied.insert(var, value);
         }
-        unreachable!()
+        // Simultaneous substitution keeps free occurrences of later header
+        // variables in actual arguments intact. The child must check at the
+        // instance determined by the supplied indices.
+        let domain = definition.binders.last().unwrap().1;
+        let expected = self.kernel.rewrite(domain, &supplied, 0)?;
+        let value = self.term(arg, env, Some(expected), depth)?.value;
+        for (child, answer) in answers {
+            if self.kernel.equal(value, child, 0)? {
+                return Ok(Some(Item {
+                    value: answer,
+                    ty: definition.result,
+                }));
+            }
+        }
+        Err(Diagnostic::new(
+            arg.span.clone(),
+            "recursive argument must be a direct child",
+        ))
     }
 }

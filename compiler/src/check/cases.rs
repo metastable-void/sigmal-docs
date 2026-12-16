@@ -202,6 +202,35 @@ impl Checker<'_> {
         Ok(Item { value, ty })
     }
 
+    // The last parameters of a fold are exactly the index variables followed
+    // by the value. No fixed argument or result may change as we descend.
+    fn fold_header(&mut self, f: &Definition, family: &Instance) -> Result<Option<usize>> {
+        let (params, indices) = family.args.split_at(family.parameters);
+        let Some((subject, prefix)) = f.binders.split_last() else {
+            return Ok(None);
+        };
+        let Some(fixed) = prefix.len().checked_sub(indices.len()) else {
+            return Ok(None);
+        };
+        if subject.0 != family.input.value
+            || self.kernel.mentions(f.result, subject.0)?
+            || !prefix[fixed..].iter().map(|(var, _)| var).eq(indices)
+        {
+            return Ok(None);
+        }
+        for &index in indices {
+            if self.kernel.mentions(f.result, index)? || self.kernel.mentions(family.head, index)? {
+                return Ok(None);
+            }
+            for &param in params {
+                if self.kernel.mentions(param, index)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(fixed))
+    }
+
     pub(super) fn cases(
         &mut self,
         expr: &Expr,
@@ -215,7 +244,12 @@ impl Checker<'_> {
         };
         let input = self.term(subject, env, None, depth)?;
         let family = self.instance(input)?;
-        let definition = definition.filter(|_| family.parameters == family.args.len());
+        let fixed = match &definition {
+            Some(f) if motive.is_none() && matches!(subject.kind, Form::Var(_)) => {
+                self.fold_header(f, &family)?
+            }
+            _ => None,
+        };
         let def = self.kernel.family(family.head)?;
         let mut ordered = alloc::vec![None; def.constructors.len()];
         for arm in arms {
@@ -263,11 +297,17 @@ impl Checker<'_> {
             };
             let mut answers = Vec::new();
             let item = if let Some(f) = &definition {
-                for i in self.kernel.direct_children(input.ty, index)? {
-                    answers.push((pattern.vars[i], self.kernel.put(Node::Var)?));
+                if fixed.is_some() {
+                    for child in self
+                        .kernel
+                        .direct_children(input.ty, index, &pattern.vars, 0)?
+                    {
+                        answers.push((child.value, self.kernel.put(Node::Var)?));
+                    }
                 }
                 self.recursion.push(Recursion {
                     definition: f.clone(),
+                    fixed,
                     answers: answers.clone(),
                 });
                 let item = self.term(&arm.body, &mut scope, target, depth);
@@ -305,9 +345,16 @@ impl Checker<'_> {
             if recursive {
                 // Each unfolding sees its own constructor, even when an arm
                 // refers to the original parameter by name.
-                body = self
-                    .kernel
-                    .replace(body, input.value, pattern.constructor.value, 0)?;
+                let (_, args) = self.kernel.spine(pattern.constructor.ty)?;
+                let mut map = BTreeMap::from([(input.value, pattern.constructor.value)]);
+                let uniform = family.parameters;
+                map.extend(
+                    family.args[uniform..]
+                        .iter()
+                        .copied()
+                        .zip(args[uniform..].iter().copied()),
+                );
+                body = self.kernel.rewrite(body, &map, 0)?;
                 pattern
                     .vars
                     .extend(answers.into_iter().map(|(_, answer)| answer));

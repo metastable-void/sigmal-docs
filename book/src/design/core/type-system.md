@@ -183,14 +183,10 @@ A constructor can also store a family of children in a record. In [`Free Op A`](
 
 #### A recursive call in a match arm
 
-A named function can use its own name in a constructor arm to refer to the recursive result for a child. For example, this right fold keeps its element type, accumulator type, combining function, and seed fixed. It recurses on the tail of the vector.
+A named function can use its own name in a constructor arm to refer to the recursive result for a child. For example, this [right fold](../../examples/fold-right.sigmal) imports the vector family as `.vector`. It keeps its element type, accumulator type, combining function, and seed fixed. It recurses on the tail of the vector.
 
 ```sigmal
-fold = \ (A : $ { 0 }) (B : $ { 0 }) (step : A -> B -> B)
-          (seed : B) (n : Nat) (xs : Vec A n) -> B = ^ xs {
-    Nil => seed;
-    Cons(k, x, tail) => step x (fold A B step seed k tail);
-};
+{{#include ../../examples/fold-right.sigmal}}
 ```
 
 Check the function's annotated header first. In its defining match, use the type of the scrutinee to obtain the family and its parameters. Abstract the scrutinee and its indices in the result type to form the motive. Here the motive is `λ n xs. B`. In each arm, introduce the constructor fields and the [recursive hypotheses generated for that constructor](kernel-inductives.md#generating-the-branch-hypotheses).
@@ -205,16 +201,10 @@ After elaboration, the right-hand side contains only the checked recursor, its a
 
 #### A recursive call with a changing accumulator
 
-For a left fold, let recursion on the vector return a function that accepts the current accumulator. All arguments before the vector's index stay fixed. With `Vec` and its constructors as above, the following compile unit returns the fold.
+For a left fold, let recursion on the vector return a function that accepts the current accumulator. All arguments before the vector's index stay fixed. The [left fold](../../examples/fold-left.sigmal) imports the same vector family. [Run the fold with two runtime arguments](../running-compiler.md#folding-a-vector-of-runtime-arguments).
 
 ```sigmal
-foldFrom = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
-             (n : Nat) (xs : Vec A n) -> B -> B = ^ xs {
-    Nil => \ (acc : B) -> B = acc;
-    Cons(k, x, tail) => \ (acc : B) -> B =
-        foldFrom A B step k tail (step acc x);
-};
-foldFrom
+{{#include ../../examples/fold-left.sigmal}}
 ```
 
 Here the motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`. Replace the prefix `foldFrom A B step k tail` with that hypothesis. The remaining application becomes `ih (step acc x)`. The accumulator can change freely within its type. Moving the call back to the parent `xs` still fails the structural check, even inside the lambda. For elements `a` then `b`, applying the result to `seed` reduces to `step (step seed a) b`. The empty vector returns `seed`. [Ordered folds](../collections.md#ordered-folds)

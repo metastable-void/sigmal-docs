@@ -1,0 +1,9 @@
+Nat = .std.core.Nat;
+Vec = .vector;
+foldFrom = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+             (n : Nat) (xs : Vec A n) -> B -> B = ^ xs {
+    Nil => \ (acc : B) -> B = acc;
+    Cons(k, x, tail) => \ (acc : B) -> B =
+        foldFrom A B step k tail (step acc x);
+};
+foldFrom

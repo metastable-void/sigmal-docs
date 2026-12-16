@@ -163,3 +163,48 @@ fn nested_recursion_keeps_the_two_sets_of_answers_separate() {
     reject(&src.replace("go j", "go p"));
     reject(&src.replace("f k p", "f k n"));
 }
+
+#[test]
+fn defining_name_shadows_an_outer_binding_even_in_unsupported_shapes() {
+    let src = r"N = .std.core.Nat;
+        P = \ (_ : N) -> $ { 0 } = N;
+        f = \ (x : N) -> N = 99;
+        { f = \ (n : N) -> N = ^ n : P { Zero => 0; S(i) => f i; }; f 1 }";
+    assert_eq!(
+        Compiler::new().check(src.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(nat(&src.replace("S(i) => f i", "S(i) => i")), 0);
+    assert_eq!(nat(&src.replace("n : P", "n")), 0);
+    reject(
+        &src.replace("-> N = ^ n", "-> $ { 0 } = ^ n")
+            .replace("S(i) => f i", "S(i) => i"),
+    );
+    let dependent = r"N = .std.core.Nat;
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => .std.core.Bool; };
+        f = \ (n : N) -> Pick n = ^ n : Pick { Zero => 0; S(_) => .std.core.Bool.True; };
+        { f = \ (n : N) -> Pick n = ^ n { Zero => f n; S(_) => f n; }; f 0 }";
+    assert_eq!(
+        Compiler::new()
+            .check(dependent.as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn recursive_names_cannot_escape_through_records_or_inner_functions() {
+    for body in [
+        r"{ _ = &{ leak = count; }; i }",
+        r"{ _ = \ (x : Nat) -> Nat -> Nat = count x; i }",
+        r"{ t = count k {}; i }",
+    ] {
+        reject(&PRE.replace("count k i", body));
+    }
+    let src = format!("{PRE} count 1 200");
+    assert_eq!(
+        Compiler::new().check(src.as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}

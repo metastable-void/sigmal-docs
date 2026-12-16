@@ -291,11 +291,10 @@ impl Kernel {
             .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
         let mut body = self.specialize(branch, &fields, depth + 1)?;
         if elim.recursive {
-            for position in self.direct_children(elim.family, index)? {
-                let child = *fields
-                    .get(position)
-                    .ok_or_else(|| Diagnostic::new(0..0, "missing recursive child"))?;
-                let answer = self.cases(child, elim.clone(), depth + 1)?;
+            for child in self.direct_children(elim.family, index, &fields, depth + 1)? {
+                let mut child_elim = elim.clone();
+                child_elim.family = child.ty;
+                let answer = self.cases(child.value, child_elim, depth + 1)?;
                 body = self.apply(body, answer, depth + 1)?;
             }
         }
@@ -437,7 +436,11 @@ impl Kernel {
                 if !elim.recursive
                     && let Some((index, fields)) = self.select_arm(subject)?
                 {
-                    let branch = self.rebuild(elim.arms[index], map, memo, d)?;
+                    let branch = *elim
+                        .arms
+                        .get(index)
+                        .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+                    let branch = self.rebuild(branch, map, memo, d)?;
                     self.specialize(branch, &fields, d)?
                 } else {
                     // A child can take another arm. Substitute the fixed arguments

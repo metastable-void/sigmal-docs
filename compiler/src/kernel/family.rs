@@ -92,19 +92,36 @@ impl Kernel {
 
     // Classify children in the declaration, before substitution can make an
     // ordinary field's type look like the family being eliminated.
-    pub fn direct_children(&mut self, instance: Id, index: usize) -> Result<Vec<usize>> {
-        let (head, _) = self.spine(instance)?;
+    pub fn direct_children(
+        &mut self,
+        instance: Id,
+        index: usize,
+        fields: &[Id],
+        depth: usize,
+    ) -> Result<Vec<Item>> {
+        let (head, args) = self.spine(instance)?;
         let def = self.family(head)?;
         let (binder, parameters) = (def.self_var, def.parameters);
         let mut signature = def.constructors[index].1;
         let mut children = Vec::new();
-        let mut position = 0;
-        while let Node::Pi { domain, result, .. } = *self.get(signature) {
-            self.step(0)?;
+        let mut map = BTreeMap::from([(binder, head)]);
+        // Track actual arguments in telescope order. A recursive field may
+        // have different indices from the parent, even in a neutral result.
+        for (position, &value) in args[..parameters].iter().chain(fields).enumerate() {
+            self.step(depth)?;
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *self.get(signature)
+            else {
+                return Err(Diagnostic::new(0..0, "invalid constructor arity"));
+            };
             if position >= parameters && self.spine(domain)?.0 == binder {
-                children.push(position - parameters);
+                let ty = self.rewrite(domain, &map, depth)?;
+                children.push(Item { value, ty });
             }
-            position += 1;
+            map.insert(var, value);
             signature = result;
         }
         Ok(children)

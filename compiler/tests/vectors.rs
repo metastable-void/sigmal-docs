@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind};
+
+const RIGHT: &str = include_str!("../../book/src/examples/fold-right.sigmal");
+const LEFT: &str = include_str!("../../book/src/examples/fold-left.sigmal");
+const DIGITS: &str = include_str!("../../book/src/examples/fold-digits.sigmal");
+
+fn vectors() -> Compiler {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "vector",
+        include_bytes!("../../book/src/examples/vector-family.sigmal"),
+    )
+    .unwrap();
+    c.add_unit("left", LEFT.as_bytes()).unwrap();
+    c.add_unit("right", RIGHT.as_bytes()).unwrap();
+    c.add_unit("digits", DIGITS.as_bytes()).unwrap();
+    c
+}
+
+fn reject(src: &str) {
+    let e = vectors().check(src.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid, "{src}\n{e}");
+    assert!(e.span.end > e.span.start && e.span.end <= src.len(), "{e}");
+}
+
+#[test]
+fn the_two_book_folds_keep_argument_order() {
+    let c = vectors();
+    for (x, y) in [(0, 0), (4, 2), (9, 8), (u32::MAX, 1)] {
+        let src = format!(".digits {x} {y}");
+        let checked = c.check(src.as_bytes()).unwrap();
+        assert_eq!(checked.as_u32(), Some(x.wrapping_mul(10).wrapping_add(y)));
+    }
+    let ir = c
+        .check(DIGITS.as_bytes())
+        .unwrap()
+        .llvm_ir("append", 2)
+        .unwrap();
+    assert_eq!(ir.matches("mul i32").count(), 1);
+    assert!(ir.contains("add i32") && !ir.contains("call "));
+    let source = r"V = .vector;
+        W = .machine.U32;
+        minus = .machine.wrapSub;
+        nil = V.Nil W;
+        cons = V.Cons W;
+        xs = cons 1 7 (cons 0 2 nil);
+        ";
+    for (expr, value) in [
+        (".right W W minus 1 2 xs", 6),
+        (".left W W minus 2 xs 1", 1u32.wrapping_sub(9)),
+        (".left W W minus 0 nil 42", 42),
+        (".right W W minus 42 0 nil", 42),
+    ] {
+        let checked = c.check(format!("{source} {expr}").as_bytes()).unwrap();
+        assert_eq!(checked.as_u32(), Some(value), "{expr}");
+    }
+}
+
+#[test]
+fn indices_and_their_children_travel_together() {
+    for bad in [
+        "n xs",
+        "n tail",
+        "k xs",
+        "(Nat.S k) tail",
+        "k ((Vec A).Nil)",
+    ] {
+        reject(&RIGHT.replace("seed k tail", &format!("seed {bad}")));
+    }
+    reject(&LEFT.replace("step k tail", "step n xs"));
+    reject(&RIGHT.replace(
+        "fold A B step seed k tail",
+        "fold A B step (step x seed) k tail",
+    ));
+    let alias = RIGHT.replace(
+        "step x (fold A B step seed k tail)",
+        "{ m = k; rest = tail; step x (fold A B step seed m rest) }",
+    );
+    vectors().check(alias.as_bytes()).unwrap();
+}
+
+#[test]
+fn a_child_keeps_its_index_in_an_open_recursive_result() {
+    let src = r"Nat = .std.core.Nat;
+        V = .vector;
+        Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+        walk = \ (n : Nat) (xs : V Nat n) -> Nat = ^ xs {
+            Nil => n;
+            Cons(k, _, tail) => walk k tail;
+        };
+        step = \ (k : Nat) (tail : V Nat k) ->
+            Eq (walk (Nat.S k) (V.Cons Nat k 42 tail)) (walk k tail)
+            = Eq.Refl (walk k tail);
+        walk 1 (V.Cons Nat 0 7 (V.Nil Nat))";
+    assert_eq!(vectors().check(src.as_bytes()).unwrap().as_nat(), Some(0));
+    reject(&src.replace("walk k tail;", "walk n tail;"));
+    reject(&src.replace("walk k tail;", "walk (Nat.S k) xs;"));
+    reject(&src.replace("walk k tail;", "walk 0 (V.Nil Nat);"));
+}
+
+#[test]
+fn a_child_can_shadow_the_header_index_and_subject() {
+    let renamed = RIGHT
+        .replace("Cons(k, x, tail)", "Cons(n, x, xs)")
+        .replace("seed k tail", "seed n xs");
+    vectors().check(renamed.as_bytes()).unwrap();
+    let discarded = RIGHT.replace(
+        "step x (fold A B step seed k tail)",
+        "{ _ = fold A B step seed n xs; seed }",
+    );
+    reject(&discarded);
+}
+
+#[test]
+fn a_specialized_length_cannot_pick_up_an_outer_fold() {
+    let src = r"N = .std.core.Nat;
+        V = .vector;
+        f = \ (n : N) (xs : V N (N.S n)) -> N = 99;
+        { f = \ (n : N) (xs : V N (N.S n)) -> N = ^ xs {
+            Nil => 0; Cons(_, _, _) => f n xs;
+        }; f }";
+    let c = vectors();
+    assert_eq!(
+        c.check(src.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    c.check(src.replace("=> f n xs", "=> n").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn two_indices_change_together_in_a_recursive_arm() {
+    let src = r"N = .std.core.Nat;
+        Grid = \ (i : N) (j : N) -> $ { 0 } = #{
+            Start : Grid 0 1;
+            Turn : \ (x : N) (y : N) (tail : Grid x y) -> Grid y (N.S x);
+        };
+        walk = \ (i : N) (j : N) (g : Grid i j) -> N = ^ g {
+            Start => j;
+            Turn(x, y, tail) => walk x y tail;
+        };
+        walk 1 2 (Grid.Turn 1 1 (Grid.Turn 0 1 Grid.Start))";
+    assert_eq!(vectors().check(src.as_bytes()).unwrap().as_nat(), Some(1));
+    reject(&src.replace("walk x y tail", "walk y x tail"));
+    reject(&src.replace("walk x y tail", "walk i j g"));
+    reject(&src.replace("walk x y tail", "walk x y g"));
+}

@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+Vec = .vector;
+&{ U32; wrapAdd; wrapMul; } = .machine;
+append = \ (a : U32) (b : U32) -> U32 = wrapAdd (wrapMul 10 a) b;
+cons = (Vec U32).Cons;
+nil = (Vec U32).Nil;
+\ (x : U32) (y : U32) -> U32 =
+    .left U32 U32 append 2 (cons 1 x (cons 0 y nil)) 0
