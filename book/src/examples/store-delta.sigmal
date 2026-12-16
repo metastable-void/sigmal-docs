@@ -1,0 +1,10 @@
+&{ Unit; } = .std.core.prelude;
+&{ U8; U32; widen; wrapSub; } = .machine;
+\ (R : $ { 0 }) (done : U32 -> R) (ram : &{
+    load : U32 -> (U8 -> R) -> R;
+    store : U32 -> U8 -> (Unit -> R) -> R;
+}) -> R =
+    ram.load 4 \ (before : U8) -> R =
+    ram.store 0 42 \ (_ : Unit) -> R =
+    ram.load 4 \ (after : U8) -> R =
+    done (wrapSub (widen after) (widen before))

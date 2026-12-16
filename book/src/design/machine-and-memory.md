@@ -153,6 +153,40 @@ A pure model can represent the device as a queue. Each read removes its head and
 
 An [operating system](operating-systems.md) may supply mappings or enforce access permissions on a hosted target. A machine address alone does not grant a program access to an OS service.
 
+### Checking both observations in Sigmal
+
+Two small programs can use the same interface for a model and a target implementation. Each takes a result type `R`, a function that receives the final word, and a record of operations. The record determines how each operation supplies an answer to the rest of the program.
+
+The [RAM program](../examples/store-delta.sigmal) computes the difference between two reads of byte 4. Its store uses offset zero in a second view. The offset is relative to that view, so the caller can choose whether the store changes byte 4.
+
+```sigmal
+{{#include ../examples/store-delta.sigmal}}
+```
+
+The [device program](../examples/read-second.sigmal) binds one read operation and uses it twice. Only the second word reaches `done`.
+
+```sigmal
+{{#include ../examples/read-second.sigmal}}
+```
+
+The [proof unit](../examples/machine-proof.sigmal) interprets both programs as functions on explicit state. It represents RAM by a function from offsets to bytes. The store constructs a new function that answers at the updated offset and delegates other reads to the original. For the device, the state is the position in a two-byte queue. Each read passes the next position to its continuation. A read at the end yields `Waiting`.
+
+| Initial state | What the model proves |
+| --- | --- |
+| Byte 4 holds any byte `old`. The store view starts at 4. | The difference is `42 − old` modulo 2³². Byte 4 becomes 42 and byte 5 stays zero. |
+| Byte 4 holds 17. The store view starts at 5. | The difference is zero. Byte 4 remains 17 and byte 5 becomes 42. |
+| The queue holds any two bytes `a` and `b`. The cursor starts at 0. | The result is `b` widened to a word and the cursor ends at 2. |
+| The cursor starts at 1 in the same queue. | The first read takes `b`. The second waits. |
+
+Run the proof with the [reference compiler](running-compiler.md) from the repository root.
+
+```sh
+target/release/sigmalc check --unit delta=book/src/examples/store-delta.sigmal \
+    --unit second=book/src/examples/read-second.sigmal < book/src/examples/machine-proof.sigmal
+```
+
+Changing the store offset to 1 invalidates the overlap proof. Removing the first read or returning the first word after two reads invalidates the queue proof. These checks establish what the programs do in the model. A target must also preserve the [observations at execution](llvm-lowering.md#checking-the-optimized-operations).
+
 ### Signed division, remainder, and shifts in Wasm
 
 A bare Wasm handler can expose `i32.div_s` and `i32.rem_s` as requests of type `I32 -> I32 -> M I32`. Constructing a request is total, including when its second operand is zero. Executing it either produces a signed word or traps. A pure model can describe both outcomes with an ordinary `Result I32 Unit`. The caller can inspect the model's result without executing the machine request.

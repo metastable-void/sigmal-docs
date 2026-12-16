@@ -1,0 +1,40 @@
+&{ Unit; unit; } = .std.core.prelude;
+&{ U8; U32; eqWord; wrapAdd; wrapSub; widen; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+Memory = U32 -> U8;
+Result = &{ delta : U32; at4 : U8; at5 : U8; };
+State = Memory -> Result;
+finish = \ (delta : U32) (mem : Memory) -> Result =
+    &{ delta = delta; at4 = mem 4; at5 = mem 5; };
+run = \ (base : U32) -> State = .delta State finish (&{
+    load = \ (i : U32) (k : U8 -> State) (mem : Memory) -> Result = k (mem i) mem;
+    store = \ (i : U32) (b : U8) (k : Unit -> State) (mem : Memory) -> Result =
+        k unit \ (j : U32) -> U8 = ^ eqWord (wrapAdd base i) j {
+            True => b;
+            False => mem j;
+        };
+});
+initial = \ (old : U8) (i : U32) -> U8 = ^ eqWord i 4 { True => old; False => 0; };
+overlap = \ (old : U8) -> Eq Result (run 4 (initial old))
+    (&{ delta = wrapSub 42 (widen old); at4 = 42; at5 = 0; })
+    = Eq.Refl Result (run 4 (initial old));
+adjacent : Eq Result (run 5 (initial 17)) (&{ delta = 0; at4 = 17; at5 = 42; })
+    = Eq.Refl Result (run 5 (initial 17));
+
+Seen = #{ Out : U32 -> U32 -> Seen; Waiting; };
+Reader = U32 -> Seen;
+consume = \ (a : U8) (b : U8) -> Reader = .second Reader Seen.Out (&{
+    read = \ (k : U32 -> Reader) (i : U32) -> Seen = ^ eqWord i 0 {
+        True => k (widen a) 1;
+        False => ^ eqWord i 1 {
+            True => k (widen b) 2;
+            False => Seen.Waiting;
+        };
+    };
+});
+twice = \ (a : U8) (b : U8) -> Eq Seen (consume a b 0) (Seen.Out (widen b) 2)
+    = Eq.Refl Seen (consume a b 0);
+short = \ (a : U8) (b : U8) -> Eq Seen (consume a b 1) Seen.Waiting
+    = Eq.Refl Seen Seen.Waiting;
+&{ overlap = overlap; adjacent = adjacent; twice = twice; short = short; }

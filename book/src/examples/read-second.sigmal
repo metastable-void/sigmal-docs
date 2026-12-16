@@ -1,0 +1,7 @@
+&{ U32; } = .machine;
+\ (R : $ { 0 }) (done : U32 -> R) (device : &{
+    read : (U32 -> R) -> R;
+}) -> R = {
+    take = device.read;
+    take \ (_ : U32) -> R = take done
+}
