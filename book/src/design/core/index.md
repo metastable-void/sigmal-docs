@@ -4,18 +4,56 @@ Sigmal bases its core on the Calculus of Inductive Constructions (CIC) and aims 
 
 ## What the kernel checks
 
-A compile unit can return a type, a proof, or an ordinary data value. In each case the consumer checks a result term at its claimed type against the declarations it uses. The table collects the term forms used by the book’s kernel rules. The notation describes checked structure. A binary encoding can use different tags or binder numbers. [Checking a separately supplied value](../checked-interfaces.md#checking-a-separately-supplied-value)
+A compile unit may return a type, a proof or a data value. In each case the kernel checks a term `t` at a claimed type `A` under a versioned profile, the resolved dependencies of both terms and any explicit premises. A closed proof has no open premises. [Replaying a judgment](#checking-an-imported-declaration-again)
 
-| Term forms | What the checker needs |
+### Abstract grammar
+
+Brackets denote a finite list, possibly empty. The grammar distinguishes bound variables `x`, declaration references `c` (including families `D`) and local symbol sites `s`. Types `A`, `B`, `R`, motives `P`, arguments, indices and branch bodies are all terms.
+
+```text
+t ::= x | c | (U L) | (localSym s)
+    | (Pi x A B) | (lam x A B t) | (app f a) | (let x A v t)
+    | (RecT [(k, x, A)]) | (rec R [(k, v)]) | (get r k)
+    | (ctor D k) | (elim D ℓ [a] P [(k, b)] [i] t)
+
+Δ ::= [(x, A)]
+d ::= (def c A v)
+    | (family D Δparams Δindices ℓ [(k, Δfields, R)])
+
+k ::= text(scalars) | number(n) | bytes(octets) | site(s)
+```
+
+Check declarations `d` in dependency order. A transparent definition enters scope after checking `A` and `v : A`. A telescope `Δ` binds each variable in the types of subsequent entries.
+
+| Form | Binder scope |
 | --- | --- |
-| Bound variable `x`, declaration reference `c` | Resolve the binder in its context or the declaration in the checked dependencies. Unfold a transparent definition when conversion needs its body. [Function kernel](kernel.md#checking-rules) |
-| Universe `(U i)` | In the finite grammar `i` is a natural number. Under a static binder the level can retain a checked expression. A product can also have an inferred higher or symbolic level. [Universes](universes.md#checking-a-symbolic-product-level) |
-| `Pi`, `lam`, `app`, `let` | Check function types, annotated lambdas, applications, and nonrecursive local definitions with their indicated binder scopes. [Terms and scope](kernel.md) |
-| `RecT`, `rec`, `get` | Check a record type with field binders, a value with a record type annotation and keyed entries, or a projection with a resolved key. [Record rules](kernel-records.md#terms-and-scope) |
-| `ctor`, `elim` | A constructor reference selects a checked family and constructor key. Its eliminator carries the family, motive level, parameters, motive, keyed branches, indices, and scrutinee. The family declaration determines how to check each branch. [Constructor and eliminator rules](kernel-inductives.md#core-forms) |
-| `(localSym s)` | Resolve the site reference to its stable introduction in the producing unit. [Local symbol identity](symbols.md#identity-of-a-local-symbol) |
+| [`Pi`, `lam`, `let`](kernel.md#checking-rules) | Check `A` outside the binder. In `Pi` and `lam`, `x` binds in `B` and, for a lambda, in the body. In `let`, `x` binds only in `t`. |
+| [`RecT`, `rec`, `get`](kernel-records.md#terms-and-scope) | Each `RecT` field binds in subsequent field types. The annotation and all `rec` entries use the enclosing scope. References between source initializers use surrounding lets. Projection takes a receiver and a resolved key. |
+| [Family](kernel-inductives.md#replaying-the-recorded-split) | Check indices under the parameters and the result level under the parameters alone. A constructor starts with the outer declarations, the family head and the parameters in scope. Its fields bind in `R`. The header’s index variables are out of scope. |
+| [`ctor`, `elim`](kernel-inductives.md#core-forms) | Apply a constructor by ordinary application. The eliminator takes parameters, motive, branches, indices and scrutinee in the enclosing scope. A branch receives its arguments through its function type. Its key binds no variables. |
 
-A family declaration supplies its parameter and index telescopes, result universe, and constructors. A reference to its type constructor can appear in a term and take ordinary arguments. Nominal types expand to families applied to a brand. Typeclass implementations elaborate to ordinary record values, and well-founded recursion expands to a checked library call. A profile may also accept a compact literal when it can validate it and recover the same ordinary value. [Family declarations](kernel-inductives.md#checking-a-directly-recursive-declaration) · [Nominal expansion](kernel-inductives.md#nominal-type-expressions) · [Recursion shorthand](well-founded-recursion.md#surface-shorthand) · [Literal replay](kernel-literals.md#replaying-a-payload)
+The family head takes the parameters and indices and returns `(U ℓ)`. Make that head available for checking constructor signatures. Require each result to apply it to the unchanged parameters and well-typed indices. Check [field levels and strict positivity](kernel-inductives.md#checking-a-directly-recursive-declaration) before installing constructors or the eliminator.
+
+Each key `k` carries a [tag and exact payload](symbols.md). A [site reference](symbols.md#identity-of-a-local-symbol) identifies the introduction in the producing unit, including through re-exports. Once the profile’s `Sym` is available, `(localSym s)` denotes that site’s symbol. Normalize [source key expressions](#generic-projection-keys) before putting a key in a label slot. Reject duplicates after resolution. Require exactly one entry per field in a literal and one branch per constructor in an elimination.
+
+### Levels in a judgment
+
+```text
+ℓ ::= n | (nat t)
+L ::= ℓ | ω | (S L) | (max L L) | (sup Δ L)
+```
+
+A finite input `ℓ` is a mathematical natural number `n` or a checked static term of the [profile’s `Nat`](kernel.md#checking-nat-before-elaborating-source-numerals). The checker can use `n` before that declaration exists. If `t` reduces to `n` applications of successor to zero, `(nat t)` denotes `n`. An open term keeps its binder references. Source `$ { e }`, family result levels and [eliminator motive levels](kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller) require finite inputs. Check the motive level outside the motive’s binders.
+
+The wider grammar `L` records **inferred levels** in types and annotations. For example, a [generic identity type](universes.md#functions-over-finite-universe-levels) `G` gives `G : (U ω)` and `(U ω) : (U (S ω))`. Recompute these levels on replay. A stored annotation cannot justify itself. The level [maximum](universes.md#maximum-of-two-levels) follows the checker’s equations even if a program’s function named `max` stays stuck.
+
+In `(sup Δ L)`, the telescope binds in the pointwise finite body. The book abbreviates `(sup [(n, Nat)] L)` as `supNat(n. L)`. Apply the formation rule for the enclosing [product](universes.md#checking-a-symbolic-product-level) or [record](kernel-records.md#a-level-depending-on-two-stored-fields). A bound over a [nonempty finite enumeration](universes.md#a-symbolic-bound-over-a-finite-enumeration) stays finite even when symbolic. A bound over `Nat` can reach ω. For instance, `S (supNat(n. n))` is ω + 1, while `supNat(n. S n)` is ω. Record selectors can bind jointly, including [a length and a position](kernel-records.md#declaring-the-length-and-position-directly). Compare [joint bounds](kernel-records.md#comparing-joint-bounds) by matching binders with their dependencies intact. This rule does not combine [successive product binders](universes.md#two-successive-natural-number-arguments).
+
+### From source or a package
+
+[Nominal types](kernel-inductives.md#nominal-type-expressions) apply a family to a brand. Typeclass implementations use records. [Well-founded recursion](well-founded-recursion.md#surface-shorthand) expands to a library call. A [compact literal](kernel-literals.md#replaying-a-payload) must validate and expand to an ordinary value.
+
+The [version 1 package](../checked-interfaces.md#a-portable-proof-package) encodes a subset of these inputs. It can encode [a universe with a term for its level](../checked-interfaces.md#a-level-that-is-a-term), but an eliminator’s motive level must fit an unsigned 64-bit integer. The reader recovers the [lambda result type](../checked-interfaces.md#a-lambda-as-the-proof) while preserving the written domain. It derives the [parameter split](kernel-inductives.md#inferring-the-parameter-prefix) and rechecks constructor signatures in the smaller scope. A [signature without a body](../checked-interfaces.md#when-a-library-omits-a-definitions-body) supplies no trusted definition in the first profile.
 
 ## Evaluation
 
@@ -74,9 +112,20 @@ readSize = \ (r : &{ size : Nat; }) (k : Sym)
 readSize (&{ size = 3; }) sizeKey (Eq.Refl Sym sizeKey)
 ```
 
-In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The branch elaborates to the ordinary projection of `size`, whose type is `Nat`. The core elimination on `p` has constant motive `λ k p. Nat` and branch `(get r size)`. Thus the call returns `3`. Passing a distinct concrete key with the same proof fails when checking the proof argument. Removing the match and projecting at the unknown `k` also fails. Having a proof in scope alone does not rewrite a key. [Equality elimination](indexed-elimination.md#equality-and-empty-elimination)
+In the `Refl` branch, the constructor index refines `k` to `sizeKey`. The call returns `3`. Passing a different key with the same proof fails when checking the proof argument. Removing the match leaves the projection unresolved. Having a proof in scope alone does not rewrite a key. [Equality elimination](indexed-elimination.md#equality-and-empty-elimination)
 
-A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. A [dictionary with a soundness proof](../typeclasses.md#using-a-comparison-result-as-evidence) can turn its own successful comparison into the evidence that `readSize` accepts. At every projection that reaches the kernel in this example, the refined key normalizes to a concrete symbol. After resolution the kernel can normalize the supplied Sigmal definition. It cannot perform device accesses or call executable-only host code to compute a key.
+Here `Eq` is the structural equality family with parameters `Sym` and `sizeKey` and one index. The label `size` abbreviates `text("size")`. In the context of `r`, `k` and `p`, write `E y` for the three applications `Eq Sym sizeKey y`. The [core grammar](#abstract-grammar) makes the motive’s two binders explicit.
+
+```text
+P = (lam y Sym (Pi q (E y) (U 0))
+      (lam q (E y) (U 0) Nat))
+
+(elim Eq 0 [Sym, sizeKey] P [(Refl, (get r size))] [k] p)
+```
+
+The branch has no constructor fields to bind. Its expected type reduces to `Nat`. Replacing the branch with `(get r k)` would put the variable `k` in a key slot. Replacing the index list with `[sizeKey]` would require `p : E sizeKey`, which the enclosing context does not supply for arbitrary `k`.
+
+A caller can pass the partially applied function to another unit. Its type still requires the remaining key and evidence, or just the evidence if the key has already been supplied. A Boolean returned by a [comparison dictionary](../typeclasses.md#equality-dictionaries) supplies no index refinement. A [dictionary with a soundness proof](../typeclasses.md#using-a-comparison-result-as-evidence) can turn its own successful comparison into the evidence that `readSize` accepts. Resolving a key can reduce a checked Sigmal definition. It cannot perform device accesses or call executable-only host code.
 
 A [key passed as a type parameter](kernel-records.md#keeping-an-unknown-key-in-a-type) can distinguish a size from a count even when both store natural numbers. When keys and entries come from runtime data, a [search through a list](../collections.md#searching-a-list-by-a-symbol-value) can return `Option (P k)` for an arbitrary supplied key `k`. The search needs only ordinary record fields, structural recursion, and a comparison that gives evidence on a hit.
 

@@ -2,7 +2,7 @@
 
 What should a checker receive for `\ (A : $ { 0 }) (x : A) -> A = x`? The frontend resolves names, expands the two binders, and supplies the annotations. The kernel checks the resulting term against a context and previously checked declarations. It needs no source text, resolver, or lexical defaults.
 
-This section gives the rules for variables, references to checked declarations, concrete finite universes, dependent functions, application, and nonrecursive local definitions. It uses the following abstract notation. Implementations can choose how to store binders and terms.
+This chapter covers the fragment of the [core grammar](index.md#abstract-grammar) with concrete finite universes, functions and local definitions. Implementations can choose how to store binders and terms.
 
 ```text
 t, A, B ::= x                 bound variable

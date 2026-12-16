@@ -1663,12 +1663,21 @@ mod tests {
         let zero = node(11, vec![Uint(0), text("Zero")]);
         assert_eq!(check(record(var(0)), zero.clone()), Ok(()));
         assert!(check(record(var(1)), zero.clone()).unwrap_err().contains("variable out of scope"));
+        // The same slot in a literal needs a surrounding binder.
+        let pair = node(8, vec![record(var(0)), entries(vec![("A", unary.clone()), ("x", var(0))])]);
+        assert!(check(record(var(0)), pair.clone()).unwrap_err().contains("variable out of scope"));
+        let bound = node(6, vec![unary.clone(), zero.clone(), pair]);
+        assert_eq!(check(record(var(0)), bound), Ok(()));
         let twice = node(7, vec![entries(vec![("A", unary.clone()), ("A", unary.clone())])]);
         assert!(check(twice, zero.clone()).unwrap_err().contains("duplicate key"));
+        let lam = |body| node(4, vec![unary.clone(), body]);
         let eliminate = |branches: Vec<(&str, Item)>| {
-            node(12, vec![Uint(0), Uint(0), Array(vec![]), unary.clone(), entries(branches), Array(vec![]), zero.clone()])
+            node(12, vec![Uint(0), Uint(0), Array(vec![]), lam(unary.clone()), entries(branches), Array(vec![]), zero.clone()])
         };
-        assert_eq!(check(unary.clone(), eliminate(vec![("Next", zero.clone()), ("Zero", zero.clone())])), Ok(()));
+        // Only the branch lambdas introduce the child and its recursive result.
+        let step = |body| eliminate(vec![("Next", body), ("Zero", zero.clone())]);
+        assert_eq!(check(unary.clone(), step(lam(lam(var(1))))), Ok(()));
+        assert!(check(unary.clone(), step(var(0))).unwrap_err().contains("variable out of scope"));
         let missing = check(unary.clone(), eliminate(vec![("Zero", zero.clone())]));
         assert!(missing.unwrap_err().contains("branches do not match"));
     }

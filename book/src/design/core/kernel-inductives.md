@@ -4,6 +4,8 @@ A match or structurally recursive function elaborates to a recursor for a checke
 
 ## Core forms
 
+A [family declaration](index.md#abstract-grammar) determines how to check these two terms.
+
 ```text
 (ctor D k)
 (elim D ℓ params P branches indices t)

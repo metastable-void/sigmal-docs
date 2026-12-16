@@ -4,7 +4,7 @@ A record type binds a variable for each field. Looking up a field on a record su
 
 ## Terms and scope
 
-The following forms extend the [kernel term grammar](kernel.md). The keys in these forms have normalized to concrete `Sym` values. The labels `A` and `default` below stand for those symbols. A [generic key justified by equality evidence](index.md#generic-projection-keys) can reach this form after branch refinement.
+These three forms of the [core grammar](index.md#abstract-grammar) extend the [function fragment](kernel.md). The keys in these forms have normalized to concrete `Sym` values. The labels `A` and `default` below stand for those symbols. A [generic key justified by equality evidence](index.md#generic-projection-keys) can reach this form after branch refinement.
 
 ```text
 (RecT [(k₁, x₁, A₁), …, (kₙ, xₙ, Aₙ)])

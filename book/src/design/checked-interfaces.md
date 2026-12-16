@@ -496,7 +496,7 @@ The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bit
 
 ## A portable proof package
 
-A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
+A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. Its reader reconstructs the [core inputs](core/index.md#from-source-or-a-package) before replay. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
 
 The bytes are deterministically encoded CBOR. Every integer and length uses its shortest head. Lengths are definite. The package uses unsigned integers, byte strings, text strings, and arrays only. A decoder rejects any other encoding of the same data, so equal packages have equal bytes. [Deterministic CBOR, RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) · [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html)
 
@@ -553,6 +553,8 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
 The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+
+The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
 ### A lambda as the proof
 
