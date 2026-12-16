@@ -1080,11 +1080,15 @@ This lookup determines the expected type. The replay still checks every initiali
 
 #### Which references survive a lookup?
 
-A later initializer can refer to earlier locals and enclosing parameters. It can also bind its own variables. The replay keeps those references and skips the slots for the current and intervening fields. It applies the same map inside function calls, lambda annotations and nested literals.
+Suppose the record binds `U`, then `i`, then `V = U;` and finally `T = V;`. To check `i : T`, the replay follows `T` to `V` and `V` to `U`. It can use `U` because that binding already exists before `i`. The initializer of `i` cannot refer to these later bindings of `V` and `T`.
 
-The [Agda proof](../../examples/InitializerScope.agda) checks this map in both directions for raw terms. After a successful lookup, restoring the skipped slots recovers the original syntax. Conversely, take any term in the smaller scope, insert those slots and read it back. The lookup succeeds and returns the same term. The proof covers variable references under binders. The source tests check how the replay selects an expected type and builds a literal.
+The replay keeps a slot for each binding in source order. The current field starts out unavailable. When the replay passes a bare reference such as `V = U;`, it copies the slot for the binding that `U` denotes. This also copies any restriction from an outer lookup. Other intervening initializers stay unavailable. Inside a lambda, the parameter gets its own slot and references to outer bindings keep their meaning.
 
-A reference to a skipped slot makes that lookup `unavailable`. Running out of reductions while exposing an expected type gives `unfinished`. The replay tries the argument check below only after `unavailable`.
+The [Agda proof](../../examples/InitializerScope.agda) distinguishes two cases. If the replay just skips slots, restoring them after a successful lookup recovers the original raw term. A term from the smaller scope also survives inserting those slots and reading it back. With aliases, `U` and `V` can refer to the same slot. Each available slot still holds a single variable. Whenever the earlier lookup of a raw term succeeds, the later lookup succeeds too, and substituting the intervening definitions gives the earlier result. This holds under binders.
+
+A nested literal can carry the result in its type annotation. Give `U`, `V` and `T` the type `$ { 1 }` and supply `U = &{ a : $ { 0 }; };` and `i = &{ a = &{}; };` in the order above. Inside the initializer of `i`, the record annotation refers to `U`. The [test for the exact core term](../../examples/check-identity-source.sh) checks that the emitted definitions still bind `U`, `i`, `V` and `T` in order. A reference used only to compare types [moves no resource](../ownership.md#one-typing-judgment-with-usage-information).
+
+If a needed slot is missing, the lookup gives `unavailable`. Running out of reductions while exposing an expected type gives `unfinished`. The replay tries the argument check below only after `unavailable`.
 
 #### When a later call needs the current field
 
@@ -1110,11 +1114,12 @@ The [source replay](../../examples/RecordSource.agda) searches later initializer
 
 | Later expression | What supplies the domain of `i`? |
 | --- | --- |
-| `choose U i x` | `choose U` if `U` is in scope, or [its expansion](#when-an-argument-names-a-later-field) if a later field supplies `&{}`. |
+| `choose U i x` | `choose U` if `U` is already in scope, [aliases an earlier binding](#when-an-alias-refers-back-to-an-earlier-binding) or [names a later `&{}`](#when-an-argument-names-a-later-field). |
 | `choose &{} &{} i` | `choose &{} &{}`, after [checking both earlier arguments](#when-an-earlier-argument-is-an-empty-record). |
 | `choose i i` | `choose` at the first argument. The second argument must also check. |
 | `(pack i).A` | `pack`. The search follows the receiver of the projection. |
-| `f (g i) (pass i)`, with `g` bound between `i` and this call | `pass`. That binding of `g` is still out of scope. |
+| `g i` after `g = pass;` | `pass` if that binding is already in scope before `i`. |
+| `f (g i) (pass i)`, where a lambda bound to `g` captures `i` | `pass`. Reconstructing `g` would need `i` itself. |
 
 The [scope proof](../../examples/InitializerScope.agda) explains why the first usable call suffices. If the later initializers check, the value bound to `i` must have the selected domain as its type, up to conversion. The proof follows the search across intervening fields and substitutes away their local definitions. It also covers lookups that have already skipped fields of an outer record.
 
@@ -1160,13 +1165,27 @@ In [this unit](../../examples/named-argument.sigmal), the call `f U n` determine
 
 The second argument `n` is an alias of `i`. The first argument `U` has its own initializer, `&{}`. The parameter `A : $ { 0 }` requires `U` to supply the empty record type. Substituting that type for `A` gives `x` the empty record type, so `i` must supply the empty record value. The inferred type of `i` contains no reference to `U`. The emitted bindings stay in the order `i`, `U`, `n`, `T`.
 
-The replay follows bare references back to `i` or to a separate `&{}` bound after `i`. It uses this information only for whole arguments. It still checks the actual binding of `U` and the original call. Change the declaration to `U : &{};` and `U` supplies a value. The first argument then fails, even if the unit ignores `r`.
+The replay marks references that lead back to `i` or to a separate `&{}` bound after `i`. These marks help only when the name is a whole argument. An [alias of an earlier binding](#when-an-alias-refers-back-to-an-earlier-binding) can also occur inside an argument or name the function itself. It still checks the actual binding of `U` and the original call. Change the declaration to `U : &{};` and `U` supplies a value. The first argument then fails, even if the unit ignores `r`.
 
 The [source tests](../../examples/check-identity-source.sh) check `f &{} U i` with a first parameter whose type needs reduction. With `U = &{};`, a budget of zero gives `unfinished` and a budget of ten suffices to check the unit. With `U = (\ (A : $ { 0 }) -> $ { 0 } = A) &{};`, the replay cannot yet reconstruct `U`. It skips that call at both budgets.
 
-A chain that crosses the binding of `i` still needs work. With `U = &{}; i = &{}; V = U;`, the replay can use `f U i` because `U` is already in scope. It cannot yet use `f V i`, even though substituting `U` for `V` would give the same call.
+#### When an alias refers back to an earlier binding
 
-The search also skips calls inside lambdas and inside the fields of a literal. It can use a lambda as a whole argument when the reader has already resolved its body to a core term. It cannot yet use `f &{ A = &{}; } i` to constrain `i`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
+In [this unit](../../examples/crossing-argument.sigmal), the call to `f` uses two aliases. The first leads back to a known type. The second identifies the field whose type we need.
+
+```sigmal
+{{#include ../../examples/crossing-argument.sigmal}}
+```
+
+The replay can read `f V` as `f U` before `i`. Its next parameter has type `U`. Since `n = i`, this tells the replay to read `i = &{}` as the empty record value. The replay then checks the original bindings, including `V = U`, and verifies that `f V n` reduces to `U`. Changing the declaration of `U` to `U : &{};` makes it a value, so the call fails.
+
+The [source tests](../../examples/check-identity-source.sh) check all six orders that keep `U` before `V` and `i` before `n`, with `T` last. They also check `T = V;` in the order shown above. That version gets the type directly through [the ordinary lookup](#which-references-survive-a-lookup). The same lookup handles `n = v; T = f n;` when `f` and `v` are already in scope before `i`. It can use `f v` even though the call never mentions `i`.
+
+If a function parameter `g` has a type that needs reduction, `h = g;` lets the replay use `h i` as the first call in `f (h i) (id i)`. With no reductions left, it reports `unfinished`. It cannot skip ahead to `id i`.
+
+The replay can follow an alias inside a larger expression. If `U` has a field `A` and `V = U;`, it can read `V.A` as `U.A`. It cannot yet expand an intervening `V = U.A;` or `V = g U;`. In a record with independent `V` and `i`, writing `V` first puts the computed type in scope for `i`. This works for both examples. The replay itself never moves a binding.
+
+The search also skips calls inside lambdas and inside the fields of a literal. It can use a lambda as a whole argument when the reader has already resolved its body to a core term. It cannot yet use `f &{ A = &{}; } i` to constrain `i`. Binding that literal to `box` before the record lets it use `f box i`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
 
 #### Projecting through a computed field type
 

@@ -437,7 +437,7 @@ r : &{ T : $ { 0 }; i : T; j : T; } = &{
 };
 r.i
 SIGMAL
-cat > selector-unbound.sigmal <<'SIGMAL'
+cat > selector-alias.sigmal <<'SIGMAL'
 f = \ (x : &{}) -> $ { 0 } = &{};
 r : &{ T : $ { 0 }; i : T; g : &{} -> $ { 0 }; } = &{
     i = &{};
@@ -474,7 +474,7 @@ read_record argumentConflict selector-conflict.sigmal
 read_record argumentReversed selector-reversed.sigmal
 read_record argumentOpaque selector-opaque.sigmal
 read_record argumentIndependent selector-independent.sigmal
-read_record argumentUnbound selector-unbound.sigmal
+record_case argumentHead selector-alias.sigmal accepted emptyType
 read_record argumentInferred selector-inferred.sigmal
 read_record argumentWrong selector-wrong.sigmal
 # Search both sides of applications and the receiver of a projection.
@@ -500,7 +500,7 @@ pass = \ (x : &{}) -> &{} = x;
 f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
 r : &{ T : $ { 0 }; i : T; g : &{} -> &{}; } = &{
     i = &{};
-    g = pass;
+    g = \ (x : &{}) -> &{} = i;
     T = f (g i) (pass i);
 };
 r.i
@@ -591,6 +591,7 @@ make = \ (g : Id (&{} -> &{})) -> &{ T : $ { 0 }; i : T; } =
     &{ i = &{}; T = f (g i) (id i); };
 (make id).i
 SIGMAL
+sed 's/i : T; }/i : T; h : \&{} -> \&{}; }/; s/T = f (g i)/h = g; T = f (h i)/' computed-first.sigmal > aliased-first.sigmal
 record_case nestedArgument "$nestedArg" accepted emptyType
 record_case earlierArgument earlier-argument.sigmal accepted emptyType
 record_case bothArguments both-arguments.sigmal accepted '(C.U 0)'
@@ -613,6 +614,7 @@ read_record badBefore bad-before.sigmal
 read_record nonemptyBefore nonempty-before.sigmal
 read_record badFunction bad-function.sigmal
 read_record computedFirst computed-first.sigmal
+read_record aliasBudget aliased-first.sigmal
 read_record selfArgument self-argument.sigmal
 read_record extraLiteral extra-literal.sigmal
 # A bare reference carries the original field's type through local bindings.
@@ -707,12 +709,92 @@ read_record noExpected no-expected.sigmal
 read_record badOperator bad-operator.sigmal
 read_record clash clash.sigmal
 read_record aliasConflict alias-conflict.sigmal
-read_record unrelated unrelated.sigmal
+record_case unrelated unrelated.sigmal accepted emptyType
 read_record aliasProjection alias-projection.sigmal
 record_case namedHead "$named" accepted emptyType
 record_case copiedArguments copied-arguments.sigmal accepted '(C.U 0)'
 read_record wrongNamed wrong-named.sigmal
 read_record underBinder under-binder.sigmal
+# The same two dependencies give six orders with U before V and i before n.
+crossed=$examples/crossing-argument.sigmal
+for order in 'U i V n' 'U i n V' 'U V i n' 'i U V n' 'i U n V' 'i n U V'; do
+    label=order
+    {
+        sed '/^    U = /,$d' "$crossed"
+        for key in $order; do
+            label=$label$key
+            grep "^    $key = " "$crossed"
+        done
+        sed -n '/^    T = /,$p' "$crossed"
+    } > order.sigmal
+    record_case "$label" order.sigmal accepted emptyType
+done
+{ printf '%s\n' 'U : &{} = &{};'; cat "$crossed"; } > shadowed-alias.sigmal
+sed 's/T = f V n;/T = (\\ (A : $ { 0 }) -> $ { 0 } = A) V;/' "$crossed" > applied-alias.sigmal
+sed 's/T = f V n;/T = V;/' "$crossed" > direct-alias.sigmal
+sed 's/V : \$ { 0 };/V : $ { 0 }; W : $ { 0 };/; s/V = U;/V = U; W = V;/; s/f V n/f W n/' "$crossed" > chain-argument.sigmal
+sed 's/U : \$ { 0 };/U : \&{};/; s/^r\.i$/\&{}/' "$crossed" > wrong-source.sigmal
+sed 's/V = U;/V = (\\ (A : $ { 0 }) -> $ { 0 } = A) U;/' "$crossed" > computed-alias.sigmal
+sed 's/V : \$ { 0 };/V : \&{};/; s/^r\.i$/\&{}/' "$crossed" > wrong-alias-field.sigmal
+cat > alias-annotation.sigmal <<'SIGMAL'
+r : &{ T : $ { 1 }; i : T; V : $ { 1 }; U : $ { 1 }; } = &{
+    U = &{ a : $ { 0 }; };
+    i = &{ a = &{}; };
+    V = U;
+    T = V;
+};
+r.i.a
+SIGMAL
+cat > captured-head.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; g : &{} -> $ { 0 }; } = &{
+    i = &{};
+    g = \ (x : &{}) -> $ { 0 } = f i;
+    T = g i;
+};
+r.i
+SIGMAL
+cat > alias-binder.sigmal <<'SIGMAL'
+R = &{ X : $ { 0 }; };
+f = \ (g : $ { 1 } -> $ { 0 }) (x : g R) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; V : $ { 0 }; U : $ { 0 }; } = &{
+    V = &{}; i = &{}; U = V;
+    T = f (\ (x : $ { 1 }) -> $ { 0 } = U) i;
+};
+r.i
+SIGMAL
+cat > outer-alias.sigmal <<'SIGMAL'
+f = \ (A : $ { 0 }) (x : A) -> $ { 0 } = A;
+r : &{ info : &{ T : $ { 0 }; i : T; V : $ { 0 }; }; x : info.T; U : $ { 0 }; } = &{
+    U = &{}; x = &{};
+    info = &{ i = &{}; V = U; T = f V i; };
+};
+r.x
+SIGMAL
+sed 's/V = U;/V = x;/' outer-alias.sigmal > missing-outer.sigmal
+cat > alias-receiver.sigmal <<'SIGMAL'
+f = \ (A : $ { 0 }) (x : A) -> $ { 0 } = A;
+r : &{ T : $ { 0 }; i : T; n : T; U : &{ A : $ { 0 }; }; V : &{ A : $ { 0 }; }; } = &{
+    U = &{ A = &{}; }; i = &{}; V = U; n = i;
+    T = f V.A n;
+};
+r.i
+SIGMAL
+sed 's/V : &{ A : \$ { 0 }; };/V : $ { 0 };/; s/V = U;/V = U.A;/; s/f V.A n/f V n/' alias-receiver.sigmal > projected-alias.sigmal
+record_case directAlias direct-alias.sigmal accepted emptyType
+read_record appliedAlias applied-alias.sigmal
+read_record shadowedAlias shadowed-alias.sigmal
+read_record chainArgument chain-argument.sigmal
+read_record wrongSource wrong-source.sigmal
+read_record badDefinition wrong-alias-field.sigmal
+read_record rawAnnotated alias-annotation.sigmal
+read_record computedAlias computed-alias.sigmal
+read_record capturedHead captured-head.sigmal
+read_record aliasBinder alias-binder.sigmal
+read_record outerAlias outer-alias.sigmal
+read_record missingOuter missing-outer.sigmal
+read_record aliasReceiver alias-receiver.sigmal
+read_record projectedAlias projected-alias.sigmal
 # The inferred type of r.i must expose a record before the second lookup.
 projected=$examples/selector-projection.sigmal
 sed 's/^r\.i\.X$/r.i.other/' "$projected" > selector-absent.sigmal
@@ -807,9 +889,6 @@ cat >> SourceRun.agda <<'AGDA'
   no-later-domain-without-row : check 8 argumentInferred (C.U 0) ≡ invalid
   no-later-domain-without-row = refl
 
-  caller-out-of-scope : check 8 argumentUnbound emptyType ≡ unavailable
-  caller-out-of-scope = refl
-
   incompatible-domains : check 8 argumentConflict emptyType ≡ invalid
   incompatible-domains = refl
 
@@ -885,9 +964,6 @@ cat >> SourceRun.agda <<'AGDA'
   wrong-alias-type : check 8 aliasConflict emptyType ≡ invalid
   wrong-alias-type = refl
 
-  unrelated-local : check 8 unrelated emptyType ≡ unavailable
-  unrelated-local = refl
-
   alias-projection : check 8 aliasProjection emptyType ≡ unavailable
   alias-projection = refl
 
@@ -896,6 +972,65 @@ cat >> SourceRun.agda <<'AGDA'
 
   keep-binder-scope : check 8 underBinder emptyType ≡ unavailable
   keep-binder-scope = refl
+
+  first-alias-needs-reduction : check 0 aliasBudget emptyType ≡ unfinished
+  first-alias-needs-reduction = refl
+
+  first-alias-reduced : check 16 aliasBudget emptyType ≡ ready accepted
+  first-alias-reduced = refl
+
+  recheck-alias : check 12 badDefinition emptyType ≡ invalid
+  recheck-alias = refl
+
+  read-alias-record : check 14 rawAnnotated (C.U 0) ≡ ready accepted
+  read-alias-record = refl
+
+  -- Inside i, the annotation refers past a to U. The lets still bind U, i, V, T.
+  aliasRow = R.RCons R.on 0 (C.U 1) (R.RCons R.on 1 (R.var 0)
+               (R.RCons R.on 2 (C.U 1) (R.RCons R.on 3 (C.U 1) emptyType)))
+  fieldRow = R.RCons R.on 4 (C.U 0) emptyType
+  fieldValue = R.Let (C.U 0) emptyType (R.Rec R.on (4 ∷ []) (R.var 1) (R.var 0 R.▹ R.end))
+  aliasValue = R.Rec R.on (3 ∷ 1 ∷ 2 ∷ 0 ∷ []) aliasRow
+                 (R.var 3 R.▹ R.var 2 R.▹ R.var 1 R.▹ R.var 0 R.▹ R.end)
+  alias-annotation : Input.body rawAnnotated 14 Typing.nil ≡
+    ready (R.Let aliasRow
+      (R.Let (C.U 1) fieldRow (R.Let (R.var 0) fieldValue
+        (R.Let (C.U 1) (R.var 1) (R.Let (C.U 1) (R.var 0) aliasValue))))
+      (R.Get R.on 4 (R.Get R.on 1 (R.var 0))))
+  alias-annotation = refl
+
+  earlier-binding : check 12 shadowedAlias emptyType ≡ ready accepted
+  earlier-binding = refl
+
+  apply-to-alias : check 12 appliedAlias emptyType ≡ ready accepted
+  apply-to-alias = refl
+
+  longer-chain : check 12 chainArgument emptyType ≡ ready accepted
+  longer-chain = refl
+
+  recheck-original : check 12 wrongSource emptyType ≡ invalid
+  recheck-original = refl
+
+  captured-argument : check 12 capturedHead emptyType ≡ unavailable
+  captured-argument = refl
+
+  alias-under-binder : check 12 aliasBinder emptyType ≡ ready accepted
+  alias-under-binder = refl
+
+  earlier-outer-slot : check 12 outerAlias emptyType ≡ ready accepted
+  earlier-outer-slot = refl
+
+  skipped-outer-slot : check 12 missingOuter emptyType ≡ unavailable
+  skipped-outer-slot = refl
+
+  project-after-alias : check 12 aliasReceiver emptyType ≡ ready accepted
+  project-after-alias = refl
+
+  projection-is-not-an-alias : check 12 projectedAlias emptyType ≡ unavailable
+  projection-is-not-an-alias = refl
+
+  application-is-not-an-alias : check 12 computedAlias emptyType ≡ unavailable
+  application-is-not-an-alias = refl
 
   -- The same reduction budget applies before both successful and failed lookups.
   before-row : check 4 computedRow (C.U 0) ≡ ready pending

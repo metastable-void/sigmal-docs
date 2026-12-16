@@ -189,11 +189,19 @@ entry ρ b g emptyField expected = expected >>= λ where
   nothing → ready (blank asValue)
   (just A) → emptyAt b g A >>= λ c → ready (blank c)
 
--- Skip the current initializer and any intervening entries in source order.
+-- Both lookups skip the target. A bare reference between it and the
+-- use copies the original slot, including any outer scope restriction.
+pattern reference j = build (atom (var j))
+
+carry : Partial → Entry → Result Term
+carry σ (reference j) = σ j
+carry _ _ = unavailable
+
+-- Read a dependency in the scope before the current initializer.
 later : ∀ {Γ ks} → Nat → Valid Γ → Nat → Entries ks → Partial → Result Term → Result Term
 later b g k end ρ A = invalid
 later b g k (consEntry {j} e vs) ρ A with k == j
-... | false = later b g k vs (push unavailable ρ) A
+... | false = later b g k vs (push (carry ρ e) ρ) A
 ... | true = entry ρ b g e (A >>= λ T → ready (just T))
 
 lookupField : ∀ {Γ ks} → Nat → Valid Γ → List Nat → Nat → Entries ks → Partial →
@@ -234,7 +242,7 @@ current (suc _) = unmarked
 
 extend : Aliases → Entry → Aliases
 extend aliases _ (suc j) = aliases j
-extend aliases (build (atom (var j))) zero = aliases j
+extend aliases (reference j) zero = aliases j
 extend aliases emptyField zero = emptyRef
 extend _ _ zero = unmarked
 
@@ -264,7 +272,7 @@ caller _ _ _ _ emptyField = unavailable
 laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Aliases → Entries ks → Result Term
 laterDomain b g ρ aliases end = unavailable
 laterDomain b g ρ aliases (consEntry v vs) with caller b g ρ aliases v
-... | unavailable = laterDomain b g (push unavailable ρ) (extend aliases v) vs
+... | unavailable = laterDomain b g (push (carry ρ v) ρ) (extend aliases v) vs
 ... | ready f = nextDomain b g f
 ... | invalid = invalid
 ... | unfinished = unfinished
