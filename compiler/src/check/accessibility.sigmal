@@ -1,0 +1,13 @@
+:: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+Acc = \ (a : Nat) (r : Nat) (A : $ { a }) (R : A -> A -> $ { r }) (x : A) -> Joined a r = #@{} {
+    Intro : \ (z : A) (children : \ (y : A) -> R y z -> Acc a r A R y) -> Acc a r A R z;
+};
+wfRec = \ (a : Nat) (r : Nat) (p : Nat)
+          (A : $ { a }) (R : A -> A -> $ { r }) (P : A -> $ { p })
+          (step : \ (z : A) -> (\ (y : A) -> R y z -> P y) -> P z)
+          (x : A) (proof : Acc a r A R x) -> P x = ^ proof {
+    Intro(z, children) =>
+        step z (\ (y : A) (edge : R y z) -> P y =
+            wfRec a r p A R P step y (children y edge));
+};
+&{ Acc = Acc; wfRec = wfRec; }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod accessibility;
 mod block;
 mod cases;
 mod defaults;
@@ -135,6 +136,9 @@ impl<'a> Checker<'a> {
                     .and_then(|source| self.term(&source, &mut exports, None, 0))
                     .map_err(numeral::profile_error)?;
                 fields.push(("prelude".into(), prelude));
+                let (acc, rec) = self.accessibility().map_err(numeral::profile_error)?;
+                fields.push(("Acc".into(), acc));
+                fields.push(("wfRec".into(), rec));
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?
             }
@@ -333,6 +337,7 @@ impl<'a> Checker<'a> {
                 })
             }
             Form::Lambda(..) => self.lambda(binding, e, env, d),
+            Form::Decrease(..) => unreachable!("only a lambda body can have a decrease clause"),
             Form::Pi(name, dom, result) => {
                 let (domain, a) = self.type_of(dom, env, d)?;
                 let mut scope = env.clone();

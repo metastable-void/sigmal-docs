@@ -1,3 +1,4 @@
+Nat = .std.core.Nat;
 Empty = #{};
 NoEdge = \ (_y : Nat) (_x : Nat) -> $ { 0 } = Empty;
 Accessible = .std.core.Acc 0 0 Nat NoEdge;

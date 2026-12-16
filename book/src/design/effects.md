@@ -132,7 +132,7 @@ For the [checksum entry](ffi.md#exporting-a-checksum), the handler reads the len
 
 Suppose a writer accepts the first two bytes of `[17, 0, 42]`. Its next request should offer `[42]`. A finite write description can make that choice even if the handler decides how many bytes to accept at each step.
 
-The [Sigmal example](../examples/short-writes.sigmal) takes `List`, `U8`, and a small error type `WriteError` in scope. On empty input the plan issues no request. For a nonempty offer `xs`, a sequential handler resumes the description once it has a terminal reply.
+The [Sigmal example](../examples/short-writes.sigmal) defines its own list and takes the byte and error types from `.io`. On empty input the plan issues no request. For a nonempty offer `xs`, a sequential handler resumes the description once it has a terminal reply.
 
 | Reply | What the handler reports | What the continuation does |
 | --- | --- | --- |
@@ -141,7 +141,18 @@ The [Sigmal example](../examples/short-writes.sigmal) takes `List`, `U8`, and a 
 
 Each `Wrote` shortens the list. The [decrease clause](core/well-founded-recursion.md#surface-shorthand) uses that fact to construct the description. For the three-byte example, if the second request reports no progress, the caller receives the error and `[42]`. The caller can offer that one byte again. Offering the original input can send 17 and 0 twice.
 
-The [Agda fixture](../examples/ShortWrites.agda) proves two properties for every sequential model handler that answers each request once. Concatenating the prefixes reported as accepted with the returned suffix recovers the input in order. The number of answered requests is at most the original byte count, including the final attempt if it stops with an error. That last attempt requires at least one byte still on offer. As a control, drop the first byte of the offer in the `noProgress` arm of `front`. The result still has type `Plan`, but the reconstruction proof fails.
+The example constructs the accessibility proof `access xs` by structural recursion on the list. A `First` witness selects its immediate tail. A `More` witness gives a further cut of that tail, so the proof for the tail supplies the proof for the smaller suffix.
+
+The [test handler](../examples/write-suffix.sigmal) accepts two bytes at a time and reports no progress if only one remains. The [sample input types](../examples/write-types.sigmal) distinguish just the three byte values used here. The handler runs in the pure core without a device. Check its claim that the remaining suffix is exactly `[42]`.
+
+```sh
+target/release/sigmalc check --unit io=book/src/examples/write-types.sigmal \
+    --unit writes=book/src/examples/short-writes.sigmal < book/src/examples/write-suffix.sigmal
+```
+
+Change `Plan.Stopped e offered` to `Plan.Stopped e bs` in the protocol. The new plan still checks, but it loses the first byte of the outstanding offer. The client’s equality witness then fails.
+
+The [Agda fixture](../examples/ShortWrites.agda) proves two properties for every sequential model handler that answers each request once. Concatenating the prefixes reported as accepted with the returned suffix recovers the input in order. The number of answered requests is at most the original byte count, including the final attempt if it stops with an error. That last attempt requires at least one byte still on offer.
 
 A target adapter must establish what its sink accepted. A suffix witness proves a fact about the list alone. If a failure leaves the accepted count unknown, this protocol cannot promise a safe retry from the whole offer. If the write is still pending, the executor retains any borrow of the source bytes. A single request may wait indefinitely. Retrying a fixed number of times can use ordinary recursion on that count. Retrying indefinitely without progress needs an [explicit execution contract](#unbounded-repetition).
 

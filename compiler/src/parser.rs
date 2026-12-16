@@ -442,6 +442,22 @@ impl Parser {
         if parameters.is_empty() {
             return Err(self.error("expected a typed parameter after '\\'"));
         }
+        let clause = if self.eat("^") {
+            let start = self.tokens[self.next - 1].span.start;
+            if parameters.last().is_none_or(|p| p.name.is_none()) {
+                return Err(self.error("a decrease clause needs a named final parameter"));
+            }
+            self.require("(", "expected '(' in decrease clause")?;
+            let Some(name) = self.binder_name()? else {
+                return Err(self.error("expected a name for the recursive callback"));
+            };
+            self.require("=", "expected '=' in decrease clause")?;
+            let proof = self.expression(Context::EXPRESSION)?;
+            self.require(")", "expected ')' after accessibility proof")?;
+            Some((start, name, proof))
+        } else {
+            None
+        };
         self.require("->", "expected '->' after parameters")?;
         let result = self.expression(context.annotation())?;
         let result_end = result.expr.span.end;
@@ -452,6 +468,18 @@ impl Parser {
         } else {
             None
         };
+        if let Some((start, name, proof)) = clause {
+            let Some(inner) = body else {
+                return Err(self.error("a decrease clause requires a function body"));
+            };
+            let span = start..inner.expr.span.end;
+            let depth = proof.depth.max(inner.depth);
+            body = Some(Parsed::new(
+                span,
+                Form::Decrease(name, proof.share(), inner.share()),
+                depth,
+            )?);
+        }
         while let Some(Parameter {
             start: parameter_start,
             name,

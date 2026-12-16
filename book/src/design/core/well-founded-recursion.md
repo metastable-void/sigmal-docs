@@ -45,9 +45,11 @@ The substitution is capture-avoiding. Earlier parameters remain ordinary outer l
 
 The parser recognizes the exact token `^` followed by `(name = expression)` between the last parameter and the result arrow. The binder must name a variable. Recognize at most one such clause, and require a function body. Its parenthesized `=` belongs to the clause. A clause in a function type annotation is an error. In an expression, `^ x { … }` still starts a match, and `^^` still names an ordinary identifier.
 
+The [generic equivalence proof](../../examples/decrease-equivalence.sigmal) compares the clause with this expansion by reflexivity. Its carrier, relation and result live at three independent levels. The proof checks before the caller supplies a level, a step or an accessibility witness.
+
 ### What a caller can reduce
 
-The following unit returns 7. With `Nat` in scope, it constructs a certificate for a relation with no edges. For each `x`, the constructor needs a function that supplies a certificate for any smaller `y`. Eliminating the empty edge supplies that function’s result. [Source fixture](../../examples/accessibility-clause.sigmal)
+The following unit returns 7. It constructs a certificate for a relation with no edges. For each `x`, the constructor needs a function that supplies a certificate for any smaller `y`. Eliminating the empty edge supplies that function’s result. [Source fixture](../../examples/accessibility-clause.sigmal)
 
 ```sigmal
 {{#include ../../examples/accessibility-clause.sigmal}}
@@ -56,6 +58,14 @@ The following unit returns 7. With `Nat` in scope, it constructs a certificate f
 The concrete call exposes `Intro` in `certify 0`. The recursor selects its branch, which returns 7. Now take a parameter `proof` of the same type as `certify`. In `seven proof x`, the scrutinee `proof x` is neutral. The body still ignores `down`, but the match must expose the witness constructor before it reduces. Reflexivity alone therefore fails at `Eq Nat (seven proof x) 7`. To prove the equality, first abstract over the witness at `x` and match on it. The constructor arm checks by reflexivity. Applying that proof to `proof x` gives the requested equality.
 
 This gives a test for a resolver supplying `.std.core.wfRec`. A different pure function of the same type could apply `step x` immediately and pass it a callback that projects the child witness only when called. With the step above, that function reduces to 7 even at a variable witness. On a constructor, the two definitions agree if the callback uses the ordinary recursor on each child. For any witness, case analysis proves the two results equal. Accepting the alternative as the standard definition would nevertheless change which proofs typecheck by reflexivity. A checker replaying the shorthand uses the standard definition for conversion. A runtime backend can return 7 directly for this specialized call under the [host replacement rules](index.md#host-implementations-and-definitional-equality). The [checked comparison](../../examples/WellFounded.agda) gives both functions and their pointwise equality.
+
+### Taking a computed step
+
+The [pair counter](../../examples/decrease-two.sigmal) consumes two items per step, or one when a single item remains. Its relation permits a step from `Nat.S k` to `pred k`. The value `pred k` comes from an ordinary function call. The constructor pattern exposes only `k`.
+
+The function `certs n` uses structural recursion to build two accessibility proofs, one for `n` and one for `pred n`. At zero both are the same proof. At `Nat.S k`, the previous pair supplies the proof for `k` and the proof for the only permitted next input, `pred k`. Matching on the equality witness puts that second proof at the requested index.
+
+The counter supplies `(certs n).here` as its certificate. Its step receives the callback as `go` and calls `go (pred k) (Eq.Refl (pred k))`. Changing the argument to `k` leaves a proof for the wrong input. [Compile the counter](../running-compiler.md#using-a-decrease-proof)
 
 ## Euclid’s algorithm
 

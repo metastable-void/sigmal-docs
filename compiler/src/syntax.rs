@@ -44,6 +44,8 @@ pub(crate) enum Form {
     Apply(Rc<Expr>, Rc<Expr>),
     Project(Rc<Expr>, Key),
     Lambda(Option<String>, Rc<Expr>, Rc<Expr>, Rc<Expr>),
+    // Only the final lambda of a definition can carry this body.
+    Decrease(String, Rc<Expr>, Rc<Expr>),
     Pi(Option<String>, Rc<Expr>, Rc<Expr>),
     Block(Vec<Binding>, Option<Rc<Expr>>),
     Record(Vec<(Key, Expr)>),

@@ -72,6 +72,11 @@ cmp "$tmp/map.ll" "$tmp/direct.ll"
 "$cli" ir addTwo 1 --unit free=book/src/examples/free.sigmal \
     < book/src/examples/two-offers.sigmal > "$tmp/handled.ll"
 cmp "$tmp/handled.ll" "$tmp/direct.ll"
+"$cli" check < book/src/examples/accessibility-clause.sigmal
+"$cli" ir addTwo 1 < book/src/examples/decrease-two.sigmal > "$tmp/decrease.ll"
+cmp "$tmp/decrease.ll" "$tmp/direct.ll"
+"$cli" check --unit io=book/src/examples/write-types.sigmal \
+    --unit writes=book/src/examples/short-writes.sigmal < book/src/examples/write-suffix.sigmal
 
 "$cli" ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal > "$tmp/out"
 test "$(grep -c 'call i32 @other()' "$tmp/out")" -eq 1

@@ -164,6 +164,20 @@ The [natural number unit](../examples/naturals.sigmal) supplies the standard `Na
 
 Try replacing `add k x` with `add n x`. The latter calls `add` on the original input. The checker rejects the call even if the surrounding code discards its answer. In the arms of a named function’s defining match, the name refers to that function. An unsupported recursive call produces a diagnostic even when an outer function has the same name. [Structural recursion](core/type-system.md#a-recursive-call-in-a-match-arm)
 
+## Using a decrease proof
+
+The [accessibility example](../examples/accessibility-clause.sigmal) defines `seven` with a clause `^ (down = proof x)`. The checker expands the clause to a call to [`.std.core.wfRec`](core/well-founded-recursion.md#surface-shorthand). A concrete certificate lets the example return `7`. When the proof is a variable, the recursor waits for its constructor even though `seven` ignores the callback.
+
+The [pair counter](../examples/decrease-two.sigmal) uses the callback. It counts groups of up to two items and adds the count to a caller’s word.
+
+```sh
+target/release/sigmalc check < book/src/examples/accessibility-clause.sigmal
+target/release/sigmalc check < book/src/examples/decrease-equivalence.sigmal
+target/release/sigmalc ir countPairs 1 < book/src/examples/decrease-two.sigmal
+```
+
+Starting at `4`, the counter visits `2` and then `0`. The resulting function adds one twice. Change the last line to `count 5` for three additions. The [short-write example](effects.md#sending-the-remaining-bytes-after-a-short-write) uses the same rule when the next input is the suffix of a list.
+
 ## Checking signed integers and exact fractions
 
 The [prelude client](compile-units.md#checking-the-first-prelude-from-a-client) checks the types of all thirteen fields. The [rational client](core/kernel-literals.md#passing-a-rational-to-a-client) passes `0.5` through an identity function at type `Rat`.
@@ -512,7 +526,7 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The resolver reads all nine units from the boot image.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. The resolver reads every input from the boot image.
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
@@ -555,9 +569,9 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
-| Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. |
+| Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose [all thirteen standard names](compile-units.md#which-names-a-prelude-version-exports). |
+| Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
@@ -566,4 +580,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion with a decrease proof remains open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

@@ -57,7 +57,7 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
-fn check_vectors() -> sigmal::Checked {
+fn check_examples() -> sigmal::Checked {
     macro_rules! example {
         ($name:literal) => {
             include_bytes!(concat!("../../../book/src/examples/", $name, ".sigmal"))
@@ -73,6 +73,8 @@ fn check_vectors() -> sigmal::Checked {
         ("append", example!("fold-digits")),
         ("map", example!("vector-map")),
         ("addTwo", example!("map-add-two")),
+        ("io", example!("write-types")),
+        ("writes", example!("short-writes")),
     ];
     let mut compiler = Compiler::new();
     for &(key, source) in units {
@@ -83,6 +85,8 @@ fn check_vectors() -> sigmal::Checked {
     assert_eq!(result.as_u32(), Some(42));
     assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    compiler.check(example!("write-suffix")).unwrap();
+    write(0xe9, b"Short write proved the remaining suffix is [42]\n");
     compiler.check(b".addTwo").unwrap()
 }
 
@@ -149,7 +153,7 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
-    let mapped = check_vectors();
+    let mapped = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();

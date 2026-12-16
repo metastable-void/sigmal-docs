@@ -1,0 +1,35 @@
+Nat = .std.core.Nat;
+Empty = #{};
+Eq = \ (a : Nat) (b : Nat) -> $ { 0 } = #{ Refl : Eq a a; };
+pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(k) => k; };
+Before = \ (y : Nat) (x : Nat) -> $ { 0 } = ^ x {
+    Zero => Empty;
+    S(k) => Eq (pred k) y;
+};
+Accessible = .std.core.Acc 0 0 Nat Before;
+Pair = \ (n : Nat) -> $ { 0 } = &{ here : Accessible n; previous : Accessible (pred n); };
+certs = \ (n : Nat) -> Pair n = ^ n {
+    Zero => {
+        base = Accessible.Intro 0 (\ (y : Nat) (edge : Empty) -> Accessible y = ^ edge {});
+        &{ here = base; previous = base; }
+    };
+    S(k) => {
+        smaller = certs k;
+        next = Accessible.Intro (Nat.S k)
+            (\ (y : Nat) (edge : Eq (pred k) y) -> Accessible y =
+                ^ edge : (\ (j : Nat) (_ : Eq (pred k) j) -> $ { 0 } = Accessible j) {
+                    Refl => smaller.previous;
+                });
+        &{ here = next; previous = smaller.here; }
+    };
+};
+&{ U32; wrapAdd; } = .machine;
+At = \ (n : Nat) -> $ { 0 } =
+    (\ (y : Nat) -> Before y n -> U32 -> U32) -> U32 -> U32;
+step = \ (n : Nat) -> At n = ^ n : At {
+    Zero => \ (_ : \ (y : Nat) -> Empty -> U32 -> U32) (x : U32) -> U32 = x;
+    S(k) => \ (go : \ (y : Nat) -> Eq (pred k) y -> U32 -> U32) (x : U32) -> U32 =
+        go (pred k) (Eq.Refl (pred k)) (wrapAdd 1 x);
+};
+count = \ (n : Nat) ^ (down = (certs n).here) -> U32 -> U32 = step n down;
+count 4

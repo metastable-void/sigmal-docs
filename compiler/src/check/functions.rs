@@ -124,7 +124,16 @@ impl Checker<'_> {
         let ty = self.kernel.products(&binders, result)?;
         // A defining match owns the name in its arms even if this version
         // cannot yet elaborate a recursive call with its particular header.
-        let item = if let Some(name) = name
+        let item = if matches!(body.kind, Form::Decrease(..)) {
+            self.decrease(
+                body,
+                &mut scope,
+                *binders.last().unwrap(),
+                result,
+                level,
+                depth,
+            )?
+        } else if let Some(name) = name
             && matches!(body.kind, Form::Match(..))
         {
             let definition = Definition {

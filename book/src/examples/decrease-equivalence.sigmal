@@ -1,0 +1,18 @@
+N = .std.core.Nat;
+Acc = .std.core.Acc;
+short = \ (a : N) (r : N) (p : N) (A : $ { a }) (R : A -> A -> $ { r })
+    (P : A -> $ { p }) (w : \ (z : A) -> Acc a r A R z)
+    (step : \ (t : A) -> (\ (y : A) -> R y t -> P y) -> P t)
+    (x : A) ^ (go = w x) -> P x = step x go;
+
+Eq = \ (l : N) (T : $ { l }) (x : T) (y : T) -> $ { l } = #{ Refl : Eq l T x x; };
+\ (a : N) (r : N) (p : N) (A : $ { a }) (R : A -> A -> $ { r })
+    (P : A -> $ { p }) (w : \ (z : A) -> Acc a r A R z)
+    (step : \ (t : A) -> (\ (y : A) -> R y t -> P y) -> P t)
+    (x : A) ->
+        Eq p (P x) (short a r p A R P w step x)
+            (.std.core.wfRec a r p A R P
+                (\ (current : A) (recur : \ (y : A) -> R y current -> P y)
+                    -> P current = step current recur)
+                x (w x))
+        = Eq.Refl p (P x) (short a r p A R P w step x)
