@@ -113,6 +113,7 @@ grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 grep -Fxq 'Native byte folds saw deltas 25 and 0 across a store, empty range skipped' "$work/log"
 grep -Fxq 'Compared all 4096 vector elements after substitution' "$work/log"
+grep -Fxq 'Resumed 4096 requests through function fields' "$work/log"
 grep -Fxq 'Block hash agreed with the vector proof and 256 byte steps' "$work/log"
 . ./compiler/tests/machine.sh
 check_machine guest-

@@ -107,6 +107,11 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Compared all 4096 vector elements after substitution\n",
     );
+    assert_eq!(
+        compiler.check(example!("request-batch")).unwrap().as_nat(),
+        Some(4096)
+    );
+    write(0xe9, b"Resumed 4096 requests through function fields\n");
     let join = compiler.check(b".join").unwrap();
     let value = compiler
         .check(b".join 4294967295 42")

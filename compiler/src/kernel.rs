@@ -5,6 +5,7 @@
 mod children;
 mod family;
 pub use children::Children;
+use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
 
 use crate::{Diagnostic, Limits, Result, syntax::Literal};
@@ -19,6 +20,11 @@ pub type Id = usize;
 
 type Substitution = alloc::rc::Rc<BTreeMap<Id, Id>>;
 type RewriteMemo = BTreeMap<Id, (Substitution, Id)>;
+
+enum Evaluation {
+    Value(Id),
+    Body(Id, Substitution),
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
@@ -338,8 +344,36 @@ impl Kernel {
         }
     }
 
+    // A partial gcd application stays intact until its divisor is known.
+    fn lambda(&self, f: Id) -> Option<(Id, Id)> {
+        match *self.get(f) {
+            Node::Lam { var, body } if Some(f) != self.gcd => Some((var, body)),
+            _ => None,
+        }
+    }
+
     pub fn apply(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
+        match self.prepare_application(f, arg, depth)? {
+            Evaluation::Value(value) => Ok(value),
+            Evaluation::Body(body, map) => {
+                self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 1)
+            }
+        }
+    }
+
+    fn prepare_application(&mut self, f: Id, arg: Id, depth: usize) -> Result<Evaluation> {
         self.step(depth)?;
+        if let Some((var, body)) = self.lambda(f) {
+            if body < var {
+                return Ok(Evaluation::Value(body));
+            }
+            let map = Substitution::new(BTreeMap::from([(var, arg)]));
+            return Ok(Evaluation::Body(body, map));
+        }
+        self.apply_head(f, arg, depth).map(Evaluation::Value)
+    }
+
+    fn apply_head(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
         if f == LOW_BYTE
             && let Node::Word(n) = *self.get(arg)
         {
@@ -352,8 +386,6 @@ impl Kernel {
         }
         match *self.get(f) {
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
-            Node::Lam { .. } if Some(f) == self.gcd => self.put(Node::App(f, arg)),
-            Node::Lam { var, body } => self.replace(body, var, arg, depth + 1),
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
                     let (mut x, mut y) = (*x, *y);
@@ -433,14 +465,13 @@ impl Kernel {
 
     // Bind all the fields and induction hypotheses before entering an
     // arm. A later field can decide a match on an earlier one's value.
-    fn apply_fields(
+    fn prepare_fields(
         &mut self,
         mut body: Id,
         fields: &[Id],
         ambient: &BTreeMap<Id, Id>,
-        memo: &mut RewriteMemo,
         depth: usize,
-    ) -> Result<Id> {
+    ) -> Result<Evaluation> {
         let mut bindings = BTreeMap::new();
         // Carry only free bindings. An unrelated replacement can force
         // the checker to rebuild an otherwise closed recursive call.
@@ -451,8 +482,7 @@ impl Kernel {
         }
         for (i, &field) in fields.iter().enumerate() {
             if !bindings.contains_key(&body)
-                && Some(body) != self.gcd
-                && let Node::Lam { var, body: next } = *self.get(body)
+                && let Some((var, next)) = self.lambda(body)
             {
                 self.step(depth)?;
                 bindings.insert(var, field);
@@ -460,37 +490,47 @@ impl Kernel {
             } else {
                 // A replacement for the function itself takes precedence.
                 let f = self.rewrite(body, &bindings, depth + 1)?;
-                return self.specialize(f, &fields[i..], depth);
+                return self
+                    .specialize(f, &fields[i..], depth)
+                    .map(Evaluation::Value);
             }
         }
         if bindings
             .first_key_value()
             .is_none_or(|(&min, _)| body < min)
         {
-            return Ok(body);
+            return Ok(Evaluation::Value(body));
         }
-        self.rebuild(body, &Substitution::new(bindings), memo, depth + 1)
+        Ok(Evaluation::Body(body, Substitution::new(bindings)))
     }
 
     pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
         self.step(depth)?;
         if elim.recursive {
-            return self.reduce(subject, &elim, depth);
+            let mut state = Reduction::new(subject, elim);
+            loop {
+                match state.advance(self, depth)? {
+                    Evaluation::Value(value) => return Ok(value),
+                    Evaluation::Body(body, map) => {
+                        state.answer(self.rebuild(
+                            body,
+                            &map,
+                            &mut RewriteMemo::new(),
+                            depth + 2,
+                        )?);
+                    }
+                }
+            }
         }
         let Some((index, fields)) = self.select_arm(subject)? else {
             return self.put(Node::Cases { subject, elim });
         };
-        self.apply_arm(elim.arm(index)?, &fields, depth)
-    }
-
-    fn apply_arm(&mut self, branch: Id, fields: &[Id], depth: usize) -> Result<Id> {
-        self.apply_fields(
-            branch,
-            fields,
-            &BTreeMap::new(),
-            &mut RewriteMemo::new(),
-            depth + 1,
-        )
+        match self.prepare_fields(elim.arm(index)?, &fields, &BTreeMap::new(), depth + 1)? {
+            Evaluation::Value(value) => Ok(value),
+            Evaluation::Body(body, map) => {
+                self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 2)
+            }
+        }
     }
 
     /// The caller has checked the expression at Sym and reduced it.
@@ -569,37 +609,34 @@ impl Kernel {
         memo: &mut RewriteMemo,
         depth: usize,
     ) -> Result<Id> {
-        self.rebuild_node(id, map, memo, depth, false)
-    }
-
-    fn rebuild_node(
-        &mut self,
-        id: Id,
-        map: &Substitution,
-        memo: &mut RewriteMemo,
-        depth: usize,
-        mut affected: bool,
-    ) -> Result<Id> {
-        // Walk operands left to right under one substitution. Only the
-        // selected arm of a known, nonrecursive match is live. Recursive
-        // calls may need a different arm.
+        // Walk operands left to right. A selected nonrecursive arm can
+        // share cached terms with its siblings. A function or recursive
+        // arm has its own arguments and cache until it returns.
         enum Pending {
             Right(Id, Id),
             Combine(Id, Id),
             Project(Id),
             Successor(Id),
             Subject(Id, bool),
-            Selected(Id),
+            Save(Id),
+            Binder(Id, Id),
+            Field(Id, Vec<(Symbol, Id)>, usize),
             Part(Id, Id, Box<Eliminator>, usize),
+            Reduce(Id, Box<Reduction>),
+            Answer(Id, Box<Reduction>),
+            Restore(Substitution, Option<RewriteMemo>),
         }
+        let mut map = map.clone();
         let mut pending = Vec::new();
         let mut term = id;
+        let mut known_free = false;
         loop {
+            let mut affected = core::mem::take(&mut known_free);
             let level = depth + usize::from(!pending.is_empty());
             self.step(level)?;
             let mut value = if let Some(&v) = map.get(&term) {
                 v
-            } else if let Some(v) = self.cached(term, map, memo)? {
+            } else if let Some(v) = self.cached(term, &map, memo)? {
                 v
             } else if self.gcd == Some(term)
                 || map.first_key_value().is_none_or(|(&min, _)| term < min)
@@ -610,35 +647,63 @@ impl Kernel {
                     Node::Binary(_, a, b) | Node::App(a, b) | Node::Max(a, b) => {
                         pending.push(Pending::Right(term, b));
                         term = a;
-                        affected = false;
                         continue;
                     }
                     Node::Next(n) => {
                         pending.push(Pending::Successor(term));
                         term = n;
-                        affected = false;
                         continue;
                     }
                     Node::Projection(obj, _) => {
                         pending.push(Pending::Project(term));
                         term = obj;
-                        affected = false;
                         continue;
                     }
                     Node::Cases { subject, ref elim } => {
                         pending.push(Pending::Subject(term, elim.recursive));
                         term = subject;
-                        affected = false;
                         continue;
                     }
-                    _ => self.rebuild_other(term, map, memo, level, affected)?,
+                    Node::Record(ref fields) => {
+                        if let Some(&(_, first)) = fields.first() {
+                            pending.push(Pending::Field(term, fields.clone(), 0));
+                            term = first;
+                            continue;
+                        }
+                        term
+                    }
+                    Node::Lam { var, body } | Node::Bound(var, body) => {
+                        for &key in map.keys().rev() {
+                            if affected {
+                                break;
+                            }
+                            affected = self.mentions(term, key)?;
+                        }
+                        if !affected {
+                            memo.insert(term, (map.clone(), term));
+                            term
+                        } else {
+                            if let Some((fresh, inner)) = self.rename_binder(var, &map)? {
+                                pending.push(Pending::Binder(term, fresh));
+                                pending.push(Pending::Restore(map, Some(core::mem::take(memo))));
+                                map = inner;
+                            } else {
+                                // A key free in this binder is free in its body.
+                                // Avoid scanning a chain of binders repeatedly.
+                                known_free = true;
+                                pending.push(Pending::Binder(term, var));
+                            }
+                            term = body;
+                            continue;
+                        }
+                    }
+                    _ => self.rebuild_other(term, &map, memo, level)?,
                 }
             };
             loop {
                 let Some(frame) = pending.pop() else {
                     return Ok(value);
                 };
-                // Real applications and recursion still consume depth.
                 let d = depth + 1 + usize::from(!pending.is_empty());
                 let parent = match frame {
                     Pending::Right(parent, rhs) => {
@@ -649,7 +714,17 @@ impl Kernel {
                     Pending::Combine(parent, lhs) => {
                         value = match *self.get(parent) {
                             Node::Binary(op, ..) => self.binary(op, lhs, value)?,
-                            Node::App(..) => self.apply(lhs, value, d)?,
+                            Node::App(..) => match self.prepare_application(lhs, value, d)? {
+                                Evaluation::Value(v) => v,
+                                Evaluation::Body(body, bindings) => {
+                                    pending.push(Pending::Save(parent));
+                                    pending
+                                        .push(Pending::Restore(map, Some(core::mem::take(memo))));
+                                    map = bindings;
+                                    term = body;
+                                    break;
+                                }
+                            },
                             Node::Max(..) => self.max(lhs, value)?,
                             _ => unreachable!(),
                         };
@@ -680,20 +755,46 @@ impl Kernel {
                         };
                         if let Some((index, fields)) = selected {
                             term = elim.arm(index)?;
-                            if !fields.is_empty() {
-                                value = self.apply_fields(term, &fields, map, memo, depth + 1)?;
-                                parent
-                            } else {
-                                pending.push(Pending::Selected(parent));
+                            if fields.is_empty() {
+                                pending.push(Pending::Save(parent));
                                 break;
                             }
+                            match self.prepare_fields(term, &fields, &map, depth + 1)? {
+                                Evaluation::Value(v) => value = v,
+                                Evaluation::Body(body, bindings) => {
+                                    pending.push(Pending::Save(parent));
+                                    pending.push(Pending::Restore(map, None));
+                                    map = bindings;
+                                    term = body;
+                                    break;
+                                }
+                            }
+                            parent
                         } else {
                             term = elim.family;
                             pending.push(Pending::Part(parent, value, elim.clone(), 0));
                             break;
                         }
                     }
-                    Pending::Selected(parent) => parent,
+                    Pending::Save(parent) => parent,
+                    Pending::Binder(parent, var) => {
+                        value = if matches!(self.get(parent), Node::Lam { .. }) {
+                            self.put(Node::Lam { var, body: value })?
+                        } else {
+                            self.bound(var, value)?
+                        };
+                        parent
+                    }
+                    Pending::Field(parent, mut fields, index) => {
+                        fields[index].1 = value;
+                        if let Some(&(_, next)) = fields.get(index + 1) {
+                            term = next;
+                            pending.push(Pending::Field(parent, fields, index + 1));
+                            break;
+                        }
+                        value = self.put(Node::Record(fields))?;
+                        parent
+                    }
                     Pending::Part(parent, subject, mut elim, index) => {
                         *elim.part_mut(index).unwrap() = value;
                         if let Some(&mut next) = elim.part_mut(index + 1) {
@@ -701,13 +802,68 @@ impl Kernel {
                             pending.push(Pending::Part(parent, subject, elim, index + 1));
                             break;
                         }
-                        value = self.cases(subject, elim, d)?;
+                        self.step(d)?;
+                        if elim.recursive {
+                            pending.push(Pending::Reduce(
+                                parent,
+                                Box::new(Reduction::new(subject, elim)),
+                            ));
+                            continue;
+                        }
+                        // A known nonrecursive subject already selected its arm.
+                        value = self.put(Node::Cases { subject, elim })?;
                         parent
+                    }
+                    Pending::Reduce(parent, mut state) => {
+                        match state.advance(self, d)? {
+                            Evaluation::Value(v) => value = v,
+                            Evaluation::Body(body, bindings) => {
+                                pending.push(match state.continuation() {
+                                    Some(next) => Pending::Answer(parent, next),
+                                    None => Pending::Save(parent),
+                                });
+                                pending.push(Pending::Restore(map, Some(core::mem::take(memo))));
+                                map = bindings;
+                                term = body;
+                                break;
+                            }
+                        }
+                        parent
+                    }
+                    Pending::Answer(parent, mut state) => {
+                        state.answer(value);
+                        pending.push(Pending::Reduce(parent, state));
+                        continue;
+                    }
+                    Pending::Restore(outer, cache) => {
+                        map = outer;
+                        if let Some(cache) = cache {
+                            *memo = cache;
+                        }
+                        continue;
                     }
                 };
                 memo.insert(parent, (map.clone(), value));
             }
         }
+    }
+
+    // Shadowing or capture requires a fresh slot and a private cache.
+    fn rename_binder(&mut self, var: Id, map: &Substitution) -> Result<Option<(Id, Substitution)>> {
+        let mut rename = map.contains_key(&var);
+        for &arg in map.values() {
+            if rename {
+                break;
+            }
+            rename = self.mentions(arg, var)?;
+        }
+        if !rename {
+            return Ok(None);
+        }
+        let fresh = self.put(Node::Var)?;
+        let mut inner = (**map).clone();
+        inner.insert(var, fresh);
+        Ok(Some((fresh, Substitution::new(inner))))
     }
 
     fn rebuild_other(
@@ -716,7 +872,6 @@ impl Kernel {
         map: &Substitution,
         memo: &mut RewriteMemo,
         depth: usize,
-        mut affected: bool,
     ) -> Result<Id> {
         let d = depth + 1;
         let v = match *self.get(id) {
@@ -737,42 +892,6 @@ impl Kernel {
                 let family = self.rebuild(family, map, memo, d)?;
                 self.put(Node::Constructor(family, index))?
             }
-            Node::Lam { var, body } | Node::Bound(var, body) => {
-                // Nested branches can share a large open computation. Keep
-                // the same cache unless shadowing or capture forces a rename.
-                for &key in map.keys().rev() {
-                    if affected {
-                        break;
-                    }
-                    affected = self.mentions(id, key)?;
-                }
-                if !affected {
-                    memo.insert(id, (map.clone(), id));
-                    return Ok(id);
-                }
-                let mut rename = map.contains_key(&var);
-                for &arg in map.values() {
-                    if rename {
-                        break;
-                    }
-                    rename = self.mentions(arg, var)?;
-                }
-                let (fresh, body) = if rename {
-                    let fresh = self.put(Node::Var)?;
-                    let mut inner = (**map).clone();
-                    inner.insert(var, fresh);
-                    (fresh, self.rewrite(body, &inner, d)?)
-                } else {
-                    // A free key in this lambda or level bound is also
-                    // free in its body. Don't scan the entire chain again.
-                    (var, self.rebuild_node(body, map, memo, d, true)?)
-                };
-                if matches!(self.get(id), Node::Lam { .. }) {
-                    self.put(Node::Lam { var: fresh, body })?
-                } else {
-                    self.bound(fresh, body)?
-                }
-            }
             Node::Pi {
                 var,
                 domain,
@@ -789,7 +908,10 @@ impl Kernel {
                     result,
                 })?
             }
-            Node::App(..)
+            Node::Lam { .. }
+            | Node::Record(..)
+            | Node::Bound(..)
+            | Node::App(..)
             | Node::Max(..)
             | Node::Projection(..)
             | Node::Binary(..)
@@ -809,13 +931,6 @@ impl Kernel {
                     f.var = var;
                 }
                 self.put(Node::Row(row))?
-            }
-            Node::Record(ref fields) => {
-                let mut fields = fields.clone();
-                for (_, value) in &mut fields {
-                    *value = self.rebuild(*value, map, memo, d)?;
-                }
-                self.put(Node::Record(fields))?
             }
         };
         memo.insert(id, (map.clone(), v));
@@ -852,7 +967,7 @@ impl Kernel {
                                 v = self.replace(v, y, fresh, d)?;
                             }
                         }
-                        pending.push((u, v, d));
+                        pending.push((u, v, level));
                     }
                     (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
                         pending.push((*x, *y, level));
@@ -1265,6 +1380,42 @@ mod tests {
         Ok(())
     }
 
+    // Build a one-constructor family and suspend a match on a variable.
+    // The caller supplies the constructor by substitution, alongside any
+    // other matches sharing the same arm body.
+    fn open_match(
+        k: &mut Kernel,
+        ty: Id,
+        branch: Id,
+        fields: &[Id],
+        map: &mut BTreeMap<Id, Id>,
+    ) -> Result<Id> {
+        let self_var = k.put(Node::Var)?;
+        let signature = k.arrows(&alloc::vec![ty; fields.len()], self_var)?;
+        let family = k.put(Node::Family(Box::new(FamilyDef {
+            brand: None,
+            head_type: TYPE,
+            self_var,
+            parameters: 0,
+            constructors: alloc::vec![("Make".into(), signature)],
+        })))?;
+        let constructor = k.put(Node::Constructor(family, 0))?;
+        let subject = k.put(Node::Var)?;
+        map.insert(subject, k.specialize(constructor, fields, 0)?);
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: ty })?;
+        k.cases(
+            subject,
+            Box::new(Eliminator {
+                family,
+                motive,
+                arms: alloc::vec![branch],
+                recursive: false,
+            }),
+            0,
+        )
+    }
+
     #[test]
     fn a_shared_arm_must_still_use_each_constructors_own_field() -> Result<()> {
         let mut k = Kernel::new(Limits::default())?;
@@ -1273,12 +1424,18 @@ mod tests {
         let body = k.binary(Op::Add, x, field)?;
         let branch = k.put(Node::Lam { var: field, body })?;
         let base = k.put(Node::Word(40))?;
-        let map = BTreeMap::from([(x, base)]);
-        let mut memo = RewriteMemo::new();
-        for n in [1, 2, 1] {
+        let mut map = BTreeMap::from([(x, base)]);
+        let mut fields = Vec::new();
+        for (i, n) in [1, 2, 1].into_iter().enumerate() {
             let arg = k.put(Node::Word(n))?;
-            let value = k.apply_fields(branch, &[arg], &map, &mut memo, 0)?;
-            assert!(matches!(k.get(value), Node::Word(v) if *v == 40 + n));
+            let term = open_match(&mut k, U32, branch, &[arg], &mut map)?;
+            fields.push((Symbol::Nat(i as u128), term));
+        }
+        let record = k.put(Node::Record(fields))?;
+        let result = k.rewrite(record, &map, 0)?;
+        for (i, expected) in [41, 42, 41].into_iter().enumerate() {
+            let value = k.project(result, &Symbol::Nat(i as u128))?;
+            assert!(matches!(k.get(value), Node::Word(v) if *v == expected));
         }
         Ok(())
     }
@@ -1297,13 +1454,11 @@ mod tests {
             let first = k.lambdas(&[(x, NAT), (y, NAT)], x)?;
             // The first field is free y. The second field binds a slot
             // with the same name. Substituting the latter must leave y free.
-            let empty = BTreeMap::new();
-            let mut memo = RewriteMemo::new();
-            assert_eq!(k.apply_fields(first, &[y, ZERO], &empty, &mut memo, 0)?, y);
-            assert_eq!(
-                k.apply_fields(shadow, &[y, ZERO], &empty, &mut memo, 0)?,
-                ZERO
-            );
+            for (branch, expected) in [(first, y), (shadow, ZERO)] {
+                let mut map = BTreeMap::new();
+                let term = open_match(&mut k, NAT, branch, &[y, ZERO], &mut map)?;
+                assert_eq!(k.rewrite(term, &map, 0)?, expected);
+            }
         }
         Ok(())
     }

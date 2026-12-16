@@ -99,105 +99,138 @@ impl Kernel {
         };
         Ok(Some(tree))
     }
+}
 
-    // Each visit leaves one answer. A constructor arm consumes its fields
-    // followed by the answers in declaration order. Child indices may change
-    // at each visit, while the motive and the arms stay the same.
-    pub(super) fn reduce(&mut self, subject: Id, elim: &Eliminator, depth: usize) -> Result<Id> {
-        enum Build {
-            Arm(Id),
-            Lambda(Id),
-            Record(Vec<Symbol>),
-        }
-        enum Task {
-            Visit(Children),
-            Finish(Build, core::ops::Range<usize>),
-        }
+enum Build {
+    Arm(Id),
+    Lambda(Id),
+    Record(Vec<Symbol>),
+}
 
+enum Task {
+    Visit(Children),
+    Finish(Build, core::ops::Range<usize>),
+}
+
+// Each visit leaves one answer. A constructor arm consumes its fields
+// followed by the answers in declaration order. Child indices may change
+// at each visit, while the motive and the arms stay the same.
+pub(super) struct Reduction {
+    elim: Box<Eliminator>,
+    work: Vec<Task>,
+    values: Vec<Id>,
+}
+
+impl Reduction {
+    pub(super) fn new(subject: Id, elim: Box<Eliminator>) -> Self {
         let root = Item {
             value: subject,
             ty: elim.family,
         };
-        let mut work = alloc::vec![Task::Visit(Children::Leaf(root))];
-        let mut values = Vec::new();
+        Self {
+            elim,
+            work: alloc::vec![Task::Visit(Children::Leaf(root))],
+            values: Vec::new(),
+        }
+    }
+
+    // A branch body can expose a second suspended recursor. Let the
+    // substitution stack evaluate it and supply its answer before continuing.
+    pub(super) fn answer(&mut self, value: Id) {
+        self.values.push(value);
+    }
+
+    // The final arm already returns the answer for the entire match.
+    // Release its work stack before entering another suspended match.
+    pub(super) fn continuation(self: Box<Self>) -> Option<Box<Self>> {
+        (!self.work.is_empty() || !self.values.is_empty()).then_some(self)
+    }
+
+    pub(super) fn advance(&mut self, k: &mut Kernel, depth: usize) -> Result<Evaluation> {
         let mismatch = || Diagnostic::new(0..0, "wrong number of recursive answers");
-        while let Some(task) = work.pop() {
-            self.step(depth)?;
-            let start = values.len();
+        while let Some(task) = self.work.pop() {
+            k.step(depth)?;
+            let start = self.values.len();
             match task {
                 Task::Visit(Children::Leaf(Item { value, ty })) => {
                     // Recursion visits every predecessor. Reject an impossible
                     // budget before expanding a compact integer into frames.
-                    if let Node::Natural(n) = *self.get(value) {
-                        if n > self.remaining as u128 {
+                    if let Node::Natural(n) = *k.get(value) {
+                        if n > k.remaining as u128 {
                             return Err(Diagnostic::limit("checking step limit exceeded"));
                         }
-                        if n.saturating_sub(1) > (self.max_nodes - self.terms.len()) as u128 {
+                        if n.saturating_sub(1) > (k.max_nodes - k.terms.len()) as u128 {
                             return Err(Diagnostic::limit("term limit exceeded"));
                         }
                     }
-                    let Some((index, fields)) = self.select_arm(value)? else {
-                        let mut next = elim.clone();
+                    let Some((index, fields)) = k.select_arm(value)? else {
+                        let mut next = self.elim.clone();
                         next.family = ty;
-                        values.push(self.put(Node::Cases {
+                        self.values.push(k.put(Node::Cases {
                             subject: value,
-                            elim: Box::new(next),
+                            elim: next,
                         })?);
                         continue;
                     };
-                    let branch = elim.arm(index)?;
-                    let children = self.children(ty, index, &fields, depth + 1)?;
-                    if children.is_empty() {
-                        values.push(self.apply_arm(branch, &fields, depth)?);
-                    } else {
-                        values.extend(fields);
-                        let args = start..values.len() + children.len();
-                        work.push(Task::Finish(Build::Arm(branch), args));
-                        work.extend(
-                            children
-                                .into_iter()
-                                .rev()
-                                .map(|(_, child)| Task::Visit(child)),
-                        );
-                    }
+                    let branch = self.elim.arm(index)?;
+                    let children = k.children(ty, index, &fields, depth + 1)?;
+                    self.values.extend(fields);
+                    let args = start..self.values.len() + children.len();
+                    self.work.push(Task::Finish(Build::Arm(branch), args));
+                    self.work.extend(
+                        children
+                            .into_iter()
+                            .rev()
+                            .map(|(_, child)| Task::Visit(child)),
+                    );
                 }
                 Task::Visit(Children::Function(var, body)) => {
-                    work.push(Task::Finish(Build::Lambda(var), start..start + 1));
-                    work.push(Task::Visit(*body));
+                    self.work
+                        .push(Task::Finish(Build::Lambda(var), start..start + 1));
+                    self.work.push(Task::Visit(*body));
                 }
                 Task::Visit(Children::Record(fields)) => {
                     // A single contributing field supplies its answer directly.
                     let (keys, children): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
                     if keys.len() > 1 {
                         let args = start..start + keys.len();
-                        work.push(Task::Finish(Build::Record(keys), args));
+                        self.work.push(Task::Finish(Build::Record(keys), args));
                     }
-                    work.extend(children.into_iter().rev().map(Task::Visit));
+                    self.work
+                        .extend(children.into_iter().rev().map(Task::Visit));
                 }
                 Task::Finish(build, args) => {
-                    if values.len() != args.end {
+                    if self.values.len() != args.end {
                         return Err(mismatch());
                     }
                     let base = args.start;
-                    let inputs = &values[args];
+                    let inputs = &self.values[args];
                     let result = match build {
-                        Build::Arm(branch) => self.apply_arm(branch, inputs, depth)?,
-                        Build::Lambda(var) => self.put(Node::Lam {
+                        Build::Arm(branch) => {
+                            match k.prepare_fields(branch, inputs, &BTreeMap::new(), depth + 1)? {
+                                Evaluation::Value(value) => value,
+                                body => {
+                                    self.values.truncate(base);
+                                    return Ok(body);
+                                }
+                            }
+                        }
+                        Build::Lambda(var) => k.put(Node::Lam {
                             var,
                             body: inputs[0],
                         })?,
                         Build::Record(keys) => {
                             let fields = keys.into_iter().zip(inputs.iter().copied()).collect();
-                            self.put(Node::Record(fields))?
+                            k.put(Node::Record(fields))?
                         }
                     };
-                    values.truncate(base);
-                    values.push(result);
+                    self.values.truncate(base);
+                    self.values.push(result);
                 }
             }
         }
-        match values.as_slice() {
-            &[value] => Ok(value),
+        match self.values.as_slice() {
+            &[value] => Ok(Evaluation::Value(value)),
             _ => Err(mismatch()),
         }
     }

@@ -237,9 +237,105 @@ fn a_function_can_resume_a_recursive_match_inside_an_application() {
     height = \ (t : O) -> N = ^ t { End => 0; L(f) => N.S (height (f 0)); };
     height (tower 200)";
     assert_eq!(nat(&src.replace("tower 200", "tower 4")), 4);
-    let e = Compiler::new().check(src.as_bytes()).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Limit);
-    assert!(e.message.contains("depth limit"));
+    assert_eq!(nat(src), 200);
+}
+
+#[test]
+fn replies_select_a_child_before_the_next_recursive_step() {
+    let batch = include_str!("../../book/src/examples/request-batch.sigmal");
+    assert_eq!(nat(batch), 4096);
+    assert_eq!(nat(&batch.replace("count 1", "count 0")), 1);
+    assert_eq!(nat(&batch.replace("batch 4096", "batch 0")), 0);
+
+    // Keep the choice neutral until the outer call supplies the reply.
+    let delayed = batch.replace(
+        "count 1 (batch 4096)",
+        r"run = \ (code : Nat) -> Nat = count code (batch 512); run 1",
+    );
+    assert_eq!(nat(&delayed), 512);
+    assert_eq!(nat(&delayed.replace("run 1", "run 0")), 1);
+
+    for (steps, nodes, message) in [
+        (5_000, 131_072, "step limit"),
+        (1_000_000, 2_000, "term limit"),
+    ] {
+        let mut c = Compiler::new();
+        c.limits.steps = steps;
+        c.limits.nodes = nodes;
+        let e = c.check(batch.as_bytes()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert!(e.message.contains(message), "{e}");
+        assert!(!e.span.is_empty());
+    }
+}
+
+#[test]
+fn a_resumed_call_can_compute_one_field_and_return_to_the_next() {
+    let batch = include_str!("../../book/src/examples/request-batch.sigmal");
+    let with_record = batch.replace(
+        "count 1 (batch 4096)",
+        r"Stats = &{ length : Nat; code : Nat; };
+        stats = \ (code : Nat) (r : Request) -> Stats = ^ r {
+            Done => &{ length = 0; code = code; };
+            Ask(next) => &{ length = Nat.S (stats code (next code)).length; code = code; };
+        };
+        (stats 7 (batch 512)).length",
+    );
+    assert_eq!(nat(&with_record), 512);
+    let field = with_record.replace("(batch 512)).length", "(batch 512)).code");
+    assert_eq!(nat(&field), 7);
+}
+
+#[test]
+fn a_late_tail_substitutes_under_each_reply_function() {
+    let source = r"N = .std.core.Nat;
+        T = #{ Done; Ask(f : N -> T); };
+        reply = \ (tail : T) (i : N) -> T = ^ i { Zero => T.Done; S(_) => tail; };
+        batch = \ (end : T) (n : N) -> T = ^ n {
+            Zero => end;
+            S(k) => T.Ask (reply (batch end k));
+        };
+        prefix = \ (end : T) -> T = batch end 200;
+        Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
+        same : Eq (prefix T.Done) (batch T.Done 200) = Eq.Refl (prefix T.Done);
+        count = \ (r : T) -> N = ^ r { Done => 0; Ask(f) => N.S (count (f 1)); };
+        count (prefix T.Done)";
+    assert_eq!(nat(source), 200);
+    reject(&source.replace("batch T.Done 200", "batch T.Done 201"));
+}
+
+#[test]
+fn a_nonrecursive_match_binds_the_operand_for_each_recursive_call() {
+    let source = r"N = .std.core.Nat;
+        sub = \ (n : N) -> N -> N = ^ n {
+            Zero => \ (m : N) -> N = m;
+            S(k) => \ (m : N) -> N = ^ m { Zero => 0; S(p) => sub k p; };
+        };
+        sub 200 300";
+    assert_eq!(nat(source), 100);
+    assert_eq!(nat(&source.replace("sub 200 300", "sub 200 17")), 0);
+}
+
+#[test]
+fn a_resumed_arm_returns_to_its_siblings_in_order() {
+    let source = r"N = .std.core.Nat;
+        T = #{ Tip(n : N); Wait(f : N -> T); Pair(a : T)(b : T); };
+        choose = \ (a : T) (i : N) -> T = ^ i { Zero => T.Tip 0; S(_) => a; };
+        chain = \ (n : N) -> T = ^ n {
+            Zero => T.Tip 3; S(k) => T.Wait (choose (chain k));
+        };
+        add = \ (x : N) (y : N) -> N = ^ y {
+            Zero => x; S(k) => N.S (add x k);
+        };
+        score = \ (t : T) -> N = ^ t {
+            Tip(n) => n;
+            Wait(f) => N.S (score (f 1));
+            Pair(a,b) => add (score a) (add (score b) (score b));
+        };
+        score (T.Wait (choose (T.Pair (chain 150) (chain 4))))";
+    assert_eq!(nat(source), 1 + 153 + 2 * 7);
+    let swapped = source.replace("(chain 150) (chain 4)", "(chain 4) (chain 150)");
+    assert_eq!(nat(&swapped), 1 + 7 + 2 * 153);
 }
 
 #[test]
