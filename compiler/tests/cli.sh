@@ -34,6 +34,16 @@ fi
 test ! -s "$tmp/out"
 grep -q 'export arity exceeds 64' "$tmp/err"
 
+"$cli" check \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit id=book/src/examples/level-identity.sigmal \
+    --unit context=book/src/examples/refined-defaults-context.sigmal \
+    --unit choose=book/src/examples/refined-defaults.sigmal \
+    --unit expanded=book/src/examples/refined-defaults-explicit.sigmal \
+    < book/src/examples/refined-defaults-proof.sigmal > "$tmp/out" 2> "$tmp/err"
+test ! -s "$tmp/out"
+test ! -s "$tmp/err"
+
 closed=book/src/examples/closed-identity.sigmal
 "$cli" check < "$closed" > "$tmp/out" 2> "$tmp/err"
 test ! -s "$tmp/out"

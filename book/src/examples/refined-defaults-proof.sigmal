@@ -1,0 +1,5 @@
+&{ Nat; Vec; Eq; } = .context;
+Choose = \ (n : Nat) (m : Nat) -> Vec Nat n -> Vec Nat m -> Eq Nat n m ->
+    &{ earlier : Vec Nat n; current : Vec Nat n; };
+proof : Eq Choose (.choose) (.expanded) = Eq.Refl Choose (.choose);
+proof

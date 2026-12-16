@@ -6,11 +6,23 @@ use core::ops::Range;
 pub(super) struct Registration {
     // Index of the first registration in this block, after any outer ones.
     base: usize,
-    item: Item,
+    pub(super) item: Item,
     span: Range<usize>,
 }
 
 impl Checker<'_> {
+    // Only a checked branch binder can supply a value at a refined type.
+    pub(super) fn local_at(&mut self, env: &Env, item: Item, expected: Option<Id>) -> Result<Item> {
+        if let Some(ty) = expected
+            && let Some(&bound) = env.transported.get(&item.value)
+            && !self.kernel.equal(ty, item.ty, 0)?
+            && self.kernel.equal(ty, bound.ty, 0)?
+        {
+            return Ok(bound);
+        }
+        Ok(item)
+    }
+
     // An arm can bring two registrations into competition. Index
     // substitutions affect lookup only. The selected value must still
     // check in the original context without any implicit coercion.
@@ -69,13 +81,14 @@ impl Checker<'_> {
             match matches.as_slice() {
                 [] => entries = outer,
                 [entry] => {
-                    if !self.kernel.equal(ty, entry.item.ty, 0)? {
+                    let item = self.local_at(env, entry.item, Some(ty))?;
+                    if !self.kernel.equal(ty, item.ty, 0)? {
                         return Err(Diagnostic::unsupported(
                             "a default at a refined index needs explicit transport",
                         )
                         .at(at));
                     }
-                    return Ok(Some(entry.item));
+                    return Ok(Some(item));
                 }
                 _ => {
                     let locations: Vec<_> = matches.iter().map(|entry| &entry.span).collect();

@@ -238,21 +238,32 @@ fn an_equal_hole_can_still_supply_a_missing_default() {
     );
 }
 
-#[test]
-fn refinement_detects_a_new_ambiguity_without_revisiting_previous_choices() {
-    let fixture = include_str!("../../book/src/examples/refined-defaults.sigmal");
+const CHOOSE: &str = include_str!("../../book/src/examples/refined-defaults.sigmal");
+
+fn with_vector() -> Compiler {
     let mut c = Compiler::new();
     c.add_unit(
         "vector",
         include_bytes!("../../book/src/examples/vector-family.sigmal"),
     )
     .unwrap();
-    let source = format!(
-        r"{HEADER}
-        Vec = .vector;
-        Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
-        {fixture}"
-    );
+    c.add_unit(
+        "id",
+        include_bytes!("../../book/src/examples/level-identity.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "context",
+        include_bytes!("../../book/src/examples/refined-defaults-context.sigmal"),
+    )
+    .unwrap();
+    c
+}
+
+#[test]
+fn refinement_detects_a_new_ambiguity_without_revisiting_previous_choices() {
+    let c = with_vector();
+    let source = CHOOSE;
     let ambiguous = source.replace("_ (Vec Nat n) = ys;", "");
     let err = c.check(ambiguous.as_bytes()).unwrap_err();
     let end = ambiguous.rfind("_;").unwrap();
@@ -278,7 +289,106 @@ fn refinement_detects_a_new_ambiguity_without_revisiting_previous_choices() {
     let transport = ambiguous
         .replace("_ (Vec Nat n) = xs;", "")
         .replace("previous = identity 0 (Vec Nat n) _;", "previous = xs;");
-    assert!(c.check(transport.as_bytes()).is_err());
+    for body in [source, &transport] {
+        let mut client = with_vector();
+        client.add_unit("choose", body.as_bytes()).unwrap();
+        for (field, want) in [("earlier", 11), ("current", 22)] {
+            let program = format!(
+                r"&{{ ... }} = .context;
+                singleton = \ (x : Nat) -> Vec Nat 1 = Vec.Cons Nat 0 x (Vec.Nil Nat);
+                pair = .choose 1 1 (singleton 11) (singleton 22) (Eq.Refl Nat 1);
+                ^ pair.{field} {{ Nil => 0; Cons(_, x, _) => x; }}"
+            );
+            assert_eq!(
+                client.check(program.as_bytes()).unwrap().as_nat(),
+                Some(want)
+            );
+        }
+    }
+}
+
+#[test]
+fn transport_has_the_same_open_term_as_the_written_motive() {
+    let expanded = include_str!("../../book/src/examples/refined-defaults-explicit.sigmal");
+    let proof = include_bytes!("../../book/src/examples/refined-defaults-proof.sigmal");
+    let compare = |a: &str, b: &str| {
+        let mut c = with_vector();
+        c.add_unit("choose", a.as_bytes()).unwrap();
+        c.add_unit("expanded", b.as_bytes()).unwrap();
+        c.check(proof)
+    };
+    compare(CHOOSE, expanded).unwrap();
+    let wrong = expanded.replace("current = v;", "current = xs;");
+    let err = compare(CHOOSE, &wrong).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert_eq!(err.unit, None);
+    let explicit_name = CHOOSE
+        .replace("_ (Vec Nat n) = ys;", "")
+        .replace("current = identity 0 (Vec Nat n) _;", "current = ys;");
+    compare(&explicit_name, expanded).unwrap();
+    let inferred = explicit_name.replace("current = ys;", "current = identity 0 _ ys;");
+    compare(&inferred, expanded).unwrap();
+}
+
+#[test]
+fn constructor_fields_precede_transported_values_in_every_arm() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        V = .vector;
+        head = \ (n : Nat) (xs : V Nat n) -> Nat = ^ xs {
+            Nil => 0;
+            Cons(_, x, _) => x;
+        };
+        read = \ (n : Nat) (ys : V Nat n) (zs : V Nat n) (xs : V Nat n)
+                  -> &{ first : Nat; second : Nat; own : Nat; } = ^ xs {
+            Nil => &{ first = 10; second = 20; own = 30; };
+            Cons(k, x, _) => &{
+                second = head (Nat.S k) zs;
+                first = head (Nat.S k) ys;
+                own = x;
+            };
+        };
+        one = \ (x : Nat) -> V Nat 1 = V.Cons Nat 0 x (V.Nil Nat);
+        pair = read 1 (one 11) (one 22) (one 33);
+        nil = V.Nil Nat;
+        blank = read 0 nil nil nil;";
+    let c = with_vector();
+    for (expr, want) in [
+        ("pair.first", 11),
+        ("pair.second", 22),
+        ("pair.own", 33),
+        ("blank.first", 10),
+        ("blank.second", 20),
+        ("blank.own", 30),
+    ] {
+        assert_eq!(
+            c.check(format!("{source} {expr}").as_bytes())
+                .unwrap()
+                .as_nat(),
+            Some(want)
+        );
+    }
+    let wrong = source.replace("head (Nat.S k) zs", "head k zs");
+    assert_eq!(
+        c.check(format!("{wrong} pair").as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn having_a_proof_in_scope_cannot_change_the_type_of_a_local() {
+    let c = with_vector();
+    for body in ["ys", "{ _ = ^ p { Refl => 0; }; ys }"] {
+        let source = format!(
+            r"&{{ ... }} = .context;
+            \ (n : Nat) (m : Nat) (ys : Vec Nat m) (p : Eq Nat n m) ->
+                Vec Nat n = {body}"
+        );
+        let err = c.check(source.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert_eq!(&source[err.span], "ys");
+    }
 }
 
 #[test]

@@ -1,0 +1,11 @@
+&{ Nat; Vec; Eq; } = .context;
+Both = \ (n : Nat) -> $ { 0 } = &{ earlier : Vec Nat n; current : Vec Nat n; };
+choose = \ (n : Nat) (m : Nat) (xs : Vec Nat n) (ys : Vec Nat m)
+           (p : Eq Nat n m) -> Both n = {
+    P = \ (j : Nat) (_ : Eq Nat n j) -> $ { 0 } = Vec Nat j -> Both n;
+    receive = ^ p : P {
+        Refl => \ (v : Vec Nat n) -> Both n = &{ earlier = xs; current = v; };
+    };
+    receive ys
+};
+choose

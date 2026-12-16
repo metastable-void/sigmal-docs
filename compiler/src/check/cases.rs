@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod transport;
+
 use super::functions::{Definition, Recursion};
 use super::*;
 use alloc::collections::BTreeSet;
@@ -318,6 +320,10 @@ impl Checker<'_> {
             Some(m) => Some(self.kernel.apply_motive(m, input, 0)?),
             None => expected,
         };
+        let mut extra = match (motive, fixed, expected) {
+            (None, None, Some(ty)) => self.transport_arguments(&family, env, ty)?,
+            _ => Vec::new(),
+        };
         let mut checked = Vec::with_capacity(ordered.len());
         let mut recursive = false;
         for (index, arm) in ordered.into_iter().flatten().enumerate() {
@@ -338,6 +344,7 @@ impl Checker<'_> {
                 Some(m) => Some(self.kernel.apply_motive(m, pattern.constructor, 0)?),
                 None => expected,
             };
+            self.transport_arm(&mut extra, &mut scope, &pattern)?;
             let mut answers = Vec::new();
             let keys = self.refine_arm(&family, &pattern, &mut scope)?;
             if let Some(f) = &definition {
@@ -411,7 +418,7 @@ impl Checker<'_> {
                     .vars
                     .extend(answers.into_iter().map(|(_, answer)| answer.value));
             }
-            values.push(self.abstract_fields(pattern, body)?);
+            values.push((pattern, body));
         }
         let ty = result.ok_or_else(|| {
             Diagnostic::new(
@@ -419,6 +426,6 @@ impl Checker<'_> {
                 "an empty match requires an expected type",
             )
         })?;
-        self.finish_match(&family, motive, ty, values, recursive)
+        self.transport_result(&family, ty, values, motive, recursive, extra)
     }
 }

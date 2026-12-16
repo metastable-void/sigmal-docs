@@ -1,0 +1,5 @@
+&{ Nat; } = .std.core.prelude;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Eq A x x;
+};
+&{ Nat = Nat; Vec = .vector; Eq = Eq; identity = .id; }

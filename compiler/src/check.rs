@@ -16,6 +16,7 @@ struct Env {
     names: BTreeMap<String, Item>,
     defaults: Vec<defaults::Registration>,
     lookup_indices: Vec<(Id, Id)>,
+    transported: BTreeMap<Id, Item>,
 }
 
 struct Checker<'a> {
@@ -297,9 +298,10 @@ impl<'a> Checker<'a> {
                 "'_' needs an argument position",
             )),
             Form::Var(name) => {
-                env.names.get(name).copied().ok_or_else(|| {
+                let item = env.names.get(name).copied().ok_or_else(|| {
                     Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))
-                })
+                })?;
+                self.local_at(env, item, expected)
             }
             Form::Root(key) => {
                 let Symbol::Text(name) = self.key(key, env, d)? else {

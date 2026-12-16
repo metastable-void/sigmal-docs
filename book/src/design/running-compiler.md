@@ -61,6 +61,36 @@ The [addition example](../examples/zero-left.sigmal) proves that adding zero on 
 
 Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof. The annotation `^ n : Law` gives it the claim to check at each constructor and the claim available for each recursive child.
 
+## Checking a choice after an index changes
+
+The [choice example](../examples/refined-defaults.sigmal) takes vectors `xs` and `ys` of lengths `n` and `m` and a proof that the lengths agree. Before the match, a default for length `n` selects `xs`. Inside the `Refl` arm, both registered vectors have the required length. A local registration selects `ys` there. Remove that registration and the checker reports the ambiguity at the second hole.
+
+The [explicit version](../examples/refined-defaults-explicit.sigmal) shows how to use `ys` at length `n`. The match returns a function. In the `Refl` arm it accepts a vector of length `n`. At the call site it accepts one of length `m`, so the caller can pass `ys`.
+
+```sigmal
+{{#include ../examples/refined-defaults-explicit.sigmal}}
+```
+
+The [proof](../examples/refined-defaults-proof.sigmal) compares the two functions before either receives any arguments. Reflexivity checks because both elaborate to the same term.
+
+```sigmal
+{{#include ../examples/refined-defaults-proof.sigmal}}
+```
+
+```sh
+target/release/sigmalc check \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit id=book/src/examples/level-identity.sigmal \
+    --unit context=book/src/examples/refined-defaults-context.sigmal \
+    --unit choose=book/src/examples/refined-defaults.sigmal \
+    --unit expanded=book/src/examples/refined-defaults-explicit.sigmal \
+    < book/src/examples/refined-defaults-proof.sigmal
+```
+
+Change `current = v;` to `current = xs;` in the explicit version. Both functions still have type `Choose`, but the proof fails.
+
+The compiler can infer this [motive](core/lexical-defaults.md#keeping-a-choice-made-before-refinement) for a nonrecursive match with a known common result and one variable index. Each local to carry must have a type such as `Vec Nat m`, with all parameters fixed and the index in the final position. The result must be independent of the index and the carried locals. For more general dependencies, write the motive explicitly.
+
 ## Checking lengths and universe levels
 
 The [vector family](../examples/vector-family.sigmal) stores the length of the tail in each `Cons` constructor. Its result index is the successor of that length. Try the family with a separate client.
@@ -473,4 +503,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership and effects, and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. If using the selected value requires a proof that changes its type, the caller must still supply that conversion explicitly. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership and effects, and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

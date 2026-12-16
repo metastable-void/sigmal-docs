@@ -260,6 +260,14 @@ impl<'a> Call<'a> {
                 let p = self.pending[i];
                 let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
                 if let Some(item) = p.supplied {
+                    // A result constraint may just have fixed the index
+                    // required of a previously synthesized name.
+                    let item = if matches!(p.source.kind, Form::Var(_)) {
+                        let scope = self.scopes.get(p.scope).unwrap_or(env);
+                        c.local_at(scope, item, Some(domain))?
+                    } else {
+                        item
+                    };
                     let k = &mut *c.kernel;
                     let got = k.rewrite(item.ty, &self.solved, 0)?;
                     if !k.equal(got, domain, 0)? {
