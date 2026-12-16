@@ -35,6 +35,8 @@ Prefer a smaller model for delegated work. In Codex, use `gpt-6.2-terra` when av
 
 For every important or difficult decision, the coding agent leading the work **MUST** consult a coding agent from another provider before settling the decision. Give the reviewer the goal, proposal, and assumptions. Ask the reviewer to raise objections and explain what they would change or drop, including the whole proposal if it does not fit the goal. Ask them to look for faulty assumptions, missing requirements, and cases the proposal fails to handle.
 
+For compiler changes, the lead agent **MUST** also ask a coding agent from another provider to review the implementation. Give the reviewer the code and relevant tests. Ask for concrete inputs that expose bugs, including programs the compiler might accept, reject, or compile incorrectly. Reproduce reported bugs and add regression tests for confirmed cases.
+
 Check the proposal and the reviewer’s objections against the specification, a primary source, or a test. Revise the proposal when the evidence warrants it. If no reviewer from another provider is available, leave the decision open and continue work that can proceed independently.
 
 When writing English, use any available natural-language writing skills to make the prose read naturally and explain the technical details clearly.
