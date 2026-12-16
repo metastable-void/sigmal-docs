@@ -33,6 +33,23 @@ In the [dependent match on Unit](../examples/unit-elimination.sigmal), the resul
 
 A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
+## Checking lengths and universe levels
+
+The [vector family](../examples/vector-family.sigmal) stores the length of the tail in each `Cons` constructor. Its result index is the successor of that length. Try the family with a separate client.
+
+```sh
+target/release/sigmalc check --unit vector=book/src/examples/vector-family.sigmal <<'EOF'
+Nat = .std.core.Nat;
+Vec = .vector;
+xs : Vec Nat 1 = Vec.Cons Nat 0 42 (Vec.Nil Nat);
+^ xs { Cons(_, x, _) => x; Nil => 0; }
+EOF
+```
+
+The result index `Nat.S 0` converts to `1`. Changing the annotation to `Vec Nat 2` fails. The match returns `42`. The prototype requires both arms even though the length rules out `Nil`. Its tests also supply `Nat` and `Vec` to the [record rebuilding proofs](../examples/record-rebuild.sigmal).
+
+The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
+
 ## From a proof to a machine operation
 
 The [unpacking example](../examples/checked-unpack.sigmal) proves that a round trip through a box preserves the caller’s word.
@@ -118,8 +135,8 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
 | Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
-| Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Unit` and `Bool` have distinct brands. |
-| Integers | Whole numbers default to `Nat`, currently bounded by the compiler’s 128-bit representation. Exact integral decimals work at an expected `Nat` or `U32`. |
+| Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Nat`, `Unit` and `Bool` have distinct brands. |
+| Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

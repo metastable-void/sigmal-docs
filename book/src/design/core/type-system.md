@@ -55,15 +55,10 @@ A dependent pair (Σ-type) packages a value `a : A` with a value of type `B a`. 
 
 ## Inductive families and elimination
 
-An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family. The first profile checks [strict positivity for direct children, products, and structural record fields](kernel-inductives.md#checking-a-directly-recursive-declaration). Nested recursive occurrences under another family and mutual declaration groups are unsupported. Here `S` is the successor on natural numbers. The structural `Vec` below illustrates the parameter and index rules. The standard library’s `Vec` uses the same source signatures with a fixed brand. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
+An inductive family can take parameters and indices. Each constructor has a type ending in an application of the family. The first profile checks [strict positivity for direct children, products, and structural record fields](kernel-inductives.md#checking-a-directly-recursive-declaration). Nested recursive occurrences under another family and mutual declaration groups are unsupported. The [example unit](../../examples/vector-family.sigmal) binds `S` to the standard successor and returns `Vec`. This structural `Vec` illustrates the parameter and index rules. The standard library’s `Vec` uses the same source signatures with a fixed brand. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
 
 ```sigmal
-Vec =
-  \ (A : $ { 0 }) (n : Nat) -> $ { 0 }
-  = #{
-      Nil  : Vec A 0;
-      Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
-    };
+{{#include ../../examples/vector-family.sigmal}}
 ```
 
 In `Vec A n`, every constructor result and recursive occurrence passes `A` unchanged. `Nil` returns `Vec A 0`, so `n` is an index. The elaborator [infers the longest uniform prefix](kernel-inductives.md#inferring-the-parameter-prefix) and writes both telescopes into the checked declaration. For `Eq A x y` below, `Refl` returns `Eq A x x`, making `A` and `x` parameters and `y` the index.

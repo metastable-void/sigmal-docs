@@ -66,12 +66,12 @@ pub struct Field {
 pub enum Brand {
     Unit,
     Bool,
+    Nat,
 }
 
 #[derive(Clone, Debug)]
 pub enum Node {
     Var,
-    Nat,
     Natural(u128),
     U32,
     Word(u32),
@@ -105,13 +105,16 @@ pub enum Node {
     Projection(Id, String),
 }
 
-pub const NAT: Id = 0;
-pub const U32: Id = 1;
-pub const ZERO: Id = 2;
-pub const TYPE: Id = 3;
-pub const UNIT_TYPE: Id = 5;
-pub const UNIT: Id = 6;
-pub const BOOL: Id = 8;
+pub const U32: Id = 0;
+pub const ZERO: Id = 1;
+pub const TYPE: Id = 2;
+pub const UNIT_TYPE: Id = 4;
+pub const UNIT: Id = 5;
+pub const BOOL: Id = 7;
+pub const NAT: Id = 11;
+// Constructor slots follow the same sorted key order as user families.
+const NAT_SUCCESSOR: usize = 0;
+const NAT_ZERO: usize = 1;
 const BOOL_KEYS: [&str; 2] = ["False", "True"];
 
 pub fn bool_index(value: bool) -> usize {
@@ -135,9 +138,9 @@ impl Kernel {
             max_nodes: limits.nodes,
             remaining: limits.steps,
         };
-        for node in [Node::Nat, Node::U32, Node::Natural(0), Node::Sort(ZERO)] {
-            k.put(node)?;
-        }
+        assert_eq!(k.put(Node::U32)?, U32);
+        assert_eq!(k.put(Node::Natural(0))?, ZERO);
+        assert_eq!(k.put(Node::Sort(ZERO))?, TYPE);
         for (brand, keys) in [(Brand::Unit, &["unit"][..]), (Brand::Bool, &BOOL_KEYS[..])] {
             let self_var = k.put(Node::Var)?;
             let family = k.put(Node::Family(Box::new(FamilyDef {
@@ -148,13 +151,28 @@ impl Kernel {
                 constructors: keys.iter().map(|&key| (key.into(), self_var)).collect(),
             })))?;
             if brand == Brand::Unit {
-                debug_assert_eq!(family, UNIT_TYPE);
+                assert_eq!(family, UNIT_TYPE);
                 let unit = k.put(Node::Constructor(family, 0))?;
-                debug_assert_eq!(unit, UNIT);
+                assert_eq!(unit, UNIT);
             } else {
-                debug_assert_eq!(family, BOOL);
+                assert_eq!(family, BOOL);
             }
         }
+        let self_var = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let successor = k.put(Node::Pi {
+            var,
+            domain: self_var,
+            result: self_var,
+        })?;
+        let nat = k.put(Node::Family(Box::new(FamilyDef {
+            brand: Some(Brand::Nat),
+            head_type: TYPE,
+            self_var,
+            parameters: 0,
+            constructors: alloc::vec![("S".into(), successor), ("Zero".into(), self_var)],
+        })))?;
+        assert_eq!(nat, NAT);
         Ok(k)
     }
 
@@ -174,6 +192,8 @@ impl Kernel {
     }
 
     pub fn put(&mut self, node: Node) -> Result<Id> {
+        debug_assert!(!matches!(node, Node::Constructor(NAT, NAT_ZERO)));
+        debug_assert!(!matches!(node, Node::Next(x) if matches!(self.get(x), Node::Natural(_))));
         if self.terms.len() >= self.max_nodes {
             return Err(Diagnostic::limit("term limit exceeded"));
         }
@@ -191,13 +211,19 @@ impl Kernel {
         Ok(id)
     }
 
+    pub fn natural(&mut self, n: u128) -> Result<Id> {
+        if n == 0 {
+            Ok(ZERO)
+        } else {
+            self.put(Node::Natural(n))
+        }
+    }
+
     pub fn next(&mut self, a: Id) -> Result<Id> {
         match self.get(a) {
-            Node::Natural(n) => {
-                self.put(Node::Natural(n.checked_add(1).ok_or_else(|| {
-                    Diagnostic::limit("universe level exceeds this implementation")
-                })?))
-            }
+            Node::Natural(n) => self.put(Node::Natural(n.checked_add(1).ok_or_else(|| {
+                Diagnostic::limit("natural number exceeds this compiler's 128-bit limit")
+            })?)),
             _ => self.put(Node::Next(a)),
         }
     }
@@ -225,6 +251,7 @@ impl Kernel {
     pub fn apply(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
         self.step(depth)?;
         match *self.get(f) {
+            Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::Lam { var, body } => self.replace(body, var, arg, depth + 1),
             Node::App(head, a) if matches!(self.get(head), Node::Builtin(_)) => {
                 let Node::Builtin(op) = *self.get(head) else {
@@ -243,6 +270,32 @@ impl Kernel {
         }
     }
 
+    // Expose one layer of a constructor value. Even a very large literal only
+    // supplies one predecessor. A neutral successor already knows its arm.
+    fn select_arm(&mut self, subject: Id, arms: &[Id]) -> Result<Option<(Id, Vec<Id>)>> {
+        let (index, fields) = match *self.get(subject) {
+            Node::Natural(0) => (NAT_ZERO, Vec::new()),
+            Node::Natural(n) => (NAT_SUCCESSOR, alloc::vec![self.natural(n - 1)?]),
+            Node::Next(x) => (NAT_SUCCESSOR, alloc::vec![x]),
+            _ => {
+                let (head, mut args) = self.spine(subject)?;
+                let Node::Constructor(owner, index) = *self.get(head) else {
+                    return Ok(None);
+                };
+                let parameters = self.family(owner)?.parameters;
+                if args.len() < parameters {
+                    return Err(Diagnostic::new(0..0, "missing constructor parameters"));
+                }
+                args.drain(..parameters);
+                (index, args)
+            }
+        };
+        let branch = *arms
+            .get(index)
+            .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+        Ok(Some((branch, fields)))
+    }
+
     // Constructor positions and arm vectors use the family's sorted key order.
     pub fn cases(
         &mut self,
@@ -253,15 +306,8 @@ impl Kernel {
         arms: Vec<Id>,
         depth: usize,
     ) -> Result<Id> {
-        let (head, args) = self.spine(subject)?;
-        if let Node::Constructor(owner, index) = *self.get(head) {
-            let fields = args
-                .get(self.family(owner)?.parameters..)
-                .ok_or_else(|| Diagnostic::new(0..0, "missing constructor parameters"))?;
-            let branch = *arms
-                .get(index)
-                .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-            return self.specialize(branch, fields, depth);
+        if let Some((branch, fields)) = self.select_arm(subject, &arms)? {
+            return self.specialize(branch, &fields, depth);
         }
         self.put(Node::Cases {
             family,
@@ -327,12 +373,10 @@ impl Kernel {
         }
         let d = depth + 1;
         let v = match self.get(id).clone() {
-            Node::Var
-            | Node::Nat
-            | Node::Natural(_)
-            | Node::Word(_)
-            | Node::U32
-            | Node::Builtin(_) => return Ok(id),
+            Node::Var | Node::Natural(_) | Node::Word(_) | Node::U32 | Node::Builtin(_) => {
+                return Ok(id);
+            }
+            Node::Family(def) if def.brand.is_some() => return Ok(id),
             Node::Family(def) => self.rebuild_family(def, map, d)?,
             Node::Constructor(family, index) => {
                 let family = self.rebuild(family, map, memo, d)?;
@@ -412,13 +456,24 @@ impl Kernel {
                 mut arms,
             } => {
                 let subject = self.rebuild(subject, map, memo, d)?;
-                let family = self.rebuild(family, map, memo, d)?;
-                let result = self.rebuild(result, map, memo, d)?;
-                let motive = self.rebuild(motive, map, memo, d)?;
-                for branch in &mut arms {
-                    *branch = self.rebuild(*branch, map, memo, d)?;
+                if let Some((branch, fields)) = self.select_arm(subject, &arms)? {
+                    let branch = self.rebuild(branch, map, memo, d)?;
+                    self.specialize(branch, &fields, d)?
+                } else {
+                    let family = self.rebuild(family, map, memo, d)?;
+                    let result = self.rebuild(result, map, memo, d)?;
+                    let motive = self.rebuild(motive, map, memo, d)?;
+                    for branch in &mut arms {
+                        *branch = self.rebuild(*branch, map, memo, d)?;
+                    }
+                    self.put(Node::Cases {
+                        family,
+                        subject,
+                        result,
+                        motive,
+                        arms,
+                    })?
                 }
-                self.cases(family, subject, result, motive, arms, d)?
             }
             Node::Projection(obj, key) => {
                 let obj = self.rebuild(obj, map, memo, d)?;

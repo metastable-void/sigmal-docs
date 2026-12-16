@@ -331,20 +331,10 @@ Check the result universe even when the family has no constructors. If the only 
 
 ### A result level computed from uniform parameters
 
-In the declaration below, `u` selects the universe of every stored type. The length is an index. Both constructors return a type at `S u`, even though their lengths differ. The resolver supplies the standard natural-number successor.
+In the declaration below, `u` selects the universe of every stored type. The length is an index. Both constructors return a type at `S u`, even though their lengths differ. The [example unit](../../examples/level-telescope.sigmal) uses the standard natural-number successor.
 
 ```sigmal
-&{ Nat; } = .std.core.prelude;
-S = .successor;
-Tele = \ (u : Nat) (len : Nat) -> $ { S u } = #{
-    End : Tele u 0;
-    More : \ (k : Nat) (A : $ { u }) (rest : Tele u k) -> Tele u (S k);
-};
-firstOr = \ (u : Nat) (k : Nat) (fallback : $ { u }) (xs : Tele u k) -> $ { u } =
-    ^ xs { End => fallback; More(_, A, _) => A; };
-&{ small = Tele.More 0 0 Nat (Tele.End 0);
-   large = Tele.More 1 0 ($ { 0 }) (Tele.End 1);
-   firstOr = firstOr; }
+{{#include ../../examples/level-telescope.sigmal}}
 ```
 
 Check the header binders in order and expose the final universe in their scope. Elaborate constructor signatures with that provisional family head. Infer the longest uniform prefix by comparing the typed arguments in the constructor results and recursive occurrences. At this stage a field’s type must be well formed, but its storage check can wait. Install no constructor or computation rule until the whole declaration checks.

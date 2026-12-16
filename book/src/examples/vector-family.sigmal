@@ -1,0 +1,9 @@
+&{ Nat; } = .std.core.prelude;
+S = Nat.S;
+Vec =
+  \ (A : $ { 0 }) (n : Nat) -> $ { 0 }
+  = #{
+      Nil  : Vec A 0;
+      Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
+    };
+Vec

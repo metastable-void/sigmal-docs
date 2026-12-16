@@ -252,7 +252,7 @@ impl Checker<'_> {
                 }
                 let n = integer(text, expected.is_some())?;
                 let value = if ty == NAT {
-                    self.kernel.put(Node::Natural(n))?
+                    self.kernel.natural(n)?
                 } else {
                     let word = u32::try_from(n)
                         .map_err(|_| Diagnostic::new(e.span.clone(), "literal exceeds U32"))?;

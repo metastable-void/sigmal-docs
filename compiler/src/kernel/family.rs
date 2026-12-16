@@ -52,7 +52,7 @@ impl Kernel {
             }
             (Node::Natural(n), Node::Next(b)) => {
                 let b = *b;
-                let predecessor = self.put(Node::Natural(n - 1))?;
+                let predecessor = self.natural(n - 1)?;
                 self.fits(predecessor, b, d)?
             }
             (Node::Next(a), Node::Next(b)) => self.fits(*a, *b, d)?,
@@ -106,7 +106,10 @@ impl Kernel {
             };
             ty = self.replace(result, var, arg, 0)?;
         }
-        let ctor = self.put(Node::Constructor(head, index))?;
+        let ctor = match (head, index) {
+            (NAT, NAT_ZERO) => ZERO,
+            _ => self.put(Node::Constructor(head, index))?,
+        };
         Ok(Item {
             value: self.specialize(ctor, supplied, 0)?,
             ty,
@@ -165,7 +168,7 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Nat | Natural(_) | U32 | Word(_) | Builtin(_) => {}
+                Var | Natural(_) | U32 | Word(_) | Builtin(_) => {}
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {
