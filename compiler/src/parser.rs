@@ -1,0 +1,773 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use core::ops::Range;
+
+use crate::{
+    Diagnostic,
+    lexer::{Kind, Token, lex},
+    syntax::{Binding, Expr, Form},
+};
+
+const MAX_DEPTH: usize = 64;
+
+pub(crate) fn parse(source: &str) -> Result<Expr, Diagnostic> {
+    let tokens = lex(source)?;
+    let closers = matching_delimiters(&tokens)?;
+    let mut parser = Parser {
+        tokens,
+        closers,
+        next: 0,
+        nesting: 0,
+    };
+    let start = parser.token().span.start;
+    Ok(parser.body(start, End::Input)?.expr)
+}
+
+fn matching_delimiters(tokens: &[Token]) -> Result<Vec<usize>, Diagnostic> {
+    let mut closers = vec![0; tokens.len()];
+    let mut stack = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if token.kind != Kind::Punct {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" | "{" => {
+                if stack.len() == MAX_DEPTH {
+                    return Err(depth_error(token.span.clone()));
+                }
+                stack.push(index);
+            }
+            ")" | "}" => {
+                let expected = if token.text == ")" { "(" } else { "{" };
+                let Some(open) = stack.pop().filter(|&open| tokens[open].text == expected) else {
+                    return Err(Diagnostic::new(
+                        token.span.clone(),
+                        "unexpected closing delimiter",
+                    ));
+                };
+                closers[open] = index;
+            }
+            _ => {}
+        }
+    }
+    if let Some(open) = stack.pop() {
+        return Err(Diagnostic::new(
+            tokens[open].span.clone(),
+            "unclosed delimiter",
+        ));
+    }
+    Ok(closers)
+}
+
+fn depth_error(span: Range<usize>) -> Diagnostic {
+    Diagnostic {
+        span,
+        ..Diagnostic::limit("expression nesting limit exceeded")
+    }
+}
+
+struct Parsed {
+    expr: Expr,
+    depth: usize,
+}
+
+impl Parsed {
+    fn new(span: Range<usize>, kind: Form, children_depth: usize) -> Result<Self, Diagnostic> {
+        if children_depth >= MAX_DEPTH {
+            return Err(depth_error(span));
+        }
+        Ok(Self {
+            expr: Expr { span, kind },
+            depth: children_depth + 1,
+        })
+    }
+
+    fn share(self) -> Rc<Expr> {
+        Rc::new(self.expr)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Context {
+    lambda_body: bool,
+    match_header: bool,
+}
+
+impl Context {
+    const EXPRESSION: Self = Self {
+        lambda_body: true,
+        match_header: false,
+    };
+    const MATCH_HEADER: Self = Self {
+        match_header: true,
+        ..Self::EXPRESSION
+    };
+
+    fn annotation(self) -> Self {
+        Self {
+            lambda_body: false,
+            ..self
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    Input,
+    Brace,
+}
+
+struct Parameter {
+    start: usize,
+    name: Option<String>,
+    domain: Parsed,
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    closers: Vec<usize>,
+    next: usize,
+    nesting: usize,
+}
+
+impl Parser {
+    fn token(&self) -> &Token {
+        &self.tokens[self.next]
+    }
+
+    fn punct_at(&self, index: usize, text: &str) -> bool {
+        self.tokens
+            .get(index)
+            .is_some_and(|token| is_punct(token, text))
+    }
+
+    fn at(&self, text: &str) -> bool {
+        self.punct_at(self.next, text)
+    }
+
+    fn eat(&mut self, text: &str) -> bool {
+        if !self.at(text) {
+            return false;
+        }
+        self.next += 1;
+        true
+    }
+
+    fn require(&mut self, text: &str, message: &str) -> Result<(), Diagnostic> {
+        if self.eat(text) {
+            return Ok(());
+        }
+        Err(self.error(message))
+    }
+
+    fn error(&self, message: &str) -> Diagnostic {
+        Diagnostic::new(self.token().span.clone(), message)
+    }
+
+    fn unsupported(&self, message: &str) -> Diagnostic {
+        Diagnostic {
+            span: self.token().span.clone(),
+            ..Diagnostic::unsupported(message)
+        }
+    }
+
+    fn take_text(&mut self) -> String {
+        let text = core::mem::take(&mut self.tokens[self.next].text);
+        self.next += 1;
+        text
+    }
+
+    fn previous_end(&self) -> usize {
+        self.tokens[self.next - 1].span.end
+    }
+
+    fn key(&mut self) -> Result<String, Diagnostic> {
+        if self.brace_form("@") {
+            return Err(self.unsupported("computed names and keys are unsupported"));
+        }
+        if self.at("_") || is_name(self.token()) {
+            return Ok(self.take_text());
+        }
+        Err(self.error("expected a field or constructor key"))
+    }
+
+    fn binder_name(&mut self) -> Result<Option<String>, Diagnostic> {
+        if self.eat("_") {
+            return Ok(None);
+        }
+        if self.brace_form("@") {
+            return Err(self.unsupported("computed bindings are unsupported"));
+        }
+        if is_name(self.token()) {
+            return Ok(Some(self.take_text()));
+        }
+        Err(self.error("expected a binding name or '_'"))
+    }
+
+    fn brace_form(&self, sigil: &str) -> bool {
+        self.at(sigil) && self.punct_at(self.next + 1, "{")
+    }
+
+    fn at_end(&self, end: End) -> bool {
+        match end {
+            End::Input => self.token().kind == Kind::Eof,
+            End::Brace => self.at("}"),
+        }
+    }
+
+    fn body(&mut self, start: usize, end: End) -> Result<Parsed, Diagnostic> {
+        let mut bindings = Vec::new();
+        let mut depth = 0;
+        let mut result = None;
+        while !self.at_end(end) {
+            let (binding, binding_depth) =
+                if self.brace_form("&") && self.punct_at(self.closers[self.next + 1] + 1, "=") {
+                    self.open_binding()?
+                } else if self.at("_") && self.punct_at(self.next + 1, "=")
+                    || is_name(self.token())
+                        && (self.punct_at(self.next + 1, ":") || self.punct_at(self.next + 1, "="))
+                {
+                    self.definition()?
+                } else {
+                    if self.punct_at(self.next + 1, "(")
+                        && self.punct_at(self.closers[self.next + 1] + 1, "=")
+                    {
+                        if self.at("_") {
+                            return Err(self.unsupported("lexical defaults are unsupported"));
+                        }
+                        if is_name(self.token()) {
+                            return Err(self.unsupported("constructor bindings are unsupported"));
+                        }
+                    }
+                    let expression = self.expression(Context::EXPRESSION)?;
+                    depth = depth.max(expression.depth);
+                    result = Some(expression);
+                    break;
+                };
+            depth = depth.max(binding_depth);
+            bindings.push(binding);
+        }
+        if !self.at_end(end) {
+            return Err(self.error(match end {
+                End::Brace => "expected '}' after block result",
+                End::Input => "expected end of input after compile-unit result",
+            }));
+        }
+        let finish = self.token().span.end;
+        if matches!(end, End::Brace) {
+            self.next += 1;
+        }
+        if matches!(end, End::Input)
+            && bindings.is_empty()
+            && let Some(result) = result
+        {
+            return Ok(result);
+        }
+        Parsed::new(
+            start..finish,
+            Form::Block(bindings, result.map(Parsed::share)),
+            depth,
+        )
+    }
+
+    fn definition(&mut self) -> Result<(Binding, usize), Diagnostic> {
+        let name = self.binder_name()?;
+        let annotation = if self.eat(":") {
+            Some(self.expression(Context::EXPRESSION.annotation())?)
+        } else {
+            None
+        };
+        self.require("=", "expected '=' in definition")?;
+        let value = self.expression(Context::EXPRESSION)?;
+        self.require(";", "expected ';' after definition")?;
+        let depth = annotation
+            .as_ref()
+            .map_or(0, |expr| expr.depth)
+            .max(value.depth);
+        Ok((
+            Binding::Define(name, annotation.map(|expr| expr.expr), value.expr),
+            depth,
+        ))
+    }
+
+    fn open_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
+        self.next += 2;
+        let selectors = if self.eat("...") {
+            None
+        } else {
+            let mut selectors = Vec::new();
+            loop {
+                let discard = self.at("_");
+                let key = self.key()?;
+                let target = if self.eat("=") {
+                    self.binder_name()?
+                } else if discard {
+                    return Err(self.error("expected a local name for the '_' field"));
+                } else {
+                    Some(key.clone())
+                };
+                selectors.push((key, target));
+                if !self.eat(";") || self.at("}") {
+                    break;
+                }
+            }
+            Some(selectors)
+        };
+        self.require("}", "expected '}' after record selection")?;
+        self.require("=", "expected '=' after record selection")?;
+        let value = self.expression(Context::EXPRESSION)?;
+        self.require(";", "expected ';' after record binding")?;
+        Ok((Binding::Open(selectors, value.expr), value.depth))
+    }
+
+    fn expression(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        if self.nesting == MAX_DEPTH {
+            return Err(depth_error(self.token().span.clone()));
+        }
+        self.nesting += 1;
+        let result = self.expression_inner(context);
+        self.nesting -= 1;
+        result
+    }
+
+    fn expression_inner(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        if self.at("\\") {
+            return self.abstraction(context);
+        }
+        let mut left = self.operand(context)?;
+        while self.starts_argument(context) {
+            left = Self::apply(left, self.operand(context)?)?;
+        }
+        if self.at("\\") {
+            return Self::apply(left, self.abstraction(context)?);
+        }
+        if self.eat("->") {
+            let right = self.expression(context)?;
+            let span = left.expr.span.start..right.expr.span.end;
+            let depth = left.depth.max(right.depth);
+            return Parsed::new(span, Form::Pi(None, left.share(), right.share()), depth);
+        }
+        Ok(left)
+    }
+
+    fn starts_argument(&self, context: Context) -> bool {
+        match self.token().kind {
+            Kind::Name | Kind::Number => true,
+            Kind::Punct => match self.token().text.as_str() {
+                "{" => !context.match_header,
+                "(" | "&" | "$" | "#" | "@" | "^" | "&@" | "#@" | "_" => true,
+                _ => false,
+            },
+            Kind::Eof => false,
+        }
+    }
+
+    fn apply(function: Parsed, argument: Parsed) -> Result<Parsed, Diagnostic> {
+        let span = function.expr.span.start..argument.expr.span.end;
+        let depth = function.depth.max(argument.depth);
+        Parsed::new(span, Form::Apply(function.share(), argument.share()), depth)
+    }
+
+    fn abstraction(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        let start = self.token().span.start;
+        self.next += 1;
+        let mut parameters = Vec::new();
+        loop {
+            let start = self.token().span.start;
+            self.require("(", "expected a typed parameter after '\\'")?;
+            let name = self.binder_name()?;
+            self.require(":", "expected ':' in parameter")?;
+            let domain = self.expression(Context::EXPRESSION)?;
+            self.require(")", "expected ')' after parameter type")?;
+            if parameters.len() == MAX_DEPTH - 1 {
+                return Err(depth_error(start..self.previous_end()));
+            }
+            parameters.push(Parameter {
+                start,
+                name,
+                domain,
+            });
+            if !self.at("(") {
+                break;
+            }
+        }
+        self.require("->", "expected '->' after parameters")?;
+        let result = self.expression(context.annotation())?;
+        let result_end = result.expr.span.end;
+        let mut result_depth = result.depth;
+        let mut result = result.share();
+        let mut body = if context.lambda_body && self.eat("=") {
+            Some(self.expression(context)?)
+        } else {
+            None
+        };
+        while let Some(Parameter {
+            start: parameter_start,
+            name,
+            domain,
+        }) = parameters.pop()
+        {
+            let first = parameters.is_empty();
+            let binder_start = if first { start } else { parameter_start };
+            let domain_depth = domain.depth;
+            let domain = domain.share();
+            if let Some(inner) = body.take() {
+                let span = binder_start..inner.expr.span.end;
+                let depth = domain_depth.max(result_depth).max(inner.depth);
+                body = Some(Parsed::new(
+                    span,
+                    Form::Lambda(name.clone(), domain.clone(), result.clone(), inner.share()),
+                    depth,
+                )?);
+                if first {
+                    break;
+                }
+            }
+            let product = Parsed::new(
+                binder_start..result_end,
+                Form::Pi(name, domain, result),
+                domain_depth.max(result_depth),
+            )?;
+            if first {
+                return Ok(product);
+            }
+            result_depth = product.depth;
+            result = product.share();
+        }
+        Ok(body.expect("a lambda has at least one parameter and a body"))
+    }
+
+    fn operand(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        let mut expression = if self.eat(".") {
+            let start = self.tokens[self.next - 1].span.start;
+            let name = self.key()?;
+            Parsed::new(start..self.previous_end(), Form::Root(name), 0)?
+        } else {
+            self.atom(context)?
+        };
+        while self.eat(".") {
+            let name = self.key()?;
+            let span = expression.expr.span.start..self.previous_end();
+            let depth = expression.depth;
+            expression = Parsed::new(span, Form::Project(expression.share(), name), depth)?;
+        }
+        Ok(expression)
+    }
+
+    fn atom(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        let start = self.token().span.start;
+        if self.eat("(") {
+            let mut expression = self.expression(Context::EXPRESSION)?;
+            self.require(")", "expected ')' after expression")?;
+            expression.expr.span = start..self.previous_end();
+            return Ok(expression);
+        }
+        if !context.match_header && self.eat("{") {
+            return self.body(start, End::Brace);
+        }
+        if self.brace_form("$") {
+            self.next += 2;
+            let level = self.expression(Context::EXPRESSION)?;
+            self.require("}", "expected '}' after universe level")?;
+            let depth = level.depth;
+            return Parsed::new(start..self.previous_end(), Form::Sort(level.share()), depth);
+        }
+        if self.brace_form("&") {
+            self.next += 2;
+            return self.record(start);
+        }
+        if self.brace_form("#") {
+            self.next += 2;
+            return self.enumeration(start);
+        }
+        if self.eat("^") {
+            return self.match_expression(start);
+        }
+        if self.at("#@") || self.at("&@") || self.brace_form("@") || self.at("_") {
+            return Err(self.unsupported("unsupported expression form"));
+        }
+        let kind = if self.token().kind == Kind::Number {
+            Form::Number(self.take_text())
+        } else if is_name(self.token()) {
+            Form::Var(self.take_text())
+        } else {
+            return Err(self.error("expected an expression"));
+        };
+        Parsed::new(start..self.previous_end(), kind, 0)
+    }
+
+    fn record(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+        let mut fields = Vec::new();
+        let mut depth = 0;
+        let mut is_row = false;
+        while !self.at("}") {
+            let key = self.key()?;
+            if fields.is_empty() {
+                is_row = self.at(":");
+            }
+            self.require(
+                if is_row { ":" } else { "=" },
+                if is_row {
+                    "expected ':' in record type"
+                } else {
+                    "expected '=' in record value"
+                },
+            )?;
+            let value = self.expression(Context::EXPRESSION)?;
+            depth = depth.max(value.depth);
+            fields.push((key, value.expr));
+            if !self.eat(";") {
+                break;
+            }
+        }
+        self.require("}", "expected '}' after record fields")?;
+        let kind = if is_row {
+            Form::Row(fields)
+        } else {
+            Form::Record(fields)
+        };
+        Parsed::new(start..self.previous_end(), kind, depth)
+    }
+
+    fn enumeration(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+        let mut constructors = Vec::new();
+        while !self.eat("}") {
+            let key = self.key()?;
+            if self.at(":") {
+                return Err(self.unsupported("explicit constructor signatures are unsupported"));
+            }
+            if self.at("(") {
+                return Err(self.unsupported("constructors with fields are unsupported"));
+            }
+            self.require(";", "expected ';' after constructor")?;
+            constructors.push(key);
+        }
+        Parsed::new(start..self.previous_end(), Form::Enum(constructors), 0)
+    }
+
+    fn match_expression(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+        let scrutinee = self.expression(Context::MATCH_HEADER)?;
+        if self.at(":") {
+            return Err(self.unsupported("explicit match motives are unsupported"));
+        }
+        self.require("{", "expected '{' before match arms")?;
+        let mut depth = scrutinee.depth;
+        let mut arms = Vec::new();
+        while !self.eat("}") {
+            let key = self.key()?;
+            if self.at("(") {
+                return Err(self.unsupported("constructor patterns with fields are unsupported"));
+            }
+            self.require("=>", "expected '=>' after match pattern")?;
+            let result = self.expression(Context::EXPRESSION)?;
+            self.require(";", "expected ';' after match arm")?;
+            depth = depth.max(result.depth);
+            arms.push((key, result.expr));
+        }
+        Parsed::new(
+            start..self.previous_end(),
+            Form::Match(scrutinee.share(), arms),
+            depth,
+        )
+    }
+}
+
+fn is_punct(token: &Token, spelling: &str) -> bool {
+    token.kind == Kind::Punct && token.text == spelling
+}
+
+fn is_name(token: &Token) -> bool {
+    token.kind == Kind::Name
+        || (token.kind == Kind::Punct
+            && matches!(
+                token.text.as_str(),
+                "#" | "&" | "$" | "@" | "^" | "&@" | "#@"
+            ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_and_application() {
+        let tree = parse(".f .g x.y (.z)").unwrap();
+        let Form::Apply(function, last) = tree.kind else {
+            panic!("{tree:?}")
+        };
+        assert!(matches!(&last.kind, Form::Root(name) if name == "z"));
+        let Form::Apply(function, argument) = &function.kind else {
+            panic!("{function:?}")
+        };
+        assert!(matches!(&argument.kind, Form::Project(base, name)
+            if name == "y" && matches!(&base.kind, Form::Var(name) if name == "x")));
+        assert!(matches!(&function.kind, Form::Project(base, name)
+            if name == "g" && matches!(&base.kind, Form::Root(name) if name == "f")));
+    }
+
+    #[test]
+    fn annotations_and_curried_lambdas() {
+        let tree =
+            parse("f : \\ (A : $ { 0 }) -> A -> A = \\ (A : $ { 0 }) (x : A) -> A = x; f").unwrap();
+        let Form::Block(bindings, Some(_)) = tree.kind else {
+            panic!("{tree:?}")
+        };
+        let [Binding::Define(Some(name), Some(annotation), function)] = bindings.as_slice() else {
+            panic!("{bindings:?}")
+        };
+        assert_eq!(name, "f");
+        assert!(matches!(&annotation.kind, Form::Pi(Some(name), _, codomain)
+            if name == "A" && matches!(&codomain.kind, Form::Pi(None, _, _))));
+        let Form::Lambda(_, _, result, body) = &function.kind else {
+            panic!("{function:?}")
+        };
+        let Form::Pi(Some(name), domain, codomain) = &result.kind else {
+            panic!("{result:?}")
+        };
+        assert_eq!(name, "x");
+        let Form::Lambda(_, inner_domain, inner_result, _) = &body.kind else {
+            panic!("{body:?}")
+        };
+        assert!(Rc::ptr_eq(domain, inner_domain));
+        assert!(Rc::ptr_eq(codomain, inner_result));
+    }
+
+    #[test]
+    fn record_literal_and_selection() {
+        let source = concat!(
+            "&{ ... } = .machine; &{ ",
+            "\x60}\x60 = name; keep; _ = \x60_\x60; skip = _ } = r; ",
+            "&{ \x60...\x60 = &{ \x60->\x60 : U32 }; \x60}\x60 = name }"
+        );
+        let tree = parse(source).unwrap();
+        let Form::Block(bindings, Some(result)) = tree.kind else {
+            panic!("{tree:?}")
+        };
+        let [Binding::Open(None, root), Binding::Open(Some(selectors), _)] = bindings.as_slice()
+        else {
+            panic!("{bindings:?}")
+        };
+        assert!(matches!(&root.kind, Form::Root(name) if name == "machine"));
+        assert_eq!(
+            selectors
+                .iter()
+                .map(|(key, name)| (key.as_str(), name.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("}", Some("name")),
+                ("keep", Some("keep")),
+                ("_", Some("_")),
+                ("skip", None)
+            ],
+        );
+        let Form::Record(fields) = &result.kind else {
+            panic!("{result:?}")
+        };
+        assert_eq!(fields[0].0, "...");
+        assert!(matches!(&fields[0].1.kind, Form::Row(fields) if fields[0].0 == "->"));
+        assert_eq!(fields[1].0, "}");
+    }
+
+    #[test]
+    fn nullary_families_keep_constructor_keys() {
+        let tree = parse("#{ Idle; `}`; ^; }").unwrap();
+        assert!(matches!(tree.kind, Form::Enum(keys) if keys == ["Idle", "}", "^"]));
+        assert!(matches!(parse("#{}").unwrap().kind, Form::Enum(keys) if keys.is_empty()));
+    }
+
+    #[test]
+    fn nested_match_headers_and_projection() {
+        let tree = parse("^ ^ b { True => &{ & = c }; }.& { `=>` => { 7 }; }").unwrap();
+        let Form::Match(scrutinee, arms) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        assert!(matches!(&scrutinee.kind, Form::Project(inner, key)
+            if key == "&" && matches!(&inner.kind, Form::Match(_, arms) if arms[0].0 == "True")));
+        assert_eq!(arms[0].0, "=>");
+        assert!(matches!(arms[0].1.kind, Form::Block(_, Some(_))));
+
+        assert!(parse("^ r.`@` { C => 7; }").is_ok());
+        assert!(parse("^ f ({ x }) { C => 7; }").is_ok());
+        assert!(parse("^ f { x } { C => 7; }").is_err());
+        assert!(parse("^ { x } { C => 7; }").is_err());
+    }
+
+    #[test]
+    fn match_application_and_lambda_in_an_annotation() {
+        let tree = parse("f ^ s { C => g; } x").unwrap();
+        assert!(matches!(tree.kind, Form::Apply(left, right)
+            if matches!(&right.kind, Form::Var(name) if name == "x")
+                && matches!(&left.kind, Form::Apply(_, arg) if matches!(arg.kind, Form::Match(_, _)))));
+
+        let tree = parse("picked : ^ test \\ (_ : N) -> B = ({ b }) { True => N; } = 17;").unwrap();
+        let Form::Block(bindings, None) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        let [Binding::Define(_, Some(annotation), init)] = bindings.as_slice() else {
+            panic!("{bindings:?}");
+        };
+        assert!(matches!(&annotation.kind, Form::Match(scrutinee, _)
+            if matches!(&scrutinee.kind, Form::Apply(_, lambda)
+                if matches!(&lambda.kind, Form::Lambda(None, _, _, body)
+                    if matches!(&body.kind, Form::Block(_, Some(_)))))));
+        assert!(matches!(&init.kind, Form::Number(text) if text == "17"));
+    }
+
+    #[test]
+    fn unsupported_inductive_forms_and_match_delimiters() {
+        for source in [
+            "#{ C : D; }",
+            "#{ C(x : A); }",
+            "^ b : P { C => 7; }",
+            "^ b { C(x) => x; }",
+            "^ r.@ { k } { C => 7; }",
+        ] {
+            assert_eq!(
+                parse(source).unwrap_err().kind,
+                crate::ErrorKind::Unsupported,
+                "{source}"
+            );
+        }
+        for source in ["#{ C }", "^ b", "^ b { C => 7 }"] {
+            assert_eq!(
+                parse(source).unwrap_err().kind,
+                crate::ErrorKind::Invalid,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unfinished_and_unsupported_forms() {
+        for source in [
+            "{ x = 1 }",
+            "{ 1; }",
+            "&{ x : A; y = 0 }",
+            "&{ ... }",
+            "x.",
+            "(x : A) -> A",
+            "\\ -> A",
+            "f _",
+            "_ (A) = a;",
+            "Ctor(x) = y;",
+            "&{} = r;",
+            "f r.@ { k }",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+        assert!(parse("f r.@ ({ k })").is_ok());
+        assert!(parse("f `=`").is_ok());
+    }
+
+    #[test]
+    fn limits_deep_spines_and_groups() {
+        for source in [
+            "f x ".repeat(MAX_DEPTH),
+            ".root".repeat(MAX_DEPTH + 1),
+            "A -> ".repeat(MAX_DEPTH) + "A",
+            "(".repeat(MAX_DEPTH + 1) + "x" + &")".repeat(MAX_DEPTH + 1),
+        ] {
+            assert!(parse(&source).is_err(), "{source}");
+        }
+    }
+}

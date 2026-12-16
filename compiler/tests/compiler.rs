@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Checked, Compiler, ErrorKind};
+
+const ANSWER: &[u8] = include_bytes!("../../book/src/examples/answer.sigmal");
+const ADD_TWO: &[u8] = include_bytes!("../../book/src/examples/add-two.sigmal");
+
+fn check(source: &str) -> Checked {
+    Compiler::new().check(source.as_bytes()).unwrap()
+}
+
+fn rejects(source: &str) {
+    let error = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid, "{source}: {error}");
+    assert!(error.span.end <= source.len());
+}
+
+#[test]
+fn level_identity_across_units() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "id",
+        include_bytes!("../../book/src/examples/level-identity.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "api",
+        include_bytes!("../../book/src/examples/level-api.sigmal"),
+    )
+    .unwrap();
+    let out = c
+        .check(include_bytes!(
+            "../../book/src/examples/level-client.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(out.as_nat(), Some(3));
+    assert_eq!(
+        c.check(b".api.id 0 (\\ (u : .std.core.Nat) (A : $ { u }) (x : A) -> A) (.id)")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+    let bad = c.check(b".api.id 1 (.std.core.prelude.Nat) 3").unwrap_err();
+    assert_eq!(bad.kind, ErrorKind::Invalid);
+    assert_eq!(
+        c.check(b".api.id 0 (.machine.U32) 3").unwrap().as_u32(),
+        Some(3)
+    );
+}
+
+#[test]
+fn resolution_is_lexical_and_diagnostics_identify_the_input() {
+    let mut c = Compiler::new();
+    c.add_unit("a", b".b").unwrap();
+    c.add_unit("b", b".a").unwrap();
+    c.add_unit("broken", b"f = missing; 2").unwrap();
+    assert!(c.add_unit("a", b"42").is_err());
+    assert!(c.add_unit("std", b"42").is_err());
+    assert_eq!(
+        c.check(b".absent").unwrap_err().kind,
+        ErrorKind::InputMissing
+    );
+    assert!(c.check(b".a").unwrap_err().message.contains("a -> b -> a"));
+    let err = c.check(b"missing = 42; .broken").unwrap_err();
+    assert_eq!(err.unit.as_deref(), Some("broken"));
+    assert_eq!(err.span, 4..11);
+    assert_eq!(c.check(b"9").unwrap().as_nat(), Some(9));
+}
+
+#[test]
+fn discard_does_not_hide_errors_and_names_shadow_only_in_inner_scopes() {
+    rejects("unused = unknown; 42");
+    rejects("_ = missing; 42");
+    rejects("x = 1; x = 2; x");
+    rejects("x = x; x");
+    rejects("Nat");
+    assert_eq!(check("x = 3; _ = { x = 4; x }; x").as_nat(), Some(3));
+    assert_eq!(
+        check(
+            r"&{ Nat; } = .std.core.prelude;
+        x = 3; f = \ (y : Nat) -> Nat = x; { x = 4; f x }"
+        )
+        .as_nat(),
+        Some(3)
+    );
+}
+
+#[test]
+fn expected_type_controls_numbers_without_an_implicit_cast() {
+    assert_eq!(check("0xff_ff").as_nat(), Some(65535));
+    assert_eq!(check("a : .machine.U32 = 4.20e1; a").as_u32(), Some(42));
+    assert_eq!(check("a : .machine.U32 = 0b101_010; a").as_u32(), Some(42));
+    assert_eq!(
+        check("a : .std.core.prelude.Nat = 0o52; a").as_nat(),
+        Some(42)
+    );
+    rejects("a : .machine.U32 = 2.5; a");
+    rejects("a : .machine.U32 = 0x1_0000_0000; a");
+    rejects("a = 42; b : .machine.U32 = a; b");
+    rejects("a : $ { 1 } = .std.core.prelude.Nat; a");
+    rejects("$ { .machine.wrapAdd 0 0 }");
+    rejects("$ { 0 } 1");
+    rejects("x : 1 = 1; x");
+    rejects("42ms");
+}
+
+#[test]
+fn values_and_types_share_substitution() {
+    assert_eq!(
+        check(
+            r"&{ Nat; } = .std.core.prelude;
+        P = &{ n : Nat; A : $ { n }; x : A; };
+        read = \ (p : P) -> p.A = p.x;
+        read (&{ n = 0; A = Nat; x = 42; })"
+        )
+        .as_nat(),
+        Some(42)
+    );
+    rejects(
+        r"&{ Nat; } = .std.core.prelude;
+        f = \ (A : $ { 0 }) (x : A) -> Nat = x; f Nat 3",
+    );
+    rejects(
+        r"&{ Nat; } = .std.core.prelude;
+        f = \ (A : $ { 0 }) (x : A) -> A = 1; f Nat 3",
+    );
+    check("R : $ { 0 } = &{}; r : R = &{}; u : .std.core.prelude.Unit = {}; u");
+    rejects("R : $ { 0 } = &{}; r : R = {}; r");
+}
+
+#[test]
+fn records_bind_in_order_but_compare_by_key() {
+    assert_eq!(
+        check(
+            r"&{ Nat; } = .std.core.prelude;
+        read = \ (p : &{ x : Nat; y : Nat; }) -> Nat = p.y;
+        p = &{ y = 42; x = y; }; read p"
+        )
+        .as_nat(),
+        Some(42)
+    );
+    assert_eq!(
+        check(r"&{ x = a; } = &{ y = 4; x = y; }; a").as_nat(),
+        Some(4)
+    );
+    rejects("r = &{ x = 1; x = 2; }; r");
+    rejects("r = &{ x = 1; }; r.y");
+    rejects("r = &{ x = y; y = 1; }; r");
+    rejects("r : &{ x : .std.core.prelude.Nat; } = &{ x = 1; y = 2; }; r");
+    rejects("r : &{ A : $ { 0 }; x : A; } = &{ A = .machine.U32; x = {}; }; r");
+}
+
+#[test]
+fn higher_order_calls_specialize_for_the_requested_export() {
+    let c = Compiler::new();
+    let unit = c.check(ANSWER).unwrap();
+    assert_eq!(unit.as_u32(), Some(42));
+    assert!(unit.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+    let f = c.check(ADD_TWO).unwrap();
+    let ir = f.llvm_ir("addTwo", 1).unwrap();
+    assert_eq!(ir.matches("add i32").count(), 2);
+    assert_eq!(ir, f.llvm_ir("addTwo", 1).unwrap());
+    for (name, arity) in [
+        ("addTwo", 0),
+        ("addTwo", 2),
+        ("", 1),
+        ("1bad", 1),
+        ("_init", 1),
+        ("memory", 1),
+        ("main", 1),
+        ("x()\n", 1),
+    ] {
+        assert!(f.llvm_ir(name, arity).is_err());
+    }
+    assert!(check("42").llvm_ir("number", 0).is_err());
+}
+
+#[test]
+fn machine_arithmetic_wraps_and_keeps_symbolic_operations_shared() {
+    for (expr, expected) in [
+        ("wrapSub 0 1", u32::MAX),
+        ("wrapAdd 0xffff_ffff 1", 0),
+        ("wrapMul 0x8000_0001 2", 2),
+        ("bitXor 7 5", 2),
+        ("bitOr 1 2", 3),
+        ("bitAnd 5 3", 1),
+    ] {
+        let unit = check(&format!(".machine.{expr}"));
+        assert_eq!(unit.as_u32(), Some(expected));
+    }
+    let mut src = String::from(r"&{ ... } = .machine; \ (v0 : U32) -> U32 = { ");
+    for i in 0..64 {
+        src.push_str(&format!("v{} = wrapAdd v{i} v{i}; ", i + 1));
+    }
+    src.push_str("v64 }");
+    let ir = check(&src).llvm_ir("double", 1).unwrap();
+    assert_eq!(ir.matches("add i32").count(), 64);
+    assert!(!ir.contains("nsw") && !ir.contains("nuw"));
+}
+
+#[test]
+fn resource_failures_are_distinct_from_bad_source() {
+    let mut c = Compiler::new();
+    assert_eq!(c.check(&[0xff]).unwrap_err().span, 0..1);
+    assert_eq!(c.check(b"0.5").unwrap_err().kind, ErrorKind::Unsupported);
+    assert_eq!(
+        c.check(b"#{ A; B(x : T); }").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    for src in ["(".repeat(70) + "0" + &")".repeat(70), "1 ".repeat(32769)] {
+        assert_eq!(c.check(src.as_bytes()).unwrap_err().kind, ErrorKind::Limit);
+    }
+    c.limits.steps = 0;
+    assert_eq!(c.check(b"3").unwrap_err().kind, ErrorKind::Limit);
+    c.limits.steps = 10;
+    c.limits.nodes = 1;
+    assert_eq!(c.check(b"3").unwrap_err().kind, ErrorKind::Limit);
+    c.limits.source_bytes = 1;
+    assert_eq!(c.add_unit("a", b"42").unwrap_err().kind, ErrorKind::Limit);
+}
+
+#[cfg(feature = "llvm")]
+#[test]
+fn in_memory_objects_and_links_are_repeatable() {
+    use sigmal::Target;
+    let unit = Compiler::new().check(ADD_TWO).unwrap();
+    for (target, magic) in [(Target::Wasm32, b"\0asm"), (Target::X86_64, b"\x7fELF")] {
+        let obj = unit.object("addTwo", 1, target).unwrap();
+        let image = unit.link("addTwo", 1, target).unwrap();
+        assert!(obj.starts_with(magic) && image.starts_with(magic));
+        assert_ne!(image, obj);
+        assert_eq!(obj, unit.object("addTwo", 1, target).unwrap());
+        assert_eq!(image, unit.link("addTwo", 1, target).unwrap());
+    }
+}
+
+#[test]
+fn introductory_signal_and_nullary_families() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "signal",
+        include_bytes!("../../book/src/examples/signal-value.sigmal"),
+    )
+    .unwrap();
+    assert_eq!(
+        c.check(b"^ .signal { Idle => 0; Ready => 1; }")
+            .unwrap()
+            .as_nat(),
+        Some(1)
+    );
+    check(r"S = #{ Ready; Idle; }; T = #{ Idle; Ready; }; x : S = T.Ready; x");
+    check(include_str!(
+        "../../book/src/examples/quoted-constructors.sigmal"
+    ));
+    check(r"E = #{}; \ (A : $ { 0 }) (e : E) -> A = ^ e {}");
+    rejects(r"E = #{}; \ (e : E) -> E = { a = ^ e {}; a }");
+    rejects("S = #{ Ready; Ready; }; S");
+    rejects("S = #{ Ready; Idle; }; Ready");
+    rejects("S = #{ False; True; }; x : .std.core.Bool = S.True; x");
+    rejects("S = #{ unit; }; x : S = {}; x");
+    assert_eq!(check("^ ({}) { unit => 7; }").as_nat(), Some(7));
+}
+
+#[test]
+fn branch_checking_precedes_selection() {
+    for arms in [
+        "True => 0;",
+        "True => 0; True => 1;",
+        "True => 0; Maybe => 1;",
+        "True => 0; False => missing;",
+        "True => 0; False => Bool.True;",
+        "True => Bool.True; False => 0;",
+    ] {
+        rejects(&format!("Bool = .std.core.Bool; ^ Bool.True {{ {arms} }}"));
+    }
+    let pick = r"&{ ... } = .std.core.prelude;
+        Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => Nat; False => Bool; };";
+    assert_eq!(
+        check(&format!("{pick} x : Pick Bool.True = 7; x")).as_nat(),
+        Some(7)
+    );
+    rejects(&format!("{pick} x : Pick Bool.False = 7; x"));
+    let f = check(
+        r"Bool = .std.core.Bool;
+        read = \ (b : Bool) -> .machine.U32 = ^ b { False => 0; True => 42; };
+        read Bool.True",
+    );
+    assert_eq!(f.as_u32(), Some(42));
+}
+
+#[test]
+fn deeply_nested_imports_share_the_source_depth_limit() {
+    let mut c = Compiler::new();
+    for i in 0..12 {
+        let source = format!("{{ {{ {{ {{ .u{} }} }} }} }}", i + 1);
+        c.add_unit(&format!("u{i}"), source.as_bytes()).unwrap();
+    }
+    assert_eq!(c.check(b".u0").unwrap_err().kind, ErrorKind::Limit);
+}

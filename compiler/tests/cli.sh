@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+set -eu
+
+cli=${1:?usage: cli.sh PATH_TO_SIGMALC}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
+trap 'rm -rf "$tmp"' 0 HUP INT TERM
+
+"$cli" check --unit id=book/src/examples/level-identity.sigmal \
+    --unit api=book/src/examples/level-api.sigmal \
+    < book/src/examples/level-client.sigmal > "$tmp/out" 2> "$tmp/err"
+test ! -s "$tmp/out"
+test ! -s "$tmp/err"
+
+"$cli" ir answer 0 < book/src/examples/answer.sigmal > "$tmp/out" 2> "$tmp/err"
+grep -q 'define .*@answer(' "$tmp/out"
+test ! -s "$tmp/err"
+
+if printf '%s\n' 'unknown' | "$cli" check > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+test -s "$tmp/err"
+
+if "$cli" ir > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+grep -q 'Usage:' "$tmp/err"

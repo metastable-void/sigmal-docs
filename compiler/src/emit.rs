@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+//! A requested ABI determines how many curried arguments to expose.
+use crate::{
+    Checked, Diagnostic, Result,
+    kernel::{Id, Node, Op, U32},
+};
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec,
+};
+use core::fmt::Write;
+
+pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
+    if name.is_empty()
+        || name.len() > 255
+        || !name.as_bytes()[0].is_ascii_alphabetic()
+        || matches!(name, "main" | "memory")
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return Err(Diagnostic::unsupported(
+            "use a letter-led ASCII identifier of at most 255 bytes other than main or memory",
+        ));
+    }
+    if arity > 64 {
+        return Err(Diagnostic::limit("export arity exceeds 64"));
+    }
+    let mut ir = format!("define i32 @{name}(");
+    let mut k = unit.kernel.clone();
+    let mut value = unit.result.value;
+    let mut ty = unit.result.ty;
+    let mut names = BTreeMap::new();
+    for i in 0..arity {
+        let Node::Pi {
+            var,
+            domain: U32,
+            result,
+        } = *k.get(ty)
+        else {
+            return Err(Diagnostic::unsupported(
+                "export expects a function with the requested U32 parameters",
+            ));
+        };
+        let x = k.put(Node::Var)?;
+        let symbol = format!("%arg{i}");
+        if i > 0 {
+            ir.push_str(", ");
+        }
+        write!(&mut ir, "i32 {symbol}").unwrap();
+        names.insert(x, symbol);
+        ty = k.replace(result, var, x, 0)?;
+        value = k.apply(value, x, 0)?;
+    }
+    if ty != U32 {
+        return Err(Diagnostic::unsupported(
+            "the requested export must return U32 after exactly the requested arguments",
+        ));
+    }
+    ir.push_str(") {\nentry:\n");
+
+    // The checked term is a DAG. Emit a shared operation once, after its inputs.
+    let mut stack = vec![(value, false)];
+    while let Some((id, visited)) = stack.pop() {
+        if names.contains_key(&id) {
+            continue;
+        }
+        k.step(0)?;
+        let operand = match *k.get(id) {
+            Node::Word(n) => n.to_string(),
+            Node::Binary(op, a, b) => {
+                if !visited {
+                    stack.extend([(id, true), (b, false), (a, false)]);
+                    continue;
+                }
+                instruction(&mut ir, &names, op, a, b)
+            }
+            _ => {
+                return Err(Diagnostic::unsupported(
+                    "export did not reduce to machine arithmetic",
+                ));
+            }
+        };
+        names.insert(id, operand);
+    }
+    writeln!(&mut ir, "  ret i32 {}\n}}", names[&value]).unwrap();
+    Ok(ir)
+}
+
+fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: Id) -> String {
+    let op = match op {
+        Op::Add => "add",
+        Op::Sub => "sub",
+        Op::Mul => "mul",
+        Op::And => "and",
+        Op::Or => "or",
+        Op::Xor => "xor",
+    };
+    let register = format!("%v{}", names.len());
+    writeln!(ir, "  {register} = {op} i32 {}, {}", names[&a], names[&b]).unwrap();
+    register
+}

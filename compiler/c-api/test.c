@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: Apache-2.0 OR MPL-2.0 */
+#include "sigmal.h"
+#include <assert.h>
+#include <string.h>
+#define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
+typedef struct { int called, status, has_ir, named_unit; size_t start, end, output_len; } result;
+static void receive(void *ctx, int32_t status, sigmal_bytes output,
+                    sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    result *r = ctx;
+    size_t i;
+    (void)message;
+    r->named_unit = unit.len == 4 && memcmp(unit.ptr, "test", 4) == 0;
+    r->output_len = output.len;
+    r->called++; r->status = status; r->start = start; r->end = end;
+    for (i = 0; i + 10 <= output.len; ++i)
+        if (memcmp(output.ptr + i, "ret i32 42", 10) == 0) r->has_ir = 1;
+}
+int main(void) {
+    sigmal_bytes source = B("&{ ... } = .machine; answer : U32 = wrapAdd 40 2; answer");
+    sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };
+    sigmal_unit units[] = {{ B("test"), B("42") }};
+    result r = {0};
+    assert(sigmal_compile(source, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && r.status == SIGMAL_OK);
+    assert(sigmal_compile(source, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
+    assert(r.has_ir);
+    assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(B("unused = missing; 42"), 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.end > r.start && r.end <= sizeof("unused = missing; 42") - 1);
+    assert(sigmal_compile(bad, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.status == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(B(".absent"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
+    assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    units[0].source = B("missing");
+    assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.named_unit && r.start == 0 && r.end == 7);
+    {
+        int target, operation, repeat;
+        for (target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target)
+            for (operation = SIGMAL_OBJECT; operation <= SIGMAL_LINK; ++operation)
+                for (repeat = 0; repeat < 2; ++repeat) {
+#ifdef TEST_LLVM
+                    assert(sigmal_compile(source, 0, 0, operation, B("answer"), 0, target, receive, &r) == SIGMAL_OK);
+                    assert(r.status == SIGMAL_OK && r.output_len > 0);
+#else
+                    assert(sigmal_compile(source, 0, 0, operation, B("answer"), 0, target, receive, &r) == SIGMAL_REQUEST_FAILED);
+                    assert(r.status == SIGMAL_REQUEST_FAILED && r.output_len == 0);
+#endif
+                }
+    }
+    return 0;
+}

@@ -2,11 +2,21 @@
 
 Sigmal is a total formal language for systems programming. It aims for a minimal language core that uses the same rules to check programs and proofs. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system.
 
-The planned Rust reference compiler will expose Rust and C interfaces. A freestanding host can supply source and object bytes from memory and receive native or WebAssembly artifacts through embedded LLVM and LLD.
+The [Rust reference compiler](compiler/) checks a subset of Sigmal and exposes Rust and C interfaces. It can compile functions on 32-bit unsigned integers to bare WebAssembly modules and x86-64 ELF shared libraries. The frontend uses `core` and `alloc`. The embedded LLVM and LLD backend currently needs a hosted Linux build.
 
 In a Sigmal driver, the function that decodes a byte is pure. A program can prove a property of that decoder for every possible input. Reading the byte from a device requires an explicit capability, and the read happens when the target executes the operation. The same decoder can serve in the driver and in its proof.
 
-This repository contains the language specification and its design decisions. [Read the published book](https://www.sigmal.org/) or [browse its chapters on GitHub](book/src/SUMMARY.md).
+[Read the specification](https://www.sigmal.org/) or [browse the book on GitHub](book/src/SUMMARY.md).
+
+## Try the compiler
+
+With a recent stable Rust toolchain, compile the example to LLVM IR from the repository root.
+
+```sh
+cargo run --offline -p sigmal --features cli --bin sigmalc -- ir answer 0 < book/src/examples/answer.sigmal
+```
+
+The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function. See [Running the compiler](book/src/design/running-compiler.md) for a function that takes an argument at runtime, the supported language features and the native build requirements.
 
 ## Working on the specification
 
@@ -22,6 +32,6 @@ Run `mdbook build book` for a static build in `book/html/`. GitHub Actions build
 
 The Sigmal specification and its fixtures are dedicated to the public domain under `CC0-1.0`. [CC0 dedication](LICENSE)
 
-The Rust reference implementation will be dual-licensed under `Apache-2.0 OR MPL-2.0`. Users may choose either license. [Apache License 2.0](https://spdx.org/licenses/Apache-2.0.html) · [Mozilla Public License 2.0](https://spdx.org/licenses/MPL-2.0.html)
+The reference implementation in `compiler/` is dual-licensed under `Apache-2.0 OR MPL-2.0`. Users may choose either license. [Apache License 2.0](compiler/LICENSE-APACHE) · [Mozilla Public License 2.0](compiler/LICENSE-MPL)
 
 Apache 2.0 gives open source projects a permissive option and follows the Free Software Foundation’s guidance for substantial programs choosing such a license. MPL 2.0 lets GPLv2-only projects reuse the compiler code under its terms for larger works. [Licensing rationale and sources](book/src/index.md#licensing)

@@ -1,6 +1,6 @@
 # Compilation and artifacts
 
-The first reference implementation of Sigmal will be written in Rust and will use LLVM for ahead-of-time code generation. Rust and C hosts can request object bytes or invoke the embedded LLD linker for a final artifact. [Embedding the reference compiler](compiler-library.md)
+The [Rust reference compiler](running-compiler.md) uses LLVM for ahead-of-time code generation. For the supported subset, Rust and C hosts can request object bytes or invoke the embedded LLD linker for a final artifact. [Embedding the reference compiler](compiler-library.md)
 
 Elaboration translates surface notation to the pure core. Type checking uses normalization where the language requires it. Lowering and target code generation must preserve the meaning of the checked program, including the caller's choice of dictionaries and capabilities. To make a Sigmal function callable from foreign code, the build supplies an [export description](ffi.md#selecting-a-foreign-export) for that target. The same function can have different native and WebAssembly descriptions.
 

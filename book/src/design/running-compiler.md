@@ -1,0 +1,77 @@
+# Running the compiler
+
+The Rust reference compiler can check several compile units together and compile a function for WebAssembly or x86-64. Try this [example](../examples/add-two.sigmal) from the repository root.
+
+```sigmal
+{{#include ../examples/add-two.sigmal}}
+```
+
+The first line selects two fields from a record supplied by the compiler. The second defines a function that applies its argument twice. The last expression supplies the function to apply, leaving the caller to supply a number.
+
+```sh
+cargo build --locked --offline --release -p sigmal --features cli
+target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
+```
+
+Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
+
+## Checking several units
+
+The [identity function](../examples/level-identity.sigmal) takes a universe level, a type at that level and a value of the type. The [second unit](../examples/level-api.sigmal) returns a record containing the function. The [client](../examples/level-client.sigmal) applies it at two levels.
+
+```sh
+target/release/sigmalc check \
+    --unit id=book/src/examples/level-identity.sigmal \
+    --unit api=book/src/examples/level-api.sigmal \
+    < book/src/examples/level-client.sigmal
+```
+
+On success `check` exits silently. On failure it reports a diagnostic on standard error. The paths belong to the command-line adapter. The compiler sees the logical keys `id` and `api` and the bytes of each unit.
+
+The Rust library uses `core` and `alloc`. A host can supply the same bytes from any storage it controls. The following call checks the [opening example](../index.md#a-first-compile-unit) and reads its result.
+
+```rust,ignore
+let mut compiler = sigmal::Compiler::new();
+compiler.add_unit("signal", b"Signal = #{ Idle; Ready; }; Signal.Ready")?;
+let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
+assert_eq!(unit.as_nat(), Some(1));
+```
+
+The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Diagnostics identify the input by its key and a half-open byte range. Keep the supplied snapshot for interpreting those ranges.
+
+For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The current C interface uses the host Rust runtime and accepts complete buffers. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
+
+## Building the embedded backends
+
+The optional backend currently builds on x86-64 Linux. It needs a C++17 compiler, LLVM 20.1 with the X86 and WebAssembly targets, matching LLD headers and static archives, and development libraries for `LLVM-20`, `stdc++`, `z` and `zstd`. Set `LLVM_CONFIG` to the path of `llvm-config-20` if needed. Set `LLD_PREFIX` if LLD’s `include` and `lib` directories live under a different prefix. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It checks that the expected storage calls in private copies of the LLD archives resolve to the in-memory adapter.
+
+```sh
+cargo build --locked --offline --release --workspace --all-features
+target/release/sigmalc wasm32 addTwo 1 < book/src/examples/add-two.sigmal > add.wasm
+target/release/sigmalc x86_64 addTwo 1 < book/src/examples/add-two.sigmal > libadd.so
+wasm-validate add.wasm
+wasm-interp add.wasm -r addTwo -a i32:40
+```
+
+The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
+
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. The script runs the same function in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`.
+
+## What the prototype accepts
+
+These limits describe this implementation. The [language specification](index.md) covers a wider set of programs.
+
+| Area | Current support |
+| --- | --- |
+| Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
+| Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
+| Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A dependent expectation works when the required values are already available. |
+| Families | Structural families of nullary constructors, qualified selection and exhaustive matches with a common result type. The compiler checks every arm. An empty match needs an expected type. |
+| Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Unit` and `Bool` have distinct brands. |
+| Integers | Whole numbers default to `Nat`, currently bounded by the compiler’s 128-bit representation. Exact integral decimals work at an expected `Nat` or `U32`. |
+| Machine operations | The prototype supplies `.machine.U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr` and `bitXor` through the same record. Arithmetic wraps modulo 2³². |
+| Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
+
+The prototype still lacks general inductive families and proofs, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

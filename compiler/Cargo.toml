@@ -1,0 +1,17 @@
+[package]
+name = "sigmal"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MPL-2.0"
+description = "Embeddable reference compiler for Sigmal"
+publish = false
+
+[features]
+default = []
+llvm = []
+cli = []
+
+[[bin]]
+name = "sigmalc"
+path = "src/bin/sigmalc.rs"
+required-features = ["cli"]

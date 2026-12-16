@@ -4,6 +4,12 @@ The language specification lives in `book/src/`. When a rule changes, update its
 
 Keep Sigmal small, focused, and expressive enough for both systems code and proofs. Start a design proposal with a program or proof someone needs to write. Prefer a library definition or an expansion into existing core terms when it expresses that example clearly. If the example needs a new language rule, explain what the rule makes possible. [Design rationale](book/src/design/index.md#design-rationale)
 
+## Working on the compiler
+
+The Rust implementation lives in `compiler/`. When you add a feature, update [Running the compiler](book/src/design/running-compiler.md) and the [remaining gaps](book/src/design/implementation-gaps.md). Test a program that uses it and one that should fail. Reuse examples from `book/src/examples/` where possible so changes to the book reach the tests.
+
+Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
+
 ## Checking examples and proofs
 
 Run `sh book/src/examples/check-rust-tests.sh` from the repository root to check the Rust unit tests, including the examples that call C. The book lists the [tools and separate integration tests](book/src/design/implementation-gaps.md#running-the-rust-fixtures).

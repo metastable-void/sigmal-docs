@@ -1,0 +1,3 @@
+&{ U32; wrapAdd; } = .machine;
+twice = \ (f : U32 -> U32) (x : U32) -> U32 = f (f x);
+twice (wrapAdd 1)
