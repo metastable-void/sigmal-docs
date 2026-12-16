@@ -103,13 +103,27 @@ done
 if "$cli" "$@" --import-u32 other < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 
+"$cli" check --unit delta=book/src/examples/store-delta.sigmal \
+    --unit second=book/src/examples/read-second.sigmal < book/src/examples/machine-proof.sigmal
+"$cli" ir store_delta 0 --store-u8 store --load-u8 load < book/src/examples/store-delta.sigmal > "$tmp/out"
+grep -Fq 'getelementptr i8, ptr %ptr1' "$tmp/out"
+test "$(grep -c 'load i8' "$tmp/out")" -eq 2
+test "$(grep -c 'store i8' "$tmp/out")" -eq 1
+src=book/src/examples/read-second.sigmal
+"$cli" ir read_second 0 --callback-u32 read/0 < "$src" > "$tmp/out"
+test "$(grep -c 'call i32 %ptr0(ptr %ptr1)' "$tmp/out")" -eq 2
+for bad in read read/ read/1 read/64 read/-1; do
+    if "$cli" ir read_second 0 --callback-u32 "$bad" < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+done
+
 src=book/src/examples/checksum.sigmal
 inputs=checksumInputs=book/src/examples/checksum-inputs.sigmal
 for target in wasm32 x86_64; do
     "$cli" "$target-ir" sum bytes --unit "$inputs" < "$src" > "$tmp/out"
     case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
     grep -Fq "define i32 @sum(ptr %data, i$width %len)" "$tmp/out"
-    for option in --object --import-u32 --call-u32; do
+    for option in --object --import-u32 --call-u32 --callback-u32 --load-u8 --store-u8; do
         if "$cli" "$target" sum bytes --unit "$inputs" "$option" "$inputs" < "$src" > "$tmp/out" 2> "$tmp/err"; then
             exit 1
         fi

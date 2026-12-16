@@ -7,6 +7,7 @@ mod freestanding;
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
+use sigmal::Operation;
 #[cfg(not(target_os = "none"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -31,6 +32,18 @@ pub struct Object {
 pub struct WordImport {
     name: Bytes,
     arity: usize,
+}
+
+#[repr(C)]
+pub struct Binding {
+    name: Bytes,
+    kind: i32,
+    arity: usize,
+}
+
+enum Bindings {
+    Words(*const WordImport),
+    Operations(*const Binding),
 }
 
 #[repr(C)]
@@ -89,7 +102,7 @@ unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
         .map_err(|_| invalid("invalid UTF-8 name"))
 }
 
-unsafe fn run(request: Request, calls: Option<&[WordImport]>) -> Result<Vec<u8>, Failure> {
+unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<Vec<u8>, Failure> {
     let Request {
         source,
         units,
@@ -109,12 +122,10 @@ unsafe fn run(request: Request, calls: Option<&[WordImport]>) -> Result<Vec<u8>,
     if !matches!(operation, 0..=BYTES_LINK) || (operation >= 2 && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
     }
-    if let Some(list) = calls
-        && (list.is_empty() || !matches!(operation, 1..=3) || import_u32.len != 0)
+    if let Some((_, count)) = bindings
+        && (count == 0 || !matches!(operation, 1..=3) || import_u32.len != 0)
     {
-        return Err(invalid(
-            "word calls require imports, IR, object or link output and no import_u32",
-        ));
+        return Err(invalid("invalid request for an operation table"));
     }
     if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
         return Err(invalid(
@@ -152,11 +163,31 @@ unsafe fn run(request: Request, calls: Option<&[WordImport]>) -> Result<Vec<u8>,
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
         }
-        let mut names = Vec::new();
-        for import in calls.unwrap_or_default() {
-            names.push((unsafe { text(import.name)? }, import.arity));
+        let mut operations = Vec::new();
+        match bindings {
+            None => {}
+            Some((Bindings::Words(ptr), n)) => {
+                for entry in unsafe { table(ptr, n)? } {
+                    operations.push((
+                        unsafe { text(entry.name)? },
+                        Operation::CallU32(entry.arity),
+                    ));
+                }
+            }
+            Some((Bindings::Operations(ptr), n)) => {
+                for entry in unsafe { table(ptr, n)? } {
+                    let op = match (entry.kind, entry.arity) {
+                        (0, n) => Operation::CallU32(n),
+                        (1, n) => Operation::CallbackU32(n),
+                        (2, 0) => Operation::LoadU8,
+                        (3, 0) => Operation::StoreU8,
+                        _ => return Err(invalid("invalid operation kind or arity")),
+                    };
+                    operations.push((unsafe { text(entry.name)? }, op));
+                }
+            }
         }
-        Some(binding.with_calls(&names).map_err(diag)?)
+        Some(binding.with_operations(&operations).map_err(diag)?)
     } else {
         None
     };
@@ -297,12 +328,42 @@ pub unsafe extern "C" fn sigmal_build_calls(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
-    unsafe { build(request, Some((imports, count)), receiver, ctx) }
+    unsafe {
+        build(
+            request,
+            Some((Bindings::Words(imports), count)),
+            receiver,
+            ctx,
+        )
+    }
+}
+
+/// Bind linked calls, caller-supplied callbacks and byte accesses.
+///
+/// # Safety
+/// The requirements of [`sigmal_build`] apply. The aligned bindings and
+/// their name buffers must remain readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_operations(
+    request: *const Request,
+    bindings: *const Binding,
+    count: usize,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    unsafe {
+        build(
+            request,
+            Some((Bindings::Operations(bindings), count)),
+            receiver,
+            ctx,
+        )
+    }
 }
 
 unsafe fn build(
     request: *const Request,
-    imports: Option<(*const WordImport, usize)>,
+    bindings: Option<(Bindings, usize)>,
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
@@ -311,10 +372,7 @@ unsafe fn build(
         if request.is_null() || !request.is_aligned() {
             return Err(invalid("invalid build request"));
         }
-        let calls = imports
-            .map(|(ptr, count)| unsafe { table(ptr, count) })
-            .transpose()?;
-        unsafe { run(*request, calls) }
+        unsafe { run(*request, bindings) }
     };
     #[cfg(target_os = "none")]
     let result = request();

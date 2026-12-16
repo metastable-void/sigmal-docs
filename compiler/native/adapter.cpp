@@ -250,8 +250,9 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
   }
   return llvm::Error::success();
 }
+
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
-                                  bool wasm, llvm::StringRef entry, Calls &calls) {
+                                  bool wasm, llvm::StringRef entry, Calls &calls, bool &callbacks) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
@@ -268,6 +269,21 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   }
   if (entry.empty())
     return llvm::Error::success();
+  // Only the selected entry can request a host-visible function table.
+  if (wasm) {
+    for (const auto &section : obj.sections()) {
+      auto kind = section.getName();
+      if (!kind)
+        return kind.takeError();
+      if (*kind != "sigmal.callbacks")
+        continue;
+      auto key = section.getContents();
+      if (!key)
+        return key.takeError();
+      if (*key == entry)
+        callbacks = true;
+    }
+  }
   for (const auto &candidate : obj.symbols()) {
     auto symbol = candidate.getName();
     if (!symbol)
@@ -297,6 +313,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   Destination dest{context, receive};
   LinkRequest request;
   Calls calls;
+  bool callbacks = false;
   llvm::StringRef exportName(symbol, symbolLength);
   llvm::SmallVector<const char *, 9> args{
       wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
@@ -305,7 +322,8 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   for (size_t i = 0; i < count; ++i) {
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
-    if (auto error = validateObject(bytes, name, wasm, i == 0 ? exportName : llvm::StringRef(), calls)) {
+    auto entry = i == 0 ? exportName : llvm::StringRef();
+    if (auto error = validateObject(bytes, name, wasm, entry, calls, callbacks)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
@@ -321,6 +339,8 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   if (wasm) {
     entry = (llvm::Twine("--export=") + exportName).str();
     args.append({"--no-entry", "--fatal-warnings", entry.c_str()});
+    if (callbacks)
+      args.append({"--export-table", "--growable-table"});
     if (byteFold)
       args.append({"--export-memory", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});

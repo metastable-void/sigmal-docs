@@ -6,7 +6,7 @@ mod native;
 mod runtime;
 
 use core::{arch::asm, ptr};
-use sigmal::{Compiler, Export, LinkInput, Target, link_objects};
+use sigmal::{Compiler, Export, LinkInput, Operation, Target, link_objects};
 
 #[repr(C)]
 struct Bytes {
@@ -17,6 +17,7 @@ struct Bytes {
 unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
+    fn check_machine(target: i32, cases: *const Bytes) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
     fn check_external(target: i32, cases: *const Bytes) -> i32;
@@ -73,6 +74,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
         ("transfer", example!("port-transfer")),
+        ("delta", example!("store-delta")),
+        ("second", example!("read-second")),
         ("repeated", example!("repeated-index")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
@@ -108,6 +111,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         b"Bounded vector lookup proved and both positions checked\n",
     );
     compiler.check(example!("port-proof")).unwrap();
+    compiler.check(example!("machine-proof")).unwrap();
     compiler.check(example!("typed-stack-proof")).unwrap();
     let stacked = compiler.check(example!("stack-add-two")).unwrap();
     write(0xe9, b"Typed stack proofs and addTwo checked\n");
@@ -133,6 +137,39 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         compiler.check(b".addTwo").unwrap(),
         compiler.check(example!("indexed-packet")).unwrap(),
     )
+}
+
+fn machine(compiler: &Compiler, target: Target, tag: i32) {
+    let ram = include_bytes!("../../../book/src/examples/store-delta.sigmal");
+    let device = include_bytes!("../../../book/src/examples/read-second.sigmal");
+    let store = Export::new("store_delta", 0)
+        .with_operations(&[("load", Operation::LoadU8), ("store", Operation::StoreU8)])
+        .unwrap();
+    let read = Export::new("read_second", 0)
+        .with_operations(&[("read", Operation::CallbackU32(0))])
+        .unwrap();
+    // No additional objects. The caller supplies both pointers in each case.
+    let delta = unsafe { store.link(&compiler.check(ram).unwrap(), target, &[]) }.unwrap();
+    let program = compiler.check(device).unwrap();
+    let second = unsafe { read.link(&program, target, &[]) }.unwrap();
+    let entry = read.object(&program, target).unwrap();
+    let cases = [ram.as_slice(), device.as_slice(), &delta, &second, &entry].map(|b| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    });
+    assert_eq!(unsafe { check_machine(tag, cases.as_ptr()) }, 1);
+    if target == Target::X86_64 {
+        unsafe { native::machine(&delta, &second) };
+        write(
+            0xe9,
+            b"Native store deltas 0 and 25, second read 42 at position 2\n",
+        );
+        write(0x540, &delta);
+        write(0x541, &second);
+    } else {
+        write(0x542, &delta);
+        write(0x543, &second);
+    }
 }
 
 fn transfer(compiler: &Compiler, target: Target, tag: i32) {
@@ -228,6 +265,13 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
     let inputs = include_bytes!("../../../book/src/examples/checksum-inputs.sigmal");
     let fold = compiler.check(source).unwrap();
     let image = fold.link_byte_fold("checksum", target).unwrap();
+    if target == Target::X86_64 {
+        unsafe { native::checksum(&image) };
+        write(
+            0xe9,
+            b"Native checksum returned 314 and empty input returned 0\n",
+        );
+    }
     let cases = [source.as_slice(), inputs, &image].map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
@@ -369,6 +413,7 @@ pub extern "C" fn main() -> i32 {
         write(port, &bytes);
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);
+        machine(&compiler, target, tag);
         checksum(&compiler, target, tag);
         option(&compiler, target);
     }

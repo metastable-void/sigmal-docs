@@ -148,6 +148,28 @@ impl Compiler {
     }
 }
 
+/// Bind a field of a continuation-based entry to a target operation.
+/// The target caller supplies pointers in descriptor order, before the
+/// ordinary U32 inputs. Its memory grants must cover every reached access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// A linked function taking this many U32 arguments and returning U32.
+    CallU32(usize),
+    /// A function pointer followed by a state pointer. The callback takes
+    /// the state first, then this many U32 arguments, and returns U32.
+    CallbackU32(usize),
+    /// One readable RAM pointer. Load a U8 at a U32 byte offset.
+    LoadU8,
+    /// One writable RAM pointer. Store a U8 at a U32 byte offset, returning Unit.
+    StoreU8,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Binding {
+    operation: Operation,
+    first: usize,
+}
+
 /// Host binding for an exported function of `arity` machine words.
 /// If present, call the named nullary function once and pass its U32 result
 /// to the checked continuation before the ordinary exported arguments.
@@ -184,22 +206,63 @@ impl<'a> Export<'a> {
     /// entry. Each pair gives a symbol and its number of U32 arguments.
     /// An empty slice keeps the ordinary pure or single-import adapter.
     pub fn with_calls(self, calls: &[(&'a str, usize)]) -> Result<BoundExport<'a>> {
+        self.bind(calls.iter().map(|&(name, n)| (name, Operation::CallU32(n))))
+    }
+
+    /// Bind exactly the operation record of a generic entry. RAM fields
+    /// and callbacks take their pointers from the exported function's
+    /// arguments. Linked calls add no arguments. The exported arity counts
+    /// only the trailing U32 inputs.
+    pub fn with_operations(self, operations: &[(&'a str, Operation)]) -> Result<BoundExport<'a>> {
+        self.bind(operations.iter().copied())
+    }
+
+    fn bind(
+        self,
+        operations: impl Iterator<Item = (&'a str, Operation)>,
+    ) -> Result<BoundExport<'a>> {
         self.validate()?;
-        if !calls.is_empty() && self.import_u32.is_some() {
-            return Err(Diagnostic::unsupported(
-                "cannot mix word calls and import_u32",
-            ));
-        }
         let mut imports = BTreeMap::new();
-        for &(name, arity) in calls {
-            validate_export(name, arity)?;
-            if name == self.name || imports.insert(name, arity).is_some() {
-                return Err(Diagnostic::unsupported("duplicate import or export name"));
+        let mut pointers = 0;
+        for (name, operation) in operations {
+            if self.import_u32.is_some() {
+                return Err(Diagnostic::unsupported(
+                    "cannot mix operations and import_u32",
+                ));
+            }
+            let first = pointers;
+            match operation {
+                Operation::CallU32(n) => {
+                    validate_export(name, n)?;
+                    if name == self.name {
+                        return Err(Diagnostic::unsupported(
+                            "import and export names must differ",
+                        ));
+                    }
+                }
+                Operation::CallbackU32(n) => {
+                    if n >= 64 {
+                        return Err(Diagnostic::unsupported(
+                            "callback arity including state exceeds 64",
+                        ));
+                    }
+                    pointers += 2;
+                }
+                Operation::LoadU8 | Operation::StoreU8 => pointers += 1,
+            }
+            if pointers + self.arity > 64 {
+                return Err(Diagnostic::unsupported(
+                    "export arity including pointers exceeds 64",
+                ));
+            }
+            if imports.insert(name, Binding { operation, first }).is_some() {
+                return Err(Diagnostic::unsupported("duplicate operation key"));
             }
         }
         Ok(BoundExport {
             export: self,
             imports,
+            pointers,
         })
     }
 
@@ -225,16 +288,17 @@ impl<'a> Export<'a> {
     }
 }
 
-/// An export and its checked list of foreign signatures.
+/// An export and its checked operation bindings.
 #[derive(Debug)]
 pub struct BoundExport<'a> {
     export: Export<'a>,
-    imports: BTreeMap<&'a str, usize>,
+    imports: BTreeMap<&'a str, Binding>,
+    pointers: usize,
 }
 
 impl BoundExport<'_> {
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
-        emit::llvm_ir(unit, self.export, &self.imports)
+        emit::llvm_ir(unit, self)
     }
 
     #[cfg(feature = "llvm")]

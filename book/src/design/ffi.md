@@ -6,6 +6,8 @@ An effectful foreign call follows the [handler rule](effects.md). For example, a
 
 In the [port-transfer example](running-compiler.md#calling-foreign-functions-in-sequence), a record supplies three operations. Each operation accepts its ordinary arguments and a continuation. A pure model passes the result directly to that continuation. The compiled handler passes only the ordinary arguments to C and resumes the continuation with the returned word. This distinction matters for a write whose acknowledgement the caller discards. The target still issues the write whenever execution reaches the request.
 
+An [entry can also receive a callback](running-compiler.md#passing-ram-and-callbacks-to-a-function) and its state pointer from the caller. The state remains live for both reads. The callback can observe that the program consumes two inputs even when only the second result reaches the caller.
+
 ## ABI contract
 
 Both sides of a call must agree on the target application binary interface (ABI). It specifies how to identify an external symbol, pass arguments, and return results. For data that crosses the boundary it must also specify the representation, including field offsets, alignment, and constructor tags where applicable. The standard library name `.std.abi` refers to the target's ABI interface.

@@ -133,3 +133,32 @@ int check_transfer(int32_t target, const sigmal_bytes *cases) {
     return sigmal_build_calls(&request, calls, 3, check_link, &test) == SIGMAL_OK &&
            test.calls == 1 && test.passed;
 }
+
+int check_machine(int32_t target, const sigmal_bytes *cases) {
+    enum { RAM, DEVICE, DELTA, SECOND, ENTRY };
+    const sigmal_binding memory[] = {
+        {TEXT("load"), SIGMAL_LOAD_U8, 0}, {TEXT("store"), SIGMAL_STORE_U8, 0}
+    };
+    const sigmal_binding read = {TEXT("read"), SIGMAL_CALLBACK_U32, 0};
+    sigmal_request request = {0};
+    request.operation = SIGMAL_LINK;
+    request.target = target;
+    request.source = cases[RAM];
+    request.export_name = TEXT("store_delta");
+    struct link_check test = {cases[DELTA], SIGMAL_OK, 0, 0};
+    if (sigmal_build_operations(&request, memory, 2, check_link, &test) != SIGMAL_OK ||
+        test.calls != 1 || !test.passed)
+        return 0;
+    request.source = cases[DEVICE];
+    request.export_name = TEXT("read_second");
+    test = (struct link_check){cases[SECOND], SIGMAL_OK, 0, 0};
+    if (sigmal_build_operations(&request, &read, 1, check_link, &test) != SIGMAL_OK ||
+        test.calls != 1 || !test.passed)
+        return 0;
+    sigmal_object input = {TEXT("entry"), &cases[ENTRY]};
+    request.operation = SIGMAL_LINK_OBJECTS;
+    request.source = TEXT("");
+    request.objects = &input;
+    request.object_count = 1;
+    return expect(&request, SIGMAL_OK, cases[SECOND]);
+}

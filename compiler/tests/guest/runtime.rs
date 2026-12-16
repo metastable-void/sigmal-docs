@@ -49,12 +49,12 @@ unsafe fn set_page(address: usize, value: usize) {
     }
 }
 
-// The boot CPU installs each trusted integer leaf once. Check the page
+// The boot CPU installs each trusted function once. Check the page
 // before writing so a second call reports a failure instead of faulting.
-pub unsafe fn install_leaf(slot: usize, code: &[u8]) -> unsafe extern "C" fn(u32) -> u32 {
+pub unsafe fn install(slot: usize, code: &[u8]) -> *const u8 {
     #[repr(align(4096))]
     struct Code([u8; PAGE]);
-    static mut CODE: [Code; 2] = [const { Code([0; PAGE]) }; 2];
+    static mut CODE: [Code; 5] = [const { Code([0; PAGE]) }; 5];
     assert!(!code.is_empty() && code.len() <= PAGE);
     unsafe {
         let p = (&raw mut CODE[slot].0).cast::<u8>();
@@ -66,7 +66,7 @@ pub unsafe fn install_leaf(slot: usize, code: &[u8]) -> unsafe extern "C" fn(u32
         let cr0: usize;
         asm!("mov {}, cr0", out(reg) cr0);
         assert_ne!(cr0 & (1 << 16), 0); // Supervisor writes respect read-only pages.
-        core::mem::transmute::<*mut u8, unsafe extern "C" fn(u32) -> u32>(p)
+        p.cast_const()
     }
 }
 

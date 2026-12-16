@@ -79,7 +79,7 @@ rustc --edition=2021 check-lowering.rs -C link-arg=lowering.o -o check-lowering
 ./check-lowering
 ```
 
-Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. A Sigmal backend can be tested with the same caller once it emits the functions with the fixture’s signatures. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
+Both builds passed with LLVM 20.1.8. As a negative control, adding `noalias` to the view parameter let that optimizer return 0 for the overlapping case. Removing the discarded handler call returned 17. The [compiler test](running-compiler.md#passing-ram-and-callbacks-to-a-function) replaces `store_delta` and `read_second` with the functions compiled from Sigmal and runs the same Rust caller against the linked ELF files and the optimized IR. A [Wasm caller](../examples/check-machine.wast) uses the linked modules directly. A physical register additionally needs the target's access-width and ordering checks. [LLVM parameter attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) · [Machine access widths](machine-and-memory.md#width-alignment-and-byte-order)
 
 ## Checking all three integer policies on two targets
 

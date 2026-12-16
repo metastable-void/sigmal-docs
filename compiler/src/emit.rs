@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
-    Checked, Diagnostic, Export, Result, Target,
+    Checked, Diagnostic, Result, Target,
     kernel::{
         BOOL, BYTES, FOLD_BYTES, Id, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN, bool_index,
     },

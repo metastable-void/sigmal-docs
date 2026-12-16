@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Each trusted leaf occupies a separate ELF shared object and code page.
+//! Each trusted function occupies a separate ELF shared object and code page.
 use crate::runtime;
+use core::mem::transmute;
 
 fn half(bytes: &[u8], at: usize) -> usize {
     u16::from_le_bytes(bytes[at..][..2].try_into().unwrap()) as usize
@@ -16,7 +17,7 @@ fn address(bytes: &[u8], at: usize) -> usize {
 
 // Locate the one exported function by its dynamic symbol. The ELF entry
 // point is zero for these shared objects. The function fills its section.
-fn leaf<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
+fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
     assert_eq!(&elf[..7], b"\x7fELF\x02\x01\x01");
     assert_eq!((half(elf, 16), half(elf, 18)), (3, 62)); // ET_DYN, x86-64
     assert_eq!(half(elf, 58), 64);
@@ -56,14 +57,55 @@ fn leaf<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
     contents(text)
 }
 
-// Safety: supply only these trusted U32 -> U32 leaves while interrupts
-// are off. Section checks cannot prove the ABI or position independence.
+// Safety for all three tests: supply only the named trusted fixtures with
+// the stated ABI while interrupts are off. The section checks cannot prove
+// the calling convention or that the function can move independently.
 pub unsafe fn check(add: &[u8], packet: &[u8]) {
-    let add_two = unsafe { runtime::install_leaf(0, leaf(add, b"addTwo\0")) };
-    let read = unsafe { runtime::install_leaf(1, leaf(packet, b"readPacket\0")) };
+    type Unary = unsafe extern "C" fn(u32) -> u32;
+    let add_two: Unary = unsafe { transmute(runtime::install(0, code(add, b"addTwo\0"))) };
+    let read: Unary = unsafe { transmute(runtime::install(1, code(packet, b"readPacket\0"))) };
     assert_eq!(unsafe { add_two(40) }, 42);
     assert_eq!(unsafe { add_two(u32::MAX) }, 1);
     for (x, expected) in [(0, 0), (298, 42), (511, 255), (512, 513), (u32::MAX, 0)] {
         assert_eq!(unsafe { read(x) }, expected);
     }
+}
+
+pub unsafe fn checksum(elf: &[u8]) {
+    type Sum = unsafe extern "C" fn(*const u8, usize) -> u32;
+    let sum: Sum = unsafe { transmute(runtime::install(2, code(elf, b"checksum\0"))) };
+    let bytes = [17, 42, 255];
+    assert_eq!(unsafe { sum(bytes.as_ptr(), bytes.len()) }, 314);
+    assert_eq!(unsafe { sum(core::ptr::null(), 0) }, 0);
+}
+
+unsafe extern "C" fn consume(position: *mut u32) -> u32 {
+    // The caller grants exclusive access to one initialized counter.
+    unsafe {
+        let i = *position;
+        *position = i + 1;
+        match i {
+            0 => 17,
+            1 => 42,
+            _ => u32::MAX,
+        }
+    }
+}
+
+pub unsafe fn machine(ram: &[u8], device: &[u8]) {
+    type Delta = unsafe extern "C" fn(*const u8, *mut u8) -> u32;
+    type Read = unsafe extern "C" fn(unsafe extern "C" fn(*mut u32) -> u32, *mut u32) -> u32;
+    let delta: Delta = unsafe { transmute(runtime::install(3, code(ram, b"store_delta\0"))) };
+    let read: Read = unsafe { transmute(runtime::install(4, code(device, b"read_second\0"))) };
+
+    let mut bytes = [0, 0, 0, 0, 17, 0];
+    let parent = bytes.as_mut_ptr();
+    assert_eq!(unsafe { delta(parent, parent.add(5)) }, 0);
+    assert_eq!(bytes, [0, 0, 0, 0, 17, 42]);
+    assert_eq!(unsafe { delta(parent, parent.add(4)) }, 25);
+    assert_eq!(bytes, [0, 0, 0, 0, 42, 42]);
+
+    let mut position = 0;
+    assert_eq!(unsafe { read(consume, &mut position) }, 42);
+    assert_eq!(position, 2);
 }

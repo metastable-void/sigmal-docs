@@ -169,7 +169,7 @@ The [device program](../examples/read-second.sigmal) binds one read operation an
 {{#include ../examples/read-second.sigmal}}
 ```
 
-The [proof unit](../examples/machine-proof.sigmal) interprets both programs as functions on explicit state. It represents RAM by a function from offsets to bytes. The store constructs a new function that answers at the updated offset and delegates other reads to the original. For the device, the state is the position in a two-byte queue. Each read passes the next position to its continuation. A read at the end yields `Waiting`.
+The [proof unit](../examples/machine-proof.sigmal) interprets both programs as functions on explicit state. It represents RAM by a function from offsets to bytes. The store constructs a new function that answers at the updated offset and delegates other reads to the original. The model computes a view’s offset with `wrapAdd base i`. This model agrees with the native examples when the sum fits in `U32` and the caller grants both views into one allocation without address wrap. For the device, the state is the position in a two-byte queue. Each read passes the next position to its continuation. A read at the end yields `Waiting`.
 
 | Initial state | What the model proves |
 | --- | --- |
@@ -185,7 +185,7 @@ target/release/sigmalc check --unit delta=book/src/examples/store-delta.sigmal \
     --unit second=book/src/examples/read-second.sigmal < book/src/examples/machine-proof.sigmal
 ```
 
-Changing the store offset to 1 invalidates the overlap proof. Removing the first read or returning the first word after two reads invalidates the queue proof. These checks establish what the programs do in the model. A target must also preserve the [observations at execution](llvm-lowering.md#checking-the-optimized-operations).
+Changing the store offset to 1 invalidates the overlap proof. Removing the first read or returning the first word after two reads invalidates the queue proof. These checks establish what the programs do in the model. The [reference compiler](running-compiler.md#passing-ram-and-callbacks-to-a-function) runs both programs with caller-supplied pointers on x86-64 and Wasm. The target must preserve the [observations at execution](llvm-lowering.md#checking-the-optimized-operations).
 
 ### Signed division, remainder, and shifts in Wasm
 

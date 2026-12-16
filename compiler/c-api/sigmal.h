@@ -92,6 +92,25 @@ typedef struct { sigmal_bytes name; size_t arity; } sigmal_word_import;
 sigmal_status sigmal_build_calls(const sigmal_request *request,
                                  const sigmal_word_import *imports, size_t count,
                                  sigmal_receiver receiver, void *ctx);
+
+/* Supply the exact nonempty operation record. Use the same requests and
+   input lifetimes as sigmal_build_calls. To relink a saved object use
+   sigmal_build with SIGMAL_LINK_OBJECTS and arity zero. The entry object
+   records whether it needs a growable Wasm function table.
+   Each LOAD_U8 or STORE_U8 adds a base pointer. Each CALLBACK_U32 adds a
+   function pointer followed by a state pointer. Pointers are passed in
+   table order before the request's arity ordinary uint32_t arguments.
+   Set each memory binding's arity to zero. For each reached access, supply
+   a non-null base and grant the byte at its unsigned offset without address
+   wrap. Loads need initialized readable RAM and stores need writable RAM.
+   Views may overlap.
+   For calls, arity counts uint32_t arguments. Callbacks take the state
+   before those arguments. Both kinds of call return uint32_t. */
+enum { SIGMAL_CALL_U32, SIGMAL_CALLBACK_U32, SIGMAL_LOAD_U8, SIGMAL_STORE_U8 };
+typedef struct { sigmal_bytes name; int32_t kind; size_t arity; } sigmal_binding;
+sigmal_status sigmal_build_operations(const sigmal_request *request,
+                                      const sigmal_binding *bindings, size_t count,
+                                      sigmal_receiver receiver, void *ctx);
 #ifdef __cplusplus
 }
 #endif

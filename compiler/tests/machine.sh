@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+# The guest and CLI use the same source units and operation descriptors.
+check_machine() (
+    examples=book/src/examples
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    prefix=${1-}
+    machine_entry() {
+        case $2 in
+            ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
+            device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
+        esac
+    }
+    for module in ram device; do
+        machine_entry x86_64 "$module" > "$work/$module.so"
+        machine_entry wasm32 "$module" > "$work/$module.wasm"
+        if [ -n "$prefix" ]; then
+            cmp "$work/$module.so" "$work/$prefix$module.so"
+            cmp "$work/$module.wasm" "$work/$prefix$module.wasm"
+        fi
+    done
+
+    # Replace just the two handwritten functions in the LLVM example.
+    "$tools/llvm-extract" --delete --func=store_delta --func=read_second \
+        "$examples/lowering.ll" -o "$work/base.bc"
+    "$tools/llc" -O=2 -relocation-model=pic -filetype=obj "$work/base.bc" -o "$work/base.o"
+    check_lowering() {
+        rustc --edition=2021 "$examples/check-lowering.rs" -o "$work/lowering" \
+            -C "link-arg=$work/base.o" "$@"
+        "$work/lowering"
+    }
+    check_lowering -C "link-arg=$work/${prefix}ram.so" -C "link-arg=$work/${prefix}device.so"
+    machine_entry ir ram > "$work/check.ll"
+    machine_entry ir device >> "$work/check.ll"
+    "$tools/opt" -passes='default<O2>' -verify-each "$work/check.ll" -o "$work/check.bc"
+    "$tools/llc" -O=2 -relocation-model=pic -filetype=obj "$work/check.bc" -o "$work/machine.o"
+    check_lowering -C "link-arg=$work/machine.o"
+
+    # Give the callback the same bytes that the Sigmal entry can read.
+    "$cli" x86_64 observe 2 --callback-u32 visit/2 --load-u8 load \
+        < "$examples/visit-byte.sigmal" > "$work/observe.so"
+    "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/observe.so" -o "$work/visit" <<'EOF'
+#include <stdint.h>
+typedef uint32_t (*visitor)(void *, uint32_t, uint32_t);
+extern uint32_t observe(visitor, void *, const uint8_t *, uint32_t, uint32_t);
+static uint32_t calls;
+static uint32_t visit(void *ctx, uint32_t i, uint32_t byte) {
+    ++calls;
+    if (i != 1 || byte != 255) return 0;
+    ((uint8_t *)ctx)[i] = 42;
+    return byte;
+}
+int main(void) {
+    uint8_t bytes[] = {17, 255};
+    if (observe(visit, bytes, bytes, 1, 2) != 297 || bytes[1] != 42 || calls != 1) return 1;
+    if (observe(visit, bytes, bytes, 2, 2) != UINT32_MAX || calls != 1) return 2;
+    if (observe(0, 0, 0, UINT32_MAX, 0) != UINT32_MAX) return 3;
+    return bytes[0] != 17;
+}
+EOF
+    "$work/visit"
+
+    "$cli" wasm32 observe 2 --callback-u32 visit/2 --load-u8 load \
+        < "$examples/visit-byte.sigmal" > "$work/visit.wasm"
+
+    # The ABI still takes the callback when the body never calls it.
+    sed 's/take \\ (_ : U32) -> R = take done/done 7/' "$examples/read-second.sigmal" > "$work/unused.sigmal"
+    grep -Fq 'done 7' "$work/unused.sigmal"
+    "$cli" wasm32 unused 0 --callback-u32 read/0 < "$work/unused.sigmal" > "$work/unused.wasm"
+    wasm-objdump -x "$work/unused.wasm" > "$work/unused.txt"
+    grep -Fq ' -> "__indirect_function_table"' "$work/unused.txt"
+
+    # Exercise the actual linked bytes with a second Wasm instance.
+    {
+        for module in ram device visit; do
+            input=$work/$prefix$module.wasm
+            if [ "$module" = visit ]; then input=$work/visit.wasm; fi
+            printf '(module binary "'
+            od -A n -v -t x1 "$input" | awk '{for(i=1;i<=NF;i++) printf "\\%s", $i}'
+            printf '")\n(register "%s")\n' "$module"
+        done
+        cat "$examples/check-machine.wast"
+    } > "$work/machine.wast"
+    cd "$work"
+    wast2json machine.wast -o machine.json
+    cmp "${prefix}ram.wasm" machine.0.wasm
+    cmp "${prefix}device.wasm" machine.1.wasm
+    cmp visit.wasm machine.2.wasm
+    spectest-interp machine.json
+    echo 'Overlapping views and two consuming reads passed on x86-64 and Wasm.'
+)
+
+# The three fields occupy four ABI slots. Every order runs the same program
+# with five amounts of overlap between the read and write windows.
+check_machine_order() (
+    clang=${CLANG:-clang}
+    if [ -z "${CLANG:-}" ] && ! command -v clang >/dev/null; then
+        clang=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/clang
+    fi
+    src=book/src/examples/byte-views.sigmal
+    for order in 'r w c' 'r c w' 'c r w' 'c w r' 'w r c' 'w c r'; do
+        params= args=
+        set -- simulate 1
+        for op in $order; do
+            case $op in
+                r) set -- "$@" --load-u8 get
+                   params="$params const uint8_t *,"; args="$args actual.ram," ;;
+                w) set -- "$@" --store-u8 put
+                   params="$params uint8_t *,"; args="$args actual.ram+base," ;;
+                c) set -- "$@" --callback-u32 send/2
+                   params="$params notify, void *,"; args="$args advance, &actual," ;;
+            esac
+        done
+        "$cli" x86_64 "$@" < "$src" > "$work/order.so"
+        "$cli" wasm32-object "$@" < "$src" > "$work/order.o"
+        set -- -O2 -std=c11 -Wall -Wextra -Werror "-DPARAMS=$params" "-DARGS=$args" book/src/examples/check-byte-views.c
+        "$cc" "$@" "$work/order.so" -o "$work/order"
+        "$work/order"
+        "$clang" --target=wasm32-unknown-unknown -ffreestanding -c "$@" -o "$work/driver.o"
+        "$cli" wasm32 checkOrder 0 --import-u32 run_case --object "test=$work/order.o" \
+            --object "caller=$work/driver.o" < book/src/examples/return-word.sigmal > "$work/order.wasm"
+        # A dependency's callback stays private to the linked module.
+        wasm-objdump -x "$work/order.wasm" > "$work/order.txt"
+        if grep -Fq ' -> "__indirect_function_table"' "$work/order.txt"; then exit 1; fi
+        test "$(wasm-interp "$work/order.wasm" -r checkOrder)" = 'checkOrder() => i32:0'
+    done
+    echo 'Six ABI orders agreed with the C model on Wasm and x86-64.'
+)

@@ -109,6 +109,39 @@ int main(void) {
         }
     }
     {
+        sigmal_request req = {0};
+        req.operation = SIGMAL_IR;
+        req.export_name = B("visit");
+        req.source = B("&{ U8; U32; widen; } = .machine; "
+            "\\ (R : $ { 0 }) (done : U32 -> R) "
+            "(ops : &{ load : U32 -> (U8 -> R) -> R; notify : U32 -> (U32 -> R) -> R; }) "
+            "-> R = ops.load 0 \\ (x : U8) -> R = ops.notify (widen x) done");
+        sigmal_binding ops[] = {
+            {B("notify"), SIGMAL_CALLBACK_U32, 1}, {B("load"), SIGMAL_LOAD_U8, 0}
+        };
+        r = (result){0};
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_OK);
+        assert(r.output_len != 0 && r.called == 1);
+        ops[0].kind = SIGMAL_CALL_U32;
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_OK);
+        ops[0].kind = SIGMAL_CALLBACK_U32;
+        assert(sigmal_build_operations(&req, ops, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_operations(&req, ops, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_operations(&req, NULL, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_operations(&req, ops, SIZE_MAX, receive, &r) == SIGMAL_REQUEST_FAILED);
+        ops[1].kind = SIGMAL_STORE_U8;
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        ops[1].kind = 99;
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        ops[1].kind = SIGMAL_LOAD_U8;
+        ops[1].arity = 1;
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        ops[1].arity = 0;
+        req.operation = SIGMAL_CHECK;
+        assert(sigmal_build_operations(&req, ops, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.called == 10 && r.output_len == 0);
+    }
+    {
         int target, operation, repeat;
         for (target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target)
             for (operation = SIGMAL_OBJECT; operation <= SIGMAL_LINK; ++operation)

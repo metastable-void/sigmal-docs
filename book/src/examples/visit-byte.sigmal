@@ -1,0 +1,12 @@
+&{ U8; U32; ltWord; widen; wrapAdd; } = .machine;
+\ (R : $ { 0 }) (done : U32 -> R) (ops : &{
+    load : U32 -> (U8 -> R) -> R;
+    visit : U32 -> U32 -> (U32 -> R) -> R;
+}) (i : U32) (len : U32) -> R = ^ ltWord i len {
+    False => done 0xffff_ffff;
+    True =>
+        ops.load i \ (before : U8) -> R =
+        ops.visit i (widen before) \ (reply : U32) -> R =
+        ops.load i \ (after : U8) -> R =
+        done (wrapAdd reply (widen after));
+}

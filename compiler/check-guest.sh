@@ -32,10 +32,11 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build -u sigmal_build_calls \
+ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
     --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
+    --keep-global-symbol=sigmal_build_operations \
     "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
@@ -52,6 +53,7 @@ done
 wc -c "$work/kernel"
 
 status=0
+# FAILED(2026-12-17): Debug output at 0x510 and 0x511 -> shadowed QEMU fw_cfg and stalled boot. Now: use 0x540 through 0x543 for the machine examples.
 timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -nodefaults -nic none -display none -no-reboot -kernel "$work/kernel" \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon "file:$work/log" \
@@ -66,6 +68,10 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=packetelf,path=$work/guest-packet.so" -device isa-debugcon,iobase=0xea,chardev=packetelf \
     -chardev "file,id=portwasm,path=$work/guest-transfer.wasm" -device isa-debugcon,iobase=0xec,chardev=portwasm \
     -chardev "file,id=portelf,path=$work/guest-transfer.so" -device isa-debugcon,iobase=0xed,chardev=portelf \
+    -chardev "file,id=machine0,path=$work/guest-ram.so" -device isa-debugcon,iobase=0x540,chardev=machine0 \
+    -chardev "file,id=machine1,path=$work/guest-device.so" -device isa-debugcon,iobase=0x541,chardev=machine1 \
+    -chardev "file,id=machine2,path=$work/guest-ram.wasm" -device isa-debugcon,iobase=0x542,chardev=machine2 \
+    -chardev "file,id=machine3,path=$work/guest-device.wasm" -device isa-debugcon,iobase=0x543,chardev=machine3 \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -81,7 +87,11 @@ grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 grep -Fxq 'Native readPacket(298) returned 42 and both widths passed' "$work/log"
 grep -Fxq 'Port proofs checked and Rust and C linked conditional calls' "$work/log"
+grep -Fxq 'Native store deltas 0 and 25, second read 42 at position 2' "$work/log"
+grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
+. ./compiler/tests/machine.sh
+check_machine guest-
 . ./compiler/tests/packet.sh
 check_packet
 cmp "$work/libpacket.so" "$work/guest-packet.so"

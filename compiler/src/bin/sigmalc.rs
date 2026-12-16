@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::Operation;
 use std::io::{self, Read, Write};
 
 // The Rust standard library can introduce unwind references after the
@@ -12,7 +13,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | --call-u32 NAME/ARITY ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes [--unit KEY=PATH]...\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY or --store-u8 KEY.\nPointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,25 +46,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut compiler = sigmal::Compiler::new();
     let mut binding = sigmal::Export::new(export, arity);
-    let mut calls = Vec::new();
+    let mut operations = Vec::new();
     #[cfg(feature = "llvm")]
     let mut objects = Vec::new();
     while pos < args.len() {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
-        if option == "--call-u32" && !bytes_abi && command != "check" {
-            let (name, count) = value
-                .split_once('/')
-                .ok_or("expected --call-u32 NAME/ARITY")?;
-            if count.is_empty() || !count.bytes().all(|c| c.is_ascii_digit()) {
-                return Err("invalid call arity".into());
+        if !bytes_abi && command != "check" {
+            let operation = match option.as_str() {
+                "--load-u8" => Some((value.as_str(), Operation::LoadU8)),
+                "--store-u8" => Some((value.as_str(), Operation::StoreU8)),
+                "--call-u32" | "--callback-u32" => {
+                    let (name, count) = value.rsplit_once('/').ok_or("expected NAME/ARITY")?;
+                    if count.is_empty() || !count.bytes().all(|c| c.is_ascii_digit()) {
+                        return Err("invalid call arity".into());
+                    }
+                    let n = count.parse::<usize>().map_err(|_| "invalid call arity")?;
+                    let op = if option == "--call-u32" {
+                        Operation::CallU32(n)
+                    } else {
+                        Operation::CallbackU32(n)
+                    };
+                    Some((name, op))
+                }
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                operations.push(operation);
+                continue;
             }
-            calls.push((
-                name,
-                count.parse::<usize>().map_err(|_| "invalid call arity")?,
-            ));
-            continue;
         }
         if option == "--import-u32"
             && !bytes_abi
@@ -91,7 +103,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let binding = if command == "check" {
         None
     } else {
-        Some(binding.with_calls(&calls)?)
+        Some(binding.with_operations(&operations)?)
     };
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;

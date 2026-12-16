@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Instantiate a pure program with neutral operations. Only this adapter
-//! interprets their applications as calls in the target program.
+//! Instantiate a pure program with neutral operations and lower each
+//! request on its own control-flow path.
 use super::*;
-use crate::kernel::{Field, TYPE};
+use crate::{
+    Binding, BoundExport, Operation,
+    kernel::{Field, TYPE, UNIT, UNIT_TYPE},
+};
 
-type Imports<'a> = BTreeMap<Id, (&'a str, usize)>;
+type Imports<'a> = BTreeMap<Id, (&'a str, Binding)>;
 
-pub fn llvm_ir(
-    unit: &Checked,
-    export: Export<'_>,
-    calls: &BTreeMap<&str, usize>,
-) -> Result<String> {
+pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
+    let export = bound.export;
+    let calls = &bound.imports;
     let mut k = unit.kernel.clone();
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
@@ -29,16 +30,28 @@ pub fn llvm_ir(
         let r = k.put(Node::Var)?;
         let finish = k.arrows(&[U32], r)?;
         let handler = k.arrows(&[finish], r)?;
-        for (&name, &arity) in calls {
+        for (&name, &binding) in calls {
             let var = k.put(Node::Var)?;
-            let ty = k.arrows(&vec![U32; arity], handler)?;
+            let ty = match binding.operation {
+                Operation::LoadU8 => {
+                    let next = k.arrows(&[U8], r)?;
+                    k.arrows(&[U32, next], r)?
+                }
+                Operation::StoreU8 => {
+                    let next = k.arrows(&[UNIT_TYPE], r)?;
+                    k.arrows(&[U32, U8, next], r)?
+                }
+                Operation::CallU32(n) | Operation::CallbackU32(n) => {
+                    k.arrows(&vec![U32; n], handler)?
+                }
+            };
             fields.push(Field {
                 name: name.into(),
                 var,
                 ty,
             });
             let op = k.put(Node::Var)?;
-            imports.insert(op, (name, arity));
+            imports.insert(op, (name, binding));
             ops.push((name.into(), op));
         }
         let row = k.put(Node::Row(fields))?;
@@ -85,7 +98,16 @@ pub fn llvm_ir(
         let body = k.apply(done, value, 0)?;
         if let (Some(name), Some(var)) = (export.import_u32, result) {
             let op = k.put(Node::Var)?;
-            imports.insert(op, (name, 0));
+            imports.insert(
+                op,
+                (
+                    name,
+                    Binding {
+                        operation: Operation::CallU32(0),
+                        first: 0,
+                    },
+                ),
+            );
             let cont = k.put(Node::Lam { var, body })?;
             k.apply(op, cont, 0)?
         } else {
@@ -93,7 +115,10 @@ pub fn llvm_ir(
         }
     };
 
-    for &(symbol, arity) in imports.values() {
+    for &(symbol, binding) in imports.values() {
+        let Operation::CallU32(arity) = binding.operation else {
+            continue;
+        };
         write!(ir, "declare hidden i32 @{symbol}(").unwrap();
         for i in 0..arity {
             if i > 0 {
@@ -104,8 +129,14 @@ pub fn llvm_ir(
         ir.push_str(") nobuiltin\n");
     }
     write!(ir, "define i32 @{}(", export.name).unwrap();
-    for i in 0..export.arity {
+    for i in 0..bound.pointers {
         if i > 0 {
+            ir.push_str(", ");
+        }
+        write!(ir, "ptr %ptr{i}").unwrap();
+    }
+    for i in 0..export.arity {
+        if i > 0 || bound.pointers > 0 {
             ir.push_str(", ");
         }
         write!(ir, "i32 %arg{i}").unwrap();
@@ -119,31 +150,68 @@ pub fn llvm_ir(
     }
     .emit(&mut k, action, done, &imports, !calls.is_empty())?;
     ir.push_str("}\n");
+    // Keep the table requirement with its entry, even if the optimizer
+    // eliminates every call. A private table used by a dependency does
+    // not grant the host permission to replace its functions.
+    if calls
+        .values()
+        .any(|b| matches!(b.operation, Operation::CallbackU32(_)))
+    {
+        writeln!(
+            ir,
+            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.callbacks\", !\"{}\"}}",
+            export.name
+        )
+        .unwrap();
+    }
     Ok(ir)
+}
+
+enum Reply {
+    Scalar(Id, String),
+    Unit,
 }
 
 struct Request<'a> {
     name: &'a str,
+    binding: Binding,
     args: Vec<Id>,
     continuation: Id,
 }
 
+impl Request<'_> {
+    fn reply_type(&self) -> Id {
+        match self.binding.operation {
+            Operation::LoadU8 => U8,
+            Operation::StoreU8 => UNIT_TYPE,
+            Operation::CallU32(_) | Operation::CallbackU32(_) => U32,
+        }
+    }
+}
+
 fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Option<Request<'a>>> {
-    let Some(&(name, arity)) = imports.get(&head) else {
+    let Some(&(name, binding)) = imports.get(&head) else {
         return Ok(None);
     };
+    let arity = match binding.operation {
+        Operation::LoadU8 => 1,
+        Operation::StoreU8 => 2,
+        Operation::CallU32(n) | Operation::CallbackU32(n) => n,
+    };
     if args.len() != arity + 1 {
-        return Err(Diagnostic::unsupported("wrong word call arity"));
+        return Err(Diagnostic::unsupported("wrong operation arity"));
     }
     Ok(Some(Request {
         name,
+        binding,
         continuation: args.pop().unwrap(),
         args,
     }))
 }
 
 // Each call result occupies a fresh slot. A sibling branch cannot name
-// that slot. Pure temporaries are local to one invocation of emit_value.
+// that slot. emit_value must stay in the current block, using select for
+// scalar choices. The phi in shared names the two blocks that issue uses.
 struct Body<'a> {
     inputs: Inputs,
     ir: &'a mut String,
@@ -156,39 +224,70 @@ impl Body<'_> {
         emit_value(k, value, ty, &self.inputs, &mut self.next, self.ir)
     }
 
-    fn call(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<String> {
-        let mut operands = String::new();
-        for (i, &arg) in op.args.iter().enumerate() {
-            let value = self.scalar(k, arg, U32)?;
-            if i > 0 {
-                operands.push_str(", ");
-            }
-            write!(operands, "i32 {value}").unwrap();
-        }
-        let reg = if self.calls == 0 {
+    fn issue(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<Reply> {
+        let n = self.calls;
+        self.calls += 1;
+        let Binding { operation, first } = op.binding;
+        let reg = if n == 0 {
             "%import".into()
         } else {
-            format!("%import{}", self.calls)
+            format!("%import{n}")
         };
-        self.calls += 1;
-        writeln!(
-            self.ir,
-            "  {reg} = call i32 @{}({operands}) nobuiltin",
-            op.name
-        )
-        .unwrap();
-        Ok(reg)
+        match operation {
+            Operation::LoadU8 | Operation::StoreU8 => {
+                let index = self.scalar(k, op.args[0], U32)?;
+                // GEP sign-extends narrower indices. Widen the unsigned
+                // offset first. Wasm32 takes the low 32 bits of the i64.
+                writeln!(self.ir, "  %offset{n} = zext i32 {index} to i64").unwrap();
+                writeln!(
+                    self.ir,
+                    "  %addr{n} = getelementptr i8, ptr %ptr{first}, i64 %offset{n}"
+                )
+                .unwrap();
+                if operation == Operation::StoreU8 {
+                    let byte = self.scalar(k, op.args[1], U8)?;
+                    writeln!(self.ir, "  store i8 {byte}, ptr %addr{n}, align 1").unwrap();
+                    Ok(Reply::Unit)
+                } else {
+                    writeln!(self.ir, "  {reg} = load i8, ptr %addr{n}, align 1").unwrap();
+                    Ok(Reply::Scalar(U8, reg))
+                }
+            }
+            Operation::CallU32(_) | Operation::CallbackU32(_) => {
+                let mut operands = String::new();
+                let callee = if matches!(operation, Operation::CallbackU32(_)) {
+                    write!(operands, "ptr %ptr{}", first + 1).unwrap();
+                    format!("%ptr{first}")
+                } else {
+                    format!("@{}", op.name)
+                };
+                for arg in op.args {
+                    let value = self.scalar(k, arg, U32)?;
+                    if !operands.is_empty() {
+                        operands.push_str(", ");
+                    }
+                    write!(operands, "i32 {value}").unwrap();
+                }
+                writeln!(self.ir, "  {reg} = call i32 {callee}({operands}) nobuiltin").unwrap();
+                Ok(Reply::Scalar(U32, reg))
+            }
+        }
     }
 
-    fn resume(&mut self, k: &mut Kernel, continuation: Id, reg: String) -> Result<Id> {
-        let result = k.put(Node::Var)?;
-        self.inputs.insert(result, (U32, reg));
-        k.apply(continuation, result, 0)
+    fn resume(&mut self, k: &mut Kernel, continuation: Id, reply: Reply) -> Result<Id> {
+        let value = match reply {
+            Reply::Unit => UNIT,
+            Reply::Scalar(ty, reg) => {
+                let var = k.put(Node::Var)?;
+                self.inputs.insert(var, (ty, reg));
+                var
+            }
+        };
+        k.apply(continuation, value, 0)
     }
 
-    // If both requests resume the exact same continuation, it needs just
-    // the returned word. Keep both calls conditional and pass that word
-    // through a phi at the merge, outside either branch's assumptions.
+    // A shared continuation runs outside either branch's assumptions.
+    // Stores pass the sole Unit value, so they need no phi.
     fn shared(
         &mut self,
         k: &mut Kernel,
@@ -206,7 +305,9 @@ impl Body<'_> {
             return Ok(None);
         };
         let cont = left.continuation;
-        if cont != right.continuation {
+        // An unused lambda argument may have different types at two
+        // specializations that share the same unannotated core lambda.
+        if cont != right.continuation || left.reply_type() != right.reply_type() {
             return Ok(None);
         }
         let n = self.calls;
@@ -215,17 +316,26 @@ impl Body<'_> {
             "  br i1 {test}, label %yes{n}, label %no{n}\nyes{n}:"
         )
         .unwrap();
-        let a = self.call(k, left)?;
+        let a = self.issue(k, left)?;
         writeln!(self.ir, "  br label %join{n}\nno{n}:").unwrap();
-        let b = self.call(k, right)?;
+        let b = self.issue(k, right)?;
         writeln!(self.ir, "  br label %join{n}\njoin{n}:").unwrap();
-        let value = format!("%result{n}");
-        writeln!(
-            self.ir,
-            "  {value} = phi i32 [ {a}, %yes{n} ], [ {b}, %no{n} ]"
-        )
-        .unwrap();
-        self.resume(k, cont, value).map(Some)
+        let reply = match (a, b) {
+            (Reply::Unit, Reply::Unit) => Reply::Unit,
+            (Reply::Scalar(ty, a), Reply::Scalar(t, b)) if ty == t => {
+                let value = format!("%result{n}");
+                let width = if ty == U8 { "i8" } else { "i32" };
+                writeln!(
+                    self.ir,
+                    "  {value} = phi {width} [ {a}, %yes{n} ], [ {b}, %no{n} ]"
+                )
+                .unwrap();
+                Reply::Scalar(ty, value)
+            }
+            // Defend against a future mismatch between issue and reply_type.
+            _ => return Err(Diagnostic::unsupported("inconsistent operation results")),
+        };
+        self.resume(k, cont, reply).map(Some)
     }
 
     fn emit(
@@ -262,8 +372,8 @@ impl Body<'_> {
                 }
                 if let Some(op) = request(imports, head, args)? {
                     let continuation = op.continuation;
-                    let reg = self.call(k, op)?;
-                    action = self.resume(k, continuation, reg)?;
+                    let reply = self.issue(k, op)?;
+                    action = self.resume(k, continuation, reply)?;
                     continue;
                 }
                 // A choice can select a computation, operation or continuation.
