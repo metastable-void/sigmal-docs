@@ -53,6 +53,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=wasm,path=$work/add.wasm" -device isa-debugcon,iobase=0xe8,chardev=wasm \
     -chardev "file,id=elf,path=$work/libadd.so" -device isa-debugcon,iobase=0xe7,chardev=elf \
     -chardev "file,id=answer,path=$work/answer.wasm" -device isa-debugcon,iobase=0xe6,chardev=answer \
+    -chardev "file,id=sumwasm,path=$work/checksum.wasm" -device isa-debugcon,iobase=0xe4,chardev=sumwasm \
+    -chardev "file,id=sumelf,path=$work/libchecksum.so" -device isa-debugcon,iobase=0xe3,chardev=sumelf \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -64,6 +66,8 @@ grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 
+grep -Fxq 'Rust and C compiled checksum for Wasm and ELF' "$work/log"
+sh book/src/examples/check-checksum.sh --compiler "$cli" "$work/checksum.wasm" "$work/libchecksum.so"
 src=book/src/examples/add-two.sigmal
 "$cli" wasm32 addTwo 1 < "$src" > "$work/reference.wasm"
 "$cli" x86_64 addTwo 1 < "$src" > "$work/reference.so"
@@ -88,7 +92,7 @@ extern uint32_t answer(void);
 int main(void) { return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1; }
 EOF
 LD_LIBRARY_PATH=$work "$work/observe"
-echo 'Guest Wasm and ELF match the static CLI. Both answer() and addTwo(40) return 42.'
+echo 'Guest Wasm and ELF match the static CLI. Both answer() and addTwo(40) return 42. The three-byte checksum is 314.'
 image=$target_dir/$bare/release/sigmal-kernel
 mv "$work/kernel" "$image"
 printf 'Verified kernel image at %s\n' "$image"

@@ -89,3 +89,26 @@ for name in other answer; do
     fi
     test ! -s "$tmp/out"
 done
+
+src=book/src/examples/checksum.sigmal
+inputs=checksumInputs=book/src/examples/checksum-inputs.sigmal
+for target in wasm32 x86_64; do
+    "$cli" "$target-ir" sum bytes --unit "$inputs" < "$src" > "$tmp/out"
+    case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
+    grep -Fq "define i32 @sum(ptr %data, i$width %len)" "$tmp/out"
+    for option in --object --import-u32; do
+        if "$cli" "$target" sum bytes --unit "$inputs" "$option" "$inputs" < "$src" > "$tmp/out" 2> "$tmp/err"; then
+            exit 1
+        fi
+        test ! -s "$tmp/out"
+        grep -q 'Usage:' "$tmp/err"
+    done
+done
+
+for value in 256.0 4294967551 18446744073709551871; do
+    if printf '.machine.widen %s\n' "$value" | "$cli" check > "$tmp/out" 2> "$tmp/err"; then
+        exit 1
+    fi
+    test ! -s "$tmp/out"
+    grep -Fq 'literal exceeds U8' "$tmp/err"
+done

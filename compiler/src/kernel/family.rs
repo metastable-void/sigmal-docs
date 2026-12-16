@@ -63,6 +63,18 @@ impl Kernel {
         Ok(body)
     }
 
+    pub fn arrows(&mut self, domains: &[Id], mut result: Id) -> Result<Id> {
+        for &domain in domains.iter().rev() {
+            let var = self.put(Node::Var)?;
+            result = self.put(Node::Pi {
+                var,
+                domain,
+                result,
+            })?;
+        }
+        Ok(result)
+    }
+
     pub fn products(&mut self, binders: &[(Id, Id)], mut result: Id) -> Result<Id> {
         for &(var, domain) in binders.iter().rev() {
             result = self.put(Node::Pi {
@@ -218,8 +230,8 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Word(_) | Builtin(_) => {
-                }
+                Var | Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_)
+                | Builtin(_) => {}
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {

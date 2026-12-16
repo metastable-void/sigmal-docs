@@ -1,0 +1,10 @@
+&{ ... } = .machine;
+&{
+    U8 = U8;
+    U32 = U32;
+    Bytes = Bytes;
+    M = M;
+    widen = widen;
+    wrapAdd = wrapAdd;
+    bytes = &{ foldLeft = foldBytes; };
+}

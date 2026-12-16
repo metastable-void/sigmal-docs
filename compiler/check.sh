@@ -132,6 +132,14 @@ else
         fi
     done
 fi
+sh book/src/examples/check-checksum.sh --compiler "$cli"
+"$cli" wasm32 pick 1 > "$work/pick.wasm" <<'EOF'
+&{ ... } = .machine;
+choose = \ (x : U32) -> U8 = ^ eqWord x 0 { False => 128; True => 255; };
+\ (n : U32) -> U32 = widen (choose n)
+EOF
+test "$(wasm-interp "$work/pick.wasm" -r pick -a i32:0)" = 'pick(i32:0) => i32:255'
+test "$(wasm-interp "$work/pick.wasm" -r pick -a i32:1)" = 'pick(i32:1) => i32:128'
 # llc supplies the symbol-free and wrong-width fixtures for the object checks.
 llvm_bin=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 printf '%s\n' '!<arch>' > "$work/empty.a"

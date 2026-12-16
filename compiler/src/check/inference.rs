@@ -481,9 +481,10 @@ fn candidate_type(
             }
             NAT
         }
+        Node::Byte(_) => U8,
         Node::Word(_) => U32,
-        Node::U32 => TYPE,
-        Node::Atom if matches!(term, SYM | TEXT | BYTE_STRING | C_STRING) => TYPE,
+        Node::U32 | Node::Atom => k.primitive_type(term)?,
+        Node::Builtin(op) => k.arrows(&[U32, U32], op.result())?,
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {
             Literal::Bytes(_) => BYTE_STRING,

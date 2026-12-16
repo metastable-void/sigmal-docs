@@ -32,6 +32,12 @@ enum {
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
+/* Export one Bytes -> M U32 fold. Set arity to zero. Leave import_u32 and
+   objects empty. The native ABI is uint32_t f(const uint8_t *, size_t).
+   Wasm takes an i32 offset and count. Keep the input readable and unchanged
+   until return. The linked module grants the caller bytes [32768, 65536).
+   Empty input permits a null native pointer or the Wasm end offset. */
+enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1 };
 typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
                                 sigmal_bytes message, sigmal_bytes unit,
@@ -42,8 +48,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK ignores export_name and arity. Only SIGMAL_OBJECT and
-   SIGMAL_LINK use target. The compiler validates the operation, target and
+   SIGMAL_CHECK ignores export_name and arity. All operations except
+   SIGMAL_CHECK and SIGMAL_IR use target. The compiler validates the operation, target and
    export request before checking source. Duplicate or reserved unit
    keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */

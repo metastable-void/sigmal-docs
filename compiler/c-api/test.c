@@ -117,5 +117,31 @@ int main(void) {
         assert(r.named_unit && r.output_len == 0);
 #endif
     }
+    {
+        sigmal_bytes fold = B("&{ ... } = .machine; foldBytes (\\ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b)) 0");
+        sigmal_request req = {0};
+        req.source = fold;
+        req.export_name = B("sum");
+        req.operation = SIGMAL_BYTES_IR;
+        req.import_u32 = B("other");
+        assert(sigmal_build(&req, receive, &r) == SIGMAL_REQUEST_FAILED);
+        req.import_u32 = empty;
+        req.object_count = 1;
+        assert(sigmal_build(&req, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_IR, B("sum"), 0, 99, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_LINK, B("sum"), 2, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        for (int t = SIGMAL_WASM32; t <= SIGMAL_X86_64; ++t) {
+            assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_IR, B("sum"), 0, t, receive, &r) == SIGMAL_OK);
+            assert(r.output_len > 0);
+            for (int op = SIGMAL_BYTES_OBJECT; op <= SIGMAL_BYTES_LINK; ++op) {
+#ifdef TEST_LLVM
+                assert(sigmal_compile(fold, 0, 0, op, B("sum"), 0, t, receive, &r) == SIGMAL_OK);
+                assert(r.output_len > 0);
+#else
+                assert(sigmal_compile(fold, 0, 0, op, B("sum"), 0, t, receive, &r) == SIGMAL_REQUEST_FAILED);
+#endif
+            }
+        }
+    }
     return 0;
 }

@@ -213,18 +213,18 @@ fn infer_structural_and_projected_types() {
 #[test]
 fn field_order_selects_the_first_eligible_default_in_a_shared_group() {
     let fixture = include_str!("../../book/src/examples/record-initializers.sigmal");
-    let source = format!("Nat = .std.core.prelude.Nat; U8 = .machine.U32; {fixture}");
+    let source = format!("Nat = .std.core.prelude.Nat; U8 = .machine.U8; {fixture}");
     let c = Compiler::new();
     let get =
         |input: &str, path: &str| c.check(format!("{{ {input} }}.{path}").as_bytes()).unwrap();
-    assert_eq!(get(&source, "byte").as_u32(), Some(17));
+    assert_eq!(get(&source, "byte").as_u8(), Some(17));
     assert_eq!(get(&source, "count").as_nat(), Some(37));
-    assert_eq!(get(&source, "second").as_u32(), Some(17));
+    assert_eq!(get(&source, "second").as_u8(), Some(17));
     let test = |input: &str| {
         c.check(format!("A = {{ {input} }}.carrier; x : A = 7; x").as_bytes())
             .unwrap()
     };
-    assert_eq!(test(&source).as_u32(), Some(7));
+    assert_eq!(test(&source).as_u8(), Some(7));
     let fields = "    item = { _ ($ { 0 }) = U8; identity 0 _ 7 };\n    copy = { _ ($ { 0 }) = Nat; identity 0 _ 7 };";
     let (a, b) = fields.split_once('\n').unwrap();
     assert_eq!(

@@ -69,6 +69,19 @@ static int expect(const sigmal_request *request, sigmal_status status, sigmal_by
 
 #define TEXT(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 
+int check_checksum(int32_t target, const sigmal_bytes *cases) {
+    enum { SOURCE, INPUTS, IMAGE };
+    sigmal_unit input = {TEXT("checksumInputs"), cases[INPUTS]};
+    sigmal_request request = {0};
+    request.source = cases[SOURCE];
+    request.units = &input;
+    request.unit_count = 1;
+    request.export_name = TEXT("checksum");
+    request.target = target;
+    request.operation = SIGMAL_BYTES_LINK;
+    return expect(&request, SIGMAL_OK, cases[IMAGE]);
+}
+
 int check_external(int32_t target, const sigmal_bytes *cases) {
     enum { SOURCE, ENTRY, GOOD, UNRELATED, IMAGE };
     sigmal_request request = {0};

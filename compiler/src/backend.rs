@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 
-use crate::{Diagnostic, ErrorKind, backend_error, validate_export};
+use crate::{Diagnostic, ErrorKind, Target, backend_error, validate_export};
 use alloc::{string::String, vec::Vec};
 use core::{ffi::c_void, slice};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Target {
-    Wasm32,
-    X86_64,
-}
 
 /// An ordered link input. A missing key and a present zero-byte object differ.
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +30,7 @@ unsafe extern "C" {
 
     fn sigmal_link_objects(
         wasm: bool,
+        byte_fold: bool,
         objects: *const ObjectBuffer,
         count: usize,
         export: *const u8,
@@ -72,6 +67,16 @@ pub unsafe fn link_objects(
     export: &str,
     inputs: &[LinkInput<'_>],
 ) -> crate::Result<Vec<u8>> {
+    unsafe { link(target, export, inputs, false) }
+}
+
+// The input trust requirement is the same as for link_objects.
+pub(crate) unsafe fn link(
+    target: Target,
+    export: &str,
+    inputs: &[LinkInput<'_>],
+    byte_fold: bool,
+) -> crate::Result<Vec<u8>> {
     validate_export(export, 0)?;
     if inputs.is_empty() {
         return Err(Diagnostic::unsupported("missing entry object in link plan"));
@@ -93,6 +98,7 @@ pub unsafe fn link_objects(
     collect(|context| unsafe {
         sigmal_link_objects(
             target == Target::Wasm32,
+            byte_fold,
             objects.as_ptr(),
             objects.len(),
             export.as_ptr(),

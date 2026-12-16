@@ -115,17 +115,12 @@ impl<'a> Checker<'a> {
                         ty: UNIT_TYPE,
                     },
                 ));
-                for (name, value, domain) in [
-                    ("TextSym", TEXT_SYM, TEXT),
-                    ("NatSym", NAT_SYM, NAT),
-                    ("BytesSym", BYTES_SYM, BYTE_STRING),
+                for (name, value) in [
+                    ("TextSym", TEXT_SYM),
+                    ("NatSym", NAT_SYM),
+                    ("BytesSym", BYTES_SYM),
                 ] {
-                    let var = self.kernel.put(Node::Var)?;
-                    let ty = self.kernel.put(Node::Pi {
-                        var,
-                        domain,
-                        result: SYM,
-                    })?;
+                    let ty = self.kernel.primitive_type(value)?;
                     fields.push((name.into(), Item { value, ty }));
                 }
                 let mut exports = Env::default();
@@ -162,31 +157,22 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    fn binary_type(&mut self, result: Id) -> Result<Id> {
-        let var = self.kernel.put(Node::Var)?;
-        let unary = self.kernel.put(Node::Pi {
-            var,
-            domain: U32,
-            result,
-        })?;
-        let var = self.kernel.put(Node::Var)?;
-        self.kernel.put(Node::Pi {
-            var,
-            domain: U32,
-            result: unary,
-        })
-    }
-
     fn machine(&mut self) -> Result<Item> {
-        let arithmetic = self.binary_type(U32)?;
-        let comparison = self.binary_type(BOOL)?;
-        let mut fields = alloc::vec![(
-            "U32".into(),
-            Item {
-                value: U32,
-                ty: TYPE
-            }
-        )];
+        let k = &mut self.kernel;
+        let arithmetic = k.arrows(&[U32, U32], U32)?;
+        let comparison = k.arrows(&[U32, U32], BOOL)?;
+        let mut fields = Vec::new();
+        for (name, value) in [
+            ("Bytes", BYTES),
+            ("M", MEMORY),
+            ("foldBytes", FOLD_BYTES),
+            ("U32", U32),
+            ("U8", U8),
+            ("widen", WIDEN),
+        ] {
+            let ty = k.primitive_type(value)?;
+            fields.push((name.into(), Item { value, ty }));
+        }
         for (name, op) in [
             ("wrapAdd", Op::Add),
             ("wrapSub", Op::Sub),

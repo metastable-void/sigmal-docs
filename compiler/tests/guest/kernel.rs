@@ -17,6 +17,7 @@ struct Bytes {
 unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
+    fn check_checksum(target: i32, cases: *const Bytes) -> i32;
     fn check_external(target: i32, cases: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
     -> i32;
@@ -155,6 +156,19 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
     write(if target == Target::Wasm32 { 0xe6 } else { 0xe5 }, &image);
 }
 
+fn checksum(compiler: &Compiler, target: Target, tag: i32) {
+    let source = include_bytes!("../../../book/src/examples/checksum.sigmal");
+    let inputs = include_bytes!("../../../book/src/examples/checksum-inputs.sigmal");
+    let fold = compiler.check(source).unwrap();
+    let image = fold.link_byte_fold("checksum", target).unwrap();
+    let cases = [source.as_slice(), inputs, &image].map(|b| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    });
+    assert_eq!(unsafe { check_checksum(tag, cases.as_ptr()) }, 1);
+    write(if target == Target::Wasm32 { 0xe4 } else { 0xe3 }, &image);
+}
+
 // The static runtime calls main after setting up TLS and C++ constructors.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
@@ -176,6 +190,12 @@ pub extern "C" fn main() -> i32 {
         .check(include_bytes!(
             "../../../book/src/examples/two-offers.sigmal"
         ))
+        .unwrap();
+    compiler
+        .add_unit(
+            "checksumInputs",
+            include_bytes!("../../../book/src/examples/checksum-inputs.sigmal"),
+        )
         .unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = mapped.link("addTwo", 1, target).unwrap();
@@ -200,7 +220,9 @@ pub extern "C" fn main() -> i32 {
         }
         write(port, &bytes);
         external(&compiler, target, tag);
+        checksum(&compiler, target, tag);
     }
+    write(0xe9, b"Rust and C compiled checksum for Wasm and ELF\n");
     write(
         0xe9,
         b"Two handled requests compiled to addTwo on both targets\n",

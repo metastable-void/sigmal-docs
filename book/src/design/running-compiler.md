@@ -386,7 +386,7 @@ let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
 assert_eq!(unit.as_nat(), Some(1));
 ```
 
-The returned `Checked` value also offers `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
+The returned `Checked` value also offers `as_u8`, `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The C interface accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
 
@@ -420,7 +420,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT and LLVM’s `llc` to test both builds. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT and LLVM’s `llc` to test both builds. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ### Building the compiler for glibc
 
@@ -523,6 +523,39 @@ Here `checked` is the checked entry unit and `other` holds the provider object. 
 
 In C, zero-initialize a [`sigmal_request`](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). Set `import_u32` to the external name for IR, object or linked output. For `SIGMAL_LINK`, pass only the dependencies in `objects`. To reuse a saved entry, select `SIGMAL_LINK_OBJECTS` and put the entry first. Leave the source, units, import name and arity empty on this second route. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) exercises both routes through `sigmal_build`.
 
+## Folding a borrowed byte slice
+
+The [checksum](ffi.md#exporting-a-checksum) adds the bytes of a caller’s buffer modulo 2³². Its only dependency is an ordinary [compile unit](../examples/checksum-inputs.sigmal) that selects six names from `.machine` and packages `foldBytes` as `bytes.foldLeft`.
+
+```sigmal
+{{#include ../examples/checksum.sigmal}}
+```
+
+Use the same source for both exports. These commands assume a release build with the embedded backends.
+
+```sh
+src=book/src/examples/checksum.sigmal
+inputs=checksumInputs=book/src/examples/checksum-inputs.sigmal
+target/release/sigmalc wasm32 checksum bytes --unit "$inputs" < "$src" > checksum.wasm
+target/release/sigmalc x86_64 checksum bytes --unit "$inputs" < "$src" > libchecksum.so
+```
+
+The word `bytes` selects the calling convention. A native caller passes a `const uint8_t *` and a `size_t`. Wasm takes an offset and count as two `i32` values. The [one-page memory contract](compilation.md#a-memory-contract-for-the-checksum-fixture) gives the caller the upper 32 KiB. Keep every byte in the slice readable and unchanged until the call returns. A zero count permits a null native pointer or the Wasm end offset `65536`.
+
+When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice, with a constant `U32` seed. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. A match that selects a function to apply to the byte still fails during export. Checking the program reads no caller memory.
+
+The generated loop tests the unsigned index before each read. It visits bytes in increasing order and returns the seed immediately on empty input. This adapter is for ordinary shared storage. It does not provide volatile device reads, validate the caller’s grant or retain a pointer after return.
+
+| Output | CLI command before the export name | Rust method on `Checked` | C operation |
+| --- | --- | --- | --- |
+| LLVM IR | `wasm32-ir` or `x86_64-ir` | `byte_fold_ir` | `SIGMAL_BYTES_IR` |
+| Object | `wasm32-object` or `x86_64-object` | `byte_fold_object` | `SIGMAL_BYTES_OBJECT` |
+| Linked image | `wasm32` or `x86_64` | `link_byte_fold` | `SIGMAL_BYTES_LINK` |
+
+All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For C, pass the target and set `arity` to zero. Leave `import_u32` and the object list empty. The linked Wasm image sets the memory limits. If you link the relocatable object yourself, supply the memory layout in that link.
+
+Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
+
 ## Booting a Rust kernel in QEMU
 
 The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation and WABT.
@@ -539,9 +572,9 @@ The kernel calls the x86-64 version of `addTwo` itself. It checks that `addTwo(4
 
 This test relies on a trusted function with the C signature `uint32_t addTwo(uint32_t)`. Its machine code occupies one section and needs no other code, data or relocations. Even a function without relocations can refer to data in another section, so the section checks alone cannot justify moving a function. The read-only page guards this copy against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
 
-The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
+The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all six guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -554,7 +587,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the four output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the six output files on the host as well.
 
 ### What the kernel supplies
 
@@ -582,10 +615,10 @@ These limits describe this implementation. The [language specification](index.md
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
-| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
-| Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
+| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
+| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U8`, `U32` or `Bool`. The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [build binding](#linking-a-separately-compiled-function) can call one nullary function returning `U32`. Both backends support ordered input objects. |
-| Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 

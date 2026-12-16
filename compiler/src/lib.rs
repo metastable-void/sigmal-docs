@@ -11,7 +11,7 @@ use kernel::{Item, Kernel};
 #[cfg(feature = "llvm")]
 mod backend;
 #[cfg(feature = "llvm")]
-pub use backend::{LinkInput, Target, link_objects};
+pub use backend::{LinkInput, link_objects};
 
 mod check;
 mod emit;
@@ -21,6 +21,12 @@ mod parser;
 mod syntax;
 
 pub use emit::validate_export;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Target {
+    Wasm32,
+    X86_64,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
@@ -212,6 +218,13 @@ pub struct Checked {
 }
 
 impl Checked {
+    pub fn as_u8(&self) -> Option<u8> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Byte(n) => Some(*n),
+            _ => None,
+        }
+    }
+
     pub fn as_u32(&self) -> Option<u32> {
         match self.kernel.get(self.result.value) {
             kernel::Node::Word(n) => Some(*n),
@@ -224,6 +237,28 @@ impl Checked {
             kernel::Node::Natural(n) => Some(*n),
             _ => None,
         }
+    }
+
+    /// Lower a Bytes -> M U32 fold to a pointer and target-sized byte count.
+    pub fn byte_fold_ir(&self, export: &str, target: Target) -> Result<String> {
+        emit::byte_fold_ir(self, export, target)
+    }
+
+    #[cfg(feature = "llvm")]
+    pub fn byte_fold_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
+        backend::object(&self.byte_fold_ir(export, target)?, target).map_err(backend_error)
+    }
+
+    /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
+    #[cfg(feature = "llvm")]
+    pub fn link_byte_fold(&self, export: &str, target: Target) -> Result<Vec<u8>> {
+        let obj = self.byte_fold_object(export, target)?;
+        let input = LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
+        };
+        // The sole input is the fold object emitted above.
+        unsafe { backend::link(target, export, &[input], true) }
     }
 
     /// Request a C-compatible export taking exactly `arity` U32 arguments and returning U32.

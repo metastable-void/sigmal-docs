@@ -61,12 +61,19 @@ impl Checker<'_> {
             None => NAT,
         };
         let rational = match (self.int, self.rat) {
-            _ if matches!(ty, NAT | U32) => None,
+            _ if matches!(ty, NAT | U8 | U32) => None,
             (Some(int), _) if self.kernel.equal(int, ty, 0)? => None,
             (_, Some((rat, proof))) if self.kernel.equal(rat, ty, 0)? => Some((rat, proof)),
             _ => return Err(Diagnostic::new(0..0, "expected type cannot take a numeral")),
         };
         let (n, d) = fraction(text, rational.is_none())?;
+        if ty == U8 {
+            let byte = u8::try_from(n).map_err(|_| Diagnostic::new(0..0, "literal exceeds U8"))?;
+            return Ok(Item {
+                value: self.kernel.put(Node::Byte(byte))?,
+                ty,
+            });
+        }
         if ty == U32 {
             let word =
                 u32::try_from(n).map_err(|_| Diagnostic::new(0..0, "literal exceeds U32"))?;

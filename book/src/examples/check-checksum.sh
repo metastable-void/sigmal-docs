@@ -5,29 +5,43 @@ examples=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-checksum.XXXXXXXX")
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
-lld=${LLD:-$(rustc --print target-libdir)/../bin/rust-lld}
+cli=
+if [ "$#" -ne 0 ]; then
+    if [ "$1" != --compiler ] || { [ "$#" -ne 2 ] && [ "$#" -ne 4 ]; }; then
+        echo 'usage: check-checksum.sh [--compiler PATH [GUEST_WASM GUEST_ELF]]' >&2
+        exit 2
+    fi
+    case $2 in /*) cli=$2 ;; *) cli=$PWD/$2 ;; esac
+    if [ "$#" -eq 4 ]; then
+        cp "$3" "$work/guest.wasm"
+        cp "$4" "$work/guest.so"
+    fi
+fi
 cd "$work"
 
-rustc --edition=2021 -Dwarnings --test "$examples/read-checksum.rs" -o check-source
-./check-source
-rustc --edition=2021 -Dwarnings "$examples/read-checksum.rs" -o translate
 rustc --edition=2021 -Dwarnings --test "$examples/binding-description.rs" -o check-binding
 ./check-binding
-
-# A 32-bit reader must reject grant positions whose low bits name valid parameters.
-rustc --edition=2021 -Dwarnings --cfg binding_positions_wasm --target wasm32-unknown-unknown \
-    -C opt-level=s -C panic=abort "$examples/binding-description.rs" -o binding.wasm
-[ "$(wasm-interp binding.wasm --run-export=grant_positions)" = 'grant_positions() =>' ]
 
 rustc --edition=2021 -Dwarnings "$examples/binding-description.rs" -o binding-description
 cp "$examples/checksum.sigmal" sum.sigmal
 sed 's/wrapAdd acc (widen byte)/wrapAdd (wrapAdd acc acc) (widen byte)/; s/step 0 input/step 1 input/' sum.sigmal > twice.sigmal
 if cmp -s sum.sigmal twice.sigmal; then exit 1; fi
 
-# Inspect the pending action and run it twice with an instrumented reader.
-# This reader uses a logical key as its base. The foreign entry uses an address.
-./translate < sum.sigmal > instrumented.rs
-cat >> instrumented.rs <<'RUST'
+if [ -z "$cli" ]; then
+    lld=${LLD:-$(rustc --print target-libdir)/../bin/rust-lld}
+    rustc --edition=2021 -Dwarnings --test "$examples/read-checksum.rs" -o check-source
+    ./check-source
+    rustc --edition=2021 -Dwarnings "$examples/read-checksum.rs" -o translate
+
+    # A 32-bit reader must reject grant positions whose low bits name valid parameters.
+    rustc --edition=2021 -Dwarnings --cfg binding_positions_wasm --target wasm32-unknown-unknown \
+        -C opt-level=s -C panic=abort "$examples/binding-description.rs" -o binding.wasm
+    [ "$(wasm-interp binding.wasm --run-export=grant_positions)" = 'grant_positions() =>' ]
+
+    # Inspect the pending action and run it twice with an instrumented reader.
+    # This reader uses a logical key as its base. The foreign entry uses an address.
+    ./translate < sum.sigmal > instrumented.rs
+    cat >> instrumented.rs <<'RUST'
 #[test]
 fn run_in_order() {
     let data = [17u8, 42, 255];
@@ -46,8 +60,9 @@ fn run_in_order() {
     assert_eq!(make(Bytes { base: (), len: 0 }).run(|_, _| panic!()), 0);
 }
 RUST
-rustc --edition=2021 -Dwarnings --test instrumented.rs -o instrumented
-./instrumented
+    rustc --edition=2021 -Dwarnings --test instrumented.rs -o instrumented
+    ./instrumented
+fi
 
 # The native grant can be large enough for the original sum to wrap.
 cat > wrap.c <<'C'
@@ -85,14 +100,29 @@ build() (
     unit=$2
     mkdir "$dir"
     cd "$dir"
-    "$work/translate" < "$work/$unit.sigmal" > unit.rs
-    object() {
-        rustc --crate-name subject --edition=2021 --crate-type=lib --emit=obj \
-            --remap-path-prefix "$PWD=/sigmal" --target "$1" -C opt-level=2 \
-            -C panic=abort -C overflow-checks=yes "$2" unit.rs -o "$3"
-    }
-    object x86_64-unknown-linux-gnu -Crelocation-model=pic elf.o
-    "$lld" -flavor gnu -shared --no-undefined --build-id=sha1 elf.o -o libsubject.so
+    if [ "$dir" = first ] && [ -f "$work/guest.wasm" ]; then
+        cp "$work/guest.so" libsubject.so
+        cp "$work/guest.wasm" subject.wasm
+    elif [ -n "$cli" ]; then
+        compile() {
+            PATH=/nonexistent "$cli" "$1" checksum bytes \
+                --unit "checksumInputs=$examples/checksum-inputs.sigmal" < "$work/$unit.sigmal"
+        }
+        compile x86_64 > libsubject.so
+        compile wasm32 > subject.wasm
+    else
+        "$work/translate" < "$work/$unit.sigmal" > unit.rs
+        object() {
+            rustc --crate-name subject --edition=2021 --crate-type=lib --emit=obj \
+                --remap-path-prefix "$PWD=/sigmal" --target "$1" -C opt-level=2 \
+                -C panic=abort -C overflow-checks=yes "$2" unit.rs -o "$3"
+        }
+        object x86_64-unknown-linux-gnu -Crelocation-model=pic elf.o
+        "$lld" -flavor gnu -shared --no-undefined --build-id=sha1 elf.o -o libsubject.so
+        object wasm32-unknown-unknown -Crelocation-model=static wasm.o
+        "$lld" -flavor wasm --no-entry --export=checksum --export-memory -z stack-size=16384 \
+            --initial-memory=65536 --max-memory=65536 wasm.o -o subject.wasm
+    fi
     readelf -Wd --dyn-syms libsubject.so > elf.txt
     if grep -q '(NEEDED)' elf.txt; then exit 1; fi
     awk '$1 ~ /^[1-9][0-9]*:$/ {
@@ -122,11 +152,14 @@ build() (
         ./wrap
     fi
 
-    object wasm32-unknown-unknown -Crelocation-model=static wasm.o
-    "$lld" -flavor wasm --no-entry --export=checksum --export-memory -z stack-size=16384 \
-        --initial-memory=65536 --max-memory=65536 wasm.o -o subject.wasm
     wasm-objdump -x subject.wasm > wasm.txt
     if grep -Eq '^(Import|Start)(\[|:)' wasm.txt; then exit 1; fi
+    if [ -n "$cli" ]; then
+        if grep -Eq '^Data\[' wasm.txt; then exit 1; fi
+        awk '/<__stack_pointer> - init i32=/ {
+            sub(/^.*i32=/, ""); if ($0 + 0 <= 32768) ok = 1
+        } END { if (!ok) exit 1 }' wasm.txt
+    fi
     grep -Fx 'Memory[1]:' wasm.txt >/dev/null
     grep -F 'pages: initial=1 max=1' wasm.txt >/dev/null
     grep -Fx 'Export[2]:' wasm.txt >/dev/null
@@ -138,6 +171,15 @@ build() (
         od -A n -v -t x1 subject.wasm | awk '{for(i=1;i<=NF;i++) printf "\\%s", $i}'
         printf '")\n'
         cat "$4"
+        if [ "$unit" = sum ]; then
+            # Check both the last byte and the entire exchange buffer.
+            cat <<'WAST'
+(module (import "subject" "memory" (memory 1 1))
+  (data (i32.const 65535) "\80"))
+(assert_return (invoke $caller "call" (i32.const 65535) (i32.const 1)) (i32.const 128))
+(assert_return (invoke $caller "call" (i32.const 32768) (i32.const 32768)) (i32.const 442))
+WAST
+        fi
     } > call.wast
     wast2json call.wast -o call.json
     cmp subject.wasm call.0.wasm

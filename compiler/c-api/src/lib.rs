@@ -96,12 +96,21 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
         objects,
         object_count,
     } = request;
-    if !matches!(operation, 0..=4) || (matches!(operation, 2..=4) && !matches!(target, 0 | 1)) {
+    const BYTES_IR: i32 = 5;
+    #[cfg(feature = "llvm")]
+    const BYTES_OBJECT: i32 = 6;
+    const BYTES_LINK: i32 = 7;
+    if !matches!(operation, 0..=BYTES_LINK) || (operation >= 2 && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
     }
     if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
         return Err(invalid(
             "linking saved objects takes no source, import or arity",
+        ));
+    }
+    if operation >= BYTES_IR && (arity != 0 || import_u32.len != 0 || object_count != 0) {
+        return Err(invalid(
+            "byte folds take no word arity, import or additional objects",
         ));
     }
     if operation < 3 && object_count != 0 {
@@ -133,7 +142,6 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
         binding.validate().map_err(diag)?;
     }
 
-    #[cfg(feature = "llvm")]
     let target = if target == 0 {
         sigmal::Target::Wasm32
     } else {
@@ -142,7 +150,7 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
     #[cfg(feature = "llvm")]
     let mut inputs = Vec::new();
     #[cfg(feature = "llvm")]
-    if operation >= 3 {
+    if matches!(operation, 3 | 4) {
         for object in unsafe { table(objects, object_count)? } {
             let key = unsafe { text(object.key)? };
             let bytes = if object.contents.is_null() {
@@ -181,6 +189,12 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
     if operation == 0 {
         return Ok(Vec::new());
     }
+    if operation == BYTES_IR {
+        return checked
+            .byte_fold_ir(binding.name, target)
+            .map(String::into_bytes)
+            .map_err(diag);
+    }
     if operation == 1 {
         return binding
             .llvm_ir(&checked)
@@ -193,7 +207,11 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
     }
     #[cfg(feature = "llvm")]
     {
-        if operation == 2 {
+        if operation == BYTES_OBJECT {
+            checked.byte_fold_object(binding.name, target).map_err(diag)
+        } else if operation == BYTES_LINK {
+            checked.link_byte_fold(binding.name, target).map_err(diag)
+        } else if operation == 2 {
             binding.object(&checked, target).map_err(diag)
         } else {
             unsafe { binding.link(&checked, target, &inputs) }.map_err(diag)

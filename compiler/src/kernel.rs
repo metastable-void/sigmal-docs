@@ -113,6 +113,7 @@ pub enum Node {
     Literal(Literal),
     Natural(u128),
     U32,
+    Byte(u8),
     Word(u32),
     Family(Box<FamilyDef>),
     Constructor(Id, usize),
@@ -145,6 +146,11 @@ pub const C_STRING: Id = 15;
 pub const TEXT_SYM: Id = 16;
 pub const NAT_SYM: Id = 17;
 pub const BYTES_SYM: Id = 18;
+pub const U8: Id = 19;
+pub const WIDEN: Id = 20;
+pub const BYTES: Id = 21;
+pub const MEMORY: Id = 22;
+pub const FOLD_BYTES: Id = 23;
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
 const NAT_ZERO: usize = 1;
@@ -217,10 +223,33 @@ impl Kernel {
             TEXT_SYM,
             NAT_SYM,
             BYTES_SYM,
+            U8,
+            WIDEN,
+            BYTES,
+            MEMORY,
+            FOLD_BYTES,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
         Ok(k)
+    }
+
+    // Qualified constants need the same types even when no local names them.
+    pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
+        match value {
+            U32 | U8 | BYTES | SYM | TEXT | BYTE_STRING | C_STRING => Ok(TYPE),
+            TEXT_SYM => self.arrows(&[TEXT], SYM),
+            NAT_SYM => self.arrows(&[NAT], SYM),
+            BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
+            WIDEN => self.arrows(&[U8], U32),
+            MEMORY => self.arrows(&[TYPE], TYPE),
+            FOLD_BYTES => {
+                let step = self.arrows(&[U32, U8], U32)?;
+                let action = self.apply(MEMORY, U32, 0)?;
+                self.arrows(&[step, U32, BYTES], action)
+            }
+            _ => Err(Diagnostic::new(0..0, "unknown primitive constant")),
+        }
     }
 
     pub fn get(&self, id: Id) -> &Node {
@@ -297,6 +326,11 @@ impl Kernel {
 
     pub fn apply(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
         self.step(depth)?;
+        if f == WIDEN
+            && let Node::Byte(n) = *self.get(arg)
+        {
+            return self.put(Node::Word(u32::from(n)));
+        }
         match *self.get(f) {
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::Lam { .. } if Some(f) == self.gcd => self.put(Node::App(f, arg)),
@@ -479,6 +513,7 @@ impl Kernel {
             | Node::LocalSymbol
             | Node::Literal(_)
             | Node::Natural(_)
+            | Node::Byte(_)
             | Node::Word(_)
             | Node::U32
             | Node::Builtin(_) => {
@@ -659,6 +694,7 @@ impl Kernel {
                 }
                 true
             }
+            (Byte(x), Byte(y)) => x == y,
             (Word(x), Word(y)) => x == y,
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) | (Next(x), Next(y)) => self.equal(x, y, d)?,

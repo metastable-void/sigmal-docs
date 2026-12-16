@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
-    Checked, Diagnostic, Export, Result,
-    kernel::{BOOL, Id, Item, Node, Op, U32, bool_index},
+    Checked, Diagnostic, Export, Result, Target,
+    kernel::{
+        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U32, WIDEN, bool_index,
+    },
 };
 use alloc::{
     collections::BTreeMap,
@@ -84,6 +86,17 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
         writeln!(ir, "  %import = call i32 @{import}()").unwrap();
     }
 
+    let result = emit_value(&mut k, value, names, &mut ir)?;
+    writeln!(ir, "  ret i32 {result}\n}}").unwrap();
+    Ok(ir)
+}
+
+fn emit_value(
+    k: &mut Kernel,
+    value: Id,
+    mut names: BTreeMap<Id, String>,
+    ir: &mut String,
+) -> Result<String> {
     // The checked term is a DAG. Emit a shared operation once, after its inputs.
     let mut stack = vec![(value, false)];
     while let Some((id, visited)) = stack.pop() {
@@ -93,6 +106,16 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
         k.step(0)?;
         let operand = match *k.get(id) {
             Node::Word(n) => n.to_string(),
+            Node::Byte(n) => n.to_string(),
+            Node::App(WIDEN, byte) => {
+                if !visited {
+                    stack.extend([(id, true), (byte, false)]);
+                    continue;
+                }
+                let reg = format!("%v{}", names.len());
+                writeln!(ir, "  {reg} = zext i8 {} to i32", names[&byte]).unwrap();
+                reg
+            }
             Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
             Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
             Node::Cases { subject, ref elim } if elim.family == BOOL => {
@@ -114,10 +137,11 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
                     0,
                 )? {
                     BOOL => "i1",
+                    U8 => "i8",
                     U32 => "i32",
                     _ => {
                         return Err(Diagnostic::unsupported(
-                            "a runtime match must return Bool or U32",
+                            "a runtime match must return Bool, U8 or U32",
                         ));
                     }
                 };
@@ -135,7 +159,7 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
                     stack.extend([(id, true), (b, false), (a, false)]);
                     continue;
                 }
-                instruction(&mut ir, &names, op, a, b)
+                instruction(ir, &names, op, a, b)
             }
             _ => {
                 return Err(Diagnostic::unsupported(
@@ -145,8 +169,7 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
         };
         names.insert(id, operand);
     }
-    writeln!(&mut ir, "  ret i32 {}\n}}", names[&value]).unwrap();
-    Ok(ir)
+    Ok(names.remove(&value).unwrap())
 }
 
 fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: Id) -> String {
@@ -163,4 +186,67 @@ fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: 
     let register = format!("%v{}", names.len());
     writeln!(ir, "  {register} = {op} i32 {}, {}", names[&a], names[&b]).unwrap();
     register
+}
+
+// Run a single borrowed read action. The checker never dereferences a pointer.
+pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+    validate_export(name, 0)?;
+    let mut k = unit.kernel.clone();
+    let Node::Pi {
+        domain: BYTES,
+        var,
+        result,
+    } = *k.get(unit.result.ty)
+    else {
+        return Err(Diagnostic::unsupported("expected Bytes -> M U32"));
+    };
+    let input = k.put(Node::Var)?;
+    let ty = k.replace(result, var, input, 0)?;
+    if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
+        return Err(Diagnostic::unsupported("expected Bytes -> M U32"));
+    }
+    let action = k.apply(unit.result.value, input, 0)?;
+    let (head, args) = k.spine(action)?;
+    let (FOLD_BYTES, &[step, seed, source]) = (head, args.as_slice()) else {
+        return Err(Diagnostic::unsupported(
+            "expected a single machine byte fold",
+        ));
+    };
+    if source != input {
+        return Err(Diagnostic::unsupported(
+            "the fold must read the borrowed input",
+        ));
+    }
+    let Node::Word(seed) = *k.get(seed) else {
+        return Err(Diagnostic::unsupported("expected a constant U32 seed"));
+    };
+    let acc = k.put(Node::Var)?;
+    let byte = k.put(Node::Var)?;
+    let value = k.specialize(step, &[acc, byte], 0)?;
+    let names = BTreeMap::from([(acc, "%acc".into()), (byte, "%byte".into())]);
+    let mut body = String::new();
+    let next = emit_value(&mut k, value, names, &mut body)?;
+    let size = match target {
+        Target::Wasm32 => "i32",
+        Target::X86_64 => "i64",
+    };
+    Ok(format!(
+        "define i32 @{name}(ptr %data, {size} %len) {{
+entry:
+  br label %test
+test:
+  %i = phi {size} [ 0, %entry ], [ %next, %loop ]
+  %acc = phi i32 [ {seed}, %entry ], [ {next}, %loop ]
+  %more = icmp ult {size} %i, %len
+  br i1 %more, label %loop, label %done
+loop:
+  %p = getelementptr i8, ptr %data, {size} %i
+  %byte = load i8, ptr %p, align 1
+{body}  %next = add {size} %i, 1
+  br label %test
+done:
+  ret i32 %acc
+}}
+"
+    ))
 }

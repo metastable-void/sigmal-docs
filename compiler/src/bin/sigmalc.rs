@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,8 +21,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let command = args.first().ok_or(USAGE)?;
+    let bytes_abi = args.get(2).is_some_and(|arg| arg == "bytes") && command != "check";
     let (export, arity, mut pos) = match command.as_str() {
         "check" => ("", 0, 1),
+        "wasm32-ir" | "x86_64-ir" | "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object"
+            if bytes_abi =>
+        {
+            let name = args[1].as_str();
+            sigmal::validate_export(name, 0)?;
+            (name, 0, 3)
+        }
         "ir" | "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
             let name = args.get(1).ok_or(USAGE)?;
             let arity = args
@@ -43,7 +51,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
-        if option == "--import-u32" && command != "check" && binding.import_u32.is_none() {
+        if option == "--import-u32"
+            && !bytes_abi
+            && command != "check"
+            && binding.import_u32.is_none()
+        {
             binding.import_u32 = Some(value);
             binding.validate()?;
             continue;
@@ -55,7 +67,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         match option.as_str() {
             "--unit" => compiler.add_unit(key, &std::fs::read(path)?)?,
             #[cfg(feature = "llvm")]
-            "--object" if matches!(command.as_str(), "wasm32" | "x86_64") => {
+            "--object" if !bytes_abi && matches!(command.as_str(), "wasm32" | "x86_64") => {
                 let data = std::fs::read(path).map_err(|e| format!("{key}: {e}"))?;
                 objects.push((key, data));
             }
@@ -65,16 +77,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
     let checked = compiler.check(&source)?;
+    let target = if command.starts_with("wasm32") {
+        sigmal::Target::Wasm32
+    } else {
+        sigmal::Target::X86_64
+    };
     let bytes = match command.as_str() {
+        "wasm32-ir" | "x86_64-ir" => checked.byte_fold_ir(export, target)?.into_bytes(),
+        #[cfg(feature = "llvm")]
+        "wasm32-object" | "x86_64-object" if bytes_abi => {
+            checked.byte_fold_object(export, target)?
+        }
+        #[cfg(feature = "llvm")]
+        "wasm32" | "x86_64" if bytes_abi => checked.link_byte_fold(export, target)?,
         "check" => return Ok(()),
         "ir" => binding.llvm_ir(&checked)?.into_bytes(),
         #[cfg(feature = "llvm")]
         "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
-            let target = if command.starts_with("wasm32") {
-                sigmal::Target::Wasm32
-            } else {
-                sigmal::Target::X86_64
-            };
             if command.ends_with("-object") {
                 binding.object(&checked, target)?
             } else {

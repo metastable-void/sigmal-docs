@@ -228,7 +228,8 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   return llvm::createStringError(llvm::Twine("object does not define an export named ") + entry);
 }
 
-extern "C" bool sigmal_link_objects(bool wasm, const ObjectBuffer *objects, size_t count,
+extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
+                                    const ObjectBuffer *objects, size_t count,
                                     const char *symbol, size_t symbolLength, size_t *failed,
                                     void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
@@ -253,6 +254,9 @@ extern "C" bool sigmal_link_objects(bool wasm, const ObjectBuffer *objects, size
   if (wasm) {
     entry = (llvm::Twine("--export=") + exportName).str();
     args.append({"--no-entry", "--fatal-warnings", entry.c_str()});
+    if (byteFold)
+      args.append({"--export-memory", "-z", "stack-size=16384", "--initial-memory=65536",
+                   "--max-memory=65536"});
   } else {
     args.append({"-shared", "--no-undefined", "--no-dependent-libraries"});
   }

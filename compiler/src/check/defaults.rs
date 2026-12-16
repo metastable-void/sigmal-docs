@@ -105,11 +105,13 @@ impl Checker<'_> {
     pub(super) fn missing_argument(&self, env: &Env, ty: Id, at: &Range<usize>) -> Diagnostic {
         let name = match ty {
             NAT => "Nat",
+            U8 => "U8",
             U32 => "U32",
             BOOL => "Bool",
             UNIT_TYPE => "Unit",
             SYM => "Sym",
             TEXT => "Text",
+            BYTES => "Bytes",
             BYTE_STRING => "ByteString",
             C_STRING => "CString",
             _ if Some(ty) == self.int => "Int",
