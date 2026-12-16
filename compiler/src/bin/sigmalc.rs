@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,24 +30,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err(USAGE.into()),
     };
     let mut compiler = sigmal::Compiler::new();
+    let mut binding = sigmal::Export::new(export, arity);
+    #[cfg(feature = "llvm")]
+    let mut objects = Vec::new();
     while pos < args.len() {
-        if args[pos] != "--unit" {
-            return Err(USAGE.into());
-        }
         let value = args.get(pos + 1).ok_or(USAGE)?;
+        let option = &args[pos];
+        pos += 2;
+        if option == "--import-u32" && command != "check" && binding.import_u32.is_none() {
+            binding.import_u32 = Some(value);
+            binding.validate()?;
+            continue;
+        }
         let (key, path) = value.split_once('=').ok_or("expected --unit KEY=PATH")?;
         if key.is_empty() || path.is_empty() {
             return Err("expected nonempty key and path in --unit KEY=PATH".into());
         }
-        compiler.add_unit(key, &std::fs::read(path)?)?;
-        pos += 2;
+        match option.as_str() {
+            "--unit" => compiler.add_unit(key, &std::fs::read(path)?)?,
+            #[cfg(feature = "llvm")]
+            "--object" if matches!(command.as_str(), "wasm32" | "x86_64") => {
+                let data = std::fs::read(path).map_err(|e| format!("{key}: {e}"))?;
+                objects.push((key, data));
+            }
+            _ => return Err(USAGE.into()),
+        }
     }
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
     let checked = compiler.check(&source)?;
     let bytes = match command.as_str() {
         "check" => return Ok(()),
-        "ir" => checked.llvm_ir(export, arity)?.into_bytes(),
+        "ir" => binding.llvm_ir(&checked)?.into_bytes(),
         #[cfg(feature = "llvm")]
         "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
             let target = if command.starts_with("wasm32") {
@@ -56,9 +70,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sigmal::Target::X86_64
             };
             if command.ends_with("-object") {
-                checked.object(export, arity, target)?
+                binding.object(&checked, target)?
             } else {
-                checked.link(export, arity, target)?
+                let inputs: Vec<_> = objects
+                    .iter()
+                    .map(|(key, data)| sigmal::LinkInput {
+                        key,
+                        bytes: Some(data),
+                    })
+                    .collect();
+                // The user explicitly selects these trusted objects for the link.
+                unsafe { binding.link(&checked, target, &inputs)? }
             }
         }
         #[cfg(not(feature = "llvm"))]

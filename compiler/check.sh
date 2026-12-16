@@ -69,6 +69,53 @@ for image in "$cli" "$work/client"; do
         exit 1
     fi
 done
+# llc supplies the symbol-free and wrong-width fixtures for the object checks.
+llvm_bin=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+printf '%s\n' '!<arch>' > "$work/empty.a"
+for t in wasm32 x86_64; do
+    case $t in
+        wasm32) arch=wasm32-unknown-unknown; wrong=wasm64-unknown-unknown ;;
+        x86_64) arch=x86_64-unknown-linux-musl; wrong=i386-unknown-linux-musl ;;
+    esac
+    "$llvm_bin/llc" -filetype=obj -mtriple="$arch" -o "$work/empty.o" </dev/null
+    "$llvm_bin/llc" -filetype=obj -mtriple="$wrong" -o "$work/wrong.o" </dev/null
+    "$cli" "$t-object" other 0 < book/src/examples/answer.sigmal > "$work/other.o"
+    link_with_extra_object() {
+        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "provider=$work/other.o" --object "@extra=$1" < book/src/examples/return-word.sigmal
+    }
+    link_with_extra_object "$work/empty.o" > "$work/with-empty.$t"
+    for f in "$work/empty.a" "$work/wrong.o" "$work/with-empty.$t"; do
+        if link_with_extra_object "$f" > "$work/unexpected" 2> "$work/diag"; then echo "unexpected success $t $f"; exit 1; fi
+        test ! -s "$work/unexpected"
+        grep -q '@extra' "$work/diag"
+    done
+    link_with_extra_object "$work/empty.o" > "$work/again.$t"
+    cmp "$work/with-empty.$t" "$work/again.$t"
+done
+# A stateful C provider catches duplicate or eliminated calls.
+"$cc" -std=c11 -fPIC -ffreestanding -c -x c - -o "$work/other.o" <<'EOF'
+#include <stdint.h>
+static uint32_t n;
+uint32_t other(void) { return 42 + n++; }
+uint32_t calls(void) { return n; }
+EOF
+for body in 'wrapAdd x x' '7'; do
+    printf '%s\n' "&{ ... } = .machine; \\ (x : U32) -> U32 = $body" |
+        "$cli" x86_64 answer 0 --import-u32 other --object "@provider=$work/other.o" > "$work/libanswer.so"
+    readelf -d "$work/libanswer.so" > "$work/dependencies"
+    if grep NEEDED "$work/dependencies"; then exit 1; fi
+    "$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -lanswer -o "$work/probe" <<'EOF'
+#include <stdint.h>
+extern uint32_t answer(void), calls(void);
+int main(int argc, char **argv) {
+    (void)argv;
+    if (calls() != 0 || answer() != (argc == 1 ? 84u : 7u) || calls() != 1) return 1;
+    return answer() != (argc == 1 ? 86u : 7u) || calls() != 2;
+}
+EOF
+    if [ "$body" = 7 ]; then set -- ignore; else set --; fi
+    LD_LIBRARY_PATH=$work "$work/probe" "$@"
+done
 src=book/src/examples/compare-words.sigmal
 PATH=/nonexistent "$cli" wasm32 compare 2 < "$src" > "$work/compare.wasm"
 wasm-validate "$work/compare.wasm"

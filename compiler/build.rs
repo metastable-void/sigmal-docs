@@ -167,7 +167,7 @@ fn main() {
         .current_dir(&out)
         .args([
             "--keep-global-symbol=sigmal_emit_object",
-            "--keep-global-symbol=sigmal_link_object",
+            "--keep-global-symbol=sigmal_link_objects",
             "combined.o",
             "backend.o",
         ]));
@@ -180,7 +180,7 @@ fn main() {
         let mut columns = line.split_whitespace();
         let name = columns.next().unwrap();
         match columns.next().unwrap() {
-            "T" if matches!(name, "sigmal_emit_object" | "sigmal_link_object") => (),
+            "T" if matches!(name, "sigmal_emit_object" | "sigmal_link_objects") => (),
             "w" | "v" => (), // Optional weak references.
             "U" if !["_Z", "LLVM", "lld", "ZSTD_", "xml"]
                 .iter()

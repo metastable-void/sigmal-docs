@@ -5,11 +5,18 @@ extern crate sigmal_c_api as _;
 mod runtime;
 
 use core::{arch::asm, ptr};
-use sigmal::{Compiler, Target};
+use sigmal::{Compiler, Export, LinkInput, Target, link_objects};
+
+#[repr(C)]
+struct Bytes {
+    ptr: *const u8,
+    len: usize,
+}
 
 unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
+    fn check_external(target: i32, cases: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
     -> i32;
 }
@@ -50,6 +57,64 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
+fn external(compiler: &Compiler, target: Target, tag: i32) {
+    let source = include_bytes!("../../../book/src/examples/return-word.sigmal");
+    let continuation = compiler.check(source).unwrap();
+    let binding = Export {
+        name: "answer",
+        arity: 0,
+        import_u32: Some("other"),
+    };
+    let entry = binding.object(&continuation, target).unwrap();
+    let provider = compiler
+        .check(include_bytes!("../../../book/src/examples/answer.sigmal"))
+        .unwrap();
+    let good = provider.object("other", 0, target).unwrap();
+    let unrelated = provider.object("unrelated", 0, target).unwrap();
+    let link = |bytes: Option<&[u8]>| {
+        // All present inputs were compiled in this guest.
+        unsafe {
+            binding.link(
+                &continuation,
+                target,
+                &[LinkInput {
+                    key: "provider",
+                    bytes,
+                }],
+            )
+        }
+    };
+    let image = link(Some(&good)).unwrap();
+    let error = link(Some(&unrelated)).unwrap_err();
+    assert!(error.message.contains("other"));
+    assert_eq!(
+        link(None).unwrap_err().kind,
+        sigmal::ErrorKind::InputMissing
+    );
+    assert_eq!(image, link(Some(&good)).unwrap());
+    let saved = [
+        LinkInput {
+            key: "entry",
+            bytes: Some(&entry),
+        },
+        LinkInput {
+            key: "provider",
+            bytes: Some(&good),
+        },
+    ];
+    assert_eq!(
+        image,
+        unsafe { link_objects(target, "answer", &saved) }.unwrap()
+    );
+
+    let cases = [source.as_slice(), &entry, &good, &unrelated, &image].map(|b| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    });
+    assert_eq!(unsafe { check_external(tag, cases.as_ptr()) }, 1);
+    write(if target == Target::Wasm32 { 0xe6 } else { 0xe5 }, &image);
+}
+
 // The static runtime calls main after setting up TLS and C++ constructors.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
@@ -75,6 +140,7 @@ pub extern "C" fn main() -> i32 {
         };
         assert_eq!(ok, 1);
         write(port, &bytes);
+        external(&compiler, target, tag);
     }
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

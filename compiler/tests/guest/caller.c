@@ -35,3 +35,69 @@ int check_c(const uint8_t *source, size_t size, int32_t target, const uint8_t *e
     status = sigmal_compile(entry, &input, 1, SIGMAL_LINK, name, 1, target, receive, &test);
     return status == SIGMAL_OK && test.calls == 1 && test.equal;
 }
+
+struct link_check {
+    sigmal_bytes expected;
+    sigmal_status status;
+    int calls, passed;
+};
+
+static void check_link(void *ctx, sigmal_status status, sigmal_bytes output,
+                       sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    struct link_check *test = ctx;
+    test->calls++;
+    if (status != test->status)
+        return;
+    if (status == SIGMAL_OK) {
+        test->passed = output.len == test->expected.len && output.len &&
+                       !memcmp(output.ptr, test->expected.ptr, output.len);
+    } else if (!output.len && message.len && !start && !end) {
+        if (status == SIGMAL_INPUT_MISSING) {
+            test->passed = unit.len == 8 && !memcmp(unit.ptr, "provider", 8);
+        } else {
+            for (size_t i = 0; i + 5 <= message.len; ++i)
+                if (!memcmp(message.ptr + i, "other", 5))
+                    test->passed = 1;
+        }
+    }
+}
+
+static int expect(const sigmal_request *request, sigmal_status status, sigmal_bytes expected) {
+    struct link_check test = {expected, status, 0, 0};
+    return sigmal_build(request, check_link, &test) == status && test.calls == 1 && test.passed;
+}
+
+#define TEXT(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
+
+int check_external(int32_t target, const sigmal_bytes *cases) {
+    enum { SOURCE, ENTRY, GOOD, UNRELATED, IMAGE };
+    sigmal_request request = {0};
+    request.source = cases[SOURCE];
+    request.operation = SIGMAL_OBJECT;
+    request.target = target;
+    request.export_name = TEXT("answer");
+    request.import_u32 = TEXT("other");
+    if (!expect(&request, SIGMAL_OK, cases[ENTRY]))
+        return 0;
+
+    sigmal_object inputs[] = {{TEXT("entry"), &cases[ENTRY]}, {TEXT("provider"), &cases[GOOD]}};
+    request.operation = SIGMAL_LINK;
+    request.objects = &inputs[1];
+    request.object_count = 1;
+    if (!expect(&request, SIGMAL_OK, cases[IMAGE]))
+        return 0;
+    inputs[1].contents = &cases[UNRELATED];
+    if (!expect(&request, SIGMAL_REQUEST_FAILED, TEXT("")))
+        return 0;
+    inputs[1].contents = NULL;
+    if (!expect(&request, SIGMAL_INPUT_MISSING, TEXT("")))
+        return 0;
+    inputs[1].contents = &cases[GOOD];
+    if (!expect(&request, SIGMAL_OK, cases[IMAGE]))
+        return 0;
+    request.operation = SIGMAL_LINK_OBJECTS;
+    request.source = request.import_u32 = TEXT("");
+    request.objects = inputs;
+    request.object_count = 2;
+    return expect(&request, SIGMAL_OK, cases[IMAGE]);
+}

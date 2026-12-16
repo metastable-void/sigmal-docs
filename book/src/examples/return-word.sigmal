@@ -1,0 +1,2 @@
+&{ U32; } = .machine;
+\ (word : U32) -> U32 = word

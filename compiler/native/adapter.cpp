@@ -4,6 +4,7 @@
 #include <lld/Common/ErrorHandler.h>
 #include <lld/Common/Filesystem.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/IR/LLVMContext.h>
@@ -110,9 +111,14 @@ extern "C" bool sigmal_emit_object(bool wasm, const char *ir, size_t length,
   return dest.ok(output.str());
 }
 
+struct ObjectBuffer {
+  const char *data;
+  size_t size;
+};
+
 namespace {
 struct LinkRequest {
-  llvm::StringRef object;
+  llvm::StringMap<llvm::StringRef> inputs;
   std::vector<uint8_t> result;
 };
 
@@ -144,14 +150,17 @@ extern "C" char *sigmal_lld_getenv(const char *) noexcept { return nullptr; }
 
 extern "C" llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
 sigmal_lld_read(const llvm::Twine &name, bool, bool, bool, std::optional<llvm::Align> alignment) {
-  if (!active || name.str() != inputName)
+  if (!active)
     return std::make_error_code(std::errc::no_such_file_or_directory);
-
+  auto input = active->inputs.find(name.str());
+  if (input == active->inputs.end())
+    return std::make_error_code(std::errc::no_such_file_or_directory);
+  auto bytes = input->second;
   auto buffer = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(
-      active->object.size(), inputName, alignment);
+      bytes.size(), input->getKey(), alignment);
   if (!buffer)
     return std::make_error_code(std::errc::not_enough_memory);
-  std::memcpy(buffer->getBufferStart(), active->object.data(), active->object.size());
+  std::memcpy(buffer->getBufferStart(), bytes.data(), bytes.size());
   return std::unique_ptr<llvm::MemoryBuffer>(std::move(buffer));
 }
 
@@ -184,50 +193,68 @@ static_assert(std::is_same_v<decltype(&sigmal_lld_probe_input), decltype(&llvm::
 static_assert(std::is_same_v<decltype(&sigmal_lld_probe_output), decltype(&lld::tryCreateFile)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_remove), decltype(&lld::unlinkAsync)>);
 
-extern "C" bool sigmal_link_object(bool wasm, const char *object, size_t length,
-                                   const char *symbol, size_t symbolLength,
-                                   void *context, Receive receive) noexcept {
-  std::lock_guard<std::mutex> guard(backendMutex);
-  Destination dest{context, receive};
-  LinkRequest request{{object, length}, {}};
-  auto input = llvm::MemoryBuffer::getMemBufferCopy(request.object, inputName);
+static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
+                                  bool wasm, llvm::StringRef entry) {
+  auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
-    return dest.error(llvm::toString(file.takeError()));
-  const auto &inputObject = **file;
-  auto arch = wasm ? llvm::Triple::wasm32 : llvm::Triple::x86_64;
-  if (!inputObject.isRelocatableObject() || inputObject.getArch() != arch ||
-      (wasm ? !inputObject.isWasm() : !inputObject.isELF()))
-    return dest.error("object does not match the link target");
+    return file.takeError();
+  const auto &obj = **file;
+  bool matches = wasm ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
+                      : obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
+                            obj.isLittleEndian() && obj.getBytesInAddress() == 8;
+  if (!obj.isRelocatableObject() || !matches)
+    return llvm::createStringError("expected a relocatable object for the link target");
+  if (entry.empty())
+    return llvm::Error::success();
+  for (const auto &candidate : obj.symbols()) {
+    auto symbol = candidate.getName();
+    if (!symbol)
+      return symbol.takeError();
+    if (*symbol != entry)
+      continue;
+    auto flags = candidate.getFlags();
+    if (!flags)
+      return flags.takeError();
+    auto type = candidate.getType();
+    if (!type)
+      return type.takeError();
+    using Symbol = llvm::object::SymbolRef;
+    const auto required = wasm ? Symbol::SF_Global : Symbol::SF_Exported;
+    if (*type == Symbol::ST_Function && (*flags & required) &&
+        !(*flags & Symbol::SF_Undefined))
+      return llvm::Error::success();
+  }
+  return llvm::createStringError(llvm::Twine("object does not define an export named ") + entry);
+}
 
+extern "C" bool sigmal_link_objects(bool wasm, const ObjectBuffer *objects, size_t count,
+                                    const char *symbol, size_t symbolLength, size_t *failed,
+                                    void *context, Receive receive) noexcept {
+  std::lock_guard<std::mutex> guard(backendMutex);
+  Destination dest{context, receive};
+  LinkRequest request;
   llvm::StringRef exportName(symbol, symbolLength);
   llvm::SmallVector<const char *, 9> args{
-      wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data(), inputName.data()};
+      wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
+  // Only generated names reach the driver. Provider keys cannot become options
+  // or paths. StringMap keeps the keys alive through the synchronous call.
+  for (size_t i = 0; i < count; ++i) {
+    auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
+    llvm::StringRef bytes(objects[i].data, objects[i].size);
+    if (auto error = validateObject(bytes, name, wasm, i == 0 ? exportName : llvm::StringRef())) {
+      *failed = i;
+      return dest.error(llvm::toString(std::move(error)));
+    }
+    auto input = request.inputs.try_emplace(name, bytes);
+    args.push_back(input.first->getKeyData());
+  }
   std::string entry;
   if (wasm) {
     entry = (llvm::Twine("--export=") + exportName).str();
     args.append({"--no-entry", "--fatal-warnings", entry.c_str()});
   } else {
-    bool found = false;
-    for (const auto &candidate : inputObject.symbols()) {
-      auto name = candidate.getName();
-      if (!name)
-        return dest.error(llvm::toString(name.takeError()));
-      if (*name != exportName)
-        continue;
-      auto flags = candidate.getFlags();
-      if (!flags)
-        return dest.error(llvm::toString(flags.takeError()));
-      using Symbol = llvm::object::SymbolRef;
-      if ((*flags & (Symbol::SF_Exported | Symbol::SF_Undefined)) == Symbol::SF_Exported) {
-        found = true;
-        break;
-      }
-    }
-    if (!found)
-      return dest.error(
-          (llvm::Twine("object does not define an export named ") + exportName).str());
-    args.append({"-shared", "--no-undefined"});
+    args.append({"-shared", "--no-undefined", "--no-dependent-libraries"});
   }
   const lld::DriverDef driver = wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
                                      : lld::DriverDef{lld::Gnu, lld::elf::link};

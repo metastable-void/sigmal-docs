@@ -50,6 +50,32 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
 sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size_t count,
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
+
+/* For sigmal_build only. Zero-initialize the request. Each key names one
+   required object. A null contents pointer means missing. A non-null pointer
+   to a zero-length range means present but empty. Use trusted objects only.
+   Keep every descriptor and byte range readable and unchanged until return.
+   Nonempty tables and individual descriptors must be correctly aligned. */
+typedef struct { sigmal_bytes key; const sigmal_bytes *contents; } sigmal_object;
+enum { SIGMAL_LINK_OBJECTS = 4 };
+typedef struct {
+    sigmal_bytes source;
+    const sigmal_unit *units;
+    size_t unit_count;
+    int32_t operation;
+    sigmal_bytes export_name;
+    size_t arity;
+    int32_t target;
+    sigmal_bytes import_u32;
+    const sigmal_object *objects;
+    size_t object_count;
+} sigmal_request;
+/* For IR, OBJECT or LINK, a nonempty import_u32 binds the first parameter to
+   the result of one uint32_t f(void) call. arity counts remaining parameters.
+   LINK appends objects after the compiled entry. LINK_OBJECTS takes the entry
+   as objects[0] and leaves source, units, import_u32 and arity empty.
+   Receiver and byte range rules are the same as for sigmal_compile. */
+sigmal_status sigmal_build(const sigmal_request *request, sigmal_receiver receiver, void *ctx);
 #ifdef __cplusplus
 }
 #endif

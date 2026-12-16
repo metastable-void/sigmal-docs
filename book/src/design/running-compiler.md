@@ -290,7 +290,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all four versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT and LLVM’s `llc` to test both builds. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all four versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 The dynamic GNU/Linux build still loads glibc’s separate math library and the ELF loader alongside `libc.so.6`. For a compiler with no shared dependencies on x86-64 GNU/Linux, build the host tools and archives with the static C runtime. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
 
@@ -303,6 +303,54 @@ For a static C executable, link the caller with `libsigmal_c_api.a` from the sam
 
 Use matching native archives for the host C runtime. A compiler built with GNU archives can emit code for a musl target. Building the compiler itself for musl needs libraries built for musl.
 
+## Linking a separately compiled function
+
+The [entry unit](../examples/return-word.sigmal) returns the word it receives.
+
+```sigmal
+{{#include ../examples/return-word.sigmal}}
+```
+
+To export `answer()`, bind the first parameter to the result of calling `other()`. The host chooses the binding. The source checker still checks the function for every `U32`. It never runs `other` or assumes that it returns a particular value.
+
+Build the [definition of `other`](../examples/answer.sigmal) separately, then supply its object to the linker.
+
+```sh
+cli=target/release/sigmalc
+"$cli" wasm32-object other 0 < book/src/examples/answer.sigmal > other.o
+"$cli" wasm32 answer 0 --import-u32 other --object provider=other.o \
+    < book/src/examples/return-word.sigmal > answer.wasm
+wasm-interp answer.wasm -r answer
+```
+
+The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. Only the CLI opens the path `other.o`. The library receives the logical key `provider` and the bytes. Supply additional `--object KEY=PATH` arguments in link order.
+
+This binding supports one external function with the C signature `uint32_t other(void)` or the Wasm signature `() -> i32`. The exported function calls it once per invocation, even if the Sigmal function ignores the result or uses it twice. The export arity counts the remaining `U32` parameters. The names must differ and follow the [export restrictions](#what-the-prototype-accepts). The binding author must check the external signature. An ELF symbol alone cannot establish the C prototype. The hosted test uses a C function that increments a counter on each call. Both a continuation that adds the word to itself and one that always returns `7` must advance the counter exactly once.
+
+### Linking buffers with Rust and C
+
+Use trusted toolchain outputs. LLVM and LLD parse the bytes inside the calling process. The compiler rejects [wrong formats and targets](compiler-library.md#when-a-build-requires-a-relocatable-object) before passing objects to LLD. It gives the linker generated names, so a key such as `@provider` cannot turn into a response file.
+
+```rust,ignore
+let binding = sigmal::Export {
+    name: "answer",
+    arity: 0,
+    import_u32: Some("other"),
+};
+let target = sigmal::Target::Wasm32;
+let entry = binding.object(&checked, target)?;
+let inputs = [
+    sigmal::LinkInput { key: "entry", bytes: Some(&entry) },
+    sigmal::LinkInput { key: "provider", bytes: Some(&other) },
+];
+// Both objects came from this build's trusted compiler.
+let image = unsafe { sigmal::link_objects(target, "answer", &inputs)? };
+```
+
+Here `checked` is the checked entry unit and `other` holds the provider object. To emit and link in one request, call `unsafe { binding.link(&checked, target, &inputs[1..]) }`. Use `None` for a missing object. A present empty buffer is an invalid object.
+
+In C, zero-initialize a [`sigmal_request`](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). Set `import_u32` to the external name for IR, object or linked output. For `SIGMAL_LINK`, pass only the dependencies in `objects`. To reuse a saved entry, select `SIGMAL_LINK_OBJECTS` and put the entry first. Leave the source, units, import name and arity empty on this second route. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) exercises both routes through `sigmal_build`.
+
 ## Booting a Rust kernel in QEMU
 
 The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation and WABT.
@@ -311,9 +359,9 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first requests a missing unit, then checks `.addTwo` against a source unit in its boot image. Rust asks the library for a Wasm module and an ELF shared object. A C caller uses `sigmal_compile` to check a missing dependency and retry with the source unit in place. It compares both results with Rust’s output. The kernel sends each artifact to a separate QEMU debug port.
+The kernel first requests a missing unit, then checks `.addTwo` against a source unit in its boot image. Rust asks the library for a Wasm module and an ELF shared object. A C caller uses `sigmal_compile` to check a missing dependency and retry with the source unit in place. It compares both results with Rust’s output. The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares both guest artifacts byte for byte with the CLI outputs before executing them on the host. Both must return `42` for `addTwo(40)`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. Both targets must return `42` for `addTwo(40)` and `answer()`.
 
 ### What the kernel supplies
 
@@ -340,6 +388,7 @@ These limits describe this implementation. The [language specification](index.md
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
+| Foreign calls | A [build binding](#linking-a-separately-compiled-function) can call one nullary function returning `U32`. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.

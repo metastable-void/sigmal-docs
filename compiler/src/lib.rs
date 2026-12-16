@@ -11,7 +11,7 @@ use kernel::{Item, Kernel};
 #[cfg(feature = "llvm")]
 mod backend;
 #[cfg(feature = "llvm")]
-pub use backend::Target;
+pub use backend::{LinkInput, Target, link_objects};
 
 mod check;
 mod emit;
@@ -142,6 +142,69 @@ impl Compiler {
     }
 }
 
+/// Host binding for an exported function of `arity` machine words.
+/// If present, call the named nullary function once and pass its U32 result
+/// to the checked continuation before the ordinary exported arguments.
+#[derive(Clone, Copy, Debug)]
+pub struct Export<'a> {
+    pub name: &'a str,
+    pub arity: usize,
+    pub import_u32: Option<&'a str>,
+}
+
+impl<'a> Export<'a> {
+    pub fn new(name: &'a str, arity: usize) -> Self {
+        Self {
+            name,
+            arity,
+            import_u32: None,
+        }
+    }
+
+    pub fn validate(self) -> Result<()> {
+        validate_export(self.name, self.arity)?;
+        if let Some(symbol) = self.import_u32 {
+            validate_export(symbol, 0)?;
+            if symbol == self.name {
+                return Err(Diagnostic::unsupported(
+                    "import and export names must differ",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn llvm_ir(self, unit: &Checked) -> Result<String> {
+        emit::llvm_ir(unit, self)
+    }
+
+    #[cfg(feature = "llvm")]
+    pub fn object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
+    }
+
+    /// Emit the entry object and link it before the given dependencies.
+    ///
+    /// # Safety
+    /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
+    #[cfg(feature = "llvm")]
+    pub unsafe fn link(
+        self,
+        unit: &Checked,
+        target: Target,
+        dependencies: &[LinkInput<'_>],
+    ) -> Result<Vec<u8>> {
+        let obj = self.object(unit, target)?;
+        let mut inputs = Vec::with_capacity(1 + dependencies.len());
+        inputs.push(LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
+        });
+        inputs.extend_from_slice(dependencies);
+        unsafe { link_objects(target, self.name, &inputs) }
+    }
+}
+
 #[derive(Debug)]
 pub struct Checked {
     kernel: Kernel,
@@ -165,18 +228,18 @@ impl Checked {
 
     /// Request a C-compatible export taking exactly `arity` U32 arguments and returning U32.
     pub fn llvm_ir(&self, export: &str, arity: usize) -> Result<String> {
-        emit::llvm_ir(self, export, arity)
+        Export::new(export, arity).llvm_ir(self)
     }
 
     #[cfg(feature = "llvm")]
     pub fn object(&self, export: &str, arity: usize, target: Target) -> Result<Vec<u8>> {
-        backend::object(&self.llvm_ir(export, arity)?, target).map_err(backend_error)
+        Export::new(export, arity).object(self, target)
     }
 
     #[cfg(feature = "llvm")]
     pub fn link(&self, export: &str, arity: usize, target: Target) -> Result<Vec<u8>> {
-        let obj = self.object(export, arity, target)?;
-        backend::link(&obj, target, export).map_err(backend_error)
+        // The only object is produced by our own backend.
+        unsafe { Export::new(export, arity).link(self, target, &[]) }
     }
 }
 

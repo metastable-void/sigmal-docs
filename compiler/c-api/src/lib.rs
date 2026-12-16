@@ -21,6 +21,27 @@ pub struct Unit {
     name: Bytes,
     source: Bytes,
 }
+#[repr(C)]
+pub struct Object {
+    key: Bytes,
+    contents: *const Bytes,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Request {
+    source: Bytes,
+    units: *const Unit,
+    unit_count: usize,
+    operation: i32,
+    export_name: Bytes,
+    arity: usize,
+    target: i32,
+    import_u32: Bytes,
+    objects: *const Object,
+    object_count: usize,
+}
+
 type Receiver = unsafe extern "C" fn(*mut c_void, i32, Bytes, Bytes, Bytes, usize, usize);
 fn bytes(s: &[u8]) -> Bytes {
     Bytes {
@@ -43,32 +64,52 @@ unsafe fn read<'a>(b: Bytes) -> Result<&'a [u8], &'static str> {
 }
 type Failure = (i32, String, Option<String>, usize, usize);
 
-unsafe fn run(
-    source: Bytes,
-    units: *const Unit,
-    count: usize,
-    operation: i32,
-    export: Bytes,
-    arity: usize,
-    target: i32,
-) -> Result<Vec<u8>, Failure> {
-    let invalid = |s: &str| (5, s.to_owned(), None, 0, 0);
-    if !matches!(operation, 0..=3) || (matches!(operation, 2 | 3) && !matches!(target, 0 | 1)) {
+unsafe fn table<'a, T>(ptr: *const T, count: usize) -> Result<&'a [T], Failure> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() || !ptr.is_aligned() || count > isize::MAX as usize / mem::size_of::<T>() {
+        return Err(invalid("invalid table"));
+    }
+    Ok(unsafe { slice::from_raw_parts(ptr, count) })
+}
+
+fn invalid(s: &str) -> Failure {
+    (5, s.to_owned(), None, 0, 0)
+}
+
+unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
+    str::from_utf8(unsafe { read(value) }.map_err(invalid)?)
+        .map_err(|_| invalid("invalid UTF-8 name"))
+}
+
+unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
+    let Request {
+        source,
+        units,
+        unit_count,
+        operation,
+        export_name,
+        arity,
+        target,
+        import_u32,
+        objects,
+        object_count,
+    } = request;
+    if !matches!(operation, 0..=4) || (matches!(operation, 2..=4) && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
     }
-    let source = unsafe { read(source) }.map_err(invalid)?;
-    let units = if count == 0 {
-        &[]
-    } else {
-        if units.is_null()
-            || !(units as usize).is_multiple_of(mem::align_of::<Unit>())
-            || count > isize::MAX as usize / mem::size_of::<Unit>()
-        {
-            return Err(invalid("invalid unit table"));
-        }
-        unsafe { slice::from_raw_parts(units, count) }
-    };
-    let mut compiler = sigmal::Compiler::new();
+    if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
+        return Err(invalid(
+            "linking saved objects takes no source, import or arity",
+        ));
+    }
+    if operation < 3 && object_count != 0 {
+        return Err(invalid("objects require a link request"));
+    }
+    if operation == 0 && import_u32.len != 0 {
+        return Err(invalid("checking takes no import binding"));
+    }
     let diag = |d: sigmal::Diagnostic| {
         (
             match d.kind {
@@ -83,17 +124,52 @@ unsafe fn run(
             d.span.end,
         )
     };
-    let export = if operation == 0 {
-        ""
+    let mut binding = sigmal::Export::new("", arity);
+    if operation != 0 {
+        binding.name = unsafe { text(export_name)? };
+        if import_u32.len != 0 {
+            binding.import_u32 = Some(unsafe { text(import_u32)? });
+        }
+        binding.validate().map_err(diag)?;
+    }
+
+    #[cfg(feature = "llvm")]
+    let target = if target == 0 {
+        sigmal::Target::Wasm32
     } else {
-        let name = str::from_utf8(unsafe { read(export) }.map_err(invalid)?)
-            .map_err(|_| invalid("invalid export name"))?;
-        sigmal::validate_export(name, arity).map_err(diag)?;
-        name
+        sigmal::Target::X86_64
     };
-    for unit in units {
-        let name = str::from_utf8(unsafe { read(unit.name) }.map_err(invalid)?)
-            .map_err(|_| invalid("invalid unit name"))?;
+    #[cfg(feature = "llvm")]
+    let mut inputs = Vec::new();
+    #[cfg(feature = "llvm")]
+    if operation >= 3 {
+        for object in unsafe { table(objects, object_count)? } {
+            let key = unsafe { text(object.key)? };
+            let bytes = if object.contents.is_null() {
+                None
+            } else if !object.contents.is_aligned() {
+                return Err(invalid("unaligned object buffer descriptor"));
+            } else {
+                Some(unsafe { read(*object.contents) }.map_err(invalid)?)
+            };
+            inputs.push(sigmal::LinkInput { key, bytes });
+        }
+        if operation == 4 {
+            return unsafe { sigmal::link_objects(target, binding.name, &inputs) }.map_err(diag);
+        }
+    }
+    #[cfg(not(feature = "llvm"))]
+    {
+        let _ = objects;
+        if operation == 4 {
+            return Err(invalid("this output requires the llvm feature"));
+        }
+    }
+
+    let mut compiler = sigmal::Compiler::new();
+    let source = unsafe { read(source) }.map_err(invalid)?;
+    for unit in unsafe { table(units, unit_count)? } {
+        let name = unsafe { text(unit.name)? };
         compiler
             .add_unit(name, unsafe { read(unit.source) }.map_err(invalid)?)
             .map_err(|d| match d.kind {
@@ -106,8 +182,8 @@ unsafe fn run(
         return Ok(Vec::new());
     }
     if operation == 1 {
-        return checked
-            .llvm_ir(export, arity)
+        return binding
+            .llvm_ir(&checked)
             .map(String::into_bytes)
             .map_err(diag);
     }
@@ -117,15 +193,10 @@ unsafe fn run(
     }
     #[cfg(feature = "llvm")]
     {
-        let target = if target == 0 {
-            sigmal::Target::Wasm32
-        } else {
-            sigmal::Target::X86_64
-        };
         if operation == 2 {
-            checked.object(export, arity, target).map_err(diag)
+            binding.object(&checked, target).map_err(diag)
         } else {
-            checked.link(export, arity, target).map_err(diag)
+            unsafe { binding.link(&checked, target, &inputs) }.map_err(diag)
         }
     }
 }
@@ -147,8 +218,39 @@ pub unsafe extern "C" fn sigmal_compile(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
+    let request = Request {
+        source,
+        units,
+        unit_count: count,
+        operation: if operation == 4 { -1 } else { operation },
+        export_name: export,
+        arity,
+        target,
+        import_u32: bytes(&[]),
+        objects: core::ptr::null(),
+        object_count: 0,
+    };
+    unsafe { sigmal_build(&request, receiver, ctx) }
+}
+
+/// Build with an explicit import and ordered object inputs.
+///
+/// # Safety
+/// Follow the lifetime and pointer contracts in sigmal.h. Only supply trusted
+/// toolchain inputs. The receiver must return normally and retain no borrows.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build(
+    request: *const Request,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
     let Some(receiver) = receiver else { return 5 };
-    let request = || unsafe { run(source, units, count, operation, export, arity, target) };
+    let request = || {
+        if request.is_null() || !request.is_aligned() {
+            return Err(invalid("invalid build request"));
+        }
+        unsafe { run(*request) }
+    };
     #[cfg(target_os = "none")]
     let result = request();
     #[cfg(not(target_os = "none"))]

@@ -85,5 +85,32 @@ int main(void) {
 #endif
                 }
     }
+    {
+        sigmal_request request = {0};
+        request.source = B("\\ (x : .machine.U32) -> .machine.U32 = x");
+        request.operation = SIGMAL_IR;
+        request.export_name = B("answer");
+        request.import_u32 = B("other");
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_OK);
+        assert(r.output_len > 0);
+        request.import_u32 = request.export_name;
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_REQUEST_FAILED);
+        request.import_u32 = B("other");
+        request.object_count = 1;
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_REQUEST_FAILED);
+        request.operation = SIGMAL_LINK;
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build(NULL, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build(&request, NULL, &r) == SIGMAL_REQUEST_FAILED);
+#ifdef TEST_LLVM
+        sigmal_object input = {B("test"), NULL};
+        request.objects = &input;
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_INPUT_MISSING);
+        assert(r.named_unit && r.output_len == 0);
+        input.contents = &empty;
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.named_unit && r.output_len == 0);
+#endif
+    }
     return 0;
 }

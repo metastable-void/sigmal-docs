@@ -27,10 +27,10 @@ rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -C
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile \
+ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
-    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile \
+    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build \
     "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
@@ -51,7 +51,9 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -nodefaults -nic none -display none -no-reboot -kernel "$work/kernel" \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon "file:$work/log" \
     -chardev "file,id=wasm,path=$work/add.wasm" -device isa-debugcon,iobase=0xe8,chardev=wasm \
-    -chardev "file,id=elf,path=$work/libadd.so" -device isa-debugcon,iobase=0xe7,chardev=elf || status=$?
+    -chardev "file,id=elf,path=$work/libadd.so" -device isa-debugcon,iobase=0xe7,chardev=elf \
+    -chardev "file,id=answer,path=$work/answer.wasm" -device isa-debugcon,iobase=0xe6,chardev=answer \
+    -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
@@ -65,10 +67,20 @@ cmp "$work/reference.so" "$work/libadd.so"
 wasm-validate "$work/add.wasm"
 result=$(wasm-interp "$work/add.wasm" -r addTwo -a i32:40)
 test "$result" = 'addTwo(i32:40) => i32:42'
-"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -o "$work/observe" <<'EOF'
+for target in wasm32 x86_64; do
+    "$cli" "$target-object" other 0 < book/src/examples/answer.sigmal > "$work/provider.o"
+    "$cli" "$target" answer 0 --import-u32 other --object "provider=$work/provider.o" \
+        < book/src/examples/return-word.sigmal > "$work/$target.result"
+done
+cmp "$work/wasm32.result" "$work/answer.wasm"
+cmp "$work/x86_64.result" "$work/libanswer.so"
+wasm-validate "$work/answer.wasm"
+test "$(wasm-interp "$work/answer.wasm" -r answer)" = 'answer() => i32:42'
+"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -o "$work/observe" <<'EOF'
 #include <stdint.h>
 extern uint32_t addTwo(uint32_t);
-int main(void) { return addTwo(40) != 42 || addTwo(UINT32_MAX) != 1; }
+extern uint32_t answer(void);
+int main(void) { return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1; }
 EOF
 LD_LIBRARY_PATH=$work "$work/observe"
-echo 'Both guest outputs match the static CLI and return 42 for addTwo(40).'
+echo 'Guest Wasm and ELF match the static CLI. Both answer() and addTwo(40) return 42.'

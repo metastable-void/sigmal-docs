@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
-    Checked, Diagnostic, Result,
+    Checked, Diagnostic, Export, Result,
     kernel::{BOOL, Id, Item, Node, Op, U32, bool_index},
 };
 use alloc::{
@@ -30,14 +30,23 @@ pub fn validate_export(name: &str, arity: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
-    validate_export(name, arity)?;
-    let mut ir = format!("define i32 @{name}(");
+pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
+    export.validate()?;
+    let Export {
+        name,
+        arity,
+        import_u32,
+    } = export;
+    let mut ir = String::new();
+    if let Some(import) = import_u32 {
+        writeln!(ir, "declare hidden i32 @{import}()").unwrap();
+    }
+    write!(ir, "define i32 @{name}(").unwrap();
     let mut k = unit.kernel.clone();
     let mut value = unit.result.value;
     let mut ty = unit.result.ty;
     let mut names = BTreeMap::new();
-    for i in 0..arity {
+    for index in 0..arity + usize::from(import_u32.is_some()) {
         let Node::Pi {
             var,
             domain: U32,
@@ -49,12 +58,17 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
             ));
         };
         let x = k.put(Node::Var)?;
-        let symbol = format!("%arg{i}");
-        if i > 0 {
-            ir.push_str(", ");
+        if index == 0 && import_u32.is_some() {
+            names.insert(x, "%import".into());
+        } else {
+            let i = index - usize::from(import_u32.is_some());
+            let symbol = format!("%arg{i}");
+            if i > 0 {
+                ir.push_str(", ");
+            }
+            write!(&mut ir, "i32 {symbol}").unwrap();
+            names.insert(x, symbol);
         }
-        write!(&mut ir, "i32 {symbol}").unwrap();
-        names.insert(x, symbol);
         ty = k.replace(result, var, x, 0)?;
         value = k.apply(value, x, 0)?;
     }
@@ -64,6 +78,11 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
         ));
     }
     ir.push_str(") {\nentry:\n");
+
+    // Execute once, even if the pure continuation ignores or reuses its input.
+    if let Some(import) = import_u32 {
+        writeln!(ir, "  %import = call i32 @{import}()").unwrap();
+    }
 
     // The checked term is a DAG. Emit a shared operation once, after its inputs.
     let mut stack = vec![(value, false)];

@@ -51,3 +51,13 @@ test -s "$tmp/err"
 
 "$cli" check < book/src/examples/zero-left.sigmal
 "$cli" check --unit vector=book/src/examples/vector-family.sigmal < book/src/examples/vector-map.sigmal
+
+"$cli" ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal > "$tmp/out"
+test "$(grep -c 'call i32 @other()' "$tmp/out")" -eq 1
+for name in other answer; do
+    if "$cli" ir answer 0 --import-u32 other --import-u32 "$name" \
+            < book/src/examples/return-word.sigmal > "$tmp/out" 2> "$tmp/err"; then
+        exit 1
+    fi
+    test ! -s "$tmp/out"
+done

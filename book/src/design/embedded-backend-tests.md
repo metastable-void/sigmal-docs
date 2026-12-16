@@ -24,7 +24,7 @@ The standalone test compares the finite translation byte for byte with the hoste
 sh book/src/examples/check-identity-source.sh --wasm
 ```
 
-The script uses the same generated text for the Wasm comparison and the body of `Full` in `LevelReplay.agda`. Agda checks the result on the development host. The [Rust test kernel](running-compiler.md#booting-a-rust-kernel-in-qemu) now compiles Sigmal source through LLVM and LLD. The [full acceptance test](compiler-library.md#acceptance-test) also requires linking an external definition.
+The script uses the same generated text for the Wasm comparison and the body of `Full` in `LevelReplay.agda`. Agda checks the result on the development host. The [Rust test kernel](running-compiler.md#booting-a-rust-kernel-in-qemu) now compiles Sigmal source through LLVM and LLD. The [external definition test](compiler-library.md#acceptance-test) checks a separate object, a failed lookup and a successful retry.
 
 ### Checking a proof without a backend
 
@@ -386,7 +386,7 @@ The guest ran the libraries’ Linux-targeted runtimes against its own service i
 | Peak combined heap-break growth and active anonymous mappings, from process-style startup to exit | 2,306,048 bytes |
 | Extent of the application stack touched, measured against a fill pattern after the run | 19,880 bytes |
 
-The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The [Rust kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) measures the compiler with its frontend and both interfaces on a small Sigmal program. Larger inputs and external objects still need measurements.
+The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The [Rust kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) measures the compiler with its frontend and both interfaces on a small Sigmal program. That test also links a second object. Larger programs still need measurements.
 
 ## Including only the Wasm target
 
