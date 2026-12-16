@@ -60,11 +60,19 @@ fn constructors_check_both_arms_and_preserve_the_standard_brand() {
 }
 
 #[test]
-fn a_match_sees_one_constructor_even_at_the_numeric_limit() {
+fn a_match_sees_one_constructor_across_the_inline_boundary() {
     let max = u128::MAX;
     let src = format!("^ {max} {{ S(k) => k; Zero => 0; }}");
     assert_eq!(check(&src).as_nat(), Some(max - 1));
-    error(&format!("{NAT} Nat.S {max}"), ErrorKind::Limit);
+    let large = format!("{NAT} Nat.S {max}");
+    let above = check(&large);
+    assert_eq!(above.as_nat(), None);
+    assert_eq!(
+        above.nat_le_bytes().unwrap(),
+        [vec![0; 16], vec![1]].concat()
+    );
+    let back = format!("^ ({{ {large} }}) {{ Zero => 0; S(k) => k; }}");
+    assert_eq!(check(&back).as_nat(), Some(max));
     let skip = format!(
         r"{NAT}
         f = \ (n : Nat) -> Nat = ^ n {{ S(k) => k; Zero => Nat.S n; }};
@@ -74,11 +82,12 @@ fn a_match_sees_one_constructor_even_at_the_numeric_limit() {
 }
 
 #[test]
-fn a_later_field_can_rule_out_an_overflow_in_an_earlier_field() {
+fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
     let read = r"&{ Nat; Bool; } = .std.core.prelude;
+        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
         Pair = #{ Mk(n : Nat)(b : Bool); };
         read = \ (p : Pair) -> Nat = ^ p {
-            Mk(n, b) => ^ b { True => 0; False => Nat.S n; };
+            Mk(n, b) => ^ b { True => 0; False => advance n; };
         };";
     let max = u128::MAX;
     let src = format!("{read} read (Pair.Mk {max} Bool.True)");
@@ -90,9 +99,10 @@ fn a_later_field_can_rule_out_an_overflow_in_an_earlier_field() {
     );
     let immediate = format!(
         r"&{{ Nat; Bool; }} = .std.core.prelude;
+        advance = \ (n : Nat) -> Nat = ^ n {{ Zero => 1; S(k) => Nat.S (advance k); }};
         Pair = #{{ Mk(n : Nat)(b : Bool); }};
         ^ Pair.Mk {max} Bool.True {{
-            Mk(n, b) => ^ b {{ True => 0; False => Nat.S n; }};
+            Mk(n, b) => ^ b {{ True => 0; False => advance n; }};
         }}"
     );
     assert_eq!(check(&immediate).as_nat(), Some(0));
@@ -101,10 +111,11 @@ fn a_later_field_can_rule_out_an_overflow_in_an_earlier_field() {
 #[test]
 fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     let wrapped = r"&{ Nat; Bool; } = .std.core.prelude;
+        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
         Wrap = #{ W(b : Bool); };
         Row = #{ Mk(n : Nat)(w : Wrap)(base : Nat); };
         read = \ (row : Row) -> Nat = ^ row {
-            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => Nat.S n; }; };
+            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => advance n; }; };
         };";
     let src = format!(
         "{wrapped} read (Row.Mk {} (Wrap.W Bool.True) 42)",
@@ -114,10 +125,11 @@ fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
 
     let tree = r"Nat = .std.core.Nat;
+        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
         Tree = #{ Leaf; Node(n : Nat)(child : Tree); };
         fold = \ (t : Tree) -> Nat = ^ t {
             Leaf => 0;
-            Node(n, child) => ^ fold child { Zero => 0; S(_) => Nat.S n; };
+            Node(n, child) => ^ fold child { Zero => 0; S(_) => advance n; };
         };";
     let src = format!("{tree} fold (Tree.Node {} Tree.Leaf)", u128::MAX);
     assert_eq!(check(&src).as_nat(), Some(0));
@@ -253,7 +265,11 @@ fn an_open_chain_of_successors_can_be_applied_and_compared() {
         check(&format!("{ADVANCE} offset {near}")).as_nat(),
         Some(u128::MAX)
     );
-    error(&format!("{ADVANCE} offset {}", near + 1), ErrorKind::Limit);
+    let cross = format!("{ADVANCE} offset {}", near + 1);
+    assert_eq!(
+        check(&cross).nat_le_bytes().unwrap(),
+        [vec![0; 16], vec![1]].concat()
+    );
 }
 
 #[test]
@@ -269,4 +285,55 @@ fn an_open_universe_bound_counts_the_level_of_the_stored_type() {
     for field in ["m", "256", "offset n", "add n 275"] {
         error(&family(field), ErrorKind::Invalid);
     }
+}
+
+#[test]
+fn every_radix_preserves_all_bits_of_a_closed_natural() {
+    for digits in [
+        format!("0b1{}", "0".repeat(128)),
+        format!("0o4{}", "0".repeat(42)),
+        format!("0x1{}", "0".repeat(32)),
+        "340282366920938463463374607431768211456".to_owned(),
+    ] {
+        let n = check(&digits);
+        assert_eq!(n.as_nat(), None);
+        assert_eq!(n.nat_le_bytes().unwrap(), [vec![0; 16], vec![1]].concat());
+        assert_eq!(
+            check(&format!("^ {digits} {{ Zero => 1; S(p) => p; }}")).as_nat(),
+            Some(u128::MAX)
+        );
+    }
+    assert_eq!(check("0").nat_le_bytes(), Some(vec![]));
+    assert_eq!(check("0x0000_00ff").nat_le_bytes(), Some(vec![255]));
+    assert_eq!(check("x : .machine.U32 = 42; x").nat_le_bytes(), None);
+}
+
+#[test]
+fn large_levels_still_compare_exactly_and_recursion_stays_bounded() {
+    let big = "340282366920938463463374607431768211456";
+    let src = format!(
+        r"{NAT}
+        id = \ (u : Nat) (A : $ {{ u }}) (x : A) -> A = x;
+        A : $ {{ {big} }} = $ {{ {} }};
+        id (Nat.S {big}) ($ {{ {big} }}) A",
+        u128::MAX
+    );
+    check(&src);
+    error(
+        &src.replace(&format!("id (Nat.S {big})"), &format!("id {big}")),
+        ErrorKind::Invalid,
+    );
+    let infer = format!(
+        r"{NAT}
+        below = \ (u : Nat) (_ : $ {{ Nat.S u }}) -> Nat = u;
+        below _ ($ {{ {} }})",
+        u128::MAX
+    );
+    assert_eq!(check(&infer).as_nat(), Some(u128::MAX));
+    let next = infer.replace(&u128::MAX.to_string(), big);
+    assert_eq!(check(&next).nat_le_bytes(), check(big).nat_le_bytes());
+    let fold = format!(
+        r"{NAT} count = \ (n : Nat) -> Nat = ^ n {{ Zero => 0; S(k) => Nat.S (count k); }}; count {big}"
+    );
+    error(&fold, ErrorKind::Limit);
 }

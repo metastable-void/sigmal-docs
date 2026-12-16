@@ -1,0 +1,10 @@
+&{ Nat; NatSym; Rat; } = .std.core.prelude;
+last = 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffff;
+level = Nat.S last;
+universe : $ { level } = $ { last };
+
+tiny : Rat = 5e-40;
+denominator = ^ tiny { Make(_, q, _) => q; };
+answer : .machine.U32 = 42;
+row = &{ @{ NatSym level } = &{ @{ NatSym denominator } = answer; }; };
+row.@{ NatSym 340282366920938463463374607431768211456 }.@{ NatSym 2000000000000000000000000000000000000000 }

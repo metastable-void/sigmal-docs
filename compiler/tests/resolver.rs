@@ -468,9 +468,32 @@ fn private_numeric_inputs_never_shadow_the_hosts_units() {
         })
         .unwrap();
     assert_eq!(checked.as_nat(), Some(42));
-    let huge = b".@{ .std.core.NatSym 340282366920938463463374607431768211456 }";
-    let error = Compiler::new()
-        .check_with(huge, None, |_, _| panic!())
-        .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Limit);
+}
+
+#[test]
+fn a_natural_key_keeps_all_its_bytes_and_its_constructor() {
+    let input = br"&{ Nat; NatSym; } = .std.core.prelude;
+        n = 340282366920938463463374607431768211455;
+        _ = .@{ NatSym n };
+        _ = .@{ NatSym (Nat.S n) };
+        .@{ NatSym 0x1_0000_0000_0000_0000_0000_0000_0000_0000 }";
+    let mut keys = 0;
+    let result = Compiler::new()
+        .check_with(input, None, |query, offer| match query {
+            Lookup::Nat(u128::MAX) => {
+                keys += 1;
+                offer(b"last")
+            }
+            Lookup::WideNat(bytes) => {
+                assert_eq!(bytes, [vec![0; 16], vec![1]].concat());
+                keys += 1;
+                offer(b"next")
+            }
+            Lookup::Read("last") => offer(b"7"),
+            Lookup::Read("next") => offer(b"42"),
+            _ => panic!("{query:?}"),
+        })
+        .unwrap();
+    assert_eq!(keys, 2);
+    assert_eq!(result.as_nat(), Some(42));
 }

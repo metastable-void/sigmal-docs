@@ -351,7 +351,13 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
     let provider = compiler
         .check(include_bytes!("../../../book/src/examples/answer.sigmal"))
         .unwrap();
-    let good = provider.object("other", 0, target).unwrap();
+    let wide = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/wide-naturals.sigmal"
+        ))
+        .unwrap();
+    let good = wide.object("other", 0, target).unwrap();
+    assert_eq!(good, provider.object("other", 0, target).unwrap());
     let unrelated = provider.object("unrelated", 0, target).unwrap();
     let binding = binding.with_calls(&[]).unwrap();
     let link = |bytes: Option<&[u8]>| {
@@ -732,6 +738,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Owned artifacts survived relinking, allocation refusal and declined delivery\n",
+    );
+    write(
+        0xe9,
+        b"Wide naturals produced identical provider objects on both targets\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

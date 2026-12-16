@@ -117,12 +117,15 @@ impl Default for Limits {
     }
 }
 
-/// A query within a caller-pinned snapshot. The first four variants select a
+/// A query within a caller-pinned snapshot. The key variants select a
 /// nonempty UTF-8 unit ID. Only `Read` asks for that unit's source bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Lookup<'a> {
     Text(&'a str),
     Nat(u128),
+    /// A natural above u128::MAX. The shortest unsigned little-endian
+    /// encoding has at least 17 bytes and ends in a nonzero byte.
+    WideNat(&'a [u8]),
     Bytes(&'a [u8]),
     /// The original @ token in the producer's current source. An anonymous
     /// entry has no ID. Never reuse a byte offset across source revisions.
@@ -502,9 +505,19 @@ impl Checked {
         }
     }
 
+    /// A closed natural that fits in u128. Use [Self::nat_le_bytes] for larger values.
     pub fn as_nat(&self) -> Option<u128> {
         match self.kernel.get(self.result.value) {
-            kernel::Node::Natural(n) => Some(*n),
+            kernel::Node::Natural(n) => n.as_u128(),
+            _ => None,
+        }
+    }
+
+    /// The shortest unsigned little-endian encoding of a closed natural.
+    /// Zero has an empty encoding. Other result types return None.
+    pub fn nat_le_bytes(&self) -> Option<Vec<u8>> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Natural(n) => Some(n.to_bytes()),
             _ => None,
         }
     }

@@ -567,7 +567,7 @@ fn a_typo_before_the_first_call_does_not_disappear_behind_the_base_case() {
     assert_eq!(err.span, base..base + 4);
     assert_eq!(err.message.lines().count(), 1);
 
-    let huge = "340282366920938463463374607431768211456";
+    let huge = "1e9999999999999999999999";
     let limited = source.replace("step x (f x)", huge);
     let err = c.check(limited.as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Limit);

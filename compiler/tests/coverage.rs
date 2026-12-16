@@ -704,6 +704,17 @@ fn huge_indices_are_charged_for_the_common_prefix_only() {
     );
     reject(&gap(big, big));
     c.check(gap(u128::MAX, 7).as_bytes()).unwrap();
+    let wide = "340282366920938463463374607431768211458";
+    let proof = |a: &str, b: &str| format!(r"{NESTED} \ (p : Eq N {a} {b}) -> N = ^ p {{}}");
+    // Removing three shared successors takes the larger index back into u128.
+    c.check(proof(wide, "3").as_bytes()).unwrap();
+    c.check(proof("3", wide).as_bytes()).unwrap();
+    reject(&proof(wide, wide));
+    let next = format!("(N.S {wide})");
+    assert_eq!(
+        c.check(proof(wide, &next).as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
 }
 
 #[test]

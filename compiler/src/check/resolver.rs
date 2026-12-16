@@ -42,7 +42,8 @@ impl Inputs<'_> {
         let lookup = match key {
             Symbol::Text(s) => Lookup::Text(s),
             Symbol::Bytes(b) => Lookup::Bytes(b),
-            Symbol::Nat(n) => Lookup::Nat(*n),
+            Symbol::Nat(Nat::Small(n)) => Lookup::Nat(*n),
+            Symbol::Nat(Nat::Large(n)) => Lookup::WideNat(n.bytes()),
             Symbol::Local(site) => {
                 let Some((origin, offset)) = self.sites.get(site).cloned() else {
                     return Err(Diagnostic::unsupported("local symbol has no source site"));

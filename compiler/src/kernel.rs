@@ -4,9 +4,11 @@
 //! substitutes an argument into that open normal form and contracts new redexes.
 mod children;
 mod family;
+mod nat;
 pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
+pub(crate) use nat::Nat;
 
 use crate::{Diagnostic, Limits, Result, syntax::Literal};
 use alloc::boxed::Box;
@@ -75,7 +77,7 @@ impl Op {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Symbol {
     Text(String),
-    Nat(u128),
+    Nat(Nat),
     Bytes(Vec<u8>),
     Local(Id),
 }
@@ -124,7 +126,7 @@ pub enum Node {
     Atom,
     LocalSymbol,
     Literal(Literal),
-    Natural(u128),
+    Natural(Nat),
     U32,
     Byte(u8),
     Word(u32),
@@ -198,7 +200,7 @@ impl Kernel {
             gcd: None,
         };
         assert_eq!(k.put(Node::U32)?, U32);
-        assert_eq!(k.put(Node::Natural(0))?, ZERO);
+        assert_eq!(k.put(Node::Natural(Nat::Small(0)))?, ZERO);
         assert_eq!(k.put(Node::Sort(ZERO))?, TYPE);
         for (brand, keys) in [(Brand::Unit, &["unit"][..]), (Brand::Bool, &BOOL_KEYS[..])] {
             let self_var = k.put(Node::Var)?;
@@ -388,6 +390,9 @@ impl Kernel {
     pub fn put(&mut self, node: Node) -> Result<Id> {
         debug_assert!(!matches!(node, Node::Constructor(NAT, NAT_ZERO)));
         debug_assert!(!matches!(node, Node::Next(x) if matches!(self.get(x), Node::Natural(_))));
+        if let Node::Natural(Nat::Large(n)) = &node {
+            self.spend(n.bytes().len())?;
+        }
         if self.terms.len() >= self.max_nodes {
             return Err(Diagnostic::limit("term limit exceeded"));
         }
@@ -408,8 +413,8 @@ impl Kernel {
         Ok(id)
     }
 
-    pub fn natural(&mut self, n: u128) -> Result<Id> {
-        if n == 0 {
+    pub fn natural(&mut self, n: Nat) -> Result<Id> {
+        if matches!(n, Nat::Small(0)) {
             Ok(ZERO)
         } else {
             self.put(Node::Natural(n))
@@ -417,12 +422,17 @@ impl Kernel {
     }
 
     pub fn next(&mut self, a: Id) -> Result<Id> {
-        match self.get(a) {
-            Node::Natural(n) => self.put(Node::Natural(n.checked_add(1).ok_or_else(|| {
-                Diagnostic::limit("natural number exceeds this compiler's 128-bit limit")
-            })?)),
-            _ => self.put(Node::Next(a)),
+        if let Node::Natural(n) = self.get(a) {
+            let next = n.clone().successor(self)?;
+            self.natural(next)
+        } else {
+            self.put(Node::Next(a))
         }
+    }
+
+    pub fn predecessor(&mut self, n: Nat) -> Result<Id> {
+        let previous = n.remove(self, 1)?;
+        self.natural(previous)
     }
 
     pub fn max(&mut self, a: Id, b: Id) -> Result<Id> {
@@ -489,12 +499,9 @@ impl Kernel {
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
-                    let (mut x, mut y) = (*x, *y);
-                    while y != 0 {
-                        self.step(depth)?;
-                        (x, y) = (y, x % y);
-                    }
-                    return self.natural(x);
+                    let (x, y) = (x.clone(), y.clone());
+                    let gcd = x.gcd(self, &y, depth)?;
+                    return self.natural(gcd);
                 }
                 // The checked definition recurses on the second argument.
                 // If it exposes a constructor, unfold even for an unknown
@@ -545,8 +552,8 @@ impl Kernel {
     // supplies one predecessor. A neutral successor already knows its arm.
     pub(crate) fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
         let (index, fields) = match *self.get(subject) {
-            Node::Natural(0) => (NAT_ZERO, Vec::new()),
-            Node::Natural(n) => (NAT_SUCCESSOR, alloc::vec![self.natural(n - 1)?]),
+            Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
+            Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
             Node::Next(x) => (NAT_SUCCESSOR, alloc::vec![x]),
             _ => {
                 let (head, mut args) = self.spine(subject)?;
@@ -640,7 +647,7 @@ impl Kernel {
             Node::LocalSymbol => Some(Symbol::Local(value)),
             Node::App(head, arg) => match (head, self.get(arg)) {
                 (TEXT_SYM, Node::Literal(Literal::Text(s))) => Some(Symbol::Text(s.clone())),
-                (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(*n)),
+                (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(n.clone())),
                 (BYTES_SYM, Node::Literal(Literal::Bytes(b))) => Some(Symbol::Bytes(b.clone())),
                 _ => None,
             },
@@ -1365,7 +1372,12 @@ impl Kernel {
             | (Cases { .. }, Cases { .. }) => {
                 unreachable!("handled by the comparison stack")
             }
-            (Natural(x), Natural(y)) => x == y,
+            (Natural(x), Natural(y)) => {
+                if let (Nat::Large(a), Nat::Large(b)) = (&x, &y) {
+                    self.spend(a.bytes().len().min(b.bytes().len()))?;
+                }
+                x == y
+            }
             (Family(x), Family(y)) => self.equal_families(&x, &y, d)?,
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (Byte(x), Byte(y)) => x == y,
@@ -1778,7 +1790,7 @@ mod tests {
         let x = k.put(Node::Var)?;
         let mut fields = alloc::vec![("value".into(), x)];
         for i in 1..=512 {
-            fields.push((Symbol::Nat(i), k.natural(i)?));
+            fields.push((Symbol::Nat(Nat::Small(i)), k.natural(Nat::Small(i))?));
         }
         let mut term = k.put(Node::Record(fields))?;
         for _ in 0..60 {
@@ -1845,12 +1857,12 @@ mod tests {
         for (i, n) in [1, 2, 1].into_iter().enumerate() {
             let arg = k.put(Node::Word(n))?;
             let term = open_match(&mut k, U32, branch, &[arg], &mut map)?;
-            fields.push((Symbol::Nat(i as u128), term));
+            fields.push((Symbol::Nat(Nat::Small(i as u128)), term));
         }
         let record = k.put(Node::Record(fields))?;
         let result = k.rewrite(record, &map, 0)?;
         for (i, expected) in [41, 42, 41].into_iter().enumerate() {
-            let value = k.project(result, &Symbol::Nat(i as u128))?;
+            let value = k.project(result, &Symbol::Nat(Nat::Small(i as u128)))?;
             assert!(matches!(k.get(value), Node::Word(v) if *v == expected));
         }
         Ok(())
@@ -1894,7 +1906,7 @@ mod tests {
         let last = k.lambdas(&binders, b)?;
         assert!(k.equal(second, last, 0)? && k.equal(last, second, 0)?);
         assert!(!k.equal(second, first, 0)? && !k.equal(first, second, 0)?);
-        let one = k.natural(1)?;
+        let one = k.natural(Nat::Small(1))?;
         assert_eq!(k.specialize(second, &[ZERO, one], 0)?, one);
         Ok(())
     }
@@ -1961,7 +1973,7 @@ mod tests {
         let outside = k.project(result, &"outside".into())?;
         let inside = k.project(result, &"inside".into())?;
         assert!(matches!(k.get(outside), Node::App(g, ZERO) if *g == f));
-        let one = k.natural(1)?;
+        let one = k.natural(Nat::Small(1))?;
         let call = k.apply(inside, one, 0)?;
         assert!(matches!(k.get(call), Node::App(g, arg) if *g == f && *arg == one));
         Ok(())
@@ -1974,7 +1986,7 @@ mod tests {
         let grid = (0..=10).flat_map(|a| (0..=10).map(move |b| (a, b)));
         for (a, b) in grid.chain([(13, 8), (8, 13), (21, 13), (21, 1), (21, 2)]) {
             let mut k = profile.clone();
-            let pair = [k.natural(a)?, k.natural(b)?];
+            let pair = [k.natural(Nat::Small(a))?, k.natural(Nat::Small(b))?];
             let fast = k.specialize(gcd, &pair, 0)?;
             k.gcd = None;
             let ordinary = k.specialize(gcd, &pair, 0)?;
@@ -2003,13 +2015,16 @@ mod tests {
         assert!(k.equal(original, suspended, 0)?);
         assert!(k.equal(suspended, duplicate, 0)?);
         assert!(k.equal(step, slow_step, 0)?);
-        let inputs = BTreeMap::from([(a, k.natural(6)?), (b, k.natural(3)?)]);
+        let inputs = BTreeMap::from([
+            (a, k.natural(Nat::Small(6))?),
+            (b, k.natural(Nat::Small(3))?),
+        ]);
         let result = k.rewrite(step, &inputs, 0)?;
-        assert!(matches!(k.get(result), Node::Natural(2)));
-        let large = k.natural(10u128.pow(34))?;
-        let small = k.natural(15)?;
+        assert!(matches!(k.get(result), Node::Natural(Nat::Small(2))));
+        let large = k.natural(Nat::Small(10u128.pow(34)))?;
+        let small = k.natural(Nat::Small(15))?;
         let closed = k.rewrite(suspended, &BTreeMap::from([(a, small), (b, large)]), 0)?;
-        assert!(matches!(k.get(closed), Node::Natural(5)));
+        assert!(matches!(k.get(closed), Node::Natural(Nat::Small(5))));
         let open = k.apply(gcd, large, 0)?;
         k.remaining = 1;
         assert_eq!(

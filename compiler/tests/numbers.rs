@@ -73,9 +73,13 @@ fn signed_constructors_keep_their_meaning_under_a_binder() {
     ] {
         assert_eq!(check(&format!("{EQ} {src} {call}")).as_nat(), Some(value));
     }
-    reject(
-        &format!("{EQ} {src} magnitude (Int.NegativeStep {})", u128::MAX),
-        ErrorKind::Limit,
+    let magnitude = check(&format!(
+        "{EQ} {src} magnitude (Int.NegativeStep {})",
+        u128::MAX
+    ));
+    assert_eq!(
+        magnitude.nat_le_bytes().unwrap(),
+        [vec![0; 16], vec![1]].concat()
     );
     reject(&format!("{PRELUDE} x : Int = 2.5;"), ErrorKind::Invalid);
     reject(&format!("{PRELUDE} -1"), ErrorKind::Invalid);
@@ -176,12 +180,16 @@ fn large_and_small_decimals_validate_the_exact_reduced_pair() {
     }
     check(&format!("{EQ} Rat.Make (Int.NegativeStep 12346) 10000 ok"));
     reject(&format!("{EQ} Rat.Make 12345 10000 ok"), ErrorKind::Invalid);
+    check(&format!(
+        "{EQ} Rat.Make (Int.NegativeStep {}) 1 ok",
+        u128::MAX
+    ));
     reject(
-        &format!("{EQ} Rat.Make (Int.NegativeStep {}) 1 ok", u128::MAX),
-        ErrorKind::Limit,
+        &format!("{EQ} Rat.Make (Int.NegativeStep {}) 2 ok", u128::MAX),
+        ErrorKind::Invalid,
     );
-    reject("1e-39", ErrorKind::Limit);
-    reject("1e39", ErrorKind::Limit);
+    check("1e-39");
+    check("1e39");
 }
 
 #[test]
@@ -226,7 +234,10 @@ fn numeric_diagnostics_refer_to_the_request_source() {
         ("x : .machine.U32 = 4294967296;", "4294967296"),
         ("x : .std.core.Bool = 1;", "1"),
         ("x : .std.core.Int = 0.5;", "0.5"),
-        ("x = 1e-39;", "1e-39"),
+        (
+            "x = 1e-9999999999999999999999;",
+            "1e-9999999999999999999999",
+        ),
     ] {
         let err = Compiler::new().check(src.as_bytes()).unwrap_err();
         assert_eq!(&src[err.span], token);
@@ -239,4 +250,86 @@ fn numeric_diagnostics_refer_to_the_request_source() {
         assert_eq!(&src[err.span], token);
         assert_eq!(err.unit, None);
     }
+}
+
+#[test]
+fn large_keys_and_levels_compile_to_the_same_machine_word() {
+    let wide = include_str!("../../book/src/examples/wide-naturals.sigmal");
+    let direct = check("answer : .machine.U32 = 42; answer");
+    assert_eq!(
+        check(wide).llvm_ir("answer", 0).unwrap(),
+        direct.llvm_ir("answer", 0).unwrap()
+    );
+    reject(&wide.replace("= 5e-40;", "= 5e-41;"), ErrorKind::Invalid);
+    reject(
+        &wide.replace("$ { level }", "$ { last }"),
+        ErrorKind::Invalid,
+    );
+    let row = format!(
+        "{PRELUDE} &{{ @{{ NatSym 0x1{} }} = 1; @{{ NatSym {} }} = 2; }}",
+        "0".repeat(32),
+        "340282366920938463463374607431768211456"
+    );
+    reject(&row, ErrorKind::Invalid);
+}
+
+#[test]
+fn reduction_checks_large_numerators_denominators_and_coprimality() {
+    for (literal, p, q) in [
+        (
+            "340282366920938463463374607431768211456e-1",
+            "170141183460469231731687303715884105728",
+            "5",
+        ),
+        ("1e-39", "1", "1000000000000000000000000000000000000000"),
+        ("1e39", "1000000000000000000000000000000000000000", "1"),
+        (
+            "1.000000000000000000000000000000000000001",
+            "1000000000000000000000000000000000000001",
+            "1000000000000000000000000000000000000000",
+        ),
+    ] {
+        check(&format!(
+            "{EQ} h : Eq Rat {literal} (Rat.Make {p} {q} ok) = Eq.Refl Rat {literal};"
+        ));
+    }
+    let power = "340282366920938463463374607431768211456";
+    reject(
+        &format!("{EQ} Rat.Make {power} {power} ok"),
+        ErrorKind::Invalid,
+    );
+    reject(&format!("{EQ} Rat.Make 0 {power} ok"), ErrorKind::Invalid);
+}
+
+#[test]
+fn bounds_distinguish_machine_overflow_from_resource_exhaustion() {
+    for ty in ["U8", "U32"] {
+        for value in [
+            "1e9999999999999999999999",
+            "0x1_0000_0000_0000_0000_0000_0000_0000_0000",
+        ] {
+            let src = format!("x : .machine.{ty} = {value};");
+            let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Invalid);
+            assert!(e.message.contains(&format!("exceeds {ty}")));
+        }
+    }
+    for src in [
+        "1e-4294967296",
+        "1e4294967296",
+        "1e-9223372036854775808",
+        "1e999999999999999999999999999",
+    ] {
+        reject(src, ErrorKind::Limit);
+    }
+    check("x : .machine.U8 = 0e9999999999999999999999;");
+    let mut c = Compiler::new();
+    c.limits.steps = 10_000;
+    let source = b"x : .std.core.Nat = 1e4000; x";
+    assert_eq!(c.check(source).unwrap_err().kind, ErrorKind::Limit);
+    let big = check(core::str::from_utf8(source).unwrap())
+        .nat_le_bytes()
+        .unwrap();
+    assert_eq!(big.len(), 1661);
+    assert_ne!(big.last(), Some(&0));
 }

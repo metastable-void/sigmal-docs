@@ -56,7 +56,7 @@ impl Indices {
                 }
             }
             if keep {
-                let name = Symbol::Nat((i - parameters.len()) as u128);
+                let name = Symbol::Nat(Nat::Small((i - parameters.len()) as u128));
                 values.push((name.clone(), slot));
                 row.push(Field {
                     name,
@@ -72,7 +72,7 @@ impl Indices {
         let mut columns = Vec::new();
         let mut projections = BTreeMap::new();
         for field in &row {
-            let Symbol::Nat(i) = field.name else {
+            let Symbol::Nat(Nat::Small(i)) = field.name else {
                 unreachable!()
             };
             let value = if row.len() == 1 {

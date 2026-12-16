@@ -76,6 +76,8 @@ static void test_resolver(void) {
         {B(".@{ .std.core.NatSym 256 }"), {SIGMAL_LOOKUP_NAT, B("\x00\x01"), B("16"), 0, 0, 0}},
         {B(".@{ .std.core.NatSym 0 }"), {SIGMAL_LOOKUP_NAT, B(""), B("17"), 0, 0, 0}},
         {B("k = @{}; .@{ k }"), {SIGMAL_LOOKUP_LOCAL, B("Entry"), B("18"), 4, 0, 0}},
+        {B(".@{ .std.core.NatSym 0x1_0000_0000_0000_0000_0000_0000_0000_0001 }"),
+            {SIGMAL_LOOKUP_NAT, B("\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1"), B("19"), 0, 0, 0}},
     };
     sigmal_request req = {0};
     sigmal_resolver resolver = {B("Entry"), lookup, NULL};
@@ -296,7 +298,8 @@ int main(void) {
     assert(sigmal_compile(B(".absent"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
     assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
     assert(sigmal_compile(B("x : .std.core.Int = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
-    assert(sigmal_compile(B("1e-39"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
+    assert(sigmal_compile(B("1e-39"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(B("1e-9999999999999999999999"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
     r.has_ir = 0;
     assert(sigmal_compile(B("_ (.machine.U32) = 40; .machine.wrapAdd _ 2"), units, 1, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
     assert(r.has_ir);

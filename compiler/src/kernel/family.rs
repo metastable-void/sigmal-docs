@@ -121,7 +121,7 @@ impl Kernel {
             }
             let d = depth + 1;
             match (self.get(level), self.get(bound)) {
-                (Node::Natural(0), _) => return Ok(true),
+                (Node::Natural(Nat::Small(0)), _) => return Ok(true),
                 (Node::Natural(x), Node::Natural(y)) => return Ok(x <= y),
                 (Node::Max(a, b), _) => {
                     let (a, b) = (*a, *b);
@@ -133,7 +133,7 @@ impl Kernel {
                 }
                 (Node::Natural(n), Node::Next(b)) => {
                     bound = *b;
-                    level = self.natural(n - 1)?;
+                    level = self.predecessor(n.clone())?;
                 }
                 (_, Node::Next(b)) => bound = *b,
                 _ => return Ok(false),

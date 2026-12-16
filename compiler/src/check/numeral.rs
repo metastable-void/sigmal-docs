@@ -66,22 +66,23 @@ impl Checker<'_> {
             (_, Some((rat, proof))) if self.kernel.equal(rat, ty, 0)? => Some((rat, proof)),
             _ => return Err(Diagnostic::new(0..0, "expected type cannot take a numeral")),
         };
-        let (n, d) = fraction(text, rational.is_none())?;
-        if ty == U8 {
-            let byte = u8::try_from(n).map_err(|_| Diagnostic::new(0..0, "literal exceeds U8"))?;
+        let number = Numeral::parse(text);
+        if rational.is_none() && number.shift < 0 {
+            return Err(Diagnostic::new(0..0, "fractional value at an integer type"));
+        }
+        if matches!(ty, U8 | U32) {
+            let word = number.word(ty)?;
+            let value = if ty == U8 {
+                Node::Byte(word as u8)
+            } else {
+                Node::Word(word)
+            };
             return Ok(Item {
-                value: self.kernel.put(Node::Byte(byte))?,
+                value: self.kernel.put(value)?,
                 ty,
             });
         }
-        if ty == U32 {
-            let word =
-                u32::try_from(n).map_err(|_| Diagnostic::new(0..0, "literal exceeds U32"))?;
-            return Ok(Item {
-                value: self.kernel.put(Node::Word(word))?,
-                ty,
-            });
-        }
+        let (n, d) = number.fraction(self.kernel)?;
         let natural = Item {
             value: self.kernel.natural(n)?,
             ty: NAT,
@@ -146,88 +147,123 @@ pub(super) fn profile_error(mut error: Diagnostic) -> Diagnostic {
     error
 }
 
-fn limit() -> Diagnostic {
-    Diagnostic::limit("number exceeds this compiler's 128-bit numerator or denominator limit")
-}
-
 // The lexer has already validated the digits, separators and exponent.
 pub(super) fn decimal(text: &str) -> bool {
     !text.starts_with("0x") && text.contains(['.', 'e', 'E'])
 }
 
-fn fraction(text: &str, integer: bool) -> Result<(u128, u128)> {
-    let text = text.replace('_', "");
-    let (base, digits) = match text.get(..2) {
-        Some("0x") => (16, &text[2..]),
-        Some("0o") => (8, &text[2..]),
-        Some("0b") => (2, &text[2..]),
-        _ => (10, text.as_str()),
-    };
-    if !decimal(&text) {
-        return Ok((u128::from_str_radix(digits, base).map_err(|_| limit())?, 1));
-    }
-    let (mantissa, exp) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
-    let scale = mantissa.split_once('.').map_or(0, |(_, s)| s.len() as i64);
-    let coefficient = mantissa.replace('.', "");
-    let significant = coefficient.trim_start_matches('0');
-    let trimmed = significant.trim_end_matches('0');
-    if trimmed.is_empty() {
-        return Ok((0, 1));
-    }
-    let exponent = exp.parse::<i64>().unwrap_or(if exp.starts_with('-') {
-        i64::MIN
-    } else {
-        i64::MAX
-    });
-    let shift = exponent
-        .saturating_sub(scale)
-        .saturating_add((significant.len() - trimmed.len()) as i64);
-    if shift >= 0 {
-        let factor = 10u128
-            .checked_pow(shift.try_into().map_err(|_| limit())?)
-            .ok_or_else(limit)?;
-        let n = trimmed.parse::<u128>().map_err(|_| limit())?;
-        return Ok((n.checked_mul(factor).ok_or_else(limit)?, 1));
-    }
-    if integer {
-        return Err(Diagnostic::new(0..0, "fractional value at an integer type"));
+struct Numeral {
+    digits: String,
+    radix: u32,
+    shift: i64,
+}
+
+impl Numeral {
+    fn parse(text: &str) -> Self {
+        let text = text.replace('_', "");
+        let radix = match text.get(..2) {
+            Some("0x") => 16,
+            Some("0o") => 8,
+            Some("0b") => 2,
+            _ => 10,
+        };
+        if !decimal(&text) {
+            let start = if radix == 10 { 0 } else { 2 };
+            return Self {
+                digits: text[start..].into(),
+                radix,
+                shift: 0,
+            };
+        }
+
+        let (mantissa, exp) = text.split_once(['e', 'E']).unwrap_or((&text, "0"));
+        let scale = mantissa.split_once('.').map_or(0, |(_, s)| s.len() as i64);
+        let coefficient = mantissa.replace('.', "");
+        let significant = coefficient.trim_start_matches('0');
+        let trimmed = significant.trim_end_matches('0');
+        if trimmed.is_empty() {
+            return Self {
+                digits: "0".into(),
+                radix,
+                shift: 0,
+            };
+        }
+        let exponent = exp.parse::<i64>().unwrap_or(if exp.starts_with('-') {
+            i64::MIN
+        } else {
+            i64::MAX
+        });
+        let shift = exponent
+            .saturating_sub(scale)
+            .saturating_add((significant.len() - trimmed.len()) as i64);
+        Self {
+            digits: trimmed.into(),
+            radix,
+            shift,
+        }
     }
 
-    // No trailing zero remains, so at least one of 2^k and 5^k survives
-    // intact in the denominator. A fitting numerator has at most 39 digits
-    // after division by a factor of 10^k.
-    let k = shift.unsigned_abs();
-    if k >= 128 || trimmed.len() > 39 + k as usize {
-        return Err(limit());
-    }
-    let mut digits: Vec<_> = trimmed.bytes().map(|b| b - b'0').collect();
-    let mut denominator = 1u128;
-    for divisor in [2, 5] {
-        let mut power = k as u32;
-        while power > 0 && digits[digits.len() - 1] % divisor == 0 {
-            let mut carry = 0;
-            for digit in &mut digits {
-                let n = 10 * carry + *digit;
-                *digit = n / divisor;
-                carry = n % divisor;
-            }
-            power -= 1;
+    // A fixed-width target can reject an out-of-range exponent immediately.
+    fn word(&self, ty: Id) -> Result<u32> {
+        let overflow = || {
+            Diagnostic::new(
+                0..0,
+                if ty == U8 {
+                    "literal exceeds U8"
+                } else {
+                    "literal exceeds U32"
+                },
+            )
+        };
+        let n = u32::from_str_radix(&self.digits, self.radix).map_err(|_| overflow())?;
+        let power = u32::try_from(self.shift).map_err(|_| overflow())?;
+        let value = 10u32
+            .checked_pow(power)
+            .and_then(|factor| n.checked_mul(factor))
+            .ok_or_else(overflow)?;
+        if ty == U8 && value > u8::MAX.into() {
+            return Err(overflow());
         }
-        let factor = u128::from(divisor).checked_pow(power).ok_or_else(limit)?;
-        denominator = denominator.checked_mul(factor).ok_or_else(limit)?;
+        Ok(value)
     }
-    let numerator = digits
-        .into_iter()
-        .try_fold(0u128, |n, digit| {
-            n.checked_mul(10)?.checked_add(u128::from(digit))
-        })
-        .ok_or_else(limit)?;
-    Ok((numerator, denominator))
+
+    fn fraction(self, k: &mut Kernel) -> Result<(Nat, Nat)> {
+        if self.shift >= 0 {
+            let n = Nat::digits(k, &self.digits, self.radix, self.shift as u64)?;
+            return Ok((n, Nat::Small(1)));
+        }
+        // With trailing zeros removed, at most one prime divides the
+        // numerator. Cancel before constructing either large magnitude.
+        let scale = self.shift.unsigned_abs();
+        let mut digits = self.digits.into_bytes();
+        let (mut twos, mut fives) = (scale, scale);
+        for (divisor, power) in [(2, &mut twos), (5, &mut fives)] {
+            while *power > 0 && (digits[digits.len() - 1] - b'0').is_multiple_of(divisor) {
+                k.spend(digits.len())?;
+                let mut carry = 0;
+                for digit in &mut digits {
+                    let n = 10 * carry + (*digit - b'0');
+                    *digit = b'0' + n / divisor;
+                    carry = n % divisor;
+                }
+                *power -= 1;
+            }
+        }
+        let d = Nat::denominator(k, twos, fives)?;
+        let n = Nat::digits(k, core::str::from_utf8(&digits).unwrap(), 10, 0)?;
+        Ok((n, d))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fraction(text: &str) -> Result<(u128, u128)> {
+        let mut kernel = Kernel::new(crate::Limits::default())?;
+        let (n, d) = Numeral::parse(text).fraction(&mut kernel)?;
+        Ok((n.as_u128().unwrap(), d.as_u128().unwrap()))
+    }
 
     #[test]
     fn decimal_grid_preserves_magnitude_and_removes_common_factors() {
@@ -235,7 +271,7 @@ mod tests {
             let denominator = 10u128.pow(scale);
             for coefficient in 0..=1000 {
                 let text = format!("{coefficient}e-{scale}");
-                let (p, q) = fraction(&text, false).unwrap();
+                let (p, q) = fraction(&text).unwrap();
                 assert_eq!(p * denominator, q * coefficient, "{text}");
                 assert!(q > 0);
                 for factor in [2, 5] {
@@ -246,29 +282,23 @@ mod tests {
     }
 
     #[test]
-    fn reduce_before_applying_limits() {
+    fn reduce_before_building_the_denominator() {
+        assert_eq!(fraction("0.000e999999999999999999999999").unwrap(), (0, 1));
+        assert_eq!(fraction("5e-39").unwrap(), (1, 2 * 10u128.pow(38)));
         assert_eq!(
-            fraction("0.000e999999999999999999999999", false).unwrap(),
-            (0, 1)
-        );
-        assert_eq!(fraction("5e-39", false).unwrap(), (1, 2 * 10u128.pow(38)));
-        assert_eq!(
-            fraction("3402823669209384634633746074317682114550e-1", true).unwrap(),
+            fraction("3402823669209384634633746074317682114550e-1").unwrap(),
             (u128::MAX, 1)
         );
         assert_eq!(
-            fraction("1701411834604692317316873037158841057275e-1", false).unwrap(),
+            fraction("1701411834604692317316873037158841057275e-1").unwrap(),
             (u128::MAX, 2)
         );
         for src in [
-            "1e-39",
+            "1e-4294967296",
             "1e-99999999999999999999999",
             "1e+99999999999999999999999",
         ] {
-            assert_eq!(
-                fraction(src, false).unwrap_err().kind,
-                crate::ErrorKind::Limit
-            );
+            assert_eq!(fraction(src).unwrap_err().kind, crate::ErrorKind::Limit);
         }
     }
 }

@@ -179,7 +179,7 @@ impl Comparison {
                     continue 'field;
                 }
             }
-            let name = Symbol::Nat(i as u128);
+            let name = Symbol::Nat(Nat::Small(i as u128));
             row.push(Field {
                 name: name.clone(),
                 var,
@@ -197,7 +197,7 @@ impl Comparison {
         let observer = view.observer(k, key, ty, selected, fallback)?;
         let (from, to) = self.observe(k, observer)?;
         for field in row.iter().rev() {
-            let Symbol::Nat(i) = field.name else {
+            let Symbol::Nat(Nat::Small(i)) = field.name else {
                 unreachable!()
             };
             let i = i as usize;

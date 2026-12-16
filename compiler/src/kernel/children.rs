@@ -155,7 +155,10 @@ impl Reduction {
                 Task::Visit(Children::Leaf(Item { value, ty })) => {
                     // Recursion visits every predecessor. Reject an impossible
                     // budget before expanding a compact integer into frames.
-                    if let Node::Natural(n) = *k.get(value) {
+                    if let Node::Natural(n) = k.get(value) {
+                        let Some(n) = n.as_u128() else {
+                            return Err(Diagnostic::limit("checking step limit exceeded"));
+                        };
                         if n > k.remaining as u128 {
                             return Err(Diagnostic::limit("checking step limit exceeded"));
                         }

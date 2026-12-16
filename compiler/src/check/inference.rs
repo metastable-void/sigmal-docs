@@ -405,8 +405,8 @@ impl<'a> Call<'a> {
         use Node::*;
         match (k.get(a).clone(), k.get(b).clone()) {
             (Sort(x), Sort(y)) | (Next(x), Next(y)) => self.constrain(k, env, x, y, d),
-            (Next(x), Natural(n)) | (Natural(n), Next(x)) if n > 0 => {
-                let y = k.natural(n - 1)?;
+            (Next(x), Natural(n)) | (Natural(n), Next(x)) if !matches!(n, Nat::Small(0)) => {
+                let y = k.predecessor(n)?;
                 self.constrain(k, env, x, y, d)
             }
             (

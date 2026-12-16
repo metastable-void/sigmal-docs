@@ -374,6 +374,24 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/rational-add.sigmal
 
 The resulting function contains two word additions. Try changing `0.016` to `0.008`. The reduced fraction becomes 1/125, so the function adds one.
 
+### Using a natural larger than a machine word
+
+The [wide natural example](../examples/wide-naturals.sigmal) computes 2¹²⁸ by taking the successor of 2¹²⁸ − 1. It uses that value as a universe level and as a field key.
+
+```sigmal
+{{#include ../examples/wide-naturals.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir answer 0 < book/src/examples/wide-naturals.sigmal
+```
+
+The outer projection spells 2¹²⁸ in decimal. The inner one uses the denominator of 5 × 10⁻⁴⁰ in lowest terms, which is 2 × 10³⁹. Both keys resolve during checking. The exported function returns the single word `42`. Changing `5e-40` to `5e-41` leaves the inner projection looking for a field that no longer exists.
+
+The checker stores small naturals inline and shares the bytes of larger values. It charges work on large numbers against the checking step budget. A single match can inspect the predecessor of 2¹²⁸. A structural recursion that visits every predecessor exceeds the default budget. The same representation holds the payload of either `Int` constructor and the components of a reduced `Rat`. Machine integers keep their declared range. For example, `n : .machine.U32 = 1e39;` fails the range check.
+
+For a closed natural, Rust’s `Checked::nat_le_bytes()` returns its shortest unsigned little-endian encoding. Zero gives `Some(vec![])`. A result of another type gives `None`. The convenience method `as_nat()` returns `Some(n)` only for naturals that fit in a `u128`.
+
 ## Folding a vector of runtime arguments
 
 The [two-word example](../examples/fold-digits.sigmal) builds a vector of length two and combines its entries from left to right. It imports the [left fold](../examples/fold-left.sigmal) and the [vector family](../examples/vector-family.sigmal) as separate compile units.
@@ -395,24 +413,28 @@ Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulat
 
 ## Binding constructor fields together
 
-The following match needs both fields of `Mk`. The flag tells the checker whether to compute the successor of `n`.
+The following match needs both fields of `Mk`. The flag tells the checker whether to run `advance`, which visits every predecessor of `n` to compute its successor.
 
 ```sigmal
 &{ Nat; Bool; } = .std.core.prelude;
+advance = \ (n : Nat) -> Nat = ^ n {
+    Zero => 1;
+    S(k) => Nat.S (advance k);
+};
 Pair = #{ Mk(n : Nat)(b : Bool); };
 read = \ (p : Pair) -> Nat = ^ p {
-    Mk(n, b) => ^ b { True => 0; False => Nat.S n; };
+    Mk(n, b) => ^ b { True => 0; False => advance n; };
 };
 read (Pair.Mk 340282366920938463463374607431768211455 Bool.True)
 ```
 
-The result is `0`. The integer is 2¹²⁸ − 1, the largest natural number the prototype can represent. With `Bool.True`, the checker can select the zero branch as soon as it substitutes the two fields. It never computes the successor. Replace `Bool.True` with `Bool.False` and the checker reports a representation limit. Using `41` and `Bool.False` gives `42`.
+The result is `0`. With `Bool.True`, the checker can select the zero branch as soon as it substitutes the two fields. It skips `advance`. Change the flag to `Bool.False` and the recursion on 2¹²⁸ − 1 exceeds the checking step budget. Using `41` and `Bool.False` gives `42`.
 
 The [test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/naturals.rs) covers both a direct match and a match inside a function. The checker still checks the types of both arms. When the flag sits inside another constructor, the inner match can use it before computing the successor. In a recursive match, the arm receives the induction hypotheses along with the fields.
 
 Two matches can share a calculation even when they use different names for their fields. The checker records which values it substituted. Before reusing a result under a different substitution, it checks that every free variable in the calculation still has the same value. The [regression test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.rs) doubles `1` through 23 pairs of matches and gets `8,388,608`.
 
-Ordinary curried calls still take one argument at a time. A function taking `n` first and `b` second can reach the 128-bit limit while processing the first argument, before it receives `Bool.True`.
+Ordinary curried calls still take one argument at a time. A function taking `n` first and `b` second can exhaust its step budget while processing the first argument, before it receives `Bool.True`.
 
 ## Recursing through fields and functions
 
@@ -634,10 +656,13 @@ In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`,
 | Rust query | C tag | Key bytes in C |
 | --- | --- | --- |
 | `Lookup::Text` | `SIGMAL_LOOKUP_TEXT` | UTF-8, including embedded zeros |
-| `Lookup::Nat` | `SIGMAL_LOOKUP_NAT` | Shortest unsigned little-endian encoding. Zero uses no bytes. The current checker accepts up to 128 bits. |
+| `Lookup::Nat(n)` | `SIGMAL_LOOKUP_NAT` | For `n` through `u128::MAX`, the shortest unsigned little-endian encoding. Zero uses no bytes. |
+| `Lookup::WideNat(bytes)` | `SIGMAL_LOOKUP_NAT` | Larger naturals use the same encoding. Rust and C receive at least 17 bytes, ending with a nonzero byte. |
 | `Lookup::Bytes` | `SIGMAL_LOOKUP_BYTES` | The original bytes |
 | `Lookup::Local` | `SIGMAL_LOOKUP_LOCAL` | The producer ID, empty for an anonymous entry |
 | `Lookup::Read` | `SIGMAL_LOOKUP_READ` | The selected ID |
+
+Handle both numeric cases in a Rust resolver. They represent the same kind of symbol. In either language, a byte string with the same bytes as a natural still selects a different key. [Symbol identity](core/symbols.md)
 
 For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol), the offset locates the `@` of the original introduction in the producer’s pinned source. A forwarding unit preserves that origin. Use this coordinate only within that snapshot. Reformatting can move the token while preserving the [site’s identity](core/symbols.md#identity-of-a-local-symbol). The C callback gets offset zero on all other queries.
 
@@ -1329,7 +1354,7 @@ The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice a
 
 Each of these functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
-The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
+The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. For each target the kernel compiles the [wide natural example](#using-a-natural-larger-than-a-machine-word) as the provider and compares its object bytes with those of [the direct definition](../examples/answer.sigmal). Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
 The kernel deliberately places byte vectors at odd addresses. The C caller [takes ownership](#keeping-or-borrowing-an-artifact) of the entry object and reuses it in several links. It checks the object's odd address and the linked image's alignment. A missing provider leaves a null handle. After a retry the caller releases the new result. While borrowing another image it starts two builds. The first returns the same bytes at a different address. The second reports a missing provider. The caller checks the original bytes again, then declines delivery with all further Rust allocations disabled. The first image and the entry must remain readable at their original addresses.
 
@@ -1384,7 +1409,7 @@ These limits describe this implementation. The [language specification](index.md
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
-| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
+| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. |
 | Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |

@@ -44,6 +44,7 @@ pub(super) unsafe fn fetch(
             let len = (u128::BITS - n.leading_zeros()).div_ceil(8) as usize;
             (1, &digits[..len], 0)
         }
+        Lookup::WideNat(digits) => (1, digits, 0),
         Lookup::Bytes(b) => (2, b, 0),
         Lookup::Local { producer, offset } => (3, producer.unwrap_or("").as_bytes(), offset),
         Lookup::Read(id) => (4, id.as_bytes(), 0),

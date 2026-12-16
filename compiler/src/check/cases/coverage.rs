@@ -128,7 +128,7 @@ impl Checker<'_> {
 fn exposed(k: &Kernel, id: Id) -> Option<(Id, bool)> {
     match *k.get(id) {
         Node::Constructor(BOOL, i) => Some((BOOL, i == bool_index(true))),
-        Node::Natural(n) => Some((NAT, n != 0)),
+        Node::Natural(ref n) => Some((NAT, !matches!(n, Nat::Small(0)))),
         Node::Next(_) => Some((NAT, true)),
         _ => None,
     }
@@ -149,20 +149,20 @@ fn peel(k: &mut Kernel, mut a: Id, mut b: Id) -> Result<(usize, Id, Id)> {
             if x == y {
                 return Ok((depth, a, b));
             }
-            let (x, y) = (*x, *y);
-            let common = x.min(y);
-            let count = usize::try_from(common)
-                .map_err(|_| Diagnostic::limit("checking step limit exceeded"))?;
+            let count = x
+                .min(y)
+                .as_u128()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| Diagnostic::limit("checking step limit exceeded"))?;
+            let (x, y) = (x.clone(), y.clone());
             k.spend(count)?;
-            return Ok((
-                depth + count,
-                k.natural(x - common)?,
-                k.natural(y - common)?,
-            ));
+            let x = x.remove(k, count)?;
+            let y = y.remove(k, count)?;
+            return Ok((depth + count, k.natural(x)?, k.natural(y)?));
         }
         let mut pred = |id| match *k.get(id) {
             Node::Next(p) => Ok(p),
-            Node::Natural(n) => k.natural(n - 1),
+            Node::Natural(ref n) => k.predecessor(n.clone()),
             _ => unreachable!(),
         };
         a = pred(a)?;
