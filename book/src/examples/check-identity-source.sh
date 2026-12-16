@@ -548,7 +548,8 @@ make = \ (f : Id ($ { 0 }) -> $ { 0 } -> &{} -> $ { 0 }) -> &{ T : $ { 0 }; i : 
     &{ i = &{}; U = &{}; Y = f &{} &{} i; T = U; };
 (make choose).i
 SIGMAL
-sed 's/Y = f &{} &{} i/Y = f \&{} U i/' computed-blank.sigmal > skipped-blank.sigmal
+sed 's/Y = f &{} &{} i/Y = f \&{} U i/' computed-blank.sigmal > named-blank.sigmal
+sed 's/U = &{};/U = (\\ (A : $ { 0 }) -> $ { 0 } = A) \&{};/' named-blank.sigmal > skipped-blank.sigmal
 sed 's/t : \$ { 0 }/t : $ { 1 }/' literal-before.sigmal > high-blank.sigmal
 cat > projected-blank.sigmal <<'SIGMAL'
 pick = \ (A : $ { 0 }) -> &{ use : A -> $ { 0 }; } =
@@ -604,6 +605,7 @@ record_case shadowBefore shadow-before.sigmal accepted emptyType
 record_case skipBefore skip-before.sigmal accepted emptyType
 record_case projectedBlank projected-blank.sigmal accepted emptyType
 read_record computedBlank computed-blank.sigmal
+read_record namedBlank named-blank.sigmal
 read_record skippedBlank skipped-blank.sigmal
 read_record highBlank high-blank.sigmal
 read_record badEmpty bad-empty-argument.sigmal
@@ -675,9 +677,26 @@ f = \ (x : &{}) -> $ { 0 } = &{ value : &{}; };
 r : &{ T : $ { 0 }; i : T; n : &{}; } = &{ i = &{ value = &{}; }; n = i.value; T = f n; };
 r.n
 SIGMAL
-cat > named-head.sigmal <<'SIGMAL'
-f = \ (t : $ { 0 }) (x : t) -> $ { 0 } = t;
-r : &{ T : $ { 0 }; i : T; U : $ { 0 }; n : T; } = &{ i = &{}; U = &{}; n = i; T = f U n; };
+named=$examples/named-argument.sigmal
+sed 's/U : \$ { 0 }/U : \&{}/; s/^r\.i$/\&{}/' "$named" > wrong-named.sigmal
+cat > copied-arguments.sigmal <<'SIGMAL'
+f = \ (u : &{}) (x : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; u : &{}; v : &{}; n : T; } = &{
+    i = &{};
+    u = &{};
+    v = u;
+    n = i;
+    T = f v n;
+};
+r.i
+SIGMAL
+cat > under-binder.sigmal <<'SIGMAL'
+f = \ (g : $ { 0 } -> $ { 0 }) (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; U : $ { 0 }; } = &{
+    i = &{};
+    U = &{};
+    T = f (\ (x : $ { 0 }) -> $ { 0 } = U) i;
+};
 r.i
 SIGMAL
 record_case interfaceAlias "$alias" accepted '(C.U 0)'
@@ -690,7 +709,10 @@ read_record clash clash.sigmal
 read_record aliasConflict alias-conflict.sigmal
 read_record unrelated unrelated.sigmal
 read_record aliasProjection alias-projection.sigmal
-read_record namedHead named-head.sigmal
+record_case namedHead "$named" accepted emptyType
+record_case copiedArguments copied-arguments.sigmal accepted '(C.U 0)'
+read_record wrongNamed wrong-named.sigmal
+read_record underBinder under-binder.sigmal
 # The inferred type of r.i must expose a record before the second lookup.
 projected=$examples/selector-projection.sigmal
 sed 's/^r\.i\.X$/r.i.other/' "$projected" > selector-absent.sigmal
@@ -812,6 +834,12 @@ cat >> SourceRun.agda <<'AGDA'
   sort-test-complete : check 10 computedBlank emptyType ≡ ready accepted
   sort-test-complete = refl
 
+  named-needs-reduction : check 0 namedBlank emptyType ≡ unfinished
+  named-needs-reduction = refl
+
+  named-reduced : check 10 namedBlank emptyType ≡ ready accepted
+  named-reduced = refl
+
   skipped-before-reduction : check 0 skippedBlank emptyType ≡ unavailable
   skipped-before-reduction = refl
 
@@ -863,8 +891,11 @@ cat >> SourceRun.agda <<'AGDA'
   alias-projection : check 8 aliasProjection emptyType ≡ unavailable
   alias-projection = refl
 
-  named-head : check 8 namedHead emptyType ≡ unavailable
-  named-head = refl
+  declared-as-value : check 8 wrongNamed emptyType ≡ invalid
+  declared-as-value = refl
+
+  keep-binder-scope : check 8 underBinder emptyType ≡ unavailable
+  keep-binder-scope = refl
 
   -- The same reduction budget applies before both successful and failed lookups.
   before-row : check 4 computedRow (C.U 0) ≡ ready pending

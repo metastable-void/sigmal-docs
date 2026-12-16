@@ -1110,7 +1110,7 @@ The [source replay](../../examples/RecordSource.agda) searches later initializer
 
 | Later expression | What supplies the domain of `i`? |
 | --- | --- |
-| `choose U i x` | `choose U`, if `U` is already in scope |
+| `choose U i x` | `choose U` if `U` is in scope, or [its expansion](#when-an-argument-names-a-later-field) if a later field supplies `&{}`. |
 | `choose &{} &{} i` | `choose &{} &{}`, after [checking both earlier arguments](#when-an-earlier-argument-is-an-empty-record). |
 | `choose i i` | `choose` at the first argument. The second argument must also check. |
 | `(pack i).A` | `pack`. The search follows the receiver of the projection. |
@@ -1118,7 +1118,7 @@ The [source replay](../../examples/RecordSource.agda) searches later initializer
 
 The [scope proof](../../examples/InitializerScope.agda) explains why the first usable call suffices. If the later initializers check, the value bound to `i` must have the selected domain as its type, up to conversion. The proof follows the search across intervening fields and substitutes away their local definitions. It also covers lookups that have already skipped fields of an outer record.
 
-If the selected expression cannot have a function type in the earlier scope, the replay rejects the call. Running out of reductions on a candidate whose arguments are in scope gives `unfinished` and stops the search, even if a later call could supply a domain.
+If the selected expression cannot have a function type in the earlier scope, the replay rejects the call. Running out of reductions on a candidate the replay can reconstruct gives `unfinished` and stops the search, even if a later call could supply a domain.
 
 The replay checks every initializer in written order and then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
 
@@ -1136,8 +1136,6 @@ Neither reading of `&{}` contains a free variable. The [scope proof](../../examp
 
 The replay still checks each argument against its parameter type. At `$ { 1 }`, the checker reads `&{}` as a type and rejects it because the empty record type lives in `$ { 0 }`. At a function type, the checker reads `&{}` as a value and rejects it because that value cannot serve as a function.
 
-In `f &{} U i`, suppose the record binds `U` after `i`. No amount of reduction can bring `U` into scope before `i`. The search skips this call even if it ran out of reductions while reading `&{}`. [Tests with two reduction budgets](../../examples/check-identity-source.sh)
-
 #### When a call uses an alias
 
 An interface can use the same type for both input and output. In [this example](../../examples/field-alias.sigmal), the call to `kindOf` mentions only `Output`. It still tells the checker how to read `Input = &{}`.
@@ -1148,11 +1146,27 @@ An interface can use the same type for both input and output. In [this example](
 
 The parameter of `kindOf` requires `Output : $ { 0 }`. Since `Output = Input`, the initializer of `Input` must supply a type. The call returns `$ { 0 }`, which is the required `kind` of both fields. Remove the annotation on `api` and `Input` finishes first as an empty record value. The call then fails.
 
-The [replay](../../examples/RecordSource.agda) tracks the binding of the field it is checking. It adds a later binding only when its entire initializer is a reference to a tracked binding. With `n = i; m = n; T = f m;`, the domain of `f` therefore constrains `i`. An unrelated field between those bindings leaves the chain intact. A projection such as `n = i.value;` can have a different type from `i` and adds no alias.
+The [replay](../../examples/RecordSource.agda) recognizes a later binding as an alias of the field it is checking only when the initializer is a bare reference to that field or another alias. With `n = i; m = n; T = f m;`, the domain of `f` therefore constrains `i`. An unrelated field between those bindings leaves the chain intact. A projection such as `n = i.value;` can have a different type from `i` and adds no alias.
 
 The [proof](../../examples/InitializerScope.agda) substitutes the checked local definitions into the call, starting with the most recent binding. In `f m`, replacing `m` gives `f n`, then `f i`, and finally `f` applied to the initializer of `i`. The argument must have the domain of `f` up to conversion. The replay keeps each local definition and checks the corresponding field against the declared type. The separate [ownership check](../owned-fields.md#borrowing-in-a-record-initializer) accounts for each use in written order.
 
-The search skips calls inside lambdas and inside the fields of a literal. It can use a lambda as a whole argument when the reader has already resolved its body to a core term. It cannot yet use `f &{ A = &{}; } i` to constrain `i`. In `U = &{}; n = i; T = f U n;` the replay can follow `n` to `i`, but `U` is still out of scope before `i`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
+#### When an argument names a later field
+
+In [this unit](../../examples/named-argument.sigmal), the call `f U n` determines how to read `i = &{}`. The record binds both `U` and `n` after `i`.
+
+```sigmal
+{{#include ../../examples/named-argument.sigmal}}
+```
+
+The second argument `n` is an alias of `i`. The first argument `U` has its own initializer, `&{}`. The parameter `A : $ { 0 }` requires `U` to supply the empty record type. Substituting that type for `A` gives `x` the empty record type, so `i` must supply the empty record value. The inferred type of `i` contains no reference to `U`. The emitted bindings stay in the order `i`, `U`, `n`, `T`.
+
+The replay follows bare references back to `i` or to a separate `&{}` bound after `i`. It uses this information only for whole arguments. It still checks the actual binding of `U` and the original call. Change the declaration to `U : &{};` and `U` supplies a value. The first argument then fails, even if the unit ignores `r`.
+
+The [source tests](../../examples/check-identity-source.sh) check `f &{} U i` with a first parameter whose type needs reduction. With `U = &{};`, a budget of zero gives `unfinished` and a budget of ten suffices to check the unit. With `U = (\ (A : $ { 0 }) -> $ { 0 } = A) &{};`, the replay cannot yet reconstruct `U`. It skips that call at both budgets.
+
+A chain that crosses the binding of `i` still needs work. With `U = &{}; i = &{}; V = U;`, the replay can use `f U i` because `U` is already in scope. It cannot yet use `f V i`, even though substituting `U` for `V` would give the same call.
+
+The search also skips calls inside lambdas and inside the fields of a literal. It can use a lambda as a whole argument when the reader has already resolved its body to a core term. It cannot yet use `f &{ A = &{}; } i` to constrain `i`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
 
 #### Projecting through a computed field type
 

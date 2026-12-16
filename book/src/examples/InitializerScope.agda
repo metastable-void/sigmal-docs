@@ -4,7 +4,7 @@ module InitializerScope where
 
 open import FamilyConstructors using (Result; ready; unavailable; invalid; unfinished; _>>=_)
 open import Agda.Builtin.Bool using (true; false)
-open import Agda.Builtin.Maybe using (just)
+open import Agda.Builtin.Maybe using (just; nothing)
 open import RawTerms true
 open import Agda.Builtin.Sigma using (_,_)
 open import RawEquality true using (yes; no; incomplete)
@@ -12,8 +12,9 @@ open import RawConversion true using (both; Empty; stop)
 open import RecordHeads using (sort; fixed)
 import NestedHeads as Heads
 open import RecordSource using (Partial; here; push; lift; instantiate; arguments; nextDomain;
-  Aliases; extend; current; entry; caller; build; inline; search; Expression; atom; call; projected; supplied; scoped;
-  Nested; run; prefix; elaborate; emptyCall; EmptyForm; asType; asValue;
+  Mark; target; emptyRef; unmarked; emptyField; namedEmpty; Aliases; extend; current; entry; caller;
+  build; inline; search; Expression; atom; call; projected; supplied; scoped; Nested;
+  run; prefix; elaborate; emptyCall; EmptyForm; asType; asValue;
   blank; emptyAt; emptyArgument; expectedField; initializers; laterDomain; Entries; consEntry)
 import RecordSource as Source
 open import NestedChecking using (module Run; argumentBy; byKey; callParts;
@@ -144,9 +145,15 @@ collapse {t = t} {T} (more {θ = θ} {v = v} m) (local✓ d _ x) p
 ... | q rewrite subSub θ (single v) (consSub (sub θ v) θ) (at-slot θ v) t
               | subSub θ (single v) (consSub (sub θ v) θ) (at-slot θ v) T = q
 
--- Every reference marked as an alias expands to the same initializer.
+-- A marked name expands to the original initializer or to one of the
+-- two readings of &{}. The mark alone never picks a reading.
+data Meaning (v : Term) : Mark → Term → Set where
+  same : Meaning v target v
+  isBlank : ∀ c → Meaning v emptyRef (blank c)
+  unknown : ∀ {t} → Meaning v unmarked t
+
 Known : Sub → Partial → Aliases → Term → Set
-Known θ τ aliases v = ∀ j {x} → aliases j ≡ true → τ j ≡ ready x → sub θ x ≡ v
+Known θ τ aliases v = ∀ j {x} → τ j ≡ ready x → Meaning v (aliases j) (sub θ x)
 
 data Site (Γ Δ : Context) (σ τ : Partial) (aliases : Aliases) (v : Term) : Set where
   site : ∀ {ρ θ} → Later Γ Δ ρ θ → RestoresSlots ρ σ τ → Known θ τ aliases v →
@@ -154,19 +161,27 @@ data Site (Γ Δ : Context) (σ τ : Partial) (aliases : Aliases) (v : Term) : S
 
 first : ∀ {Γ ρ σ τ A v} → RestoresSlots ρ σ τ →
         Site Γ (local Γ A v) (push unavailable σ) (lift inner σ) current v
-first {v = v} ok = site (more initial) (skip (restart ok))
-  λ { zero _ refl → subId var (λ _ → refl) v ; (suc _) () }
+first {σ = σ} {v = v} ok = site (more initial) (skip (restart ok)) start′
+  where
+    start′ : Known (consSub (sub var v) var) (lift inner σ) current v
+    start′ zero refl rewrite subId var (λ _ → refl) v = same
+    start′ (suc _) _ = unknown
 
 reference : ∀ {Δ θ τ aliases v b t} {d : Valid Δ} → Known θ τ aliases v →
-            ∀ e exp → extend aliases e 0 ≡ true → entry τ b d e exp ≡ ready t → sub θ t ≡ v
+            ∀ e exp → entry τ b d e exp ≡ ready t →
+            Meaning v (extend aliases e 0) (sub θ t)
 reference k (build (atom (var j))) _ = k j
-reference k (build (atom (node _ _))) _ ()
-reference k (build (call _ _)) _ ()
-reference k (build (projected _ _)) _ ()
-reference k (build (emptyCall _)) _ ()
-reference k (build (supplied _ _)) _ ()
-reference k (build (scoped _)) _ ()
-reference k (inline _) _ ()
+reference k (build (atom (node _ _))) _ _ = unknown
+reference k (build (call _ _)) _ _ = unknown
+reference k (build (projected _ _)) _ _ = unknown
+reference k (build (emptyCall _)) _ _ = unknown
+reference k (build (supplied _ _)) _ _ = unknown
+reference k (build (scoped _)) _ _ = unknown
+reference k (inline _) _ _ = unknown
+reference k emptyField (ready nothing) refl = isBlank asValue
+reference {b = b} {d = d} k emptyField (ready (just A)) q with emptyAt b d A | q
+... | ready asType | refl = isBlank asType
+... | ready asValue | refl = isBlank asValue
 
 next : ∀ {Γ Δ σ τ aliases A v b t} (d : Valid Δ) → Site Γ Δ σ τ aliases v →
        ∀ e exp → entry τ b d e exp ≡ ready t →
@@ -175,9 +190,9 @@ next {τ = τ} {aliases} {v = v} {b} {t} d (site {θ = θ} m ok k) e exp eq =
   site (more m) (skip ok) after
   where
     after : Known (consSub (sub θ t) θ) (lift inner τ) (extend aliases e) v
-    after zero mark refl = reference {b = b} {d = d} k e exp mark eq
-    after (suc j) mark q with τ j in lookup | q
-    ... | ready x | refl = subRen (consSub (sub θ t) θ) suc θ (λ _ → refl) x ∙ k j mark lookup
+    after zero refl = reference {b = b} {d = d} k e exp eq
+    after (suc j) q with τ j in lookup | q
+    ... | ready x | refl rewrite subRen (consSub (sub θ t) θ) suc θ (λ _ → refl) x = k j lookup
 
 absurd : ∀ {A : Set} → Empty → A
 absurd ()
@@ -262,23 +277,42 @@ restore-empty b g f c p with nextDomain b g f | forced b g p
 -- Compare the candidate with the checked call after substituting local
 -- definitions. At a raw leaf, undo cancels the shift past those locals.
 module Search {Γ Δ ρ θ σ τ} (b : Nat) (g : Valid Γ)
-              (m : Later Γ Δ ρ θ) (ok : RestoresSlots ρ σ τ) where
-  read = run prefix b (ready g) σ
+              (m : Later Γ Δ ρ θ) (ok : RestoresSlots ρ σ τ)
+              {v} (aliases : Aliases) (known : Known θ τ aliases v) where
+  read = run (prefix aliases) b (ready g) σ
+
+  named : ∀ {e x} → Shape τ e x → namedEmpty (prefix aliases) e ≡ true →
+          Meaning v emptyRef (sub θ x)
+  named (leaf {var j} eq) q with aliases j | known j eq | q
+  ... | emptyRef | p | refl = p
+  named (leaf {node _ _} _) ()
+  named (apply _ _) ()
+  named (project′ _) ()
+  named (empty _ _) ()
+  named (supply _) ()
+  named scope ()
+
+  check-blank : ∀ {x T} f → Meaning v emptyRef x → Γ ⊢ App f x ∶ T →
+                Rebuilt (App f x) (Source.applyEmpty b (ready g) (ready f))
+  check-blank f (isBlank c) p = restore-empty b g f c p
 
   restored : ∀ {e t T} → Shape τ e t → Γ ⊢ sub θ t ∶ T → Rebuilt (sub θ t) (read e)
   restored (leaf {t} eq) p with instantiate τ t | instantiate σ t | term ok t | eq
   ... | _ | _ | missing | refl = absent
   ... | _ | _ | kept u | refl rewrite subRen θ ρ var (undo m) u | subId var (λ _ → refl) u = exact u
   restored (apply {e} {u} l r) p
-    with read e | restored l (Applied.operator (callParts p))
-       | read u | restored r (Applied.operand′ (callParts p))
-  ... | _ | absent | _ | _ = absent
-  ... | _ | pending | _ | absent = absent
-  ... | _ | pending | _ | pending = pending
-  ... | _ | pending | _ | exact _ = pending
-  ... | _ | exact _ | _ | absent = absent
-  ... | _ | exact _ | _ | pending = pending
-  ... | _ | exact h | _ | exact a = exact (App h a)
+    with namedEmpty (prefix aliases) u in kind | read e | restored l (Applied.operator (callParts p))
+  ... | true | _ | absent = absent
+  ... | true | _ | pending = pending
+  ... | true | _ | exact f = check-blank f (named r kind) p
+  ... | false | _ | hit with read u | restored r (Applied.operand′ (callParts p)) | hit
+  ...   | _ | _ | absent = absent
+  ...   | _ | absent | pending = absent
+  ...   | _ | pending | pending = pending
+  ...   | _ | exact _ | pending = pending
+  ...   | _ | absent | exact _ = absent
+  ...   | _ | pending | exact _ = pending
+  ...   | _ | exact a | exact h = exact (App h a)
   restored (project′ {k} {e} l) p with RecordRules.receiver p
   ... | _ , rec with read e | restored l rec
   ...   | _ | absent = absent
@@ -293,8 +327,8 @@ module Search {Γ Δ ρ θ σ τ} (b : Nat) (g : Valid Γ)
   restored (supply _) _ = absent
   restored scope _ = absent
 
-  -- The marked argument becomes the original value under substitution.
-  module Find {v} (aliases : Aliases) (known : Known θ τ aliases v) where
+  -- Substituting at a target reference recovers the original initializer.
+  module Find where
     Require : Result Term → Set
     Require f = Demand Γ v (f >>= nextDomain b g)
 
@@ -305,16 +339,17 @@ module Search {Γ Δ ρ θ σ τ} (b : Nat) (g : Valid Γ)
     none _ = skipped
 
     use : ∀ {f T e} → Shape τ e f → ∀ x → Γ ⊢ App (sub θ f) (sub θ x) ∶ T → Parent (sub θ x) (read e)
-    use {e = e} shape x p same with read e | restored shape (Applied.operator (callParts p))
+    use {e = e} shape x p eq with read e | restored shape (Applied.operator (callParts p))
     ... | _ | absent = skipped
     ... | _ | pending = waiting
-    ... | _ | exact h rewrite same = forced b g p
+    ... | _ | exact h rewrite eq = forced b g p
 
     found : ∀ {e t f T} → Shape τ e t → Γ ⊢ sub θ t ∶ T → Parent (sub θ t) f →
             Require (search b g σ aliases f e)
-    found (leaf {var j} eq) p parent with aliases j in mark
-    ... | false = skipped
-    ... | true = parent (known j mark eq)
+    found (leaf {var j} eq) p parent with aliases j | known j eq
+    ... | unmarked | _ = skipped
+    ... | emptyRef | _ = skipped
+    ... | target | same = parent refl
     found (leaf {node _ _} _) _ _ = skipped
     found (apply {e} {a = x} l r) p _
       with search b g σ aliases unavailable e | found {f = unavailable} l (Applied.operator (callParts p)) none
@@ -335,6 +370,7 @@ one-entry {aliases = aliases} b g c d (site m ok known) (build e) exp eq x =
   F.found {f = unavailable} (made c d e eq) (collapse m d x) F.none
   where module F = Search.Find b g m ok aliases known
 one-entry b g c d at (inline _) exp eq x = skipped
+one-entry b g c d at emptyField exp eq x = skipped
 
 -- Follow the actual successful initializer checks, even if they used
 -- a different reduction budget from the search.
@@ -374,7 +410,7 @@ field-demand b g c x ok row prev ks vs done =
 -- ordinary application exactly as the general literal builder made it.
 same-argument : ∀ {Γ} b (g : Valid Γ) σ f →
                 run elaborate b (ready g) σ (emptyCall f) ≡
-                run elaborate b (ready g) σ (supplied f (Source.nested [] Source.end))
+                run elaborate b (ready g) σ (supplied f (Source.makeLiteral [] Source.end))
 same-argument b g σ f with run elaborate b (ready g) σ f
 ... | unavailable = refl
 ... | invalid = refl
@@ -388,6 +424,16 @@ same-argument b g σ f with run elaborate b (ready g) σ f
 ...     | invalid = refl
 ...     | unfinished = refl
 ...     | ready _ = refl
+
+-- An empty field keeps its ordinary reading, including when there is
+-- no expected type. Only the search distinguishes this entry.
+same-field : ∀ {Γ} b (g : Valid Γ) σ exp →
+             entry σ b g emptyField exp ≡ entry σ b g (inline (Source.makeLiteral [] Source.end)) exp
+same-field b g σ (ready nothing) = refl
+same-field b g σ (ready (just A)) = refl
+same-field b g σ unavailable = refl
+same-field b g σ unfinished = refl
+same-field b g σ invalid = refl
 
 -- In the shadowing test the lambda's parameter stays at index zero.
 -- Skipping i and f moves kind from index three to index one.
@@ -404,6 +450,6 @@ module Shadow where
                 run elaborate 8 (ready g) σ (Source.under h (finish body))
   same-lambda = refl
 
-  shadow : run prefix 8 (ready g) σ (finish (abstraction h body)) ≡
+  shadow : run (prefix current) 8 (ready g) σ (finish (abstraction h body)) ≡
            ready (abstraction h (App (var 1) (var 0)))
   shadow = refl

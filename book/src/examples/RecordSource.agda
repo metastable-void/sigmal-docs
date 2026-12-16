@@ -97,8 +97,21 @@ emptyAt b g A with Run.formationOf b g (Run.infer b g A)
 ...   | yes _ = ready asType
 ...   | no _ = ready asValue
 
+-- Track only what a bare name can tell us in an argument position.
+data Mark : Set where
+  target emptyRef unmarked : Mark
+
+Aliases = Nat → Mark
+
 data Mode : Set where
-  prefix elaborate : Mode
+  prefix : Aliases → Mode
+  elaborate : Mode
+
+namedEmpty : Mode → Expression → Bool
+namedEmpty (prefix names) (atom (var j)) with names j
+... | emptyRef = true
+... | _ = false
+namedEmpty _ _ = false
 
 emptyArgument : ∀ {Γ} → Nat → Valid Γ → Term → Result EmptyForm
 emptyArgument b g f = nextDomain b g f >>= emptyAt b g
@@ -109,21 +122,28 @@ applyParts : Mode → Result Term → Result Term → Result Term
 applyParts _ unavailable _ = unavailable
 applyParts _ unfinished unavailable = unavailable
 applyParts _ unfinished _ = unfinished
-applyParts prefix invalid unavailable = unavailable
+applyParts (prefix _) invalid unavailable = unavailable
 applyParts _ invalid _ = invalid
 applyParts _ (ready f) arg = arg >>= λ a → ready (App f a)
+
+applyEmpty : ∀ {Γ} → Nat → Result (Valid Γ) → Result Term → Result Term
+applyEmpty b ctx head =
+  head >>= λ f → ctx >>= λ g → emptyArgument b g f >>= λ c → ready (App f (blank c))
+
+applyCall : ∀ {Γ} → Mode → Nat → Result (Valid Γ) → Bool → Result Term → Result Term → Result Term
+applyCall m b ctx true head _ = applyEmpty b ctx head
+applyCall m b ctx false head arg = applyParts m head arg
 
 -- Bindings already supply a checked context. A unit body can defer
 -- validation until it needs the domain of a literal argument.
 run : ∀ {Γ} → Mode → Nat → Result (Valid Γ) → Partial → Expression → Result Term
 run m b ctx ρ (atom t) = instantiate ρ t
-run m b ctx ρ (call fn arg) = applyParts m (run m b ctx ρ fn) (run m b ctx ρ arg)
+run m b ctx ρ (call fn arg) =
+  applyCall m b ctx (namedEmpty m arg) (run m b ctx ρ fn) (run m b ctx ρ arg)
 run m b ctx ρ (projected k source) = run m b ctx ρ source >>= λ r → ready (Get on k r)
-run m b ctx ρ (emptyCall head) =
-  run m b ctx ρ head >>= λ f → ctx >>= λ g →
-  emptyArgument b g f >>= λ c → ready (App f (blank c))
-run prefix _ _ _ (supplied _ _) = unavailable
-run prefix _ _ _ (scoped _) = unavailable
+run m b ctx ρ (emptyCall head) = applyEmpty b ctx (run m b ctx ρ head)
+run (prefix _) _ _ _ (supplied _ _) = unavailable
+run (prefix _) _ _ _ (scoped _) = unavailable
 run elaborate b ctx ρ (supplied head lit) =
   run elaborate b ctx ρ head >>= λ f → ctx >>= λ g → nextDomain b g f >>= λ A →
   lit ρ b g (just A) >>= λ a → ready (App f a)
@@ -147,6 +167,7 @@ assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
 data Entry : Set where
   build : Expression → Entry
   inline : Nested → Entry
+  emptyField : Entry
 
 data Entries : List Nat → Set where
   end : Entries []
@@ -156,7 +177,7 @@ _▹_ : ∀ {k ks} → Term → Entries ks → Entries (k ∷ ks)
 v ▹ vs = consEntry (build (finish v)) vs
 
 pattern _then_ f vs = consEntry (build f) vs
-pattern _within_ f vs = consEntry (inline f) vs
+pattern _within_ f vs = consEntry f vs
 infixr 8 _▹_ _then_ _within_
 
 -- A raw expression or call needs no expected field type. Force that
@@ -164,6 +185,9 @@ infixr 8 _▹_ _then_ _within_
 entry : ∀ {Γ} → Partial → Nat → Valid Γ → Entry → Result (Maybe Term) → Result Term
 entry ρ b g (build e) _ = run elaborate b (ready g) ρ e
 entry ρ b g (inline make) expected = expected >>= make ρ b g
+entry ρ b g emptyField expected = expected >>= λ where
+  nothing → ready (blank asValue)
+  (just A) → emptyAt b g A >>= λ c → ready (blank c)
 
 -- Skip the current initializer and any intervening entries in source order.
 later : ∀ {Γ ks} → Nat → Valid Γ → Nat → Entries ks → Partial → Result Term → Result Term
@@ -202,18 +226,17 @@ expectedRow b g (just A) with Run.formationOf b g (Run.infer b g A)
 ...   | incomplete _ = unfinished
 ...   | yes (Heads.declaration {R = R} _ _ _) = ready (just R)
 
--- Each marked index names the current field or a later field bound
--- directly to one of its names. Only a bare reference adds a name.
-Aliases = Nat → Bool
-
+-- The field being checked is always the target, even when it also
+-- contains &{}. Only a later bare reference copies an existing mark.
 current : Aliases
-current zero = true
-current (suc _) = false
+current zero = target
+current (suc _) = unmarked
 
 extend : Aliases → Entry → Aliases
 extend aliases _ (suc j) = aliases j
 extend aliases (build (atom (var j))) zero = aliases j
-extend _ _ zero = false
+extend aliases emptyField zero = emptyRef
+extend _ _ zero = unmarked
 
 -- At an argument, the candidate is the function applied to everything
 -- on its left. Nested calls supply their own candidates. A projection
@@ -224,10 +247,10 @@ x orElse _ = x
 
 search : ∀ {Γ} → Nat → Valid Γ → Partial → Aliases → Result Term → Expression → Result Term
 search b g ρ aliases f (atom (var j)) with aliases j
-... | true = f
-... | false = unavailable
+... | target = f
+... | _ = unavailable
 search b g ρ aliases _ (call fn arg) =
-  search b g ρ aliases unavailable fn orElse search b g ρ aliases (run prefix b (ready g) ρ fn) arg
+  search b g ρ aliases unavailable fn orElse search b g ρ aliases (run (prefix aliases) b (ready g) ρ fn) arg
 search b g ρ aliases _ (projected _ r) = search b g ρ aliases unavailable r
 search b g ρ aliases _ (emptyCall fn) = search b g ρ aliases unavailable fn
 search b g ρ aliases _ (supplied fn _) = search b g ρ aliases unavailable fn
@@ -236,6 +259,7 @@ search _ _ _ _ _ _ = unavailable
 caller : ∀ {Γ} → Nat → Valid Γ → Partial → Aliases → Entry → Result Term
 caller b g ρ aliases (build e) = search b g ρ aliases unavailable e
 caller _ _ _ _ (inline _) = unavailable
+caller _ _ _ _ emptyField = unavailable
 
 laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Aliases → Entries ks → Result Term
 laterDomain b g ρ aliases end = unavailable
@@ -302,9 +326,13 @@ literalAt : ∀ {Γ} → Partial → Nat → Valid Γ → Term → (ks : List Na
 literalAt ρ b g A [] end = emptyAt b g A >>= λ c → ready (blank c)
 literalAt ρ b g A (k ∷ ks) vs = assemble ρ b g (just A) (k ∷ ks) vs (λ _ → ready)
 
-nested : (ks : List Nat) → Entries ks → Nested
-nested ks vs ρ b g nothing = assemble ρ b g nothing ks vs (λ _ → ready)
-nested ks vs ρ b g (just A) = literalAt ρ b g A ks vs
+makeLiteral : (ks : List Nat) → Entries ks → Nested
+makeLiteral ks vs ρ b g nothing = assemble ρ b g nothing ks vs (λ _ → ready)
+makeLiteral ks vs ρ b g (just A) = literalAt ρ b g A ks vs
+
+nested : (ks : List Nat) → Entries ks → Entry
+nested [] end = emptyField
+nested (k ∷ ks) vs = inline (makeLiteral (k ∷ ks) vs)
 
 recordAt : Term → (ks : List Nat) → Entries ks → Partial → Body
 recordAt A ks vs ρ b Γ = validated b Γ >>= λ g → literalAt ρ b g A ks vs
@@ -318,7 +346,7 @@ synthesize ks vs rest b Γ =
 
 operand : Expression → (ks : List Nat) → Entries ks → Expression
 operand head [] end = emptyCall head
-operand head (k ∷ ks) vs = supplied head (nested (k ∷ ks) vs)
+operand head (k ∷ ks) vs = supplied head (makeLiteral (k ∷ ks) vs)
 
 -- The result annotation is in scope only after the last parameter.
 underResult : Header → (Term → Partial → Body) → Partial → Body
