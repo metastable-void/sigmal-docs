@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod coverage;
 mod transport;
+
+use coverage::Coverage;
+pub(super) use coverage::Patterns;
 
 use super::functions::{Definition, Hypothesis, Recursion};
 use super::*;
@@ -27,6 +31,7 @@ struct Branches<'a> {
     family: &'a Instance,
     subject: &'a Expr,
     ordered: Vec<Option<&'a Arm>>,
+    coverage: Coverage,
     definition: Option<&'a Definition>,
     env: &'a Env,
     expected: Option<Id>,
@@ -43,57 +48,6 @@ impl Checker<'_> {
             args,
             parameters,
         })
-    }
-
-    pub(super) fn pattern(
-        &mut self,
-        family: &Instance,
-        index: usize,
-        names: &[Option<String>],
-        scope: &mut Env,
-        defined: &mut BTreeSet<String>,
-        at: &Expr,
-    ) -> Result<Pattern> {
-        let mut constructor =
-            self.kernel
-                .constructor(family.head, index, &family.args[..family.parameters])?;
-        let mut vars = Vec::new();
-        for name in names {
-            let Node::Pi {
-                var,
-                domain,
-                result,
-            } = *self.kernel.get(constructor.ty)
-            else {
-                return Err(Diagnostic::new(
-                    at.span.clone(),
-                    "too many constructor field binders",
-                ));
-            };
-            let slot = scope.fresh_binder(self.kernel, domain)?;
-            if let Some(key) = name {
-                define(
-                    scope,
-                    defined,
-                    key,
-                    Item {
-                        value: slot,
-                        ty: domain,
-                    },
-                    &at.span,
-                )?;
-            }
-            constructor.value = self.kernel.apply(constructor.value, slot, 0)?;
-            constructor.ty = self.kernel.replace(result, var, slot, 0)?;
-            vars.push(slot);
-        }
-        if matches!(self.kernel.get(constructor.ty), Node::Pi { .. }) {
-            return Err(Diagnostic::new(
-                at.span.clone(),
-                "missing constructor field binder",
-            ));
-        }
-        Ok(Pattern { vars, constructor })
     }
 
     pub(super) fn abstract_fields(&mut self, pattern: Pattern, mut body: Id) -> Result<Id> {
@@ -324,15 +278,14 @@ impl Checker<'_> {
                 return Err(Diagnostic::new(arm.key.span.clone(), "duplicate match arm"));
             }
         }
-        if let Some(i) = ordered.iter().position(Option::is_none) {
-            return Err(Diagnostic::new(
-                subject.span.clone(),
-                format!(
-                    "missing match arm for {}",
-                    self.kernel.family(family.head)?.constructors[i].0
-                ),
-            ));
-        }
+        let coverage = self.coverage(
+            &family,
+            subject,
+            Patterns::Match {
+                arms: &ordered,
+                explicit_motive: motive.is_some(),
+            },
+        )?;
         let motive = motive
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
@@ -347,6 +300,7 @@ impl Checker<'_> {
             family: &family,
             subject,
             ordered,
+            coverage,
             definition: definition.as_ref(),
             env,
             expected,
@@ -411,6 +365,7 @@ impl Checker<'_> {
             family,
             subject,
             ref ordered,
+            ref coverage,
             definition,
             env,
             expected,
@@ -427,14 +382,15 @@ impl Checker<'_> {
         };
         let mut checked = Vec::with_capacity(ordered.len());
         let mut recursive = false;
-        for (index, arm) in ordered.iter().flatten().enumerate() {
+        for (index, arm) in ordered.iter().enumerate() {
+            let Some(arm) = arm else { continue };
             let mut scope = env.clone();
             if let Some(f) = definition {
                 scope.names.insert(f.name.clone(), f.marker);
             }
             let mut defined = BTreeSet::new();
-            let pattern = self.pattern(
-                family,
+            let pattern = coverage.bind(
+                self.kernel,
                 index,
                 &arm.binders,
                 &mut scope,
@@ -529,6 +485,12 @@ impl Checker<'_> {
                 "an empty match requires an expected type",
             )
         })?;
+        if coverage.index.is_some() {
+            // A concrete index cannot be a fold parameter or a variable
+            // carried through the motive by transport_arguments.
+            debug_assert!(!recursive && extra.is_empty());
+            return self.covered_result(family, coverage, ty, motive, values);
+        }
         self.transport_result(family, ty, values, motive, recursive, extra)
     }
 }

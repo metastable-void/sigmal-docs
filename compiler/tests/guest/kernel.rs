@@ -67,6 +67,8 @@ fn check_examples() -> sigmal::Checked {
     }
     let units: &[(&str, &[u8])] = &[
         ("vector", example!("vector-family")),
+        ("bounded", example!("vector-lookup")),
+        ("lookupWord", example!("vector-lookup-word")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
         ("choose", example!("refined-defaults")),
@@ -87,6 +89,19 @@ fn check_examples() -> sigmal::Checked {
     assert_eq!(result.as_u32(), Some(42));
     assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    compiler.check(example!("vector-lookup-proof")).unwrap();
+    assert_eq!(
+        compiler.check(b".lookupWord 0 17 42").unwrap().as_u32(),
+        Some(17)
+    );
+    assert_eq!(
+        compiler.check(b".lookupWord 1 17 42").unwrap().as_u32(),
+        Some(42)
+    );
+    write(
+        0xe9,
+        b"Bounded vector lookup proved and both positions checked\n",
+    );
     compiler.check(example!("write-suffix")).unwrap();
     write(0xe9, b"Short write proved the remaining suffix is [42]\n");
     let gcd = compiler.check(example!("proved-euclid")).unwrap();

@@ -38,6 +38,7 @@ struct Checker<'a> {
     path: Vec<String>,
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
+    coverage_library: Option<Item>,
     int: Option<Id>,
     rat: Option<(Id, Item)>,
 }
@@ -57,6 +58,7 @@ impl<'a> Checker<'a> {
             path: Vec::new(),
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
+            coverage_library: None,
             int: None,
             rat: None,
         }

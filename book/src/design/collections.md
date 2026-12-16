@@ -33,26 +33,18 @@ For example, let text keys carry natural numbers and numeric keys carry Booleans
 `Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its nominal declaration at the defining site. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
 
 ```sigmal
-Fin = \ (n : Nat) -> $ { 0 } = #@{} {
-    First : \ (k : Nat) -> Fin (S k);
-    Next : \ (k : Nat) -> Fin k -> Fin (S k);
-};
+{{#include ../examples/vector-lookup.sigmal:4:7}}
 ```
 
 A total lookup on a pure vector returns a function that accepts an index at that vector’s length. `At` names the motive of the outer match.
 
 ```sigmal
-At = \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) -> $ { 0 } = Fin n -> A;
-lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) {
-    Nil => \ (i : Fin 0) -> A = ^ i {};
-    Cons(k, x, tail) => \ (i : Fin (S k)) -> A = ^ i {
-        First(j) => x;
-        Next(j, prev) => lookup A k tail prev;
-    };
-};
+{{#include ../examples/vector-lookup.sigmal:8:15}}
 ```
 
 In `Next`, the constructor’s bound `S j` matches `S k`, so `prev` fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/indexed-elimination.md#looking-up-an-element-at-a-finite-index)
+
+The [reference compiler](running-compiler.md#looking-up-a-vector-element) checks the two lookup equations and compiles a choice between two machine words. The [complete unit](../examples/vector-lookup.sigmal) defines `Fin` once so the proof and the caller use the same nominal type.
 
 Consider a two-element table containing `17` and `42` in that order. Checking the natural number 2 against the bound fails. Deliberately taking the low bit of `2 : Int` instead supplies position zero and selects `17`. Taking the low bit of −1 supplies position one and selects `42`. The same `Fin 2` can select a position in any other two-element table. [Low-bit extraction](core/numbers.md#extracting-a-chosen-number-of-bits)
 

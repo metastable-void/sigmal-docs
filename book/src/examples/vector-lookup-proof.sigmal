@@ -1,0 +1,29 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+Vec = .vector;
+&{ Fin; lookup; } = .bounded;
+
+head = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> A = ^ xs {
+    Cons(_, x, _) => x;
+};
+tailOf = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = {
+    Cons(_, _, rest) = xs;
+    rest
+};
+
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+matchTail = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = ^ xs {
+    Cons(_, _, rest) => rest;
+};
+sameTail = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) ->
+    Eq (Vec A n) (tailOf A n xs) (matchTail A n xs) =
+    Eq.Refl (Vec A n) (tailOf A n xs);
+
+first = \ (A : $ { 0 }) (k : Nat) (x : A) (xs : Vec A k) ->
+    Eq A (lookup A (S k) (Vec.Cons A k x xs) (Fin.First k))
+         (head A k (Vec.Cons A k x xs)) = Eq.Refl A x;
+next = \ (A : $ { 0 }) (k : Nat) (x : A) (xs : Vec A k) (i : Fin k) ->
+    Eq A (lookup A (S k) (Vec.Cons A k x xs) (Fin.Next k i))
+         (lookup A k (tailOf A k (Vec.Cons A k x xs)) i) =
+    Eq.Refl A (lookup A k xs i);
+&{ first = first; next = next; sameTail = sameTail; }

@@ -38,17 +38,12 @@ impl Checker<'_> {
                     let family = self.instance(input).map_err(|err| err.at(&expr.span))?;
                     let name = self.key(key, &mut scope, d)?;
                     let def = self.kernel.family(family.head)?;
-                    def.index(&name).map_err(|err| err.at(&key.span))?;
-                    if def.constructors.len() != 1 {
-                        return Err(Diagnostic::new(
-                            expr.span.clone(),
-                            "binding requires a single possible constructor",
-                        ));
-                    }
+                    let index = def.index(&name).map_err(|err| err.at(&key.span))?;
+                    let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
                     let pattern =
-                        self.pattern(&family, 0, names, &mut scope, &mut defined, expr)?;
+                        coverage.bind(self.kernel, index, names, &mut scope, &mut defined, expr)?;
                     self.key_refinements = self.refine_arm(&family, &pattern, &mut scope)?;
-                    pending.push((family, pattern));
+                    pending.push((family, coverage, pattern));
                 }
                 Binding::Open(keys, expr) => {
                     let obj = self.term(expr, &mut scope, None, d)?;
@@ -109,10 +104,15 @@ impl Checker<'_> {
                 ty: UNIT_TYPE,
             }),
         }?;
-        for (family, pattern) in pending.into_iter().rev() {
+        for (family, coverage, pattern) in pending.into_iter().rev() {
             self.closed_result(tail.ty, &pattern, e)?;
-            let branch = self.abstract_fields(pattern, tail.value)?;
-            tail = self.finish_match(&family, None, tail.ty, alloc::vec![branch], false)?;
+            tail = self.covered_result(
+                &family,
+                &coverage,
+                tail.ty,
+                None,
+                alloc::vec![(pattern, tail.value)],
+            )?;
         }
         Ok(tail)
     }

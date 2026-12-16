@@ -208,6 +208,17 @@ for x in $words; do
 done
 "$cli" x86_64 compare 2 < "$src" > "$work/libcompare.so"
 
+set -- --unit vector=book/src/examples/vector-family.sigmal --unit bounded=book/src/examples/vector-lookup.sigmal
+src=book/src/examples/vector-lookup-word.sigmal
+"$cli" wasm32 lookupWord 3 "$@" < "$src" > "$work/lookup.wasm"
+wasm-validate "$work/lookup.wasm"
+for flag in 0 1 4294967295; do
+    if [ "$flag" = 0 ]; then expected=17; else expected=42; fi
+    result=$(wasm-interp "$work/lookup.wasm" -r lookupWord -a "i32:$flag" -a i32:17 -a i32:42)
+    test "$result" = "lookupWord(i32:$flag, i32:17, i32:42) => i32:$expected"
+done
+"$cli" x86_64 lookupWord 3 "$@" < "$src" > "$work/liblookup.so"
+
 set -- --unit Add=book/src/examples/add-dictionary.sigmal --unit complex=book/src/examples/complex-arithmetic.sigmal
 src=book/src/examples/complex-real.sigmal
 "$cli" wasm32 complexReal 4 "$@" < "$src" > "$work/complex.wasm"
@@ -246,7 +257,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/default-add.sigmal
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
     "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
-    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lpacket -o "$work/call"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lpacket -llookup -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

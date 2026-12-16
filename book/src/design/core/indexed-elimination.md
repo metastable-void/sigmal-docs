@@ -68,6 +68,20 @@ Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons 
 
 The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
+### Transporting the remaining fields together
+
+The reference compiler uses the same eliminators with the equality oriented from the requested index to the constructor index. For `tailOf`, its motive is `Q i ys = Eq Nat (S n) i -> Vec A n`. In the `Nil` branch the discriminator now returns `Unit` at a successor and `Empty` at zero.
+
+In the `Cons` branch, the compiler checks the source body at `k = n`. It abstracts over all the fields after `k`, giving a function that takes `a : A` and `tail : Vec A n` and returns `tail`. To use that function with the actual constructor fields, it transports the function along `e : Eq Nat (S n) (S k)` in the following family.
+
+```text
+F i = (a : A) -> (tail : Vec A (pred i)) -> Vec A n
+```
+
+At `S n`, the function has exactly the type just checked. At `S k`, it accepts the actual tail of length `k`. Keeping the fields together also preserves dependencies between later fields. Applying the complete match to reflexivity makes the transport reduce when the constructor is known. The [lookup proofs](../../examples/vector-lookup-proof.sigmal) exercise this reduction. The `sameTail` proof compares a match with a standalone constructor binding while the vector is still unknown.
+
+The prototype uses this field substitution for a common result type. With an explicit motive it checks each supplied arm at the constructor’s own index. In both cases it must construct a contradiction for every omitted arm.
+
 ### Finding a contradiction in natural-number indices
 
 The search starts with a checked homogeneous equality `e : Eq Nat left right` in the branch’s motive. For a record of indices with an independent `Nat` field, congruence of its projection supplies that equality. A dependent field can instead give an equality with a transport still present in one endpoint. In that case the frontend must first justify a comparison at `Nat`, as the `count` function does in the [two-index example](#eliminating-at-two-dependent-indices). An implementation can then look for a constructor mismatch under a finite sequence of successors.

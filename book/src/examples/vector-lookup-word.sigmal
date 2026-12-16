@@ -1,0 +1,12 @@
+Vec = .vector;
+&{ Fin; lookup; } = .bounded;
+&{ U32; eqWord; } = .machine;
+
+\ (flag : U32) (x : U32) (y : U32) -> U32 = {
+    xs = Vec.Cons U32 1 x (Vec.Cons U32 0 y (Vec.Nil U32));
+    i = ^ eqWord flag 0 {
+        True => Fin.First 1;
+        False => Fin.Next 1 (Fin.First 0);
+    };
+    lookup U32 2 xs i
+}

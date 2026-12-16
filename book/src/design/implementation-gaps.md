@@ -266,7 +266,7 @@ A [left fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator) 
 
 ### K9. Patterns and equality evidence
 
-The compiler checks [dependent matches](../examples/unit-elimination.sigmal) and [single-constructor bindings](../examples/checked-unpack.sigmal). It still requires full coverage by constructor key. Using index evidence to omit impossible arms remains open.
+The compiler checks [dependent matches](../examples/unit-elimination.sigmal) and [constructor bindings](../examples/destructuring-bindings.sigmal). It can rule out constructors at a single `Nat` or standard `Bool` index. The [vector lookup](running-compiler.md#looking-up-a-vector-element) uses an empty match at `Fin 0` and [transports the remaining fields](core/indexed-elimination.md#transporting-the-remaining-fields-together) at a successor bound. The compiler still needs to combine equations from several indices and handle clashes in user-defined index types.
 
 [Constructor lookup](core/matches.md#referring-to-constructors) and [pattern binders](core/matches.md#binding-constructor-fields) determine arity, scope and dependent field types. A [nominal pattern](core/syntax.md#destructuring-nominal-values) gets its brand from the scrutinee. A [flat match](core/matches.md#matching-a-field-with-a-second-match) has at most one arm per normalized constructor key. Use a second `^` to inspect a field.
 

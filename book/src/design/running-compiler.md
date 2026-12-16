@@ -104,11 +104,11 @@ target/release/sigmalc check --unit vector=book/src/examples/vector-family.sigma
 Nat = .std.core.Nat;
 Vec = .vector;
 xs : Vec Nat 1 = Vec.Cons Nat 0 42 (Vec.Nil Nat);
-^ xs { Cons(_, x, _) => x; Nil => 0; }
+^ xs { Cons(_, x, _) => x; }
 EOF
 ```
 
-The result index `Nat.S 0` converts to `1`. Changing the annotation to `Vec Nat 2` fails. The match returns `42`. The prototype requires both arms even though the length rules out `Nil`. Its tests also supply `Nat` and `Vec` to the [record rebuilding proofs](../examples/record-rebuild.sigmal).
+The result index `Nat.S 0` converts to `1`. Changing the annotation to `Vec Nat 2` fails. The match returns `42`. The length rules out `Nil`, so only `Cons` needs an arm. A match on a vector of unknown length still needs both arms. The compiler tests also supply `Nat` and `Vec` to the [record rebuilding proofs](../examples/record-rebuild.sigmal).
 
 The [vector map](../examples/vector-map.sigmal) changes the element type from `A` to `B` and preserves the length.
 
@@ -136,6 +136,34 @@ target/release/sigmalc ir addTwo 1 \
 Both the length and the constructors disappear during checking. Only the two additions remain. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles this example inside a Rust kernel and calls the resulting x86-64 function.
 
 The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
+
+## Looking up a vector element
+
+A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
+
+For a nonempty vector, `First` selects the head. In the `Next(j, prev)` arm, the bound `S j` matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
+
+```sh
+target/release/sigmalc check \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit bounded=book/src/examples/vector-lookup.sigmal \
+    < book/src/examples/vector-lookup-proof.sigmal
+```
+
+This caller chooses a position at runtime. A zero flag selects `x`. Any other flag selects `y`.
+
+```sigmal
+{{#include ../examples/vector-lookup-word.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir lookupWord 3 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit bounded=book/src/examples/vector-lookup.sigmal \
+    < book/src/examples/vector-lookup-word.sigmal
+```
+
+The generated function compares the flag with zero and selects one word. The vector, position constructors and equality proofs all disappear. The Wasm and x86-64 tests call the function with flags `0`, `1` and `4294967295`.
 
 ## From a proof to a machine operation
 
@@ -596,7 +624,7 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
@@ -644,7 +672,7 @@ These limits describe this implementation. The [language specification](index.md
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
-| Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
+| Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
@@ -656,4 +684,6 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype can rule out a constructor by comparing one index of type `Nat` or standard `Bool`. It can look under matching successors. A stuck comparison leaves the arm required. Constructing a proof under many successors can reach the checker’s depth limit. Combining evidence from several indices remains open.
+
+Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
