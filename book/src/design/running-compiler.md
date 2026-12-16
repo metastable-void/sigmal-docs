@@ -98,6 +98,29 @@ The [natural number unit](../examples/naturals.sigmal) supplies the standard `Na
 
 Try replacing `add k x` with `add n x`. The latter calls `add` on the original input. The checker rejects the call even if the surrounding code discards its answer. In the arms of a named function’s defining match, the name refers to that function. An unsupported recursive call produces a diagnostic even when an outer function has the same name. [Structural recursion](core/type-system.md#a-recursive-call-in-a-match-arm)
 
+## Checking signed integers and exact fractions
+
+The [prelude client](compile-units.md#checking-the-first-prelude-from-a-client) checks the types of all thirteen fields. The [rational client](core/kernel-literals.md#passing-a-rational-to-a-client) passes `0.5` through an identity function at type `Rat`.
+
+```sh
+target/release/sigmalc check < book/src/examples/core-prelude.sigmal
+target/release/sigmalc check < book/src/examples/rational-client.sigmal
+```
+
+Without an expected type, `1` gives a natural number and `1.0` gives a rational number. At type `Int`, both spellings give `Int.Nonnegative 1`. The constructor `Int.NegativeStep 0` represents −1. The spelling `-1` still needs a binding for `-`. [Signed constructors](core/kernel-literals.md#the-two-signed-integer-constructors)
+
+The compiler reduces `0.016` to 2/125 and checks the [rational constructor](core/kernel-literals.md#checking-the-rational-constructor) with a proof that the denominator is positive and the pair is in lowest terms. This [example](../examples/rational-add.sigmal) uses the magnitude of the signed numerator to count additions.
+
+```sigmal
+{{#include ../examples/rational-add.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir addTwo 1 < book/src/examples/rational-add.sigmal
+```
+
+The resulting function contains two word additions. Try changing `0.016` to `0.008`. The reduced fraction becomes 1/125, so the function adds one.
+
 ## Folding a vector of runtime arguments
 
 The [two-word example](../examples/fold-digits.sigmal) builds a vector of length two and combines its entries from left to right. It imports the [left fold](../examples/fold-left.sigmal) and the [vector family](../examples/vector-family.sigmal) as separate compile units.
@@ -265,7 +288,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all three versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all four versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ## What the prototype accepts
 
@@ -280,9 +303,9 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
 | Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose `Nat`, `Unit`, `unit`, `Bool`, `Sym`, `Text`, `ByteString`, `CString`, `TextSym`, `NatSym` and `BytesSym`. |
+| Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose [all thirteen standard names](compile-units.md#which-names-a-prelude-version-exports). |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
-| Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
+| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

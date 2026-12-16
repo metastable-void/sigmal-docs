@@ -1,0 +1,32 @@
+:: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+Prelude = &{
+    Nat : $ { 0 };
+    Int : $ { 0 };
+    Rat : $ { 0 };
+    Bool : $ { 0 };
+    Unit : $ { 0 };
+    unit : Unit;
+    Sym : $ { 0 };
+    Text : $ { 0 };
+    ByteString : $ { 0 };
+    CString : $ { 0 };
+    TextSym : Text -> Sym;
+    NatSym : Nat -> Sym;
+    BytesSym : ByteString -> Sym;
+};
+prelude : Prelude = &{
+    Nat = Nat;
+    Int = Int;
+    Rat = Rat;
+    Bool = Bool;
+    Unit = Unit;
+    unit = unit;
+    Sym = Sym;
+    Text = Text;
+    ByteString = ByteString;
+    CString = CString;
+    TextSym = TextSym;
+    NatSym = NatSym;
+    BytesSym = BytesSym;
+};
+prelude

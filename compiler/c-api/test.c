@@ -37,7 +37,10 @@ int main(void) {
     assert(sigmal_compile(bad, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
     assert(r.status == SIGMAL_REQUEST_FAILED);
     assert(sigmal_compile(B(".absent"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
-    assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(B("x : .std.core.Int = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(sigmal_compile(B("1e-39"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
+    assert(sigmal_compile(B("_ (.std.core.Nat) = 3; 42"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
     units[0].source = B("\xef\xbb\xbfU = #{ Z; };\r\n\xe2\x80\x83U.Bad");
     assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.named_unit && r.start == 22 && r.end == 25);

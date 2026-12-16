@@ -4,6 +4,7 @@ mod cases;
 mod family;
 mod functions;
 mod nominal;
+mod numeral;
 
 use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
@@ -12,30 +13,35 @@ type Env = BTreeMap<String, Item>;
 
 struct Checker<'a> {
     compiler: &'a Compiler,
-    kernel: Kernel,
+    kernel: &'a mut Kernel,
     resolved: Env,
     path: Vec<String>,
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
+    int: Option<Id>,
+    rat: Option<(Id, Item)>,
 }
 
 pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
-    let mut checker = Checker {
-        compiler,
-        kernel: Kernel::new(compiler.limits)?,
-        resolved: Env::new(),
-        path: Vec::new(),
-        recursion: Vec::new(),
-        key_refinements: BTreeMap::new(),
-    };
-    let result = checker.unit(source, 0)?;
-    Ok(Checked {
-        kernel: checker.kernel,
-        result,
-    })
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let result = Checker::new(compiler, &mut kernel).unit(source, 0)?;
+    Ok(Checked { kernel, result })
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
+    fn new(compiler: &'a Compiler, kernel: &'a mut Kernel) -> Self {
+        Self {
+            compiler,
+            kernel,
+            resolved: Env::new(),
+            path: Vec::new(),
+            recursion: Vec::new(),
+            key_refinements: BTreeMap::new(),
+            int: None,
+            rat: None,
+        }
+    }
+
     fn unit(&mut self, source: &[u8], depth: usize) -> Result<Item> {
         if source.len() > self.compiler.limits.source_bytes {
             return Err(Diagnostic::limit("source byte limit exceeded"));
@@ -67,9 +73,12 @@ impl Checker<'_> {
         let value = match key {
             "machine" => self.machine()?,
             "std" => {
+                let (int, rat) = self.ensure_numbers()?;
                 let mut fields = Vec::new();
                 for (name, value) in [
                     ("Nat", NAT),
+                    ("Int", int),
+                    ("Rat", rat),
                     ("Unit", UNIT_TYPE),
                     ("Bool", BOOL),
                     ("Sym", SYM),
@@ -99,7 +108,13 @@ impl Checker<'_> {
                     })?;
                     fields.push((name.into(), Item { value, ty }));
                 }
-                let prelude = self.record(fields.clone())?;
+                let mut exports = Env::new();
+                for (name, item) in &fields {
+                    bind_field(&mut exports, name, *item);
+                }
+                let prelude = parser::parse(include_str!("check/prelude.sigmal"))
+                    .and_then(|source| self.term(&source, &mut exports, None, 0))
+                    .map_err(numeral::profile_error)?;
                 fields.push(("prelude".into(), prelude));
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?
@@ -283,24 +298,7 @@ impl Checker<'_> {
                 };
                 self.root(&name, d).map_err(|err| err.at(&key.span))
             }
-            Form::Number(text) => {
-                let ty = expected.unwrap_or(NAT);
-                if !matches!(ty, U32 | NAT) {
-                    return Err(Diagnostic::new(
-                        e.span.clone(),
-                        "expected type cannot take an integer literal",
-                    ));
-                }
-                let n = integer(text, expected.is_some())?;
-                let value = if ty == NAT {
-                    self.kernel.natural(n)?
-                } else {
-                    let word = u32::try_from(n)
-                        .map_err(|_| Diagnostic::new(e.span.clone(), "literal exceeds U32"))?;
-                    self.kernel.put(Node::Word(word))?
-                };
-                Ok(Item { value, ty })
-            }
+            Form::Number(text) => self.number(text, expected),
             Form::Sort(level) => {
                 let n = self.term(level, env, Some(NAT), d)?.value;
                 let next = self.kernel.next(n)?;
@@ -688,47 +686,4 @@ fn define(
     }
     env.insert(key.into(), item);
     Ok(())
-}
-
-fn integer(text: &str, expected: bool) -> Result<u128> {
-    let text = text.replace('_', "");
-    let (base, digits) = match text.get(..2) {
-        Some("0x") => (16, &text[2..]),
-        Some("0o") => (8, &text[2..]),
-        Some("0b") => (2, &text[2..]),
-        _ => (10, text.as_str()),
-    };
-    let limit = || Diagnostic::limit("integer exceeds this compiler's 128-bit literal limit");
-    if base != 10 || !digits.contains(['.', 'e', 'E']) {
-        return u128::from_str_radix(digits, base).map_err(|_| limit());
-    }
-    if !expected {
-        return Err(Diagnostic::unsupported(
-            "an unconstrained decimal needs Rat, outside this compiler profile",
-        ));
-    }
-    let (mantissa, exp) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
-    let scale = mantissa.split_once('.').map_or(0, |(_, s)| s.len() as i64);
-    let coefficient = mantissa.replace('.', "");
-    if coefficient.bytes().all(|b| b == b'0') {
-        return Ok(0);
-    }
-    let trimmed = coefficient.trim_end_matches('0');
-    let shift = exp
-        .parse::<i64>()
-        .map_err(|_| limit())?
-        .checked_sub(scale)
-        .and_then(|n| n.checked_add((coefficient.len() - trimmed.len()) as i64))
-        .ok_or_else(limit)?;
-    if shift < 0 {
-        return Err(Diagnostic::new(0..0, "fractional value at an integer type"));
-    }
-    let mul = 10u128
-        .checked_pow(shift.try_into().map_err(|_| limit())?)
-        .ok_or_else(limit)?;
-    trimmed
-        .parse::<u128>()
-        .map_err(|_| limit())?
-        .checked_mul(mul)
-        .ok_or_else(limit)
 }

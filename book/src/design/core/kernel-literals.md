@@ -92,6 +92,8 @@ This example defines the type before assembling the prelude. Suppose `.arithmeti
 {{#include ../../examples/rational-profile.sigmal}}
 ```
 
+The unit also exports `witness` at `Eq Bool Bool.True Bool.True`. The [reference compiler](../running-compiler.md#checking-signed-integers-and-exact-fractions) passes that value as the last argument to `Make` when expanding a decimal literal. For `Make 2 4`, the argument would need type `Eq Bool Bool.False Bool.True`, so the same witness fails.
+
 Why does `invariant` check for an unknown `r`? In the `Make` arm, `numerator` and `denominator` reduce to the stored `p` and `q`. The goal becomes `Eq Bool (valid p q) Bool.True`, exactly the type of `h`. This step works without evaluating the test. The [arithmetic proof](../../examples/RationalLiteral.agda) uses the definition of `valid` to prove that the denominator is positive and the pair is in lowest terms. The explicit zero case matters because `gcd 1 0` is 1.
 
 Now change the witness type to `Eq Bool (valid p q) (valid p q)`. The declaration still checks. A caller can construct 2/4 with `Eq.Refl Bool Bool.False` because both endpoints reduce to `Bool.False`. The `invariant` function fails at `h`. Its goal still ends in `Bool.True`.

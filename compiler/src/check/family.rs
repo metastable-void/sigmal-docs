@@ -160,7 +160,7 @@ impl Checker<'_> {
         for (key, (_, source)) in labels.into_iter().zip(signatures) {
             let sig = self.signature(source, &scope, &header, true, depth)?;
             header
-                .inspect(&mut self.kernel, sig, &mut prefix)
+                .inspect(self.kernel, sig, &mut prefix)
                 .map_err(|e| Diagnostic {
                     span: source.span.clone(),
                     ..e
@@ -188,7 +188,7 @@ impl Checker<'_> {
                 let sig = self.signature(source, &scope, &header, false, depth)?;
                 let mut checked = prefix;
                 header
-                    .inspect(&mut self.kernel, sig, &mut checked)
+                    .inspect(self.kernel, sig, &mut checked)
                     .map_err(|e| Diagnostic {
                         span: source.span.clone(),
                         ..e

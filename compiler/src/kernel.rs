@@ -160,6 +160,8 @@ pub struct Kernel {
     terms: Vec<Node>,
     max_nodes: usize,
     remaining: usize,
+    // Only the closed, checked prelude definition can take this shortcut.
+    pub(crate) gcd: Option<Id>,
 }
 
 impl Kernel {
@@ -168,6 +170,7 @@ impl Kernel {
             terms: Vec::new(),
             max_nodes: limits.nodes,
             remaining: limits.steps,
+            gcd: None,
         };
         assert_eq!(k.put(Node::U32)?, U32);
         assert_eq!(k.put(Node::Natural(0))?, ZERO);
@@ -294,7 +297,26 @@ impl Kernel {
         self.step(depth)?;
         match *self.get(f) {
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
+            Node::Lam { .. } if Some(f) == self.gcd => self.put(Node::App(f, arg)),
             Node::Lam { var, body } => self.replace(body, var, arg, depth + 1),
+            Node::App(head, a) if Some(head) == self.gcd => {
+                if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
+                    let (mut x, mut y) = (*x, *y);
+                    while y != 0 {
+                        self.step(depth)?;
+                        (x, y) = (y, x % y);
+                    }
+                    return self.natural(x);
+                }
+                // The checked definition recurses on the second argument.
+                // If it exposes a constructor, unfold even for an unknown
+                // dividend. Otherwise keep the call for later substitution.
+                if matches!(self.get(arg), Node::Natural(_) | Node::Next(_)) {
+                    let partial = self.unfold_gcd(f, depth + 1)?;
+                    return self.apply(partial, arg, depth + 1);
+                }
+                self.put(Node::App(f, arg))
+            }
             Node::App(head, a) if matches!(self.get(head), Node::Builtin(_)) => {
                 let Node::Builtin(op) = *self.get(head) else {
                     unreachable!()
@@ -303,6 +325,25 @@ impl Kernel {
             }
             _ => self.put(Node::App(f, arg)),
         }
+    }
+
+    // Conversion can compare a suspended call with the ordinary recursor.
+    fn unfold_gcd(&mut self, term: Id, depth: usize) -> Result<Id> {
+        let Some(gcd) = self.gcd else { return Ok(term) };
+        let Node::App(f, arg) = *self.get(term) else {
+            return Ok(term);
+        };
+        if f == gcd {
+            let Node::Lam { var, body } = *self.get(gcd) else {
+                return Err(Diagnostic::new(0..0, "expected the checked gcd function"));
+            };
+            return self.replace(body, var, arg, depth);
+        }
+        if matches!(*self.get(f), Node::App(head, _) if head == gcd) {
+            let partial = self.unfold_gcd(f, depth + 1)?;
+            return self.apply(partial, arg, depth + 1);
+        }
+        Ok(term)
     }
 
     fn binary(&mut self, op: Op, a: Id, b: Id) -> Result<Id> {
@@ -417,7 +458,7 @@ impl Kernel {
         if let Some(&v) = map.get(&id).or_else(|| memo.get(&id)) {
             return Ok(v);
         }
-        if map.first_key_value().is_none_or(|(&min, _)| id < min) {
+        if self.gcd == Some(id) || map.first_key_value().is_none_or(|(&min, _)| id < min) {
             return Ok(id);
         }
         let d = depth + 1;
@@ -545,6 +586,8 @@ impl Kernel {
             return Ok(true);
         }
         let d = depth + 1;
+        let a = self.unfold_gcd(a, d)?;
+        let b = self.unfold_gcd(b, d)?;
         use Node::*;
         match (self.get(a), self.get(b)) {
             (Literal(x), Literal(y)) => return Ok(x == y),
@@ -669,6 +712,58 @@ mod tests {
             panic!("expected product")
         };
         assert!(matches!(k.get(result), Node::App(_, arg) if *arg == var));
+        Ok(())
+    }
+
+    #[test]
+    fn accelerated_gcd_agrees_with_the_checked_recursor() -> Result<()> {
+        let profile = crate::Compiler::new().check(b"0.5")?.kernel;
+        let gcd = profile.gcd.unwrap();
+        let grid = (0..=10).flat_map(|a| (0..=10).map(move |b| (a, b)));
+        for (a, b) in grid.chain([(13, 8), (8, 13), (21, 13), (21, 1), (21, 2)]) {
+            let mut k = profile.clone();
+            let pair = [k.natural(a)?, k.natural(b)?];
+            let fast = k.specialize(gcd, &pair, 0)?;
+            k.gcd = None;
+            let ordinary = k.specialize(gcd, &pair, 0)?;
+            assert!(k.equal(fast, ordinary, 0)?, "{a}, {b}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gcd_suspensions_convert_and_resume_after_substitution() -> Result<()> {
+        let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
+        let gcd = k.gcd.unwrap();
+        let a = k.put(Node::Var)?;
+        let b = k.put(Node::Var)?;
+        let successor = k.next(b)?;
+        let partial = k.apply(gcd, a, 0)?;
+        let suspended = k.apply(partial, b, 0)?;
+        let duplicate = k.specialize(gcd, &[a, b], 0)?;
+        let step = k.apply(partial, successor, 0)?;
+        k.gcd = None;
+        let slow = k.apply(gcd, a, 0)?;
+        let original = k.apply(slow, b, 0)?;
+        let slow_step = k.apply(slow, successor, 0)?;
+        k.gcd = Some(gcd);
+        assert!(k.equal(partial, slow, 0)?);
+        assert!(k.equal(original, suspended, 0)?);
+        assert!(k.equal(suspended, duplicate, 0)?);
+        assert!(k.equal(step, slow_step, 0)?);
+        let inputs = BTreeMap::from([(a, k.natural(6)?), (b, k.natural(3)?)]);
+        let result = k.rewrite(step, &inputs, 0)?;
+        assert!(matches!(k.get(result), Node::Natural(2)));
+        let large = k.natural(10u128.pow(34))?;
+        let small = k.natural(15)?;
+        let closed = k.rewrite(suspended, &BTreeMap::from([(a, small), (b, large)]), 0)?;
+        assert!(matches!(k.get(closed), Node::Natural(5)));
+        let open = k.apply(gcd, large, 0)?;
+        k.remaining = 1;
+        assert_eq!(
+            k.apply(open, small, 0).unwrap_err().kind,
+            crate::ErrorKind::Limit
+        );
         Ok(())
     }
 

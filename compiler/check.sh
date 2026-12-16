@@ -103,7 +103,7 @@ for pair in 4:42 0:2 4294967295:4294967288; do
 done
 "$cli" x86_64 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/libdigits.so"
 
-for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal; do
+for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/rational-add.sigmal; do
     set --
     if [ "$src" = book/src/examples/counted-add.sigmal ]; then
         set -- --unit naturals=book/src/examples/naturals.sigmal --unit gcd=book/src/examples/bounded-euclid.sigmal

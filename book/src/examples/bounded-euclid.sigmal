@@ -1,3 +1,5 @@
+:: The reference compiler checks this unit before using integer remainders
+:: for closed calls. Changes must preserve the gcd result for all naturals.
 &{ Nat; } = .naturals;
 
 tick = \ (k : Nat) (c : Nat) -> Nat = ^ c {

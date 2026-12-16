@@ -28,4 +28,4 @@ invariant = \ (r : R) -> Valid r = ^ r : Valid {
 };
 
 half = \ (h : Eq Bool Bool.True Bool.True) -> R = R.Make 1 2 h;
-&{ R = R; half = half; invariant = invariant; }
+&{ R = R; half = half; invariant = invariant; witness = Eq.Refl Bool Bool.True; }

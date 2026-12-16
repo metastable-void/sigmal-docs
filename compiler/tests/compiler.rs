@@ -201,7 +201,7 @@ fn machine_arithmetic_wraps_and_keeps_symbolic_operations_shared() {
 fn resource_failures_are_distinct_from_bad_source() {
     let mut c = Compiler::new();
     assert_eq!(c.check(&[0xff]).unwrap_err().span, 0..1);
-    assert_eq!(c.check(b"0.5").unwrap_err().kind, ErrorKind::Unsupported);
+    assert_eq!(c.check(b"1e-9999999").unwrap_err().kind, ErrorKind::Limit);
     assert_eq!(
         c.check(b"_ (.std.core.Nat) = 3; 42").unwrap_err().kind,
         ErrorKind::Unsupported
