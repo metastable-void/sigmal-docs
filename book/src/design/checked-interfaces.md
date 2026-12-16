@@ -535,10 +535,10 @@ key = [0, tstr] / [1, uint / bstr] / [2, bstr] / [3, uint]
 
 Form 12 is an eliminator, and form 17 an eliminator for a family of an import. After the family, the fields are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A natural-number symbol above 2⁶⁴ − 1 is the byte string of its big-endian digits, at least nine bytes with a nonzero first byte, as in a [literal](#a-compact-literal-in-a-package). A definition with one item is opaque. A second item gives its transparent body.
 
-A reader checks scopes while it decodes, before any typing rule runs.
+The reader checks the scope of every decoded term before type checking. For a package with imports, it first [resolves the declaration positions](#importing-another-package).
 
 - Each entry of a telescope is in scope for the entries after it. The family result and constructor signatures see the whole header, including any indices. A record field type sees the earlier fields.
-- A family’s header can name earlier families. Its constructor types can also name the family itself. A constructor reference needs a family whose constructors are already declared.
+- A family’s header can name earlier families. Its constructor types can also name the family itself. A constructor reference needs a family whose constructors are already declared. Version 1 places the entire family list before the definition list, so [no definition is in scope inside a family](#a-constructor-field-that-uses-an-imported-type).
 - A definition can refer to every family and to earlier definitions. The claim and evidence are closed over the whole package.
 - Record keys, constructor keys, and branch keys are distinct within their list. An eliminator has exactly one branch for each constructor key of its family.
 
@@ -635,9 +635,14 @@ A checker joins the declarations before it checks scopes and types.
 
 1. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.
 2. Check that each import digest is exactly 32 bytes before requesting the package. A malformed digest is an error. Hash the received bytes. Missing bytes or a different hash leave replay incomplete.
-3. Place each package after its imports, once for each digest. In a successful link, two paths to one digest share the same declarations. In version 1, a [reference to a local symbol site](#a-local-key-behind-a-re-export) leaves replay incomplete even when the reference occurs only in an import.
-4. Rewrite each own and imported reference to its position in the joined lists. Check each position against its own list before narrowing it to a host index. With just one import, position 2³² is out of range even on a 32-bit host.
-5. Check the scopes of the joined declarations and of each package’s claim and evidence. Then discard all but the root claim and evidence.
+3. Visit the root’s imports from left to right, visiting each package’s own imports the same way before placing that package. On first placement, append its families to the family list and its definitions to the definition list, preserving the order within each list. Record both starting positions and counts under its digest. Place the root last.
+4. Reuse a completed package’s positions at every later occurrence of its digest. Keep every position in the importing package’s list, including duplicates. For example, in `[A, A, B]`, both 0 and 1 select A and 2 selects B.
+5. Rewrite each reference to a declaration in its own package or a direct import. Check the local position against the selected package’s count, then add its starting position in the appropriate list. Check positions before narrowing them to host indices. With just one import, position 2³² is out of range even on a 32-bit host.
+6. Check the scopes of the joined declarations and of each package’s claim and evidence. Keep the root profile, the two joined lists and the rewritten root claim and evidence. Encode the import list as `[]`.
+
+This depth-first order fixes the [joined bytes](#declaration-positions-after-linking) for a successful link. Packages may arrive in any order. A cache hit uses the positions for this traversal, even if an earlier link placed the same digest elsewhere. If several independent faults prevent linking, the checker may report [one cause it established](compiler-library.md#what-a-request-returns).
+
+In version 1 a [reference to a local symbol site](#a-local-key-behind-a-re-export) leaves replay incomplete even when the reference occurs only in an import.
 
 A digest identifies package bytes. A [local symbol](core/symbols.md#identity-of-a-local-symbol) gets its identity from its logical unit and normalized declaration site. Two units can both number a site 0, and a change elsewhere in one unit can change its digest while preserving the site. To link form 13 or a local key `[3, n]`, a checker needs evidence that relates each number to its original site. The [local reference check](core/symbols.md#checking-the-local-references-in-an-interface) shows how a reader with independent access to the producer can verify such a correspondence for one transparent declaration. For ordered pairs, [matching the entire value](core/symbols.md#recovering-the-meaning-of-a-private-slot) determines the keys used in that encoding. When [several declarations share a numbering](core/symbols.md#when-two-declarations-share-a-numbering), the checker needs their independently verified origins and the scope of that numbering. Version 1 has no field for that evidence. The [package reader](../examples/proof-package.rs) checks the syntax of local references in a single package and reports incomplete replay if asked to link them. [Replaying a nominal type](#replaying-two-nominal-types-with-the-same-payload)
 
@@ -646,6 +651,46 @@ For example, a library cannot use variable 0 in a claim with no enclosing binder
 The result of a successful link is a package with no imports. The kernel then checks the declarations, the root claim, and its evidence. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 2 and cannot replay its evidence against the changed definition.
 
 The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
+
+#### Declaration positions after linking
+
+Two imports can share dependencies and list them in opposite orders. In the [linker test](../examples/proof-package.rs), each family has no parameters or indices, lives in `U 0` and has one nullary constructor. The constructor names below are text keys. The package, family and definition names are just labels for the example. All five packages use profile `first`. Each library has claim `U 1` and evidence `U 0`.
+
+| Package | Import list | Family and constructor | Definitions in order |
+| --- | --- | --- | --- |
+| Common | `[]` | `S` with `Seed` | `s : S = Seed` |
+| Side | `[]` | None | `T : U 1 = U 0` |
+| Left | `[Common, Side]` | `A` with `L` | `x : S = s` |
+| Right | `[Side, Common]` | `B` with `R` | `Y : U 1 = T`, then `y : S = Seed` |
+| Root | `[Left, Right, Left, Common]` | None | `z : S = x` |
+
+Root claims `S` and supplies `y`. It names `x` through its second occurrence of Left, so the initializer of `z` is `[16, 2, 0]`. The claim is `[14, 3, 0]` and the evidence is `[16, 1, 1]`. Switching the initializer to `[16, 0, 0]` gives identical joined bytes. Import position 4 is out of scope.
+
+Now exchange Root’s first two imports and update the reference to `y` to `[16, 0, 1]`. Right visits Side first. Side contributes one definition and no family, so `S` still occupies family position 0.
+
+| Joined result | Left first | Right first |
+| --- | --- | --- |
+| Package order | Common, Side, Left, Right, Root | Side, Common, Right, Left, Root |
+| Families | `S, A, B` | `S, B, A` |
+| Definitions | `s, T, x, Y, y, z` | `T, s, Y, y, x, z` |
+| Initializer of `z` | `[1, 2]` | `[1, 4]` |
+| Claim | `[10, 0]` | `[10, 0]` |
+| Evidence | `[1, 4]` | `[1, 3]` |
+
+Each output is 134 bytes. The first SHA-256 digest below identifies the output with Left first. The second identifies the output with Right first.
+
+```text
+0010e4835e8dbd54bebfc22e4836a341b55178579f297bc66c099f3df6179f4d
+a6ef5d6818b0d1fb832b5a4aa60f41bba473c7f64f28e77cc440056645041d00
+```
+
+The Rust fixture keeps the current import path on an explicit stack. It releases each decoded package after placing its declarations and saving its claim and evidence for scope checking. A test links a chain of 4,096 imports. Decoding nested terms within a package still uses recursion.
+
+#### A constructor field that uses an imported type
+
+Suppose a library exports `T : U 1 = U 0` as its first definition. A client imports it at position 0 and declares a family with a constructor `Make` taking one field. The field type `[16, 0, 0]` resolves to the library’s definition, but that definition is out of scope. The same problem arises with `[1, 0]` if the client defines `T` itself. All families in the joined package precede even the first definition.
+
+In this case the producer can put `[2, 0]`, the body of `T`, in the field type. A constructor field can also refer to an earlier family directly. This ordering constraint belongs to the version 1 package format. The [core declaration grammar](core/index.md#abstract-grammar) permits a checked definition before a family that uses it.
 
 #### A local key behind a re-export
 

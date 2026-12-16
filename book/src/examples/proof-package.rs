@@ -202,25 +202,42 @@ fn read(bytes: &[u8]) -> Checked<Package> {
     check_package(&decode(bytes)?, &[])
 }
 
-fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
+struct Contents<'a> {
+    profile: &'a str,
+    imports: &'a [Item],
+    families: &'a [Item],
+    definitions: &'a [Item],
+    claim: &'a Item,
+    evidence: &'a Item,
+}
+
+fn contents(package: &Item) -> Checked<Contents<'_>> {
     let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
         return Err("package header expected".into());
     }
-    if !list(imports)?.is_empty() {
+    Ok(Contents {
+        profile, imports: list(imports)?, families: list(families)?,
+        definitions: list(definitions)?, claim, evidence,
+    })
+}
+
+fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
+    let Contents { profile, imports, families, definitions, claim, evidence } = contents(package)?;
+    if !imports.is_empty() {
         return Err("link the imports first".into());
     }
     let mut seen: Vec<Vec<Item>> = Vec::new();
-    for family in list(families)? {
+    for family in families {
         let header = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
         header.declaration(family)?;
         seen.push(list(family)?.to_vec());
     }
     let mut closed = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     let mut bodies = Vec::new();
-    for definition in list(definitions)? {
+    for definition in definitions {
         // One item declares an opaque constant. Two items give its transparent body.
         let ([ty] | [ty, _]) = list(definition)? else { return Err("definition expected".into()) };
         closed.term(ty)?;
@@ -233,7 +250,7 @@ fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
     }
     closed.term(claim)?;
     closed.term(evidence)?;
-    Ok(Package { profile: profile.clone(), families: seen, definitions: bodies, claim: claim.clone(), evidence: evidence.clone() })
+    Ok(Package { profile: profile.to_owned(), families: seen, definitions: bodies, claim: claim.clone(), evidence: evidence.clone() })
 }
 
 fn node(form: u64, fields: Vec<Item>) -> Item {
@@ -297,13 +314,25 @@ struct Base {
     definitions: u64,
 }
 
+type Digest = [u8; 32];
+
+struct Frame {
+    digest: Digest,
+    package: Item,
+    // One base per finished import, including repeated positions.
+    bases: Vec<Base>,
+}
+
+enum Visit {
+    Active,
+    Placed(Base),
+}
+
 #[derive(Default)]
-struct Linked<'a> {
+struct Linked {
     families: Vec<Item>,
     definitions: Vec<Item>,
-    placed: Vec<([u8; 32], Base)>,
     import_terms: Vec<Item>,
-    profile: &'a str,
 }
 
 fn missing_site(slot: u64) -> String {
@@ -357,46 +386,16 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
     })
 }
 
-impl Linked<'_> {
-    /// Places a package after its imports, once for each digest, and returns
-    /// its base with its relinked claim and evidence.
-    fn place(&mut self, package: &Item, resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<(Base, Item, Item)> {
-        let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
-            return Err("package header expected".into());
-        };
-        if magic != "sigmal-proof" {
-            return Err("package header expected".into());
-        }
-        if profile != self.profile {
-            return Err("an import names another kernel profile".into());
-        }
-        let mut bases = Vec::new();
-        for digest in list(imports)? {
-            let Bytes(digest) = digest else { return Err("import digest expected".into()) };
-            let digest: &[u8; 32] = digest.as_slice().try_into().map_err(|_| "expected a 32-byte import digest")?;
-            let found = self.placed.iter().find(|p| &p.0 == digest).map(|p| p.1);
-            bases.push(match found {
-                Some(base) => base,
-                None => {
-                    let imported = resolve(digest).ok_or("an import is missing, so replay is incomplete")?;
-                    if sha256(&imported) != *digest {
-                        return Err("the import digest differs, so replay is incomplete".into());
-                    }
-                    let (base, claim, evidence) = self.place(&decode(&imported)?, resolve)?;
-                    self.import_terms.extend([claim, evidence]);
-                    self.placed.push((*digest, base));
-                    base
-                }
-            });
-        }
-        let (families, definitions) = (list(families)?, list(definitions)?);
+impl Linked {
+    fn append(&mut self, package: Contents<'_>, bases: &[Base]) -> Checked<(Base, Item, Item)> {
+        let Contents { families, definitions, claim, evidence, .. } = package;
         let own = Base {
             family: self.families.len() as u64,
             definition: self.definitions.len() as u64,
             families: families.len() as u64,
             definitions: definitions.len() as u64,
         };
-        let go = |t: &Item| relink(t, own, &bases);
+        let go = |t: &Item| relink(t, own, bases);
         let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
         for family in families {
             let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
@@ -417,11 +416,47 @@ impl Linked<'_> {
 /// Joins a package and its transitive imports into one package without imports.
 fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec<u8>> {
     let root = decode(bytes)?;
-    let Some(Text(profile)) = list(&root)?.get(2) else { return Err("package header expected".into()) };
-    let mut linked = Linked { profile, ..Linked::default() };
-    let (_, claim, evidence) = linked.place(&root, resolve)?;
+    let profile = contents(&root)?.profile.to_owned();
+    let digest = sha256(bytes);
+    let mut frame = Frame { digest, package: root, bases: Vec::new() };
+    let mut parents = Vec::new();
+    let mut visits = std::collections::BTreeMap::from([(digest, Visit::Active)]);
+    let mut linked = Linked::default();
+
+    // Finish imports left to right. Only the current path is active.
+    let (claim, evidence) = loop {
+        let package = contents(&frame.package)?;
+        if let Some(item) = package.imports.get(frame.bases.len()) {
+            let Bytes(raw) = item else { return Err("import digest expected".into()) };
+            let hash: Digest = raw.as_slice().try_into().map_err(|_| "expected a 32-byte import digest")?;
+            match visits.get(&hash) {
+                Some(Visit::Placed(base)) => frame.bases.push(*base),
+                Some(Visit::Active) => return Err("cyclic package import".into()),
+                None => {
+                    let input = resolve(&hash).ok_or("an import is missing, so replay is incomplete")?;
+                    if sha256(&input) != hash {
+                        return Err("the import digest differs, so replay is incomplete".into());
+                    }
+                    let child = decode(&input)?;
+                    if contents(&child)?.profile != profile {
+                        return Err("an import names another kernel profile".into());
+                    }
+                    visits.insert(hash, Visit::Active);
+                    parents.push(frame);
+                    frame = Frame { digest: hash, package: child, bases: Vec::new() };
+                }
+            }
+            continue;
+        }
+        let (base, claim, evidence) = linked.append(package, &frame.bases)?;
+        visits.insert(frame.digest, Visit::Placed(base));
+        let Some(parent) = parents.pop() else { break (claim, evidence) };
+        frame = parent;
+        frame.bases.push(base);
+        linked.import_terms.extend([claim, evidence]);
+    };
     let package = Array(vec![
-        Text("sigmal-proof".into()), Uint(1), Text(profile.clone()), Array(vec![]),
+        Text("sigmal-proof".into()), Uint(1), Text(profile), Array(vec![]),
         Array(linked.families), Array(linked.definitions), claim, evidence,
     ]);
     // The joined bytes omit import claims and evidence. Check them while we still have them.
@@ -1507,9 +1542,112 @@ mod tests {
         assert!(read(Array(family)).unwrap_err().contains("outside the Tele template"));
     }
 
+    #[cfg(test)]
+    fn hex(digest: Digest) -> String {
+        digest.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[cfg(test)]
+    fn package_bytes(
+        imports: &[&[u8]], families: Vec<Item>, definitions: Vec<Item>, claim: Item, proof: Item,
+    ) -> Vec<u8> {
+        let digests = imports.iter().map(|p| Bytes(sha256(p).to_vec())).collect();
+        bytes(&Array(vec![
+            Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(digests),
+            Array(families), Array(definitions), claim, proof,
+        ]))
+    }
+
+    #[test]
+    fn joined_positions_follow_the_import_lists() {
+        let key = |s: &str| node(0, vec![Text(s.into())]);
+        let u = |i| node(2, vec![Uint(i)]);
+        let def = |i| node(1, vec![Uint(i)]);
+        let family = |i| node(10, vec![Uint(i)]);
+        let single = |name, i| {
+            let ctor = Array(vec![key(name), Array(vec![]), family(i)]);
+            Array(vec![Array(vec![]), u(0), Array(vec![ctor])])
+        };
+        let imported = |i| node(14, vec![Uint(i), Uint(0)]);
+        let value = |i, n| node(16, vec![Uint(i), Uint(n)]);
+        let seed = Array(vec![family(0), node(11, vec![Uint(0), key("Seed")])]);
+        let ty = Array(vec![u(1), u(0)]);
+        let common = package_bytes(&[], vec![single("Seed", 0)], vec![seed.clone()], u(1), u(0));
+        let side = package_bytes(&[], vec![], vec![ty.clone()], u(1), u(0));
+        let left = package_bytes(&[&common, &side], vec![single("L", 0)],
+            vec![Array(vec![imported(0), value(0, 0)])], u(1), u(0));
+        let right = package_bytes(&[&side, &common], vec![single("R", 0)], vec![
+            Array(vec![u(1), value(0, 0)]),
+            Array(vec![imported(1), node(15, vec![Uint(1), Uint(0), key("Seed")])]),
+        ], u(1), u(0));
+
+        let sources = [&right, &common, &side, &left];
+        let reads = std::cell::Cell::new(0);
+        let resolve = |hash: &[u8]| {
+            reads.set(reads.get() + 1);
+            sources.into_iter().find(|p| sha256(p) == hash).cloned()
+        };
+        let root = |imports: &[&[u8]], right, left| package_bytes(imports, vec![],
+            vec![Array(vec![imported(3), value(left, 0)])], imported(3), value(right, 1));
+        let alias = |i| Array(vec![u(1), def(i)]);
+        let copy = |i| Array(vec![family(0), def(i)]);
+
+        // Common, Side, Left, Right, root. Both occurrences of Left name the same definition.
+        let a: &[&[u8]] = &[&left, &right, &left, &common];
+        let expected = package_bytes(&[], vec![single("Seed", 0), single("L", 1), single("R", 2)],
+            vec![seed.clone(), ty.clone(), copy(0), alias(1), seed.clone(), copy(2)], family(0), def(4));
+        assert_eq!(hex(sha256(&expected)), "0010e4835e8dbd54bebfc22e4836a341b55178579f297bc66c099f3df6179f4d");
+        for position in [0, 2] {
+            assert_eq!(link(&root(a, 1, position), &resolve).unwrap(), expected);
+            assert_eq!(reads.replace(0), 4);
+        }
+        assert_eq!(link(&expected, &|_| unreachable!()).unwrap(), expected);
+        assert_eq!(link(&root(a, 1, 4), &resolve).unwrap_err(), "import reference out of scope");
+
+        // Side, Common, Right, Left, root. Side contributes no family.
+        let b = root(&[&right, &left, &left, &common], 0, 2);
+        let reversed = package_bytes(&[], vec![single("Seed", 0), single("R", 1), single("L", 2)],
+            vec![ty, seed.clone(), alias(0), seed, copy(1), copy(4)], family(0), def(3));
+        assert_eq!(hex(sha256(&reversed)), "a6ef5d6818b0d1fb832b5a4aa60f41bba473c7f64f28e77cc440056645041d00");
+        assert_eq!(link(&b, &resolve).unwrap(), reversed);
+    }
+
+    #[test]
+    fn family_fields_precede_all_definitions() {
+        let u = |i| node(2, vec![Uint(i)]);
+        let ty = Array(vec![u(1), u(0)]);
+        let library = package_bytes(&[], vec![], vec![ty.clone()], u(1), u(0));
+        let family = |field| {
+            let key = node(0, vec![Text("Make".into())]);
+            let make = Array(vec![key, Array(vec![field]), node(10, vec![Uint(0)])]);
+            vec![Array(vec![Array(vec![]), u(0), Array(vec![make])])]
+        };
+        let own = package_bytes(&[], family(node(1, vec![Uint(0)])), vec![ty], u(1), u(0));
+        let client = |t| package_bytes(&[&library], family(t), vec![], u(1), u(0));
+        let resolve = |_: &[u8]| Some(library.clone());
+        let imported = client(node(16, vec![Uint(0), Uint(0)]));
+        assert_eq!(read(&own).unwrap_err(), "definition reference out of scope");
+        assert_eq!(link(&imported, &resolve).unwrap_err(), "definition reference out of scope");
+        link(&client(u(0)), &resolve).unwrap();
+    }
+
+    #[test]
+    fn long_chain_of_shallow_packages() {
+        let kind = || node(2, vec![Uint(1)]);
+        let small = || node(2, vec![Uint(0)]);
+        let mut packages = std::collections::BTreeMap::new();
+        let leaf = package_bytes(&[], vec![], vec![], kind(), small());
+        let mut root = leaf.clone();
+        for _ in 0..4096 {
+            let parent = package_bytes(&[&root], vec![], vec![], kind(), small());
+            packages.insert(sha256(&root), root);
+            root = parent;
+        }
+        assert_eq!(link(&root, &|k| packages.get(k).cloned()).unwrap(), leaf);
+    }
+
     #[test]
     fn linking_by_digest() {
-        let hex = |d: [u8; 32]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         let sample = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
         assert_eq!(hex(sha256(sample)), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
@@ -1544,11 +1682,8 @@ mod tests {
         assert!(link(&client, &store(vec![changed.clone()])).unwrap_err().contains("replay is incomplete"));
         assert!(link(&client, &|_| Some(changed.clone())).unwrap_err().contains("replay is incomplete"));
         // Two packages that import the library share one copy of its families.
-        let importing = |imports: Vec<&Vec<u8>>, claim: Item, evidence: Item| {
-            let digests = imports.iter().map(|p| Bytes(sha256(p).to_vec())).collect();
-            bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("first".into()), Array(digests),
-                              Array(vec![]), Array(vec![]), claim, evidence]))
-        };
+        let importing = |imports: &[&[u8]], claim, evidence|
+            package_bytes(imports, vec![], vec![], claim, evidence);
         let (kind, small) = (node(2, vec![Uint(1)]), node(2, vec![Uint(0)]));
         let unary = |i| node(14, vec![Uint(i), Uint(0)]);
         // Link against the new digest. The second client would check with just
@@ -1557,9 +1692,9 @@ mod tests {
         repinned[3] = Array(vec![Bytes(sha256(&changed).to_vec())]);
         let f = node(16, vec![Uint(0), Uint(0)]);
         let z = node(15, vec![Uint(0), Uint(0), node(0, vec![Text("Zero".into())])]);
-        let use_id = importing(vec![&changed], unary(0), node(5, vec![node(5, vec![f, unary(0)]), z]));
-        let unused = importing(vec![&changed], small.clone(), unary(0));
-        let via = importing(vec![&use_id], kind.clone(), small.clone());
+        let use_id = importing(&[&changed], unary(0), node(5, vec![node(5, vec![f, unary(0)]), z]));
+        let unused = importing(&[&changed], small.clone(), unary(0));
+        let via = importing(&[&use_id], kind.clone(), small.clone());
         let resolve = store(vec![changed, use_id.clone()]);
         for root in [bytes(&Array(repinned)), use_id, unused, via] {
             let joined = read(&link(&root, &resolve).unwrap()).unwrap();
@@ -1576,18 +1711,18 @@ mod tests {
             library[i] = term;
             let bad = bytes(&Array(library));
             let reason = read(&bad).unwrap_err();
-            let mid = importing(vec![&bad], small.clone(), unary(0));
-            let top = importing(vec![&mid, &base], small.clone(), unary(1));
+            let mid = importing(&[&bad], small.clone(), unary(0));
+            let top = importing(&[&mid, &base], small.clone(), unary(1));
             let resolve = store(vec![base.clone(), bad, mid.clone()]);
             assert_eq!(link(&mid, &resolve).unwrap_err(), reason);
             assert_eq!(link(&top, &resolve).unwrap_err(), reason);
         }
         // A sibling's family occupies slot zero in the joined list only.
-        let sibling = importing(vec![], small.clone(), node(10, vec![Uint(0)]));
-        let root = importing(vec![&base, &sibling], small.clone(), unary(0));
+        let sibling = importing(&[], small.clone(), node(10, vec![Uint(0)]));
+        let root = importing(&[&base, &sibling], small.clone(), unary(0));
         assert!(link(&root, &store(vec![base.clone(), sibling])).unwrap_err().contains("family reference"));
-        let left = importing(vec![&base], small.clone(), unary(0));
-        let top = importing(vec![&left, &client, &base], small.clone(), unary(2));
+        let left = importing(&[&base], small.clone(), unary(0));
+        let top = importing(&[&left, &client, &base], small.clone(), unary(2));
         let all = store(vec![base.clone(), client.clone(), left.clone()]);
         let diamond = read(&link(&top, &all).unwrap()).unwrap();
         assert_eq!((diamond.families.len(), diamond.definitions.len()), (2, 1));
@@ -1596,14 +1731,15 @@ mod tests {
         for (claim, evidence, message) in [
             (small.clone(), unary(0), "family reference out of scope"),
             (small.clone(), unary(3), "import reference out of scope"),
+            (small.clone(), node(16, vec![Uint(0), Uint(0)]), "definition reference out of scope"),
             (small.clone(), node(16, vec![Uint(2), Uint(1)]), "definition reference out of scope"),
         ] {
-            let package = importing(vec![&left, &client, &base], claim, evidence);
+            let package = importing(&[&left, &client, &base], claim, evidence);
             assert!(link(&package, &all).unwrap_err().contains(message), "{message}");
         }
         let other = bytes(&Array(vec![Text("sigmal-proof".into()), Uint(1), Text("second".into()), Array(vec![]),
                                       Array(vec![]), Array(vec![]), kind.clone(), small.clone()]));
-        let mixed = importing(vec![&other], kind, small);
+        let mixed = importing(&[&other], kind, small);
         assert!(link(&mixed, &store(vec![other.clone()])).unwrap_err().contains("another kernel profile"));
     }
 
