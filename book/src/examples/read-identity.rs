@@ -431,7 +431,7 @@ impl Display for Build<'_> {
                 }
                 _ => write!(f, "(call {} {})", Build(head), Build(arg)),
             },
-            Term::Lam(h, v) => lambda(f, h, v),
+            Term::Lam(h, v) if v.needs_builder() => lambda(f, h, v),
             Term::Get(k, t) if t.needs_builder() => write!(f, "(projected {k} {})", Build(t)),
             raw => write!(f, "(finish {raw})"),
         }

@@ -425,7 +425,7 @@ Record compatibility requires exactly the expected set of keys and convertible c
 
 Suppose a record expects `x : A` and `chooseByte : U8 -> $ { 0 }` always returns `U8` by reduction. The literal `&{ x = 7; A = chooseByte x; }` checks. The call requires its argument `x` to have type `U8`, so the checker can type the literal `7` before binding `x`. The expected field type reduces to `U8` as well. The two core bindings, in order, are `x₀ : U8 = 7` and `a₀ : $ { 0 } = chooseByte x₀`. Each right-hand side uses only names in scope at that point.
 
-In `A = chooseByte (pass x)`, the parameter of `pass` constrains `x`. The parameter of `chooseByte` constrains the result of `pass`. The [source replay](kernel-records.md#when-a-later-call-needs-the-current-field) uses this distinction to choose between the empty record type and its value.
+In `A = chooseByte (pass x)`, the parameter of `pass` constrains `x`. The parameter of `chooseByte` constrains the result of `pass`. The [source replay](kernel-records.md#when-a-later-call-needs-the-current-field) uses this distinction to choose between the empty record type and its value. In `f &{} x`, check `&{}` against the first parameter of `f`. The [resulting function](kernel-records.md#when-an-earlier-argument-is-an-empty-record) supplies the expected type of `x`.
 
 Suppose the expected record also includes `copy : A`. In `&{ x = 7; copy = x; A = chooseByte copy; }`, the [reference to `x`](kernel-records.md#when-a-call-uses-an-alias) gives `copy` the same type as `x`. The call therefore requires `7` to check as a byte. The emitted term binds `x`, `copy` and `A` in that order.
 

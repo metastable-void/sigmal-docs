@@ -530,11 +530,58 @@ f = \ (t : $ { 0 }) (x : t) -> $ { 0 } = &{};
 r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f &{} i; };
 r.i
 SIGMAL
+cat > value-first.sigmal <<'SIGMAL'
+kind = \ (v : &{}) (A : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; n : T; } = &{ i = &{}; n = i; T = kind &{} n; };
+r.i
+SIGMAL
+cat > shadow-before.sigmal <<'SIGMAL'
+kind = \ (t : $ { 0 }) -> $ { 1 } = $ { 0 };
+f = \ (t : $ { 1 }) (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f ((\ (i : $ { 0 }) -> $ { 1 } = kind i) &{}) i; };
+r.i
+SIGMAL
+cat > computed-blank.sigmal <<'SIGMAL'
+Id = \ (A : $ { 1 }) -> $ { 1 } = A;
+choose = \ (A : $ { 0 }) (u : $ { 0 }) (x : &{}) -> $ { 0 } = &{};
+make = \ (f : Id ($ { 0 }) -> $ { 0 } -> &{} -> $ { 0 }) -> &{ T : $ { 0 }; i : T; U : $ { 0 }; Y : $ { 0 }; } =
+    &{ i = &{}; U = &{}; Y = f &{} &{} i; T = U; };
+(make choose).i
+SIGMAL
+sed 's/Y = f &{} &{} i/Y = f \&{} U i/' computed-blank.sigmal > skipped-blank.sigmal
+sed 's/t : \$ { 0 }/t : $ { 1 }/' literal-before.sigmal > high-blank.sigmal
+cat > projected-blank.sigmal <<'SIGMAL'
+pick = \ (A : $ { 0 }) -> &{ use : A -> $ { 0 }; } =
+    &{ use = \ (x : A) -> $ { 0 } = A; };
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = (pick &{}).use i; };
+r.i
+SIGMAL
+cat > bad-empty-argument.sigmal <<'SIGMAL'
+bad = \ (f : &{} -> &{}) (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = bad &{} i; };
+&{}
+SIGMAL
+cat > nonempty-before.sigmal <<'SIGMAL'
+pass = \ (r : &{ A : $ { 0 }; }) (x : r.A) -> $ { 0 } = r.A;
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = pass &{ A = &{}; } i; };
+r.i
+SIGMAL
+cat > skip-before.sigmal <<'SIGMAL'
+pass = \ (x : &{}) -> &{} = x;
+f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; g : &{} -> &{} -> &{}; } = &{
+    i = &{};
+    g = \ (v : &{}) (x : &{}) -> &{} = x;
+    T = f (g &{} i) (pass i);
+};
+r.i
+SIGMAL
 cat > bad-function.sigmal <<'SIGMAL'
 T : $ { 0 } = &{};
 r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = T i &{}; };
 &{}
 SIGMAL
+sed 's/T i &{}/T \&{} i/' bad-function.sigmal > bad-before.sigmal
 cat > computed-first.sigmal <<'SIGMAL'
 Id = \ (T : $ { 0 }) -> $ { 0 } = T;
 f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
@@ -550,7 +597,18 @@ record_case skipFunction skip-function.sigmal accepted emptyType
 record_case projectCall project-call.sigmal accepted emptyType
 record_case shadowArgument shadow-argument.sigmal accepted emptyType
 read_record nestedLookup nested-lookup.sigmal
-read_record literalBefore literal-before.sigmal
+record_case literalBefore literal-before.sigmal accepted emptyType
+record_case chooseTwice "$examples/empty-arguments.sigmal" accepted emptyType
+record_case valueFirst value-first.sigmal accepted '(C.U 0)'
+record_case shadowBefore shadow-before.sigmal accepted emptyType
+record_case skipBefore skip-before.sigmal accepted emptyType
+record_case projectedBlank projected-blank.sigmal accepted emptyType
+read_record computedBlank computed-blank.sigmal
+read_record skippedBlank skipped-blank.sigmal
+read_record highBlank high-blank.sigmal
+read_record badEmpty bad-empty-argument.sigmal
+read_record badBefore bad-before.sigmal
+read_record nonemptyBefore nonempty-before.sigmal
 read_record badFunction bad-function.sigmal
 read_record computedFirst computed-first.sigmal
 read_record selfArgument self-argument.sigmal
@@ -748,8 +806,29 @@ cat >> SourceRun.agda <<'AGDA'
   skipped-outer-field : check 10 nestedLookup (C.U 0) ≡ ready accepted
   skipped-outer-field = refl
 
-  prefix-needs-literal : check 8 literalBefore emptyType ≡ unavailable
-  prefix-needs-literal = refl
+  sort-test-needs-reduction : check 0 computedBlank emptyType ≡ unfinished
+  sort-test-needs-reduction = refl
+
+  sort-test-complete : check 10 computedBlank emptyType ≡ ready accepted
+  sort-test-complete = refl
+
+  skipped-before-reduction : check 0 skippedBlank emptyType ≡ unavailable
+  skipped-before-reduction = refl
+
+  still-skipped : check 10 skippedBlank emptyType ≡ unavailable
+  still-skipped = refl
+
+  no-implicit-lift : check 8 highBlank emptyType ≡ invalid
+  no-implicit-lift = refl
+
+  empty-at-function : check 8 badEmpty emptyType ≡ invalid
+  empty-at-function = refl
+
+  nonfunction-before-field : check 8 badBefore emptyType ≡ invalid
+  nonfunction-before-field = refl
+
+  nonempty-before-field : check 8 nonemptyBefore emptyType ≡ unavailable
+  nonempty-before-field = refl
 
   not-a-function : check 8 badFunction emptyType ≡ invalid
   not-a-function = refl
