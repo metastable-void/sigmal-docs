@@ -1,0 +1,14 @@
+&{ U8; U32; Bytes; M; foldBytes; widen; bitXor; bitAnd; eqWord; shiftRight; } = .machine;
+invert = bitXor 0xffff_ffff;
+bit = \ (r : U32) -> U32 = {
+    next = shiftRight r 1;
+    ^ eqWord (bitAnd r 1) 0 {
+        True => next;
+        False => bitXor next 0xedb8_8320;
+    }
+};
+twice = \ (f : U32 -> U32) (r : U32) -> U32 = f (f r);
+octet = twice (twice (twice bit));
+step = \ (crc : U32) (byte : U8) -> U32 =
+    invert (octet (bitXor (invert crc) (widen byte)));
+\ (input : Bytes) (previous : U32) -> M U32 = foldBytes step previous input

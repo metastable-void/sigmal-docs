@@ -9,11 +9,12 @@ check_machine() (
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
             crc) "$cli" "$1" crc32Words 2 < "$examples/crc32.sigmal" ;;
+            update) "$cli" "$1" crcUpdate bytes/1 < "$examples/crc32-update.sigmal" ;;
             shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc; do
+    for module in ram device reader shifts crc update; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -79,10 +80,11 @@ EOF
         "$work/check-word"
     }
     word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" \
-        -C "link-arg=$work/${prefix}crc.so" > "$work/cases.wast"
+        -C "link-arg=$work/${prefix}crc.so" -C "link-arg=$work/${prefix}update.so" > "$work/cases.wast"
     machine_entry ir reader > "$work/word.ll"
     machine_entry ir shifts >> "$work/word.ll"
     machine_entry ir crc >> "$work/word.ll"
+    machine_entry x86_64-ir update >> "$work/word.ll"
     "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
     "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
     word_cases -C "link-arg=$work/word.o" > "$work/optimized.wast"
@@ -90,9 +92,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc; do
+        for module in ram device visit reader shifts crc update; do
             case $module in
-                ram|device|reader|shifts|crc) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -109,6 +111,7 @@ EOF
     cmp "${prefix}reader.wasm" machine.3.wasm
     cmp "${prefix}shifts.wasm" machine.4.wasm
     cmp "${prefix}crc.wasm" machine.5.wasm
+    cmp "${prefix}update.wasm" machine.6.wasm
     spectest-interp machine.json
     echo 'Byte views, callbacks, word decoding, shifts and CRC-32 passed on x86-64 and Wasm.'
 )
@@ -148,4 +151,41 @@ check_machine_order() (
         test "$(wasm-interp "$work/order.wasm" -r checkOrder)" = 'checkOrder() => i32:0'
     done
     echo 'Six ABI orders agreed with the C model on Wasm and x86-64.'
+
+    # At the ABI limit, the seed and step use the first and last word.
+    # The intervening parameters must keep their slots even when unused.
+    params= args= i=0
+    while [ "$i" -lt 60 ]; do
+        params="$params, uint32_t"
+        args="$args, $i"
+        i=$((i + 1))
+    done
+    cat > "$work/wide.c" <<EOF
+#include <stdint.h>
+#include <stddef.h>
+extern uint32_t wide(const uint8_t *, size_t, uint32_t$params, uint32_t);
+uint32_t run_case(void) {
+    static const uint8_t data[] = {0, 128, 255};
+    if (wide(NULL, 0, 42$args, 2) != 40) return 1;
+    if (wide(NULL, 0, 42$args, 0) != 49) return 2;
+    if (wide(data, sizeof data, 42$args, 2) != 831) return 3;
+    if (wide(data, sizeof data, 42$args, 0) != 432) return 4;
+    if (wide(data, sizeof data, 0$args, UINT32_MAX) != 126) return 5;
+    return 0;
+}
+#ifndef __wasm__
+int main(void) { return (int)run_case(); }
+#endif
+EOF
+    for t in x86_64 wasm32; do
+        "$cli" "$t-object" wide bytes/62 < book/src/examples/fold-arguments.sigmal > "$work/$t-wide.o"
+    done
+    set -- -O2 -std=c11 -Wall -Wextra -Werror "$work/wide.c"
+    "$cc" "$@" "$work/x86_64-wide.o" -o "$work/wide"
+    "$work/wide"
+    "$clang" --target=wasm32-unknown-unknown -ffreestanding -c "$@" -o "$work/wide-caller.o"
+    "$cli" wasm32 checkWide 0 --import-u32 run_case --object "fold=$work/wasm32-wide.o" \
+        --object "caller=$work/wide-caller.o" < book/src/examples/return-word.sigmal > "$work/wide.wasm"
+    test "$(wasm-interp "$work/wide.wasm" -r checkWide)" = 'checkWide() => i32:0'
+    echo 'Both targets passed a slice and 62 words to a byte fold.'
 )

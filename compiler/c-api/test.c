@@ -193,13 +193,35 @@ int main(void) {
         req.import_u32 = empty;
         req.object_count = 1;
         assert(sigmal_build(&req, receive, &r) == SIGMAL_REQUEST_FAILED);
+        sigmal_bytes update = B("&{ ... } = .machine;"
+            "\\ (bs : Bytes) (n : U32) -> M U32 = foldBytes "
+            "(\\ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b)) n bs");
+        assert(sigmal_compile(update, 0, 0, SIGMAL_BYTES_IR, B("update"), 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        req.object_count = 0;
+        req.source = update;
+        req.arity = 1;
+        sigmal_word_import call = {B("f"), 1};
+        sigmal_binding load = {B("load"), SIGMAL_LOAD_U8, 0};
+        assert(sigmal_build_calls(&req, &call, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_operations(&req, &load, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        /* A valid request reaches source checking. Wider requests fail first. */
+        assert(sigmal_compile(B("missing"), 0, 0, SIGMAL_BYTES_IR, B("update"), 62, 0, receive, &r) == SIGMAL_REJECTED);
+        const size_t excessive[] = {63, 64, SIZE_MAX};
+        for (size_t i = 0; i < sizeof excessive / sizeof *excessive; ++i)
+            assert(sigmal_compile(B("missing"), 0, 0, SIGMAL_BYTES_IR, B("update"),
+                                  excessive[i], 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.output_len == 0);
         assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_IR, B("sum"), 0, 99, receive, &r) == SIGMAL_REQUEST_FAILED);
         assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_LINK, B("sum"), 2, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
         for (int t = SIGMAL_WASM32; t <= SIGMAL_X86_64; ++t) {
+            assert(sigmal_compile(update, 0, 0, SIGMAL_BYTES_IR, B("update"), 1, t, receive, &r) == SIGMAL_OK);
+            assert(r.output_len > 0);
             assert(sigmal_compile(fold, 0, 0, SIGMAL_BYTES_IR, B("sum"), 0, t, receive, &r) == SIGMAL_OK);
             assert(r.output_len > 0);
             for (int op = SIGMAL_BYTES_OBJECT; op <= SIGMAL_BYTES_LINK; ++op) {
 #ifdef TEST_LLVM
+                assert(sigmal_compile(update, 0, 0, op, B("update"), 1, t, receive, &r) == SIGMAL_OK);
+                assert(r.output_len > 0);
                 assert(sigmal_compile(fold, 0, 0, op, B("sum"), 0, t, receive, &r) == SIGMAL_OK);
                 assert(r.output_len > 0);
 #else

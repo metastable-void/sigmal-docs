@@ -159,6 +159,18 @@ pub unsafe fn shift_word(elf: &[u8]) {
     }
 }
 
+pub unsafe fn update(elf: &[u8]) {
+    type Update = unsafe extern "C" fn(*const u8, usize, u32) -> u32;
+    let update: Update = unsafe { transmute(runtime::install(8, code(elf, b"crcUpdate\0"))) };
+    let data = b"123456789";
+    for split in 0..=data.len() {
+        let (a, b) = data.split_at(split);
+        let crc = unsafe { update(a.as_ptr(), a.len(), 0) };
+        assert_eq!(unsafe { update(core::ptr::null(), 0, crc) }, crc);
+        assert_eq!(unsafe { update(b.as_ptr(), b.len(), crc) }, 0xcbf4_3926);
+    }
+}
+
 pub unsafe fn crc32(elf: &[u8]) {
     type Checksum = unsafe extern "C" fn(u32, u32) -> u32;
     let crc: Checksum = unsafe { transmute(runtime::install(7, code(elf, b"crc32Words\0"))) };

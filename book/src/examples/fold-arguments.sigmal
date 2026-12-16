@@ -1,0 +1,23 @@
+&{ ... } = .machine;
+add = \ (v : U32) (b : U8) -> U32 = wrapAdd v (widen b);
+R0 = U32 -> M U32;
+run0 = \ (bs : Bytes) (first : U32) (last : U32) -> M U32 = {
+    init = ^ eqWord last 0 { True => wrapAdd first 7; False => wrapSub first last; };
+    mul = \ (v : U32) (b : U8) -> U32 = wrapAdd (wrapMul v last) (widen b);
+    step = ^ eqWord last 0 { True => add; False => mul; };
+    foldBytes step init bs
+};
+
+:: Add ten unused arguments between the first and last word.
+ten = \ (T : $ { 0 }) -> $ { 0 } =
+    U32 -> U32 -> U32 -> U32 -> U32 -> U32 -> U32 -> U32 -> U32 -> U32 -> T;
+extend = \ (T : $ { 0 }) (f : Bytes -> U32 -> T) (bs : Bytes) (x : U32)
+    (_ : U32) (_ : U32) (_ : U32) (_ : U32) (_ : U32)
+    (_ : U32) (_ : U32) (_ : U32) (_ : U32) (_ : U32) -> T = f bs x;
+run1 = extend R0 run0; R1 = ten R0;
+run2 = extend R1 run1; R2 = ten R1;
+run3 = extend R2 run2; R3 = ten R2;
+run4 = extend R3 run3; R4 = ten R3;
+run5 = extend R4 run4; R5 = ten R4;
+run6 = extend R5 run5;
+run6

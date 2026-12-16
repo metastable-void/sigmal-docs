@@ -13,6 +13,7 @@ unsafe extern "C" {
         aligned: u32,
     ) -> u32;
     fn crc32Words(lo: u32, hi: u32) -> u32;
+    fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
 }
 
@@ -23,8 +24,8 @@ unsafe extern "C" fn record(state: *mut u32, code: u32) -> u32 {
 
 // Scan bytes from the high end of the register. Sigmal uses the reflected
 // polynomial and shifts right, so this also checks the bit order.
-fn checksum(bytes: [u8; 8]) -> u32 {
-    let mut crc = u32::MAX;
+fn checksum(bytes: &[u8], previous: u32) -> u32 {
+    let mut crc = !previous.reverse_bits();
     for byte in bytes {
         crc ^= u32::from(byte.reverse_bits()) << 24;
         for _ in 0..8 {
@@ -35,7 +36,42 @@ fn checksum(bytes: [u8; 8]) -> u32 {
     (!crc).reverse_bits()
 }
 
+// Place the final byte at the end of the Wasm page. An empty tail
+// starts at 65536. Native calls use null for every empty chunk.
+fn chunks() {
+    let bytes = b"123456789\x00\x80\xff";
+    let call = |start: usize, end: usize, previous: u32| {
+        let data = &bytes[start..end];
+        let ptr = if data.is_empty() {
+            core::ptr::null()
+        } else {
+            data.as_ptr()
+        };
+        let actual = unsafe { crcUpdate(ptr, data.len(), previous) };
+        let expected = checksum(data, previous);
+        assert_eq!(actual, expected, "{start}..{end} after {previous:#x}");
+        let offset = 65536 - bytes.len() + start;
+        println!(
+            "(assert_return (invoke $update \"crcUpdate\" (i32.const {offset}) \
+            (i32.const {}) (i32.const {previous})) (i32.const {expected}))",
+            data.len()
+        );
+        actual
+    };
+    assert_eq!(call(0, 9, 0), 0xcbf4_3926);
+    for seed in [0, 0x8000_0000, 0xdead_beef, u32::MAX] {
+        for end in 0..=bytes.len() {
+            let whole = call(0, end, seed);
+            for split in 0..=end {
+                let prefix = call(0, split, seed);
+                assert_eq!(call(split, end, prefix), whole);
+            }
+        }
+    }
+}
+
 fn main() {
+    chunks();
     // The decoder in check-machine.wast uses the same nine bytes.
     #[repr(align(4))]
     struct Data([u8; 9]);
@@ -118,7 +154,7 @@ fn main() {
     for n in samples.into_iter().chain((0..64).map(|i| 1u64 << i)) {
         let lo = n as u32;
         let hi = (n >> 32) as u32;
-        let expected = checksum(n.to_le_bytes());
+        let expected = checksum(&n.to_le_bytes(), 0);
         assert_eq!(unsafe { crc32Words(lo, hi) }, expected, "{n:#018x}");
         println!(
             "(assert_return (invoke $crc \"crc32Words\" (i32.const {lo}) (i32.const {hi})) \

@@ -3,7 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Target,
     kernel::{
-        BOOL, BYTES, FOLD_BYTES, Id, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN, bool_index,
+        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN,
+        bool_index,
     },
 };
 use alloc::{
@@ -37,6 +38,35 @@ mod calls;
 pub use calls::llvm_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
+
+fn word_inputs(k: &mut Kernel, arity: usize) -> Result<(Inputs, Vec<Id>)> {
+    let mut inputs = BTreeMap::new();
+    let mut args = Vec::new();
+    for i in 0..arity {
+        let id = k.put(Node::Var)?;
+        inputs.insert(id, (U32, format!("%arg{i}")));
+        args.push(id);
+    }
+    Ok((inputs, args))
+}
+
+fn apply_words(k: &mut Kernel, mut item: Item, args: impl IntoIterator<Item = Id>) -> Result<Item> {
+    for x in args {
+        let Node::Pi {
+            var,
+            domain: U32,
+            result,
+        } = *k.get(item.ty)
+        else {
+            return Err(Diagnostic::unsupported(
+                "export expects a function with the requested U32 parameters",
+            ));
+        };
+        item.ty = k.replace(result, var, x, 0)?;
+        item.value = k.apply(item.value, x, 0)?;
+    }
+    Ok(item)
+}
 
 // A scalar term can have different values under different choices.
 // Inputs stay fixed across every branch.
@@ -407,8 +437,7 @@ fn instruction(op: Op) -> &'static str {
 }
 
 // Run a single borrowed read action. The checker never dereferences a pointer.
-pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
-    validate_export(name, 0)?;
+pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     let mut k = unit.kernel.clone();
     let Node::Pi {
         domain: BYTES,
@@ -416,14 +445,22 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String
         result,
     } = *k.get(unit.result.ty)
     else {
-        return Err(Diagnostic::unsupported("expected Bytes -> M U32"));
+        return Err(Diagnostic::unsupported(
+            "the first byte fold parameter must be Bytes",
+        ));
     };
     let input = k.put(Node::Var)?;
-    let ty = k.replace(result, var, input, 0)?;
+    let applied = Item {
+        ty: k.replace(result, var, input, 0)?,
+        value: k.apply(unit.result.value, input, 0)?,
+    };
+    let (mut names, words) = word_inputs(&mut k, arity)?;
+    let Item { ty, value: action } = apply_words(&mut k, applied, words)?;
     if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
-        return Err(Diagnostic::unsupported("expected Bytes -> M U32"));
+        return Err(Diagnostic::unsupported(
+            "expected M U32 after the slice and requested words",
+        ));
     }
-    let action = k.apply(unit.result.value, input, 0)?;
     let (head, args) = k.spine(action)?;
     let (FOLD_BYTES, &[step, seed, source]) = (head, args.as_slice()) else {
         return Err(Diagnostic::unsupported(
@@ -435,23 +472,30 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String
             "the fold must read the borrowed input",
         ));
     }
-    let Node::Word(seed) = *k.get(seed) else {
-        return Err(Diagnostic::unsupported("expected a constant U32 seed"));
-    };
+    // Seed instructions dominate the loop. Only the step can see the
+    // accumulator and the current byte. Both blocks share one SSA counter.
+    let mut params = String::new();
+    for i in 0..arity {
+        write!(params, ", i32 %arg{i}").unwrap();
+    }
+    let mut counter = 0;
+    let mut init = String::new();
+    let seed = emit_value(&mut k, seed, U32, &names, &mut counter, &mut init)?;
     let acc = k.put(Node::Var)?;
     let byte = k.put(Node::Var)?;
     let value = k.specialize(step, &[acc, byte], 0)?;
-    let names = BTreeMap::from([(acc, (U32, "%acc".into())), (byte, (U8, "%byte".into()))]);
+    names.insert(acc, (U32, "%acc".into()));
+    names.insert(byte, (U8, "%byte".into()));
     let mut body = String::new();
-    let next = emit_value(&mut k, value, U32, &names, &mut 0, &mut body)?;
+    let next = emit_value(&mut k, value, U32, &names, &mut counter, &mut body)?;
     let size = match target {
         Target::Wasm32 => "i32",
         Target::X86_64 => "i64",
     };
     Ok(format!(
-        "define i32 @{name}(ptr %data, {size} %len) {{
+        "define i32 @{name}(ptr %data, {size} %len{params}) {{
 entry:
-  br label %test
+{init}  br label %test
 test:
   %i = phi {size} [ 0, %entry ], [ %next, %loop ]
   %acc = phi i32 [ {seed}, %entry ], [ {next}, %loop ]

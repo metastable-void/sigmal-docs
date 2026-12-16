@@ -202,6 +202,46 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A borrowed slice occupies two ABI slots before any U32 arguments.
+    pub fn validate_byte_fold(self) -> Result<()> {
+        self.validate()?;
+        if self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a byte fold cannot import a function",
+            ));
+        }
+        if self.arity > 62 {
+            return Err(Diagnostic::unsupported(
+                "export arity including the slice exceeds 64",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Export Bytes followed by exactly `arity` words. The result must describe
+    /// one fold on the supplied slice with a U32 accumulator.
+    pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_byte_fold()?;
+        emit::byte_fold_ir(unit, self.name, self.arity, target)
+    }
+
+    #[cfg(feature = "llvm")]
+    pub fn byte_fold_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        backend::object(&self.byte_fold_ir(unit, target)?, target).map_err(backend_error)
+    }
+
+    /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
+    #[cfg(feature = "llvm")]
+    pub fn link_byte_fold(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        let obj = self.byte_fold_object(unit, target)?;
+        let input = LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
+        };
+        // The sole input is the fold object emitted above.
+        unsafe { backend::link(target, self.name, &[input], true) }
+    }
+
     /// Supply the complete set of word operations for a continuation-based
     /// entry. Each pair gives a symbol and its number of U32 arguments.
     /// An empty slice keeps the ordinary pure or single-import adapter.
@@ -358,24 +398,18 @@ impl Checked {
 
     /// Lower a Bytes -> M U32 fold to a pointer and target-sized byte count.
     pub fn byte_fold_ir(&self, export: &str, target: Target) -> Result<String> {
-        emit::byte_fold_ir(self, export, target)
+        Export::new(export, 0).byte_fold_ir(self, target)
     }
 
     #[cfg(feature = "llvm")]
     pub fn byte_fold_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
-        backend::object(&self.byte_fold_ir(export, target)?, target).map_err(backend_error)
+        Export::new(export, 0).byte_fold_object(self, target)
     }
 
     /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
     #[cfg(feature = "llvm")]
     pub fn link_byte_fold(&self, export: &str, target: Target) -> Result<Vec<u8>> {
-        let obj = self.byte_fold_object(export, target)?;
-        let input = LinkInput {
-            key: "sigmal.o",
-            bytes: Some(&obj),
-        };
-        // The sole input is the fold object emitted above.
-        unsafe { backend::link(target, export, &[input], true) }
+        Export::new(export, 0).link_byte_fold(self, target)
     }
 
     /// Request a C-compatible export taking exactly `arity` U32 arguments and returning U32.

@@ -56,6 +56,11 @@
 (assert_return (invoke $visitor "visit") (i32.const 297) (i32.const 42))
 (assert_return (invoke $visitor "skip") (i32.const -1))
 
+;; Fill the last twelve bytes of the slice adapter's exchange buffer.
+(module
+  (import "update" "memory" (memory 1 1))
+  (data (i32.const 65524) "123456789\00\80\ff"))
+
 ;; The Rust test driver supplies the assertions for these nine bytes.
 (module $decoder
   (import "reader" "readWord" (func $read (param i32 i32 i32 i32 i32 i32 i32) (result i32)))

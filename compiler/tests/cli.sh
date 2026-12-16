@@ -123,6 +123,23 @@ for target in wasm32 x86_64; do
     "$cli" "$target-ir" sum bytes --unit "$inputs" < "$src" > "$tmp/out"
     case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
     grep -Fq "define i32 @sum(ptr %data, i$width %len)" "$tmp/out"
+    "$cli" "$target-ir" sum bytes/0 --unit "$inputs" < "$src" > "$tmp/zero"
+    cmp "$tmp/zero" "$tmp/out"
+    update=book/src/examples/crc32-update.sigmal
+    "$cli" "$target-ir" crcUpdate bytes/1 < "$update" > "$tmp/out"
+    grep -Fq "define i32 @crcUpdate(ptr %data, i$width %len, i32 %arg0)" "$tmp/out"
+    "$cli" "$target-ir" crcUpdate bytes/01 < "$update" > "$tmp/one"
+    cmp "$tmp/one" "$tmp/out"
+    if "$cli" "$target-ir" crcUpdate bytes/63 < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    grep -Fq 'export arity including the slice exceeds 64' "$tmp/err"
+    for kind in "$target-ir" "$target-object" "$target"; do
+        if "$cli" "$kind" crcUpdate bytes/1 --load-u8 load < "$update" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+        test ! -s "$tmp/out"
+    done
+    for bad in bytes bytes/ bytes/2 bytes/-1 bytes/+1 bytes/1/1 bytes/999999999999999999999; do
+        if "$cli" "$target-ir" crcUpdate "$bad" < "$update" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+        test ! -s "$tmp/out"
+    done
     for option in --object --import-u32 --call-u32 --callback-u32 --load-u8 --store-u8; do
         if "$cli" "$target" sum bytes --unit "$inputs" "$option" "$inputs" < "$src" > "$tmp/out" 2> "$tmp/err"; then
             exit 1

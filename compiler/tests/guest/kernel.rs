@@ -320,7 +320,27 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
             b"Native checksum returned 314 and empty input returned 0\n",
         );
     }
-    let cases = [source.as_slice(), inputs, &image].map(|b| Bytes {
+    let update = include_bytes!("../../../book/src/examples/crc32-update.sigmal");
+    let unit = compiler.check(update).unwrap();
+    let incremental = Export::new("crcUpdate", 1)
+        .link_byte_fold(&unit, target)
+        .unwrap();
+    if target == Target::X86_64 {
+        unsafe { native::update(&incremental) };
+        write(
+            0xe9,
+            b"Native CRC-32 matched at every split of nine digits\n",
+        );
+    }
+    write(
+        if target == Target::Wasm32 {
+            0x54d
+        } else {
+            0x54c
+        },
+        &incremental,
+    );
+    let cases = [source.as_slice(), inputs, &image, update, &incremental].map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
     });

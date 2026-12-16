@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Compiler, ErrorKind, Target};
+use sigmal::{Compiler, ErrorKind, Export, Target};
 
 #[test]
 fn bytes_are_unsigned_and_widen_only_on_request() {
@@ -175,4 +175,71 @@ fn qualified_operations_can_fill_an_inferred_parameter() {
         assert_eq!(error.kind, ErrorKind::Invalid);
         assert!(error.message.contains("expected type"), "{error}");
     }
+}
+
+#[test]
+fn byte_folds_check_every_word_parameter_and_the_result() {
+    let c = Compiler::new();
+    let source = include_str!("../../book/src/examples/crc32-update.sigmal");
+    let update = c.check(source.as_bytes()).unwrap();
+    let export = Export::new("crcUpdate", 1);
+    for target in [Target::Wasm32, Target::X86_64] {
+        let ir = export.byte_fold_ir(&update, target).unwrap();
+        assert!(ir.contains("i32 %arg0)"));
+        assert!(ir.contains("%acc = phi i32 [ %arg0, %entry ]"));
+        assert_eq!(ir.matches("load i8").count(), 1);
+        assert_eq!(ir.matches("lshr i32").count(), 8);
+        for n in [0, 2, 63, usize::MAX] {
+            let wrong = Export::new("crcUpdate", n);
+            assert_eq!(
+                wrong.byte_fold_ir(&update, target).unwrap_err().kind,
+                ErrorKind::Unsupported
+            );
+        }
+        let imported = Export {
+            import_u32: Some("other"),
+            ..export
+        };
+        assert!(imported.byte_fold_ir(&update, target).is_err());
+        assert!(update.byte_fold_ir("crcUpdate", target).is_err());
+    }
+    for src in [
+        source.replace("(input : Bytes) (previous : U32)", "(previous : U32) (input : Bytes)"),
+        source.replace("previous : U32", "previous : U8").replace("step previous", "step (widen previous)"),
+        source.replace("M U32 = foldBytes step previous input", "U32 = previous"),
+        source.replace("foldBytes step previous input",
+            "^ eqWord previous 0 { True => foldBytes step 0 input; False => foldBytes step previous input; }"),
+    ] {
+        let unit = c.check(src.as_bytes()).unwrap();
+        assert_eq!(
+            export.byte_fold_ir(&unit, Target::Wasm32).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+}
+
+#[test]
+fn slice_and_count_leave_room_for_62_words() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/fold-arguments.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::Wasm32, Target::X86_64] {
+        let ir = Export::new("wide", 62).byte_fold_ir(&unit, target).unwrap();
+        let (seed, step) = ir.split_once("loop:\n").unwrap();
+        assert!(seed.contains("sub i32 %arg0, %arg61"));
+        assert!(seed.contains("select i1"));
+        assert!(!seed.contains("load i8"));
+        assert!(step.contains("mul i32 %acc, %arg61"));
+        assert!(step.contains("select i1"));
+        #[cfg(feature = "llvm")]
+        assert!(
+            !Export::new("wide", 62)
+                .link_byte_fold(&unit, target)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert!(Export::new("wide", 63).validate_byte_fold().is_err());
 }

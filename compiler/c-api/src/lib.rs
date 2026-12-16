@@ -132,10 +132,8 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
             "linking saved objects takes no source, import or arity",
         ));
     }
-    if operation >= BYTES_IR && (arity != 0 || import_u32.len != 0 || object_count != 0) {
-        return Err(invalid(
-            "byte folds take no word arity, import or additional objects",
-        ));
+    if operation >= BYTES_IR && (import_u32.len != 0 || object_count != 0) {
+        return Err(invalid("byte folds take no import or additional objects"));
     }
     if operation < 3 && object_count != 0 {
         return Err(invalid("objects require a link request"));
@@ -162,6 +160,9 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
         binding.name = unsafe { text(export_name)? };
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
+        }
+        if operation >= BYTES_IR {
+            binding.validate_byte_fold().map_err(diag)?;
         }
         let mut operations = Vec::new();
         match bindings {
@@ -240,8 +241,8 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
         return Ok(Vec::new());
     };
     if operation == BYTES_IR {
-        return checked
-            .byte_fold_ir(binding.name, target)
+        return binding
+            .byte_fold_ir(&checked, target)
             .map(String::into_bytes)
             .map_err(diag);
     }
@@ -258,9 +259,9 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
     #[cfg(feature = "llvm")]
     {
         if operation == BYTES_OBJECT {
-            checked.byte_fold_object(binding.name, target).map_err(diag)
+            binding.byte_fold_object(&checked, target).map_err(diag)
         } else if operation == BYTES_LINK {
-            checked.link_byte_fold(binding.name, target).map_err(diag)
+            binding.link_byte_fold(&checked, target).map_err(diag)
         } else if operation == 2 {
             entry.object(&checked, target).map_err(diag)
         } else {

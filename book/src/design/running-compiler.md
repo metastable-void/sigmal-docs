@@ -573,6 +573,8 @@ The last command prints `answer() => i32:42`.
 
 Run `sh compiler/check.sh --musl --release` on a machine that can run both builds. The script runs the backend checks and inspects the CLI, the example above and the C test client with `readelf`. The static programs must have no interpreter or shared dependencies. Each dynamic program must use the musl loader and list only musl libc. With the same LLVM and LLD build, the two CLIs must produce identical bytes for `addTwo` on both targets. Both builds of the C example must produce the same Wasm module for `answer`.
 
+For [reproducible builds](compilation.md#reproducible-builds), pin the exact linker build. Two distributions can ship the same LLD version with different vendor labels. If native outputs differ, `readelf -p .comment` shows the label. That section counts toward the comparison even when the machine code is identical.
+
 ## Linking a separately compiled function
 
 The [entry unit](../examples/return-word.sigmal) returns the word it receives.
@@ -928,7 +930,7 @@ target/release/sigmalc x86_64 checksum bytes --unit "$inputs" < "$src" > libchec
 
 The word `bytes` selects the calling convention. A native caller passes a `const uint8_t *` and a `size_t`. Wasm takes an offset and count as two `i32` values. The [one-page memory contract](compilation.md#a-memory-contract-for-the-checksum-fixture) gives the caller the upper 32 KiB. Keep every byte in the slice readable and unchanged until the call returns. A zero count permits a null native pointer or the Wasm end offset `65536`.
 
-When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice, with a constant `U32` seed. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. It can also [select the function](#choosing-a-function-while-reading-bytes) that receives the byte. Checking the program reads no caller memory.
+When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice. The checksum starts at zero. A [fold with extra word arguments](#passing-words-to-a-byte-fold) can compute its seed from them. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. It can also [select the function](#choosing-a-function-while-reading-bytes) that receives the byte. Checking the program reads no caller memory.
 
 The generated loop tests the unsigned index before each read. It visits bytes in increasing order and returns the seed immediately on empty input. This adapter is for ordinary shared storage. It does not provide volatile device reads, validate the caller’s grant or retain a pointer after return.
 
@@ -938,9 +940,55 @@ The generated loop tests the unsigned index before each read. It visits bytes in
 | Object | `wasm32-object` or `x86_64-object` | `byte_fold_object` | `SIGMAL_BYTES_OBJECT` |
 | Linked image | `wasm32` or `x86_64` | `link_byte_fold` | `SIGMAL_BYTES_LINK` |
 
-All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For C, pass the target and set `arity` to zero. Leave `import_u32` and the object list empty. The linked Wasm image sets the memory limits. If you link the relocatable object yourself, supply the memory layout in that link.
+All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For this checksum, pass the target and set `arity` to zero in C. Leave `import_u32` and the object list empty. The linked Wasm image sets the memory limits. If you link the relocatable object yourself, supply the memory layout in that link.
 
 Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
+
+## Updating a CRC-32 across buffers
+
+Suppose a driver receives `1234` in one buffer and `56789` in the next. It can release each buffer after reading it. The only state it needs to keep is the 32-bit checksum. Start with zero and pass each result to the next call. An empty buffer leaves the checksum unchanged.
+
+```sigmal
+{{#include ../examples/crc32-update.sigmal}}
+```
+
+The [eight-byte version](#computing-crc-32-over-eight-bytes) complements the register once at the end. Here the caller needs a finished checksum after any number of bytes. The step complements its input to recover the register, processes eight bits and complements the result. This keeps the accumulator ready to return whenever the slice ends.
+
+```sh
+src=book/src/examples/crc32-update.sigmal
+target/release/sigmalc wasm32 crcUpdate bytes/1 < "$src" > update.wasm
+target/release/sigmalc x86_64 crcUpdate bytes/1 < "$src" > libupdate.so
+```
+
+The `1` counts the word after the pointer and length. Wasm takes three `i32` arguments and returns one `i32`. Here is a native caller.
+
+```c
+#include <stddef.h>
+#include <stdint.h>
+
+extern uint32_t crcUpdate(const uint8_t *, size_t, uint32_t);
+
+int main(void) {
+    const uint8_t a[] = "1234", b[] = "56789";
+    uint32_t crc = crcUpdate(a, sizeof a - 1, 0);
+    crc = crcUpdate(b, sizeof b - 1, crc);
+    return crc != UINT32_C(0xcbf43926);
+}
+```
+
+Save the caller as `caller.c` next to `libupdate.so`. On x86-64 Linux, `cc -std=c11 caller.c ./libupdate.so -o caller` builds the example. Run `./caller` from that directory. An exit code of zero means that the two chunks produced `0xcbf43926`.
+
+In Rust, use `Export::new("crcUpdate", 1).link_byte_fold(&unit, target)` on the checked unit. In C, request `SIGMAL_BYTES_LINK` with `arity = 1`. The same arity applies to IR and object requests.
+
+The [test driver](../examples/check-word.rs) compares both targets with an independent Rust calculation. It tries every split of each prefix of a twelve-byte buffer with four starting checksums. The [Wasm test](../examples/check-machine.wast) places the last byte at offset 65535, so a load past the end would trap. The [guest](#booting-a-rust-kernel-in-qemu) also calls the native function with an empty buffer between chunks.
+
+### Passing words to a byte fold
+
+`bytes/N` requests a function taking `Bytes` and then exactly `N` arguments of type `U32`, returning `M U32`. The pointer and length use two of the 64 ABI slots, leaving up to 62 words. Write `N` in unsigned decimal. Leading zeros are allowed. `bytes` and `bytes/0` mean the same thing. The compiler rejects a request above that limit before checking the source. Once the source checks, a mismatch between the requested and actual parameter types fails the export. The C API reports `SIGMAL_REQUEST_FAILED` in both cases.
+
+The words can determine both the seed and the step. The generated function computes the seed before testing the length. The step can use any of the words on each iteration. In the [62-word example](../examples/fold-arguments.sigmal), the last word selects the operation and supplies a multiplier. The intervening 60 words go unused but retain their argument positions. With first word `42` and last word `2`, the seed is `40` and each step doubles the accumulator and adds a byte. The bytes `00 80 FF` give `80`, `288` and finally `831`.
+
+The adapter still requires a single fold on the original slice. It can select a step at runtime. It cannot yet choose between two memory actions or run another action after the fold.
 
 ## Choosing a function while reading bytes
 
@@ -1018,7 +1066,7 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls eight x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls nine x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
@@ -1028,7 +1076,9 @@ The kernel calls `shiftWord` at counts 0, 31, 32, 33 and `0xffff_ffff`. It compa
 
 For the [eight-byte CRC-32](#computing-crc-32-over-eight-bytes), the kernel calls the generated function on the digits `12345678` and on eight zero bytes. It checks the results against `0x9ae0_daaf` and `0x6522_df69`.
 
-Each of the eight functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice and a starting checksum. Rust and C compile it for both targets. The kernel splits `123456789` at each of the ten possible positions and checks that the result is always `0xcbf4_3926`.
+
+Each of the nine functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -1038,7 +1088,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 24 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 26 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -1082,7 +1132,7 @@ These limits describe this implementation. The [language specification](index.md
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
-| Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Nested binders and recursive evaluation can still reach the depth limit.
 

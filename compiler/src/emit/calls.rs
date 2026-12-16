@@ -16,13 +16,7 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
     let mut imports = Imports::new();
-    let mut inputs = BTreeMap::new();
-    let mut args = Vec::new();
-    for i in 0..export.arity {
-        let id = k.put(Node::Var)?;
-        inputs.insert(id, (U32, format!("%arg{i}")));
-        args.push(id);
-    }
+    let (inputs, args) = word_inputs(&mut k, export.arity)?;
 
     let action = if !calls.is_empty() {
         let mut fields = Vec::new();
@@ -71,23 +65,8 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         let body = k.specialize(unit.result.value, &[r, done, record], 0)?;
         k.specialize(body, &args, 0)?
     } else {
-        let mut value = unit.result.value;
-        let mut ty = unit.result.ty;
         let result = export.import_u32.map(|_| k.put(Node::Var)).transpose()?;
-        for x in result.into_iter().chain(args) {
-            let Node::Pi {
-                var,
-                domain: U32,
-                result,
-            } = *k.get(ty)
-            else {
-                return Err(Diagnostic::unsupported(
-                    "export expects a function with the requested U32 parameters",
-                ));
-            };
-            ty = k.replace(result, var, x, 0)?;
-            value = k.apply(value, x, 0)?;
-        }
+        let Item { value, ty } = apply_words(&mut k, unit.result, result.into_iter().chain(args))?;
         if ty != U32 {
             return Err(Diagnostic::unsupported(
                 "the requested export must return U32 after exactly the requested arguments",
