@@ -98,7 +98,7 @@ In the following tests, bytes `[9,11)` in the wrapper `.api` have three differen
 | `&{ id = .id; }` | The provider fails while delivering `id`. | `SIGMAL_PROVIDER_FAILED` |
 | `&{ id=.x.no; }` | The resolver supplies `.x` with only an `id` field. The projection `no` fails. | `SIGMAL_REJECTED` |
 
-The [reference compiler](running-compiler.md#checking-several-units) now reproduces the `U.Bad` example and both lookup errors at `[9,11)` in Rust and C. Its resolver accepts complete buffers. The provider failure in the middle row requires the separate reader fixture.
+The [reference compiler](running-compiler.md#checking-several-units) reproduces `U.Bad` and all three outcomes at `[9,11)` in Rust and C. In the middle row the [storage callback](running-compiler.md#reading-source-on-demand) offers `42` before it reports failure. The compiler discards that prefix. A fresh request can check the same two bytes when the provider confirms that the read finished.
 
 If the producer arrives in full but contains just the unbound name `missing`, the error points to `[0,7)` in `.id` itself. The same text and offsets in the entry unit would identify a different error. The [Wasm caller](embedded-backend-tests.md#reading-source-from-a-reusable-c-buffer) also tests a read that fails just before the end of a UTF-8 sequence.
 

@@ -28,7 +28,7 @@ enum {
     SIGMAL_REJECTED = 1,
     SIGMAL_CHECK_INCOMPLETE = 2,
     SIGMAL_INPUT_MISSING = 3,
-    SIGMAL_PROVIDER_FAILED = 4, /* Reserved for provider callbacks. */
+    SIGMAL_PROVIDER_FAILED = 4,
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
@@ -59,7 +59,7 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
-/* For sigmal_build only. Zero-initialize the request. Each key names one
+/* For build requests. Zero-initialize the request. Each key names one
    required object. A null contents pointer means missing. A non-null pointer
    to a zero-length range means present but empty. Use trusted objects only.
    Keep every descriptor and byte range readable and unchanged until return.
@@ -116,6 +116,39 @@ typedef struct { sigmal_bytes name; int32_t kind; size_t arity; } sigmal_binding
 sigmal_status sigmal_build_operations(const sigmal_request *request,
                                       const sigmal_binding *bindings, size_t count,
                                       sigmal_receiver receiver, void *ctx);
+/* A resolver supplies one pinned snapshot. TEXT, NAT, BYTES and LOCAL
+   select a UTF-8 unit ID (1 to 4096 bytes). READ takes that ID as the key
+   and supplies source bytes. TEXT uses UTF-8. NAT uses minimal unsigned
+   little-endian bytes, empty for zero. BYTES preserves every byte. For
+   LOCAL the key is the original producer ID (empty for an anonymous entry)
+   and offset locates the @ token within that exact source. All other offsets
+   are zero. Treat every key as borrowed until the lookup returns.
+
+   The compiler supplies the text keys std and machine. Keep answers stable
+   throughout the build. Call offer(sink, chunk) in order on the calling thread
+   during lookup, with no overlap. Stop on a nonzero return and propagate it.
+   Keep each chunk readable and unchanged until offer returns. Its pointer
+   and length follow the rules for sigmal_compile. Return SIGMAL_OK for
+   a complete answer (an empty source may use zero offers), SIGMAL_INPUT_MISSING
+   for a confirmed absent key before any offer, or SIGMAL_PROVIDER_FAILED
+   for an incomplete lookup or read. A selected unit must be readable.
+   A refused offer fails the build even if the provider returns SIGMAL_OK. */
+enum { SIGMAL_LOOKUP_TEXT, SIGMAL_LOOKUP_NAT, SIGMAL_LOOKUP_BYTES,
+       SIGMAL_LOOKUP_LOCAL, SIGMAL_LOOKUP_READ };
+typedef sigmal_status (*sigmal_offer)(void *sink, sigmal_bytes chunk);
+typedef sigmal_status (*sigmal_lookup)(void *ctx, int32_t kind, sigmal_bytes key,
+                                       size_t offset, sigmal_offer offer, void *sink);
+typedef struct { sigmal_bytes entry_id; sigmal_lookup lookup; void *ctx; } sigmal_resolver;
+
+/* Keep the resolver descriptor and entry ID readable and unchanged until
+   return. An empty entry ID selects an anonymous entry. Leave units empty.
+   With zero bindings use sigmal_build rules, excluding LINK_OBJECTS.
+   Otherwise use sigmal_build_operations rules. The lookup must return
+   normally. Its context must be valid for the duration of the build. */
+sigmal_status sigmal_build_resolved(const sigmal_request *request,
+                                    const sigmal_resolver *resolver,
+                                    const sigmal_binding *bindings, size_t count,
+                                    sigmal_receiver receiver, void *ctx);
 #ifdef __cplusplus
 }
 #endif

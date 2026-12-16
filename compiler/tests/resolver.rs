@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind, Lookup, ProviderError};
+
+#[test]
+fn keys_survive_lookup_and_chunked_delivery() {
+    let compiler = Compiler::new();
+    for (source, expected) in [
+        (".a.b", 11),
+        (".`a.b`", 12),
+        (r#".@{ .std.core.TextSym "a.b" }"#, 12),
+        (".x", 13),
+        (".`x\\0y`", 14),
+        (r#".@{ .std.core.BytesSym b"x\x00y" }"#, 15),
+        (".@{ .std.core.NatSym 120 }", 16),
+    ] {
+        for missing in [
+            None,
+            Some(Lookup::Text("x\0y")),
+            Some(Lookup::Bytes(b"x\0y")),
+        ] {
+            let result = compiler.check_with(source.as_bytes(), None, |lookup, offer| {
+                if Some(lookup) == missing {
+                    return Err(ProviderError::Missing);
+                }
+                let bytes: &[u8] = match lookup {
+                    Lookup::Text("a") => b"row",
+                    Lookup::Text("a.b") => b"12",
+                    Lookup::Text("x") => b"13",
+                    Lookup::Text("x\0y") => b"14",
+                    Lookup::Bytes(b"x\0y") => b"15",
+                    Lookup::Nat(120) => b"16",
+                    Lookup::Read("row") => b"&{ b = 11; }",
+                    Lookup::Read(id) => id.as_bytes(),
+                    _ => panic!("{lookup:?}"),
+                };
+                for &byte in bytes {
+                    offer(&[byte])?;
+                }
+                Ok(())
+            });
+            if matches!(
+                (expected, missing),
+                (14, Some(Lookup::Text(_))) | (15, Some(Lookup::Bytes(_)))
+            ) {
+                assert_eq!(result.unwrap_err().kind, ErrorKind::InputMissing);
+            } else {
+                assert_eq!(result.unwrap().as_nat(), Some(expected));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_forwarded_local_key_identifies_its_original_producer() {
+    let producer = "\u{feff}first = (@{}); second = @{}; &{ first = first; second = second; }";
+    let compiler = Compiler::new();
+    for (pick, expected) in [
+        ("KeysA", [7, 11, 7]),
+        ("KeysB", [9, 13, 7]),
+        ("forward", [13, 7, 7]),
+        ("text", [17, 17, 7]),
+    ] {
+        for (field, n) in ["pick.first", "pick.second", "again.first"]
+            .into_iter()
+            .zip(expected)
+        {
+            let entry = format!(".@{{ .{field} }}");
+            let value = compiler
+                .check_with(entry.as_bytes(), None, |lookup, offer| {
+                    let answer = match lookup {
+                        Lookup::Text("pick") => pick,
+                        Lookup::Text("again") => "KeysA",
+                        Lookup::Text("other") => "KeysB",
+                        Lookup::Text("first") => "17",
+                        Lookup::Read("KeysA" | "KeysB") => producer,
+                        Lookup::Read("forward") => {
+                            "&{ first = .other.second; second = .again.first; }"
+                        }
+                        Lookup::Read("text") => {
+                            r#"k = .std.core.TextSym "first"; &{ first = k; second = k; }"#
+                        }
+                        Lookup::Read(id) => id,
+                        Lookup::Local {
+                            producer: Some(unit),
+                            offset,
+                        } => {
+                            assert!(producer[offset..].starts_with("@{}"));
+                            match (unit, offset == producer.find('@').unwrap()) {
+                                ("KeysA", true) => "7",
+                                ("KeysA", false) => "11",
+                                ("KeysB", true) => "9",
+                                ("KeysB", false) => "13",
+                                _ => panic!("{lookup:?}"),
+                            }
+                        }
+                        _ => panic!("{lookup:?}"),
+                    };
+                    offer(answer.as_bytes())?;
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(value.as_nat(), Some(n), "{entry} via {pick}");
+        }
+    }
+}
+
+#[test]
+fn aliases_share_one_checked_unit_and_expose_real_cycles() {
+    let compiler = Compiler::new();
+    let mut requests = Vec::new();
+    let checked = compiler
+        .check_with(
+            b"r = &{ @{ .a } = 7; }; _ = .a; r.@{ .b }",
+            None,
+            |query, offer| {
+                requests.push(format!("{query:?}"));
+                offer(match query {
+                    Lookup::Text("a" | "b") => b"Left",
+                    Lookup::Read("Left") => b"k = @{}; k",
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(checked.as_nat(), Some(7));
+    assert_eq!(
+        requests,
+        [r#"Text("a")"#, r#"Read("Left")"#, r#"Text("b")"#]
+    );
+
+    let e = compiler
+        .check_with(b".a", None, |query, offer| {
+            offer(match query {
+                Lookup::Text("a" | "alias") => b"Left",
+                Lookup::Read("Left") => b".b",
+                Lookup::Text("b") => b"Right",
+                Lookup::Read("Right") => b"_ = .alias; 1",
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::DependencyCycle);
+    assert_eq!(e.unit.as_deref(), Some("Right"));
+    assert_eq!(e.span, 5..10);
+    assert!(e.message.contains("Left -> Right -> Left"));
+}
+
+#[test]
+fn only_a_complete_read_supplies_source() {
+    let c = Compiler::new();
+    for (chunk, end, kind) in [
+        (None, Err(ProviderError::Missing), ErrorKind::ProviderFailed),
+        (None, Err(ProviderError::Failed), ErrorKind::ProviderFailed),
+        (
+            Some(&b"42"[..]),
+            Err(ProviderError::Failed),
+            ErrorKind::ProviderFailed,
+        ),
+        (Some(&b"42\xff"[..]), Ok(()), ErrorKind::Invalid),
+    ] {
+        let e = c
+            .check_with(b"&{ id = .id; }", Some("api"), |query, offer| match query {
+                Lookup::Text("id") => {
+                    offer(b"value")?;
+                    Ok(())
+                }
+                Lookup::Read("value") => {
+                    if let Some(data) = chunk {
+                        offer(data)?;
+                    }
+                    end
+                }
+                _ => panic!("{query:?}"),
+            })
+            .unwrap_err();
+        assert_eq!(e.kind, kind);
+        if kind == ErrorKind::Invalid {
+            assert_eq!(e.unit.as_deref(), Some("value"));
+            assert_eq!(e.span, 2..3);
+        } else {
+            assert_eq!(e.unit.as_deref(), Some("api"));
+            assert_eq!(e.span, 9..11);
+        }
+    }
+    for number in [42, 7] {
+        let result = c
+            .check_with(b"&{ id = .id; }.id", Some("api"), |query, offer| {
+                match query {
+                    Lookup::Text("id") => offer(b"value")?,
+                    Lookup::Read("value") => offer(number.to_string().as_bytes())?,
+                    _ => panic!("{query:?}"),
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(number));
+    }
+}
+
+#[test]
+fn limits_apply_to_the_assembled_row() {
+    let mut compiler = Compiler::new();
+    compiler.limits.source_bytes = 4;
+    let e = compiler
+        .check_with(b".a", None, |query, offer| {
+            match query {
+                Lookup::Text("a") => offer(b"row")?,
+                Lookup::Read("row") => {
+                    offer(b"1234")?;
+                    assert_eq!(offer(b"5"), Err(ProviderError::Failed));
+                }
+                _ => panic!("{query:?}"),
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+}
+
+#[test]
+fn selection_is_separate_from_builtin_keys_and_from_reading_bytes() {
+    let mut c = Compiler::new();
+    let entry = br#"_ = .std.core.Nat; .@{ .std.core.BytesSym b"std" }"#;
+    let checked = c
+        .check_with(entry, None, |lookup, offer| {
+            offer(match lookup {
+                Lookup::Bytes(b"std") => b"std",
+                Lookup::Read("std") => b"42",
+                _ => panic!("{lookup:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(checked.as_nat(), Some(42));
+    let mut calls = 0;
+    let e = c
+        .check_with(b".x", None, |_, _| {
+            calls += 1;
+            Err(ProviderError::Missing)
+        })
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InputMissing);
+    assert_eq!(calls, 1);
+    for bytes in [&b""[..], b"\xff", b"x"] {
+        let e = c
+            .check_with(b".x", None, |query, offer| {
+                assert_eq!(query, Lookup::Text("x"));
+                offer(bytes)?;
+                if bytes == b"x" {
+                    Err(ProviderError::Missing)
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::ProviderFailed);
+    }
+    c.add_unit("x", b"1").unwrap();
+    assert!(c.check_with(b".x", None, |_, _| panic!()).is_err());
+}
+
+#[test]
+fn a_cycle_reuses_the_selection_before_the_unit_is_complete() {
+    let mut c = Compiler::new();
+    c.limits.resolver_bytes = 3;
+    let mut calls = 0;
+    let e = c
+        .check_with(b".x", None, |query, offer| {
+            calls += 1;
+            offer(match query {
+                Lookup::Text("x") => b"X",
+                Lookup::Read("X") => b".x",
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(calls, 2);
+    assert_eq!(e.kind, ErrorKind::DependencyCycle);
+    assert!(e.message.contains("X -> X"));
+}
+
+#[test]
+fn a_named_entry_is_already_on_the_dependency_path() {
+    let c = Compiler::new();
+    let e = c
+        .check_with(b".b", Some("A"), |query, offer| {
+            offer(match query {
+                Lookup::Text("b") => b"B",
+                Lookup::Read("B") => b".again",
+                Lookup::Text("again") => b"A",
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(e.unit.as_deref(), Some("B"));
+    assert!(e.message.contains("A -> B -> A"));
+    let e = c
+        .check_with(b"k = @{}; .@{ k }", Some("A"), |query, offer| {
+            assert_eq!(
+                query,
+                Lookup::Local {
+                    producer: Some("A"),
+                    offset: 4
+                }
+            );
+            offer(b"A")?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(e.message.contains("A -> A"));
+}
+
+#[test]
+fn empty_inputs_and_total_byte_budget() {
+    let mut c = Compiler::new();
+    let provider = |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+        match query {
+            Lookup::Local {
+                producer: None,
+                offset: 4,
+            } => offer(b"empty")?,
+            Lookup::Read("empty") => offer(b"")?,
+            _ => panic!("{query:?}"),
+        }
+        Ok(())
+    };
+    let source = b"k = @{}; x : .std.core.Unit = .@{ k }; x";
+    c.limits.resolver_bytes = 5;
+    c.check_with(source, None, provider).unwrap();
+    c.limits.resolver_bytes = 4;
+    assert_eq!(
+        c.check_with(source, None, provider).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
+
+#[test]
+fn a_retry_with_an_inferred_motive_keeps_the_resolver_diagnostic() {
+    let source = r"N = .std.core.Nat;
+        T = #{ Base; Loop(x : T); };
+        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop(_) => N; };
+        step = \ (t : T) (_ : P t) -> P (T.Loop t) = 1;
+        f = \ (t : T) -> P t = ^ t {
+            Base => 0;
+            Loop(x) => { _ = .alias; step x (f x) };
+        };
+        f (T.Loop T.Base)";
+    let local = source
+        .replace("Base => 0;", "Base => { k = @{}; _ = .@{ k }; 0 };")
+        .replace("_ = .alias;", "");
+    let mut calls = 0;
+    let value = Compiler::new()
+        .check_with(local.as_bytes(), Some("Entry"), |query, offer| {
+            calls += 1;
+            match query {
+                Lookup::Local {
+                    producer: Some("Entry"),
+                    offset,
+                } if local[offset..].starts_with("@{}") => offer(b"K"),
+                Lookup::Read("K") => offer(b"42"),
+                _ => panic!("{query:?}"),
+            }
+        })
+        .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(value.as_nat(), Some(1));
+
+    let mut calls = 0;
+    let bad = Compiler::new()
+        .check_with(source.as_bytes(), Some("Entry"), |q, offer| {
+            calls += 1;
+            match q {
+                Lookup::Text("alias") => offer(b"Broken"),
+                Lookup::Read("Broken") => offer(b"42\xff"),
+                _ => panic!("{q:?}"),
+            }
+        })
+        .unwrap_err();
+    assert_eq!(calls, 2);
+    assert_eq!(bad.unit.as_deref(), Some("Broken"));
+    assert_eq!(bad.span, 2..3);
+
+    for kind in [
+        ErrorKind::DependencyCycle,
+        ErrorKind::ProviderFailed,
+        ErrorKind::InputMissing,
+    ] {
+        let mut calls = 0;
+        let e = Compiler::new()
+            .check_with(source.as_bytes(), Some("Entry"), |q, offer| {
+                calls += 1;
+                assert_eq!(q, Lookup::Text("alias"));
+                match kind {
+                    ErrorKind::DependencyCycle => offer(b"Entry"),
+                    ErrorKind::ProviderFailed => Err(ProviderError::Failed),
+                    _ => Err(ProviderError::Missing),
+                }
+            })
+            .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(e.kind, kind);
+        assert_eq!(e.unit.as_deref(), Some("Entry"));
+        assert_eq!(&source[e.span], "alias");
+        if kind == ErrorKind::DependencyCycle {
+            assert!(e.message.contains("Entry -> Entry"));
+        }
+    }
+}
+
+#[test]
+fn the_entry_name_does_not_consume_a_dependency_slot() {
+    for entry in [None, Some("Entry")] {
+        for count in [16, 17] {
+            let result = Compiler::new().check_with(b".k0", entry, |query, offer| match query {
+                Lookup::Text(key) => offer(key.as_bytes()),
+                Lookup::Read(id) => {
+                    let next = id[1..].parse::<usize>().unwrap() + 1;
+                    if next == count {
+                        offer(b"42")
+                    } else {
+                        offer(format!(".k{next}").as_bytes())
+                    }
+                }
+                _ => panic!("{query:?}"),
+            });
+            if count == 16 {
+                assert_eq!(result.unwrap().as_nat(), Some(42));
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind, ErrorKind::Limit);
+                assert!(error.message.contains("unit nesting"));
+            }
+        }
+    }
+}
+
+#[test]
+fn chunk_size_does_not_choose_which_limit_failed() {
+    for (budget, kind) in [(4095, ErrorKind::Limit), (4096, ErrorKind::ProviderFailed)] {
+        let mut c = Compiler::new();
+        c.limits.resolver_bytes = budget;
+        for size in [1, 4097] {
+            let error = c
+                .check_with(b".k", None, |_, offer| {
+                    for chunk in [b'x'; 4097].chunks(size) {
+                        offer(chunk)?;
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(error.kind, kind);
+        }
+    }
+}
+
+#[test]
+fn private_numeric_inputs_never_shadow_the_hosts_units() {
+    let entry = b"_ = .naturals; _ = .std; _ = .arithmetic; x : .std.core.Nat = .naturals; x";
+    let checked = Compiler::new()
+        .check_with(entry, None, |query, offer| match query {
+            Lookup::Text("naturals" | "arithmetic") => offer(b"n"),
+            Lookup::Read("n") => offer(b"42"),
+            _ => panic!("{query:?}"),
+        })
+        .unwrap();
+    assert_eq!(checked.as_nat(), Some(42));
+    let huge = b".@{ .std.core.NatSym 340282366920938463463374607431768211456 }";
+    let error = Compiler::new()
+        .check_with(huge, None, |_, _| panic!())
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+}

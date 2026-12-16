@@ -63,7 +63,7 @@ Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at
 
 With the original step, change `^ n : Law` to `^ n`. The checker infers the same claim from the return type `Law n` of `zeroLeft`. The step still has to prove `Law (Nat.S k)` using `Law k`. The match in `congS` needs its explicit motive because `congS` makes no recursive call.
 
-A typo can stop the checker before it reaches the first recursive call. If checking with a fixed result and checking with an inferred motive fail at different places in the same unit, the diagnostic can show both byte ranges. Writing the motive explicitly selects the second interpretation.
+A typo can stop the checker before it reaches the first recursive call. If checking with a fixed result and checking with an inferred motive fail at different places in the same unit, the diagnostic can show both byte ranges. Writing the motive explicitly selects the second interpretation. If the second check needs a [resolver lookup](#reading-source-on-demand) that fails, the compiler reports that failure at the key. A dependency cycle retains its chain of unit IDs. If the lookup succeeds but the dependency contains an error, the diagnostic points into that unit.
 
 ## Checking a choice after an index changes
 
@@ -595,9 +595,53 @@ assert_eq!(unit.as_nat(), Some(1));
 
 The returned `Checked` value also offers `as_u8`, `as_u32` and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
-For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The C interface accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. The [embedding contract](compiler-library.md) also describes provider callbacks and owned artifact delivery planned for later versions.
+For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. The [embedding contract](compiler-library.md) describes the planned handoff of owned artifacts.
 
 Use distinct unit keys and leave `std` and `machine` to the compiler. A duplicate or reserved key fails the C request with `SIGMAL_REQUEST_FAILED`. The receiver gets that key and the range `[0,0)`. The C interface validates the operation, any required target and the requested export before checking the source. For example, asking for a 65-argument export fails the request even if the source has a type error. Rust callers can check the export name and arity up front with `sigmal::validate_export(name, arity)`. A checker that runs out of steps reports `SIGMAL_CHECK_INCOMPLETE`. [Request outcomes](compiler-library.md#what-a-request-returns)
+
+### Reading source on demand
+
+Use `Compiler::check_with` when the host can look up a unit as the compiler needs it. Leave the unit table empty and pin the same snapshot for the whole check. The resolver first selects a logical unit ID for a root key. The compiler asks for that ID’s source once, even if two keys select it.
+
+```rust,ignore
+use sigmal::{Compiler, Lookup, ProviderError};
+
+let compiler = Compiler::new();
+let source = br#"_ = .data; .@{ .std.core.BytesSym b"x\x00y" }.answer"#;
+let mut reads = 0;
+let result = compiler.check_with(source, Some("Entry"), |query, offer| {
+    match query {
+        Lookup::Text("data") | Lookup::Bytes(b"x\0y") => offer(b"Row")?,
+        Lookup::Read("Row") => {
+            reads += 1;
+            offer(b"&{ answer = ")?;
+            offer(b"42; }")?;
+        }
+        _ => return Err(ProviderError::Missing),
+    }
+    Ok(())
+})?;
+assert_eq!(reads, 1);
+assert_eq!(result.as_nat(), Some(42));
+```
+
+The two keys above share a row because the host chose the same ID for them. A host can also keep [text and byte keys with identical contents](compile-units.md#dots-and-embedded-zeros-in-resolver-keys) distinct. The compiler supplies the text keys `std` and `machine` itself. A storage ID of `std` still names a caller-supplied unit. IDs are nonempty UTF-8 strings of at most 4,096 bytes. Give the entry its own ID if a root key can refer back to it. That lets the checker report a cycle before trying to read the entry again. Use `None` for an anonymous entry.
+
+In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`, an optional [operation table](#passing-ram-and-callbacks-to-a-function), a receiver and its context. Set `unit_count` to zero. Use a zero-length entry ID for an anonymous entry. The [C tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) exercise each query.
+
+| Rust query | C tag | Key bytes in C |
+| --- | --- | --- |
+| `Lookup::Text` | `SIGMAL_LOOKUP_TEXT` | UTF-8, including embedded zeros |
+| `Lookup::Nat` | `SIGMAL_LOOKUP_NAT` | Shortest unsigned little-endian encoding. Zero uses no bytes. The current checker accepts up to 128 bits. |
+| `Lookup::Bytes` | `SIGMAL_LOOKUP_BYTES` | The original bytes |
+| `Lookup::Local` | `SIGMAL_LOOKUP_LOCAL` | The producer ID, empty for an anonymous entry |
+| `Lookup::Read` | `SIGMAL_LOOKUP_READ` | The selected ID |
+
+For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol), the offset locates the `@` of the original introduction in the producer’s pinned source. A forwarding unit preserves that origin. Use this coordinate only within that snapshot. Reformatting can move the token while preserving the [site’s identity](core/symbols.md#identity-of-a-local-symbol). The C callback gets offset zero on all other queries.
+
+Offer the answer in order. The host can reuse each buffer as soon as `offer` returns. Stop if the compiler refuses a chunk. In Rust, `?` propagates the error. In C, return the nonzero status from `offer`. Only a successful return from the lookup completes the answer. A successful read with no bytes gives the empty unit. Report a confirmed absent key with `ProviderError::Missing` or `SIGMAL_INPUT_MISSING` before offering any bytes. If a lookup fails or a selected unit cannot be read in full, the compiler reports `ProviderFailed` or `SIGMAL_PROVIDER_FAILED` and discards the bytes. [Callback lifetimes](compiler-library.md#how-long-a-callback-can-use-the-bytes)
+
+The default limits allow 1 MiB of source per unit and 16 MiB of IDs and source bytes offered by the resolver per check. A dependency chain can have up to 16 units below the entry. The checker also limits expression depth across units. Rust callers can set `limits.source_bytes` and `limits.resolver_bytes`. The caller supplies the entry source and any object inputs as complete buffers.
 
 ## When a later field determines a type
 
@@ -1223,6 +1267,8 @@ It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and comp
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
+Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
+
 The kernel calls eleven x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
@@ -1288,14 +1334,14 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
+| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
+`Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 
 The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It computes each child’s answer even when a branch ignores that answer. A large input can therefore exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
 

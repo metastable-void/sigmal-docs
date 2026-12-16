@@ -576,7 +576,8 @@ fn a_typo_before_the_first_call_does_not_disappear_behind_the_base_case() {
     c.add_unit("bad", b"typo").unwrap();
     let other = source.replace("step x", ".bad x");
     let err = c.check(other.as_bytes()).unwrap_err();
-    assert_eq!(err.unit, None);
-    assert_eq!(err.span, base..base + 1);
+    assert_eq!(err.unit.as_deref(), Some("bad"));
+    assert_eq!(err.span, 0..4);
+    assert!(err.message.contains("typo"));
     assert_eq!(err.message.lines().count(), 1);
 }

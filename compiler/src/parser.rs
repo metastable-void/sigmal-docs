@@ -5,15 +5,20 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form, Identity, Key, Site, Target},
+    syntax::{Arm, Binding, Expr, Form, Identity, Key, Origin, Site, Target},
 };
 
 const MAX_DEPTH: usize = 64;
 
 pub(crate) fn parse(source: &str) -> Result<Expr, Diagnostic> {
+    parse_unit(source, Origin::Profile)
+}
+
+pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnostic> {
     let tokens = lex(source)?;
     let closers = matching_delimiters(&tokens)?;
     let mut parser = Parser {
+        origin,
         tokens,
         closers,
         next: 0,
@@ -124,6 +129,7 @@ struct Parameter {
 }
 
 struct Parser {
+    origin: Origin,
     tokens: Vec<Token>,
     closers: Vec<usize>,
     next: usize,
@@ -575,7 +581,7 @@ impl Parser {
         }
         if self.brace_form("@") && self.punct_at(self.next + 2, "}") {
             self.next += 3;
-            return Parsed::new(start..self.previous_end(), Form::Local(Site::default()), 0);
+            return Parsed::new(start..self.previous_end(), Form::Local(self.site(start)), 0);
         }
         if self.eat("_") {
             return Parsed::new(start..self.previous_end(), Form::Hole, 0);
@@ -597,14 +603,27 @@ impl Parser {
         Parsed::new(start..self.previous_end(), kind, 0)
     }
 
+    fn site(&self, offset: usize) -> Site {
+        Site {
+            slot: Rc::default(),
+            origin: self.origin.clone(),
+            offset,
+        }
+    }
+
     fn identity(&mut self) -> Result<(Identity, usize), Diagnostic> {
+        let offset = if self.at("{") {
+            self.previous_end() - 1
+        } else {
+            self.token().span.start
+        };
         if self.eat("{") {
             self.require("}", "expected an empty anonymous identity")?;
-            return Ok((Identity::Local(Site::default()), 0));
+            return Ok((Identity::Local(self.site(offset)), 0));
         }
         if self.brace_form("@") && self.punct_at(self.next + 2, "}") {
             self.next += 3;
-            return Ok((Identity::Local(Site::default()), 0));
+            return Ok((Identity::Local(self.site(offset)), 0));
         }
         let (key, depth) = self.lookup_key()?;
         Ok((key.name, depth))

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::*;
+use crate::ErrorKind;
+use alloc::rc::Rc;
+
+const MAX_ID_BYTES: usize = 4096;
+type Provider<'a> =
+    dyn FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
+
+#[derive(Default)]
+pub(super) struct Inputs<'a> {
+    pub(super) provider: Option<&'a mut Provider<'a>>,
+    pub(super) sites: BTreeMap<Id, (Origin, usize)>,
+    // Only caller-supplied units have logical IDs. Builtins live in the
+    // separate root field map, even if the caller has a row named "std".
+    path: Vec<Rc<str>>,
+    named_entry: bool,
+    selected: BTreeMap<Symbol, Rc<str>>,
+    completed: BTreeMap<Rc<str>, Item>,
+    remaining: usize,
+}
+
+fn missing(key: &Symbol) -> Diagnostic {
+    Diagnostic {
+        kind: ErrorKind::InputMissing,
+        ..Diagnostic::new(0..0, format!("missing compile unit {key}"))
+    }
+}
+
+fn failed(message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        kind: ErrorKind::ProviderFailed,
+        ..Diagnostic::new(0..0, message)
+    }
+}
+
+impl Inputs<'_> {
+    fn select(&mut self, key: &Symbol) -> Result<Rc<str>> {
+        if let Some(id) = self.selected.get(key) {
+            return Ok(id.clone());
+        }
+        let lookup = match key {
+            Symbol::Text(s) => Lookup::Text(s),
+            Symbol::Bytes(b) => Lookup::Bytes(b),
+            Symbol::Nat(n) => Lookup::Nat(*n),
+            Symbol::Local(site) => {
+                let Some((origin, offset)) = self.sites.get(site).cloned() else {
+                    return Err(Diagnostic::unsupported("local symbol has no source site"));
+                };
+                let producer = match &origin {
+                    Origin::Profile => {
+                        return Err(Diagnostic::unsupported(
+                            "private profile symbol cannot select a unit",
+                        ));
+                    }
+                    Origin::Entry => None,
+                    Origin::Unit(id) => Some(id.as_ref()),
+                };
+                return self.select_id(Lookup::Local { producer, offset }, key);
+            }
+        };
+        self.select_id(lookup, key)
+    }
+
+    fn select_id(&mut self, lookup: Lookup<'_>, key: &Symbol) -> Result<Rc<str>> {
+        let bytes = self.fetch(lookup, MAX_ID_BYTES, key)?;
+        let id = core::str::from_utf8(&bytes)
+            .ok()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| failed(format!("invalid unit ID for {key}")))?;
+        // A recursive lookup must see this choice while the unit is still
+        // being checked, before there is a completed result to reuse.
+        let id = Rc::<str>::from(id);
+        self.selected.insert(key.clone(), id.clone());
+        Ok(id)
+    }
+
+    fn fetch(&mut self, lookup: Lookup<'_>, limit: usize, key: &Symbol) -> Result<Vec<u8>> {
+        let Some(provider) = &mut self.provider else {
+            return Err(missing(key));
+        };
+        let mut bytes = Vec::new();
+        let mut refused = None;
+        let mut offered = false;
+        let status = provider(lookup, &mut |chunk| {
+            offered = true;
+            if refused.is_some() {
+                return Err(ProviderError::Failed);
+            }
+            // Report the first boundary the byte stream crosses, regardless
+            // of how many bytes arrive in the final chunk.
+            if !matches!(lookup, Lookup::Read(_))
+                && limit <= self.remaining
+                && chunk.len() > limit - bytes.len()
+            {
+                refused = Some(failed("resolver unit ID exceeds 4096 bytes"));
+            } else if chunk.len() > limit.min(self.remaining) - bytes.len() {
+                refused = Some(Diagnostic::limit("resolver input byte limit exceeded"));
+            } else if bytes.try_reserve(chunk.len()).is_err() {
+                refused = Some(Diagnostic::limit("cannot allocate resolver input"));
+            } else {
+                bytes.extend_from_slice(chunk);
+                return Ok(());
+            }
+            Err(ProviderError::Failed)
+        });
+        if let Some(error) = refused {
+            return Err(error);
+        }
+        self.remaining -= bytes.len();
+        match status {
+            Ok(()) => Ok(bytes),
+            Err(ProviderError::Missing) if !offered && !matches!(lookup, Lookup::Read(_)) => {
+                Err(missing(key))
+            }
+            Err(_) => Err(failed(match lookup {
+                Lookup::Read(id) => format!("cannot read selected unit {id:?}"),
+                _ => format!("cannot resolve compile unit {key}"),
+            })),
+        }
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn entry(&mut self, source: &[u8], entry_id: Option<&str>) -> Result<Item> {
+        self.inputs.remaining = self.compiler.limits.resolver_bytes;
+        self.inputs.named_entry = entry_id.is_some();
+        match entry_id {
+            None => self.unit(source, Origin::Entry, 0),
+            Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
+                Err(Diagnostic::unsupported("invalid entry unit ID"))
+            }
+            Some(id) => self.named_unit(id.into(), source, 0),
+        }
+    }
+
+    fn named_unit(&mut self, id: Rc<str>, source: &[u8], depth: usize) -> Result<Item> {
+        self.inputs.path.push(id.clone());
+        let result = self.unit(source, Origin::Unit(id.clone()), depth);
+        self.inputs.path.pop();
+        result.map_err(|mut e| {
+            if e.unit.is_none() {
+                e.unit = Some(id.as_ref().into());
+            }
+            e
+        })
+    }
+
+    pub(super) fn dependency(&mut self, key: &Symbol, depth: usize) -> Result<Item> {
+        let table = match key {
+            Symbol::Text(name) => self.compiler.units.get_key_value(name),
+            _ => None,
+        };
+        let id = match table {
+            Some((name, _)) => Rc::from(name.as_str()),
+            None => self.inputs.select(key)?,
+        };
+        if let Some(&item) = self.inputs.completed.get(&id) {
+            return Ok(item);
+        }
+        let path = &self.inputs.path;
+        if let Some(start) = path.iter().position(|k| *k == id) {
+            let chain = path[start..]
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>();
+            return Err(Diagnostic {
+                kind: ErrorKind::DependencyCycle,
+                ..Diagnostic::new(
+                    0..0,
+                    format!("dependency cycle: {} -> {id}", chain.join(" -> ")),
+                )
+            });
+        }
+        if path.len() >= 16 + usize::from(self.inputs.named_entry) {
+            return Err(Diagnostic::limit("unit nesting limit exceeded"));
+        }
+        let input;
+        let source = match table {
+            Some((_, bytes)) => bytes.as_slice(),
+            None => {
+                input =
+                    self.inputs
+                        .fetch(Lookup::Read(&id), self.compiler.limits.source_bytes, key)?;
+                &input
+            }
+        };
+        let item = self.named_unit(id.clone(), source, depth)?;
+        self.inputs.completed.insert(id, item);
+        Ok(item)
+    }
+}

@@ -318,9 +318,10 @@ impl Checker<'_> {
             Ok(item) => return Ok(item),
             Err(e) => e,
         };
-        if original.unit.is_some()
-            || !matches!(original.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
-        {
+        let retryable = |e: &Diagnostic| {
+            e.unit.is_none() && matches!(e.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
+        };
+        if !retryable(&original) {
             return Err(original);
         }
 
@@ -328,7 +329,9 @@ impl Checker<'_> {
         // motive. A shadowing binder can have exactly the same spelling.
         let mut recursive_call = false;
         match self.check_arms(&plan, Some(inferred), fixed, &mut recursive_call) {
-            Err(e) if called || e.kind == ErrorKind::Limit => Err(e),
+            // Preserve failures in dependencies and interrupted lookups
+            // even if only the second check reaches that unit.
+            Err(e) if called || !retryable(&e) => Err(e),
             result if recursive_call => result,
             // Both checks may fail before reaching the first self-call.
             // Keep the ordinary diagnostic and identify the other failure

@@ -3,11 +3,14 @@ use super::*;
 
 impl Checker<'_> {
     pub(super) fn local_symbol(&mut self, site: &Site) -> Result<Id> {
-        if let Some(id) = site.get() {
+        if let Some(id) = site.slot.get() {
             return Ok(*id);
         }
         let id = self.kernel.put(Node::LocalSymbol)?;
-        Ok(*site.get_or_init(|| id))
+        self.inputs
+            .sites
+            .insert(id, (site.origin.clone(), site.offset));
+        Ok(*site.slot.get_or_init(|| id))
     }
 
     pub(super) fn identity(&mut self, key: &Identity, env: &mut Env, depth: usize) -> Result<Id> {

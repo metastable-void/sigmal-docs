@@ -18,7 +18,125 @@ static void receive(void *ctx, int32_t status, sigmal_bytes output,
     for (i = 0; i + 10 <= output.len; ++i)
         if (memcmp(output.ptr + i, "ret i32 42", 10) == 0) r->has_ir = 1;
 }
+
+struct row {
+    int32_t kind;
+    sigmal_bytes key, source;
+    size_t offset;
+    sigmal_status status;
+    int reads;
+};
+
+static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+                            sigmal_offer offer, void *sink) {
+    struct row *row = ctx;
+    assert((key.ptr == NULL) == (key.len == 0));
+    if (kind != SIGMAL_LOOKUP_READ) {
+        if (kind != row->kind || offset != row->offset || key.len != row->key.len ||
+            (key.len && memcmp(key.ptr, row->key.ptr, key.len)))
+            return SIGMAL_INPUT_MISSING;
+        assert(offer(sink, B("te")) == SIGMAL_OK);
+        assert(offer(sink, B("st")) == SIGMAL_OK);
+        return SIGMAL_OK;
+    }
+    assert(!offset && key.len == 4 && !memcmp(key.ptr, "test", 4));
+    row->reads++;
+    if (row->source.ptr) {
+        for (size_t i = 0; i < row->source.len; i++) {
+            uint8_t slot = row->source.ptr[i];
+            assert(offer(sink, (sigmal_bytes){&slot, 1}) == SIGMAL_OK);
+            slot = 0;
+        }
+    } else {
+        assert(offer(sink, row->source) == (row->source.len ? SIGMAL_PROVIDER_FAILED : SIGMAL_OK));
+    }
+    return row->status;
+}
+
+static sigmal_status oversized_id(void *ctx, int32_t kind, sigmal_bytes key,
+                                  size_t offset, sigmal_offer offer, void *sink) {
+    (void)ctx;
+    static const uint8_t oversized[4097] = {0};
+    assert(kind == SIGMAL_LOOKUP_TEXT && key.len == 2 && offset == 0);
+    assert(offer(sink, (sigmal_bytes){oversized, sizeof oversized}) == SIGMAL_PROVIDER_FAILED);
+    return SIGMAL_OK;
+}
+
+static void test_resolver(void) {
+    struct example {
+        sigmal_bytes input;
+        struct row row;
+    } examples[] = {
+        {B("A : $ { 12 } = $ { .a.b }; A"), {SIGMAL_LOOKUP_TEXT, B("a"), B("&{ b = 11; }"), 0, 0, 0}},
+        {B("A : $ { 13 } = $ { .`a.b` }; A"), {SIGMAL_LOOKUP_TEXT, B("a.b"), B("12"), 0, 0, 0}},
+        {B("A : $ { 14 } = $ { .x }; A"), {SIGMAL_LOOKUP_TEXT, B("x"), B("13"), 0, 0, 0}},
+        {B("A : $ { 15 } = $ { .`x\\0y` }; A"), {SIGMAL_LOOKUP_TEXT, B("x\0y"), B("14"), 0, 0, 0}},
+        {B("A : $ { 16 } = $ { .@{ .std.core.BytesSym b\"x\\x00y\" } }; A"),
+            {SIGMAL_LOOKUP_BYTES, B("x\0y"), B("15"), 0, 0, 0}},
+        {B(".@{ .std.core.NatSym 256 }"), {SIGMAL_LOOKUP_NAT, B("\x00\x01"), B("16"), 0, 0, 0}},
+        {B(".@{ .std.core.NatSym 0 }"), {SIGMAL_LOOKUP_NAT, B(""), B("17"), 0, 0, 0}},
+        {B("k = @{}; .@{ k }"), {SIGMAL_LOOKUP_LOCAL, B("Entry"), B("18"), 4, 0, 0}},
+    };
+    sigmal_request req = {0};
+    sigmal_resolver resolver = {B("Entry"), lookup, NULL};
+    result r = {0};
+    for (size_t i = 0; i < sizeof examples / sizeof examples[0]; ++i) {
+        resolver.ctx = &examples[i].row;
+        req.source = examples[i].input;
+        r = (result){0};
+        assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_OK);
+        assert(r.called == 1 && examples[i].row.reads == 1);
+    }
+    struct row local = {SIGMAL_LOOKUP_LOCAL, B(""), B("18"), 4, 0, 0};
+    r = (result){0};
+    resolver.ctx = &local;
+    resolver.entry_id = B("");
+    req.source = B("k = @{}; .@{ k }");
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && local.reads == 1);
+    resolver.entry_id = B("Entry");
+    for (size_t i = 3; i <= 4; ++i) {
+        req.source = examples[i].input;
+        resolver.ctx = &examples[7 - i].row;
+        assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_INPUT_MISSING);
+    }
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("id"), B("42"), 0, SIGMAL_PROVIDER_FAILED, 0};
+    resolver.ctx = &row;
+    req.source = B("&{ id = .id; }");
+    r = (result){0};
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_PROVIDER_FAILED);
+    assert(r.called == 1 && !r.output_len && r.start == 9 && r.end == 11);
+    row.status = SIGMAL_OK;
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_OK);
+    row.source = (sigmal_bytes){NULL, 1};
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_PROVIDER_FAILED);
+    row.source = (sigmal_bytes){NULL, 0};
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_OK);
+    row.source = B("42\xff");
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.named_unit && r.start == 2 && r.end == 3);
+    resolver.lookup = oversized_id;
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_PROVIDER_FAILED);
+    resolver.lookup = lookup;
+    resolver.entry_id = B("test");
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.named_unit && r.start == 9 && r.end == 11 && row.reads == 5);
+    resolver.entry_id = B("Entry");
+    req.operation = SIGMAL_IR;
+    req.export_name = B("probe");
+    req.source = B(".id");
+    row.source = B("&{ U32; } = .machine; \\ (R : $ { 0 }) (done : U32 -> R) "
+                   "(ops : &{ getWord : U32 -> (U32 -> R) -> R; }) -> R = ops.getWord 42 done");
+    sigmal_binding binding = {B("getWord"), SIGMAL_CALL_U32, 1};
+    assert(sigmal_build_resolved(&req, &resolver, &binding, 1, receive, &r) == SIGMAL_OK);
+    assert(r.output_len && row.reads == 6);
+    assert(sigmal_build_resolved(&req, NULL, NULL, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    resolver.lookup = NULL;
+    assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+}
+
 int main(void) {
+    test_resolver();
     sigmal_bytes source = B("&{ ... } = .machine; answer : U32 = wrapAdd 40 2; answer");
     sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };
     sigmal_unit units[] = {{ B("test"), B("42") }};

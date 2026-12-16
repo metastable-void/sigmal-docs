@@ -185,8 +185,8 @@ fn imports_use_the_exported_site_and_preserve_key_identity() {
     assert_eq!(compiler.check(good.as_bytes()).unwrap().as_nat(), Some(23));
     let bad = compiler.check(b".one.table.@{ .two.key }").unwrap_err();
     assert_eq!(bad.kind, ErrorKind::Invalid);
-    let unsupported = compiler.check(b".@{ .std.core.NatSym 1 }").unwrap_err();
-    assert_eq!(unsupported.kind, ErrorKind::Unsupported);
+    let absent = compiler.check(b".@{ .std.core.NatSym 1 }").unwrap_err();
+    assert_eq!(absent.kind, ErrorKind::InputMissing);
 }
 
 #[test]

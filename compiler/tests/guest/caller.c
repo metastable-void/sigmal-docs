@@ -12,6 +12,10 @@ static void receive(void *ctx, sigmal_status status, sigmal_bytes output,
                     sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
     struct comparison *test = ctx;
     test->calls++;
+    if (status == SIGMAL_PROVIDER_FAILED) {
+        test->equal = !output.ptr && !output.len && message.len && start < end;
+        return;
+    }
     if (status == SIGMAL_INPUT_MISSING) {
         test->equal = output.ptr == NULL && output.len == 0 && message.len != 0 &&
                       unit.len == 6 && !memcmp(unit.ptr, "addTwo", 6) && start < end && end <= 8;
@@ -19,6 +23,36 @@ static void receive(void *ctx, sigmal_status status, sigmal_bytes output,
     }
     test->equal = status == SIGMAL_OK && output.len == test->expected.len &&
                   !memcmp(output.ptr, test->expected.ptr, output.len);
+}
+
+struct store {
+    sigmal_bytes source;
+    int interrupted;
+};
+
+static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+                            sigmal_offer offer, void *sink) {
+    struct store *store = ctx;
+    if (!offset && kind == SIGMAL_LOOKUP_BYTES && key.len == 7 && !memcmp(key.ptr, "add\0two", 7)) {
+        return offer(sink, (sigmal_bytes){(const uint8_t *)"addTwo", 6});
+    }
+    if (kind != SIGMAL_LOOKUP_READ || key.len != 6 || memcmp(key.ptr, "addTwo", 6))
+        return SIGMAL_INPUT_MISSING;
+    if (!store->interrupted) {
+        offer(sink, (sigmal_bytes){(const uint8_t *)"42", 2});
+        store->interrupted = 1;
+        return SIGMAL_PROVIDER_FAILED;
+    }
+    uint8_t slot[7];
+    for (size_t i = 0; i < store->source.len; i += sizeof slot) {
+        size_t len = store->source.len - i;
+        if (len > sizeof slot) len = sizeof slot;
+        memcpy(slot, store->source.ptr + i, len);
+        if (offer(sink, (sigmal_bytes){slot, len}) != SIGMAL_OK)
+            return SIGMAL_PROVIDER_FAILED;
+        memset(slot, 0, sizeof slot);
+    }
+    return SIGMAL_OK;
 }
 
 int check_c(const uint8_t *source, size_t size, int32_t target, const uint8_t *expected, size_t len) {
@@ -33,6 +67,23 @@ int check_c(const uint8_t *source, size_t size, int32_t target, const uint8_t *e
     input.source = (sigmal_bytes){source, size};
     test.calls = test.equal = 0;
     status = sigmal_compile(entry, &input, 1, SIGMAL_LINK, name, 1, target, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 1 || !test.equal)
+        return 0;
+    static const uint8_t src[] = ".@{ .std.core.BytesSym b\"add\\x00two\" }";
+    struct store rows = {input.source, 0};
+    sigmal_resolver resolver = {{0}, lookup, &rows};
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){src, sizeof src - 1};
+    request.operation = SIGMAL_LINK;
+    request.export_name = name;
+    request.arity = 1;
+    request.target = target;
+    test.calls = test.equal = 0;
+    status = sigmal_build_resolved(&request, &resolver, NULL, 0, receive, &test);
+    if (status != SIGMAL_PROVIDER_FAILED || test.calls != 1 || !test.equal)
+        return 0;
+    test.calls = test.equal = 0;
+    status = sigmal_build_resolved(&request, &resolver, NULL, 0, receive, &test);
     return status == SIGMAL_OK && test.calls == 1 && test.equal;
 }
 

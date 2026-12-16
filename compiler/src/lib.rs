@@ -31,7 +31,9 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Invalid,
+    DependencyCycle,
     InputMissing,
+    ProviderFailed,
     Unsupported,
     Limit,
     Backend,
@@ -98,6 +100,8 @@ type Result<T> = core::result::Result<T, Diagnostic>;
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub source_bytes: usize,
+    /// Total identity and source bytes offered by the resolver in one check.
+    pub resolver_bytes: usize,
     pub nodes: usize,
     pub steps: usize,
 }
@@ -106,11 +110,39 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             source_bytes: 1024 * 1024,
+            resolver_bytes: 16 * 1024 * 1024,
             nodes: 131072,
             steps: 1000000,
         }
     }
 }
+
+/// A query within a caller-pinned snapshot. The first four variants select a
+/// nonempty UTF-8 unit ID. Only `Read` asks for that unit's source bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Lookup<'a> {
+    Text(&'a str),
+    Nat(u128),
+    Bytes(&'a [u8]),
+    /// The original @ token in the producer's current source. An anonymous
+    /// entry has no ID. Never reuse a byte offset across source revisions.
+    Local {
+        producer: Option<&'a str>,
+        offset: usize,
+    },
+    Read(&'a str),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderError {
+    /// The snapshot confirms the requested input is absent.
+    Missing,
+    /// The provider could not determine or deliver the complete answer.
+    Failed,
+}
+
+/// Propagate a refused chunk to the caller with `offer(bytes)?`.
+pub type ProviderResult = core::result::Result<(), ProviderError>;
 
 /// One resolver snapshot. All compilation state belongs to an individual request.
 #[derive(Default)]
@@ -144,7 +176,25 @@ impl Compiler {
 
     /// Check the entry and all referenced units, including discarded definitions.
     pub fn check(&self, source: &[u8]) -> Result<Checked> {
-        check::check(self, source)
+        check::check(self, source, None, |_, _| Err(ProviderError::Missing))
+    }
+
+    /// Check against one caller-supplied snapshot. Leave the unit table empty.
+    /// Name the entry to detect references back to it. IDs occupy 1..=4096 bytes.
+    /// The provider lends chunks in order, returning Ok only for a complete
+    /// answer. Each chunk may be reused as soon as the offer returns.
+    pub fn check_with(
+        &self,
+        source: &[u8],
+        entry_id: Option<&str>,
+        provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
+        if !self.units.is_empty() {
+            return Err(Diagnostic::unsupported(
+                "choose a unit table or a resolver callback",
+            ));
+        }
+        check::check(self, source, entry_id, provider)
     }
 }
 

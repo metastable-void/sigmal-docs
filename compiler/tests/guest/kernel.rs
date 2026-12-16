@@ -6,7 +6,7 @@ mod native;
 mod runtime;
 
 use core::{arch::asm, ptr};
-use sigmal::{Compiler, Export, LinkInput, Operation, Target, link_objects};
+use sigmal::{Compiler, Export, LinkInput, Lookup, Operation, ProviderError, Target, link_objects};
 
 #[repr(C)]
 struct Bytes {
@@ -514,6 +514,34 @@ pub extern "C" fn main() -> i32 {
     let (stacked, mapped, indexed) = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
+    let entry = br#".@{ .std.core.BytesSym b"add\x00two" }"#;
+    let mut interrupted = true;
+    let mut provider =
+        |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+            match query {
+                Lookup::Bytes(b"add\0two") => offer(b"addTwo")?,
+                Lookup::Read("addTwo") if interrupted => {
+                    offer(b"42")?;
+                    interrupted = false;
+                    return Err(ProviderError::Failed);
+                }
+                Lookup::Read("addTwo") => {
+                    for chunk in source.chunks(7) {
+                        offer(chunk)?;
+                    }
+                }
+                _ => return Err(ProviderError::Missing),
+            }
+            Ok(())
+        };
+    assert_eq!(
+        compiler
+            .check_with(entry, None, &mut provider)
+            .unwrap_err()
+            .kind,
+        sigmal::ErrorKind::ProviderFailed
+    );
+    let resolved = compiler.check_with(entry, None, provider).unwrap();
     compiler.add_unit("加算", source).unwrap();
     compiler
         .add_unit(
@@ -591,6 +619,7 @@ pub extern "C" fn main() -> i32 {
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, handled.link("addTwo", 1, target).unwrap());
         assert!(!bytes.is_empty());
         let tag = i32::from(target == Target::X86_64);
@@ -642,6 +671,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Port proofs checked and Rust and C linked conditional calls\n",
+    );
+    write(
+        0xe9,
+        b"Rust and C retried a failed source read and linked addTwo\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

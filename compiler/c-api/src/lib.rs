@@ -4,6 +4,8 @@
 extern crate alloc;
 #[cfg(target_os = "none")]
 mod freestanding;
+mod resolver;
+use resolver::Resolver;
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
@@ -102,7 +104,11 @@ unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
         .map_err(|_| invalid("invalid UTF-8 name"))
 }
 
-unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<Vec<u8>, Failure> {
+unsafe fn run(
+    request: Request,
+    bindings: Option<(Bindings, usize)>,
+    resolver: Option<*const Resolver>,
+) -> Result<Vec<u8>, Failure> {
     let Request {
         source,
         units,
@@ -141,12 +147,27 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
     if operation == 0 && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
+    let provider = match resolver {
+        None => None,
+        Some(ptr) => {
+            if ptr.is_null() || !ptr.is_aligned() || unit_count != 0 || operation == 4 {
+                return Err(invalid("invalid resolver request"));
+            }
+            let r = unsafe { &*ptr };
+            let entry = unsafe { text(r.entry_id)? };
+            let lookup = r
+                .lookup
+                .ok_or_else(|| invalid("missing resolver callback"))?;
+            Some(((!entry.is_empty()).then_some(entry), lookup, r.ctx))
+        }
+    };
     let diag = |d: sigmal::Diagnostic| {
         (
             match d.kind {
-                sigmal::ErrorKind::Invalid => 1,
+                sigmal::ErrorKind::Invalid | sigmal::ErrorKind::DependencyCycle => 1,
                 sigmal::ErrorKind::Limit => 2,
                 sigmal::ErrorKind::InputMissing => 3,
+                sigmal::ErrorKind::ProviderFailed => 4,
                 sigmal::ErrorKind::Unsupported | sigmal::ErrorKind::Backend => 5,
             },
             d.message,
@@ -237,7 +258,13 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
                 _ => diag(d),
             })?;
     }
-    let checked = compiler.check(source).map_err(diag)?;
+    let checked = match provider {
+        None => compiler.check(source),
+        Some((entry, lookup, ctx)) => compiler.check_with(source, entry, |query, offer| unsafe {
+            resolver::fetch(lookup, ctx, query, offer)
+        }),
+    }
+    .map_err(diag)?;
     let Some(entry) = entry else {
         return Ok(Vec::new());
     };
@@ -314,7 +341,7 @@ pub unsafe extern "C" fn sigmal_build(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
-    unsafe { build(request, None, receiver, ctx) }
+    unsafe { build(request, None, None, receiver, ctx) }
 }
 
 /// Build a continuation-based entry with a complete table of word operations.
@@ -334,6 +361,7 @@ pub unsafe extern "C" fn sigmal_build_calls(
         build(
             request,
             Some((Bindings::Words(imports), count)),
+            None,
             receiver,
             ctx,
         )
@@ -357,15 +385,35 @@ pub unsafe extern "C" fn sigmal_build_operations(
         build(
             request,
             Some((Bindings::Operations(bindings), count)),
+            None,
             receiver,
             ctx,
         )
     }
 }
 
+/// Build from a pinned resolver with an optional operation table.
+///
+/// # Safety
+/// Follow the contracts of [`sigmal_build_operations`] and sigmal.h. Keep
+/// the resolver valid through the build. Its callbacks must be synchronous.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_resolved(
+    request: *const Request,
+    resolver: *const Resolver,
+    bindings: *const Binding,
+    count: usize,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    let table = (count != 0).then_some((Bindings::Operations(bindings), count));
+    unsafe { build(request, table, Some(resolver), receiver, ctx) }
+}
+
 unsafe fn build(
     request: *const Request,
     bindings: Option<(Bindings, usize)>,
+    resolver: Option<*const Resolver>,
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
@@ -374,7 +422,7 @@ unsafe fn build(
         if request.is_null() || !request.is_aligned() {
             return Err(invalid("invalid build request"));
         }
-        unsafe { run(*request, bindings) }
+        unsafe { run(*request, bindings, resolver) }
     };
     #[cfg(target_os = "none")]
     let result = request();

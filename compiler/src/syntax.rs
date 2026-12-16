@@ -2,9 +2,21 @@
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::OnceCell, ops::Range};
 
+#[derive(Debug, Clone)]
+pub(crate) enum Origin {
+    Profile,
+    Entry,
+    Unit(Rc<str>),
+}
+
 // Each parse belongs to one append-only arena. An introduction binds one
 // slot, even in a shared annotation or a rechecked signature. No slot leaves the request.
-pub(crate) type Site = Rc<OnceCell<usize>>;
+#[derive(Debug, Clone)]
+pub(crate) struct Site {
+    pub slot: Rc<OnceCell<usize>>,
+    pub origin: Origin,
+    pub offset: usize,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum Identity {

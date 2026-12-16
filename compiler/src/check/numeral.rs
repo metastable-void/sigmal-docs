@@ -38,8 +38,8 @@ impl Checker<'_> {
         self.int = Some(int.value);
 
         let naturals = self.record(alloc::vec![("Nat".into(), nat)])?;
-        self.resolved.insert("naturals".into(), naturals);
-        let gcd = self.unit(EUCLID, 0)?;
+        self.profile.insert("naturals".into(), naturals);
+        let gcd = self.unit(EUCLID, Origin::Profile, 0)?;
         self.kernel.gcd = Some(gcd.value);
         let arithmetic = self.record(alloc::vec![
             ("Nat".into(), nat),
@@ -47,8 +47,8 @@ impl Checker<'_> {
             ("Bool".into(), boolean),
             ("gcd".into(), gcd)
         ])?;
-        self.resolved.insert("arithmetic".into(), arithmetic);
-        let profile = self.unit(RATIONAL, 0)?;
+        self.profile.insert("arithmetic".into(), arithmetic);
+        let profile = self.unit(RATIONAL, Origin::Profile, 0)?;
         let rat = self.field(profile, &"R".into())?;
         let proof = self.field(profile, &"witness".into())?;
         Ok((int.value, rat.value, proof))

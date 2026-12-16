@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::{Bytes, bytes, c_void, read};
+use sigmal::{Lookup, ProviderError, ProviderResult};
+
+type Offer = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
+type Provider = unsafe extern "C" fn(*mut c_void, i32, Bytes, usize, Offer, *mut c_void) -> i32;
+
+#[repr(C)]
+pub struct Resolver {
+    pub entry_id: Bytes,
+    pub lookup: Option<Provider>,
+    pub ctx: *mut c_void,
+}
+
+struct Sink<'a> {
+    append: &'a mut dyn FnMut(&[u8]) -> ProviderResult,
+    invalid: bool,
+}
+
+unsafe extern "C" fn offer(ctx: *mut c_void, chunk: Bytes) -> i32 {
+    // The callback contract grants exclusive access for this invocation.
+    let sink = unsafe { &mut *ctx.cast::<Sink<'_>>() };
+    if !sink.invalid
+        && let Ok(data) = unsafe { read(chunk) }
+        && (sink.append)(data).is_ok()
+    {
+        return 0;
+    }
+    sink.invalid = true;
+    4
+}
+
+pub(super) unsafe fn fetch(
+    lookup: Provider,
+    ctx: *mut c_void,
+    query: Lookup<'_>,
+    append: &mut dyn FnMut(&[u8]) -> ProviderResult,
+) -> Result<(), ProviderError> {
+    let digits;
+    let (kind, key, offset) = match query {
+        Lookup::Text(s) => (0, s.as_bytes(), 0),
+        Lookup::Nat(n) => {
+            digits = n.to_le_bytes();
+            let len = (u128::BITS - n.leading_zeros()).div_ceil(8) as usize;
+            (1, &digits[..len], 0)
+        }
+        Lookup::Bytes(b) => (2, b, 0),
+        Lookup::Local { producer, offset } => (3, producer.unwrap_or("").as_bytes(), offset),
+        Lookup::Read(id) => (4, id.as_bytes(), 0),
+    };
+    let mut sink = Sink {
+        append,
+        invalid: false,
+    };
+    let status = unsafe { lookup(ctx, kind, bytes(key), offset, offer, (&raw mut sink).cast()) };
+    match (status, sink.invalid) {
+        (0, false) => Ok(()),
+        (3, false) => Err(ProviderError::Missing),
+        _ => Err(ProviderError::Failed),
+    }
+}

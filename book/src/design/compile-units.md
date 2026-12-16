@@ -321,6 +321,8 @@ Suppose `.pick` selects `KeysB` and the provider confirms that the root lacks th
 
 If the selected local key routes back to the entry being checked, the entry depends on the key producer and on itself. The cycle is `Entry → Entry`. The key producer can finish independently. If `.pick` itself routes back to the same unfinished entry, the self-dependency arises while obtaining the record. These are dependencies of the check. Independent inputs can be fetched in any order.
 
+The [compiler’s resolver tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/resolver.rs) check the four rows above from source. Its [callback](running-compiler.md#reading-source-on-demand) identifies the producer and the introduction within one pinned revision.
+
 The [Rust and C fixture](../examples/local-key-lookup.txt) begins with checked record fields and checks the result at `Nat`. Its C caller changes the resolver rows and repeats the checks with the two producer handles exchanged. The Rust library takes a callback with a request-specific context. On a successful call this adapter invokes the callback twice, passing each key and reply by value. One reply can refer to the single unfinished entry in the fixture. The public compiler ABI and the representation of site identities can use other encodings.
 
 ```sh
@@ -357,7 +359,7 @@ Suppose the resolver root supplies the standard core and the five lookups below.
 | `` .`x\0y` `` | The text name contains `x`, U+0000, and `y`. | `14` |
 | `.@{ .std.core.BytesSym b"x\x00y" }` | The byte key contains `78 00 79` (hex). | `15` |
 
-The computed projection `.@{ .std.core.TextSym "a.b" }` also gives `12`. Its normalized key is one field name. Splitting that name on the dot would select the nested field and return `11`.
+The [Rust and C interfaces](running-compiler.md#reading-source-on-demand) check these cases with a caller-supplied resolver. The computed projection `.@{ .std.core.TextSym "a.b" }` also gives `12`. Its normalized key is one field name. Splitting that name on the dot would select the nested field and return `11`.
 
 Repeat with a second root that omits only the byte key. The last unit fails resolution, while the quoted text key still gives `14`. With a third root that omits only the three-scalar text key containing U+0000, the quoted lookup fails and the byte key still gives `15`. In each case the provider confirms absence.
 

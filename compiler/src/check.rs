@@ -8,8 +8,12 @@ mod functions;
 mod inference;
 mod nominal;
 mod numeral;
+mod resolver;
 
-use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
+use crate::{
+    Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*,
+    parser, syntax::*,
+};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
 #[derive(Clone, Default)]
@@ -34,8 +38,8 @@ impl Env {
 struct Checker<'a> {
     compiler: &'a Compiler,
     kernel: &'a mut Kernel,
-    resolved: BTreeMap<String, Item>,
-    path: Vec<String>,
+    profile: BTreeMap<Symbol, Item>,
+    inputs: resolver::Inputs<'a>,
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
     coverage_library: Option<Item>,
@@ -43,9 +47,16 @@ struct Checker<'a> {
     rat: Option<(Id, Item)>,
 }
 
-pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
+pub(crate) fn check(
+    compiler: &Compiler,
+    source: &[u8],
+    entry_id: Option<&str>,
+    mut provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+) -> Result<Checked> {
     let mut kernel = Kernel::new(compiler.limits)?;
-    let result = Checker::new(compiler, &mut kernel).unit(source, 0)?;
+    let mut checker = Checker::new(compiler, &mut kernel);
+    checker.inputs.provider = Some(&mut provider);
+    let result = checker.entry(source, entry_id)?;
     Ok(Checked { kernel, result })
 }
 
@@ -54,8 +65,8 @@ impl<'a> Checker<'a> {
         Self {
             compiler,
             kernel,
-            resolved: BTreeMap::new(),
-            path: Vec::new(),
+            profile: BTreeMap::new(),
+            inputs: resolver::Inputs::default(),
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
             coverage_library: None,
@@ -64,7 +75,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn unit(&mut self, source: &[u8], depth: usize) -> Result<Item> {
+    fn unit(&mut self, source: &[u8], origin: Origin, depth: usize) -> Result<Item> {
         if source.len() > self.compiler.limits.source_bytes {
             return Err(Diagnostic::limit("source byte limit exceeded"));
         }
@@ -75,26 +86,17 @@ impl<'a> Checker<'a> {
                 "invalid UTF-8",
             )
         })?;
-        let body = parser::parse(source)?;
+        let body = parser::parse_unit(source, origin)?;
         self.term(&body, &mut Env::default(), None, depth)
     }
 
-    fn root(&mut self, key: &str, depth: usize) -> Result<Item> {
-        if let Some(&v) = self.resolved.get(key) {
+    fn root(&mut self, key: Symbol, depth: usize) -> Result<Item> {
+        if let Some(&v) = self.profile.get(&key) {
             return Ok(v);
         }
-        if self.path.iter().any(|k| k == key) {
-            return Err(Diagnostic::new(
-                0..0,
-                format!("dependency cycle: {} -> {}", self.path.join(" -> "), key),
-            ));
-        }
-        if self.path.len() >= 16 {
-            return Err(Diagnostic::limit("unit nesting limit exceeded"));
-        }
-        let value = match key {
-            "machine" => self.machine()?,
-            "std" => {
+        let value = match &key {
+            Symbol::Text(name) if name == "machine" => self.machine()?,
+            Symbol::Text(name) if name == "std" => {
                 let (int, rat) = self.ensure_numbers()?;
                 let mut fields = Vec::new();
                 for (name, value) in [
@@ -139,23 +141,9 @@ impl<'a> Checker<'a> {
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?
             }
-            _ => {
-                let source = self.compiler.units.get(key).ok_or_else(|| Diagnostic {
-                    kind: crate::ErrorKind::InputMissing,
-                    ..Diagnostic::new(0..0, format!("missing compile unit {key:?}"))
-                })?;
-                self.path.push(key.into());
-                let result = self.unit(source, depth);
-                self.path.pop();
-                result.map_err(|mut e| {
-                    if e.unit.is_none() {
-                        e.unit = Some(key.into());
-                    }
-                    e
-                })?
-            }
+            _ => return self.dependency(&key, depth),
         };
-        self.resolved.insert(key.into(), value);
+        self.profile.insert(key, value);
         Ok(value)
     }
 
@@ -310,13 +298,8 @@ impl<'a> Checker<'a> {
                 self.local_at(env, item, expected)
             }
             Form::Root(key) => {
-                let Symbol::Text(name) = self.key(key, env, d)? else {
-                    return Err(
-                        Diagnostic::unsupported("the resolver accepts only text keys")
-                            .at(&key.span),
-                    );
-                };
-                self.root(&name, d).map_err(|err| err.at(&key.span))
+                let symbol = self.key(key, env, d)?;
+                self.root(symbol, d).map_err(|err| err.at(&key.span))
             }
             Form::Number(text) => self.number(text, expected),
             Form::Sort(level) => {

@@ -49,7 +49,7 @@ impl Checker<'_> {
             unreachable!()
         };
         let proof = self.term(source, env, None, depth)?;
-        let std = self.root("std", depth)?;
+        let std = self.root("std".into(), depth)?;
         let core = self.field(std, &"core".into())?;
         let acc = self.field(core, &"Acc".into())?;
         let rec = self.field(core, &"wfRec".into())?;
