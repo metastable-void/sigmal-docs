@@ -1022,17 +1022,33 @@ In the [two-field test](../../examples/record-inference.sigmal), the function st
 
 The same rule applies to a term used as an index. With the [factory example’s declarations](matches.md#constructing-a-value-through-an-abstract-interface) in scope, consider the final expression `&{ i = Unary.Zero; x = Indexed.Mark Unary i; }`. The public type of `x` is `Indexed Unary Unary.Zero`. The replay rejects a claim that the record has the dependent field `x : Indexed Unary i`.
 
-Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The reader accepts record literals in top-level bindings, as the final expression, as arguments in calls and as the body of a named or anonymous function. Parentheses around a literal preserve its expected type. In this fixture, a call with a record literal argument can appear in a function body or a field initializer.
+Run the [source checks](kernel.md#reading-the-proof-from-sigmal-source) to replay these cases. The reader accepts record literals in top-level bindings, as the final expression, as arguments in calls, as function bodies and as [field initializers](#checking-a-nested-record-initializer). Parentheses around a literal preserve its expected type. In this fixture, a call with a record literal argument can appear in a function body or a field initializer.
 
-The reader still excludes such calls from type annotations and products. For example, `F (&{} -> &{})` passes a function type, while `F (&{}) -> T` requires checking a literal argument inside a product. Only the first works in this fixture. A literal used directly as a field initializer still needs a separate binding in this fixture.
+The reader still excludes such calls from type annotations and products. For example, `F (&{} -> &{})` passes a function type, while `F (&{}) -> T` requires checking a literal argument inside a product. Only the first works in this fixture.
 
 When a unit returns or passes a record by name, the reader can rebuild the scopes once with a single binding for each record. Both passes share the [Rust limit on copying aliases](../embedded-backend-tests.md#checking-a-proof-without-a-backend). That limit does not bound substitution in Agda. Agda relies on the reader for name resolution and checks the resulting terms.
 
-This fixture handles whole records after the last family declaration. Bindings before that declaration need explicit types or function headers. Each initializer must have a type the raw checker can infer on its own, even in an annotated record. The [surface rules](syntax.md#when-a-later-field-determines-an-earlier-fields-type) also cover initializers that need an expected type to resolve a hole or a numeric literal.
+This fixture handles whole records after the last family declaration. Bindings before that declaration need explicit types or function headers. After the replay builds the calls and nested literals, the raw checker must be able to infer the type of each local definition. The [surface rules](syntax.md#when-a-later-field-determines-an-earlier-fields-type) also cover initializers that need an expected type to resolve a hole or a numeric literal.
 
-The reader recognizes projections from record bindings, parameters and calls whose declared result names a visible record type. For example, it can read `(factory Unary).make` through an alias of `factory`. Agda checks the type of the actual receiver. If a function takes two arguments and receives only one, the result is still a function and the projection fails.
+The reader recognizes projections from record bindings, parameters and calls whose declared result names a visible record type. To project from a literal in this fixture, bind it first, as in `r = &{ x = &{}; }; r.x`. For example, it can read `(factory Unary).make` through an alias of `factory`. Agda checks the type of the actual receiver. If a function takes two arguments and receives only one, the result is still a function and the projection fails.
 
 A missing key fails during lookup on a literal expanded to locals. For a whole record, Agda checks the projections against the type at each step. If a path through bindings and literal fields [exposes a family](matches.md#following-a-family-through-nested-records), Rust looks up the constructor and supplies the arguments already bound by the receiver. Agda checks the resulting application. This path stops at a function call. If `r = keep box;`, the reader cannot use `r.tools.F.Mark` to select a constructor through the result of `keep`. Likewise, an initializer `F = choose n;` would require the reader to reduce `choose n`. The [computed receiver fixture](matches.md#computing-the-family-before-a-constructor-call) handles such calls only in units without whole records.
+
+#### Checking a nested record initializer
+
+The [nested initializer](../../examples/nested-initializer.sigmal) uses two different orders. The type of `inner` depends on `T`, so the declaration lists `T` first. The value supplies `inner` first.
+
+```sigmal
+{{#include ../../examples/nested-initializer.sigmal}}
+```
+
+To check `inner`, look up its key in the outer declaration and substitute the supplied `Unary` for `T`. This gives the inner literal the expected type `&{ A : $ { 0 }; f : A -> Unary; }`. The initializer of `f` sees the earlier local definition `A = Unary`, so its result type `A` converts to `Unary`. Writing `A = T` in place of `A = Unary` would fail here. No binding named `T` is in scope at that point.
+
+Remove the annotation on `box` and the checker infers `&{ A : $ { 0 }; f : Unary -> Unary; }` for `box.inner`. The [source checks](../../examples/check-identity-source.sh) replay both versions. Each fails when asked for the other version’s type.
+
+The [replay](../../examples/RecordSource.agda) looks up earlier initializers by their local bindings. A later raw term can supply a value here if all its free names are already in scope. The replay removes the intervening slots and preserves variables bound inside the term. It reports `unavailable` if a required term refers to a removed slot or still needs its own context to elaborate. An independent field can follow the nested literal even when the replay cannot bring its value forward.
+
+For example, in `r : &{ X : $ { 0 }; i : X; } = &{ i = &{}; X = &{}; };`, deciding what `i` means requires elaborating the later `&{}` at a universe. The [language rules](syntax.md#empty-record-notation) give `X` the empty record type as its value and `i` the empty record value. The fixture can replay this example with `X` first. In the order shown it reports `unavailable`. Exhausting the allowance while exposing an expected type instead gives `unfinished`.
 
 #### Checking an empty record
 

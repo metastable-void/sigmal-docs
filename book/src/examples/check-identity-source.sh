@@ -95,7 +95,7 @@ module SourceRun where
 module Records where
   open import RecordSource using (module Prefix; Input; recordReading; check; checkWithUnit; _∷_; []; _≡_; refl)
   open import RecordReplay using (accepted; rejected; pending)
-  open import FamilyConstructors using (ready; invalid; unfinished)
+  open import FamilyConstructors using (ready; invalid; unfinished; unavailable)
   open import Agda.Builtin.Bool using (true)
   import RawTerms true as R
   import RawConversion true as C
@@ -112,6 +112,8 @@ module Records where
   unary = R.var 2
   fixed = interface (R.var 3)
   linked = interface (R.var 0)
+  dependentInput = R.RCons R.on 0 (C.U 0)
+    (R.RCons R.on 1 (R.Pi (R.var 0) (R.var 4)) (R.RNil R.on))
   copied = R.RCons R.on 0 (C.U 0) (R.RCons R.on 1 (C.U 0)
     (R.RCons R.on 2 (R.Pi (R.var 4) (R.var 5)) (R.RNil R.on)))
 
@@ -326,6 +328,42 @@ record_case returnUnapplied return-unapplied.sigmal rejected emptyType
 record_case returnValue return-value.sigmal accepted emptyType
 record_case returnType return-type.sigmal accepted '(C.U 0)'
 record_case returnComputed return-computed.sigmal accepted '(C.U 0)'
+initializer=$examples/nested-initializer.sigmal
+sed 's/^box : .* = &{/box = \&{/' "$initializer" > infer-inner.sigmal
+sed 's/f = .*/f = Unary.Zero; };/; s/^box\.inner$/Unary.Zero/' "$initializer" > bad-inner.sigmal
+printf '%s\n' 'r = &{ inner = &{ x = &{}; }; y = inner.x; }; r.y' > inner-value.sigmal
+printf '%s\n' 'r : &{ X : $ { 0 }; i : X; } = &{ X = &{}; i = (&{}); }; r.i' > inner-empty.sigmal
+printf '%s\n' 'id = \ (T : $ { 1 }) -> $ { 1 } = T; r : id (&{ v : $ { 0 }; }) = &{ v = &{}; }; r.v' > inner-head.sigmal
+printf '%s\n' 'r : &{ X : $ { 0 }; i : X; } = &{ i = &{}; X = &{}; }; r.i' > inner-later.sigmal
+printf '%s\n' 'f = \ (x : &{}) -> $ { 0 } = &{}; r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f i; }; r.i' > inner-capture.sigmal
+sed -n '1p' "$initializer" > inner-scope.sigmal
+cat >> inner-scope.sigmal <<'SIGMAL'
+r : &{ U : $ { 0 }; T : $ { 0 }; i : &{ x : T; }; p : Unary; } = &{
+    U = Unary;
+    i = &{ x = Unary.Zero; };
+    p = Unary.Zero;
+    T = U;
+};
+r.i.x
+SIGMAL
+printf '%s\n' 'r : &{ T : $ { 0 }; i : &{}; } = &{ i = &{}; T = &{}; }; r.i' > inner-independent.sigmal
+sed -n '1p' "$initializer" > inner-binder.sigmal
+cat >> inner-binder.sigmal <<'SIGMAL'
+mk = \ (T : $ { 0 }) (y : T) -> &{ U : $ { 0 }; i : &{ x : T; }; } =
+    &{ U = Unary; i = &{ x = y; }; };
+(mk Unary Unary.Zero).i.x
+SIGMAL
+record_case innerBinder inner-binder.sigmal accepted unary
+record_case independentInner inner-independent.sigmal accepted emptyType
+record_case checkedInner "$initializer" accepted dependentInput
+record_case inferredInner infer-inner.sigmal accepted fixed
+record_case nestedValue inner-value.sigmal accepted emptyType
+record_case nestedEmpty inner-empty.sigmal accepted emptyType
+record_case nestedHead inner-head.sigmal accepted '(C.U 0)'
+record_case nestedScope inner-scope.sigmal accepted unary
+read_record badInner bad-inner.sigmal
+read_record laterLiteral inner-later.sigmal
+read_record capturedLater inner-capture.sigmal
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -357,6 +395,24 @@ cat >> SourceRun.agda <<'AGDA'
 
   no-keys : Input.keys emptyAlias ≡ []
   no-keys = refl
+
+  keep-inner-input : check 8 checkedInner fixed ≡ ready rejected
+  keep-inner-input = refl
+
+  concrete-inner-input : check 8 inferredInner dependentInput ≡ ready rejected
+  concrete-inner-input = refl
+
+  unused-inner : check 8 badInner unary ≡ invalid
+  unused-inner = refl
+
+  unknown-outer-row : check 0 nestedHead (C.U 0) ≡ unfinished
+  unknown-outer-row = refl
+
+  later-needs-context : check 8 laterLiteral emptyType ≡ unavailable
+  later-needs-context = refl
+
+  later-uses-current : check 8 capturedLater emptyType ≡ unavailable
+  later-uses-current = refl
 
   wrong-return-index : check 8 returnedFactory (atIndex one) ≡ ready rejected
   wrong-return-index = refl

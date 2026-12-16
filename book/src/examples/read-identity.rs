@@ -58,7 +58,7 @@ enum Slot {
 impl Slot {
     fn alias(scope: &[Slot], name: String, value: Rc<Term>) -> Self {
         // Keep a call result in its own slot. Agda checks any projection from it.
-        if matches!(&*value, Term::Get(..)) || value.record_call(scope) {
+        if matches!(&*value, Term::Get(..) | Term::Literal(_)) || value.record_call(scope) {
             Self::Record(name, Some(value))
         } else {
             Self::Alias(name, value)
@@ -385,7 +385,11 @@ fn entries(f: &mut Formatter<'_>, fields: &[Field]) -> fmt::Result {
     list(f, fields, |f, (k, _)| write!(f, "{k}"))?;
     f.write_str(" (")?;
     for (_, v) in fields {
-        if v.needs_builder() {
+        if let Term::Literal(inner) = &**v {
+            f.write_str("(nested ")?;
+            entries(f, inner)?;
+            f.write_str(") within ")?;
+        } else if v.needs_builder() {
             write!(f, "{} then ", Build(v))?;
         } else {
             write!(f, "{v} ▹ ")?;
@@ -522,54 +526,66 @@ impl<'a> Reader<'a> {
     }
 
     // Follow a projection back to a family without reducing a call or guessing a key.
-    // At each step the original scope consists of scope[..end] and the earlier fields.
+    // Each slice ends with the selected field. Its prefix binds the earlier names.
     fn projected_family(
         &mut self,
         scope: &[Slot],
         receiver: &Term,
     ) -> Result<Option<Term>, replay::Failure> {
         let mut end = scope.len();
-        let mut earlier: &[Field] = &[];
+        let mut path_fields: Vec<&[Field]> = Vec::new();
         let mut term = receiver;
         let mut path = Vec::new();
         let mut args = Vec::new();
-        loop {
+        'follow: loop {
             self.copies.step()?;
-            match term {
+            let fields: &[Field] = match term {
+                // Rebuilding field references needs a named root for every literal.
+                Term::Get(_, r) if matches!(**r, Term::Literal(_)) => return Ok(None),
                 Term::Get(k, r) => {
                     path.push(*k);
                     term = r;
+                    continue;
                 }
                 Term::App(f, a) if path.is_empty() => {
-                    args.push((a, end, earlier));
+                    for _ in &path_fields {
+                        self.copies.step()?;
+                    }
+                    args.push((a, end, path_fields.clone()));
                     term = f;
+                    continue;
                 }
-                Term::Var(i) if *i < earlier.len() => {
-                    let pos = earlier.len() - 1 - i;
-                    term = &earlier[pos].1;
-                    earlier = &earlier[..pos];
-                }
+                Term::Literal(fields) => fields,
                 Term::Var(i) => {
-                    end -= i + 1 - earlier.len();
-                    earlier = &[];
+                    let mut offset = *i;
+                    while let Some(fields) = path_fields.pop() {
+                        let earlier = fields.len() - 1;
+                        if offset < earlier {
+                            let pos = earlier - 1 - offset;
+                            term = &fields[pos].1;
+                            path_fields.push(&fields[..=pos]);
+                            continue 'follow;
+                        }
+                        offset -= earlier;
+                    }
+                    if offset >= end {
+                        return Ok(None);
+                    }
+                    end -= offset + 1;
                     match &scope[end] {
                         Slot::Record(_, Some(v))
                         | Slot::Alias(_, v)
-                        | Slot::Field { value: v, .. } => term = v,
-                        Slot::Literal(_, fields) => {
-                            let Some(k) = path.pop() else { return Ok(None) };
-                            let Some(pos) = fields.iter().position(|(key, _)| *key == k) else {
-                                return Ok(None);
-                            };
-                            term = &fields[pos].1;
-                            earlier = &fields[..pos];
+                        | Slot::Field { value: v, .. } => {
+                            term = v;
+                            continue;
                         }
+                        Slot::Literal(_, fields) => fields,
                         Slot::Family(_) if path.is_empty() => {
                             let mut family = Term::Var(scope.len() - 1 - end);
-                            for (arg, base, fields) in args.into_iter().rev() {
+                            for (arg, base, frames) in args.into_iter().rev() {
                                 family = family.app(arg.shift(
                                     0,
-                                    replay::Shift::Fields(fields, scope.len() - base),
+                                    replay::Shift::Fields(&frames, scope.len() - base),
                                     &mut self.copies,
                                 )?);
                             }
@@ -579,7 +595,13 @@ impl<'a> Reader<'a> {
                     }
                 }
                 _ => return Ok(None),
-            }
+            };
+            let Some(k) = path.pop() else { return Ok(None) };
+            let Some(pos) = fields.iter().position(|(key, _)| *key == k) else {
+                return Ok(None);
+            };
+            term = &fields[pos].1;
+            path_fields.push(&fields[..=pos]);
         }
     }
 
@@ -837,15 +859,6 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
-    fn initializer(&mut self, scope: &[Slot]) -> Checked<Term> {
-        let start = self.tokens.current();
-        let value = self.expr(scope)?;
-        if value.literal_syntax() {
-            return Err(start.error("bind a record literal separately in this fixture"));
-        }
-        Ok(value)
-    }
-
     fn abstraction(&mut self, scope: &[Slot], annotation: bool) -> Checked<Term> {
         let mut inner = scope.to_vec();
         let h = self.lambda_header(&mut inner)?;
@@ -965,7 +978,7 @@ impl<'a> Reader<'a> {
             let value = Rc::new(if separator == ":" {
                 self.raw(&inner, false)?
             } else {
-                self.initializer(&inner)?
+                self.expr(&inner)?.into_value()
             });
             inner.push(if separator == ":" {
                 Slot::Local(key.key().into())
@@ -1021,7 +1034,9 @@ impl<'a> Reader<'a> {
                 } else {
                     // Direct projections of an inferred literal keep the original let expansion.
                     let record: Rc<str> = key.key().into();
-                    for (k, value) in self.fields(&scope, "=")? {
+                    let fields = self.fields(&scope, "=")?;
+                    self.whole_records |= self.record_keys.is_some();
+                    for (k, value) in fields {
                         scope.push(Slot::Field {
                             record: record.clone(),
                             key: k.key().into(),
@@ -1825,9 +1840,13 @@ mod replay_tests {
                 "{grouped}"
             );
         }
-        for bad in ["&{} {}", "&{ x = (&{}); }"] {
+        for bad in ["&{} {}", "(&{ x = &{}; }).x", "r = (&{ x = &{}; }).x; r"] {
             assert!(read(bad.as_bytes()).is_err(), "{bad}");
         }
+        assert_eq!(
+            read(b"&{ x = (&{}); }").unwrap(),
+            read(b"&{ x = &{}; }").unwrap()
+        );
         let call = r"F = \ (A : $ { 0 }) -> $ { 0 } = A; F (&{}) -> &{}";
         assert!(read(call.as_bytes())
             .unwrap_err()
@@ -1895,7 +1914,6 @@ mod replay_tests {
         for bad in [
             "f = $ { 0 }; x : f &{} = &{}; x",
             "f = $ { 0 }; f &{} -> $ { 1 }",
-            "f = $ { 0 }; f &{ T = &{}; }",
             "f = $ { 0 }; f ((&{})",
         ] {
             assert!(read(bad.as_bytes()).is_err(), "{bad}");
@@ -2027,6 +2045,26 @@ mod replay_tests {
         ] {
             assert!(read(s.as_bytes()).is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn nested_fields_keep_each_enclosing_scope() {
+        let source = include_str!("nested-factory.sigmal").replace(
+            "kit = &{ A = Unary; F = Indexed A; };\nbox = &{ tools = kit; };",
+            "box = &{ T = Unary; kit = &{ A = T; F = Indexed A; }; tools = kit; };",
+        );
+        let expand = |s: &str| super::read(s.as_bytes()).unwrap();
+        let direct = |s: &str, arg: &str| {
+            s.replace("box.tools.A.Zero", "Unary.Zero")
+                .replace("box.tools.F.Mark", &format!("Indexed.Mark {arg}"))
+        };
+        assert_eq!(expand(&source), expand(&direct(&source, "box.kit.A")));
+        let captured = source.replace("Indexed A;", "Indexed T;");
+        assert_eq!(expand(&captured), expand(&direct(&captured, "box.T")));
+
+        let later = include_str!("nested-initializer.sigmal").replace("A = Unary;", "A = T;");
+        let err = super::read(later.as_bytes()).unwrap_err();
+        assert_eq!(&later[err.range], "T");
     }
 
     #[test]

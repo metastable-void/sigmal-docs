@@ -183,6 +183,14 @@ The initializer `F = Indexed A;` refers to the field immediately before it. Outs
 
 A local binding named `A` at the call site cannot change either expansion. The [reader](../../examples/read-identity.rs) tracks the binding of `kit` and the key of its field. It keeps `box.tools.F z` in the annotation on `v`. [Agda](kernel-records.md#inferring-the-public-field-types) checks that the constructor application has that projected type.
 
+The path changes if `kit` is itself a field. Replace the definitions of `kit` and `box` with this binding.
+
+```sigmal
+box = &{ T = Unary; kit = &{ A = T; F = Indexed A; }; tools = kit; };
+```
+
+Now `box.tools.F.Mark z` expands to `Indexed.Mark box.kit.A z`. Changing the initializer to `F = Indexed T` makes the argument `box.T`. The [reader tests](../../examples/read-identity.rs) check both paths, including the alias `tools = kit`.
+
 The [test](../../examples/check-identity-source.sh) adds a second field `G = Other A;` where `Other` also has a constructor named `Mark`. Exchanging the initializers of `F` and `G` changes the result type to `Other Unary Unary.Zero`. Changing only the call to `box.tools.G.Mark z` leaves the original annotation on `v` and fails even if the unit never uses `v`.
 
 ### Constructing a value through an abstract interface

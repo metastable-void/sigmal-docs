@@ -1,0 +1,6 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+box : &{ T : $ { 0 }; inner : &{ A : $ { 0 }; f : A -> T; }; } = &{
+    inner = &{ A = Unary; f = \ (x : A) -> A = x; };
+    T = Unary;
+};
+box.inner

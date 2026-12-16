@@ -288,7 +288,7 @@ pub(super) enum Shift<'a> {
     Add(usize),
     Remove(usize),
     // A field initializer may refer to earlier fields in the same literal.
-    Fields(&'a [super::Field], usize),
+    Fields(&'a [&'a [super::Field]], usize),
 }
 
 impl Term {
@@ -297,17 +297,27 @@ impl Term {
         let (remove, add) = match by {
             Shift::Add(n) => (0, n),
             Shift::Remove(n) => (n, 0),
-            Shift::Fields(fields, n) => (fields.len(), n),
+            Shift::Fields(frames, n) => (frames.iter().map(|s| s.len() - 1).sum(), n),
         };
         let mut here = |t: &Term| t.shift(depth, by, budget);
         Ok(match self {
             Self::Var(i) if *i < depth => Self::Var(*i),
             Self::Var(i) if *i < depth + remove => {
-                let Shift::Fields(earlier, _) = by else {
+                let Shift::Fields(frames, _) = by else {
                     return Err(EscapingIndex);
                 };
-                let (key, _) = &earlier[depth + remove - 1 - i];
-                Self::Get(*key, Box::new(Self::Var(depth + add - 1)))
+                let mut receiver = Self::Var(depth + add - 1);
+                let mut pos = depth + remove - 1 - i;
+                for fields in frames {
+                    budget.step()?;
+                    let selected = fields.len() - 1;
+                    receiver = Self::Get(fields[pos.min(selected)].0, Box::new(receiver));
+                    if pos < selected {
+                        break;
+                    }
+                    pos -= selected;
+                }
+                receiver
             }
             Self::Var(i) => Self::Var(i - remove + add),
             Self::U(i) => Self::U(i.clone()),
