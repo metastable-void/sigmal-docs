@@ -10,6 +10,7 @@ open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true public hiding (end; _▹_)
 import RawTerms true as Raw
 open import RawTyping true using (Context; local; param)
+open import RawEquality true using (natEq)
 open import RawChecking true using (yes; no; incomplete)
 open import NestedChecking using (module Run)
 open import RecordHeads using (sort; recordType)
@@ -124,12 +125,39 @@ expectedRow b g (just A) with Run.formationOf b g (Run.infer b g A)
 ...   | incomplete _ = unfinished
 ...   | yes (Heads.declaration {R = R} _ _ _) = ready (just R)
 
+-- A direct argument fixes the same domain whether its literal is
+-- written at the call site or bound by an earlier initializer.
+nextDomain : ∀ {Γ} → Nat → Valid Γ → Term → Result Term
+nextDomain b g f with Run.functionOf b g (Run.infer b g f)
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes (A , _ , _) = ready A
+
+-- The variable i names the initializer being checked. Only the function
+-- position must already be in scope. It can include earlier arguments.
+caller : Partial → Nat → Entry → Result Term
+caller ρ i (raw (App f (var j))) with natEq i j
+... | yes _ = instantiate ρ f
+... | no _ = unavailable
+caller _ _ _ = unavailable
+
+laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Nat → Entries ks → Result Term
+laterDomain b g ρ i end = unavailable
+laterDomain b g ρ i (consEntry v vs) with caller ρ i v
+... | unavailable = laterDomain b g (push unavailable ρ) (suc i) vs
+... | ready f = nextDomain b g f
+... | invalid = invalid
+... | unfinished = unfinished
+
 expectedField : ∀ {Γ ks} → Partial → Nat → Valid Γ → Result (Maybe Term) → List Nat →
                 Nat → Entries ks → Result (Maybe Term)
-expectedField ρ b g row prev k vs = row >>= λ where
-  nothing → ready nothing
-  (just R) → fieldType k (lookupField b g prev 0 vs ρ) (λ i → ready (var (count prev + i))) R
-             >>= λ T → ready (just T)
+expectedField ρ b g row prev k vs = row >>= resolve
+  where
+    resolve : Maybe Term → Result (Maybe Term)
+    resolve nothing = ready nothing
+    resolve (just R) with fieldType k (lookupField b g prev 0 vs ρ) (λ i → ready (var (count prev + i))) R
+    ... | unavailable = laterDomain b g (push unavailable ρ) 0 vs >>= λ T → ready (just T)
+    ... | other = other >>= λ T → ready (just T)
 
 -- Keep one let per initializer. The inferred field types live outside
 -- these lets, so close each remaining type over the value just bound.
@@ -211,10 +239,7 @@ operand head ks vs ρ b Γ = head ρ b Γ >>= applyTo
     applyTo f with Run.validateContext b Γ
     ... | no _ = invalid
     ... | incomplete _ = unfinished
-    ... | yes g with Run.functionOf b g (Run.infer b g f)
-    ...   | no _ = invalid
-    ...   | incomplete _ = unfinished
-    ...   | yes (A , _ , _) = literalAt ρ b g A ks vs >>= λ v → ready (App f v)
+    ... | yes g = nextDomain b g f >>= λ A → literalAt ρ b g A ks vs >>= λ v → ready (App f v)
 
 call : Expression → Expression → Expression
 call fn arg ρ b Γ = fn ρ b Γ >>= λ f → arg ρ b Γ >>= λ a → ready (App f a)

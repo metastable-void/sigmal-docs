@@ -1078,7 +1078,25 @@ A later initializer can refer to earlier locals and enclosing parameters. It can
 
 The [Agda proof](../../examples/InitializerScope.agda) checks this map in both directions for raw terms. After a successful lookup, restoring the skipped slots recovers the original syntax. Conversely, take any term in the smaller scope, insert those slots and read it back. The lookup succeeds and returns the same term. The proof covers variable references under binders. The source tests check how the replay selects an expected type and builds a literal.
 
-If the replay needs a reference to a skipped slot, it returns `unavailable`. This can happen even when the source checks. For example, [`A = chooseByte x`](syntax.md#when-a-later-field-determines-an-earlier-fields-type) can constrain the type of `x` through the function’s domain. That inference step lies outside this fixture. Running out of reductions while exposing an expected type gives `unfinished`.
+A reference to a skipped slot makes that lookup `unavailable`. Running out of reductions while exposing an expected type gives `unfinished`. The replay tries the argument check below only after `unavailable`.
+
+#### When a later call needs the current field
+
+The initializer of `i` can denote a type or a value. The call in the second field tells us which.
+
+```sigmal
+kind = \ (t : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{}; T = kind i; };
+r.i
+```
+
+Looking up `T` leads back to `i`. The checker already knows the domain of `kind`, so it can check `i` at `$ { 0 }`. That makes `i` the empty record **type**. The call `kind i` reduces to `$ { 0 }`, as required by `i : T`. Remove the annotation on `r` and the initializer of `i` finishes before the call is checked. It gives the empty record **value**, which `kind` cannot take.
+
+This is the same constraint as in [`chooseByte x`](syntax.md#when-a-later-field-determines-an-earlier-fields-type). For a literal with an expected record type, a failed lookup can leave an initializer without its expected type. The replay looks for a later call that takes this field as its last argument. For `T = choose U i`, it infers the type of `choose U` in the scope just before `i`. Its next parameter supplies the expected type. The lookup skips any call whose function expression needs a binding missing from that scope.
+
+The [scope proof](../../examples/InitializerScope.agda) shows why a direct call can constrain the earlier field. Given a lookup that restores the function expression under the intervening bindings, any typing of that call assigns its argument the recovered domain up to conversion. Even a different field such as `j = id i` can supply the constraint. The replay uses the first such domain it can infer, checks every call in written order, then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
+
+The [replay](../../examples/RecordSource.agda) recognizes only direct applications in raw terms. It does not search inside `f (id i)`, an earlier argument of `f i x`, or a call that still needs to elaborate a literal. In `&{ i = &{}; n = &{}; T = f n; }` the call constrains `n`. If `i : T`, the replay cannot yet use that intervening field and reports `unavailable`. This outcome leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
 
 #### Checking an empty record
 

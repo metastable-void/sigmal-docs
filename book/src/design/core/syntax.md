@@ -423,7 +423,7 @@ Record compatibility requires exactly the expected set of keys and convertible c
 
 ### When a later field determines an earlier field's type
 
-Suppose a record expects `x : A` and `chooseByte : U8 -> $ { 0 }` always returns `U8` by reduction. The literal `&{ x = 7; A = chooseByte x; }` checks. The call requires its argument `x` to have type `U8`, so the checker can type the literal `7` before binding `x`. The expected field type reduces to `U8` as well. The two core bindings, in order, are `x₀ : U8 = 7` and `a₀ : $ { 0 } = chooseByte x₀`. Each right-hand side uses only names in scope at that point.
+Suppose a record expects `x : A` and `chooseByte : U8 -> $ { 0 }` always returns `U8` by reduction. The literal `&{ x = 7; A = chooseByte x; }` checks. The call requires its argument `x` to have type `U8`, so the checker can type the literal `7` before binding `x`. The expected field type reduces to `U8` as well. The two core bindings, in order, are `x₀ : U8 = 7` and `a₀ : $ { 0 } = chooseByte x₀`. Each right-hand side uses only names in scope at that point. The [source replay with an empty record](kernel-records.md#when-a-later-call-needs-the-current-field) uses the same argument constraint to choose between a type and a value.
 
 The argument type alone cannot justify the record. If the function instead returns `Nat`, the expected field type reduces to `Nat` and the supplied byte fails the check. An opaque function with the same signature leaves the required conversion unproved. With the original `chooseByte`, replacing `7` with `300` fails the range check for `U8`.
 

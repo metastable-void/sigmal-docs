@@ -81,3 +81,37 @@ mutual
   read-fields {ρ} {σ} ok (_▹_ {d} t ts)
     rewrite read-term {liftR d ρ} {lift d σ} (read-under {ρ} {σ} d ok) t
           | read-fields {ρ} {σ} ok ts = refl
+
+-- A successful lookup and a well-typed call force the same domain,
+-- even after restoring the skipped local bindings of the caller.
+open import Agda.Builtin.Sigma using (_,_)
+open import RawEquality true using (yes; no; incomplete; natEq)
+open import RawConversion true using (both)
+open import RecordSource using (nextDomain; caller; raw)
+open import NestedChecking using (module Run; argumentBy; byKey)
+open import NestedTransport using (Moves; renameTyped)
+open import NestedTyping using (Valid; _⊢_∶_; unique; productParts; Formed)
+open import NestedReduction using (validType)
+open import RawChecking true using (module Model)
+open import RawTyping true using (env)
+
+forced : ∀ {Γ Δ ρ b f x A T} (g : Valid Γ) → Valid Δ → Moves Γ Δ ρ →
+         nextDomain b g f ≡ ready A →
+         Δ ⊢ App (ren ρ f) x ∶ T → Δ ⊢ x ∶ ren ρ A
+forced {Δ = Δ} {ρ} {b} {f} g d m q typing with Run.functionOf b g (Run.infer b g f) | q
+... | no _ | ()
+... | incomplete _ | ()
+... | yes (A , B , op) | refl with productParts (Formed.formation (validType d (renameTyped m op)))
+...     | both dom _ = argumentBy (Formed.formation dom)
+           (λ {C} {D} p → Model.Support.domains byKey {env Δ} {C} {D}
+                {ren ρ A} {ren (liftR inner ρ) B} (unique d p (renameTyped m op))) typing
+
+caller-domain : ∀ {Γ Δ ρ σ b i j f h A T} (g : Valid Γ) → Valid Δ →
+                Moves Γ Δ ρ → RestoresSlots ρ σ →
+                caller σ i (raw (App f (var j))) ≡ ready h → nextDomain b g h ≡ ready A →
+                Δ ⊢ App f (var j) ∶ T → Δ ⊢ var i ∶ ren ρ A
+caller-domain {ρ = ρ} {σ} {b} {i} {j} {f} g d m ok picked q typing with natEq i j | picked
+... | no _ | ()
+... | yes refl | p with instantiate σ f | term ok f | p
+...   | _ | missing | ()
+...   | _ | kept h | refl = forced {b = b} {f = h} g d m q typing

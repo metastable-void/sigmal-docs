@@ -404,7 +404,79 @@ read_record forwardCall forward-call.sigmal
 read_record forwardWrong forward-wrong.sigmal
 read_record forwardSkip forward-skip.sigmal
 read_record forwardChain forward-chain.sigmal
-read_record capturedLater inner-capture.sigmal
+# A later call can supply a domain before its argument has a type.
+cat > selector-type.sigmal <<'SIGMAL'
+kind = \ (t : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{}; T = kind i; };
+r.i
+SIGMAL
+sed 's/^r : [^=]*=/r =/' selector-type.sigmal > selector-inferred.sigmal
+cat > selector-wrong.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = (&{} -> &{});
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f i; };
+&{}
+SIGMAL
+cat > selector-applied.sigmal <<'SIGMAL'
+R : $ { 0 } = &{};
+choose = \ (X : $ { 0 }) (x : X) -> $ { 0 } = X;
+r : &{ U : $ { 0 }; T : $ { 0 }; i : T; j : T; } = &{
+    U = R;
+    i = &{};
+    j = i;
+    T = choose U i;
+};
+r.i
+SIGMAL
+cat > selector-linked.sigmal <<'SIGMAL'
+id = \ (x : &{}) -> &{} = x;
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; j : T; } = &{
+    i = &{};
+    j = id i;
+    T = f j;
+};
+r.i
+SIGMAL
+cat > selector-unbound.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; g : &{} -> $ { 0 }; } = &{
+    i = &{};
+    g = f;
+    T = g i;
+};
+r.i
+SIGMAL
+cat > selector-conflict.sigmal <<'SIGMAL'
+id = \ (x : &{}) -> &{} = x;
+f = \ (t : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; j : &{}; } = &{
+    i = &{};
+    j = id i; T = f i;
+};
+r.i
+SIGMAL
+sed 's/j = id i; T = f i;/T = f i; j = id i;/' selector-conflict.sigmal > selector-reversed.sigmal
+cat > selector-opaque.sigmal <<'SIGMAL'
+build = \ (sel : &{} -> $ { 0 }) -> &{ T : $ { 0 }; i : T; } =
+    &{ i = &{}; T = sel i; };
+&{}
+SIGMAL
+cat > selector-independent.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; n : &{}; } = &{ i = &{}; n = &{}; T = f n; };
+r.i
+SIGMAL
+record_case argumentValue inner-capture.sigmal accepted emptyType
+record_case argumentType selector-type.sigmal accepted '(C.U 0)'
+record_case argumentApplied selector-applied.sigmal accepted emptyType
+record_case argumentLinked selector-linked.sigmal accepted emptyType
+read_record argumentConflict selector-conflict.sigmal
+read_record argumentReversed selector-reversed.sigmal
+read_record argumentOpaque selector-opaque.sigmal
+read_record argumentIndependent selector-independent.sigmal
+read_record argumentUnbound selector-unbound.sigmal
+read_record argumentInferred selector-inferred.sigmal
+read_record argumentWrong selector-wrong.sigmal
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
 record_case nestedParameter nested-parameter.sigmal accepted
@@ -479,8 +551,26 @@ cat >> SourceRun.agda <<'AGDA'
   later-uses-intervening : check 8 forwardSkip emptyType ≡ unavailable
   later-uses-intervening = refl
 
-  later-uses-current : check 8 capturedLater emptyType ≡ unavailable
-  later-uses-current = refl
+  no-later-domain-without-row : check 8 argumentInferred (C.U 0) ≡ invalid
+  no-later-domain-without-row = refl
+
+  caller-out-of-scope : check 8 argumentUnbound emptyType ≡ unavailable
+  caller-out-of-scope = refl
+
+  incompatible-domains : check 8 argumentConflict emptyType ≡ invalid
+  incompatible-domains = refl
+
+  incompatible-reversed : check 8 argumentReversed emptyType ≡ invalid
+  incompatible-reversed = refl
+
+  opaque-result : check 8 argumentOpaque emptyType ≡ invalid
+  opaque-result = refl
+
+  different-argument : check 8 argumentIndependent emptyType ≡ unavailable
+  different-argument = refl
+
+  domain-alone-insufficient : check 8 argumentWrong emptyType ≡ invalid
+  domain-alone-insufficient = refl
 
   wrong-return-index : check 8 returnedFactory (atIndex one) ≡ ready rejected
   wrong-return-index = refl
