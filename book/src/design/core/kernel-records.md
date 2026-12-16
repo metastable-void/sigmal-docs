@@ -1098,11 +1098,30 @@ r.i
 
 Looking up `T` leads back to `i`. The checker already knows the domain of `kind`, so it can check `i` at `$ { 0 }`. That makes `i` the empty record **type**. The call `kind i` reduces to `$ { 0 }`, as required by `i : T`. Remove the annotation on `r` and the initializer of `i` finishes before the call is checked. It gives the empty record **value**, which `kind` cannot take.
 
-This is the same constraint as in [`chooseByte x`](syntax.md#when-a-later-field-determines-an-earlier-fields-type). For a literal with an expected record type, a failed lookup can leave an initializer without its expected type. The replay looks for a later call that takes this field as its last argument. For `T = choose U i`, it infers the type of `choose U` in the scope just before `i`. Its next parameter supplies the expected type. The lookup skips any call whose function expression needs a binding missing from that scope.
+A call can constrain `i` even when it appears inside another call. In [this unit](../../examples/nested-argument.sigmal), `pass` plays the same role as [`chooseByte`](syntax.md#when-a-later-field-determines-an-earlier-fields-type).
 
-The [scope proof](../../examples/InitializerScope.agda) shows why a direct call can constrain the earlier field. Given a lookup that restores the function expression under the intervening bindings, any typing of that call assigns its argument the recovered domain up to conversion. Even a different field such as `j = id i` can supply the constraint. The replay uses the first such domain it can infer, checks every call in written order, then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
+```sigmal
+{{#include ../../examples/nested-argument.sigmal}}
+```
 
-The [replay](../../examples/RecordSource.agda) recognizes only direct applications in raw terms. It does not search inside `f (id i)`, an earlier argument of `f i x`, or a call that still needs to elaborate a literal. In `&{ i = &{}; n = &{}; T = f n; }` the call constrains `n`. If `i : T`, the replay cannot yet use that intervening field and reports `unavailable`. This outcome leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
+The argument of `pass` must have type `&{}`, so `i` is the empty record **value**. Once the replay binds `i`, it can check `pass i` and the second argument of `f`. The call to `f` returns the empty record **type**, so the supplied `i` checks at `T`. An extra field in the second argument would fail even though `f` ignores that argument.
+
+The [source replay](../../examples/RecordSource.agda) searches later initializers in written order. Within a call it visits the function before the argument. It looks for the resolved binding of `i` as a whole argument and uses the first function expression it can reconstruct in the scope just before `i`.
+
+| Later expression | What supplies the domain of `i`? |
+| --- | --- |
+| `choose U i x` | `choose U`, if `U` is already in scope |
+| `choose i i` | `choose` at the first argument. The second argument must also check. |
+| `(pack i).A` | `pack`. The search follows the receiver of the projection. |
+| `f (g i) (pass i)`, with `g` bound between `i` and this call | `pass`. That binding of `g` is still out of scope. |
+
+The [scope proof](../../examples/InitializerScope.agda) explains why the first usable call suffices. Every typing of the initializer assigns `i` the selected domain up to conversion. This holds even when the lookup has already skipped fields of an outer record.
+
+If the selected expression cannot have a function type in the earlier scope, the replay rejects the call. A valid typing of the call would give the expression a function type there after substituting the skipped definitions. If the reduction allowance runs out, the replay reports `unfinished` and stops the search.
+
+The replay checks every initializer in written order and then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
+
+The search stops at binders and at the fields of an inline literal. In `f i &{}` it can use the domain of `f`. In `f &{} i` it would first have to elaborate the literal to recover the domain of `f &{}`. It also cannot yet follow an intervening definition such as `n = i; T = f n;`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
 
 #### Projecting through a computed field type
 

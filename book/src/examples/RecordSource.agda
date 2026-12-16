@@ -55,20 +55,63 @@ mutual
 -- Only expressions can be read from an earlier initializer. Unit-level
 -- bindings always run in the context of their preceding declarations.
 Body = Nat → Context → Result Term
-Expression = Partial → Body
 Nested = ∀ {Γ} → Partial → Nat → Valid Γ → Maybe Term → Result Term
 
-inScope : Expression → Body
-inScope e = e here
+-- A direct argument fixes the same domain whether its literal is
+-- written at the call site or bound by an earlier initializer.
+nextDomain : ∀ {Γ} → Nat → Valid Γ → Term → Result Term
+nextDomain b g f with Run.functionOf b g (Run.infer b g f)
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes (A , _ , _) = ready A
+
+-- Keep the application structure until the argument domains are known.
+-- The body of a lambda and the fields of a literal have their own scope.
+data Expression : Set where
+  atom : Term → Expression
+  call : Expression → Expression → Expression
+  projected : Nat → Expression → Expression
+  supplied : Expression → Nested → Expression
+  scoped : (Partial → Body) → Expression
 
 finish : Term → Expression
-finish t ρ _ _ = instantiate ρ t
+finish (App f a) = call (finish f) (finish a)
+finish (Get on k r) = projected k (finish r)
+finish t = atom t
+
+-- A candidate function may contain earlier arguments. Rebuild it only
+-- when they are raw terms. Elaborate literal arguments at their written
+-- position, where their required domains can be checked.
+data Mode : Set where
+  prefix : Mode
+  elaborate : Nat → Context → Mode
+
+argumentAt : Partial → Nat → Context → Term → Nested → Result Term
+argumentAt ρ b Γ f lit with Run.validateContext b Γ
+... | no _ = invalid
+... | incomplete _ = unfinished
+... | yes g = nextDomain b g f >>= λ A → lit ρ b g (just A)
+
+run : Mode → Partial → Expression → Result Term
+run m ρ (atom t) = instantiate ρ t
+run m ρ (call fn arg) = run m ρ fn >>= λ f → run m ρ arg >>= λ a → ready (App f a)
+run m ρ (projected k source) = run m ρ source >>= λ r → ready (Get on k r)
+run prefix ρ (supplied _ _) = unavailable
+run prefix ρ (scoped _) = unavailable
+run m@(elaborate b Γ) ρ (supplied head lit) =
+  run m ρ head >>= λ f → argumentAt ρ b Γ f lit >>= λ a → ready (App f a)
+run (elaborate b Γ) ρ (scoped body) = body ρ b Γ
+
+make : Expression → Partial → Body
+make e ρ b Γ = run (elaborate b Γ) ρ e
+
+inScope : Expression → Body
+inScope e = make e here
 
 assign : Term → Term → Body → Body
 assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
 
 data Entry : Set where
-  raw : Term → Entry
   build : Expression → Entry
   inline : Nested → Entry
 
@@ -76,7 +119,9 @@ data Entries : List Nat → Set where
   end : Entries []
   consEntry : ∀ {k ks} → Entry → Entries ks → Entries (k ∷ ks)
 
-pattern _▹_ v vs = consEntry (raw v) vs
+_▹_ : ∀ {k ks} → Term → Entries ks → Entries (k ∷ ks)
+v ▹ vs = consEntry (build (finish v)) vs
+
 pattern _then_ f vs = consEntry (build f) vs
 pattern _within_ f vs = consEntry (inline f) vs
 infixr 8 _▹_ _then_ _within_
@@ -84,8 +129,7 @@ infixr 8 _▹_ _then_ _within_
 -- A raw expression or call needs no expected field type. Force that
 -- computation only for a literal, which may itself depend on earlier fields.
 entry : ∀ {Γ} → Partial → Nat → Valid Γ → Entry → Result (Maybe Term) → Result Term
-entry ρ b g (raw t) _ = instantiate ρ t
-entry {Γ} ρ b g (build make) _ = make ρ b Γ
+entry {Γ} ρ b g (build e) _ = make e ρ b Γ
 entry ρ b g (inline make) expected = expected >>= make ρ b g
 
 -- Skip the current initializer and any intervening entries in source order.
@@ -125,21 +169,26 @@ expectedRow b g (just A) with Run.formationOf b g (Run.infer b g A)
 ...   | incomplete _ = unfinished
 ...   | yes (Heads.declaration {R = R} _ _ _) = ready (just R)
 
--- A direct argument fixes the same domain whether its literal is
--- written at the call site or bound by an earlier initializer.
-nextDomain : ∀ {Γ} → Nat → Valid Γ → Term → Result Term
-nextDomain b g f with Run.functionOf b g (Run.infer b g f)
-... | no _ = invalid
-... | incomplete _ = unfinished
-... | yes (A , _ , _) = ready A
+-- At an argument, the candidate is the function applied to everything
+-- on its left. Nested calls supply their own candidates. A projection
+-- can contain a call, but its receiver is not itself the argument.
+_orElse_ : Result Term → Result Term → Result Term
+unavailable orElse y = y
+x orElse _ = x
 
--- The variable i names the initializer being checked. Only the function
--- position must already be in scope. It can include earlier arguments.
-caller : Partial → Nat → Entry → Result Term
-caller ρ i (raw (App f (var j))) with natEq i j
-... | yes _ = instantiate ρ f
+search : Partial → Nat → Result Term → Expression → Result Term
+search ρ i f (atom (var j)) with natEq i j
+... | yes _ = f
 ... | no _ = unavailable
-caller _ _ _ = unavailable
+search ρ i _ (call fn arg) =
+  search ρ i unavailable fn orElse search ρ i (run prefix ρ fn) arg
+search ρ i _ (projected _ r) = search ρ i unavailable r
+search ρ i _ (supplied fn _) = search ρ i unavailable fn
+search _ _ _ _ = unavailable
+
+caller : Partial → Nat → Entry → Result Term
+caller ρ i (build e) = search ρ i unavailable e
+caller _ _ (inline _) = unavailable
 
 laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Nat → Entries ks → Result Term
 laterDomain b g ρ i end = unavailable
@@ -216,7 +265,7 @@ nested : (ks : List Nat) → Entries ks → Nested
 nested ks vs ρ b g nothing = assemble ρ b g nothing ks vs (λ _ → ready)
 nested ks vs ρ b g (just A) = literalAt ρ b g A ks vs
 
-recordAt : Term → (ks : List Nat) → Entries ks → Expression
+recordAt : Term → (ks : List Nat) → Entries ks → Partial → Body
 recordAt A ks vs ρ b Γ with Run.validateContext b Γ
 ... | no _ = invalid
 ... | incomplete _ = unfinished
@@ -231,24 +280,11 @@ synthesize ks vs rest b Γ with Run.validateContext b Γ
 ... | incomplete _ = unfinished
 ... | yes g = assemble here b g nothing ks vs (λ A v → assign A v rest b Γ)
 
--- Infer the function after all arguments to its left, in the caller's context.
 operand : Expression → (ks : List Nat) → Entries ks → Expression
-operand head ks vs ρ b Γ = head ρ b Γ >>= applyTo
-  where
-    applyTo : Term → Result Term
-    applyTo f with Run.validateContext b Γ
-    ... | no _ = invalid
-    ... | incomplete _ = unfinished
-    ... | yes g = nextDomain b g f >>= λ A → literalAt ρ b g A ks vs >>= λ v → ready (App f v)
-
-call : Expression → Expression → Expression
-call fn arg ρ b Γ = fn ρ b Γ >>= λ f → arg ρ b Γ >>= λ a → ready (App f a)
-
-projected : Nat → Expression → Expression
-projected k source ρ b Γ = source ρ b Γ >>= λ r → ready (Get on k r)
+operand head ks vs = supplied head (nested ks vs)
 
 -- The result annotation is in scope only after the last parameter.
-underResult : Header → (Term → Expression) → Expression
+underResult : Header → (Term → Partial → Body) → Partial → Body
 underResult (result A) body ρ b Γ = instantiate ρ A >>= λ T → body T ρ b Γ
 underResult (bind A h) body ρ b Γ =
   instantiate ρ A >>= λ D →
@@ -256,13 +292,13 @@ underResult (bind A h) body ρ b Γ =
   underResult h body (lift inner ρ) b (param Γ D) >>= λ t → ready (Lam D C t)
 
 under : Header → Expression → Expression
-under h body = underResult h (λ _ → body)
+under h body = scoped (underResult h (λ _ → make body))
 
 returning : Header → (ks : List Nat) → Entries ks → Expression
-returning h ks vs = underResult h (λ A → recordAt A ks vs)
+returning h ks vs = scoped (underResult h (λ A → recordAt A ks vs))
 
 bindValue : Expression → (Term → Body → Body) → Body → Body
-bindValue value put rest b Γ = value here b Γ >>= λ v → put v rest b Γ
+bindValue value put rest b Γ = inScope value b Γ >>= λ v → put v rest b Γ
 
 record Input : Set where
   pattern

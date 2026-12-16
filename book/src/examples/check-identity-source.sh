@@ -477,6 +477,84 @@ read_record argumentIndependent selector-independent.sigmal
 read_record argumentUnbound selector-unbound.sigmal
 read_record argumentInferred selector-inferred.sigmal
 read_record argumentWrong selector-wrong.sigmal
+# Search both sides of applications and the receiver of a projection.
+nestedArg=$examples/nested-argument.sigmal
+sed 's/(pass i) &{};/(pass i) \&{ extra = i; };/; s/^r\.i$/\&{}/' "$nestedArg" > extra-literal.sigmal
+cat > earlier-argument.sigmal <<'SIGMAL'
+f = \ (t : $ { 0 }) (x : t) (y : t) -> $ { 0 } = &{};
+r : &{ U : $ { 0 }; T : $ { 0 }; i : T; } = &{ U = &{}; i = &{}; T = f U i i; };
+r.i
+SIGMAL
+cat > both-arguments.sigmal <<'SIGMAL'
+choose = \ (t : $ { 0 }) (u : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{}; T = choose i i; };
+r.i
+SIGMAL
+cat > self-argument.sigmal <<'SIGMAL'
+f = \ (A : $ { 0 }) (x : A) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; } = &{ i = &{}; T = f i i; };
+&{}
+SIGMAL
+cat > skip-function.sigmal <<'SIGMAL'
+pass = \ (x : &{}) -> &{} = x;
+f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; g : &{} -> &{}; } = &{
+    i = &{};
+    g = pass;
+    T = f (g i) (pass i);
+};
+r.i
+SIGMAL
+cat > project-call.sigmal <<'SIGMAL'
+pack = \ (x : &{}) -> &{ A : $ { 0 }; } = &{ A = &{}; };
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = (pack i).A; };
+r.i
+SIGMAL
+cat > shadow-argument.sigmal <<'SIGMAL'
+kind = \ (t : $ { 0 }) -> $ { 1 } = $ { 0 };
+f = \ (g : $ { 0 } -> $ { 1 }) (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f (\ (i : $ { 0 }) -> $ { 1 } = kind i) i; };
+r.i
+SIGMAL
+cat > nested-lookup.sigmal <<'SIGMAL'
+kind = \ (x : $ { 0 }) -> $ { 1 } = $ { 0 };
+pass = \ (x : $ { 0 }) -> $ { 0 } = x;
+r : &{ info : &{ T : $ { 1 }; i : T; }; x : info.T; } = &{
+    x = &{};
+    info = &{ i = &{}; T = kind (pass i); };
+};
+r.x
+SIGMAL
+cat > literal-before.sigmal <<'SIGMAL'
+f = \ (t : $ { 0 }) (x : t) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = f &{} i; };
+r.i
+SIGMAL
+cat > bad-function.sigmal <<'SIGMAL'
+T : $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; } = &{ i = &{}; T = T i &{}; };
+&{}
+SIGMAL
+cat > computed-first.sigmal <<'SIGMAL'
+Id = \ (T : $ { 0 }) -> $ { 0 } = T;
+f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
+id = \ (x : &{}) -> &{} = x;
+make = \ (g : Id (&{} -> &{})) -> &{ T : $ { 0 }; i : T; } =
+    &{ i = &{}; T = f (g i) (id i); };
+(make id).i
+SIGMAL
+record_case nestedArgument "$nestedArg" accepted emptyType
+record_case earlierArgument earlier-argument.sigmal accepted emptyType
+record_case bothArguments both-arguments.sigmal accepted '(C.U 0)'
+record_case skipFunction skip-function.sigmal accepted emptyType
+record_case projectCall project-call.sigmal accepted emptyType
+record_case shadowArgument shadow-argument.sigmal accepted emptyType
+read_record nestedLookup nested-lookup.sigmal
+read_record literalBefore literal-before.sigmal
+read_record badFunction bad-function.sigmal
+read_record computedFirst computed-first.sigmal
+read_record selfArgument self-argument.sigmal
+read_record extraLiteral extra-literal.sigmal
 # The inferred type of r.i must expose a record before the second lookup.
 projected=$examples/selector-projection.sigmal
 sed 's/^r\.i\.X$/r.i.other/' "$projected" > selector-absent.sigmal
@@ -588,6 +666,27 @@ cat >> SourceRun.agda <<'AGDA'
 
   domain-alone-insufficient : check 8 argumentWrong emptyType ≡ invalid
   domain-alone-insufficient = refl
+
+  skipped-outer-field : check 10 nestedLookup (C.U 0) ≡ ready accepted
+  skipped-outer-field = refl
+
+  prefix-needs-literal : check 8 literalBefore emptyType ≡ unavailable
+  prefix-needs-literal = refl
+
+  not-a-function : check 8 badFunction emptyType ≡ invalid
+  not-a-function = refl
+
+  first-needs-reduction : check 0 computedFirst emptyType ≡ unfinished
+  first-needs-reduction = refl
+
+  first-reduced : check 10 computedFirst emptyType ≡ ready accepted
+  first-reduced = refl
+
+  incompatible-repeat : check 8 selfArgument emptyType ≡ invalid
+  incompatible-repeat = refl
+
+  discarded-argument : check 8 extraLiteral emptyType ≡ invalid
+  discarded-argument = refl
 
   -- The same reduction budget applies before both successful and failed lookups.
   before-row : check 4 computedRow (C.U 0) ≡ ready pending
