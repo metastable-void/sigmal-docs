@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! The initial reader accepts ASCII bare names; quoted names accept Unicode.
+//! Source tokens use Unicode 17.0.0, independent of the compiler host.
 use crate::syntax::Literal;
 use alloc::{
     string::{String, ToString},
@@ -11,6 +11,8 @@ use quoted::Quote;
 mod comments;
 #[path = "lexer/quoted.rs"]
 mod quoted;
+#[path = "lexer/unicode.rs"]
+mod unicode;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Token {
@@ -66,12 +68,7 @@ fn number(s: &str, start: usize) -> Result<usize, crate::Diagnostic> {
         }
     }
     let before = i;
-    while b
-        .get(i)
-        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
-    {
-        i += 1;
-    }
+    i += run_len(&s[i..], name_continue);
     if !valid || i != before {
         return Err(crate::Diagnostic::new(
             start..start + i,
@@ -80,9 +77,49 @@ fn number(s: &str, start: usize) -> Result<usize, crate::Diagnostic> {
     }
     Ok(i)
 }
-fn symbol(c: u8) -> bool {
-    b"!#$%&'*+-/<=>?@[]^|~".contains(&c)
+
+// Alternating inclusive starts and exclusive ends. An odd number of
+// boundaries at or below c puts c inside a range.
+fn contains(bounds: &[u32], c: char) -> bool {
+    bounds.partition_point(|&n| n <= c as u32) % 2 == 1
 }
+
+fn name_start(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphabetic() || c == '_'
+    } else {
+        contains(unicode::XID_START, c)
+    }
+}
+
+fn name_continue(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || c == '_'
+    } else {
+        contains(unicode::XID_CONTINUE, c)
+    }
+}
+
+fn symbol(c: char) -> bool {
+    if c.is_ascii() {
+        b"!#$%&'*+-/<=>?@[]^|~".contains(&(c as u8))
+    } else {
+        contains(unicode::SYMBOL, c)
+    }
+}
+
+fn whitespace(c: char) -> bool {
+    if c.is_ascii() {
+        matches!(c, '\t'..='\r' | ' ')
+    } else {
+        contains(unicode::WHITE_SPACE, c)
+    }
+}
+
+fn run_len(s: &str, accepts: impl Fn(char) -> bool) -> usize {
+    s.find(|c| !accepts(c)).unwrap_or(s.len())
+}
+
 pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
     let mut out = Vec::new();
     let mut i = if input.starts_with('\u{feff}') { 3 } else { 0 };
@@ -90,7 +127,7 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
         let start = i;
         let s = &input[i..];
         let c = s.chars().next().unwrap();
-        if c.is_whitespace() {
+        if whitespace(c) {
             i += c.len_utf8();
             continue;
         }
@@ -138,11 +175,8 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                 (Kind::Punct, 3)
             } else if c.is_ascii_digit() {
                 (Kind::Number, number(s, start)?)
-            } else if c.is_ascii_alphabetic() || c == '_' {
-                let n = s
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    .count();
+            } else if name_start(c) {
+                let n = run_len(s, name_continue);
                 (
                     if &s[..n] == "_" {
                         Kind::Punct
@@ -151,8 +185,8 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                     },
                     n,
                 )
-            } else if c.is_ascii() && symbol(c as u8) {
-                let n = s.bytes().take_while(|b| symbol(*b)).count();
+            } else if symbol(c) {
+                let n = run_len(s, symbol);
                 (
                     if matches!(
                         &s[..n],
@@ -167,12 +201,10 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             } else if c.is_ascii() && b"\\.{}():;,".contains(&(c as u8)) {
                 (Kind::Punct, 1)
             } else {
-                return Err(crate::Diagnostic {
-                    span: i..i + c.len_utf8(),
-                    ..crate::Diagnostic::unsupported(
-                        "unsupported source character (bare names are ASCII only)",
-                    )
-                });
+                return Err(crate::Diagnostic::new(
+                    i..i + c.len_utf8(),
+                    "invalid source character",
+                ));
             };
             i += n;
             (kind, s[..n].to_string())
@@ -220,6 +252,45 @@ mod tests {
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+    #[test]
+    fn unicode_profile() {
+        let mut counts = [0; 4];
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            let flags = [name_start(c), name_continue(c), symbol(c), whitespace(c)];
+            assert!(!flags[0] || flags[1], "{c:?}");
+            assert!(flags[1..].iter().filter(|&&v| v).count() <= 1, "{c:?}");
+            for (count, yes) in counts.iter_mut().zip(flags) {
+                *count += usize::from(yes);
+            }
+        }
+        assert_eq!(counts, [145894, 149221, 8626, 25]); // Starts include '_'.
+    }
+
+    #[test]
+    fn identifiers_take_priority_over_symbols() {
+        let t = lex("a℘b+℘b+℮b ⊕≤ ->→ → +`->` _α x\u{fe0f} \u{16ea0}").unwrap();
+        assert_eq!(
+            t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+            [
+                "a℘b",
+                "+",
+                "℘b",
+                "+",
+                "℮b",
+                "⊕≤",
+                "->→",
+                "→",
+                "+",
+                "->",
+                "_α",
+                "x\u{fe0f}",
+                "\u{16ea0}",
+                ""
+            ]
+        );
+        assert!(t[..t.len() - 1].iter().all(|t| t.kind == Kind::Name));
+    }
+
     #[test]
     fn unicode_offsets_and_quoted_punctuation() {
         let tokens = lex("\u{feff}:: µ\n`::}` `\\u{1f980}`").unwrap();

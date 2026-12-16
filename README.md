@@ -51,3 +51,5 @@ The Sigmal specification and its fixtures are dedicated to the public domain und
 The reference implementation in `compiler/` is dual-licensed under `Apache-2.0 OR MPL-2.0`. Users may choose either license. [Apache License 2.0](compiler/LICENSE-APACHE) · [Mozilla Public License 2.0](compiler/LICENSE-MPL)
 
 Apache 2.0 gives open source projects a permissive option and follows the Free Software Foundation’s guidance for substantial programs choosing such a license. MPL 2.0 lets GPLv2-only projects reuse the compiler code under its terms for larger works. [Licensing rationale and sources](book/src/index.md#licensing)
+
+The lexer includes character tables derived from the Unicode Character Database. See the [Unicode license](compiler/LICENSE-UNICODE).

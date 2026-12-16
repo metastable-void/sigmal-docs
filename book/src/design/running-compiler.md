@@ -208,6 +208,23 @@ target/release/sigmalc check < book/src/examples/one-key.sigmal
 target/release/sigmalc check < book/src/examples/pointwise-keys.sigmal
 ```
 
+### Checking the Unicode tables
+
+The compiler reads [bare names and symbolic operators](core/source-tokens.md#source-text-and-bare-names) using the same Unicode 17.0.0 tables on every host. In the [source fixture](../examples/chunked-input.sigmal), the bare name `é` refers to a binding written with backticks.
+
+```sh
+target/release/sigmalc check < book/src/examples/chunked-input.sigmal
+```
+
+The repository includes the generated tables, so a build works offline. To verify them, put [DerivedCoreProperties.txt](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt), [DerivedGeneralCategory.txt](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt) and [PropList.txt](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt) together in a directory. Set `UCD` to its path and run these commands from the repository root.
+
+```sh
+mkdir -p target
+rustc --edition=2024 compiler/tools/unicode.rs -o target/generate-unicode
+target/generate-unicode "$UCD" > target/unicode.rs
+cmp target/unicode.rs compiler/src/lexer/unicode.rs
+```
+
 ## Checking computed keys
 
 This unit returns `7`. The first field shadows the outer `k` when the checker resolves the next label.
@@ -359,13 +376,17 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first requests a missing unit, then checks `.addTwo` against a source unit in its boot image. Rust asks the library for a Wasm module and an ELF shared object. A C caller uses `sigmal_compile` to check a missing dependency and retry with the source unit in place. It compares both results with Rust’s output. The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
+The kernel first requests a missing unit. The Rust caller then registers the source from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. A C caller uses `sigmal_compile` to check a missing dependency and retry with the same source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+
+The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 
 The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. Both targets must return `42` for `addTwo(40)` and `answer()`.
 
 ### What the kernel supplies
 
 The Rust compiler and caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
+
+GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` or `getpwuid_r`. The guest has no shared libraries or user database. The test covers the compilation and linking paths above. It does not exercise plugin loading or user lookups.
 
 This is a test environment for trusted inputs. It runs with interrupts disabled, uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. A firmware port needs its own startup and runtime support. The Rust bare target and GNU code exchange only integer and pointer arguments. The script links Rust’s soft-float helpers privately. The native backend uses the GNU floating-point ABI.
 
@@ -377,7 +398,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
-| Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
+| Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |

@@ -122,9 +122,9 @@ pub extern "C" fn main() -> i32 {
     runtime::start_compilation();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/add-two.sigmal");
-    compiler.add_unit("addTwo", source).unwrap();
+    compiler.add_unit("加算", source).unwrap();
     assert!(compiler.check(b".missing").is_err());
-    let checked = compiler.check(b".addTwo").unwrap();
+    let checked = compiler.check("⊕ = .加算; ⊕".as_bytes()).unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = checked.link("addTwo", 1, target).unwrap();
         assert!(!bytes.is_empty());
