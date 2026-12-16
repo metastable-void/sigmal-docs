@@ -60,6 +60,25 @@ The [unpacking example](../examples/checked-unpack.sigmal) proves that a round t
 
 Run `target/release/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal`. The checker can reduce `unpack` because it knows the constructor even though `x` is still unknown. That leaves `y` equal to `x`. The proof checks and the match on `Refl` reduces to its only arm. The resulting IR is the same as for a function that adds two directly. This example needs no general rule for [erasing proofs](argument-erasure.md).
 
+## Computing a bound before code generation
+
+The [counted addition example](../examples/counted-add.sigmal) uses the greatest common divisor of 6 and 4 to decide how many times to increment a word.
+
+```sigmal
+{{#include ../examples/counted-add.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir addTwo 1 \
+    --unit naturals=book/src/examples/naturals.sigmal \
+    --unit gcd=book/src/examples/bounded-euclid.sigmal \
+    < book/src/examples/counted-add.sigmal
+```
+
+The [natural number unit](../examples/naturals.sigmal) supplies the standard `Nat` to both the entry unit and [Euclid’s algorithm](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available). The compiler computes `.gcd 6 4` as `2`. The `S(k)` arm uses the function computed for the predecessor `k`. After two steps the compiler has the same two additions as in the opening example. Only the word `x` remains unknown.
+
+Try replacing `add k x` with `add n x`. The latter calls `add` on the original input. The checker rejects the call even if the surrounding code discards its answer. [Structural recursion](core/type-system.md#a-recursive-call-in-a-match-arm)
+
 ## Choosing a result at runtime
 
 The [comparison example](../examples/compare-words.sigmal) takes two unsigned words. It returns `0` when the first is smaller, `1` when the two are equal and `2` when the first is greater.
@@ -122,7 +141,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs both versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs all three versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ## What the prototype accepts
 
@@ -135,6 +154,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
 | Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
+| Recursion | A named function can match directly on its last parameter and call itself on direct children. Earlier arguments stay fixed. The family must have no indices and the result type must be independent of the matched parameter. A step may return a function. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Nat`, `Unit` and `Bool` have distinct brands. |
 | Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
@@ -142,4 +162,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. It lacks recursive function definitions, user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, recursion over indices, and recursion with a decrease proof remain open. The prototype also lacks user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

@@ -1,20 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use alloc::{boxed::Box, rc::Rc};
-
-// A multi-parameter lambda shares each inner annotation with the corresponding
-// product in its result type. Stop before a separately written lambda.
-pub(super) fn declaration(mut e: &Expr) -> bool {
-    while let Form::Lambda(_, _, result, body) = &e.kind {
-        if let Form::Lambda(_, dom, cod, _) = &body.kind
-            && !matches!(&result.kind, Form::Pi(_, a, b) if Rc::ptr_eq(dom,a) && Rc::ptr_eq(cod,b))
-        {
-            return false;
-        }
-        e = body;
-    }
-    matches!(e.kind, Form::Enum(_))
-}
+use alloc::boxed::Box;
 
 struct Header {
     binders: Vec<(Id, Id)>,

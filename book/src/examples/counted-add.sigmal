@@ -1,0 +1,7 @@
+&{ Nat; } = .naturals;
+&{ U32; wrapAdd; } = .machine;
+add = \ (n : Nat) -> U32 -> U32 = ^ n {
+    Zero => \ (x : U32) -> U32 = x;
+    S(k) => \ (x : U32) -> U32 = wrapAdd 1 (add k x);
+};
+add (.gcd 6 4)

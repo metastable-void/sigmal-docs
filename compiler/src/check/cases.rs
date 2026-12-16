@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::functions::{Definition, Recursion};
 use super::*;
 use alloc::collections::BTreeSet;
 
@@ -178,6 +179,7 @@ impl Checker<'_> {
         motive: Option<Id>,
         ty: Id,
         arms: Vec<Id>,
+        recursive: bool,
     ) -> Result<Item> {
         let motive = if let Some(value) = motive {
             value
@@ -189,23 +191,31 @@ impl Checker<'_> {
             }
             body
         };
-        let value = self
-            .kernel
-            .cases(family.input.ty, family.input.value, ty, motive, arms, 0)?;
+        let elim = alloc::boxed::Box::new(Eliminator {
+            family: family.input.ty,
+            result: ty,
+            motive,
+            arms,
+            recursive,
+        });
+        let value = self.kernel.cases(family.input.value, elim, 0)?;
         Ok(Item { value, ty })
     }
 
     pub(super) fn cases(
         &mut self,
-        subject: &Expr,
-        motive: Option<&Expr>,
-        arms: &[Arm],
+        expr: &Expr,
         env: &mut Env,
         expected: Option<Id>,
         depth: usize,
+        definition: Option<Definition>,
     ) -> Result<Item> {
+        let Form::Match(subject, motive, arms) = &expr.kind else {
+            unreachable!()
+        };
         let input = self.term(subject, env, None, depth)?;
         let family = self.instance(input)?;
+        let definition = definition.filter(|_| family.parameters == family.args.len());
         let def = self.kernel.family(family.head)?;
         let mut ordered = alloc::vec![None; def.constructors.len()];
         for arm in arms {
@@ -224,15 +234,20 @@ impl Checker<'_> {
             ));
         }
         let motive = motive
+            .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
             .transpose()?;
         let mut result = match motive {
             Some(m) => Some(self.at_constructor(m, family.parameters, input)?),
             None => expected,
         };
-        let mut values = Vec::with_capacity(ordered.len());
+        let mut checked = Vec::with_capacity(ordered.len());
+        let mut recursive = false;
         for (index, arm) in ordered.into_iter().flatten().enumerate() {
             let mut scope = env.clone();
+            if let Some(f) = &definition {
+                scope.insert(f.name.clone(), f.marker);
+            }
             let mut defined = BTreeSet::new();
             let pattern = self.pattern(
                 &family,
@@ -246,7 +261,31 @@ impl Checker<'_> {
                 Some(m) => Some(self.at_constructor(m, family.parameters, pattern.constructor)?),
                 None => expected,
             };
-            let item = self.term(&arm.body, &mut scope, target, depth)?;
+            let mut answers = Vec::new();
+            let item = if let Some(f) = &definition {
+                for i in self.kernel.direct_children(input.ty, index)? {
+                    answers.push((pattern.vars[i], self.kernel.put(Node::Var)?));
+                }
+                self.recursion.push(Recursion {
+                    definition: f.clone(),
+                    answers: answers.clone(),
+                });
+                let item = self.term(&arm.body, &mut scope, target, depth);
+                self.recursion.pop();
+                let item = item?;
+                if self.kernel.mentions(item.value, f.marker.value)? {
+                    return Err(Diagnostic::new(
+                        arm.body.span.clone(),
+                        "recursive function escaped its defining match",
+                    ));
+                }
+                for &(_, answer) in &answers {
+                    recursive |= self.kernel.mentions(item.value, answer)?;
+                }
+                item
+            } else {
+                self.term(&arm.body, &mut scope, target, depth)?
+            };
             if target.is_none() {
                 self.closed_result(item.ty, &pattern, &arm.body)?;
                 if let Some(ty) = result
@@ -259,7 +298,21 @@ impl Checker<'_> {
                 }
                 result = Some(item.ty);
             }
-            values.push(self.abstract_fields(pattern, item.value)?);
+            checked.push((pattern, answers, item.value));
+        }
+        let mut values = Vec::with_capacity(checked.len());
+        for (mut pattern, answers, mut body) in checked {
+            if recursive {
+                // Each unfolding sees its own constructor, even when an arm
+                // refers to the original parameter by name.
+                body = self
+                    .kernel
+                    .replace(body, input.value, pattern.constructor.value, 0)?;
+                pattern
+                    .vars
+                    .extend(answers.into_iter().map(|(_, answer)| answer));
+            }
+            values.push(self.abstract_fields(pattern, body)?);
         }
         let ty = result.ok_or_else(|| {
             Diagnostic::new(
@@ -267,6 +320,6 @@ impl Checker<'_> {
                 "an empty match requires an expected type",
             )
         })?;
-        self.finish_match(&family, motive, ty, values)
+        self.finish_match(&family, motive, ty, values, recursive)
     }
 }

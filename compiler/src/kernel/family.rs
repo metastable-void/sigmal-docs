@@ -13,6 +13,17 @@ pub struct FamilyDef {
     pub constructors: Vec<(String, Id)>,
 }
 
+/// A plain match binds just the fields. A recursive match then binds one
+/// answer per direct child, in the order given by the constructor signature.
+#[derive(Debug, Clone)]
+pub struct Eliminator {
+    pub family: Id,
+    pub result: Id,
+    pub motive: Id,
+    pub arms: Vec<Id>,
+    pub recursive: bool,
+}
+
 impl FamilyDef {
     pub fn index(&self, key: &str) -> Result<usize> {
         self.constructors
@@ -77,6 +88,26 @@ impl Kernel {
         }
         args.reverse();
         Ok((term, args))
+    }
+
+    // Classify children in the declaration, before substitution can make an
+    // ordinary field's type look like the family being eliminated.
+    pub fn direct_children(&mut self, instance: Id, index: usize) -> Result<Vec<usize>> {
+        let (head, _) = self.spine(instance)?;
+        let def = self.family(head)?;
+        let (binder, parameters) = (def.self_var, def.parameters);
+        let mut signature = def.constructors[index].1;
+        let mut children = Vec::new();
+        let mut position = 0;
+        while let Node::Pi { domain, result, .. } = *self.get(signature) {
+            self.step(0)?;
+            if position >= parameters && self.spine(domain)?.0 == binder {
+                children.push(position - parameters);
+            }
+            position += 1;
+            signature = result;
+        }
+        Ok(children)
     }
 
     pub fn specialize(&mut self, mut f: Id, args: &[Id], depth: usize) -> Result<Id> {
@@ -195,15 +226,9 @@ impl Kernel {
                     }
                 }
                 Record(fields) => work.extend(fields.iter().map(|(_, v)| *v)),
-                Cases {
-                    family,
-                    subject,
-                    result,
-                    motive,
-                    arms,
-                } => {
-                    work.extend([*family, *subject, *result, *motive]);
-                    work.extend(arms);
+                Cases { subject, elim } => {
+                    work.extend([elim.family, *subject, elim.result, elim.motive]);
+                    work.extend(&elim.arms);
                 }
                 Family(def) => {
                     work.push(def.head_type);

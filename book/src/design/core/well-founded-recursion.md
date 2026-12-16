@@ -97,7 +97,7 @@ For Euclid the relation is equality of numbers at each dividend. The [fixture](.
 
 The prelude must supply a gcd test before it can export `Rat`. The natural family and its recursor already suffice to implement Euclid’s algorithm. This version uses a bound on the number of steps and needs no accessibility witness in the program.
 
-Let `.naturals` supply the same `Nat` that the prelude will export. The [compile unit](../../examples/bounded-euclid.sigmal) returns a function.
+The [compile unit](../../examples/bounded-euclid.sigmal) takes the standard `Nat` from [`.naturals`](../../examples/naturals.sigmal) and returns a function. The [compiler example](../running-compiler.md#computing-a-bound-before-code-generation) uses that function to compute a bound before generating machine code.
 
 ```sigmal
 {{#include ../../examples/bounded-euclid.sigmal}}

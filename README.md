@@ -25,7 +25,7 @@ target/debug/sigmalc check < book/src/examples/closed-identity.sigmal
 target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
 ```
 
-See [Running the compiler](book/src/design/running-compiler.md) for a function that takes an argument at runtime, the supported language features and the native build requirements.
+The compiler also checks [Euclid’s algorithm](book/src/examples/bounded-euclid.sigmal). A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses it to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
 
 ## Working on the specification
 

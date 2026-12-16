@@ -70,13 +70,11 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
             Node::Word(n) => n.to_string(),
             Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
             Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
-            Node::Cases {
-                family: BOOL,
-                subject,
-                result,
-                ref arms,
-                ..
-            } if matches!(result, U32 | BOOL) => {
+            Node::Cases { subject, ref elim }
+                if elim.family == BOOL && matches!(elim.result, U32 | BOOL) =>
+            {
+                let result = elim.result;
+                let arms = &elim.arms;
                 let no = arms[bool_index(false)];
                 let yes = arms[bool_index(true)];
                 if !visited {

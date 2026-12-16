@@ -79,8 +79,12 @@ for x in $words; do
 done
 "$cli" x86_64 compare 2 < "$src" > "$work/libcompare.so"
 
-for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sigmal; do
-    "$cli" wasm32 addTwo 1 < "$src" > "$work/add.wasm"
+for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal; do
+    set --
+    if [ "$src" = book/src/examples/counted-add.sigmal ]; then
+        set -- --unit naturals=book/src/examples/naturals.sigmal --unit gcd=book/src/examples/bounded-euclid.sigmal
+    fi
+    "$cli" wasm32 addTwo 1 "$@" < "$src" > "$work/add.wasm"
     wasm-validate "$work/add.wasm"
     for pair in 40:42 41:43 4294967295:1; do
         input=${pair%:*}
@@ -88,7 +92,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/checked-unpack.sig
         result=$(wasm-interp "$work/add.wasm" -r addTwo -a "i32:$input")
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
-    "$cli" x86_64 addTwo 1 < "$src" > "$work/libadd.so"
+    "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
     "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done

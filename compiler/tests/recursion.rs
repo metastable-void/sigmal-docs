@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind};
+
+fn nat(source: &str) -> u128 {
+    Compiler::new()
+        .check(source.as_bytes())
+        .unwrap_or_else(|err| panic!("{err}\n{source}"))
+        .as_nat()
+        .unwrap()
+}
+
+fn reject(source: &str) {
+    let e = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid, "{source}\n{e}");
+    assert!(
+        e.span.end > e.span.start && e.span.end <= source.len(),
+        "{e}"
+    );
+}
+
+const PRE: &str = r"Nat = .std.core.Nat;
+    tick = \ (k : Nat) (c : Nat) -> Nat = ^ c { Zero => k; S(i) => i; };
+    count = \ (k : Nat) (a : Nat) -> Nat = ^ a {
+        Zero => k;
+        S(i) => tick k (count k i);
+    };";
+
+#[test]
+fn child_answers_use_current_input_and_fixed_arguments() {
+    assert_eq!(nat(&format!("{PRE} count 5 2")), 3);
+    assert_eq!(nat(&format!("{PRE} count 5 6")), 5);
+    let local = PRE.replace("count k i", "{ t = i; count k t }");
+    assert_eq!(nat(&format!("{local} count 5 2")), 3);
+    let src = r"N = .std.core.Nat;
+        last = \ (n : N) -> N = ^ n { Zero => n; S(i) => last i; };
+        last 5";
+    assert_eq!(nat(src), 0);
+    let nested = src.replace("last i", r"(\ (x : N) -> N = last i) n");
+    assert_eq!(nat(&nested), 0);
+    let shadow = src.replace("S(i) => last i", "S(last) => last");
+    assert_eq!(nat(&shadow), 4);
+}
+
+#[test]
+fn no_self_value_or_nonchild_even_in_discarded_source() {
+    for bad in [
+        "count k a",
+        "count k (Nat.S i)",
+        "count 0 i",
+        "{ k = 0; count k i }",
+        "{ _ = count; i }",
+        "{ f = count k; f i }",
+        "{ _ = count k a; i }",
+        r"(\ (_ : Nat) -> Nat = i) (count k a)",
+        r"(\ (i : Nat) -> Nat = count k i) i",
+        "^ i { Zero => 0; S(j) => count k j; }",
+        "count k (count k i)",
+        "count k {}",
+    ] {
+        reject(&PRE.replace("count k i", bad));
+    }
+    reject(&PRE.replace(
+        "Zero => k;\n        S(i)",
+        "Zero => count k a;\n        S(i)",
+    ));
+    reject(&PRE.replace("count k i", "count k (tick k i)"));
+}
+
+#[test]
+fn recursive_equations_hold_on_open_inputs_and_compare_all_arms() {
+    let equations = format!(
+        r"{PRE}
+        Eq = \ (x : Nat) (y : Nat) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+        step = \ (k : Nat) (i : Nat) -> Eq (count k (Nat.S i)) (tick k (count k i)) =
+            Eq.Refl (count k (Nat.S i));
+        twice = \ (n : Nat) -> Eq (count 7 (Nat.S (Nat.S n))) (tick 7 (tick 7 (count 7 n))) =
+            Eq.Refl (count 7 (Nat.S (Nat.S n)));
+        other = \ (k : Nat) (a : Nat) -> Nat = ^ a {{
+            S(i) => tick k (other k i); Zero => k;
+        }};
+        same = \ (k : Nat) (a : Nat) -> Eq (other k a) (count k a) = Eq.Refl (count k a);
+        count 2 2"
+    );
+    assert_eq!(nat(&equations), 0);
+    reject(&equations.replace("Zero => k;\n        };", "Zero => 0;\n        };"));
+    reject(&equations.replace("tick k (other k i)", "tick 0 (other k i)"));
+    reject(&equations.replace("tick 7 (tick 7", "tick 8 (tick 7"));
+}
+
+#[test]
+fn multiple_children_use_their_positions_in_the_original_signature() {
+    let src = r"N = .std.core.Nat;
+        Tree = \ (A : $ { 0 }) -> $ { 0 } = #{
+            Leaf(x : A);
+            Node(l : Tree A)(key : N)(r : Tree A);
+        };
+        pick = \ (t : Tree N) -> N = ^ t {
+            Leaf(n) => n;
+            Node(l, k, r) => ^ k { Zero => pick l; S(_) => pick r; };
+        };
+        leaf = (Tree N).Leaf;
+        node = (Tree N).Node;
+        pick (node (leaf 11) 0 (leaf 42))";
+    assert_eq!(nat(src), 11);
+    assert_eq!(nat(&src.replace("11) 0", "11) 1")), 42);
+    reject(&src.replace("pick r", "pick t"));
+    reject(&src.replace("pick r", "pick k"));
+}
+
+#[test]
+fn bounded_euclid_agrees_with_integer_remainders() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "naturals",
+        include_bytes!("../../book/src/examples/naturals.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "gcd",
+        include_bytes!("../../book/src/examples/bounded-euclid.sigmal"),
+    )
+    .unwrap();
+    for a in 0..=10u128 {
+        for b in 0..=10u128 {
+            let (mut x, mut y) = (a, b);
+            while y != 0 {
+                (x, y) = (y, x % y);
+            }
+            let src = format!(".gcd {a} {b}");
+            let checked = c
+                .check(src.as_bytes())
+                .unwrap_or_else(|err| panic!("{src}: {err}"));
+            assert_eq!(checked.as_nat(), Some(x), "{src}");
+        }
+    }
+    let add = c
+        .check(include_bytes!("../../book/src/examples/counted-add.sigmal"))
+        .unwrap();
+    let direct = c
+        .check(include_bytes!("../../book/src/examples/add-two.sigmal"))
+        .unwrap();
+    assert_eq!(
+        add.llvm_ir("addTwo", 1).unwrap(),
+        direct.llvm_ir("addTwo", 1).unwrap()
+    );
+    let huge = format!(".gcd 1 {}", u128::MAX);
+    assert_eq!(c.check(huge.as_bytes()).unwrap_err().kind, ErrorKind::Limit);
+}
+
+#[test]
+fn nested_recursion_keeps_the_two_sets_of_answers_separate() {
+    let src = r"N = .std.core.Nat;
+    f = \ (k : N) (n : N) -> N = ^ n {
+        Zero => k;
+        S(p) => {
+            go = \ (m : N) -> N = ^ m { Zero => f k p; S(j) => go j; };
+            go n
+        };
+    };
+    f 42 3";
+    assert_eq!(nat(src), 42);
+    reject(&src.replace("go j", "f k j"));
+    reject(&src.replace("go j", "go p"));
+    reject(&src.replace("f k p", "f k n"));
+}

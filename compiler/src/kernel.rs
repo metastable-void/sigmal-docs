@@ -3,7 +3,7 @@
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
 mod family;
-pub use family::FamilyDef;
+pub use family::{Eliminator, FamilyDef};
 
 use crate::{Diagnostic, Limits, Result};
 use alloc::boxed::Box;
@@ -77,26 +77,13 @@ pub enum Node {
     Word(u32),
     Family(Box<FamilyDef>),
     Constructor(Id, usize),
-    Cases {
-        family: Id,
-        subject: Id,
-        result: Id,
-        motive: Id,
-        arms: Vec<Id>,
-    },
+    Cases { subject: Id, elim: Box<Eliminator> },
     Sort(Id),
     Next(Id),
     Max(Id, Id),
     Bound(Id, Id),
-    Pi {
-        var: Id,
-        domain: Id,
-        result: Id,
-    },
-    Lam {
-        var: Id,
-        body: Id,
-    },
+    Pi { var: Id, domain: Id, result: Id },
+    Lam { var: Id, body: Id },
     App(Id, Id),
     Builtin(Op),
     Binary(Op, Id, Id),
@@ -272,7 +259,7 @@ impl Kernel {
 
     // Expose one layer of a constructor value. Even a very large literal only
     // supplies one predecessor. A neutral successor already knows its arm.
-    fn select_arm(&mut self, subject: Id, arms: &[Id]) -> Result<Option<(Id, Vec<Id>)>> {
+    fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
         let (index, fields) = match *self.get(subject) {
             Node::Natural(0) => (NAT_ZERO, Vec::new()),
             Node::Natural(n) => (NAT_SUCCESSOR, alloc::vec![self.natural(n - 1)?]),
@@ -290,32 +277,29 @@ impl Kernel {
                 (index, args)
             }
         };
-        let branch = *arms
-            .get(index)
-            .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-        Ok(Some((branch, fields)))
+        Ok(Some((index, fields)))
     }
 
-    // Constructor positions and arm vectors use the family's sorted key order.
-    pub fn cases(
-        &mut self,
-        family: Id,
-        subject: Id,
-        result: Id,
-        motive: Id,
-        arms: Vec<Id>,
-        depth: usize,
-    ) -> Result<Id> {
-        if let Some((branch, fields)) = self.select_arm(subject, &arms)? {
-            return self.specialize(branch, &fields, depth);
+    pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
+        self.step(depth)?;
+        let Some((index, fields)) = self.select_arm(subject)? else {
+            return self.put(Node::Cases { subject, elim });
+        };
+        let branch = *elim
+            .arms
+            .get(index)
+            .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+        let mut body = self.specialize(branch, &fields, depth + 1)?;
+        if elim.recursive {
+            for position in self.direct_children(elim.family, index)? {
+                let child = *fields
+                    .get(position)
+                    .ok_or_else(|| Diagnostic::new(0..0, "missing recursive child"))?;
+                let answer = self.cases(child, elim.clone(), depth + 1)?;
+                body = self.apply(body, answer, depth + 1)?;
+            }
         }
-        self.put(Node::Cases {
-            family,
-            subject,
-            result,
-            motive,
-            arms,
-        })
+        Ok(body)
     }
 
     pub fn project(&mut self, obj: Id, key: &str) -> Result<Id> {
@@ -448,31 +432,23 @@ impl Kernel {
                 }
                 self.put(Node::Record(fields))?
             }
-            Node::Cases {
-                family,
-                subject,
-                result,
-                motive,
-                mut arms,
-            } => {
+            Node::Cases { subject, mut elim } => {
                 let subject = self.rebuild(subject, map, memo, d)?;
-                if let Some((branch, fields)) = self.select_arm(subject, &arms)? {
-                    let branch = self.rebuild(branch, map, memo, d)?;
+                if !elim.recursive
+                    && let Some((index, fields)) = self.select_arm(subject)?
+                {
+                    let branch = self.rebuild(elim.arms[index], map, memo, d)?;
                     self.specialize(branch, &fields, d)?
                 } else {
-                    let family = self.rebuild(family, map, memo, d)?;
-                    let result = self.rebuild(result, map, memo, d)?;
-                    let motive = self.rebuild(motive, map, memo, d)?;
-                    for branch in &mut arms {
+                    // A child can take another arm. Substitute the fixed arguments
+                    // in every branch before reducing a recursive match.
+                    elim.family = self.rebuild(elim.family, map, memo, d)?;
+                    elim.result = self.rebuild(elim.result, map, memo, d)?;
+                    elim.motive = self.rebuild(elim.motive, map, memo, d)?;
+                    for branch in &mut elim.arms {
                         *branch = self.rebuild(*branch, map, memo, d)?;
                     }
-                    self.put(Node::Cases {
-                        family,
-                        subject,
-                        result,
-                        motive,
-                        arms,
-                    })?
+                    self.cases(subject, elim, d)?
                 }
             }
             Node::Projection(obj, key) => {
@@ -497,29 +473,24 @@ impl Kernel {
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (
                 Cases {
-                    family: a,
                     subject: x,
-                    result: p,
-                    motive: m,
-                    arms: xs,
+                    elim: a,
                 },
                 Cases {
-                    family: b,
                     subject: y,
-                    result: q,
-                    motive: n,
-                    arms: ys,
+                    elim: b,
                 },
             ) => {
-                if xs.len() != ys.len()
-                    || !self.equal(a, b, d)?
+                if a.recursive != b.recursive
+                    || a.arms.len() != b.arms.len()
+                    || !self.equal(a.family, b.family, d)?
                     || !self.equal(x, y, d)?
-                    || !self.equal(p, q, d)?
-                    || !self.equal(m, n, d)?
+                    || !self.equal(a.result, b.result, d)?
+                    || !self.equal(a.motive, b.motive, d)?
                 {
                     return Ok(false);
                 }
-                for (l, r) in xs.into_iter().zip(ys) {
+                for (l, r) in a.arms.into_iter().zip(b.arms) {
                     if !self.equal(l, r, d)? {
                         return Ok(false);
                     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 mod cases;
 mod family;
+mod functions;
 
 use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
@@ -12,6 +13,7 @@ struct Checker<'a> {
     kernel: Kernel,
     resolved: Env,
     path: Vec<String>,
+    recursion: Vec<functions::Recursion>,
 }
 
 pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
@@ -20,6 +22,7 @@ pub(crate) fn check(compiler: &Compiler, source: &[u8]) -> Result<Checked> {
         kernel: Kernel::new(compiler.limits)?,
         resolved: Env::new(),
         path: Vec::new(),
+        recursion: Vec::new(),
     };
     let result = checker.unit(source, 0)?;
     Ok(Checked {
@@ -212,10 +215,10 @@ impl Checker<'_> {
             return Err(Diagnostic::limit("source checking depth limit exceeded"));
         }
         self.kernel.step(depth)?;
-        let item = if family::declaration(e) {
+        let item = if matches!(functions::body_of(e).kind, Form::Enum(_)) {
             self.inductive(name, e, env, expected, depth + 1)
         } else {
-            self.infer(e, env, expected, depth + 1)
+            self.infer(e, env, expected, depth + 1, name)
         }
         .map_err(|mut err| {
             if err.unit.is_none() && err.span == (0..0) {
@@ -235,7 +238,20 @@ impl Checker<'_> {
         Ok(item)
     }
 
-    fn infer(&mut self, e: &Expr, env: &mut Env, expected: Option<Id>, d: usize) -> Result<Item> {
+    fn infer(
+        &mut self,
+        e: &Expr,
+        env: &mut Env,
+        expected: Option<Id>,
+        d: usize,
+        binding: Option<&str>,
+    ) -> Result<Item> {
+        if !self.recursion.is_empty()
+            && matches!(e.kind, Form::Apply(..) | Form::Var(_))
+            && let Some(answer) = self.recursive_call(e, env, d)?
+        {
+            return Ok(answer);
+        }
         match &e.kind {
             Form::Var(name) => env
                 .get(name)
@@ -268,30 +284,7 @@ impl Checker<'_> {
                     ty: self.kernel.put(Node::Sort(next))?,
                 })
             }
-            Form::Lambda(name, dom, result, body) => {
-                let (domain, _) = self.type_of(dom, env, d)?;
-                let mut scope = env.clone();
-                let var = self.kernel.put(Node::Var)?;
-                if let Some(k) = name {
-                    scope.insert(
-                        k.clone(),
-                        Item {
-                            value: var,
-                            ty: domain,
-                        },
-                    );
-                }
-                let (result, _) = self.type_of(result, &mut scope, d)?;
-                let body = self.term(body, &mut scope, Some(result), d)?.value;
-                Ok(Item {
-                    value: self.kernel.put(Node::Lam { var, body })?,
-                    ty: self.kernel.put(Node::Pi {
-                        var,
-                        domain,
-                        result,
-                    })?,
-                })
-            }
+            Form::Lambda(..) => self.lambda(binding, e, env, d),
             Form::Pi(name, dom, result) => {
                 let (domain, a) = self.type_of(dom, env, d)?;
                 let mut scope = env.clone();
@@ -391,7 +384,7 @@ impl Checker<'_> {
                 for (family, pattern) in pending.into_iter().rev() {
                     self.closed_result(tail.ty, &pattern, e)?;
                     let branch = self.abstract_fields(pattern, tail.value)?;
-                    tail = self.finish_match(&family, None, tail.ty, alloc::vec![branch])?;
+                    tail = self.finish_match(&family, None, tail.ty, alloc::vec![branch], false)?;
                 }
                 Ok(tail)
             }
@@ -399,9 +392,7 @@ impl Checker<'_> {
                 e.span.clone(),
                 "unexpected constructor result",
             )),
-            Form::Match(subject, motive, arms) => {
-                self.cases(subject, motive.as_deref(), arms, env, expected, d)
-            }
+            Form::Match(..) => self.cases(e, env, expected, d, None),
             Form::Row(fields) => {
                 let mut scope = env.clone();
                 let mut row = Vec::new();
