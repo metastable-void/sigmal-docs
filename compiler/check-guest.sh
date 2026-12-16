@@ -9,6 +9,8 @@ work=$(cd "$work" && pwd)
 cc=${CC:-cc}
 . ./compiler/tests/option.sh
 option_objects
+. ./compiler/tests/ports.sh
+port_objects
 tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 target_dir=${CARGO_TARGET_DIR:-target}
 guest=compiler/tests/guest
@@ -30,10 +32,10 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build \
+ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build -u sigmal_build_calls \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
-    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build \
+    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
     "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
@@ -62,6 +64,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=optelf,path=$work/guest-option.so" -device isa-debugcon,iobase=0xe1,chardev=optelf \
     -chardev "file,id=packetwasm,path=$work/guest-packet.wasm" -device isa-debugcon,iobase=0xeb,chardev=packetwasm \
     -chardev "file,id=packetelf,path=$work/guest-packet.so" -device isa-debugcon,iobase=0xea,chardev=packetelf \
+    -chardev "file,id=portwasm,path=$work/guest-transfer.wasm" -device isa-debugcon,iobase=0xec,chardev=portwasm \
+    -chardev "file,id=portelf,path=$work/guest-transfer.so" -device isa-debugcon,iobase=0xed,chardev=portelf \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -76,6 +80,8 @@ grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 grep -Fxq 'Native readPacket(298) returned 42 and both widths passed' "$work/log"
+grep -Fxq 'Port proofs checked and Rust and C linked conditional calls' "$work/log"
+check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 . ./compiler/tests/packet.sh
 check_packet
 cmp "$work/libpacket.so" "$work/guest-packet.so"

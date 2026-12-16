@@ -4,6 +4,8 @@ The foreign function interface (FFI) is the boundary at which Sigmal code and co
 
 An effectful foreign call follows the [handler rule](effects.md). For example, a Sigmal wrapper around a foreign device routine that returns a byte can expose a computation of type `M U8`. Constructing that computation is pure. The target invokes the foreign routine when it executes the computation and passes the returned byte to the continuation. The foreign calling convention still governs how the routine returns that byte.
 
+In the [port-transfer example](running-compiler.md#calling-foreign-functions-in-sequence), a record supplies three operations. Each operation accepts its ordinary arguments and a continuation. A pure model passes the result directly to that continuation. The compiled handler passes only the ordinary arguments to C and resumes the continuation with the returned word. This distinction matters for a write whose acknowledgement the caller discards. The target still issues the write whenever execution reaches the request.
+
 ## ABI contract
 
 Both sides of a call must agree on the target application binary interface (ABI). It specifies how to identify an external symbol, pass arguments, and return results. For data that crosses the boundary it must also specify the representation, including field offsets, alignment, and constructor tags where applicable. The standard library name `.std.abi` refers to the target's ABI interface.

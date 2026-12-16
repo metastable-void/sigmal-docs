@@ -1,0 +1,14 @@
+&{ U32; wrapAdd; eqWord; } = .machine;
+
+Ports = \ (R : $ { 0 }) -> $ { 0 } = &{
+    samplePort : U32 -> (U32 -> R) -> R;
+    sendWord : U32 -> U32 -> (U32 -> R) -> R;
+    finishTransfer : (U32 -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U32 -> R) (io : Ports R)
+  (port : U32) (bias : U32) -> R =
+    io.samplePort port \ (v : U32) -> R = ^ (eqWord v 0) {
+        True => io.finishTransfer done;
+        False => io.sendWord port (wrapAdd v bias) \ (_ : U32) -> R = io.finishTransfer done;
+    }

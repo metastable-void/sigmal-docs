@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | --call-u32 NAME/ARITY ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes [--unit KEY=PATH]...\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,12 +45,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut compiler = sigmal::Compiler::new();
     let mut binding = sigmal::Export::new(export, arity);
+    let mut calls = Vec::new();
     #[cfg(feature = "llvm")]
     let mut objects = Vec::new();
     while pos < args.len() {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
+        if option == "--call-u32" && !bytes_abi && command != "check" {
+            let (name, count) = value
+                .split_once('/')
+                .ok_or("expected --call-u32 NAME/ARITY")?;
+            if count.is_empty() || !count.bytes().all(|c| c.is_ascii_digit()) {
+                return Err("invalid call arity".into());
+            }
+            calls.push((
+                name,
+                count.parse::<usize>().map_err(|_| "invalid call arity")?,
+            ));
+            continue;
+        }
         if option == "--import-u32"
             && !bytes_abi
             && command != "check"
@@ -74,9 +88,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(USAGE.into()),
         }
     }
+    let binding = if command == "check" {
+        None
+    } else {
+        Some(binding.with_calls(&calls)?)
+    };
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
     let checked = compiler.check(&source)?;
+    let Some(binding) = binding else {
+        return Ok(());
+    };
     let target = if command.starts_with("wasm32") {
         sigmal::Target::Wasm32
     } else {
@@ -90,7 +112,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(feature = "llvm")]
         "wasm32" | "x86_64" if bytes_abi => checked.link_byte_fold(export, target)?,
-        "check" => return Ok(()),
         "ir" => binding.llvm_ir(&checked)?.into_bytes(),
         #[cfg(feature = "llvm")]
         "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {

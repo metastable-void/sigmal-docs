@@ -90,13 +90,26 @@ for name in other answer; do
     test ! -s "$tmp/out"
 done
 
+src=book/src/examples/port-transfer.sigmal
+"$cli" check --unit "transfer=$src" < book/src/examples/port-proof.sigmal
+set -- ir transfer 2 --call-u32 finishTransfer/0 --call-u32 sendWord/2 --call-u32 samplePort/1
+"$cli" "$@" < "$src" > "$tmp/out"
+test "$(grep -c 'call i32 @sendWord(' "$tmp/out")" -eq 1
+grep -q 'br i1' "$tmp/out"
+for name in samplePort/1 transfer/1 extra/65 extra/+1 missing /2 x/; do
+    if "$cli" "$@" --call-u32 "$name" < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+done
+if "$cli" "$@" --import-u32 other < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+
 src=book/src/examples/checksum.sigmal
 inputs=checksumInputs=book/src/examples/checksum-inputs.sigmal
 for target in wasm32 x86_64; do
     "$cli" "$target-ir" sum bytes --unit "$inputs" < "$src" > "$tmp/out"
     case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
     grep -Fq "define i32 @sum(ptr %data, i$width %len)" "$tmp/out"
-    for option in --object --import-u32; do
+    for option in --object --import-u32 --call-u32; do
         if "$cli" "$target" sum bytes --unit "$inputs" "$option" "$inputs" < "$src" > "$tmp/out" 2> "$tmp/err"; then
             exit 1
         fi

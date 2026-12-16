@@ -7,6 +7,7 @@
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/AsmParser/Parser.h>
+#include <llvm/BinaryFormat/ELF.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
@@ -193,8 +194,64 @@ static_assert(std::is_same_v<decltype(&sigmal_lld_probe_input), decltype(&llvm::
 static_assert(std::is_same_v<decltype(&sigmal_lld_probe_output), decltype(&lld::tryCreateFile)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_remove), decltype(&lld::unlinkAsync)>);
 
+// LLVM emits R_X86_64_PLT32 for these calls, even if the undefined
+// symbol has no ELF type. Record the input bindings before LLD makes
+// hidden definitions local or supplies a boundary address such as 'end'.
+struct CallTarget {
+  bool required = false;
+  bool defined = false;
+  bool allCode = true;
+};
+using Calls = llvm::StringMap<CallTarget>;
+
+static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &calls) {
+  using Symbol = llvm::object::SymbolRef;
+  for (const auto &symbol : obj.symbols()) {
+    auto flags = symbol.getFlags();
+    if (!flags)
+      return flags.takeError();
+    if (!(*flags & Symbol::SF_Global) || (*flags & Symbol::SF_Undefined))
+      continue;
+    auto name = symbol.getName();
+    if (!name)
+      return name.takeError();
+    auto type = symbol.getType();
+    if (!type)
+      return type.takeError();
+    auto section = symbol.getSection();
+    if (!section)
+      return section.takeError();
+    // Assembly can omit .type. Every candidate, including a weak one,
+    // must supply executable code so the check need not repeat resolution.
+    auto &target = calls[*name];
+    target.defined = true;
+    if ((*type != Symbol::ST_Function && *type != Symbol::ST_Unknown) ||
+        *section == obj.section_end() || !(*section)->isText())
+      target.allCode = false;
+  }
+  for (const auto &section : obj.sections()) {
+    for (const auto &rel : section.relocations()) {
+      if (rel.getType() != llvm::ELF::R_X86_64_PLT32)
+        continue;
+      auto ref = rel.getSymbol();
+      if (ref == obj.symbol_end())
+        continue;
+      auto flags = ref->getFlags();
+      if (!flags)
+        return flags.takeError();
+      constexpr unsigned mask = Symbol::SF_Undefined | Symbol::SF_Hidden | Symbol::SF_Weak;
+      if ((*flags & mask) != (Symbol::SF_Undefined | Symbol::SF_Hidden))
+        continue;
+      auto name = ref->getName();
+      if (!name)
+        return name.takeError();
+      calls[*name].required = true;
+    }
+  }
+  return llvm::Error::success();
+}
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
-                                  bool wasm, llvm::StringRef entry) {
+                                  bool wasm, llvm::StringRef entry, Calls &calls) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
@@ -205,6 +262,10 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
                             obj.isLittleEndian() && obj.getBytesInAddress() == 8;
   if (!obj.isRelocatableObject() || !matches)
     return llvm::createStringError("expected a relocatable object for the link target");
+  if (!wasm) {
+    if (auto error = collectCalls(obj, calls))
+      return error;
+  }
   if (entry.empty())
     return llvm::Error::success();
   for (const auto &candidate : obj.symbols()) {
@@ -235,6 +296,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
   LinkRequest request;
+  Calls calls;
   llvm::StringRef exportName(symbol, symbolLength);
   llvm::SmallVector<const char *, 9> args{
       wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
@@ -243,12 +305,17 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   for (size_t i = 0; i < count; ++i) {
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
-    if (auto error = validateObject(bytes, name, wasm, i == 0 ? exportName : llvm::StringRef())) {
+    if (auto error = validateObject(bytes, name, wasm, i == 0 ? exportName : llvm::StringRef(), calls)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
     auto input = request.inputs.try_emplace(name, bytes);
     args.push_back(input.first->getKeyData());
+  }
+  for (const auto &call : calls) {
+    const auto &target = call.second;
+    if (target.required && (!target.defined || !target.allCode))
+      return dest.error((llvm::Twine("expected a function definition for ") + call.first()).str());
   }
   std::string entry;
   if (wasm) {

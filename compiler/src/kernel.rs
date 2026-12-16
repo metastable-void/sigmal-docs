@@ -263,9 +263,13 @@ impl Kernel {
         if depth > 80 {
             return Err(Diagnostic::limit("normalization depth limit exceeded"));
         }
+        self.spend(1)
+    }
+
+    pub fn spend(&mut self, steps: usize) -> Result<()> {
         self.remaining = self
             .remaining
-            .checked_sub(1)
+            .checked_sub(steps)
             .ok_or_else(|| Diagnostic::limit("checking step limit exceeded"))?;
         Ok(())
     }

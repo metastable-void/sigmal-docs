@@ -33,64 +33,10 @@ pub fn validate_export(name: &str, arity: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
-    export.validate()?;
-    let Export {
-        name,
-        arity,
-        import_u32,
-    } = export;
-    let mut ir = String::new();
-    if let Some(import) = import_u32 {
-        writeln!(ir, "declare hidden i32 @{import}()").unwrap();
-    }
-    write!(ir, "define i32 @{name}(").unwrap();
-    let mut k = unit.kernel.clone();
-    let mut value = unit.result.value;
-    let mut ty = unit.result.ty;
-    let mut names = BTreeMap::new();
-    for index in 0..arity + usize::from(import_u32.is_some()) {
-        let Node::Pi {
-            var,
-            domain: U32,
-            result,
-        } = *k.get(ty)
-        else {
-            return Err(Diagnostic::unsupported(
-                "export expects a function with the requested U32 parameters",
-            ));
-        };
-        let x = k.put(Node::Var)?;
-        if index == 0 && import_u32.is_some() {
-            names.insert(x, (U32, "%import".into()));
-        } else {
-            let i = index - usize::from(import_u32.is_some());
-            let symbol = format!("%arg{i}");
-            if i > 0 {
-                ir.push_str(", ");
-            }
-            write!(&mut ir, "i32 {symbol}").unwrap();
-            names.insert(x, (U32, symbol));
-        }
-        ty = k.replace(result, var, x, 0)?;
-        value = k.apply(value, x, 0)?;
-    }
-    if ty != U32 {
-        return Err(Diagnostic::unsupported(
-            "the requested export must return U32 after exactly the requested arguments",
-        ));
-    }
-    ir.push_str(") {\nentry:\n");
+mod calls;
+pub use calls::llvm_ir;
 
-    // Execute once, even if the pure continuation ignores or reuses its input.
-    if let Some(import) = import_u32 {
-        writeln!(ir, "  %import = call i32 @{import}()").unwrap();
-    }
-
-    let result = emit_value(&mut k, value, names, &mut ir)?;
-    writeln!(ir, "  ret i32 {result}\n}}").unwrap();
-    Ok(ir)
-}
+type Inputs = BTreeMap<Id, (Id, String)>;
 
 // A scalar term can have different values under different choices.
 // Inputs stay fixed across every branch.
@@ -130,7 +76,9 @@ impl Assumption {
 fn emit_value(
     k: &mut Kernel,
     value: Id,
-    inputs: BTreeMap<Id, (Id, String)>,
+    result_ty: Id,
+    inputs: &Inputs,
+    next: &mut usize,
     ir: &mut String,
 ) -> Result<String> {
     enum Task {
@@ -143,11 +91,10 @@ fn emit_value(
     use Task::*;
     let mut path = Vec::<Assumption>::new();
     let mut names: BTreeMap<Slot, Operand> = BTreeMap::new();
-    let mut stack = vec![((None, value), U32, Visit)];
-    let mut next = 0;
+    let mut stack = vec![((None, value), result_ty, Visit)];
     let mut register = || {
         let reg = format!("%v{next}");
-        next += 1;
+        *next += 1;
         reg
     };
     while let Some((slot @ (scope, id), ty, task)) = stack.pop() {
@@ -437,7 +384,7 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String
     let value = k.specialize(step, &[acc, byte], 0)?;
     let names = BTreeMap::from([(acc, (U32, "%acc".into())), (byte, (U8, "%byte".into()))]);
     let mut body = String::new();
-    let next = emit_value(&mut k, value, names, &mut body)?;
+    let next = emit_value(&mut k, value, U32, &names, &mut 0, &mut body)?;
     let size = match target {
         Target::Wasm32 => "i32",
         Target::X86_64 => "i64",

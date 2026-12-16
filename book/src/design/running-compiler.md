@@ -600,6 +600,88 @@ Here `checked` is the checked entry unit and `other` holds the provider object. 
 
 In C, zero-initialize a [`sigmal_request`](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). Set `import_u32` to the external name for IR, object or linked output. For `SIGMAL_LINK`, pass only the dependencies in `objects`. To reuse a saved entry, select `SIGMAL_LINK_OBJECTS` and put the entry first. Leave the source, units, import name and arity empty on this second route. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) exercises both routes through `sigmal_build`.
 
+## Calling foreign functions in sequence
+
+A device returns a sample for a port. If the sample is zero, leave the saved word alone. Otherwise add a bias and send the result to that port. In both cases ask the device for the saved word.
+
+```sigmal
+{{#include ../examples/port-transfer.sigmal}}
+```
+
+The program takes a result type `R`, a function `done` that returns a word to the caller and a record of operations. An operation takes its word arguments followed by a continuation of type `U32 -> R`. For example, `samplePort` passes its answer to the function that tests for zero. The continuation of `sendWord` ignores the acknowledgement. The write must still happen before `finishTransfer`.
+
+### Checking the program with a model
+
+A [pure model](../examples/port-proof.sigmal) clears the low bit of the port number to obtain its sample. Ports zero and one both give a zero sample. It chooses `R = U32 -> U32` so the saved word travels through each step as an ordinary argument. A write passes the new word to the rest of the computation. A read passes the current word.
+
+```sigmal
+{{#include ../examples/port-proof.sigmal}}
+```
+
+The two equations cover every bias and initial saved word at ports one and forty. They establish properties of this handler. The [C test provider](../examples/port-provider.c) separately checks the call order and port number.
+
+### Linking the device
+
+Use a CLI [built with LLVM](#building-the-embedded-backends), Clang with wasm32 support and WABT. Each `--call-u32 NAME/ARITY` supplies a field of the operation record. The name also identifies the linker symbol. Only the word arguments cross the foreign ABI. For example, `sendWord/2` designates a function of type `uint32_t sendWord(uint32_t, uint32_t)`. Its result goes to the continuation in the generated code.
+
+```sh
+cli=target/release/sigmalc
+src=book/src/examples/port-transfer.sigmal
+"$cli" check --unit "transfer=$src" < book/src/examples/port-proof.sigmal
+set -- transfer 2 --call-u32 samplePort/1 --call-u32 sendWord/2 --call-u32 finishTransfer/0
+"$cli" ir "$@" < "$src"
+clang --target=wasm32-unknown-unknown -ffreestanding -O2 -c \
+    book/src/examples/port-provider.c -o ports.o
+"$cli" wasm32 "$@" --object ports=ports.o < "$src" > transfer.wasm
+wasm-interp transfer.wasm -r transfer -a i32:40 -a i32:2
+```
+
+The call returns `42`. On a fresh device, `transfer(0, 2)` returns `0`. In the native test, calling `transfer(1, 99)` immediately after `transfer(40, 2)` returns the saved `42`. The host links the same C source as position-independent code for x86-64.
+
+The entry must accept `R : $ { 0 }`, `done : U32 -> R`, the exact structural record of operations, and the declared number of `U32` arguments, in that order. Its result has type `R`. Even an operation used only in a branch that reduces away must appear in the binding if it belongs to the record. The compiler checks field names and signatures by conversion, so the host can list them in any order. Names must be distinct, including the export, and follow the [export restrictions](#what-the-prototype-accepts). The ABI allows up to 64 word arguments per function. A long chain of arrows or applications can reach the source nesting limit first. For a 64-argument import, define `Eight T` as eight word arguments followed by `T`. Compose it eight times and give each group of eight applications a local name.
+
+The host is responsible for the actual provider ABI. Both backends resolve calls against linked objects. If the symbol falls outside the supported alphabet, give it an adapter with an accepted name.
+
+The handler marks foreign declarations and their calls with [LLVM’s `nobuiltin` attribute](https://releases.llvm.org/20.1.0/docs/LangRef.html#function-attributes). A provider named `abs` can have observable effects even if the program ignores its answer. The Wasm link uses [LLD’s `--fatal-warnings` option](https://lld.llvm.org/WebAssembly.html#function-signatures) so a provider returning `void` where the continuation expects a word fails the build. The [ELF check](compiler-library.md#checking-a-linked-function) can catch a missing function, but it cannot detect that signature mismatch.
+
+The compiler supplies fresh placeholders for the operations. It never calls the provider during checking or emission. Reaching `done` returns its argument. Reaching an operation emits one call and applies the continuation to a fresh variable for the returned word. A runtime Boolean can choose an operation, its continuation or an entire computation. The compiler carries any pending applications into each branch and emits separate control flow. A pure choice of word arguments can still use `select`.
+
+This adapter handles finite call sequences. When the branches have distinct continuations, the generated code can grow much faster than the source. The adapter charges the emitted function body against the work remaining after source checking. A limit diagnostic leaves the request incomplete.
+
+### Sharing a continuation across branches
+
+In this example, one step requests either `nextWord()` or `mix(x, n)`. Each operation passes its result to the same function `k`. Composing three groups of eight steps gives 24 requests per execution.
+
+```sigmal
+{{#include ../examples/word-steps.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir probe 1 --call-u32 nextWord/0 --call-u32 mix/2 \
+    < book/src/examples/word-steps.sigmal
+```
+
+The generated code branches before the call. An LLVM `phi` instruction takes the word from the branch that ran. Both paths resume at one copy of `k` with that word. Only facts that held before the split remain available there. For example, if `k` tests `n` again, the compiler cannot assume it was zero just because the first branch required zero.
+
+The [integration test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/ports.sh) supplies two separately compiled Sigmal functions. One returns `7`. The other subtracts the second argument from the first, wrapping at 32 bits. For `probe(40)` the accumulator starts at `40`, falls to zero, then alternates between `7` and `33`. The last step returns `7`.
+
+A second provider records which function ran at each step. For 256 inputs, the native test compares the call count, the order of all 24 calls and the final word with a C loop. This catches a skipped or repeated call even when the final word happens to agree.
+
+### Supplying the operations from memory
+
+In Rust, pass the pairs to `Export::with_calls`. The returned binding supports `llvm_ir`, `object` and `link` with the same inputs as [the single-call adapter](#linking-buffers-with-rust-and-c).
+
+```rust,ignore
+let binding = sigmal::Export::new("transfer", 2).with_calls(&[
+    ("samplePort", 1), ("sendWord", 2), ("finishTransfer", 0),
+])?;
+let ports = sigmal::LinkInput { key: "ports", bytes: Some(provider) };
+// The provider is a trusted object compiled for this target.
+let image = unsafe { binding.link(&checked, target, &[ports])? };
+```
+
+In C, pass a nonempty array of `sigmal_word_import` entries to `sigmal_build_calls` with a zero-initialized `sigmal_request` filled in for `SIGMAL_IR`, `SIGMAL_OBJECT` or `SIGMAL_LINK`. The [guest caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) builds the same image with the operations in a different order. Keep `import_u32` empty. That field and the CLI option `--import-u32` select the older adapter, which always issues one nullary request.
+
 ## Folding a borrowed byte slice
 
 The [checksum](ffi.md#exporting-a-checksum) adds the bytes of a caller’s buffer modulo 2³². Its only dependency is an ordinary [compile unit](../examples/checksum-inputs.sigmal) that selects six names from `.machine` and packages `foldBytes` as `bytes.foldLeft`.
@@ -698,9 +780,11 @@ Both trusted functions take and return a single `uint32_t` using the C calling c
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
+The kernel checks the [port-transfer proofs](#checking-the-program-with-a-model). The Rust and C callers each compile the [conditional calls](#calling-foreign-functions-in-sequence) and link the device provider from the boot image. The host runs the resulting Wasm module and ELF library and checks that the write happens only on a nonzero sample.
+
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all ten guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all twelve guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -713,7 +797,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the ten output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the twelve output files on the host as well.
 
 ### What the kernel supplies
 
@@ -743,11 +827,11 @@ These limits describe this implementation. The [language specification](index.md
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
-| Foreign calls | A [build binding](#linking-a-separately-compiled-function) can call one nullary function returning `U32`. Both backends support ordered input objects. |
+| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. For example, distinguishing `100` from `101` by stripping successors can exceed the limit. Supplying both arms avoids that proof. The prototype cannot in general compare fields whose types need a separate transport or infer that a value differs from a strict subterm of itself.
 
-Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and foreign call signatures beyond words. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

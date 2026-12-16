@@ -114,3 +114,22 @@ int check_external(int32_t target, const sigmal_bytes *cases) {
     request.object_count = 2;
     return expect(&request, SIGMAL_OK, cases[IMAGE]);
 }
+
+int check_transfer(int32_t target, const sigmal_bytes *cases) {
+    enum { SOURCE, PORTS, IMAGE };
+    sigmal_request request = {0};
+    sigmal_object provider = {TEXT("ports"), &cases[PORTS]};
+    const sigmal_word_import calls[] = {
+        {TEXT("finishTransfer"), 0}, {TEXT("sendWord"), 2}, {TEXT("samplePort"), 1}
+    };
+    request.source = cases[SOURCE];
+    request.export_name = TEXT("transfer");
+    request.arity = 2;
+    request.target = target;
+    request.operation = SIGMAL_LINK;
+    request.objects = &provider;
+    request.object_count = 1;
+    struct link_check test = {cases[IMAGE], SIGMAL_OK, 0, 0};
+    return sigmal_build_calls(&request, calls, 3, check_link, &test) == SIGMAL_OK &&
+           test.calls == 1 && test.passed;
+}

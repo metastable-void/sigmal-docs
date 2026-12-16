@@ -180,12 +180,65 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// Supply the complete set of word operations for a continuation-based
+    /// entry. Each pair gives a symbol and its number of U32 arguments.
+    /// An empty slice keeps the ordinary pure or single-import adapter.
+    pub fn with_calls(self, calls: &[(&'a str, usize)]) -> Result<BoundExport<'a>> {
+        self.validate()?;
+        if !calls.is_empty() && self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "cannot mix word calls and import_u32",
+            ));
+        }
+        let mut imports = BTreeMap::new();
+        for &(name, arity) in calls {
+            validate_export(name, arity)?;
+            if name == self.name || imports.insert(name, arity).is_some() {
+                return Err(Diagnostic::unsupported("duplicate import or export name"));
+            }
+        }
+        Ok(BoundExport {
+            export: self,
+            imports,
+        })
+    }
+
     pub fn llvm_ir(self, unit: &Checked) -> Result<String> {
-        emit::llvm_ir(unit, self)
+        self.with_calls(&[])?.llvm_ir(unit)
     }
 
     #[cfg(feature = "llvm")]
     pub fn object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        self.with_calls(&[])?.object(unit, target)
+    }
+
+    /// # Safety
+    /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
+    #[cfg(feature = "llvm")]
+    pub unsafe fn link(
+        self,
+        unit: &Checked,
+        target: Target,
+        dependencies: &[LinkInput<'_>],
+    ) -> Result<Vec<u8>> {
+        unsafe { self.with_calls(&[])?.link(unit, target, dependencies) }
+    }
+}
+
+/// An export and its checked list of foreign signatures.
+#[derive(Debug)]
+pub struct BoundExport<'a> {
+    export: Export<'a>,
+    imports: BTreeMap<&'a str, usize>,
+}
+
+impl BoundExport<'_> {
+    pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
+        emit::llvm_ir(unit, self.export, &self.imports)
+    }
+
+    #[cfg(feature = "llvm")]
+    pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
     }
 
@@ -195,7 +248,7 @@ impl<'a> Export<'a> {
     /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
     #[cfg(feature = "llvm")]
     pub unsafe fn link(
-        self,
+        &self,
         unit: &Checked,
         target: Target,
         dependencies: &[LinkInput<'_>],
@@ -207,7 +260,7 @@ impl<'a> Export<'a> {
             bytes: Some(&obj),
         });
         inputs.extend_from_slice(dependencies);
-        unsafe { link_objects(target, self.name, &inputs) }
+        unsafe { link_objects(target, self.export.name, &inputs) }
     }
 }
 

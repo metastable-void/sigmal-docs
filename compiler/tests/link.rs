@@ -129,6 +129,56 @@ mod native {
     }
 
     #[test]
+    fn linker_boundary_symbols_cannot_supply_a_missing_function() {
+        let target = Target::X86_64;
+        let unit = Compiler::new().check(CONTINUATION).unwrap();
+        for name in ["end", "etext", "edata"] {
+            let source = format!(
+                r"&{{ U32; }} = .machine;
+                  \ (R : $ {{ 0 }}) (done : U32 -> R)
+                    (ops : &{{ {name} : (U32 -> R) -> R; }}) -> R = ops.{name} done"
+            );
+            let program = Compiler::new().check(source.as_bytes()).unwrap();
+            let export = Export::new("probe", 0);
+            let binding = export.with_calls(&[(name, 0)]).unwrap();
+            let legacy = Export {
+                import_u32: Some(name),
+                ..export
+            };
+            let entry = binding.object(&program, target).unwrap();
+            let provider = object(target, name, 42);
+            let inputs = [
+                LinkInput {
+                    key: "entry",
+                    bytes: Some(&entry),
+                },
+                LinkInput {
+                    key: "provider",
+                    bytes: Some(&provider),
+                },
+            ];
+            // Both inputs were emitted by this compiler for the same target.
+            unsafe {
+                for result in [
+                    binding.link(&program, target, &[]),
+                    legacy.link(&unit, target, &[]),
+                    link_objects(target, "probe", &inputs[..1]),
+                ] {
+                    let e = result.expect_err("linker address used as a function");
+                    assert_eq!(e.kind, ErrorKind::Backend);
+                    assert_eq!(
+                        e.message,
+                        format!("expected a function definition for {name}")
+                    );
+                }
+                let image = link_objects(target, "probe", &inputs).unwrap();
+                assert_eq!(image, binding.link(&program, target, &inputs[1..]).unwrap());
+                assert_eq!(image, legacy.link(&unit, target, &inputs[1..]).unwrap());
+            }
+        }
+    }
+
+    #[test]
     fn wasm_rejects_a_wrong_signature_and_an_ignored_unresolved_result() {
         let target = Target::Wasm32;
         let unit = Compiler::new().check(CONTINUATION).unwrap();

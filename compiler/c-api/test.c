@@ -77,6 +77,38 @@ int main(void) {
     assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.named_unit && r.start == 0 && r.end == 7);
     {
+        sigmal_request req = {0};
+        req.operation = SIGMAL_IR;
+        req.export_name = B("one");
+        req.source = B("&{ U32; } = .machine; "
+            "\\ (R : $ { 0 }) (done : U32 -> R) "
+            "(ops : &{ getWord : U32 -> (U32 -> R) -> R; }) -> R = ops.getWord 42 done");
+        sigmal_word_import calls[] = {{B("getWord"), 1}, {B("getWord"), 2}};
+        r = (result){0};
+        assert(sigmal_build_calls(&req, calls, 1, receive, &r) == SIGMAL_OK);
+        assert(r.called == 1 && r.output_len);
+        assert(sigmal_build_calls(&req, calls, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_calls(&req, NULL, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_calls(&req, calls, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_calls(&req, calls + 1, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        req.import_u32 = B("other");
+        assert(sigmal_build_calls(&req, calls, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        req.import_u32 = empty;
+        req.operation = SIGMAL_CHECK;
+        assert(sigmal_build_calls(&req, calls, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.called == 7 && r.output_len == 0);
+        req.operation = SIGMAL_OBJECT;
+        for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+            req.target = target;
+#ifdef TEST_LLVM
+            assert(sigmal_build_calls(&req, calls, 1, receive, &r) == SIGMAL_OK);
+            assert(r.output_len);
+#else
+            assert(sigmal_build_calls(&req, calls, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+#endif
+        }
+    }
+    {
         int target, operation, repeat;
         for (target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target)
             for (operation = SIGMAL_OBJECT; operation <= SIGMAL_LINK; ++operation)

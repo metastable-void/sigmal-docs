@@ -17,6 +17,7 @@ struct Bytes {
 unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
+    fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
     fn check_external(target: i32, cases: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
@@ -71,6 +72,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("lookupWord", example!("vector-lookup-word")),
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
+        ("transfer", example!("port-transfer")),
         ("repeated", example!("repeated-index")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
@@ -105,6 +107,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Bounded vector lookup proved and both positions checked\n",
     );
+    compiler.check(example!("port-proof")).unwrap();
     compiler.check(example!("typed-stack-proof")).unwrap();
     let stacked = compiler.check(example!("stack-add-two")).unwrap();
     write(0xe9, b"Typed stack proofs and addTwo checked\n");
@@ -130,6 +133,36 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         compiler.check(b".addTwo").unwrap(),
         compiler.check(example!("indexed-packet")).unwrap(),
     )
+}
+
+fn transfer(compiler: &Compiler, target: Target, tag: i32) {
+    let source = include_bytes!("../../../book/src/examples/port-transfer.sigmal");
+    let unit = compiler.check(source).unwrap();
+    let (object, port): (&[u8], _) = match target {
+        Target::Wasm32 => (
+            include_bytes!(concat!(env!("WIRE_OBJECTS"), "/ports.wasm.o")),
+            0xec,
+        ),
+        Target::X86_64 => (
+            include_bytes!(concat!(env!("WIRE_OBJECTS"), "/ports.elf.o")),
+            0xed,
+        ),
+    };
+    let binding = Export::new("transfer", 2)
+        .with_calls(&[("samplePort", 1), ("sendWord", 2), ("finishTransfer", 0)])
+        .unwrap();
+    let provider = LinkInput {
+        key: "ports",
+        bytes: Some(object),
+    };
+    // The host compiled this provider from the fixture for the selected target.
+    let image = unsafe { binding.link(&unit, target, &[provider]) }.unwrap();
+    let cases = [source.as_slice(), object, &image].map(|b| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    });
+    assert_eq!(unsafe { check_transfer(tag, cases.as_ptr()) }, 1);
+    write(port, &image);
 }
 
 fn external(compiler: &Compiler, target: Target, tag: i32) {
@@ -335,6 +368,7 @@ pub extern "C" fn main() -> i32 {
         }
         write(port, &bytes);
         external(&compiler, target, tag);
+        transfer(&compiler, target, tag);
         checksum(&compiler, target, tag);
         option(&compiler, target);
     }
@@ -346,6 +380,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Two handled requests compiled to addTwo on both targets\n",
+    );
+    write(
+        0xe9,
+        b"Port proofs checked and Rust and C linked conditional calls\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

@@ -28,6 +28,12 @@ pub struct Object {
 }
 
 #[repr(C)]
+pub struct WordImport {
+    name: Bytes,
+    arity: usize,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Request {
     source: Bytes,
@@ -83,7 +89,7 @@ unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
         .map_err(|_| invalid("invalid UTF-8 name"))
 }
 
-unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
+unsafe fn run(request: Request, calls: Option<&[WordImport]>) -> Result<Vec<u8>, Failure> {
     let Request {
         source,
         units,
@@ -102,6 +108,13 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
     const BYTES_LINK: i32 = 7;
     if !matches!(operation, 0..=BYTES_LINK) || (operation >= 2 && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
+    }
+    if let Some(list) = calls
+        && (list.is_empty() || !matches!(operation, 1..=3) || import_u32.len != 0)
+    {
+        return Err(invalid(
+            "word calls require imports, IR, object or link output and no import_u32",
+        ));
     }
     if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
         return Err(invalid(
@@ -134,13 +147,19 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
         )
     };
     let mut binding = sigmal::Export::new("", arity);
-    if operation != 0 {
+    let entry = if operation != 0 {
         binding.name = unsafe { text(export_name)? };
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
         }
-        binding.validate().map_err(diag)?;
-    }
+        let mut names = Vec::new();
+        for import in calls.unwrap_or_default() {
+            names.push((unsafe { text(import.name)? }, import.arity));
+        }
+        Some(binding.with_calls(&names).map_err(diag)?)
+    } else {
+        None
+    };
 
     let target = if target == 0 {
         sigmal::Target::Wasm32
@@ -186,9 +205,9 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
             })?;
     }
     let checked = compiler.check(source).map_err(diag)?;
-    if operation == 0 {
+    let Some(entry) = entry else {
         return Ok(Vec::new());
-    }
+    };
     if operation == BYTES_IR {
         return checked
             .byte_fold_ir(binding.name, target)
@@ -196,7 +215,7 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
             .map_err(diag);
     }
     if operation == 1 {
-        return binding
+        return entry
             .llvm_ir(&checked)
             .map(String::into_bytes)
             .map_err(diag);
@@ -212,9 +231,9 @@ unsafe fn run(request: Request) -> Result<Vec<u8>, Failure> {
         } else if operation == BYTES_LINK {
             checked.link_byte_fold(binding.name, target).map_err(diag)
         } else if operation == 2 {
-            binding.object(&checked, target).map_err(diag)
+            entry.object(&checked, target).map_err(diag)
         } else {
-            unsafe { binding.link(&checked, target, &inputs) }.map_err(diag)
+            unsafe { entry.link(&checked, target, &inputs) }.map_err(diag)
         }
     }
 }
@@ -262,12 +281,40 @@ pub unsafe extern "C" fn sigmal_build(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
+    unsafe { build(request, None, receiver, ctx) }
+}
+
+/// Build a continuation-based entry with a complete table of word operations.
+///
+/// # Safety
+/// The requirements of [`sigmal_build`] apply. The aligned imports and
+/// their name buffers must remain readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_calls(
+    request: *const Request,
+    imports: *const WordImport,
+    count: usize,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    unsafe { build(request, Some((imports, count)), receiver, ctx) }
+}
+
+unsafe fn build(
+    request: *const Request,
+    imports: Option<(*const WordImport, usize)>,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
     let Some(receiver) = receiver else { return 5 };
     let request = || {
         if request.is_null() || !request.is_aligned() {
             return Err(invalid("invalid build request"));
         }
-        unsafe { run(*request) }
+        let calls = imports
+            .map(|(ptr, count)| unsafe { table(ptr, count) })
+            .transpose()?;
+        unsafe { run(*request, calls) }
     };
     #[cfg(target_os = "none")]
     let result = request();

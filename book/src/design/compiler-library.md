@@ -148,6 +148,16 @@ The caller retains the bytes of the first successful artifact while it makes the
 
 Checking only that `answer()` still works would miss an input error here. With the adapter’s object check removed, LLD 20.1.8’s ELF driver interpreted the zero bytes as an empty linker script. A C caller loaded the resulting library and got 42. The Wasm driver reported an unknown file type for the same bytes. The fixture checks the object kind as it hands the supplied buffer to the driver, before the driver can reinterpret it. Target features and symbol resolution still have to agree at link time. [ELF input classification](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/ELF/Driver.cpp#L241-L253) · [Wasm input classification](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Driver.cpp#L329-L339)
 
+### Checking a linked function
+
+A call to `end()` needs a function. With no provider, the x86-64 ELF linker can resolve the name `end` to an address just past the program’s data. The same problem arises with `etext` and `edata`. A successful link alone would let the program try to call a section boundary.
+
+The adapter records the names of the strong, hidden, undefined symbols referenced by `R_X86_64_PLT32` relocations. This is how the current backend emits external calls. Before linking, the adapter looks for each name among the nonlocal definitions in the input objects. This also works when a caller links a saved object.
+
+Each name needs at least one definition. All candidates, including weak definitions, must be functions or untyped labels in executable sections. This keeps assembly routines usable even if they omit `.type`. A C function named `end` passes. A private variable with the same name in another object has no effect. A global data definition fails, even if one of the objects also supplies a weak function.
+
+The binding author still has to check the calling convention, argument types and result type. For example, a C function returning `void` can have the same ELF symbol as a function returning `uint32_t`. [Calling foreign functions in sequence](running-compiler.md#calling-foreign-functions-in-sequence)
+
 ### When the provider cannot finish a lookup
 
 At the provider boundary, both Rust and C distinguish three outcomes. A lookup can supply the complete input, establish that the logical key is absent, or fail before the provider can answer. This applies to optional inputs too. Suppose a provider delivers `42` and then reports that the source read failed. Those bytes happen to form a valid compile unit. The compiler can retry the read or use a copy verified against the pinned input. If it cannot establish that it has the complete source, it returns an input diagnostic and no checked value. When the provider completes a later read of exactly those two bytes, the value is `42 : Nat`.

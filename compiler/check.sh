@@ -136,6 +136,10 @@ sh book/src/examples/check-checksum.sh --compiler "$cli"
 . ./compiler/tests/option.sh
 option_objects
 check_option
+. ./compiler/tests/ports.sh
+port_objects
+check_ports
+check_word_steps
 "$cli" wasm32 pick 1 > "$work/pick.wasm" <<'EOF'
 &{ ... } = .machine;
 choose = \ (x : U32) -> U8 = ^ eqWord x 0 { False => 128; True => 255; };
@@ -166,6 +170,27 @@ for t in wasm32 x86_64; do
     link_with_extra_object "$work/empty.o" > "$work/again.$t"
     cmp "$work/with-empty.$t" "$work/again.$t"
 done
+# A private variable cannot satisfy or mask the function from a second
+# object. A global data definition would override the weak function.
+"$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/weak.o" <<'EOF'
+__attribute__((weak)) unsigned end(void) { return 42; }
+EOF
+"$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/private.o" <<'EOF'
+static unsigned end = 7;
+__asm__(".hidden end");
+unsigned saved(void) { return end; }
+EOF
+"$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/data.o" <<'EOF'
+unsigned end = 7;
+EOF
+link_boundary() {
+    "$cli" x86_64 probe 0 --import-u32 end --object "provider=$work/weak.o" \
+        --object "extra=$1" < book/src/examples/return-word.sigmal
+}
+link_boundary "$work/private.o" > "$work/valid.so"
+if link_boundary "$work/data.o" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+test ! -s "$work/unexpected"
+grep -q 'expected a function definition for end' "$work/diag"
 # A stateful C provider catches duplicate or eliminated calls.
 "$cc" -std=c11 -fPIC -ffreestanding -c -x c - -o "$work/other.o" <<'EOF'
 #include <stdint.h>

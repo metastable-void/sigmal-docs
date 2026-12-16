@@ -1,0 +1,14 @@
+&{ U32; wrapAdd; bitAnd; } = .machine;
+State = U32 -> U32;
+done = \ (result : U32) (_ : U32) -> U32 = result;
+run = .transfer State done (&{
+    samplePort = \ (port : U32) (k : U32 -> State) -> State = k (bitAnd port 0xffff_fffe);
+    sendWord = \ (_ : U32) (v : U32) (k : U32 -> State) (_ : U32) -> U32 = k 0 v;
+    finishTransfer = \ (k : U32 -> State) (saved : U32) -> U32 = k saved saved;
+});
+
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+skip = \ (b : U32) (old : U32) -> Eq U32 (run 1 b old) old = Eq.Refl U32 old;
+sendWord = \ (b : U32) (old : U32) -> Eq U32 (run 40 b old) (wrapAdd 40 b)
+    = Eq.Refl U32 (wrapAdd 40 b);
+&{ skip = skip; sendWord = sendWord; }

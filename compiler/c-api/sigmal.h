@@ -82,6 +82,16 @@ typedef struct {
    as objects[0] and leaves source, units, import_u32 and arity empty.
    Receiver and byte range rules are the same as for sigmal_compile. */
 sigmal_status sigmal_build(const sigmal_request *request, sigmal_receiver receiver, void *ctx);
+
+/* For a continuation-based entry, supply the exact, nonempty operation
+   record as names and U32 argument counts. Each function returns U32.
+   Use SIGMAL_IR, SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty.
+   The same pointer, alignment, lifetime, trust and receiver contracts as
+   sigmal_build apply to this request and the imports table. */
+typedef struct { sigmal_bytes name; size_t arity; } sigmal_word_import;
+sigmal_status sigmal_build_calls(const sigmal_request *request,
+                                 const sigmal_word_import *imports, size_t count,
+                                 sigmal_receiver receiver, void *ctx);
 #ifdef __cplusplus
 }
 #endif

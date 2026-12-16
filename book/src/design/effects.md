@@ -2,6 +2,8 @@
 
 A pure core term can describe an operation. A handler determines what happens when the description is interpreted. The core supplies neither an ambient world nor a built-in console. Libraries may use capability records, explicit state threading, or an inductive description of requests. The Free construction below is one library design.
 
+A [working example](running-compiler.md#calling-foreign-functions-in-sequence) passes a record of device operations to a program. For one choice of result type, the record threads a saved word through a pure computation. At a foreign entry point, the adapter emits a sequence of calls. A conditional in the program determines whether the device receives a write.
+
 ## Requests and continuations
 
 An operation signature indexes requests by the type of answer they expect. A console signature, for example, can distinguish a write that returns the unit value from a read that returns a byte.
