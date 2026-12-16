@@ -287,6 +287,25 @@ fn a_resumed_call_can_compute_one_field_and_return_to_the_next() {
 }
 
 #[test]
+fn shared_function_types_survive_substitution_and_conversion() {
+    let source = include_str!("../../book/src/examples/shared-arrows.sigmal");
+    Compiler::new().check(source.as_bytes()).unwrap();
+    reject(&source.replace("Layer Nat 4096", "Layer Nat 4095"));
+    reject(&source.replace("Layer Nat 4096", "Layer (.std.core.Bool) 4096"));
+}
+
+#[test]
+fn repeated_substitution_does_not_rescan_each_function_result() {
+    let source = br"N = .std.core.Nat;
+        Chain = \ (n : N) -> $ { 0 } = ^ n {
+            Zero => N; S(k) => N -> Chain k;
+        };
+        g = \ (z : N) (y : N) (f : Chain 4096) -> Chain 4096 = f;
+        \ (c : Chain 4096) -> Chain 4096 = g 0 0 c";
+    Compiler::new().check(source).unwrap();
+}
+
+#[test]
 fn a_late_tail_substitutes_under_each_reply_function() {
     let source = r"N = .std.core.Nat;
         T = #{ Done; Ask(f : N -> T); };

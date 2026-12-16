@@ -620,6 +620,8 @@ impl Kernel {
             Subject(Id, bool),
             Save(Id),
             Binder(Id, Id),
+            Domain(Id),
+            Product(Id, Option<Id>, Id),
             Field(Id, Vec<(Symbol, Id)>, usize),
             Part(Id, Id, Box<Eliminator>, usize),
             Reduce(Id, Box<Reduction>),
@@ -671,6 +673,11 @@ impl Kernel {
                             continue;
                         }
                         term
+                    }
+                    Node::Pi { domain, .. } => {
+                        pending.push(Pending::Domain(term));
+                        term = domain;
+                        continue;
                     }
                     Node::Lam { var, body } | Node::Bound(var, body) => {
                         for &key in map.keys().rev() {
@@ -785,6 +792,48 @@ impl Kernel {
                         };
                         parent
                     }
+                    Pending::Domain(parent) => {
+                        // Only the result is under the binder. A fresh slot
+                        // avoids capture, but changes the substitution only
+                        // for a dependent result. In T -> T, both occurrences
+                        // can use the same rewritten T.
+                        let Node::Pi { var, result, .. } = *self.get(parent) else {
+                            unreachable!()
+                        };
+                        if self.mentions(result, var)? {
+                            let fresh = self.put(Node::Var)?;
+                            let mut inner = (*map).clone();
+                            inner.insert(var, fresh);
+                            pending.push(Pending::Product(parent, Some(fresh), value));
+                            pending.push(Pending::Restore(map, Some(core::mem::take(memo))));
+                            map = Substitution::new(inner);
+                        } else {
+                            pending.push(Pending::Product(parent, None, value));
+                        }
+                        term = result;
+                        break;
+                    }
+                    Pending::Product(parent, fresh, domain) => {
+                        if fresh.is_none()
+                            && matches!(*self.get(parent),
+                            Node::Pi { domain: old, result, .. } if old == domain && result == value)
+                        {
+                            value = parent;
+                        } else {
+                            // Allocate an unused slot last. Its ID then proves
+                            // absence in the result in one step.
+                            let var = match fresh {
+                                Some(var) => var,
+                                None => self.put(Node::Var)?,
+                            };
+                            value = self.put(Node::Pi {
+                                var,
+                                domain,
+                                result: value,
+                            })?;
+                        }
+                        parent
+                    }
                     Pending::Field(parent, mut fields, index) => {
                         fields[index].1 = value;
                         if let Some(&(_, next)) = fields.get(index + 1) {
@@ -892,23 +941,8 @@ impl Kernel {
                 let family = self.rebuild(family, map, memo, d)?;
                 self.put(Node::Constructor(family, index))?
             }
-            Node::Pi {
-                var,
-                domain,
-                result,
-            } => {
-                let domain = self.rebuild(domain, map, memo, d)?;
-                let fresh = self.put(Node::Var)?;
-                let mut inner = (**map).clone();
-                inner.insert(var, fresh);
-                let result = self.rewrite(result, &inner, d)?;
-                self.put(Node::Pi {
-                    var: fresh,
-                    domain,
-                    result,
-                })?
-            }
-            Node::Lam { .. }
+            Node::Pi { .. }
+            | Node::Lam { .. }
             | Node::Record(..)
             | Node::Bound(..)
             | Node::App(..)
@@ -955,19 +989,25 @@ impl Kernel {
                 let level = if (a, b) == (left, right) { depth } else { d };
                 match (self.get(a), self.get(b)) {
                     (Node::Lam { var: x, body: u }, Node::Lam { var: y, body: v }) => {
-                        let (x, mut u, y, mut v) = (*x, *u, *y, *v);
-                        // Avoid copying shared arms when a field is ignored.
-                        // Different live binders still need one fresh slot.
-                        if x != y {
-                            let fresh = self.put(Node::Var)?;
-                            if self.mentions(u, x)? {
-                                u = self.replace(u, x, fresh, d)?;
-                            }
-                            if self.mentions(v, y)? {
-                                v = self.replace(v, y, fresh, d)?;
-                            }
-                        }
+                        let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
                         pending.push((u, v, level));
+                    }
+                    (
+                        Node::Pi {
+                            var: x,
+                            domain: s,
+                            result: u,
+                        },
+                        Node::Pi {
+                            var: y,
+                            domain: t,
+                            result: v,
+                        },
+                    ) => {
+                        let domains = (*s, *t, level);
+                        let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
+                        pending.push((u, v, level));
+                        pending.push(domains);
                     }
                     (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
                         pending.push((*x, *y, level));
@@ -1019,6 +1059,33 @@ impl Kernel {
         Ok(true)
     }
 
+    // Open both bodies with the same slot. Independent results need no
+    // substitution, so repeated comparisons still see the original pair.
+    fn open_bodies(
+        &mut self,
+        x: Id,
+        mut u: Id,
+        y: Id,
+        mut v: Id,
+        depth: usize,
+    ) -> Result<(Id, Id)> {
+        if x == y {
+            return Ok((u, v));
+        }
+        let left_used = self.mentions(u, x)?;
+        let right_used = self.mentions(v, y)?;
+        if left_used || right_used {
+            let fresh = self.put(Node::Var)?;
+            if left_used {
+                u = self.replace(u, x, fresh, depth)?;
+            }
+            if right_used {
+                v = self.replace(v, y, fresh, depth)?;
+            }
+        }
+        Ok((u, v))
+    }
+
     fn equal_other(&mut self, a: Id, b: Id, d: usize) -> Result<bool> {
         use Node::*;
         match (self.get(a), self.get(b)) {
@@ -1028,6 +1095,7 @@ impl Kernel {
         }
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
             (Lam { .. }, Lam { .. })
+            | (Pi { .. }, Pi { .. })
             | (App(..), App(..))
             | (Max(..), Max(..))
             | (Next(_), Next(_))
@@ -1043,18 +1111,6 @@ impl Kernel {
             (Word(x), Word(y)) => x == y,
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) => self.equal(x, y, d)?,
-            (
-                Pi {
-                    var: x,
-                    domain: u,
-                    result: s,
-                },
-                Pi {
-                    var: y,
-                    domain: v,
-                    result: t,
-                },
-            ) => self.equal(u, v, d)? && self.equal_under(x, s, y, t, d)?,
             (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,
             (Row(xs), Row(ys)) if xs.len() == ys.len() => {
                 let receiver = self.put(Var)?;
@@ -1324,6 +1380,45 @@ mod tests {
         let two = k.put(Node::Word(2))?;
         let closed = k.replace(open, x, two, 0)?;
         assert!(matches!(k.get(closed), Node::Word(5)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_product_binds_in_its_result_and_keeps_replacements_free() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let result = k.put(Node::App(x, y))?;
+        let original = k.put(Node::Pi {
+            var: y,
+            domain: y,
+            result,
+        })?;
+        // The domain's y is free. The y supplied in place of x must stay
+        // free even though the result binds the same slot.
+        let term = k.rewrite(original, &BTreeMap::from([(x, y), (y, NAT)]), 0)?;
+        let z = k.put(Node::Var)?;
+        let result = k.put(Node::App(y, z))?;
+        let renamed = k.put(Node::Pi {
+            var: z,
+            domain: NAT,
+            result,
+        })?;
+        let wrong_domain = k.put(Node::Pi {
+            var: z,
+            domain: BOOL,
+            result,
+        })?;
+        let result = k.put(Node::App(z, z))?;
+        let captured = k.put(Node::Pi {
+            var: z,
+            domain: NAT,
+            result,
+        })?;
+        assert!(k.mentions(term, y)?);
+        assert!(k.equal(term, renamed, 0)?);
+        assert!(!k.equal(term, wrong_domain, 0)?);
+        assert!(!k.equal(term, captured, 0)?);
         Ok(())
     }
 

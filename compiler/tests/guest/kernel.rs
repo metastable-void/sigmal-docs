@@ -102,6 +102,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(result.as_u32(), Some(42));
     assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    compiler.check(example!("shared-arrows")).unwrap();
+    write(0xe9, b"Checked 4096 levels of shared function types\n");
     compiler.check(example!("deep-vector")).unwrap();
     write(
         0xe9,

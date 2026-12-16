@@ -1,0 +1,10 @@
+&{ Nat; } = .std.core.prelude;
+
+Layer = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+    Zero => A;
+    S(k) => Layer A k -> Layer A k;
+};
+
+Deep = \ (A : $ { 0 }) -> $ { 0 } = Layer A 4096;
+same = \ (x : Deep Nat) -> Layer Nat 4096 = x;
+same
