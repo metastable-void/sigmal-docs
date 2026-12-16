@@ -268,7 +268,7 @@ fn both_equations_must_hold_for_one_field() {
         \ (n : Nat) (r : Reading2 {indices}) -> Nat = {{ Stored(_, _, x) = r; x }}"
         )
     };
-    for pair in ["2 5", "5 2", "0 (S n)", "(S n) 0"] {
+    for pair in ["2 5", "5 2", "4096 4097", "257 256", "0 (S n)", "(S n) 0"] {
         compiler().check(check(pair).as_bytes()).unwrap();
     }
     for pair in ["0 0", "n n", "n (S n)", "(S n) 1", "1 (S 0)"] {
@@ -643,14 +643,33 @@ fn a_partially_applied_constructor_is_a_function_field() {
 }
 
 #[test]
-fn reaching_the_successor_limit_is_not_evidence_of_a_clash() {
-    let src = r"F = \ (i : N) -> $ { 0 } = #{ A : F 100; B : F 101; };
-\ (x : F 100) -> N = ^ x { A => 42; }";
-    let body = format!("{NESTED} {src}");
-    let error = compiler().check(body.as_bytes()).unwrap_err();
+fn large_literal_indices_still_need_a_proof() {
+    let program = |left: u128, right: u128| {
+        format!(
+            r"N = .std.core.Nat;
+            F = \ (i : N) -> $ {{ 0 }} = #{{ A : F {left}; B : F {right}; }};
+            get = \ (x : F {left}) -> N = ^ x {{ A => 42; }};
+            get F.A"
+        )
+    };
+    let c = compiler();
+    for (left, right) in [(100, 101), (101, 100), (4096, 4097)] {
+        assert_eq!(
+            c.check(program(left, right).as_bytes()).unwrap().as_nat(),
+            Some(42)
+        );
+    }
+    reject(&program(100, 100));
+    reject(&program(4096, 4097).replace("4097", "(N.S 4095)"));
+    let body = program(100, 101);
+    reject(&body.replace("101", "(N.S 99)"));
+    let mut small = compiler();
+    small.limits.steps = 50_000;
+    let body = program(4096, 4097);
+    let error = small.check(body.as_bytes()).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
     assert!(!error.span.is_empty());
-    compiler()
+    small
         .check(body.replace("A => 42;", "A => 42; B => 43;").as_bytes())
         .unwrap();
 }
@@ -671,5 +690,36 @@ fn two_paths_can_select_a_payload_using_different_tag_projections() {
         compiler().check(check(b).as_bytes()).unwrap();
         reject(&check(a));
         reject(&check(b).replace("-> F v v", "(w : S) -> F v w"));
+    }
+}
+
+#[test]
+fn huge_indices_are_charged_for_the_common_prefix_only() {
+    let big = 1u128 << 100;
+    let c = compiler();
+    let gap = |a: u128, b: u128| format!(r"{NESTED} \ (p : Eq N {a} {b}) -> N = ^ p {{}}");
+    assert_eq!(
+        c.check(gap(big, big + 1).as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+    reject(&gap(big, big));
+    c.check(gap(u128::MAX, 7).as_bytes()).unwrap();
+}
+
+#[test]
+fn an_unknown_start_still_places_the_end_beyond_byte_255() {
+    let mut c = compiler();
+    c.add_unit("repeated", REPEATED.as_bytes()).unwrap();
+    let src = include_str!("../../book/src/examples/page-end.sigmal");
+    assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    for bad in [
+        src.replace("255", "256"),
+        src.replace("advance n 128", "advance n 129"),
+        src.replace("read 3840", "read 3841"),
+    ] {
+        assert_eq!(
+            c.check(bad.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
     }
 }

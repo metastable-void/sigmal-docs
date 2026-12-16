@@ -278,6 +278,8 @@ The compiler checks [dependent matches](../examples/unit-elimination.sigmal) and
 
 **[Coverage](core/type-system.md#coverage-for-indexed-matches).** The checker must justify every omitted arm. A [checked search for natural-number index clashes](core/indexed-elimination.md#finding-a-contradiction-in-natural-number-indices) supplies replayable evidence under any finite prefix of successors. A [repeated constructor index](core/indexed-elimination.md#when-a-constructor-repeats-an-index) can reveal a contradiction only after combining two equations. [Function-valued parameters](core/type-system.md#when-a-function-computes-the-index) can make two indices coincide after specialization, leaving both arms reachable. An explicit arm can eliminate `Eq Nat n (S n)` by [induction on the shared natural number](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor).
 
+The [page example](running-compiler.md#proving-a-lower-bound-from-an-open-expression) rules out a repeated index after 255 predecessors on an open expression and 4,096 on literal indices. The search and proof use the same step and node budgets as the rest of the check.
+
 Synthesizing general branch proofs and forming motives at inferred infinite levels remain open.
 
 ### K10. Trusted code and proof replay

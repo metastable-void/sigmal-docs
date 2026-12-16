@@ -104,32 +104,41 @@ impl Kernel {
         Ok(result)
     }
 
-    pub fn fits(&mut self, level: Id, bound: Id, depth: usize) -> Result<bool> {
-        self.step(depth)?;
-        if self.equal(level, bound, depth)? {
-            return Ok(true);
+    pub fn fits(&mut self, mut level: Id, mut bound: Id, depth: usize) -> Result<bool> {
+        loop {
+            self.step(depth)?;
+            if level == bound {
+                return Ok(true);
+            }
+            // Two successor levels compare exactly as their predecessors.
+            // Peel them together before comparing the remaining terms.
+            if let (Node::Next(a), Node::Next(b)) = (self.get(level), self.get(bound)) {
+                (level, bound) = (*a, *b);
+                continue;
+            }
+            if self.equal(level, bound, depth)? {
+                return Ok(true);
+            }
+            let d = depth + 1;
+            match (self.get(level), self.get(bound)) {
+                (Node::Natural(0), _) => return Ok(true),
+                (Node::Natural(x), Node::Natural(y)) => return Ok(x <= y),
+                (Node::Max(a, b), _) => {
+                    let (a, b) = (*a, *b);
+                    return Ok(self.fits(a, bound, d)? && self.fits(b, bound, d)?);
+                }
+                (_, Node::Max(a, b)) => {
+                    let (a, b) = (*a, *b);
+                    return Ok(self.fits(level, a, d)? || self.fits(level, b, d)?);
+                }
+                (Node::Natural(n), Node::Next(b)) => {
+                    bound = *b;
+                    level = self.natural(n - 1)?;
+                }
+                (_, Node::Next(b)) => bound = *b,
+                _ => return Ok(false),
+            }
         }
-        let d = depth + 1;
-        Ok(match (self.get(level), self.get(bound)) {
-            (Node::Natural(0), _) => true,
-            (Node::Natural(x), Node::Natural(y)) => x <= y,
-            (Node::Max(a, b), _) => {
-                let (a, b) = (*a, *b);
-                self.fits(a, bound, d)? && self.fits(b, bound, d)?
-            }
-            (_, Node::Max(a, b)) => {
-                let (a, b) = (*a, *b);
-                self.fits(level, a, d)? || self.fits(level, b, d)?
-            }
-            (Node::Natural(n), Node::Next(b)) => {
-                let b = *b;
-                let predecessor = self.natural(n - 1)?;
-                self.fits(predecessor, b, d)?
-            }
-            (Node::Next(a), Node::Next(b)) => self.fits(*a, *b, d)?,
-            (_, Node::Next(b)) => self.fits(level, *b, d)?,
-            _ => false,
-        })
     }
 
     pub fn family(&self, head: Id) -> Result<&FamilyDef> {

@@ -1,0 +1,19 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+advance = \ (start : Nat) (count : Nat) -> Nat = ^ count {
+    Zero => start;
+    S(k) => S (advance start k);
+};
+end = \ (start : Nat) -> Nat = advance start 256;
+Eq = \ (a : Nat) (b : Nat) -> $ { 0 } = #{ Refl : Eq a a; };
+halves = \ (n : Nat) -> Eq (advance (advance n 128) 128) (end n) =
+    Eq.Refl (end n);
+
+&{ Reading2; } = .repeated;
+read = \ (n : Nat) (r : Reading2 255 (end n)) -> Nat = {
+    Stored(_, _, x) = r;
+    x
+};
+last = \ (r : Reading2 4096 4097) -> Nat = { Stored(_, _, x) = r; x };
+value = read 3840 (Reading2.Stored 255 4096 42);
+last (Reading2.Stored 4096 4097 value)

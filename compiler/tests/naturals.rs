@@ -209,3 +209,64 @@ fn book_telescope_and_vector_indices() {
         ErrorKind::Invalid
     );
 }
+
+const ADVANCE: &str = r"N = .std.core.Nat;
+add = \ (n : N) (i : N) -> N = ^ i {
+    Zero => n;
+    S(k) => N.S (add n k);
+};
+Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
+offset = \ (n : N) -> N = add n 256;
+";
+
+#[test]
+fn an_open_chain_of_successors_can_be_applied_and_compared() {
+    let n = format!("{ADVANCE} offset 10");
+    assert_eq!(check(&n).as_nat(), Some(266));
+    let equal = format!(r"{ADVANCE} \ (n : N) -> Eq (offset n) (add n 256) = Eq.Refl (offset n)");
+    check(&equal);
+    error(
+        &equal.replace("(add n 256)", "(add n 255)"),
+        ErrorKind::Invalid,
+    );
+    let two =
+        format!(r"{ADVANCE} \ (m : N) (n : N) -> Eq (offset n) (offset m) = Eq.Refl (offset n)");
+    error(&two, ErrorKind::Invalid);
+    let twice = format!(
+        r"{ADVANCE}
+        twice = \ (x : N) -> N = offset (offset x);
+        ^ (twice 0) {{ Zero => 0; S(k) => k; }}"
+    );
+    assert_eq!(check(&twice).as_nat(), Some(511));
+    let functions = format!(
+        r"{ADVANCE}
+        Same = \ (f : N -> N) (g : N -> N) -> $ {{ 0 }} = #{{ Refl : Same f f; }};
+        p : Same offset (\ (k : N) -> N = add k 256) = Same.Refl offset; p"
+    );
+    check(&functions);
+    error(
+        &functions.replace("add k 256", "add k 255"),
+        ErrorKind::Invalid,
+    );
+    let near = u128::MAX - 256;
+    assert_eq!(
+        check(&format!("{ADVANCE} offset {near}")).as_nat(),
+        Some(u128::MAX)
+    );
+    error(&format!("{ADVANCE} offset {}", near + 1), ErrorKind::Limit);
+}
+
+#[test]
+fn an_open_universe_bound_counts_the_level_of_the_stored_type() {
+    let family = |field| {
+        format!(
+            r"{ADVANCE} T = \ (n : N) (m : N) -> $ {{ offset n }} = #{{ Wrap : $ {{ {field} }} -> T n m; }}; T"
+        )
+    };
+    for field in ["n", "255", "add n 255"] {
+        check(&family(field));
+    }
+    for field in ["m", "256", "offset n", "add n 275"] {
+        error(&family(field), ErrorKind::Invalid);
+    }
+}

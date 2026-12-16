@@ -587,6 +587,7 @@ impl Kernel {
             Right(Id, Id),
             Combine(Id, Id),
             Project(Id),
+            Successor(Id),
             Subject(Id, bool),
             Selected(Id),
             Part(Id, Id, Box<Eliminator>, usize),
@@ -609,6 +610,12 @@ impl Kernel {
                     Node::Binary(_, a, b) | Node::App(a, b) | Node::Max(a, b) => {
                         pending.push(Pending::Right(term, b));
                         term = a;
+                        affected = false;
+                        continue;
+                    }
+                    Node::Next(n) => {
+                        pending.push(Pending::Successor(term));
+                        term = n;
                         affected = false;
                         continue;
                     }
@@ -645,6 +652,13 @@ impl Kernel {
                             Node::App(..) => self.apply(lhs, value, d)?,
                             Node::Max(..) => self.max(lhs, value)?,
                             _ => unreachable!(),
+                        };
+                        parent
+                    }
+                    Pending::Successor(parent) => {
+                        value = match *self.get(parent) {
+                            Node::Next(old) if old == value => parent,
+                            _ => self.next(value)?,
                         };
                         parent
                     }
@@ -779,14 +793,11 @@ impl Kernel {
             | Node::Max(..)
             | Node::Projection(..)
             | Node::Binary(..)
+            | Node::Next(_)
             | Node::Cases { .. } => unreachable!("handled by the operand stack"),
             Node::Sort(n) => {
                 let n = self.rebuild(n, map, memo, d)?;
                 self.put(Node::Sort(n))?
-            }
-            Node::Next(n) => {
-                let n = self.rebuild(n, map, memo, d)?;
-                self.next(n)?
             }
             Node::Row(ref row) => {
                 let mut row = row.clone();
@@ -847,6 +858,7 @@ impl Kernel {
                         pending.push((*x, *y, level));
                         pending.push((*u, *v, level));
                     }
+                    (Node::Next(u), Node::Next(v)) => pending.push((*u, *v, level)),
                     (Node::Projection(u, x), Node::Projection(v, y)) => {
                         if x != y {
                             return Ok(false);
@@ -903,6 +915,7 @@ impl Kernel {
             (Lam { .. }, Lam { .. })
             | (App(..), App(..))
             | (Max(..), Max(..))
+            | (Next(_), Next(_))
             | (Projection(..), Projection(..))
             | (Binary(..), Binary(..))
             | (Cases { .. }, Cases { .. }) => {
@@ -914,7 +927,7 @@ impl Kernel {
             (Byte(x), Byte(y)) => x == y,
             (Word(x), Word(y)) => x == y,
             (Builtin(x), Builtin(y)) => x == y,
-            (Sort(x), Sort(y)) | (Next(x), Next(y)) => self.equal(x, y, d)?,
+            (Sort(x), Sort(y)) => self.equal(x, y, d)?,
             (
                 Pi {
                     var: x,

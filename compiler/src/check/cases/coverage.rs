@@ -138,12 +138,27 @@ fn exposed(k: &Kernel, id: Id) -> Option<(Id, bool)> {
 fn peel(k: &mut Kernel, mut a: Id, mut b: Id) -> Result<(usize, Id, Id)> {
     let mut depth = 0;
     loop {
-        k.step(depth)?;
-        if exposed(k, a) != Some((NAT, true))
-            || exposed(k, b) != Some((NAT, true))
-            || matches!((k.get(a), k.get(b)), (Node::Natural(x), Node::Natural(y)) if x == y)
-        {
+        k.step(0)?;
+        if exposed(k, a) != Some((NAT, true)) || exposed(k, b) != Some((NAT, true)) {
             return Ok((depth, a, b));
+        }
+        // Count the common prefix of two compact literals without
+        // allocating each intermediate Nat. The proof still applies pred
+        // once per successor on both observation paths.
+        if let (Node::Natural(x), Node::Natural(y)) = (k.get(a), k.get(b)) {
+            if x == y {
+                return Ok((depth, a, b));
+            }
+            let (x, y) = (*x, *y);
+            let common = x.min(y);
+            let count = usize::try_from(common)
+                .map_err(|_| Diagnostic::limit("checking step limit exceeded"))?;
+            k.spend(count)?;
+            return Ok((
+                depth + count,
+                k.natural(x - common)?,
+                k.natural(y - common)?,
+            ));
         }
         let mut pred = |id| match *k.get(id) {
             Node::Next(p) => Ok(p),

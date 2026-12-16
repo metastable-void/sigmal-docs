@@ -150,6 +150,12 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Entry proofs checked and repeated-index reader returned 42\n",
     );
+    let end = compiler.check(example!("page-end")).unwrap();
+    assert_eq!(end.as_nat(), Some(42));
+    write(
+        0xe9,
+        b"Open and literal indices checked through 4096 predecessors\n",
+    );
     compiler.check(example!("write-suffix")).unwrap();
     write(0xe9, b"Short write proved the remaining suffix is [42]\n");
     let gcd = compiler.check(example!("proved-euclid")).unwrap();
