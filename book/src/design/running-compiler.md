@@ -131,7 +131,7 @@ target/release/sigmalc ir addTwo 1 \
     < book/src/examples/map-add-two.sigmal
 ```
 
-Both the length and the constructors disappear during checking. Only the two additions remain. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles this example inside a Rust kernel.
+Both the length and the constructors disappear during checking. Only the two additions remain. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles this example inside a Rust kernel and calls the resulting x86-64 function.
 
 The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
 
@@ -530,7 +530,11 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
+The kernel calls the x86-64 version of `addTwo` itself. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds the export in the ELF dynamic symbol table, copies the function to its own page and removes write access before the first call.
+
+This test relies on a trusted function with the C signature `uint32_t addTwo(uint32_t)`. Its machine code occupies one section and needs no other code, data or relocations. Even a function without relocations can refer to data in another section, so the section checks alone cannot justify moving a function. The read-only page guards this copy against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
+
+The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 
 The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
 

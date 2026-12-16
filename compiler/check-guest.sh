@@ -61,6 +61,7 @@ grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
+grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 
 src=book/src/examples/add-two.sigmal
 "$cli" wasm32 addTwo 1 < "$src" > "$work/reference.wasm"

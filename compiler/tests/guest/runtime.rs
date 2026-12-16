@@ -49,6 +49,23 @@ unsafe fn set_page(address: usize, value: usize) {
     }
 }
 
+// The boot CPU installs this trusted integer leaf once. Check the page
+// before writing so a second call reports a failure instead of faulting.
+pub unsafe fn install_add_two(code: &[u8]) -> unsafe extern "C" fn(u32) -> u32 {
+    #[repr(align(4096))]
+    struct Code([u8; PAGE]);
+    static mut CODE: Code = Code([0; PAGE]);
+    assert!(!code.is_empty() && code.len() <= PAGE);
+    unsafe {
+        let p = (&raw mut CODE.0).cast::<u8>();
+        assert_eq!(entry(p as usize).read_volatile() & 3, 3);
+        core::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
+        p.add(code.len()).write_bytes(0xcc, PAGE - code.len()); // INT3 padding
+        set_page(p as usize, p as usize | 1);
+        core::mem::transmute::<*mut u8, unsafe extern "C" fn(u32) -> u32>(p)
+    }
+}
+
 unsafe fn map(size: usize) -> isize {
     if size == 0 || size > MAP_END - MAP_START {
         return -12;

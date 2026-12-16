@@ -2,6 +2,7 @@
 //! A single-core test kernel. Boot and syscall entry live in boot.S.
 #![no_std]
 extern crate sigmal_c_api as _;
+mod native;
 mod runtime;
 
 use core::{arch::asm, ptr};
@@ -186,6 +187,11 @@ pub extern "C" fn main() -> i32 {
             )
         };
         assert_eq!(ok, 1);
+        if target == Target::X86_64 {
+            // All three units reduce to a leaf U32 -> U32 with no imports.
+            unsafe { native::check(&bytes) };
+            write(0xe9, b"Native addTwo(40) returned 42 in the guest\n");
+        }
         write(port, &bytes);
         external(&compiler, target, tag);
     }
