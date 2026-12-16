@@ -25,7 +25,9 @@ Sigmal aims to keep the language small and focused while giving programmers enou
 
 ## Editor support
 
-We plan to provide a language server that implements the Language Server Protocol (LSP) and syntax highlighting for common editors. The server should use the compiler’s [resolver](compile-units.md) so it can check an unsaved buffer against other compile units, wherever the host stores them. Highlighting should follow Sigmal’s [token rules](core/source-tokens.md). For example, `default` is an ordinary name and `!!` is one identifier.
+We plan to build one Sigmal language server for common editors. Each editor will use the Language Server Protocol (LSP) to request editing features such as diagnostics, completion and go to definition. The same server will supply semantic tokens for syntax highlighting. Editors choose how to display them.
+
+The server should reuse the compiler’s [token rules](core/source-tokens.md) and [resolver](compile-units.md). That way, every editor treats `default` as an ordinary name and `!!` as one identifier. The server can check an unsaved buffer against other compile units wherever the host stores them.
 
 ## Language reference
 

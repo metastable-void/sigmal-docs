@@ -28,7 +28,13 @@ In a [bare Wasm test](design/embedded-backend-tests.md#checking-a-proof-without-
 
 The [Rust compiler](design/running-compiler.md) checks the two `Signal` units above together and computes `1`. Its integration tests also check the [universe-generic identity function](examples/level-identity.sigmal) across three compile units. It can [check a proof of identity](design/running-compiler.md#checking-an-identity-proof) and [compile a function that uses an equality witness](design/running-compiler.md#from-a-proof-to-a-machine-operation). Separate fixtures exercise parts of the design beyond the compiler’s current subset.
 
-[Planned editor support](design/index.md#editor-support) includes a language server and syntax highlighting for common editors.
+We plan to provide [editing features and syntax highlighting](design/index.md#editor-support) in common editors through one shared Sigmal language server.
+
+## Versioning
+
+Sigmal follows [Semantic Versioning](https://semver.org/). The prototype is unreleased. Its Cargo manifests already name `0.1.0`, the version we plan to give the first complete release.
+
+While the major version is zero, a new minor release such as `0.2.0` may break compatibility. We’ll release `1.0.0` when the language and public compiler interfaces are stable. From then on, incompatible changes require a new major version.
 
 ## Licensing
 
