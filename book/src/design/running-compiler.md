@@ -127,6 +127,22 @@ The [comparison example](../examples/compare-words.sigmal) takes two unsigned wo
 
 Run `target/release/sigmalc ir compare 2 < book/src/examples/compare-words.sigmal`. Both comparisons return the standard `Bool`. The compiler looks up each arm by constructor key, so reversing the order of `True` and `False` preserves the result. Here it emits an unsigned comparison, an equality test and two LLVM `select` instructions. Both alternatives contain only total, pure operations that can run on every input.
 
+## Checking string and symbol values
+
+The checker compares decoded values. For example, the two spellings of the same text below produce the same symbol, so reflexivity checks.
+
+```sh
+target/release/sigmalc check <<'EOF'
+&{ Sym; TextSym; } = .std.core.prelude;
+Same = \ (x : Sym) (y : Sym) -> $ { 0 } = #{ Refl : Same x x; };
+key = TextSym "é";
+proof : Same key (TextSym "\u{e9}") = Same.Refl key;
+proof
+EOF
+```
+
+Replace `\u{e9}` with `e\u{301}` and the proof fails. Those two scalars differ from the single scalar in `key`. The compiler also keeps the symbol constructors distinct. For example, `TextSym "A"`, `NatSym 65` and `BytesSym b"A"` give three keys. [Symbol identity](core/symbols.md#text-derived-symbol-identity)
+
 ## Checking several units
 
 The [identity function](../examples/level-identity.sigmal) takes a universe level, a type at that level and a value of the type. The [second unit](../examples/level-api.sigmal) returns a record containing the function. The [client](../examples/level-client.sigmal) applies it at two levels.
@@ -195,7 +211,8 @@ These limits describe this implementation. The [language specification](index.md
 | Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
 | Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
-| Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Nat`, `Unit` and `Bool` have distinct brands. |
+| Resolver | A table of source units. The built-in `.std.core` and its `prelude` expose `Nat`, `Unit`, `unit`, `Bool`, `Sym`, `Text`, `ByteString`, `CString`, `TextSym`, `NatSym` and `BytesSym`. |
+| Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Integers | Whole numbers default to `Nat`. `Nat.Zero` and `Nat.S` work in matches, indices and universe levels. Exceeding the compiler’s 128-bit natural number limit leaves checking incomplete. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |

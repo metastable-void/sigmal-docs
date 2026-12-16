@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! The initial reader accepts ASCII bare names; quoted names accept Unicode.
+use crate::syntax::Literal;
 use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
 use core::ops::Range;
+use quoted::Quote;
 #[path = "lexer/comments.rs"]
 mod comments;
 #[path = "lexer/quoted.rs"]
@@ -16,8 +18,9 @@ pub(crate) struct Token {
     pub span: Range<usize>,
     pub kind: Kind,
 }
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug)]
 pub(crate) enum Kind {
+    Literal(Literal),
     Name,
     Number,
     Punct,
@@ -102,18 +105,34 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             i = source.offset;
             continue;
         }
-        let (kind, text) = if c == '`' {
+        let (kind, text) = if let Some((form, len)) = Quote::prefix(s) {
             let mut source = comments::Source {
-                chars: s.chars().map(Ok::<_, quoted::Error>).peekable(),
-                offset: i,
+                chars: s[len..].chars().map(Ok::<_, quoted::Error>).peekable(),
+                offset: i + len,
             };
-            source.take().unwrap();
-            let mut name = String::new();
-            source.quoted_name(|c| name.push(c)).map_err(|_| {
-                crate::Diagnostic::new(start..source.offset, "invalid or unterminated quoted name")
-            })?;
+            let mut bytes = Vec::new();
+            source
+                .quoted(form, |byte| bytes.push(byte))
+                .map_err(|error| {
+                    let message = match error {
+                        quoted::Error::InteriorNul => "interior NUL in C string",
+                        quoted::Error::NonAsciiByte => "non-ASCII character in byte string",
+                        quoted::Error::Escape => "invalid escape",
+                        _ => "unterminated quoted token",
+                    };
+                    crate::Diagnostic::new(start..source.offset, message)
+                })?;
             i = source.offset;
-            (Kind::Name, name)
+            // Only byte and C strings admit raw byte escapes.
+            match form {
+                Quote::Name => (Kind::Name, String::from_utf8(bytes).unwrap()),
+                Quote::Text => (
+                    Kind::Literal(Literal::Text(String::from_utf8(bytes).unwrap())),
+                    String::new(),
+                ),
+                Quote::Bytes => (Kind::Literal(Literal::Bytes(bytes)), String::new()),
+                Quote::C => (Kind::Literal(Literal::CString(bytes)), String::new()),
+            }
         } else {
             let (kind, n) = if s.starts_with("...") {
                 (Kind::Punct, 3)
@@ -212,6 +231,28 @@ mod boundary_tests {
         assert_eq!(tokens[2].span, 26..26);
     }
     #[test]
+    fn literal_prefixes_and_raw_bytes() {
+        let tokens = lex("b\"\\xff\\x00\" c\"é\r\n\" c\"\" \"é\" b::[n]::\"A\"").unwrap();
+        assert_eq!(
+            tokens[0].kind,
+            Kind::Literal(Literal::Bytes(alloc::vec![255, 0]))
+        );
+        assert_eq!(tokens[0].span, 0..11);
+        assert_eq!(
+            tokens[1].kind,
+            Kind::Literal(Literal::CString(alloc::vec![0xc3, 0xa9, 13, 10, 0]))
+        );
+        assert_eq!(tokens[1].span, 12..19);
+        assert_eq!(
+            tokens[2].kind,
+            Kind::Literal(Literal::CString(alloc::vec![0]))
+        );
+        assert_eq!(tokens[3].kind, Kind::Literal(Literal::Text("é".into())));
+        assert_eq!(tokens[4].text, "b");
+        assert_eq!(tokens[5].kind, Kind::Literal(Literal::Text("A".into())));
+    }
+
+    #[test]
     fn comment_fences_consume_or_fail() {
         assert_eq!(lex("::[ ]::: ignored ]::next").unwrap()[0].text, "next");
         assert!(lex("::[[ ]:: ]:::").is_err());
@@ -222,7 +263,7 @@ mod boundary_tests {
         let t = lex("[ ] [] -> ->> = == &@ &@@").unwrap();
         assert_eq!(
             t.iter()
-                .map(|x| (x.text.as_str(), x.kind))
+                .map(|x| (x.text.as_str(), x.kind.clone()))
                 .collect::<Vec<_>>(),
             [
                 ("[", Kind::Name),

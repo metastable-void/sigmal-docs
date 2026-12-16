@@ -369,7 +369,7 @@ impl Parser {
 
     fn starts_argument(&self, context: Context) -> bool {
         match self.token().kind {
-            Kind::Name | Kind::Number => true,
+            Kind::Name | Kind::Number | Kind::Literal(_) => true,
             Kind::Punct => match self.token().text.as_str() {
                 "{" => !context.match_header,
                 "(" | "&" | "$" | "#" | "@" | "^" | "&@" | "#@" | "_" => true,
@@ -508,7 +508,11 @@ impl Parser {
         if self.at("#@") || self.at("&@") || self.brace_form("@") || self.at("_") {
             return Err(self.unsupported("unsupported expression form"));
         }
-        let kind = if self.token().kind == Kind::Number {
+        let kind = if let Kind::Literal(value) = &self.token().kind {
+            let literal = Form::Literal(value.clone());
+            self.next += 1;
+            literal
+        } else if self.token().kind == Kind::Number {
             Form::Number(self.take_text())
         } else if is_name(self.token()) {
             Form::Var(self.take_text())

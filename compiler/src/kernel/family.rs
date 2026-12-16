@@ -224,7 +224,7 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Natural(_) | U32 | Word(_) | Builtin(_) => {}
+                Var | Atom | Literal(_) | Natural(_) | U32 | Word(_) | Builtin(_) => {}
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {

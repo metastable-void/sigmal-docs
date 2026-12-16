@@ -5,7 +5,7 @@
 mod family;
 pub use family::{Eliminator, FamilyDef};
 
-use crate::{Diagnostic, Limits, Result};
+use crate::{Diagnostic, Limits, Result, syntax::Literal};
 use alloc::boxed::Box;
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -72,6 +72,9 @@ pub enum Brand {
 #[derive(Clone, Debug)]
 pub enum Node {
     Var,
+    // Opaque constants compare by their arena slot, which survives substitution.
+    Atom,
+    Literal(Literal),
     Natural(u128),
     U32,
     Word(u32),
@@ -99,6 +102,13 @@ pub const UNIT_TYPE: Id = 4;
 pub const UNIT: Id = 5;
 pub const BOOL: Id = 7;
 pub const NAT: Id = 11;
+pub const SYM: Id = 12;
+pub const TEXT: Id = 13;
+pub const BYTE_STRING: Id = 14;
+pub const C_STRING: Id = 15;
+pub const TEXT_SYM: Id = 16;
+pub const NAT_SYM: Id = 17;
+pub const BYTES_SYM: Id = 18;
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
 const NAT_ZERO: usize = 1;
@@ -160,6 +170,17 @@ impl Kernel {
             constructors: alloc::vec![("S".into(), successor), ("Zero".into(), self_var)],
         })))?;
         assert_eq!(nat, NAT);
+        for id in [
+            SYM,
+            TEXT,
+            BYTE_STRING,
+            C_STRING,
+            TEXT_SYM,
+            NAT_SYM,
+            BYTES_SYM,
+        ] {
+            assert_eq!(k.put(Node::Atom)?, id);
+        }
         Ok(k)
     }
 
@@ -355,12 +376,18 @@ impl Kernel {
             return Ok(id);
         }
         let d = depth + 1;
-        let v = match self.get(id).clone() {
-            Node::Var | Node::Natural(_) | Node::Word(_) | Node::U32 | Node::Builtin(_) => {
+        let v = match *self.get(id) {
+            Node::Var
+            | Node::Atom
+            | Node::Literal(_)
+            | Node::Natural(_)
+            | Node::Word(_)
+            | Node::U32
+            | Node::Builtin(_) => {
                 return Ok(id);
             }
-            Node::Family(def) if def.brand.is_some() => return Ok(id),
-            Node::Family(def) => self.rebuild_family(def, map, d)?,
+            Node::Family(ref def) if def.brand.is_some() => return Ok(id),
+            Node::Family(ref def) => self.rebuild_family(def.clone(), map, d)?,
             Node::Constructor(family, index) => {
                 let family = self.rebuild(family, map, memo, d)?;
                 self.put(Node::Constructor(family, index))?
@@ -415,7 +442,8 @@ impl Kernel {
                 let b = self.rebuild(b, map, memo, d)?;
                 self.max(a, b)?
             }
-            Node::Row(mut row) => {
+            Node::Row(ref row) => {
+                let mut row = row.clone();
                 let mut inner = map.clone();
                 for f in &mut row {
                     f.ty = self.rewrite(f.ty, &inner, d)?;
@@ -425,13 +453,15 @@ impl Kernel {
                 }
                 self.put(Node::Row(row))?
             }
-            Node::Record(mut fields) => {
+            Node::Record(ref fields) => {
+                let mut fields = fields.clone();
                 for (_, value) in &mut fields {
                     *value = self.rebuild(*value, map, memo, d)?;
                 }
                 self.put(Node::Record(fields))?
             }
-            Node::Cases { subject, mut elim } => {
+            Node::Cases { subject, ref elim } => {
+                let mut elim = elim.clone();
                 let subject = self.rebuild(subject, map, memo, d)?;
                 if !elim.recursive
                     && let Some((index, fields)) = self.select_arm(subject)?
@@ -453,7 +483,8 @@ impl Kernel {
                     self.cases(subject, elim, d)?
                 }
             }
-            Node::Projection(obj, key) => {
+            Node::Projection(obj, ref key) => {
+                let key = key.clone();
                 let obj = self.rebuild(obj, map, memo, d)?;
                 self.project(obj, &key)?
             }
@@ -469,6 +500,11 @@ impl Kernel {
         }
         let d = depth + 1;
         use Node::*;
+        match (self.get(a), self.get(b)) {
+            (Literal(x), Literal(y)) => return Ok(x == y),
+            (Literal(_), _) | (_, Literal(_)) => return Ok(false),
+            _ => {}
+        }
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
             (Natural(x), Natural(y)) => x == y,
             (Family(x), Family(y)) => self.equal_families(&x, &y, d)?,

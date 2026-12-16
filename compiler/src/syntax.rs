@@ -14,8 +14,16 @@ pub(crate) struct Key {
     pub span: Range<usize>,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) enum Literal {
+    Text(String),
+    Bytes(Vec<u8>),
+    CString(Vec<u8>),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Form {
+    Literal(Literal),
     Var(String),
     Root(Key),
     Number(String),

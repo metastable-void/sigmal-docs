@@ -63,36 +63,38 @@ impl Checker<'_> {
         let value = match key {
             "machine" => self.machine()?,
             "std" => {
-                let mut fields = alloc::vec![
-                    (
-                        "Nat".into(),
-                        Item {
-                            value: NAT,
-                            ty: TYPE
-                        }
-                    ),
-                    (
-                        "Unit".into(),
-                        Item {
-                            value: UNIT_TYPE,
-                            ty: TYPE
-                        }
-                    ),
-                    (
-                        "unit".into(),
-                        Item {
-                            value: UNIT,
-                            ty: UNIT_TYPE
-                        }
-                    ),
-                    (
-                        "Bool".into(),
-                        Item {
-                            value: BOOL,
-                            ty: TYPE
-                        }
-                    ),
-                ];
+                let mut fields = Vec::new();
+                for (name, value) in [
+                    ("Nat", NAT),
+                    ("Unit", UNIT_TYPE),
+                    ("Bool", BOOL),
+                    ("Sym", SYM),
+                    ("Text", TEXT),
+                    ("ByteString", BYTE_STRING),
+                    ("CString", C_STRING),
+                ] {
+                    fields.push((name.into(), Item { value, ty: TYPE }));
+                }
+                fields.push((
+                    "unit".into(),
+                    Item {
+                        value: UNIT,
+                        ty: UNIT_TYPE,
+                    },
+                ));
+                for (name, value, domain) in [
+                    ("TextSym", TEXT_SYM, TEXT),
+                    ("NatSym", NAT_SYM, NAT),
+                    ("BytesSym", BYTES_SYM, BYTE_STRING),
+                ] {
+                    let var = self.kernel.put(Node::Var)?;
+                    let ty = self.kernel.put(Node::Pi {
+                        var,
+                        domain,
+                        result: SYM,
+                    })?;
+                    fields.push((name.into(), Item { value, ty }));
+                }
                 let prelude = self.record(fields.clone())?;
                 fields.push(("prelude".into(), prelude));
                 let core = self.record(fields)?;
@@ -248,6 +250,14 @@ impl Checker<'_> {
             return Ok(answer);
         }
         match &e.kind {
+            Form::Literal(literal) => Ok(Item {
+                value: self.kernel.put(Node::Literal(literal.clone()))?,
+                ty: match literal {
+                    Literal::Text(_) => TEXT,
+                    Literal::Bytes(_) => BYTE_STRING,
+                    Literal::CString(_) => C_STRING,
+                },
+            }),
             Form::Var(name) => env
                 .get(name)
                 .copied()
