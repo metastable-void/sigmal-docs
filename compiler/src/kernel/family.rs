@@ -247,6 +247,11 @@ impl Kernel {
     // slot hides it in the body but leaves the domain in scope.
     pub fn mentions(&mut self, term: Id, var: Id) -> Result<bool> {
         use Node::*;
+        if matches!(self.get(var), Var) {
+            self.spend(1)?;
+            return Ok(self.free[term].binary_search(&var).is_ok());
+        }
+        // A branch assumption can refer to a whole expression in the emitter.
         let mut seen = BTreeSet::new();
         let mut work = vec![term];
         while let Some(id) = work.pop() {

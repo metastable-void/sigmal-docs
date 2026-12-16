@@ -180,6 +180,8 @@ pub fn bool_index(value: bool) -> usize {
 #[derive(Debug, Clone)]
 pub struct Kernel {
     terms: Vec<Node>,
+    // One sorted set of free variable slots per immutable arena term.
+    free: Vec<Box<[Id]>>,
     max_nodes: usize,
     remaining: usize,
     // Only the closed, checked prelude definition can take this shortcut.
@@ -190,6 +192,7 @@ impl Kernel {
     pub fn new(limits: Limits) -> Result<Self> {
         let mut k = Self {
             terms: Vec::new(),
+            free: Vec::new(),
             max_nodes: limits.nodes,
             remaining: limits.steps,
             gcd: None,
@@ -287,6 +290,101 @@ impl Kernel {
         Ok(())
     }
 
+    // Every child already has its set. Charge for the slots we copy even
+    // when a binder hides them or two children have a common variable.
+    fn free_slots(&mut self, node: &Node) -> Result<Box<[Id]>> {
+        use Node::*;
+        let mut slots = Vec::new();
+        let mut add = |term: Id, bound: Option<Id>| -> Result<()> {
+            self.spend(self.free[term].len())?;
+            slots.extend(
+                self.free[term]
+                    .iter()
+                    .copied()
+                    .filter(|s| Some(*s) != bound),
+            );
+            Ok(())
+        };
+        match node {
+            Var => slots.push(self.terms.len()),
+            Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_) | Builtin(_) => {
+            }
+            Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
+            Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
+            Max(l, r) | App(l, r) | Binary(_, l, r) => {
+                add(*l, None)?;
+                add(*r, None)?;
+            }
+            Pi {
+                var,
+                domain,
+                result,
+            } => {
+                add(*domain, None)?;
+                add(*result, Some(*var))?;
+            }
+            Row(row) => {
+                let mut bound = BTreeSet::new();
+                for f in row {
+                    self.spend(self.free[f.ty].len())?;
+                    slots.extend(
+                        self.free[f.ty]
+                            .iter()
+                            .copied()
+                            .filter(|s| !bound.contains(s)),
+                    );
+                    bound.insert(f.var);
+                }
+            }
+            Record(fields) => {
+                for (_, v) in fields {
+                    add(*v, None)?
+                }
+            }
+            Cases { subject, elim } => {
+                add(elim.family, None)?;
+                add(*subject, None)?;
+                add(elim.motive, None)?;
+                for &arm in &elim.arms {
+                    add(arm, None)?
+                }
+            }
+            Family(def) => {
+                add(def.head_type, None)?;
+                for (_, sig) in &def.constructors {
+                    add(*sig, Some(def.self_var))?
+                }
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        Ok(slots.into_boxed_slice())
+    }
+
+    fn unaffected(&self, term: Id, key: Id) -> bool {
+        term < key
+            || matches!(self.get(key), Node::Var) && self.free[term].binary_search(&key).is_err()
+    }
+
+    // A dependent field can hold a large subtree independent of its siblings.
+    // Drop their substitutions before descending into the next row or arrow.
+    // Emission can replace a whole expression, so keep non-variable keys.
+    fn restrict(&mut self, term: Id, map: &Substitution) -> Result<Option<Substitution>> {
+        if !matches!(self.get(term), Node::Row(_) | Node::Pi { .. }) {
+            return Ok(None);
+        }
+        self.spend(map.len())?;
+        let keep = |k: Id| !self.unaffected(term, k);
+        if map.keys().all(|&k| keep(k)) {
+            return Ok(None);
+        }
+        Ok(Some(Substitution::new(
+            map.iter()
+                .filter_map(|(&k, &v)| keep(k).then_some((k, v)))
+                .collect(),
+        )))
+    }
+
     pub fn put(&mut self, node: Node) -> Result<Id> {
         debug_assert!(!matches!(node, Node::Constructor(NAT, NAT_ZERO)));
         debug_assert!(!matches!(node, Node::Next(x) if matches!(self.get(x), Node::Natural(_))));
@@ -303,6 +401,9 @@ impl Kernel {
             return Err(Diagnostic::new(0..0, "duplicate record key"));
         }
         let id = self.terms.len();
+        debug_assert_eq!(self.free.len(), id);
+        let free = self.free_slots(&node)?;
+        self.free.push(free);
         self.terms.push(node);
         Ok(id)
     }
@@ -559,31 +660,64 @@ impl Kernel {
     }
 
     pub fn field_type(&mut self, row: &[Field], obj: Id, key: &Symbol, depth: usize) -> Result<Id> {
-        let mut mapping = BTreeMap::new();
-        for field in row {
+        for (i, field) in row.iter().enumerate() {
             self.step(0)?;
             if &field.name == key {
-                return self.rewrite(field.ty, &mapping, depth);
+                return self.open_field(row, obj, i, depth, &mut BTreeMap::new());
             }
-            mapping.insert(field.var, self.project(obj, &field.name)?);
         }
         Err(Diagnostic::new(0..0, alloc::format!("unknown field {key}")))
     }
 
+    fn open_field(
+        &mut self,
+        row: &[Field],
+        obj: Id,
+        index: usize,
+        depth: usize,
+        projections: &mut BTreeMap<Symbol, Id>,
+    ) -> Result<Id> {
+        let ty = row[index].ty;
+        if self.free[ty].is_empty() {
+            return Ok(ty);
+        }
+        self.spend(index)?;
+        let mut mapping = BTreeMap::new();
+        for earlier in &row[..index] {
+            if self.unaffected(ty, earlier.var) {
+                continue;
+            }
+            let projection = if let Some(&value) = projections.get(&earlier.name) {
+                value
+            } else {
+                let value = self.project(obj, &earlier.name)?;
+                projections.insert(earlier.name.clone(), value);
+                value
+            };
+            mapping.insert(earlier.var, projection);
+        }
+        if mapping.is_empty() {
+            Ok(ty)
+        } else {
+            self.rewrite(ty, &mapping, depth)
+        }
+    }
+
     pub fn replace(&mut self, body: Id, var: Id, arg: Id, depth: usize) -> Result<Id> {
-        if body < var {
+        if self.unaffected(body, var) {
             return Ok(body);
         }
         self.rewrite(body, &BTreeMap::from([(var, arg)]), depth)
     }
 
-    // Sibling matches can share a continuation even when their pattern
-    // variables differ. Check the changed keys only on a cross-arm hit.
+    // Match arms, field types and function results can share subterms.
+    // Reuse one across scopes only if the changed bindings cannot affect it.
     fn cached(&mut self, term: Id, map: &Substitution, memo: &RewriteMemo) -> Result<Option<Id>> {
         let Some((old, value)) = memo.get(&term) else {
             return Ok(None);
         };
         if !Substitution::ptr_eq(old, map) {
+            self.spend(old.len() + map.len())?;
             for &key in old.keys().chain(map.keys()) {
                 if old.get(&key) != map.get(&key) && self.mentions(term, key)? {
                     return Ok(None);
@@ -623,6 +757,7 @@ impl Kernel {
             Domain(Id),
             Product(Id, Option<Id>, Id),
             Field(Id, Vec<(Symbol, Id)>, usize),
+            Row(Id, Vec<Field>, usize, Substitution),
             Part(Id, Id, Box<Eliminator>, usize),
             Reduce(Id, Box<Reduction>),
             Answer(Id, Box<Reduction>),
@@ -636,6 +771,12 @@ impl Kernel {
             let mut affected = core::mem::take(&mut known_free);
             let level = depth + usize::from(!pending.is_empty());
             self.step(level)?;
+            if map.first_key_value().is_some_and(|(&min, _)| min < term)
+                && let Some(smaller) = self.restrict(term, &map)?
+            {
+                pending.push(Pending::Restore(map, None));
+                map = smaller;
+            }
             let mut value = if let Some(&v) = map.get(&term) {
                 v
             } else if let Some(v) = self.cached(term, &map, memo)? {
@@ -665,6 +806,15 @@ impl Kernel {
                         pending.push(Pending::Subject(term, elim.recursive));
                         term = subject;
                         continue;
+                    }
+                    Node::Row(ref fields) => {
+                        if let Some(first) = fields.first() {
+                            let next = first.ty;
+                            pending.push(Pending::Row(term, fields.clone(), 0, map.clone()));
+                            term = next;
+                            continue;
+                        }
+                        term
                     }
                     Node::Record(ref fields) => {
                         if let Some(&(_, first)) = fields.first() {
@@ -793,20 +943,16 @@ impl Kernel {
                         parent
                     }
                     Pending::Domain(parent) => {
-                        // Only the result is under the binder. A fresh slot
-                        // avoids capture, but changes the substitution only
-                        // for a dependent result. In T -> T, both occurrences
-                        // can use the same rewritten T.
+                        // Only the result is under the binder. Keep the cache
+                        // so both occurrences of T in (x : T) -> G T x can
+                        // reuse the rewritten domain.
                         let Node::Pi { var, result, .. } = *self.get(parent) else {
                             unreachable!()
                         };
-                        if self.mentions(result, var)? {
-                            let fresh = self.put(Node::Var)?;
-                            let mut inner = (*map).clone();
-                            inner.insert(var, fresh);
+                        if let Some((fresh, inner)) = self.rename_binder(var, &map)? {
                             pending.push(Pending::Product(parent, Some(fresh), value));
-                            pending.push(Pending::Restore(map, Some(core::mem::take(memo))));
-                            map = Substitution::new(inner);
+                            pending.push(Pending::Restore(map, None));
+                            map = inner;
                         } else {
                             pending.push(Pending::Product(parent, None, value));
                         }
@@ -820,18 +966,44 @@ impl Kernel {
                         {
                             value = parent;
                         } else {
-                            // Allocate an unused slot last. Its ID then proves
-                            // absence in the result in one step.
-                            let var = match fresh {
-                                Some(var) => var,
-                                None => self.put(Node::Var)?,
+                            let Node::Pi { var, .. } = *self.get(parent) else {
+                                unreachable!()
                             };
+                            let var = fresh.unwrap_or(var);
                             value = self.put(Node::Pi {
                                 var,
                                 domain,
                                 result: value,
                             })?;
                         }
+                        parent
+                    }
+                    Pending::Row(parent, mut row, index, outer) => {
+                        row[index].ty = value;
+                        if index + 1 < row.len() {
+                            if let Some((fresh, inner)) =
+                                self.rename_binder(row[index].var, &map)?
+                            {
+                                row[index].var = fresh;
+                                map = inner;
+                            }
+                            term = row[index + 1].ty;
+                            pending.push(Pending::Row(parent, row, index + 1, outer));
+                            break;
+                        }
+                        map = outer;
+                        let Node::Row(original) = self.get(parent) else {
+                            unreachable!()
+                        };
+                        value = if row
+                            .iter()
+                            .zip(original)
+                            .all(|(a, b)| a.ty == b.ty && a.var == b.var)
+                        {
+                            parent
+                        } else {
+                            self.put(Node::Row(row))?
+                        };
                         parent
                     }
                     Pending::Field(parent, mut fields, index) => {
@@ -841,7 +1013,14 @@ impl Kernel {
                             pending.push(Pending::Field(parent, fields, index + 1));
                             break;
                         }
-                        value = self.put(Node::Record(fields))?;
+                        let Node::Record(original) = self.get(parent) else {
+                            unreachable!()
+                        };
+                        value = if fields.iter().zip(original).all(|(a, b)| a.1 == b.1) {
+                            parent
+                        } else {
+                            self.put(Node::Record(fields))?
+                        };
                         parent
                     }
                     Pending::Part(parent, subject, mut elim, index) => {
@@ -897,7 +1076,7 @@ impl Kernel {
         }
     }
 
-    // Shadowing or capture requires a fresh slot and a private cache.
+    // Reuse the slot unless it shadows a key or would capture a replacement.
     fn rename_binder(&mut self, var: Id, map: &Substitution) -> Result<Option<(Id, Substitution)>> {
         let mut rename = map.contains_key(&var);
         for &arg in map.values() {
@@ -910,6 +1089,7 @@ impl Kernel {
             return Ok(None);
         }
         let fresh = self.put(Node::Var)?;
+        self.spend(map.len())?;
         let mut inner = (**map).clone();
         inner.insert(var, fresh);
         Ok(Some((fresh, Substitution::new(inner))))
@@ -942,6 +1122,7 @@ impl Kernel {
                 self.put(Node::Constructor(family, index))?
             }
             Node::Pi { .. }
+            | Node::Row(..)
             | Node::Lam { .. }
             | Node::Record(..)
             | Node::Bound(..)
@@ -955,17 +1136,6 @@ impl Kernel {
                 let n = self.rebuild(n, map, memo, d)?;
                 self.put(Node::Sort(n))?
             }
-            Node::Row(ref row) => {
-                let mut row = row.clone();
-                let mut inner = (**map).clone();
-                for f in &mut row {
-                    f.ty = self.rewrite(f.ty, &inner, d)?;
-                    let var = self.put(Node::Var)?;
-                    inner.insert(f.var, var);
-                    f.var = var;
-                }
-                self.put(Node::Row(row))?
-            }
         };
         memo.insert(id, (map.clone(), v));
         Ok(v)
@@ -977,8 +1147,46 @@ impl Kernel {
     pub fn equal(&mut self, a: Id, b: Id, depth: usize) -> Result<bool> {
         let mut pending = Vec::new();
         let mut seen = BTreeSet::new();
-        let mut next = Some((a, b, depth));
-        while let Some((left, right, depth)) = next {
+        struct Fields {
+            left: Vec<Field>,
+            right: Vec<Field>,
+            positions: Vec<(usize, usize)>,
+            receiver: Id,
+            projections: BTreeMap<Symbol, Id>,
+        }
+        enum Task {
+            Terms(Id, Id, usize),
+            Fields(Box<Fields>, usize),
+        }
+
+        let mut next = Some(Task::Terms(a, b, depth));
+        while let Some(task) = next {
+            let (left, right, depth) = match task {
+                Task::Terms(x, y, d) => (x, y, d),
+                Task::Fields(mut pair, d) => {
+                    // Open only the next field, in the left declaration's
+                    // order. A mismatch makes the remaining fields irrelevant.
+                    let (i, j) = pair.positions.pop().unwrap();
+                    let x = self.open_field(
+                        &pair.left,
+                        pair.receiver,
+                        i,
+                        d + 1,
+                        &mut pair.projections,
+                    )?;
+                    let y = self.open_field(
+                        &pair.right,
+                        pair.receiver,
+                        j,
+                        d + 1,
+                        &mut pair.projections,
+                    )?;
+                    if !pair.positions.is_empty() {
+                        pending.push(Task::Fields(pair, d));
+                    }
+                    (x, y, d)
+                }
+            };
             self.step(depth)?;
             if left != right && seen.insert((left, right)) {
                 let d = depth + 1;
@@ -987,10 +1195,20 @@ impl Kernel {
                 // Structural descent uses the worklist. Unfolding code
                 // still consumes depth even if it exposes another match.
                 let level = if (a, b) == (left, right) { depth } else { d };
+                // Charge for indexing keys even if the first comparison fails.
+                match (self.get(a), self.get(b)) {
+                    (Node::Row(xs), Node::Row(ys)) if xs.len() == ys.len() => {
+                        self.spend(xs.len())?
+                    }
+                    (Node::Record(xs), Node::Record(ys)) if xs.len() == ys.len() => {
+                        self.spend(xs.len())?
+                    }
+                    _ => {}
+                }
                 match (self.get(a), self.get(b)) {
                     (Node::Lam { var: x, body: u }, Node::Lam { var: y, body: v }) => {
                         let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
-                        pending.push((u, v, level));
+                        pending.push(Task::Terms(u, v, level));
                     }
                     (
                         Node::Pi {
@@ -1004,28 +1222,69 @@ impl Kernel {
                             result: v,
                         },
                     ) => {
-                        let domains = (*s, *t, level);
+                        let domains = Task::Terms(*s, *t, level);
                         let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
-                        pending.push((u, v, level));
+                        pending.push(Task::Terms(u, v, level));
                         pending.push(domains);
                     }
                     (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
-                        pending.push((*x, *y, level));
-                        pending.push((*u, *v, level));
+                        pending.push(Task::Terms(*x, *y, level));
+                        pending.push(Task::Terms(*u, *v, level));
                     }
-                    (Node::Next(u), Node::Next(v)) => pending.push((*u, *v, level)),
+                    (Node::Next(u), Node::Next(v)) => pending.push(Task::Terms(*u, *v, level)),
+                    (Node::Row(xs), Node::Row(ys)) => {
+                        if xs.len() != ys.len() {
+                            return Ok(false);
+                        }
+                        let keys: BTreeMap<_, _> =
+                            ys.iter().enumerate().map(|(i, y)| (&y.name, i)).collect();
+                        let dependent = xs.iter().chain(ys).any(|f| !self.free[f.ty].is_empty());
+                        let mut positions = Vec::new();
+                        for (i, x) in xs.iter().enumerate().rev() {
+                            let Some(&j) = keys.get(&x.name) else {
+                                return Ok(false);
+                            };
+                            if dependent {
+                                positions.push((i, j));
+                            } else {
+                                pending.push(Task::Terms(x.ty, ys[j].ty, level));
+                            }
+                        }
+                        if dependent {
+                            let pair = Fields {
+                                left: xs.clone(),
+                                right: ys.clone(),
+                                positions,
+                                receiver: self.put(Node::Var)?,
+                                projections: BTreeMap::new(),
+                            };
+                            pending.push(Task::Fields(Box::new(pair), level));
+                        }
+                    }
+                    (Node::Record(xs), Node::Record(ys)) => {
+                        if xs.len() != ys.len() {
+                            return Ok(false);
+                        }
+                        let values: BTreeMap<_, _> = ys.iter().map(|(k, v)| (k, *v)).collect();
+                        for (key, x) in xs.iter().rev() {
+                            let Some(&y) = values.get(key) else {
+                                return Ok(false);
+                            };
+                            pending.push(Task::Terms(*x, y, level));
+                        }
+                    }
                     (Node::Projection(u, x), Node::Projection(v, y)) => {
                         if x != y {
                             return Ok(false);
                         }
-                        pending.push((*u, *v, level));
+                        pending.push(Task::Terms(*u, *v, level));
                     }
                     (Node::Binary(p, u, x), Node::Binary(q, v, y)) => {
                         if p != q {
                             return Ok(false);
                         }
-                        pending.push((*x, *y, level));
-                        pending.push((*u, *v, level));
+                        pending.push(Task::Terms(*x, *y, level));
+                        pending.push(Task::Terms(*u, *v, level));
                     }
                     (
                         Node::Cases {
@@ -1041,11 +1300,11 @@ impl Kernel {
                             return Ok(false);
                         }
                         for (&u, &v) in l.arms.iter().zip(&r.arms).rev() {
-                            pending.push((u, v, level));
+                            pending.push(Task::Terms(u, v, level));
                         }
-                        pending.push((l.motive, r.motive, level));
-                        pending.push((*x, *y, level));
-                        pending.push((l.family, r.family, level));
+                        pending.push(Task::Terms(l.motive, r.motive, level));
+                        pending.push(Task::Terms(*x, *y, level));
+                        pending.push(Task::Terms(l.family, r.family, level));
                     }
                     _ => {
                         if !self.equal_other(a, b, d)? {
@@ -1096,6 +1355,8 @@ impl Kernel {
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
             (Lam { .. }, Lam { .. })
             | (Pi { .. }, Pi { .. })
+            | (Row(..), Row(..))
+            | (Record(..), Record(..))
             | (App(..), App(..))
             | (Max(..), Max(..))
             | (Next(_), Next(_))
@@ -1112,31 +1373,6 @@ impl Kernel {
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) => self.equal(x, y, d)?,
             (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,
-            (Row(xs), Row(ys)) if xs.len() == ys.len() => {
-                let receiver = self.put(Var)?;
-                for x in &xs {
-                    if !ys.iter().any(|y| y.name == x.name) {
-                        return Ok(false);
-                    }
-                    let t = self.field_type(&xs, receiver, &x.name, d)?;
-                    let u = self.field_type(&ys, receiver, &x.name, d)?;
-                    if !self.equal(t, u, d)? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
-            (Record(xs), Record(ys)) if xs.len() == ys.len() => {
-                for (key, x) in xs {
-                    let Some((_, y)) = ys.iter().find(|(k, _)| *k == key) else {
-                        return Ok(false);
-                    };
-                    if !self.equal(x, *y, d)? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
             _ => false,
         })
     }
@@ -1419,6 +1655,91 @@ mod tests {
         assert!(k.equal(term, renamed, 0)?);
         assert!(!k.equal(term, wrong_domain, 0)?);
         assert!(!k.equal(term, captured, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn earlier_record_slots_shadow_substitutions_without_capturing_free_arguments() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let z = k.put(Node::Var)?;
+        let result = k.put(Node::App(x, y))?;
+        let mut fields = alloc::vec![Field {
+            name: "a".into(),
+            var: y,
+            ty: y
+        }];
+        fields.push(Field {
+            name: "b".into(),
+            var: z,
+            ty: result,
+        });
+        let row = k.put(Node::Row(fields))?;
+        let term = k.rewrite(row, &BTreeMap::from([(x, y), (y, NAT)]), 0)?;
+        let Node::Row(fields) = k.get(term) else {
+            panic!("expected a row")
+        };
+        assert_eq!(fields[0].ty, NAT);
+        assert_ne!(fields[0].var, y);
+        assert!(matches!(*k.get(fields[1].ty), Node::App(f, t) if f == y && t == fields[0].var));
+        assert!(k.mentions(term, y)?);
+        Ok(())
+    }
+
+    #[test]
+    fn expression_replacements_survive_rows_and_products() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let sum = k.binary(Op::Add, x, y)?;
+        let arrow = k.put(Node::Pi {
+            var: y,
+            domain: NAT,
+            result: sum,
+        })?;
+        let row = k.put(Node::Row(alloc::vec![Field {
+            name: "f".into(),
+            var: x,
+            ty: arrow,
+        }]))?;
+        let result = k.replace(row, sum, ZERO, 0)?;
+        let Node::Row(fields) = k.get(result) else {
+            panic!("expected a row")
+        };
+        assert!(matches!(k.get(fields[0].ty), Node::Pi { result: ZERO, .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_mismatch_precedes_opening_a_later_dependent_type() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let mut row = |ty| -> Result<Id> {
+            let a = k.put(Node::Var)?;
+            let x = k.put(Node::Var)?;
+            let item = k.put(Node::Var)?;
+            let mut fields = alloc::vec![Field {
+                name: "tag".into(),
+                var: x,
+                ty
+            }];
+            fields.push(Field {
+                name: "A".into(),
+                var: a,
+                ty: TYPE,
+            });
+            fields.push(Field {
+                name: "item".into(),
+                var: item,
+                ty: a,
+            });
+            k.put(Node::Row(fields))
+        };
+        let left = row(NAT)?;
+        let right = row(BOOL)?;
+        // There is room for a receiver but no projection.
+        k.max_nodes = k.terms.len() + 1;
+        assert!(!k.equal(left, right, 0)?);
         Ok(())
     }
 
@@ -1708,9 +2029,10 @@ mod tests {
             ]))
             .is_err()
         );
+        let var = k.put(Node::Var)?;
         let f = Field {
             name: "a".into(),
-            var: k.put(Node::Var)?,
+            var,
             ty: NAT,
         };
         assert!(k.put(Node::Row(alloc::vec![f.clone(), f])).is_err());

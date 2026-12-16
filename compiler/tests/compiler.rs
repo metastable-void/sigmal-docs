@@ -150,6 +150,83 @@ fn records_bind_in_order_but_compare_by_key() {
 }
 
 #[test]
+fn reordering_after_specialization_preserves_the_selected_word() {
+    let f = check(
+        r"&{ U32; U8; lowByte; widen; wrapSub; } = .machine;
+        Row = \ (F : U8 -> $ { 0 }) -> $ { 0 } = &{ n : U8; item : F n; };
+        fixed = \ (ignored : U8) -> $ { 0 } = U32;
+        Pair = &{ item : U32; n : U8; };
+        up = \ (x : Row fixed) -> Pair = x;
+        down = \ (x : Pair) -> Row fixed = x;
+        \ (a : U32) (b : U32) -> U32 = {
+            p = up (&{ n = lowByte a; item = b; });
+            wrapSub (widen p.n) (down p).item
+        }",
+    );
+    let direct = check(
+        r"&{ U32; lowByte; widen; wrapSub; } = .machine;
+        \ (a : U32) (b : U32) -> U32 = wrapSub (widen (lowByte a)) b",
+    );
+    assert_eq!(
+        f.llvm_ir("pick", 2).unwrap(),
+        direct.llvm_ir("pick", 2).unwrap()
+    );
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        assert_eq!(
+            f.link("pick", 2, target).unwrap(),
+            direct.link("pick", 2, target).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_record_dependency_can_disappear_after_specialization() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        Row = \ (F : Nat -> $ { 0 }) -> $ { 0 } = &{ n : Nat; item : F n; };
+        fixed = \ (ignored : Nat) -> $ { 0 } = Nat;
+        Pair = &{ item : Nat; n : Nat; };
+        up = \ (x : Row fixed) -> Pair = x;
+        down = \ (x : Pair) -> Row fixed = x;
+        (down (up (&{ n = 5; item = 7; }))).item";
+    assert_eq!(check(source).as_nat(), Some(7));
+}
+
+#[test]
+fn nested_applications_of_one_record_family_keep_their_binders_distinct() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        Pack = \ (T : $ { 0 }) (F : T -> $ { 0 }) -> $ { 0 } = &{ x : T; tag : Nat; y : F x; };
+        Twin = \ (U : $ { 0 }) (H : U -> $ { 0 }) -> $ { 0 } = &{ tag : Nat; x : U; y : H x; };
+        Op = Nat -> Nat -> $ { 0 };
+        L = \ (G : Op) -> $ { 0 } = Pack Nat (\ (v : Nat) -> $ { 0 } = Pack Nat (\ (m : Nat) -> $ { 0 } = G v m));
+        R = \ (G : Op) -> $ { 0 } = Twin Nat (\ (a : Nat) -> $ { 0 } = Twin Nat (\ (b : Nat) -> $ { 0 } = G a b));
+        \ (G : Op) (x : L G) -> R G = x";
+    check(source);
+    for body in ["G b a", "G b b", "G a a"] {
+        rejects(&source.replace("G a b", body));
+    }
+}
+
+#[test]
+fn nested_records_use_distinct_receivers_for_the_same_field_key() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        Family = Nat -> Nat -> $ { 0 };
+        L = \ (F : Family) -> $ { 0 } = &{
+            a : Nat;
+            inner : { outer = a; &{ a : Nat; c : F outer a; } };
+        };
+        R = \ (F : Family) -> $ { 0 } = &{
+            a : Nat;
+            inner : { saved = a; &{ a : Nat; c : F saved a; } };
+        };
+        \ (F : Family) (x : L F) -> R F = x";
+    check(source);
+    for body in ["F a saved", "F a a", "F saved saved"] {
+        rejects(&source.replace("F saved a", body));
+    }
+}
+
+#[test]
 fn higher_order_calls_specialize_for_the_requested_export() {
     let c = Compiler::new();
     let unit = c.check(ANSWER).unwrap();

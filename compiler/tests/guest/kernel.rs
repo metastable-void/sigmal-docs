@@ -104,6 +104,11 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
     compiler.check(example!("shared-arrows")).unwrap();
     write(0xe9, b"Checked 4096 levels of shared function types\n");
+    compiler.check(example!("shared-records")).unwrap();
+    write(
+        0xe9,
+        b"Proved equality of reordered records at 4096 levels\n",
+    );
     compiler.check(example!("deep-vector")).unwrap();
     write(
         0xe9,

@@ -153,9 +153,29 @@ Here `Deep` builds 4,096 layers before the caller supplies `Nat`. The result ann
 
 The checker can keep one copy of `T` for the input and result of `T -> T`. During substitution it reuses the rewritten input. During comparison it remembers which pairs of types it has already visited. For a dependent type such as `\ (n : Nat) -> Vec Nat n`, the parameter binds `n` only in the result. The checker can compare that result with `Vec Nat m` under a parameter named `m` by giving both parameters the same fresh name.
 
-A [second test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/recursion.rs) builds a chain of 4,096 arrows of the form `Nat -> T`. Each time the checker rewrites an independent result `T`, it can allocate the unused parameter’s slot afterwards. The result can only mention earlier slots. This lets the checker skip scanning the remaining chain for that parameter on the next substitution.
+The [tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/recursion.rs) also build `\ (x : T) -> G T x` repeatedly. The checker can reuse `T` in the result because binding `x` leaves `T` unchanged. It must still track which `x` the result uses.
 
-For a record type, the checker still rebuilds each field type separately. Replace `Layer A k -> Layer A k` with `&{ left : Layer A k; right : Layer A k; }` and change both lengths to `16`. Each field type gets its own substitution cache, so the checker exhausts its default term budget while substituting `Nat` for `A`.
+Another test builds a chain of 4,096 arrows of the form `Nat -> T`. Each term records which variables occur free in it. The checker can tell that the unused parameter is absent from `T` without scanning the rest of the chain. It reuses a parameter’s slot unless it would shadow a substitution or capture a variable in a replacement.
+
+### Comparing shared records by key
+
+Each node in this tree stores the same subtree under `left` and `right`. The two builders write the fields in opposite orders. Both trees have 4,096 levels, and every leaf is `7`.
+
+```sigmal
+{{#include ../examples/shared-records.sigmal}}
+```
+
+```sh
+target/release/sigmalc check < book/src/examples/shared-records.sigmal
+```
+
+First the checker substitutes `Nat` for `A` in `Deep`. Both fields use the same type, so it reuses the result of the first substitution. Then it checks that `y` has type `T` by pairing fields with the same key. The proof `Eq.Refl T x` checks because the two values also agree at every key. Change just one builder’s leaf to `6` and the types still agree, but the proof fails.
+
+The checker remembers each pair of types or values it has compared. At one level it compares the two left children. The right children lead to the same pair, so it can skip a second traversal. This lets it check the proof without visiting all 2<sup>4096</sup> leaf positions.
+
+For a [dependent record](core/kernel-records.md#comparing-declarations-through-a-fresh-receiver), the checker tracks which earlier fields a type uses. If `x : P i` follows `i : Nat` and `j : Nat`, exchanging `i` and `j` keeps the reference to `i`. Changing `x` to `P j` fails when `P` is an unknown function. Both declarations use the same fresh receiver for the comparison. A nested pair gets its own receiver, so an inner `i` stays distinct from an outer `i`.
+
+The distinction also matters when both children have type `P i -> T`. Opening the field replaces `i` in `P i` with a projection. If `T` is a whole tree that uses only `P`, the checker leaves it intact. Rebuilding that tree separately for each child would double the work at each level.
 
 ## Looking up a vector element
 
@@ -1195,7 +1215,9 @@ sh compiler/check-guest.sh
 
 The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
-The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request. It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
+The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps, [proves equality of two trees](#comparing-shared-records-by-key) of the same depth and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request.
+
+It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
@@ -1269,7 +1291,7 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Substitution also walks record values one field at a time. The checker can still reach its depth limit when comparing nested records or unfolding other computations.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 
 The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It computes each child’s answer even when a branch ignores that answer. A large input can therefore exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
 

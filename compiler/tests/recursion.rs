@@ -306,6 +306,81 @@ fn repeated_substitution_does_not_rescan_each_function_result() {
 }
 
 #[test]
+fn reordered_record_types_and_values_share_their_children() {
+    let source = include_str!("../../book/src/examples/shared-records.sigmal");
+    Compiler::new().check(source.as_bytes()).unwrap();
+    reject(&source.replacen("Zero => 7;", "Zero => 6;", 1));
+    reject(&source.replace("mirror 4096", "mirror 4095"));
+    reject(&source.replace("Deep Nat", "Deep (.std.core.Bool)"));
+    reject(&source.replace("right : Reordered k", "other : Reordered k"));
+}
+
+#[test]
+fn a_dependent_field_can_precede_or_follow_an_independent_subtree() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+
+        Tree = \ (P : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+            Zero => Nat;
+            S(k) => &{ left : Tree P k; right : Tree P k; i : Nat; j : Nat; x : P i; };
+        };
+
+        Other = \ (Q : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+            Zero => Nat;
+            S(k) => &{ j : Nat; i : Nat; x : Q i; right : Other Q k; left : Other Q k; };
+        };
+
+        Deep = \ (A : Nat -> $ { 0 }) -> $ { 0 } = Other A 4096;
+        same = \ (P : Nat -> $ { 0 }) (x : Deep P) -> Tree P 4096 = x;
+        same";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let reversed = source
+        .replace("Other A 4096", "Tree A 4096")
+        .replace("Tree P 4096", "Other P 4096");
+    Compiler::new().check(reversed.as_bytes()).unwrap();
+    reject(&source.replace("Q i", "Q j"));
+    reject(&reversed.replace("Q i", "Q j"));
+}
+
+#[test]
+fn a_subtree_shared_only_through_dependent_functions_is_compared_once() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        Tree = \ (P : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+            Zero => Nat;
+            S(k) => &{ i : Nat; left : P i -> Tree P k; right : P i -> Tree P k; };
+        };
+        Other = \ (Q : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+            Zero => Nat;
+            S(k) => &{ i : Nat; right : Q i -> Other Q k; left : Q i -> Other Q k; };
+        };
+        Deep = \ (A : Nat -> $ { 0 }) -> $ { 0 } = Tree A 4096;
+        same = \ (P : Nat -> $ { 0 }) (x : Deep P) -> Other P 4096 = x;
+        same";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    reject(&source.replace("Other P 4096", "Other P 4095"));
+}
+
+#[test]
+fn dependent_fields_and_function_results_can_share_their_input_type() {
+    let source = r"&{ Nat; } = .std.core.prelude;
+        Op = \ (A : $ { 0 }) -> A -> $ { 0 };
+        Layer = \ (G : Op) (B : $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
+            Zero => B;
+            S(k) => STEP;
+        };
+        Deep = \ (G : Op) (A : $ { 0 }) -> $ { 0 } = Layer G A 4096;
+        same = \ (G : Op) (H : Op) (x : Deep G Nat) -> Layer G Nat 4096 = x;
+        same";
+    for step in [
+        "&{ left : Layer G B k; right : G (Layer G B k) left; }",
+        r"\ (left : Layer G B k) -> G (Layer G B k) left",
+    ] {
+        let source = source.replace("STEP", step);
+        Compiler::new().check(source.as_bytes()).unwrap();
+        reject(&source.replace("Deep G Nat", "Deep H Nat"));
+    }
+}
+
+#[test]
 fn a_late_tail_substitutes_under_each_reply_function() {
     let source = r"N = .std.core.Nat;
         T = #{ Done; Ask(f : N -> T); };
