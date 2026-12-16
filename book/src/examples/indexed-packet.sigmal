@@ -1,0 +1,17 @@
+&{ Nat; Bool; } = .std.core.prelude;
+&{ ... } = .machine;
+&{ Entry; storedLength; } = .entries;
+Vec = .vector;
+Frame = &{ n : Nat; payload : Entry Bool.True (Nat.S n); };
+nil = Vec.Nil Nat;
+
+\ (x : U32) -> U32 = {
+    frame : Frame = ^ ltWord x 512 {
+        True => &{ n = 0; payload = Entry.More 0 nil; };
+        False => &{ n = 1; payload = Entry.More 1 (Vec.Cons Nat 0 0 nil); };
+    };
+    ^ storedLength frame.n frame.payload {
+        Zero => widen (lowByte x);
+        S(_) => wrapAdd 1 x;
+    }
+}

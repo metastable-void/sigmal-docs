@@ -1,0 +1,18 @@
+&{ Nat; Bool; } = .std.core.prelude;
+S = Nat.S;
+Vec = .vector;
+
+Pick = \ (b : Bool) -> $ { 0 } = ^ b {
+    True => Nat;
+    False => Bool;
+};
+Entry = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
+    Flag : \ (v : Bool) -> Entry Bool.False v;
+    Zero : Entry Bool.True 0;
+    More : \ (k : Nat) (xs : Vec Nat k) -> Entry Bool.True (S k);
+};
+readMore = \ (n : Nat) (t : Entry Bool.True (S n)) -> Vec Nat n = ^ t {
+    More(k, xs) => xs;
+};
+storedLength = \ (n : Nat) (t : Entry Bool.True (S n)) -> Nat = { More(k, _) = t; k };
+&{ Entry = Entry; readMore = readMore; storedLength = storedLength; }

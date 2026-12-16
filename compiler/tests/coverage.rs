@@ -18,7 +18,10 @@ fn compiler() -> Compiler {
 }
 
 fn reject(source: &str) {
-    let e = compiler().check(source.as_bytes()).unwrap_err();
+    let e = compiler()
+        .check(source.as_bytes())
+        .err()
+        .unwrap_or_else(|| panic!("unexpected acceptance of {source}"));
     assert_eq!(e.kind, ErrorKind::Invalid, "{source}\n{e}");
     assert!(
         e.span.end > e.span.start && e.span.end <= source.len(),
@@ -192,7 +195,7 @@ fn disagreement_is_proved_in_both_directions_and_in_a_fresh_scope() {
 fn coverage_respects_the_carrier_the_expected_type_and_field_scope() {
     for body in [
         r"B = .std.core.Bool;
-          D = \ (n : N) (b : B) -> $ { 0 } = #{ Left : D 0 B.True; Right : D 1 B.False; };
+          D = \ (n : N) (b : B) -> $ { 0 } = #{ Left : D 0 B.True; Right : D 0 B.True; };
           \ (x : D 0 B.True) -> N = ^ x { Left => 1; }",
         r"W = \ (n : .machine.U32) -> $ { 0 } = #{ A : W 0; B : W 1; }; \ (x : W 0) -> N = ^ x { A => 0; }",
         r"\ (f : N -> N) (p : Eq N (S (f 0)) (S (f 1))) -> N = ^ p {}",
@@ -214,4 +217,271 @@ fn a_fixed_index_does_not_turn_a_match_into_a_recursive_fold() {
     let e = compiler().check(src).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Unsupported);
     assert!(e.message.contains("recursive calls"));
+}
+
+const ENTRY: &str = include_str!("../../book/src/examples/indexed-entry.sigmal");
+const REPEATED: &str = include_str!("../../book/src/examples/repeated-index.sigmal");
+
+#[test]
+fn dependent_indices_keep_the_payload_and_length() {
+    let mut c = compiler();
+    c.add_unit("entries", ENTRY.as_bytes()).unwrap();
+    c.check(include_bytes!(
+        "../../book/src/examples/indexed-entry-proof.sigmal"
+    ))
+    .unwrap();
+    let ir = |source: &[u8]| c.check(source).unwrap().llvm_ir("readPacket", 1).unwrap();
+    assert_eq!(
+        ir(include_bytes!(
+            "../../book/src/examples/indexed-packet.sigmal"
+        )),
+        ir(include_bytes!("../../book/src/examples/read-packet.sigmal")),
+    );
+    reject(&ENTRY.replace("Entry Bool.True (S n)", "Entry Bool.True n"));
+    reject(&ENTRY.replace("Zero : Entry Bool.True 0;", "Zero : Entry Bool.True 1;"));
+    reject(&ENTRY.replace("More(k, xs) => xs", "Flag(v) => xs"));
+}
+
+#[test]
+fn an_unknown_index_leaves_the_other_index_usable() {
+    let src = ENTRY.split_once("readMore =").unwrap().0;
+    let body = r"\ (n : Nat) (t : Entry Bool.True n) -> Nat = ^ t {
+        Zero => 0; More(k, _) => S k;
+    }";
+    compiler().check(format!("{src}{body}").as_bytes()).unwrap();
+    reject(&format!("{src}{}", body.replace("Zero => 0;", "")));
+    reject(&format!("{src}{}", body.replace("More(k, _) => S k;", "")));
+    let flag = r"\ (b : Bool) (t : Entry Bool.False b) -> Bool = { Flag(v) = t; v }";
+    compiler().check(format!("{src}{flag}").as_bytes()).unwrap();
+}
+
+#[test]
+fn both_equations_must_hold_for_one_field() {
+    let mut c = compiler();
+    c.add_unit("repeated", REPEATED.as_bytes()).unwrap();
+    assert_eq!(
+        c.check(b".repeated.read 4 (.repeated.Reading2.Stored 0 5 42)")
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+    let prefix = REPEATED.split_once("read =").unwrap().0;
+    let check = |indices: &str| {
+        format!(
+            r"{prefix}
+        \ (n : Nat) (r : Reading2 {indices}) -> Nat = {{ Stored(_, _, x) = r; x }}"
+        )
+    };
+    for pair in ["2 5", "5 2", "0 (S n)", "(S n) 0"] {
+        compiler().check(check(pair).as_bytes()).unwrap();
+    }
+    for pair in ["0 0", "n n", "n (S n)", "(S n) 1", "1 (S 0)"] {
+        reject(&check(pair));
+    }
+    let shift = |pair| check(pair).replace("Reading2 k k", "Reading2 k (S k)");
+    reject(&shift("0 1"));
+    reject(&shift("n (S n)"));
+    compiler().check(shift("1 1").as_bytes()).unwrap();
+    let boolean = check("Bool.True Bool.False")
+        .replace(
+            "Nat = .std.core.Nat;",
+            "&{ Nat; Bool; } = .std.core.prelude;",
+        )
+        .replace("(i : Nat) (j : Nat)", "(i : Bool) (j : Bool)")
+        .replace("(k : Nat)", "(k : Bool)");
+    compiler().check(boolean.as_bytes()).unwrap();
+    reject(&boolean.replace("Bool.False", "Bool.True"));
+}
+
+#[test]
+fn a_dependent_index_can_itself_be_a_constructor_field() {
+    let src = r"&{ Nat; Bool; } = .std.core.prelude;
+S = Nat.S;
+Pick = \ (b : Bool) -> $ { 0 } = ^ b {
+    True => Nat;
+    False => Bool;
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+F = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
+    Any : \ (b : Bool) (i : Pick b) (p : Eq (Pick b) i i) -> F b i;
+    Other : F Bool.False Bool.True;
+};
+get = \ (n : Nat) (t : F Bool.True (S n)) -> Eq Nat (S n) (S n) = ^ t { Any(b, i, p) => p; };
+\ (n : Nat) (p : Eq Nat (S n) (S n)) -> Eq (Eq Nat (S n) (S n)) (get n (F.Any Bool.True (S n) p)) p = Eq.Refl (Eq Nat (S n) (S n)) p";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("Any(b, i, p) => p;", ""));
+    reject(&src.replace("Other : F Bool.False Bool.True", "Other : F Bool.True 2"));
+    reject(&src.replace("Any(b, i, p) => p", "Any(b, i, p) => Eq.Refl Nat n"));
+}
+
+#[test]
+fn simultaneous_solutions_preserve_the_dependencies_of_unsolved_fields() {
+    let body = r"N = .std.core.Nat; S = N.S; V = .vector;
+        D = \ (n : N) (m : N) -> $ { 0 } = #{
+            Make : \ (i : N) (xs : V N i) (j : N) (ys : V N j) -> D (S j) (S i);
+            End : D 0 0;
+        };
+        get = \ (n : N) (m : N) (d : D (S n) (S m)) -> V N n = ^ d {
+            Make(_, xs, _, ys) => ys;
+        };
+        nil = V.Nil N;
+        Cons(_, answer, _) = get 1 0 (D.Make 0 nil 1 (V.Cons N 0 42 nil));
+        answer";
+    assert_eq!(
+        compiler().check(body.as_bytes()).unwrap().as_nat(),
+        Some(42)
+    );
+    reject(&body.replace("=> ys", "=> xs"));
+    reject(&body.replace("D (S j) (S i)", "D (S (S j)) (S i)"));
+}
+
+#[test]
+fn the_motive_keeps_indices_outside_the_small_equality() {
+    let src = r"&{ Nat; Bool; } = .std.core.prelude;
+        F = \ (A : $ { 0 }) (b : Bool) -> $ { 1 } = #@{} {
+            X : F Nat Bool.True;
+            Y : F Bool Bool.False;
+        };
+        M = \ (A : $ { 0 }) (b : Bool) (_ : F A b) -> $ { 0 } = A;
+        read = \ (x : F Nat Bool.True) -> Nat = ^ x : M { X => 42; };
+        read F.X";
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&src.replace("Y : F Bool Bool.False", "Y : F Nat Bool.True"));
+    reject(&src.replace("X => 42", "X => Bool.True"));
+}
+
+#[test]
+fn a_neutral_first_equation_does_not_hide_a_later_clash() {
+    let src = r"N = .std.core.Nat; S = N.S;
+        Triple = \ (n : N) (m : N) (p : N) -> $ { 0 } = #{
+            All : \ (k : N) -> Triple (S k) k k;
+        };
+        \ (n : N) (x : Triple (S n) 0 1) -> N = ^ x {}";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("0 1", "0 0"));
+}
+
+#[test]
+fn repeated_dependent_projections_must_convert_at_the_same_carrier() {
+    let prefix = ENTRY.split_once("Entry =").unwrap().0;
+    let family = r"F = \ (b : Bool) (i : Pick b) (j : Pick b) -> $ { 0 } = #{
+        Dup : \ (b : Bool) (i : Pick b) -> F b i i;
+    };";
+    let check = |indices: &str| {
+        format!(
+            r"{prefix}{family}
+        \ (x : F {indices}) -> Nat = ^ x {{}}"
+        )
+    };
+    for indices in [
+        "Bool.True 0 1",
+        "Bool.True 4 2",
+        "Bool.False Bool.False Bool.True",
+    ] {
+        compiler().check(check(indices).as_bytes()).unwrap();
+    }
+    let at_three = format!(
+        r"{prefix}{family}
+        Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
+        \ (x : F Bool.True 3 3) -> Eq Nat 3 3 = ^ x {{ Dup(b, i) => Eq.Refl Nat i; }}"
+    );
+    compiler().check(at_three.as_bytes()).unwrap();
+    reject(&check("Bool.True 1 1"));
+    reject(&check("Bool.False Bool.True Bool.True"));
+    reject(&check("Bool.True 0 1").replace("-> F b i i", "(j : Pick b) -> F b i j"));
+}
+
+#[test]
+fn a_nested_type_choice_observes_the_index_in_the_selected_branch() {
+    let src = r"&{ Nat; Bool; } = .std.core.prelude;
+        S = Nat.S;
+        Pick = \ (b : Bool) (c : Bool) -> $ { 0 } = ^ b {
+            True => ^ c { True => Nat; False => Bool; };
+            False => Bool;
+        };
+        G = \ (b : Bool) (c : Bool) (n : Pick b c) -> $ { 0 } = #{
+            Z : G Bool.True Bool.True 0;
+            M : \ (k : Nat) -> G Bool.True Bool.True (S k);
+        };
+        get = \ (n : Nat) (s : G Bool.True Bool.True (S n)) -> Nat = ^ s { M(k) => k; };
+        get 42 (G.M 42)";
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&src.replace("Z : G Bool.True Bool.True 0", "Z : G Bool.True Bool.True 1"));
+    let (_, family) = src.split_once("G =").unwrap();
+    let curried = r"&{ Nat; Bool; } = .std.core.prelude;
+        S = Nat.S;
+        Pick = \ (b : Bool) -> Bool -> $ { 0 } = ^ b {
+            True => \ (c : Bool) -> $ { 0 } = ^ c { True => Nat; False => Bool; };
+            False => \ (_ : Bool) -> $ { 0 } = Bool;
+        };";
+    let applied = format!("{curried} G ={family}");
+    assert_eq!(
+        compiler().check(applied.as_bytes()).unwrap().as_nat(),
+        Some(42)
+    );
+    reject(&applied.replace("Z : G Bool.True Bool.True 0", "Z : G Bool.True Bool.True 1"));
+    let flags = r"G = \ (b : Bool) (c : Bool) (n : Pick b c) -> $ { 0 } = #{
+        Off : G Bool.False Bool.True Bool.False;
+        On : G Bool.False Bool.True Bool.True;
+    };
+    \ (x : G Bool.False Bool.True Bool.True) -> Nat = ^ x { On => 42; }";
+    let src = format!("{curried} {flags}");
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("On => 42;", "Off => 0;"));
+}
+
+#[test]
+fn a_type_argument_can_hide_a_reachable_constructor() {
+    let family = r"&{ Nat; Bool; } = .std.core.prelude;
+        Pick = \ (b : Bool) -> $ { 0 } -> $ { 0 } = ^ b {
+            True => \ (A : $ { 0 }) -> $ { 0 } = A;
+            False => \ (A : $ { 0 }) -> $ { 0 } = Bool;
+        };
+        G = \ (b : Bool) (A : $ { 0 }) (i : Pick b A) -> $ { 0 } = #{ M : G Bool.True Nat 1; };";
+    for body in [
+        r"\ (A : $ { 0 }) (a : A) (x : G Bool.True A a) -> Nat = ^ x {}",
+        r"\ (b : Bool) (a : Pick b Nat) (x : G b Nat a) -> Nat = ^ x {}",
+    ] {
+        let src = format!("{family} {body}");
+        reject(&src);
+        compiler()
+            .check(src.replace("^ x {}", "^ x { M => 42; }").as_bytes())
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_fixed_tag_preserves_an_argument_at_a_variable_index() {
+    let prefix = ENTRY.split_once("readMore =").unwrap().0;
+    let src = format!(
+        r"{prefix}
+        keep = \ (n : Nat) (v : Vec Nat n) (t : Entry Bool.True n) -> Vec Nat n = ^ t {{
+            Zero => v;
+            More(_, _) => v;
+        }};
+        xs = Vec.Cons Nat 0 42 (Vec.Nil Nat);
+        Cons(_, answer, _) = keep 1 xs (Entry.More 0 (Vec.Nil Nat));
+        answer"
+    );
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&src.replace("More(_, _) => v", "More(_, tail) => tail"));
+}
+
+#[test]
+fn the_argument_to_a_selected_type_function_can_depend_on_the_tag() {
+    let prefix = ENTRY.split_once("Entry =").unwrap().0;
+    let body = r"Motive = \ (b : Bool) -> $ { 1 } = Pick b -> $ { 0 };
+        Cur = \ (b : Bool) -> Pick b -> $ { 0 } = ^ b : Motive {
+            True => \ (_ : Nat) -> $ { 0 } = Nat;
+            False => \ (_ : Bool) -> $ { 0 } = Bool;
+        };
+        G = \ (b : Bool) (x : Pick b) (i : Cur b x) -> $ { 0 } = #{
+            Z : G Bool.True 0 0;
+            M : \ (n : Nat) -> G Bool.True 0 (S n);
+        };
+        get = \ (x : G Bool.True 0 1) -> Nat = ^ x { M(n) => n; };
+        get (G.M 0)";
+    let src = format!("{prefix}{body}");
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(0));
+    reject(&src.replace("Z : G Bool.True 0 0", "Z : G Bool.True 0 1"));
 }

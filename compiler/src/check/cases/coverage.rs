@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Coverage at one exposed Nat or Bool index. The kernel still receives
+//! Coverage at exposed Nat and Bool indices. The kernel still receives
 //! every arm. Only ordinary equality and empty elimination justify a gap.
+mod indices;
 use super::*;
 use alloc::{boxed::Box, vec};
+use indices::Indices;
 
 pub(in crate::check) enum Patterns<'a> {
     Binding(usize),
@@ -14,7 +16,7 @@ pub(in crate::check) enum Patterns<'a> {
 
 pub(in crate::check) struct Coverage {
     arms: Vec<Branch>,
-    pub(super) index: Option<(Id, Id)>,
+    indices: Option<Indices>,
 }
 
 struct Branch {
@@ -23,19 +25,23 @@ struct Branch {
     rule: Rule,
 }
 
+struct Solution {
+    // A projection (possibly followed by predecessors) at the generic pack y.
+    projection: Id,
+    value: Id,
+}
+
+struct Clash {
+    from: Id,
+    to: Id,
+    carrier: Id,
+    high: bool,
+}
+
 enum Rule {
     Plain,
-    // After removing this many successors, the two constructor keys differ.
-    Clash {
-        depth: usize,
-        right: bool,
-    },
-    // The constructor index ends in a field after this many successors.
-    Refine {
-        depth: usize,
-        field: usize,
-        value: Id,
-    },
+    Clash(Clash),
+    Refine(BTreeMap<usize, Solution>),
 }
 
 impl Checker<'_> {
@@ -54,14 +60,14 @@ impl Checker<'_> {
             }
         );
         let k = &mut self.kernel;
-        let index = match family.args[family.parameters..] {
-            [a] => match *k.get(a) {
-                Node::Natural(_) | Node::Next(_) => Some((NAT, a)),
-                Node::Constructor(BOOL, _) => Some((BOOL, a)),
-                _ => None,
-            },
-            _ => None,
+        let indices = Indices::new(k, family)?;
+        let pred = if indices.is_some() {
+            let lib = self.coverage_library()?;
+            Some(self.field(lib, &"pred".into())?.value)
+        } else {
+            None
         };
+        let k = &mut self.kernel;
         let mut arms = Vec::new();
         let mut needs_proof = false;
         for i in 0..k.family(family.head)?.constructors.len() {
@@ -84,18 +90,14 @@ impl Checker<'_> {
                 Patterns::Match { arms, .. } => arms[i].is_some(),
             };
             let mut rule = Rule::Plain;
-            if let Some((carrier, a)) = index
+            if let (Some(indices), Some(pred)) = (&indices, pred)
                 && (!supplied || binding || refine)
             {
-                let b = result_index(k, constructor)?;
-                // A supplied arm with a closed result index cannot refine
-                // any fields. Avoid walking large numerals in complete matches.
-                if !supplied || binding || matches!(k.get(b), Node::Next(_) | Node::Var) {
-                    rule = compare(k, carrier, a, b, &fields)?;
-                }
+                let pack = indices.branch(k, constructor)?;
+                rule = indices.compare(k, pack, &fields, !supplied || binding, pred)?;
             }
             match (&rule, supplied) {
-                (Rule::Clash { .. }, false) => needs_proof = true,
+                (Rule::Clash(_), false) => needs_proof = true,
                 (_, false) => {
                     let key = &k.family(family.head)?.constructors[i].0;
                     let message = if binding {
@@ -107,13 +109,13 @@ impl Checker<'_> {
                     };
                     return Err(Diagnostic::new(at.span.clone(), message));
                 }
-                (Rule::Clash { .. }, true) if binding => {
+                (Rule::Clash(_), true) if binding => {
                     return Err(Diagnostic::new(
                         at.span.clone(),
                         "constructor is impossible at this index",
                     ));
                 }
-                (Rule::Refine { .. }, true) if refine => needs_proof = true,
+                (Rule::Refine(_), true) if refine => needs_proof = true,
                 // An explicitly supplied arm still has to check.
                 _ => rule = Rule::Plain,
             }
@@ -125,63 +127,156 @@ impl Checker<'_> {
         }
         Ok(Coverage {
             arms,
-            index: index.filter(|_| needs_proof),
+            indices: indices.filter(|_| needs_proof),
         })
     }
 }
 
-fn result_index(k: &Kernel, constructor: Item) -> Result<Id> {
-    match *k.get(constructor.ty) {
-        Node::App(_, index) => Ok(index),
-        _ => Err(Diagnostic::new(
-            0..0,
-            "expected an indexed constructor result",
-        )),
+// Only constructor heads of the actual standard carrier count. In
+// particular, f 0 and f 1 could coincide after the caller supplies f.
+fn exposed(k: &Kernel, id: Id) -> Option<(Id, bool)> {
+    match *k.get(id) {
+        Node::Constructor(BOOL, i) => Some((BOOL, i == bool_index(true))),
+        Node::Natural(n) => Some((NAT, n != 0)),
+        Node::Next(_) => Some((NAT, true)),
+        _ => None,
     }
 }
 
-// Only compare constructors of the actual standard carrier. In particular,
-// f 0 and f 1 could coincide after the caller supplies f.
-fn compare(k: &mut Kernel, carrier: Id, mut a: Id, mut b: Id, fields: &[(Id, Id)]) -> Result<Rule> {
+// Strip the common prefix. Stop at neutral terms, even if their syntax differs.
+fn peel(k: &mut Kernel, mut a: Id, mut b: Id) -> Result<(usize, Id, Id)> {
     let mut depth = 0;
     loop {
         k.step(depth)?;
-        if let Some(field) = fields.iter().position(|&(v, t)| v == b && t == carrier) {
-            return Ok(Rule::Refine {
-                depth,
-                field,
+        if exposed(k, a) != Some((NAT, true))
+            || exposed(k, b) != Some((NAT, true))
+            || matches!((k.get(a), k.get(b)), (Node::Natural(x), Node::Natural(y)) if x == y)
+        {
+            return Ok((depth, a, b));
+        }
+        let mut pred = |id| match *k.get(id) {
+            Node::Next(p) => Ok(p),
+            Node::Natural(n) => k.natural(n - 1),
+            _ => unreachable!(),
+        };
+        a = pred(a)?;
+        b = pred(b)?;
+        depth += 1;
+    }
+}
+
+fn mismatch(k: &Kernel, a: Id, b: Id) -> Option<bool> {
+    let (i, left) = exposed(k, a)?;
+    let (j, right) = exposed(k, b)?;
+    (i == j && left != right).then_some(right)
+}
+
+fn predecessors(k: &mut Kernel, pred: Id, mut value: Id, depth: usize) -> Result<Id> {
+    for _ in 0..depth {
+        value = k.apply(pred, value, 0)?;
+    }
+    Ok(value)
+}
+
+impl Indices {
+    fn compare(
+        &self,
+        k: &mut Kernel,
+        pack: Id,
+        fields: &[(Id, Id)],
+        required: bool,
+        pred: Id,
+    ) -> Result<Rule> {
+        let mut solved = BTreeMap::new();
+        let mut seen = Vec::new();
+        for column in &self.columns {
+            let Item { value, ty: carrier } = column.observation;
+            let a = k.replace(value, self.y, self.target.value, 0)?;
+            let b = k.replace(value, self.y, pack, 0)?;
+            // A supplied arm with a closed result index cannot refine a
+            // field here. Avoid walking large numerals in complete matches.
+            if !required && !matches!(k.get(b), Node::Next(_) | Node::Var) {
+                continue;
+            }
+            let (depth, a, b) = peel(k, a, b)?;
+            if let Some(high) = mismatch(k, a, b) {
+                let path = predecessors(k, pred, value, depth)?;
+                return Ok(Rule::Clash(Clash {
+                    from: path,
+                    to: path,
+                    carrier,
+                    high,
+                }));
+            }
+            if exposed(k, b).is_some() {
+                continue;
+            }
+            let projection = predecessors(k, pred, value, depth)?;
+            // The constructor may repeat a field or a stuck computation
+            // such as the same dependent projection at an unknown tag.
+            // Only compare the requested values after the other endpoints
+            // have converted at the same type.
+            if required {
+                for &(ty, endpoint, caller, path) in &seen {
+                    if ty != carrier || !k.equal(endpoint, b, 0)? {
+                        continue;
+                    }
+                    let (extra, left, right) = peel(k, caller, a)?;
+                    if let Some(high) = mismatch(k, left, right) {
+                        return Ok(Rule::Clash(Clash {
+                            from: predecessors(k, pred, path, extra)?,
+                            to: predecessors(k, pred, projection, extra)?,
+                            carrier,
+                            high,
+                        }));
+                    }
+                }
+                seen.push((carrier, b, a, projection));
+            }
+            let Some(field) = fields.iter().position(|&(v, t)| v == b && t == carrier) else {
+                continue;
+            };
+            solved.entry(field).or_insert(Solution {
+                projection,
                 value: a,
             });
         }
-        let head = |id| match *k.get(id) {
-            Node::Constructor(BOOL, i) => Some(i == bool_index(true)),
-            Node::Natural(n) => Some(n != 0),
-            Node::Next(_) => Some(true),
-            _ => None,
-        };
-        match (head(a), head(b)) {
-            (Some(left), Some(right)) if left != right => return Ok(Rule::Clash { depth, right }),
-            (Some(true), Some(true)) if carrier == NAT => {
-                if let (Node::Natural(x), Node::Natural(y)) = (k.get(a), k.get(b))
-                    && x == y
-                {
-                    return Ok(Rule::Plain);
+        // A constructor may store the tag and the dependent index itself.
+        // Its field has type Pick b, so use the actual projection only
+        // when the earlier solutions make the domains agree for every y.
+        let mut map = BTreeMap::new();
+        for (i, &(var, domain)) in fields.iter().enumerate() {
+            if let Some(solution) = solved.get(&i) {
+                map.insert(var, solution.projection);
+            } else if matches!(k.get(domain), Node::Cases { .. } | Node::App(..)) {
+                let ty = k.rewrite(domain, &map, 0)?;
+                for column in &self.columns {
+                    let Item {
+                        value: projection,
+                        ty: expected,
+                    } = column.raw;
+                    if k.replace(projection, self.y, pack, 0)? == var && k.equal(ty, expected, 0)? {
+                        let value = k.replace(projection, self.y, self.target.value, 0)?;
+                        solved.insert(i, Solution { projection, value });
+                        map.insert(var, projection);
+                        break;
+                    }
                 }
-                let mut pred = |id| match *k.get(id) {
-                    Node::Next(p) => Ok(p),
-                    Node::Natural(n) => k.natural(n - 1),
-                    _ => unreachable!(),
-                };
-                a = pred(a)?;
-                b = pred(b)?;
-                depth += 1;
             }
-            _ => return Ok(Rule::Plain),
         }
+        Ok(if solved.is_empty() {
+            Rule::Plain
+        } else {
+            Rule::Refine(solved)
+        })
     }
 }
 
 impl Coverage {
+    pub(super) fn specialized(&self) -> bool {
+        self.indices.is_some()
+    }
+
     pub(in crate::check) fn bind(
         &self,
         k: &mut Kernel,
@@ -205,20 +300,25 @@ impl Coverage {
         let mut vars = Vec::new();
         let mut map = BTreeMap::new();
         for (i, (name, &(var, ty))) in names.iter().zip(&branch.fields).enumerate() {
-            let item = if let Rule::Refine { field, value, .. } = branch.rule
-                && i == field
+            let ty = if map.is_empty() {
+                ty
+            } else {
+                k.rewrite(ty, &map, 0)?
+            };
+            let item = if let Rule::Refine(ref solved) = branch.rule
+                && let Some(&Solution { value, .. }) = solved.get(&i)
             {
                 map.insert(var, value);
                 Item { value, ty }
             } else {
-                let item = if map.is_empty() {
-                    Item { value: var, ty }
+                let value = if map.is_empty() {
+                    var
                 } else {
-                    let ty = k.rewrite(ty, &map, 0)?;
                     let value = k.put(Node::Var)?;
                     map.insert(var, value);
-                    Item { value, ty }
+                    value
                 };
+                let item = Item { value, ty };
                 scope.binders.push(item);
                 vars.push(item.value);
                 item
@@ -227,10 +327,12 @@ impl Coverage {
                 define(scope, defined, key, item, &at.span)?;
             }
         }
-        Ok(Pattern {
-            vars,
-            constructor: branch.constructor,
-        })
+        let mut constructor = branch.constructor;
+        if !map.is_empty() {
+            constructor.ty = k.rewrite(constructor.ty, &map, 0)?;
+            constructor.value = k.rewrite(constructor.value, &map, 0)?;
+        }
+        Ok(Pattern { vars, constructor })
     }
 }
 
@@ -262,55 +364,65 @@ impl Checker<'_> {
         motive: Option<Id>,
         bodies: Vec<(Pattern, Id)>,
     ) -> Result<Item> {
-        let Some((carrier, a)) = coverage.index else {
+        let Some(indices) = &coverage.indices else {
             return self.transport_result(family, ty, bodies, motive, false, Vec::new());
         };
         let lib = self.coverage_library()?;
         let eq = self.field(lib, &"Eq".into())?.value;
         let refl = self.field(lib, &"Refl".into())?.value;
         let empty = self.field(lib, &"Empty".into())?.value;
-        let pred = self.field(lib, &"pred".into())?.value;
-        let choose = if carrier == NAT { "atNat" } else { "atBool" };
-        let choose = self.field(lib, &choose.into())?.value;
+        let at_nat = self.field(lib, &"atNat".into())?.value;
+        let at_bool = self.field(lib, &"atBool".into())?.value;
         let k = &mut self.kernel;
+        let Item {
+            value: a,
+            ty: carrier,
+        } = indices.target;
         let eq = k.specialize(eq, &[carrier, a], 0)?;
         let refl = k.specialize(refl, &[carrier, a], 0)?;
-        let result = |k: &mut Kernel, i, x| match motive {
-            Some(m) => k.specialize(m, &[i, x], 0),
-            None => Ok(ty),
-        };
-        let i = k.put(Node::Var)?;
         let x = k.put(Node::Var)?;
-        let evidence = k.apply(eq, i, 0)?;
-        let at_i = result(k, i, x)?;
-        let target = k.arrows(&[evidence], at_i)?;
-        let family_motive = abstract_two(k, i, x, target)?;
+        let evidence = k.apply(eq, indices.generic, 0)?;
+        let at_indices = match motive {
+            Some(m) => {
+                let mut f = m;
+                for &(var, _) in &indices.binders {
+                    f = k.apply(f, var, 0)?;
+                }
+                k.apply(f, x, 0)?
+            }
+            None => ty,
+        };
+        let target = k.arrows(&[evidence], at_indices)?;
+        let body = k.put(Node::Lam {
+            var: x,
+            body: target,
+        })?;
+        let family_motive = k.lambdas(&indices.binders, body)?;
         let mut arms = Vec::new();
         let mut bodies = bodies.into_iter();
         for branch in &coverage.arms {
-            let b = result_index(k, branch.constructor)?;
+            let b = indices.branch(k, branch.constructor)?;
             let equality = k.apply(eq, b, 0)?;
             let e = k.put(Node::Var)?;
-            let mut body = match branch.rule {
+            let proof = Evidence {
+                indices,
+                b,
+                equality,
+                e,
+            };
+            let mut body = match &branch.rule {
                 Rule::Plain => bodies.next().unwrap().1,
-                Rule::Clash { depth, right } => {
-                    // D a reduces to Unit and D b to Empty. Check both
-                    // endpoints before transporting unit along e.
-                    let y = k.put(Node::Var)?;
-                    let test = predecessor(k, pred, y, depth)?;
-                    let (left, right) = if right {
-                        (UNIT_TYPE, empty)
+                Rule::Clash(clash) => {
+                    let choose = if clash.carrier == NAT {
+                        at_nat
                     } else {
-                        (empty, UNIT_TYPE)
+                        at_bool
                     };
-                    let d = k.specialize(choose, &[left, right, test], 0)?;
-                    let start = k.replace(d, y, a, 0)?;
-                    let end = k.replace(d, y, b, 0)?;
-                    if !k.equal(start, UNIT_TYPE, 0)? || !k.equal(end, empty, 0)? {
-                        return Err(Diagnostic::new(0..0, "index mismatch could not be proved"));
-                    }
-                    let absurd = transport(k, equality, e, y, d, UNIT)?;
-                    let target = result(k, b, branch.constructor.value)?;
+                    let absurd = proof.contradict(k, clash, choose, empty)?;
+                    let target = match motive {
+                        Some(m) => k.apply_motive(m, branch.constructor, 0)?,
+                        None => ty,
+                    };
                     let var = k.put(Node::Var)?;
                     let motive = k.put(Node::Lam { var, body: target })?;
                     k.cases(
@@ -324,40 +436,9 @@ impl Checker<'_> {
                         0,
                     )?
                 }
-                Rule::Refine {
-                    field,
-                    depth,
-                    value,
-                } => {
-                    let (pattern, mut base) = bodies.next().unwrap();
-                    // At S n the source sees the remaining fields at n.
-                    // Transport the whole function of those fields to k,
-                    // then apply it to the constructor's actual fields.
-                    let later = &branch.fields[field + 1..];
-                    for &var in pattern.vars[field..].iter().rev() {
-                        base = k.put(Node::Lam { var, body: base })?;
-                    }
-                    if !later.is_empty() {
-                        let y = k.put(Node::Var)?;
-                        let at_y = predecessor(k, pred, y, depth)?;
-                        let start = k.replace(at_y, y, a, 0)?;
-                        let end = k.replace(at_y, y, b, 0)?;
-                        if !k.equal(start, value, 0)? || !k.equal(end, branch.fields[field].0, 0)? {
-                            return Err(Diagnostic::new(
-                                0..0,
-                                "index refinement could not be proved",
-                            ));
-                        }
-                        // Replacing the index also freshens the product's
-                        // binders, keeping them separate from the arm's fields.
-                        let function = k.products(later, ty)?;
-                        let target = k.replace(function, branch.fields[field].0, at_y, 0)?;
-                        base = transport(k, equality, e, y, target, base)?;
-                        for &(arg, _) in later {
-                            base = k.apply(base, arg, 0)?;
-                        }
-                    }
-                    base
+                Rule::Refine(solved) => {
+                    debug_assert!(motive.is_none());
+                    proof.refine(k, &branch.fields, solved, ty, bodies.next().unwrap())?
                 }
             };
             body = k.put(Node::Lam { var: e, body })?;
@@ -371,11 +452,101 @@ impl Checker<'_> {
     }
 }
 
-fn predecessor(k: &mut Kernel, pred: Id, mut x: Id, depth: usize) -> Result<Id> {
-    for _ in 0..depth {
-        x = k.apply(pred, x, 0)?;
+// In a branch, e witnesses Eq I a b. All projections used for transport
+// must reduce to the intended values at both a and b.
+struct Evidence<'a> {
+    indices: &'a Indices,
+    b: Id,
+    equality: Id,
+    e: Id,
+}
+
+impl Evidence<'_> {
+    fn contradict(&self, k: &mut Kernel, clash: &Clash, choose: Id, empty: Id) -> Result<Id> {
+        let &Clash { from, to, high, .. } = clash;
+        let types = if high {
+            [UNIT_TYPE, empty]
+        } else {
+            [empty, UNIT_TYPE]
+        };
+        let a = self.indices.target.value;
+        let y = self.indices.y;
+        let left = k.specialize(choose, &[types[0], types[1], from], 0)?;
+        let start = k.replace(left, y, a, 0)?;
+        let end = k.replace(left, y, self.b, 0)?;
+        let invalid = || Diagnostic::new(0..0, "index mismatch could not be proved");
+        if !k.equal(start, UNIT_TYPE, 0)? {
+            return Err(invalid());
+        }
+        let value = transport(k, self.equality, self.e, y, left, UNIT)?;
+        if from == to {
+            if !k.equal(end, empty, 0)? {
+                return Err(invalid());
+            }
+            return Ok(value);
+        }
+
+        // Two paths reach the same constructor field. Transport the
+        // identity on Empty along the second path. It now consumes the
+        // value obtained by transporting unit along the first path.
+        let right = k.specialize(choose, &[types[0], types[1], to], 0)?;
+        let start = k.replace(right, y, a, 0)?;
+        let other = k.replace(right, y, self.b, 0)?;
+        if !k.equal(start, empty, 0)? || !k.equal(end, other, 0)? {
+            return Err(invalid());
+        }
+        let target = k.arrows(&[right], empty)?;
+        let var = k.put(Node::Var)?;
+        let identity = k.put(Node::Lam { var, body: var })?;
+        let consume = transport(k, self.equality, self.e, y, target, identity)?;
+        k.apply(consume, value, 0)
     }
-    Ok(x)
+
+    fn refine(
+        &self,
+        k: &mut Kernel,
+        fields: &[(Id, Id)],
+        solved: &BTreeMap<usize, Solution>,
+        ty: Id,
+        arm: (Pattern, Id),
+    ) -> Result<Id> {
+        let (pattern, mut base) = arm;
+        let first = *solved.first_key_value().unwrap().0;
+        // Leave the original prefix in scope. Abstract all remaining
+        // unsolved fields together, preserving dependencies among them.
+        let mut later = Vec::new();
+        let mut map = BTreeMap::new();
+        let y = self.indices.y;
+        for (i, &(var, domain)) in fields.iter().enumerate().skip(first) {
+            if let Some(solution) = solved.get(&i) {
+                let at_y = solution.projection;
+                let start = k.replace(at_y, y, self.indices.target.value, 0)?;
+                let end = k.replace(at_y, y, self.b, 0)?;
+                if !k.equal(start, solution.value, 0)? || !k.equal(end, var, 0)? {
+                    return Err(Diagnostic::new(
+                        0..0,
+                        "index refinement could not be proved",
+                    ));
+                }
+                map.insert(var, at_y);
+            } else {
+                later.push((var, domain));
+            }
+        }
+        if later.is_empty() {
+            return Ok(base);
+        }
+        for &var in pattern.vars[first..].iter().rev() {
+            base = k.put(Node::Lam { var, body: base })?;
+        }
+        let function = k.products(&later, ty)?;
+        let target = k.rewrite(function, &map, 0)?;
+        base = transport(k, self.equality, self.e, y, target, base)?;
+        for (arg, _) in later {
+            base = k.apply(base, arg, 0)?;
+        }
+        Ok(base)
+    }
 }
 
 fn abstract_two(k: &mut Kernel, first: Id, second: Id, body: Id) -> Result<Id> {

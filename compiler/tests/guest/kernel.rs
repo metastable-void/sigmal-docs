@@ -59,7 +59,7 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
-fn check_examples() -> sigmal::Checked {
+fn check_examples() -> (sigmal::Checked, sigmal::Checked) {
     macro_rules! example {
         ($name:literal) => {
             include_bytes!(concat!("../../../book/src/examples/", $name, ".sigmal"))
@@ -69,6 +69,8 @@ fn check_examples() -> sigmal::Checked {
         ("vector", example!("vector-family")),
         ("bounded", example!("vector-lookup")),
         ("lookupWord", example!("vector-lookup-word")),
+        ("entries", example!("indexed-entry")),
+        ("repeated", example!("repeated-index")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
         ("choose", example!("refined-defaults")),
@@ -102,6 +104,15 @@ fn check_examples() -> sigmal::Checked {
         0xe9,
         b"Bounded vector lookup proved and both positions checked\n",
     );
+    compiler.check(example!("indexed-entry-proof")).unwrap();
+    let stored = compiler
+        .check(b".repeated.read 4 (.repeated.Reading2.Stored 0 5 42)")
+        .unwrap();
+    assert_eq!(stored.as_nat(), Some(42));
+    write(
+        0xe9,
+        b"Entry proofs checked and repeated-index reader returned 42\n",
+    );
     compiler.check(example!("write-suffix")).unwrap();
     write(0xe9, b"Short write proved the remaining suffix is [42]\n");
     let gcd = compiler.check(example!("proved-euclid")).unwrap();
@@ -110,7 +121,10 @@ fn check_examples() -> sigmal::Checked {
         0xe9,
         b"Euclid computed gcd(21, 15) = 3 with a decrease proof\n",
     );
-    compiler.check(b".addTwo").unwrap()
+    (
+        compiler.check(b".addTwo").unwrap(),
+        compiler.check(example!("indexed-packet")).unwrap(),
+    )
 }
 
 fn external(compiler: &Compiler, target: Target, tag: i32) {
@@ -232,7 +246,7 @@ fn option(compiler: &Compiler, target: Target) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
-    let mapped = check_examples();
+    let (mapped, indexed) = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
@@ -299,7 +313,8 @@ pub extern "C" fn main() -> i32 {
             )
         };
         assert_eq!(ok, 1);
-        let reader = packet.link("readPacket", 1, target).unwrap();
+        let reader = indexed.link("readPacket", 1, target).unwrap();
+        assert_eq!(reader, packet.link("readPacket", 1, target).unwrap());
         if target == Target::X86_64 {
             // Each image contains a trusted U32 -> U32 leaf with no imports.
             unsafe { native::check(&bytes, &reader) };

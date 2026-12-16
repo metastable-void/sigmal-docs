@@ -485,7 +485,7 @@ impl Checker<'_> {
                 "an empty match requires an expected type",
             )
         })?;
-        if coverage.index.is_some() {
+        if coverage.specialized() {
             // A concrete index cannot be a fold parameter or a variable
             // carried through the motive by transport_arguments.
             debug_assert!(!recursive && extra.is_empty());

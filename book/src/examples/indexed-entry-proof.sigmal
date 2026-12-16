@@ -1,0 +1,10 @@
+&{ Nat; } = .std.core.prelude;
+&{ Entry; readMore; storedLength; } = .entries;
+Vec = .vector;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+contents = \ (n : Nat) (xs : Vec Nat n) ->
+    Eq (Vec Nat n) (readMore n (Entry.More n xs)) xs = Eq.Refl (Vec Nat n) xs;
+length = \ (n : Nat) (xs : Vec Nat n) ->
+    Eq Nat (storedLength n (Entry.More n xs)) n = Eq.Refl Nat n;
+&{ contents = contents; length = length; }

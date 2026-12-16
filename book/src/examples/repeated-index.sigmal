@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+
+Reading2 = \ (i : Nat) (j : Nat) -> $ { 0 } = #{
+    Same : \ (k : Nat) -> Reading2 k k;
+    Stored : \ (i : Nat) (j : Nat) (v : Nat) -> Reading2 i j;
+};
+read = \ (m : Nat) (w : Reading2 0 (S m)) -> Nat = ^ w {
+    Stored(_, _, value) => value;
+};
+&{ Reading2 = Reading2; read = read; }

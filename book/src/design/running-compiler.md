@@ -165,6 +165,31 @@ target/release/sigmalc ir lookupWord 3 \
 
 The generated function compares the flag with zero and selects one word. The vector, position constructors and equality proofs all disappear. The Wasm and x86-64 tests call the function with flags `0`, `1` and `4294967295`.
 
+## Checking several indices together
+
+The [`Reading2` family](core/indexed-elimination.md#when-a-constructor-repeats-an-index) has a constructor `Same k` with indices `k, k`. In this reader one index is zero and the other is positive. No `k` can satisfy both constraints, so the single `Stored` arm covers every input.
+
+```sigmal
+{{#include ../examples/repeated-index.sigmal:4:10}}
+```
+
+```sh
+target/release/sigmalc check --unit repeated=book/src/examples/repeated-index.sigmal <<'EOF'
+.repeated.read 4 (.repeated.Reading2.Stored 0 5 42)
+EOF
+```
+
+The result is `42`. Changing the reader’s argument type to `Reading2 0 0` makes `Same 0` possible. The checker then asks for the missing arm.
+
+In [`Entry`](core/type-system.md#when-one-index-determines-the-type-of-the-next), the first index determines the type of the second. At `Bool.True` the second index is a natural number. A successor rules out `Zero`, leaving only `More`. The [two proofs](../examples/indexed-entry-proof.sigmal) check that matching on `Entry.More n xs` recovers `xs` and `n` for any vector.
+
+```sh
+target/release/sigmalc check \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit entries=book/src/examples/indexed-entry.sigmal \
+    < book/src/examples/indexed-entry-proof.sigmal
+```
+
 ## From a proof to a machine operation
 
 The [unpacking example](../examples/checked-unpack.sigmal) proves that a round trip through a box preserves the caller’s word.
@@ -616,6 +641,21 @@ The emitter follows the choice of reader into each branch. Within that branch it
 
 The emitter tracks which decisions each result used. Both readers can reuse a computation that depends only on `x`. A result that assumes `p.A` is `U8` stays in the byte branch. Only the supported scalar operations can reach the output. Nested choices can still exhaust the request’s step or node budget.
 
+The [indexed packet reader](../examples/indexed-packet.sigmal) makes the same choice by inspecting the length stored in an [`Entry`](#checking-several-indices-together). The length depends on the runtime input. The checker has to preserve it when expanding the `More` binding inside `storedLength`.
+
+```sigmal
+{{#include ../examples/indexed-packet.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir readPacket 1 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit entries=book/src/examples/indexed-entry.sigmal \
+    < book/src/examples/indexed-packet.sigmal
+```
+
+Both sources produce the same LLVM IR. The host and guest compare the linked Wasm and ELF bytes for the two implementations.
+
 ## Booting a Rust kernel in QEMU
 
 The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
@@ -628,7 +668,7 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls two x86-64 functions it just compiled. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls [`readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel checks the [entry proofs and repeated-index reader](#checking-several-indices-together), then calls two x86-64 functions it just compiled. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 Both trusted functions take and return a single `uint32_t` using the C calling convention. Each occupies one code section and needs no other code, data or relocations. The test rejects extra code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
 
@@ -684,6 +724,6 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype can rule out a constructor by comparing one index of type `Nat` or standard `Bool`. It can look under matching successors. A stuck comparison leaves the arm required. Constructing a proof under many successors can reach the checker’s depth limit. Combining evidence from several indices remains open.
+The prototype compares [several indices together](#checking-several-indices-together). It recognizes standard `Bool`, `Nat` and small types selected by one or more Boolean matches. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep successor proofs can reach the checker’s depth limit. Coverage for arbitrary index types remains open.
 
 Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

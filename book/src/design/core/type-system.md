@@ -95,10 +95,7 @@ For `^ x : P { … }`, first obtain the checked family, uniform parameters, and 
 For example, take the [standard nominal `Bool`](kernel-inductives.md#standard-bool) with its two nullary constructors.
 
 ```sigmal
-Pick = \ (b : Bool) -> $ { 0 } = ^ b {
-    True => Nat;
-    False => Bool;
-};
+{{#include ../../examples/indexed-entry.sigmal:5:8}}
 choose = \ (b : Bool) -> Pick b = ^ b : Pick {
     True => 7;
     False => Bool.False;
@@ -157,19 +154,12 @@ When `S` is the successor constructor, `AtOne` would require `2` to equal `1` in
 The [`Pick` family](#checking-a-match-result) gives `Nat` at `Bool.True` and `Bool` at `Bool.False`. In `Entry b i`, the type of the second index is `Pick b`. Assume `S` names the successor on `Nat`.
 
 ```sigmal
-Entry = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
-    Flag : \ (v : Bool) -> Entry Bool.False v;
-    Zero : Entry Bool.True 0;
-    More : \ (k : Nat) (xs : Vec Nat k) -> Entry Bool.True (S k);
-};
-readMore = \ (n : Nat) (t : Entry Bool.True (S n)) -> Vec Nat n = ^ t {
-    More(k, xs) => xs;
-};
+{{#include ../../examples/indexed-entry.sigmal:9:16}}
 ```
 
 Check the indices in dependency order. The first index excludes `Flag`. At `Bool.True` both second indices have type `Nat`, and `0` conflicts with `S n`, excluding `Zero`. On `Entry.More n xs` the result is the stored `xs : Vec Nat n`. Equating the Boolean field of `Flag` with the natural number `S n` would itself be ill-typed.
 
-For `Entry Bool.True (double n)`, the first index still excludes `Flag`. Both remaining arms are reachable across calls. At `n = 0` the scrutinee can be `Entry.Zero`. At `n = 1`, `Entry.More 1 xs` fits for any one-element vector `xs`. One unresolved index preserves the coverage information already obtained from the other. [Core derivation](indexed-elimination.md#eliminating-at-two-dependent-indices)
+For `Entry Bool.True (double n)`, the first index still excludes `Flag`. Both remaining arms are reachable across calls. At `n = 0` the scrutinee can be `Entry.Zero`. At `n = 1`, `Entry.More 1 xs` fits for any one-element vector `xs`. The [reference compiler](../running-compiler.md#checking-several-indices-together) accepts a match with `Zero` and `More` at an unknown length. [Core derivation](indexed-elimination.md#eliminating-at-two-dependent-indices)
 
 ### Structural recursion and induction
 

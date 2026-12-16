@@ -102,10 +102,7 @@ The [checked search and replay example](../../examples/NaturalCoverage.agda) rep
 In this family, both arguments are indices. The `Same` constructor uses the same natural number in both positions.
 
 ```sigmal
-Reading2 = \ (i : Nat) (j : Nat) -> $ { 0 } = #{
-    Same : \ (k : Nat) -> Reading2 k k;
-    Stored : \ (i : Nat) (j : Nat) (v : Nat) -> Reading2 i j;
-};
+{{#include ../../examples/repeated-index.sigmal:4:7}}
 ```
 
 Consider a reader for `w : Reading2 0 (S m)`. Comparing the first index of `Same k` with zero in isolation allows `k = 0`. Comparing its second index with `S m` in isolation allows `k = S m`. A single constructor occurrence must satisfy both equations with the same `k`. The following kernel motive keeps the two pieces of evidence in scope together.
@@ -119,6 +116,10 @@ result  = (elim Reading2 0 [] P {Same ↦ same, Stored ↦ stored} [0, S m] w)
 In `same k p q`, reverse `p : Eq Nat k 0` and compose it with `q : Eq Nat k (S m)`. The result has type `Eq Nat 0 (S m)`. Transport in the zero/successor discriminator gives `Empty`, which eliminates at `Nat`. In `stored i j v p q`, return `v`. At `Reading2.Stored 0 (S m) 42`, the reader reduces to 42. The motive `P` returns types at level zero. Defining the discriminator by natural-number elimination uses the motive `λ _. U 0` at level one. Both index types are the fixed type `Nat`. If one index determines the next index’s type, the [dependent-index motive](#carrying-equality-through-dependent-indices) accounts for transport first.
 
 The [checked fixture](../../examples/NaturalCoverage.agda) constructs this reader for any pair of indices for which the successor search supplies a clash. The branch map contains both constructors. This derivation justifies an omitted source arm when the elaborator builds the proof. For a reader at `Reading2 n n`, `Same n` is reachable. Changing the constructor to return indices `k, S k` also makes it reachable at `0, 1`. At `0, 1` the two equalities now start at different terms, `k` and `S k`, so the composition used for `Same` is unavailable.
+
+The [reference compiler](../running-compiler.md#checking-several-indices-together) uses one equality on the pair of indices. Call the projections `first` and `second`, and define `Z 0 = Unit` and `Z (S _) = Empty`. In the `Same` branch the proof runs from `(0, S m)` to `(k, k)`. Transporting `unit` in the family `λ p. Z p.first` gives a value of `Z k`. Transporting the identity on `Empty` in `λ p. Z p.second -> Empty` gives a function from `Z k` to `Empty`. Apply the function to the value. Neither step needs to know which constructor produced `k`.
+
+The same argument works when the repeated expression is still waiting for a tag. Suppose `Dup b i` has result `F b i i`, with both positions of type `Pick b` as in [the dependent-index example](type-system.md#when-one-index-determines-the-type-of-the-next). At `F Bool.True 0 1`, observe each position as a natural number, returning zero for a false tag. Both observations at `Dup b i` reduce to the same expression, even with `b` unknown. At the requested indices they give zero and one. If the constructor instead stores two independent fields, the observations need not agree and this proof fails.
 
 ### When a number would equal its own successor
 
@@ -179,6 +180,16 @@ Define `count : I -> Nat` by cases on the tag. At `True` it returns the natural-
 | `more k xs e` | Congruence of `λ p. pred (count p)` yields `Eq Nat k n`. Transport `xs : Vec Nat k` along that proof in `λ j. Vec Nat j`. The vector field belongs to another family and contributes no recursive hypothesis. |
 
 For a variable `t`, the result has type `Vec Nat n`. For `t = Entry.More n xs`, the recursor selects `more` and passes it the constructor fields. Its equality argument is reflexivity, so congruence and transport reduce and the result is `xs`. All three branches are present in checked core.
+
+The [Rust implementation](../running-compiler.md#checking-several-indices-together) orients the equality from the requested pair to the constructor’s pair. It uses the same `count` to form the family `λ p. Vec Nat (pred (count p)) -> Vec Nat n`. Transporting the identity on `Vec Nat n` gives a function that accepts the stored vector. The [source proofs](../../examples/indexed-entry-proof.sigmal) check that both the vector and its stored length survive the match unchanged.
+
+The tag can also select a function that computes an index type. Suppose `Cur b : Pick b -> U 0` and the last index has type `Cur b x`. Passing the same `x` into both arms would require it to have type `Nat` in one arm and `Bool` in the other. Instead the compiler uses the following motive for an observation at `Nat`.
+
+```text
+P b = (x : Pick b) -> Cur b x -> Nat
+```
+
+Each arm binds its own argument at the selected type. After eliminating `b`, the compiler applies the resulting function to the caller’s `x` and the last index. A nested Boolean choice uses the same construction again.
 
 ### Carrying equality through dependent indices
 
