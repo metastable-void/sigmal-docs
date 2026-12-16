@@ -21,12 +21,21 @@ pub(crate) enum Form {
     Block(Vec<Binding>, Option<Rc<Expr>>),
     Record(Vec<(String, Expr)>),
     Row(Vec<(String, Expr)>),
-    Enum(Vec<String>),
-    Match(Rc<Expr>, Vec<(String, Expr)>),
+    Enum(Vec<(String, Expr)>),
+    ImplicitResult,
+    Match(Rc<Expr>, Option<Rc<Expr>>, Vec<Arm>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Arm {
+    pub key: String,
+    pub binders: Vec<Option<String>>,
+    pub body: Expr,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Binding {
     Define(Option<String>, Option<Expr>, Expr),
     Open(Option<Vec<(String, Option<String>)>>, Expr),
+    Destructure(String, Vec<Option<String>>, Expr),
 }

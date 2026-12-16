@@ -8,7 +8,7 @@ Keep Sigmal small, focused, and expressive enough for both systems code and proo
 
 The Rust implementation lives in `compiler/`. When you add a feature, update [Running the compiler](book/src/design/running-compiler.md) and the [remaining gaps](book/src/design/implementation-gaps.md). Test a program that uses it and one that should fail. Reuse examples from `book/src/examples/` where possible so changes to the book reach the tests.
 
-Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
+Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. Add `--release` to either test command to check optimized builds. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
 
 ## Checking examples and proofs
 

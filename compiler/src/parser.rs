@@ -5,7 +5,7 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Binding, Expr, Form},
+    syntax::{Arm, Binding, Expr, Form},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -228,17 +228,15 @@ impl Parser {
                         && (self.punct_at(self.next + 1, ":") || self.punct_at(self.next + 1, "="))
                 {
                     self.definition()?
-                } else {
-                    if self.punct_at(self.next + 1, "(")
-                        && self.punct_at(self.closers[self.next + 1] + 1, "=")
-                    {
-                        if self.at("_") {
-                            return Err(self.unsupported("lexical defaults are unsupported"));
-                        }
-                        if is_name(self.token()) {
-                            return Err(self.unsupported("constructor bindings are unsupported"));
-                        }
+                } else if (self.at("_") || is_name(self.token()))
+                    && self.punct_at(self.next + 1, "(")
+                    && self.punct_at(self.closers[self.next + 1] + 1, "=")
+                {
+                    if self.at("_") {
+                        return Err(self.unsupported("lexical defaults are unsupported"));
                     }
+                    self.constructor_binding()?
+                } else {
                     let expression = self.expression(Context::EXPRESSION)?;
                     depth = depth.max(expression.depth);
                     result = Some(expression);
@@ -320,6 +318,15 @@ impl Parser {
         Ok((Binding::Open(selectors, value.expr), value.depth))
     }
 
+    fn constructor_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
+        let key = self.key()?;
+        let binders = self.pattern_binders(true)?;
+        self.require("=", "expected '=' after constructor binding pattern")?;
+        let value = self.expression(Context::EXPRESSION)?;
+        self.require(";", "expected ';' after constructor binding")?;
+        Ok((Binding::Destructure(key, binders, value.expr), value.depth))
+    }
+
     fn expression(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
         if self.nesting == MAX_DEPTH {
             return Err(depth_error(self.token().span.clone()));
@@ -368,13 +375,11 @@ impl Parser {
         Parsed::new(span, Form::Apply(function.share(), argument.share()), depth)
     }
 
-    fn abstraction(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
-        let start = self.token().span.start;
-        self.next += 1;
+    fn parameters(&mut self) -> Result<Vec<Parameter>, Diagnostic> {
         let mut parameters = Vec::new();
-        loop {
+        while self.at("(") {
             let start = self.token().span.start;
-            self.require("(", "expected a typed parameter after '\\'")?;
+            self.next += 1;
             let name = self.binder_name()?;
             self.require(":", "expected ':' in parameter")?;
             let domain = self.expression(Context::EXPRESSION)?;
@@ -387,9 +392,16 @@ impl Parser {
                 name,
                 domain,
             });
-            if !self.at("(") {
-                break;
-            }
+        }
+        Ok(parameters)
+    }
+
+    fn abstraction(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
+        let start = self.token().span.start;
+        self.next += 1;
+        let mut parameters = self.parameters()?;
+        if parameters.is_empty() {
+            return Err(self.error("expected a typed parameter after '\\'"));
         }
         self.require("->", "expected '->' after parameters")?;
         let result = self.expression(context.annotation())?;
@@ -531,42 +543,93 @@ impl Parser {
 
     fn enumeration(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
         let mut constructors = Vec::new();
+        let mut depth = 0;
         while !self.eat("}") {
+            let start = self.token().span.start;
             let key = self.key()?;
-            if self.at(":") {
-                return Err(self.unsupported("explicit constructor signatures are unsupported"));
-            }
-            if self.at("(") {
-                return Err(self.unsupported("constructors with fields are unsupported"));
-            }
+            let signature = if self.eat(":") {
+                self.expression(Context::EXPRESSION)?
+            } else {
+                self.implicit_constructor_signature(start)?
+            };
             self.require(";", "expected ';' after constructor")?;
-            constructors.push(key);
+            depth = depth.max(signature.depth);
+            constructors.push((key, signature.expr));
         }
-        Parsed::new(start..self.previous_end(), Form::Enum(constructors), 0)
+        Parsed::new(start..self.previous_end(), Form::Enum(constructors), depth)
+    }
+
+    fn implicit_constructor_signature(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
+        let parameters = self.parameters()?;
+        let end = self.previous_end();
+        let mut signature = Parsed::new(start..end, Form::ImplicitResult, 0)?;
+        for Parameter {
+            start,
+            name,
+            domain,
+        } in parameters.into_iter().rev()
+        {
+            let depth = domain.depth.max(signature.depth);
+            signature = Parsed::new(
+                start..end,
+                Form::Pi(name, domain.share(), signature.share()),
+                depth,
+            )?;
+        }
+        Ok(signature)
+    }
+
+    fn pattern_binders(&mut self, allow_empty: bool) -> Result<Vec<Option<String>>, Diagnostic> {
+        self.require("(", "expected '(' before constructor pattern binders")?;
+        let mut binders = Vec::new();
+        if allow_empty && self.eat(")") {
+            return Ok(binders);
+        }
+        loop {
+            if binders.len() == MAX_DEPTH - 1 {
+                return Err(depth_error(self.token().span.clone()));
+            }
+            binders.push(self.binder_name()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.require(")", "expected ')' after constructor pattern binders")?;
+        Ok(binders)
     }
 
     fn match_expression(&mut self, start: usize) -> Result<Parsed, Diagnostic> {
         let scrutinee = self.expression(Context::MATCH_HEADER)?;
-        if self.at(":") {
-            return Err(self.unsupported("explicit match motives are unsupported"));
-        }
+        let motive = if self.eat(":") {
+            Some(self.expression(Context::MATCH_HEADER)?)
+        } else {
+            None
+        };
         self.require("{", "expected '{' before match arms")?;
-        let mut depth = scrutinee.depth;
+        let mut depth = scrutinee
+            .depth
+            .max(motive.as_ref().map_or(0, |expr| expr.depth));
         let mut arms = Vec::new();
         while !self.eat("}") {
             let key = self.key()?;
-            if self.at("(") {
-                return Err(self.unsupported("constructor patterns with fields are unsupported"));
-            }
+            let binders = if self.at("(") {
+                self.pattern_binders(false)?
+            } else {
+                Vec::new()
+            };
             self.require("=>", "expected '=>' after match pattern")?;
             let result = self.expression(Context::EXPRESSION)?;
             self.require(";", "expected ';' after match arm")?;
             depth = depth.max(result.depth);
-            arms.push((key, result.expr));
+            arms.push(Arm {
+                key,
+                binders,
+                body: result.expr,
+            });
         }
         Parsed::new(
             start..self.previous_end(),
-            Form::Match(scrutinee.share(), arms),
+            Form::Match(scrutinee.share(), motive.map(Parsed::share), arms),
             depth,
         )
     }
@@ -671,20 +734,51 @@ mod tests {
     #[test]
     fn nullary_families_keep_constructor_keys() {
         let tree = parse("#{ Idle; `}`; ^; }").unwrap();
-        assert!(matches!(tree.kind, Form::Enum(keys) if keys == ["Idle", "}", "^"]));
+        let Form::Enum(constructors) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        let keys = constructors
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["Idle", "}", "^"]);
+        assert!(
+            constructors
+                .iter()
+                .all(|(_, sig)| matches!(sig.kind, Form::ImplicitResult))
+        );
         assert!(matches!(parse("#{}").unwrap().kind, Form::Enum(keys) if keys.is_empty()));
+    }
+
+    #[test]
+    fn constructor_signatures() {
+        let tree = parse("#{ Next : Unary -> Unary; Keep(x : A)(_ : P x); }").unwrap();
+        let Form::Enum(constructors) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        assert_eq!(constructors[0].0, "Next");
+        assert!(
+            matches!(&constructors[0].1.kind, Form::Pi(None, _, codomain)
+            if matches!(&codomain.kind, Form::Var(name) if name == "Unary"))
+        );
+        assert_eq!(constructors[1].0, "Keep");
+        assert!(
+            matches!(&constructors[1].1.kind, Form::Pi(Some(name), _, codomain)
+            if name == "x" && matches!(&codomain.kind, Form::Pi(None, _, result)
+                if matches!(result.kind, Form::ImplicitResult)))
+        );
     }
 
     #[test]
     fn nested_match_headers_and_projection() {
         let tree = parse("^ ^ b { True => &{ & = c }; }.& { `=>` => { 7 }; }").unwrap();
-        let Form::Match(scrutinee, arms) = tree.kind else {
+        let Form::Match(scrutinee, None, arms) = tree.kind else {
             panic!("{tree:?}");
         };
         assert!(matches!(&scrutinee.kind, Form::Project(inner, key)
-            if key == "&" && matches!(&inner.kind, Form::Match(_, arms) if arms[0].0 == "True")));
-        assert_eq!(arms[0].0, "=>");
-        assert!(matches!(arms[0].1.kind, Form::Block(_, Some(_))));
+            if key == "&" && matches!(&inner.kind, Form::Match(_, None, arms) if arms[0].key == "True")));
+        assert_eq!(arms[0].key, "=>");
+        assert!(matches!(arms[0].body.kind, Form::Block(_, Some(_))));
 
         assert!(parse("^ r.`@` { C => 7; }").is_ok());
         assert!(parse("^ f ({ x }) { C => 7; }").is_ok());
@@ -697,7 +791,7 @@ mod tests {
         let tree = parse("f ^ s { C => g; } x").unwrap();
         assert!(matches!(tree.kind, Form::Apply(left, right)
             if matches!(&right.kind, Form::Var(name) if name == "x")
-                && matches!(&left.kind, Form::Apply(_, arg) if matches!(arg.kind, Form::Match(_, _)))));
+                && matches!(&left.kind, Form::Apply(_, arg) if matches!(arg.kind, Form::Match(_, None, _)))));
 
         let tree = parse("picked : ^ test \\ (_ : N) -> B = ({ b }) { True => N; } = 17;").unwrap();
         let Form::Block(bindings, None) = tree.kind else {
@@ -706,7 +800,7 @@ mod tests {
         let [Binding::Define(_, Some(annotation), init)] = bindings.as_slice() else {
             panic!("{bindings:?}");
         };
-        assert!(matches!(&annotation.kind, Form::Match(scrutinee, _)
+        assert!(matches!(&annotation.kind, Form::Match(scrutinee, None, _)
             if matches!(&scrutinee.kind, Form::Apply(_, lambda)
                 if matches!(&lambda.kind, Form::Lambda(None, _, _, body)
                     if matches!(&body.kind, Form::Block(_, Some(_)))))));
@@ -714,21 +808,66 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_inductive_forms_and_match_delimiters() {
+    fn match_motives_and_pattern_binders() {
+        let tree = parse("^ ^ a : ^ m { K => P; } { A => x; } : Q { B(_, `_`, y) => y; }").unwrap();
+        let Form::Match(scrutinee, Some(motive), arms) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        assert!(matches!(&scrutinee.kind, Form::Match(_, Some(prior), _)
+            if matches!(&prior.kind, Form::Match(_, None, _))));
+        assert!(matches!(&motive.kind, Form::Var(name) if name == "Q"));
+        assert_eq!(arms[0].key, "B");
+        assert_eq!(
+            arms[0].binders,
+            [None, Some(String::from("_")), Some(String::from("y"))]
+        );
+    }
+
+    #[test]
+    fn standalone_constructor_bindings() {
+        let tree = parse("Only() = x; `_`(_, y) = f z; y").unwrap();
+        let Form::Block(bindings, Some(_)) = tree.kind else {
+            panic!("{tree:?}");
+        };
+        let [
+            Binding::Destructure(a, no_binders, _),
+            Binding::Destructure(b, binders, _),
+        ] = bindings.as_slice()
+        else {
+            panic!("{bindings:?}");
+        };
+        assert_eq!(a, "Only");
+        assert!(no_binders.is_empty());
+        assert_eq!(b, "_");
+        assert_eq!(binders, &[None, Some(String::from("y"))]);
+        assert!(matches!(parse("Ctor(x)").unwrap().kind, Form::Apply(_, _)));
+    }
+
+    #[test]
+    fn parses_inductive_book_fixtures() {
         for source in [
-            "#{ C : D; }",
-            "#{ C(x : A); }",
-            "^ b : P { C => 7; }",
-            "^ b { C(x) => x; }",
-            "^ r.@ { k } { C => 7; }",
+            include_str!("../../book/src/examples/closed-identity.sigmal"),
+            include_str!("../../book/src/examples/unit-elimination.sigmal"),
+            include_str!("../../book/src/examples/match-headers.sigmal"),
         ] {
-            assert_eq!(
-                parse(source).unwrap_err().kind,
-                crate::ErrorKind::Unsupported,
-                "{source}"
-            );
+            parse(source).unwrap();
         }
-        for source in ["#{ C }", "^ b", "^ b { C => 7 }"] {
+    }
+
+    #[test]
+    fn match_delimiters() {
+        assert_eq!(
+            parse("^ r.@ { k } { C => 7; }").unwrap_err().kind,
+            crate::ErrorKind::Unsupported
+        );
+        for source in [
+            "#{ C }",
+            "#{ C(); }",
+            "^ b",
+            "^ b : { C => 7; }",
+            "^ b { C => 7 }",
+            "^ b { C() => 7; }",
+        ] {
             assert_eq!(
                 parse(source).unwrap_err().kind,
                 crate::ErrorKind::Invalid,
@@ -749,7 +888,7 @@ mod tests {
             "\\ -> A",
             "f _",
             "_ (A) = a;",
-            "Ctor(x) = y;",
+            "Ctor(x,) = y;",
             "&{} = r;",
             "f r.@ { k }",
         ] {
@@ -766,6 +905,8 @@ mod tests {
             ".root".repeat(MAX_DEPTH + 1),
             "A -> ".repeat(MAX_DEPTH) + "A",
             "(".repeat(MAX_DEPTH + 1) + "x" + &")".repeat(MAX_DEPTH + 1),
+            String::from("#{ Big") + &"(x : A)".repeat(MAX_DEPTH) + "; }",
+            String::from("^ s { Big(") + &"x, ".repeat(MAX_DEPTH) + "x) => x; }",
         ] {
             assert!(parse(&source).is_err(), "{source}");
         }

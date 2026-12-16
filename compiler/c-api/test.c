@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MPL-2.0 */
 #include "sigmal.h"
+#include "identity-fixture.h"
 #include <assert.h>
 #include <string.h>
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
@@ -20,6 +21,12 @@ int main(void) {
     sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };
     sigmal_unit units[] = {{ B("test"), B("42") }};
     result r = {0};
+    sigmal_bytes identity = { identity_source, sizeof identity_source };
+    sigmal_bytes invalid_identity = { invalid_identity_source, sizeof invalid_identity_source };
+    assert(sigmal_compile(identity, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(invalid_identity, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 2);
+    r = (result){0};
     assert(sigmal_compile(source, 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
     assert(r.called == 1 && r.status == SIGMAL_OK);
     assert(sigmal_compile(source, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);

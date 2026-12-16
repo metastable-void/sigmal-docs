@@ -273,7 +273,7 @@ This unit defines a type of unary natural numbers and a family for equality at a
 {{#include ../../examples/closed-identity.sigmal}}
 ```
 
-To replay the elaborated unit, first check these two family declarations. Each result universe is `(U 0)`. Juxtaposition below denotes ordinary application. [Checking family declarations](kernel-inductives.md#checking-a-directly-recursive-declaration)
+[Run the Rust compiler on the source](../running-compiler.md#checking-an-identity-proof) to check the proof and try changing one endpoint. To replay the elaborated unit, first check these two family declarations. Each result universe is `(U 0)`. Juxtaposition below denotes ordinary application. [Checking family declarations](kernel-inductives.md#checking-a-directly-recursive-declaration)
 
 | Family | Parameters | Indices | Constructors under the parameters |
 | --- | --- | --- | --- |

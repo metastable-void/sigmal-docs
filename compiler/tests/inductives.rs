@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Checked, Compiler, ErrorKind};
+
+fn check(source: &str) -> Checked {
+    Compiler::new()
+        .check(source.as_bytes())
+        .unwrap_or_else(|err| panic!("{err}\n{source}"))
+}
+
+fn rejects(source: &str) {
+    let err = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid, "{err}\n{source}");
+    assert!(err.span.end <= source.len());
+}
+
+macro_rules! example {
+    ($name:literal) => {
+        include_str!(concat!("../../book/src/examples/", $name, ".sigmal"))
+    };
+}
+
+#[test]
+fn identity_proof_replays_and_changing_the_endpoint_fails() {
+    for src in [example!("closed-identity"), example!("lambda-proof")] {
+        check(src);
+        let changed = src.replace(" Unary.Zero =", " (Unary.Next Unary.Zero) =");
+        assert_ne!(src, changed);
+        rejects(&changed);
+    }
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit("proof", example!("closed-identity").as_bytes())
+        .unwrap();
+    compiler.check(b".proof").unwrap();
+}
+
+#[test]
+fn constructor_qualification_and_factories() {
+    for source in [
+        example!("computed-constructor"),
+        example!("computed-receiver"),
+        example!("discarded-child"),
+        example!("inline-factory"),
+        example!("local-index"),
+        example!("nested-factory"),
+        example!("nested-initializer"),
+        example!("ordered-family"),
+        example!("packed-type"),
+        example!("projected-constructors"),
+        example!("qualified-constructors"),
+        example!("record-factory"),
+        example!("record-inference"),
+        example!("recursive-call"),
+        example!("return-factory"),
+    ] {
+        check(source);
+    }
+    rejects(&example!("qualified-constructors").replace("J.Mark z", "(J z).Mark z"));
+    rejects(&example!("ordered-family").replace("= T;", "= T -> T;"));
+    rejects(&example!("packed-type").replace("$ { 1 }", "$ { 0 }"));
+    rejects(&example!("discarded-child").replace("(Unary.Next tag)", "Unary"));
+}
+
+#[test]
+fn a_signature_cannot_recover_an_erased_index_from_an_outer_scope() {
+    let src = example!("computed-constructor")
+        .replace("D = ", "i = Unary.Zero; D = ")
+        .replace("= k) Unary.Zero", "= k) i");
+    assert!(src.contains("= k) i"));
+    rejects(&src);
+    rejects(
+        r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { 0 } = #{ Zero : D n; Step : D 0 -> D n; }; D",
+    );
+    rejects(
+        r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { 0 } = #{ Zero; Step : D 0; }; D",
+    );
+    check(
+        r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { 0 } = #{ Zero : D 0; Step : \ (n : N) -> D 0 -> D n; };
+        D.Step 3 D.Zero",
+    );
+    rejects(
+        r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { 0 } = #{ Zero : D 0; Step : \ (n : N) -> D 0 -> D n; };
+        D.Step 3 (D.Step 1 D.Zero)",
+    );
+}
+
+#[test]
+fn positivity_and_universe_bounds_apply_before_use() {
+    for src in [
+        "D = #{ K : D -> .std.core.Nat; };",
+        "D = #{ K : (D -> D) -> D; };",
+        "D = #{ K : &{ bad : D -> D; } -> D; };",
+        "D = #{ K : #{ W(x : D); } -> D; };",
+        r"W = \ (A : $ { 0 }) -> $ { 0 } = #{ K(x : A); }; D = #{ K : W D -> D; };",
+        r"D = \ (A : $ { 0 }) -> $ { 0 } = #{ K : D (D A); };",
+        r"D = #{ K(x : $ { 0 }); };",
+        r"D = #{ K : (\ (X : $ { 0 }) -> .std.core.Nat) -> D; };",
+        r"D = \ (n : .std.core.Nat) -> $ { n } = #{ K : D 0; };",
+        r"D = \ (n : .std.core.Nat) -> $ { n } = #{ K(A : $ { 0 }); };",
+        r"D = #{ K : (\ (T : $ { 0 }) -> $ { 0 } = T -> .std.core.Nat) D -> D; };",
+    ] {
+        rejects(src);
+    }
+    check("D : $ { 1 } = #{ K(A : $ { 0 }); }; D.K (.std.core.Nat)");
+    rejects("D : $ { 0 } = #{ K(A : $ { 0 }); }; D");
+    rejects(
+        r"Neg = \ (F : $ { 0 }) -> $ { 0 } = F -> .std.core.Nat;
+        Bad = #{ K : Neg Bad -> Bad; }; Bad",
+    );
+    rejects(
+        r"Wrap = \ (F : $ { 0 }) -> $ { 1 } = \ (A : $ { 0 }) -> F;
+        Bad = #{ K : Wrap Bad; }; Bad",
+    );
+    check(
+        r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { (\ (_ : N) -> N = 0) n } = #{ K : D 0; }; D.K",
+    );
+    check(r"D = \ (D : $ { 0 }) -> $ { 0 } = #{ Keep(x : D); }; D.Keep (.std.core.Nat) 42");
+    check(r"D = #{ Stop; More : &{ next : .std.core.Nat -> D; } -> D; }; D.Stop");
+    check(
+        r"D = \ (u : .std.core.Nat) (A : $ { u }) -> $ { u } = #{ Put(x : A); };
+        D.Put 0 (.std.core.Nat) 42",
+    );
+}
+
+#[test]
+fn families_compare_under_distinct_self_binders() {
+    let types = r"Left = #{ Zero; Next : Left -> Left; };
+        Right = #{ Next : Right -> Right; Zero; };
+        Layer = #{ Zero; Next : Left -> Layer; };";
+    check(&format!("{types} v : Left = Right.Next Right.Zero; v"));
+    rejects(&format!("{types} v : Layer = Left.Next Left.Zero; v"));
+    rejects(&format!("{types} v : Left = Layer.Next Left.Zero; v"));
+    let captured = r"make = \ (A : $ { 0 }) -> $ { 0 } = {
+        D = #{ Empty; More : A -> D -> D; }; D
+    };
+    N = make (.std.core.Nat); W = make (.machine.U32);";
+    check(&format!("{captured} v : N = N.More 5 N.Empty; v"));
+    rejects(&format!("{captured} v : N = W.More 5 W.Empty; v"));
+}
+
+#[test]
+fn stored_fields_are_bound_in_order_after_uniform_parameters() {
+    let src = r"N = .std.core.Nat;
+        Pair = \ (A : $ { 0 }) -> $ { 0 } = #{ Make(left : A)(right : A); };
+        right = \ (p : Pair N) -> N = ^ p { Make(_, y) => y; };
+        p = (Pair N).Make 1 2;";
+    assert_eq!(check(&format!("{src} right p")).as_nat(), Some(2));
+    assert_eq!(check(&format!("{src} Make(x, _) = p; x")).as_nat(), Some(1));
+    rejects(&format!("{src} Make(x, x) = p; x"));
+    rejects(&format!("{src} Make(x) = p; x"));
+    rejects(&format!("{src} Make(x, _) = p; x = 7; x"));
+    rejects(&format!("{src} ^ p {{ Make(_, x, y) => x; }}"));
+    rejects(&format!("{src} ^ p {{ Make(x, x) => x; }}"));
+    rejects("D = #{ Yes; No; }; Yes() = D.Yes; 0");
+    check("unit() = {}; 42");
+}
+
+#[test]
+fn match_motives_check_at_fresh_indices_and_all_branches() {
+    check(example!("unit-elimination"));
+    let src = r"&{ Bool; Nat; } = .std.core.prelude;
+        Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => Nat; False => Bool; };
+        choose = \ (b : Bool) -> Pick b = ^ b : Pick {
+            True => 7; False => Bool.False;
+        };
+        choose Bool.True";
+    assert_eq!(check(src).as_nat(), Some(7));
+    rejects(&src.replace("False => Bool.False", "False => 7"));
+    rejects(&src.replace(": Pick {", ": Pick b {"));
+    rejects(&src.replace("-> Pick b =", "-> Nat ="));
+    let eq = r"N = .std.core.Nat;
+        Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
+        P = \ (y : N) (_ : Eq 3 y) -> $ { 0 } = N;
+        ^ Eq.Refl 3 : P { Refl => 7; }";
+    assert_eq!(check(eq).as_nat(), Some(7));
+    rejects(&eq.replace("Eq 3 y", "Eq 3 3"));
+    rejects(&eq.replace("(y : N) (_ : Eq 3 y)", "(_ : Eq 3 3)"));
+}
+
+#[test]
+fn matching_does_not_let_a_field_escape_into_the_result_type() {
+    let src = r"N = .std.core.Nat;
+        D = \ (_ : N) -> $ { 1 } = #{ K(T : $ { 0 })(x : T); };
+        v = D.K 0 N 4;";
+    rejects(&format!("{src} ^ v {{ K(_, x) => x; }}"));
+    rejects(&format!("{src} K(_, x) = v; x"));
+    check(&format!("{src} ^ v {{ K(A, _) => A; }}"));
+}
+
+#[test]
+fn proof_and_single_constructor_reduce_before_codegen() {
+    let src = example!("checked-unpack");
+    let ir = check(src).llvm_ir("addTwo", 1).unwrap();
+    assert_eq!(
+        ir,
+        check(
+            r"&{ U32; wrapAdd; } = .machine;
+        \ (x : U32) -> U32 = wrapAdd x 2"
+        )
+        .llvm_ir("addTwo", 1)
+        .unwrap()
+    );
+    assert_eq!(check(&format!("{{ {src} }} 40")).as_u32(), Some(42));
+    rejects(&src.replace("Same U32 y x", "Same U32 y (wrapAdd x 1)"));
+}
+
+#[test]
+fn match_headers_compute_each_field() {
+    let src = example!("match-headers");
+    for (key, result) in [
+        ("projected", 42),
+        ("chosen", 5),
+        ("applied", 9),
+        ("sigils", 7),
+        ("caret", 19),
+        ("picked", 17),
+    ] {
+        let unit = check(&format!(
+            "&{{ Bool; Nat; }} = .std.core.prelude; {{ {src} }}.{key}"
+        ));
+        assert_eq!(unit.as_nat(), Some(result));
+    }
+}

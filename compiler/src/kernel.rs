@@ -2,7 +2,11 @@
 //! Terms and types share the same arena. Each parameter has a unique slot.
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
+mod family;
+pub use family::FamilyDef;
+
 use crate::{Diagnostic, Limits, Result};
+use alloc::boxed::Box;
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     string::String,
@@ -71,12 +75,13 @@ pub enum Node {
     Natural(u128),
     U32,
     Word(u32),
-    Family(Option<Brand>, Vec<String>),
+    Family(Box<FamilyDef>),
     Constructor(Id, usize),
     Cases {
         family: Id,
         subject: Id,
         result: Id,
+        motive: Id,
         arms: Vec<Id>,
     },
     Sort(Id),
@@ -102,11 +107,11 @@ pub enum Node {
 
 pub const NAT: Id = 0;
 pub const U32: Id = 1;
-pub const UNIT_TYPE: Id = 2;
-pub const UNIT: Id = 3;
-pub const ZERO: Id = 4;
-pub const TYPE: Id = 5;
-pub const BOOL: Id = 6;
+pub const ZERO: Id = 2;
+pub const TYPE: Id = 3;
+pub const UNIT_TYPE: Id = 5;
+pub const UNIT: Id = 6;
+pub const BOOL: Id = 8;
 const BOOL_KEYS: [&str; 2] = ["False", "True"];
 
 pub fn bool_index(value: bool) -> usize {
@@ -130,19 +135,25 @@ impl Kernel {
             max_nodes: limits.nodes,
             remaining: limits.steps,
         };
-        for node in [
-            Node::Nat,
-            Node::U32,
-            Node::Family(Some(Brand::Unit), alloc::vec!["unit".into()]),
-            Node::Constructor(UNIT_TYPE, 0),
-            Node::Natural(0),
-            Node::Sort(ZERO),
-            Node::Family(
-                Some(Brand::Bool),
-                BOOL_KEYS.into_iter().map(String::from).collect(),
-            ),
-        ] {
+        for node in [Node::Nat, Node::U32, Node::Natural(0), Node::Sort(ZERO)] {
             k.put(node)?;
+        }
+        for (brand, keys) in [(Brand::Unit, &["unit"][..]), (Brand::Bool, &BOOL_KEYS[..])] {
+            let self_var = k.put(Node::Var)?;
+            let family = k.put(Node::Family(Box::new(FamilyDef {
+                brand: Some(brand),
+                head_type: TYPE,
+                self_var,
+                parameters: 0,
+                constructors: keys.iter().map(|&key| (key.into(), self_var)).collect(),
+            })))?;
+            if brand == Brand::Unit {
+                debug_assert_eq!(family, UNIT_TYPE);
+                let unit = k.put(Node::Constructor(family, 0))?;
+                debug_assert_eq!(unit, UNIT);
+            } else {
+                debug_assert_eq!(family, BOOL);
+            }
         }
         Ok(k)
     }
@@ -192,19 +203,19 @@ impl Kernel {
     }
 
     pub fn max(&mut self, a: Id, b: Id) -> Result<Id> {
-        if a == b {
-            return Ok(a);
-        }
-        match (self.get(a), self.get(b)) {
-            (Node::Natural(0), _) => Ok(b),
-            (_, Node::Natural(0)) => Ok(a),
-            (Node::Natural(x), Node::Natural(y)) => Ok(if x > y { a } else { b }),
-            _ => self.put(Node::Max(a, b)),
+        if a == b || b == ZERO {
+            Ok(a)
+        } else if a == ZERO || self.fits(a, b, 0)? {
+            Ok(b)
+        } else if self.fits(b, a, 0)? {
+            Ok(a)
+        } else {
+            self.put(Node::Max(a, b))
         }
     }
 
     pub fn bound(&mut self, var: Id, level: Id) -> Result<Id> {
-        if level < var || matches!(self.get(level), Node::Natural(_)) {
+        if !self.mentions(level, var)? {
             Ok(level)
         } else {
             self.put(Node::Bound(var, level))
@@ -233,17 +244,30 @@ impl Kernel {
     }
 
     // Constructor positions and arm vectors use the family's sorted key order.
-    pub fn cases(&mut self, family: Id, subject: Id, result: Id, arms: Vec<Id>) -> Result<Id> {
-        if let Node::Constructor(_, index) = self.get(subject) {
-            return arms
-                .get(*index)
-                .copied()
-                .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"));
+    pub fn cases(
+        &mut self,
+        family: Id,
+        subject: Id,
+        result: Id,
+        motive: Id,
+        arms: Vec<Id>,
+        depth: usize,
+    ) -> Result<Id> {
+        let (head, args) = self.spine(subject)?;
+        if let Node::Constructor(owner, index) = *self.get(head) {
+            let fields = args
+                .get(self.family(owner)?.parameters..)
+                .ok_or_else(|| Diagnostic::new(0..0, "missing constructor parameters"))?;
+            let branch = *arms
+                .get(index)
+                .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+            return self.specialize(branch, fields, depth);
         }
         self.put(Node::Cases {
             family,
             subject,
             result,
+            motive,
             arms,
         })
     }
@@ -308,9 +332,12 @@ impl Kernel {
             | Node::Natural(_)
             | Node::Word(_)
             | Node::U32
-            | Node::Family(..)
-            | Node::Constructor(..)
             | Node::Builtin(_) => return Ok(id),
+            Node::Family(def) => self.rebuild_family(def, map, d)?,
+            Node::Constructor(family, index) => {
+                let family = self.rebuild(family, map, memo, d)?;
+                self.put(Node::Constructor(family, index))?
+            }
             Node::Lam { var, body } | Node::Bound(var, body) => {
                 let fresh = self.put(Node::Var)?;
                 let mut inner = map.clone();
@@ -381,18 +408,17 @@ impl Kernel {
                 family,
                 subject,
                 result,
+                motive,
                 mut arms,
             } => {
                 let subject = self.rebuild(subject, map, memo, d)?;
-                if let Node::Constructor(_, index) = self.get(subject) {
-                    self.rebuild(arms[*index], map, memo, d)?
-                } else {
-                    let result = self.rebuild(result, map, memo, d)?;
-                    for branch in &mut arms {
-                        *branch = self.rebuild(*branch, map, memo, d)?;
-                    }
-                    self.cases(family, subject, result, arms)?
+                let family = self.rebuild(family, map, memo, d)?;
+                let result = self.rebuild(result, map, memo, d)?;
+                let motive = self.rebuild(motive, map, memo, d)?;
+                for branch in &mut arms {
+                    *branch = self.rebuild(*branch, map, memo, d)?;
                 }
+                self.cases(family, subject, result, motive, arms, d)?
             }
             Node::Projection(obj, key) => {
                 let obj = self.rebuild(obj, map, memo, d)?;
@@ -412,19 +438,21 @@ impl Kernel {
         use Node::*;
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
             (Natural(x), Natural(y)) => x == y,
-            (Family(p, xs), Family(q, ys)) => p == q && xs == ys,
+            (Family(x), Family(y)) => self.equal_families(&x, &y, d)?,
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (
                 Cases {
                     family: a,
                     subject: x,
                     result: p,
+                    motive: m,
                     arms: xs,
                 },
                 Cases {
                     family: b,
                     subject: y,
                     result: q,
+                    motive: n,
                     arms: ys,
                 },
             ) => {
@@ -432,6 +460,7 @@ impl Kernel {
                     || !self.equal(a, b, d)?
                     || !self.equal(x, y, d)?
                     || !self.equal(p, q, d)?
+                    || !self.equal(m, n, d)?
                 {
                     return Ok(false);
                 }

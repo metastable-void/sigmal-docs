@@ -16,7 +16,16 @@ With a recent stable Rust toolchain, compile the example to LLVM IR from the rep
 cargo run --offline -p sigmal --features cli --bin sigmalc -- ir answer 0 < book/src/examples/answer.sigmal
 ```
 
-The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function. See [Running the compiler](book/src/design/running-compiler.md) for a function that takes an argument at runtime, the supported language features and the native build requirements.
+The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function.
+
+The same compiler can [check an identity proof](book/src/design/running-compiler.md#checking-an-identity-proof) and compile a function that proves it recovers its input from a box.
+
+```sh
+target/debug/sigmalc check < book/src/examples/closed-identity.sigmal
+target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
+```
+
+See [Running the compiler](book/src/design/running-compiler.md) for a function that takes an argument at runtime, the supported language features and the native build requirements.
 
 ## Working on the specification
 

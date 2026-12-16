@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod cases;
+mod family;
+
 use crate::{Checked, Compiler, Diagnostic, Result, kernel::*, parser, syntax::*};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
@@ -193,12 +196,28 @@ impl Checker<'_> {
         expected: Option<Id>,
         depth: usize,
     ) -> Result<Item> {
+        self.named_term(e, env, expected, depth, None)
+    }
+
+    fn named_term(
+        &mut self,
+        e: &Expr,
+        env: &mut Env,
+        expected: Option<Id>,
+        depth: usize,
+        name: Option<&str>,
+    ) -> Result<Item> {
         // A root lookup continues the current traversal, even across units.
         if depth >= 32 {
             return Err(Diagnostic::limit("source checking depth limit exceeded"));
         }
         self.kernel.step(depth)?;
-        let item = self.infer(e, env, expected, depth + 1).map_err(|mut err| {
+        let item = if family::declaration(e) {
+            self.inductive(name, e, env, expected, depth + 1)
+        } else {
+            self.infer(e, env, expected, depth + 1)
+        }
+        .map_err(|mut err| {
             if err.unit.is_none() && err.span == (0..0) {
                 err.span = e.span.clone();
             }
@@ -306,6 +325,7 @@ impl Checker<'_> {
             Form::Block(bindings, result) => {
                 let mut scope = env.clone();
                 let mut defined = alloc::collections::BTreeSet::new();
+                let mut pending = Vec::new();
                 for binding in bindings {
                     match binding {
                         Binding::Define(name, ann, expr) => {
@@ -313,10 +333,24 @@ impl Checker<'_> {
                                 .as_ref()
                                 .map(|a| self.type_of(a, &mut scope, d).map(|(t, _)| t))
                                 .transpose()?;
-                            let item = self.term(expr, &mut scope, ty, d)?;
+                            let item = self.named_term(expr, &mut scope, ty, d, name.as_deref())?;
                             if let Some(key) = name {
                                 define(&mut scope, &mut defined, key, item, expr)?;
                             }
+                        }
+                        Binding::Destructure(key, names, expr) => {
+                            let input = self.term(expr, &mut scope, None, d)?;
+                            let family = self.instance(input)?;
+                            let def = self.kernel.family(family.head)?;
+                            if def.constructors.len() != 1 || def.constructors[0].0 != *key {
+                                return Err(Diagnostic::new(
+                                    expr.span.clone(),
+                                    "binding requires a single possible constructor",
+                                ));
+                            }
+                            let pattern =
+                                self.pattern(&family, 0, names, &mut scope, &mut defined, expr)?;
+                            pending.push((family, pattern));
                         }
                         Binding::Open(keys, expr) => {
                             let obj = self.term(expr, &mut scope, None, d)?;
@@ -347,26 +381,27 @@ impl Checker<'_> {
                         }
                     }
                 }
-                match result {
+                let mut tail = match result {
                     Some(last) => self.term(last, &mut scope, expected, d),
                     None => Ok(Item {
                         value: UNIT,
                         ty: UNIT_TYPE,
                     }),
+                }?;
+                for (family, pattern) in pending.into_iter().rev() {
+                    self.closed_result(tail.ty, &pattern, e)?;
+                    let branch = self.abstract_fields(pattern, tail.value)?;
+                    tail = self.finish_match(&family, None, tail.ty, alloc::vec![branch])?;
                 }
+                Ok(tail)
             }
-            Form::Enum(keys) => {
-                let mut keys = keys.clone();
-                keys.sort_unstable();
-                if keys.windows(2).any(|p| p[0] == p[1]) {
-                    return Err(Diagnostic::new(e.span.clone(), "duplicate constructor key"));
-                }
-                Ok(Item {
-                    value: self.kernel.put(Node::Family(None, keys))?,
-                    ty: TYPE,
-                })
+            Form::Enum(_) | Form::ImplicitResult => Err(Diagnostic::new(
+                e.span.clone(),
+                "unexpected constructor result",
+            )),
+            Form::Match(subject, motive, arms) => {
+                self.cases(subject, motive.as_deref(), arms, env, expected, d)
             }
-            Form::Match(subject, arms) => self.cases(subject, arms, env, expected, d),
             Form::Row(fields) => {
                 let mut scope = env.clone();
                 let mut row = Vec::new();
@@ -412,74 +447,11 @@ impl Checker<'_> {
         }
     }
 
-    fn cases(
-        &mut self,
-        subject: &Expr,
-        arms: &[(String, Expr)],
-        env: &mut Env,
-        expected: Option<Id>,
-        depth: usize,
-    ) -> Result<Item> {
-        let input = self.term(subject, env, None, depth)?;
-        let Node::Family(_, keys) = self.kernel.get(input.ty) else {
-            return Err(Diagnostic::unsupported(
-                "matching requires a family of nullary constructors",
-            ));
-        };
-        let mut ordered = alloc::vec![None; keys.len()];
-        for (key, branch) in arms {
-            let index = keys.binary_search(key).map_err(|_| {
-                Diagnostic::new(branch.span.clone(), format!("unknown constructor {key:?}"))
-            })?;
-            if ordered[index].replace(branch).is_some() {
-                return Err(Diagnostic::new(branch.span.clone(), "duplicate match arm"));
-            }
-        }
-        if let Some(i) = ordered.iter().position(Option::is_none) {
-            return Err(Diagnostic::new(
-                subject.span.clone(),
-                format!("missing match arm for {:?}", keys[i]),
-            ));
-        }
-        // Without an expected result, synthesize each arm independently. No arm
-        // supplies a default for the others. Check every arm before reducing.
-        let mut result = expected;
-        let mut values = Vec::with_capacity(ordered.len());
-        for branch in ordered.into_iter().flatten() {
-            let item = self.term(branch, env, expected, depth)?;
-            if let Some(ty) = result {
-                if expected.is_none() && !self.kernel.equal(item.ty, ty, 0)? {
-                    return Err(Diagnostic::new(
-                        branch.span.clone(),
-                        "match arms have different types",
-                    ));
-                }
-            } else {
-                result = Some(item.ty);
-            }
-            values.push(item.value);
-        }
-        let ty = result.ok_or_else(|| {
-            Diagnostic::new(
-                subject.span.clone(),
-                "an empty match requires an expected type",
-            )
-        })?;
-        Ok(Item {
-            value: self.kernel.cases(input.ty, input.value, ty, values)?,
-            ty,
-        })
-    }
-
     fn field(&mut self, obj: Item, key: &str) -> Result<Item> {
-        if let Node::Family(_, keys) = self.kernel.get(obj.value) {
-            let index = keys
-                .binary_search_by(|k| k.as_str().cmp(key))
-                .map_err(|_| Diagnostic::new(0..0, format!("unknown constructor {key:?}")))?;
-            return Ok(Item {
-                ty: obj.value,
-                value: self.kernel.put(Node::Constructor(obj.value, index))?,
-            });
+        let (head, args) = self.kernel.spine(obj.value)?;
+        if let Node::Family(def) = self.kernel.get(head) {
+            let index = def.index(key)?;
+            return self.kernel.constructor(head, index, &args);
         }
         let Node::Row(row) = self.kernel.get(obj.ty).clone() else {
             return Err(Diagnostic::new(0..0, "projection requires a record"));

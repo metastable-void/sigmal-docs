@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::*;
+use alloc::{boxed::Box, rc::Rc};
+
+// A multi-parameter lambda shares each inner annotation with the corresponding
+// product in its result type. Stop before a separately written lambda.
+pub(super) fn declaration(mut e: &Expr) -> bool {
+    while let Form::Lambda(_, _, result, body) = &e.kind {
+        if let Form::Lambda(_, dom, cod, _) = &body.kind
+            && !matches!(&result.kind, Form::Pi(_, a, b) if Rc::ptr_eq(dom,a) && Rc::ptr_eq(cod,b))
+        {
+            return false;
+        }
+        e = body;
+    }
+    matches!(e.kind, Form::Enum(_))
+}
+
+struct Header {
+    binders: Vec<(Id, Id)>,
+    self_var: Id,
+    level: Id,
+}
+
+impl Header {
+    // All constructor results and all recursive occurrences take part in
+    // computing the same longest prefix of unchanged arguments.
+    fn occurrence(&self, k: &mut Kernel, ty: Id, prefix: &mut usize) -> Result<()> {
+        let (head, args) = k.spine(ty)?;
+        if head != self.self_var || args.len() != self.binders.len() {
+            return Err(Diagnostic::new(0..0, "expected the fully applied family"));
+        }
+        for (i, &arg) in args.iter().enumerate() {
+            if k.mentions(arg, self.self_var)? {
+                return Err(Diagnostic::new(
+                    0..0,
+                    "family appears inside its own arguments",
+                ));
+            }
+            if i < *prefix && !k.equal(arg, self.binders[i].0, 0)? {
+                *prefix = i;
+            }
+        }
+        Ok(())
+    }
+
+    fn positive(&self, k: &mut Kernel, ty: Id, prefix: &mut usize, depth: usize) -> Result<()> {
+        k.step(depth)?;
+        if !k.mentions(ty, self.self_var)? {
+            return Ok(());
+        }
+        match k.get(ty).clone() {
+            Node::Pi { domain, result, .. } => {
+                if k.mentions(domain, self.self_var)? {
+                    return Err(Diagnostic::new(
+                        0..0,
+                        "recursive occurrence in a function domain",
+                    ));
+                }
+                self.positive(k, result, prefix, depth + 1)
+            }
+            Node::Row(row) => {
+                for field in row {
+                    self.positive(k, field.ty, prefix, depth + 1)?;
+                }
+                Ok(())
+            }
+            _ => self.occurrence(k, ty, prefix),
+        }
+    }
+
+    fn inspect(&self, k: &mut Kernel, mut sig: Id, prefix: &mut usize) -> Result<()> {
+        while let Node::Pi { domain, result, .. } = *k.get(sig) {
+            self.positive(k, domain, prefix, 0)?;
+            sig = result;
+        }
+        self.occurrence(k, sig, prefix)
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn inductive(
+        &mut self,
+        name: Option<&str>,
+        mut e: &Expr,
+        env: &Env,
+        expected: Option<Id>,
+        depth: usize,
+    ) -> Result<Item> {
+        let mut scope = env.clone();
+        let mut binders = Vec::new();
+        let mut names = Vec::new();
+        let mut sort = expected.unwrap_or(TYPE);
+        while let Form::Lambda(param, domain, result, body) = &e.kind {
+            let (ty, _) = self.type_of(domain, &mut scope, depth)?;
+            let var = self.kernel.put(Node::Var)?;
+            if let Some(key) = param {
+                scope.insert(key.clone(), Item { value: var, ty });
+            }
+            names.push(param);
+            binders.push((var, ty));
+            if matches!(body.kind, Form::Enum(_)) {
+                sort = self.type_of(result, &mut scope, depth)?.0;
+            }
+            e = body;
+        }
+        let Form::Enum(signatures) = &e.kind else {
+            unreachable!()
+        };
+        let Node::Sort(level) = *self.kernel.get(sort) else {
+            return Err(Diagnostic::new(
+                e.span.clone(),
+                "family result must be a universe",
+            ));
+        };
+        let head_type = self.kernel.products(&binders, sort)?;
+        let self_var = self.kernel.put(Node::Var)?;
+        let header = Header {
+            binders,
+            self_var,
+            level,
+        };
+        // The self binder is outside the header parameters. A parameter
+        // with the same name shadows it throughout the signatures.
+        if let Some(key) = name
+            && !names.iter().any(|param| param.as_deref() == Some(key))
+        {
+            scope.insert(
+                key.into(),
+                Item {
+                    value: self_var,
+                    ty: head_type,
+                },
+            );
+        }
+
+        let mut prefix = header.binders.len();
+        let mut constructors = Vec::with_capacity(signatures.len());
+        let mut keys = alloc::collections::BTreeSet::new();
+        for (key, source) in signatures {
+            if !keys.insert(key) {
+                return Err(Diagnostic::new(
+                    source.span.clone(),
+                    "duplicate constructor key",
+                ));
+            }
+            let sig = self.signature(source, &scope, &header, true, depth)?;
+            header
+                .inspect(&mut self.kernel, sig, &mut prefix)
+                .map_err(|e| Diagnostic {
+                    span: source.span.clone(),
+                    ..e
+                })?;
+            constructors.push((key.clone(), sig));
+        }
+
+        // Re-read the original signatures with the index names unavailable.
+        // Removing a binding here must never reveal a same-named outer value.
+        if prefix < header.binders.len() {
+            for (i, &(var, _)) in header.binders.iter().enumerate().skip(prefix) {
+                if self.kernel.mentions(level, var)? {
+                    return Err(Diagnostic::new(
+                        e.span.clone(),
+                        "family level depends on an index",
+                    ));
+                }
+                if let Some(key) = names[i]
+                    && scope.get(key).is_some_and(|entry| entry.value == var)
+                {
+                    scope.remove(key);
+                }
+            }
+            for ((_, signature), (_, source)) in constructors.iter_mut().zip(signatures) {
+                let sig = self.signature(source, &scope, &header, false, depth)?;
+                let mut checked = prefix;
+                header
+                    .inspect(&mut self.kernel, sig, &mut checked)
+                    .map_err(|e| Diagnostic {
+                        span: source.span.clone(),
+                        ..e
+                    })?;
+                if checked != prefix || !self.kernel.equal(*signature, sig, 0)? {
+                    return Err(Diagnostic::new(
+                        source.span.clone(),
+                        "constructor changes after removing indices",
+                    ));
+                }
+                *signature = sig;
+            }
+        }
+        for (_, signature) in &mut constructors {
+            *signature = self
+                .kernel
+                .products(&header.binders[..prefix], *signature)?;
+        }
+        constructors.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let value = self.kernel.put(Node::Family(Box::new(FamilyDef {
+            brand: None,
+            head_type,
+            self_var,
+            parameters: prefix,
+            constructors,
+        })))?;
+        Ok(Item {
+            value,
+            ty: head_type,
+        })
+    }
+
+    fn signature(
+        &mut self,
+        mut expr: &Expr,
+        env: &Env,
+        header: &Header,
+        implicit: bool,
+        depth: usize,
+    ) -> Result<Id> {
+        let mut scope = env.clone();
+        let mut fields = Vec::new();
+        while let Form::Pi(name, domain, result) = &expr.kind {
+            let (ty, level) = self.type_of(domain, &mut scope, depth)?;
+            if !self.kernel.fits(level, header.level, 0)? {
+                return Err(Diagnostic::new(
+                    domain.span.clone(),
+                    "stored field exceeds the family universe",
+                ));
+            }
+            let var = self.kernel.put(Node::Var)?;
+            if let Some(name) = name {
+                scope.insert(name.clone(), Item { value: var, ty });
+            }
+            fields.push((var, ty));
+            expr = result;
+        }
+        let result = if matches!(expr.kind, Form::ImplicitResult) {
+            if !implicit {
+                return Err(Diagnostic::new(
+                    expr.span.clone(),
+                    "an indexed constructor needs an explicit result",
+                ));
+            }
+            let mut instance = header.self_var;
+            for &(var, _) in &header.binders {
+                instance = self.kernel.apply(instance, var, 0)?;
+            }
+            instance
+        } else {
+            let (result, level) = self.type_of(expr, &mut scope, depth)?;
+            if !self.kernel.fits(level, header.level, 0)? {
+                return Err(Diagnostic::new(
+                    expr.span.clone(),
+                    "constructor exceeds the family universe",
+                ));
+            }
+            result
+        };
+        self.kernel.products(&fields, result)
+    }
+}

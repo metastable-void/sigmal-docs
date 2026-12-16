@@ -203,7 +203,7 @@ fn resource_failures_are_distinct_from_bad_source() {
     assert_eq!(c.check(&[0xff]).unwrap_err().span, 0..1);
     assert_eq!(c.check(b"0.5").unwrap_err().kind, ErrorKind::Unsupported);
     assert_eq!(
-        c.check(b"#{ A; B(x : T); }").unwrap_err().kind,
+        c.check(b"_ (.std.core.Nat) = 3; 42").unwrap_err().kind,
         ErrorKind::Unsupported
     );
     for src in ["(".repeat(70) + "0" + &")".repeat(70), "1 ".repeat(32769)] {

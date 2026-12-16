@@ -15,6 +15,34 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
 
 Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
 
+## Checking an identity proof
+
+The [identity example](../examples/closed-identity.sigmal) defines its own natural numbers, equality family and proof.
+
+```sigmal
+{{#include ../examples/closed-identity.sigmal}}
+```
+
+```sh
+target/release/sigmalc check < book/src/examples/closed-identity.sigmal
+```
+
+The checker infers that `A` and `x` are parameters of `Same`. The third argument is an index because `Refl` fixes it to `x`. The application of `identity` reduces to `Unary.Zero`, so the two endpoints agree. Change just the final `Unary.Zero` in the type of `proof` to `(Unary.Next Unary.Zero)` and the checker rejects the witness. [Derivation in the kernel](core/kernel.md#replaying-a-closed-identity-proof)
+
+In the [dependent match on Unit](../examples/unit-elimination.sigmal), the result type varies with the value being matched. The annotation `^ u : P` tells the checker to expect `P {}` in the sole branch and `P u` for the match as a whole. Try that file with the same `check` command.
+
+A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
+
+## From a proof to a machine operation
+
+The [unpacking example](../examples/checked-unpack.sigmal) proves that a round trip through a box preserves the caller’s word.
+
+```sigmal
+{{#include ../examples/checked-unpack.sigmal}}
+```
+
+Run `target/release/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal`. The checker can reduce `unpack` because it knows the constructor even though `x` is still unknown. That leaves `y` equal to `x`. The proof checks and the match on `Refl` reduces to its only arm. The resulting IR is the same as for a function that adds two directly. This example needs no general rule for [erasing proofs](argument-erasure.md).
+
 ## Choosing a result at runtime
 
 The [comparison example](../examples/compare-words.sigmal) takes two unsigned words. It returns `0` when the first is smaller, `1` when the two are equal and `2` when the first is greater.
@@ -77,7 +105,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. The script runs the same function in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. Add `--release` to either command to exercise optimized builds. The script runs both versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ## What the prototype accepts
 
@@ -88,7 +116,8 @@ These limits describe this implementation. The [language specification](index.md
 | Source | ASCII bare names and operators, Unicode in quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Records | Structural record types and values, projection, wildcard and selective bindings. Initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. |
-| Families | Structural families of nullary constructors, qualified selection and exhaustive matches with a common result type. The compiler checks every arm. An empty match needs an expected type. |
+| Families | Structural declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
+| Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Unit` and `Bool` have distinct brands. |
 | Integers | Whole numbers default to `Nat`, currently bounded by the compiler’s 128-bit representation. Exact integral decimals work at an expected `Nat` or `U32`. |
 | Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
@@ -96,4 +125,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still lacks general inductive families and proofs, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. It lacks recursive function definitions, user-defined brands, lexical defaults, the full standard library, ownership and effects, and general foreign calls. Its conversion and inference rules are incomplete. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

@@ -75,6 +75,7 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
                 subject,
                 result,
                 ref arms,
+                ..
             } if matches!(result, U32 | BOOL) => {
                 let no = arms[bool_index(false)];
                 let yes = arms[bool_index(true)];

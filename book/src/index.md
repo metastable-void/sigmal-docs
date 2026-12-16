@@ -26,7 +26,7 @@ The two-byte decoder uses the same match syntax. Its compile unit returns an enc
 
 In a [bare Wasm test](design/embedded-backend-tests.md#checking-a-proof-without-a-backend), Rust and C callers check a proof that applying the identity function to zero gives zero. Change the claimed result to one and the checker rejects the proof. With too small a work allowance, it reports an unfinished check. An independent Agda checker verifies the same examples on the development host. A separate freestanding kernel runs LLVM and LLD with its inputs in memory. [Language overview](design/index.md) · [Replay the proof from Sigmal source](design/core/kernel.md#reading-the-proof-from-sigmal-source) · [Run the backends without a filesystem](design/embedded-backend-tests.md#running-the-backends-in-a-guest-without-a-filesystem)
 
-The [Rust compiler](design/running-compiler.md) checks the two `Signal` units above together and computes `1`. Its integration tests also check the [universe-generic identity function](examples/level-identity.sigmal) across three compile units. The proof and backend fixtures exercise parts of the design beyond the compiler’s current subset.
+The [Rust compiler](design/running-compiler.md) checks the two `Signal` units above together and computes `1`. Its integration tests also check the [universe-generic identity function](examples/level-identity.sigmal) across three compile units. It can [check a proof of identity](design/running-compiler.md#checking-an-identity-proof) and [compile a function that uses an equality witness](design/running-compiler.md#from-a-proof-to-a-machine-operation). Separate fixtures exercise parts of the design beyond the compiler’s current subset.
 
 ## Licensing
 

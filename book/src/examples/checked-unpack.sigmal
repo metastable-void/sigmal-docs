@@ -1,0 +1,11 @@
+&{ U32; wrapAdd; } = .machine;
+Box = \ (A : $ { 0 }) -> $ { 0 } = #{ Keep(entry : A); };
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+unpack = \ (box : Box U32) -> U32 = { Keep(n) = box; n };
+\ (x : U32) -> U32 = {
+    y = unpack ((Box U32).Keep x);
+    p : Same U32 y x = Same.Refl U32 x;
+    ^ p { Refl => wrapAdd y 2; }
+}

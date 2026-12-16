@@ -27,3 +27,18 @@ if "$cli" ir > "$tmp/out" 2> "$tmp/err"; then
 fi
 test ! -s "$tmp/out"
 grep -q 'Usage:' "$tmp/err"
+
+closed=book/src/examples/closed-identity.sigmal
+"$cli" check < "$closed" > "$tmp/out" 2> "$tmp/err"
+test ! -s "$tmp/out"
+test ! -s "$tmp/err"
+
+# Match the complete annotation so the edit cannot change another endpoint.
+test "$(grep -Fxc 'proof : Same Unary (identity Unary Unary.Zero) Unary.Zero =' "$closed")" -eq 1
+sed 's/^proof : Same Unary (identity Unary Unary\.Zero) Unary\.Zero =$/proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =/' "$closed" > "$tmp/changed.sigmal"
+test "$(grep -Fxc 'proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =' "$tmp/changed.sigmal")" -eq 1
+if "$cli" check < "$tmp/changed.sigmal" > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+test -s "$tmp/err"
