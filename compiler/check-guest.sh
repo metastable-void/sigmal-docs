@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 cc=${CC:-cc}
 tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
-target=${CARGO_TARGET_DIR:-target}
+target_dir=${CARGO_TARGET_DIR:-target}
 guest=compiler/tests/guest
 host=x86_64-unknown-linux-gnu
 bare=x86_64-unknown-none
@@ -15,12 +15,12 @@ bare=x86_64-unknown-none
 # Build the static CLI separately so the two hosts can compare results.
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features cli,llvm --bin sigmalc
-cli=$target/$host/release/sigmalc
+cli=$target_dir/$host/release/sigmalc
 cargo build --locked --offline --release --target "$bare" --workspace --features llvm --lib
 rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
-    -Cpanic=abort -L "dependency=$target/$bare/release" \
-    --extern "sigmal=$target/$bare/release/libsigmal.rlib" \
-    --extern "sigmal_c_api=$target/$bare/release/libsigmal_c_api.rlib" \
+    -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
+    --extern "sigmal=$target_dir/$bare/release/libsigmal.rlib" \
+    --extern "sigmal_c_api=$target_dir/$bare/release/libsigmal_c_api.rlib" \
     "$guest/kernel.rs" -o "$work/kernel.a"
 
 # Resolve Rust's soft-float helpers privately. The GNU backend uses the
@@ -57,7 +57,7 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
-grep -Fxq 'Vector proof checked and fold returned 42' "$work/log"
+grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 
 src=book/src/examples/add-two.sigmal
@@ -85,3 +85,6 @@ int main(void) { return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX)
 EOF
 LD_LIBRARY_PATH=$work "$work/observe"
 echo 'Guest Wasm and ELF match the static CLI. Both answer() and addTwo(40) return 42.'
+image=$target_dir/$bare/release/sigmal-kernel
+mv "$work/kernel" "$image"
+printf 'Verified kernel image at %s\n' "$image"

@@ -60,7 +60,13 @@ test ! -s "$tmp/out"
 test -s "$tmp/err"
 
 "$cli" check < book/src/examples/zero-left.sigmal
-"$cli" check --unit vector=book/src/examples/vector-family.sigmal < book/src/examples/vector-map.sigmal
+"$cli" ir addTwo 1 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit left=book/src/examples/fold-left.sigmal \
+    --unit map=book/src/examples/vector-map.sigmal \
+    < book/src/examples/map-add-two.sigmal > "$tmp/map.ll"
+"$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/direct.ll"
+cmp "$tmp/map.ll" "$tmp/direct.ll"
 
 "$cli" ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal > "$tmp/out"
 test "$(grep -c 'call i32 @other()' "$tmp/out")" -eq 1

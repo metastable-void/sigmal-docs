@@ -154,40 +154,57 @@ fn two_indices_change_together_in_a_recursive_arm() {
     reject(&src.replace("walk x y tail", "walk y x tail"));
     reject(&src.replace("walk x y tail", "walk i j g"));
     reject(&src.replace("walk x y tail", "walk x y g"));
+
+    let copy = src
+        .replace("-> N = ^ g", "-> Grid i j = ^ g")
+        .replace("Start => j", "Start => Grid.Start")
+        .replace("=> walk x y tail", "=> Grid.Turn x y (walk _ _ tail)");
+    vectors().check(copy.as_bytes()).unwrap();
+    reject(&copy.replace("Grid.Turn x y", "Grid.Turn y x"));
+    reject(&copy.replace("walk _ _ tail", "walk i j g"));
 }
 
 #[test]
 fn mapping_changes_the_element_type_and_preserves_the_length() {
-    let src = include_str!("../../book/src/examples/vector-map.sigmal");
-    let mut c = vectors();
-    c.add_unit("map", src.as_bytes()).unwrap();
-    let inferred = src.replace("map A B f k tail", "map _ _ f _ tail");
-    c.add_unit("shortMap", inferred.as_bytes()).unwrap();
-    let client = r"&{ Nat; } = .std.core.prelude;
-        &{ U32; wrapAdd; } = .machine;
-        V = .vector;
-        xs = (V Nat).Cons 1 1 ((V Nat).Cons 0 2 (V.Nil Nat));
-        fill = \ (_ : Nat) -> U32 = 21;
-        ys : V U32 2 = .map Nat U32 fill 2 xs;
-        .left U32 U32 wrapAdd 2 ys 0";
-    for unit in [".map", ".shortMap"] {
+    let inferred = include_str!("../../book/src/examples/vector-map.sigmal");
+    let explicit = inferred
+        .replace(
+            "^ xs {",
+            r"^ xs : (\ (k : Nat) (_ : Vec A k) -> $ { 0 } = Vec B k) {",
+        )
+        .replace("map _ _ f _ tail", "map A B f k tail");
+    let client = include_str!("../../book/src/examples/map-add-two.sigmal");
+    let direct = Compiler::new()
+        .check(include_bytes!("../../book/src/examples/add-two.sigmal"))
+        .unwrap()
+        .llvm_ir("addTwo", 1)
+        .unwrap();
+    for source in [inferred, &explicit] {
+        let mut c = vectors();
+        c.add_unit("map", source.as_bytes()).unwrap();
+        c.add_unit("addTwo", client.as_bytes()).unwrap();
+        for input in [0, 40, u32::MAX] {
+            let checked = c.check(format!(".addTwo {input}").as_bytes()).unwrap();
+            assert_eq!(checked.as_u32(), Some(input.wrapping_add(2)));
+        }
+        let checked = c.check(client.as_bytes()).unwrap();
+        assert_eq!(checked.llvm_ir("addTwo", 1).unwrap(), direct);
         assert_eq!(
-            c.check(client.replace(".map", unit).as_bytes())
-                .unwrap()
-                .as_u32(),
-            Some(42)
-        );
-    }
-    assert_eq!(
-        c.check(client.replace("ys : V U32 2", "ys : V U32 0").as_bytes())
+            c.check(
+                client
+                    .replace("ys : Vec U32 2", "ys : Vec U32 0")
+                    .as_bytes()
+            )
             .unwrap_err()
             .kind,
-        ErrorKind::Invalid
-    );
-    reject(&src.replace("(map A B f k tail)", "(Vec.Nil B)"));
-    reject(&src.replace("map A B f k tail", "map A B f (Nat.S k) tail"));
-    reject(&src.replace("B k (f x)", "B n (f x)"));
-    reject(&src.replace("= Vec B k)", "= Vec A k)"));
+            ErrorKind::Invalid
+        );
+        reject(&source.replace("B k (f x)", "B n (f x)"));
+    }
+    reject(&explicit.replace("(map A B f k tail)", "(Vec.Nil B)"));
+    reject(&explicit.replace("map A B f k tail", "map A B f (Nat.S k) tail"));
+    reject(&explicit.replace("= Vec B k)", "= Vec A k)"));
+    reject(&inferred.replace("map _ _ f _ tail", "map _ _ f _ xs"));
 }
 
 #[test]

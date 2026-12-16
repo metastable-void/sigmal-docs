@@ -29,6 +29,7 @@ pub(super) struct Recursion {
     pub definition: Definition,
     pub fixed: Option<usize>,
     pub answers: Vec<(Item, Item)>,
+    pub called: bool,
 }
 
 impl Checker<'_> {
@@ -87,14 +88,11 @@ impl Checker<'_> {
         } else {
             self.term(body, &mut scope, Some(result), depth)?
         };
-        let mut value = item.value;
-        for (var, _) in binders.into_iter().rev() {
-            value = self.kernel.put(Node::Lam { var, body: value })?;
-        }
+        let value = self.kernel.lambdas(&binders, item.value)?;
         Ok(Item { value, ty })
     }
 
-    pub(super) fn recursive_head(&self, mut head: &Expr, env: &Env) -> Option<&Recursion> {
+    pub(super) fn recursive_head(&self, mut head: &Expr, env: &Env) -> Option<usize> {
         while let Form::Apply(f, _) = &head.kind {
             head = f;
         }
@@ -104,8 +102,7 @@ impl Checker<'_> {
         let item = env.names.get(name)?;
         self.recursion
             .iter()
-            .rev()
-            .find(|c| c.definition.marker.value == item.value)
+            .rposition(|c| c.definition.marker.value == item.value)
     }
 
     // An exact call to the defining name denotes an answer supplied by the
@@ -117,9 +114,11 @@ impl Checker<'_> {
         expected: Option<Id>,
         depth: usize,
     ) -> Result<Option<Item>> {
-        let Some(call) = self.recursive_head(expr, env) else {
+        let Some(index) = self.recursive_head(expr, env) else {
             return Ok(None);
         };
+        let call = &mut self.recursion[index];
+        call.called = true;
         let mut head = expr;
         let mut args = Vec::new();
         while let Form::Apply(f, arg) = &head.kind {

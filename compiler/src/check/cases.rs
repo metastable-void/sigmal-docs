@@ -3,6 +3,7 @@ mod transport;
 
 use super::functions::{Definition, Recursion};
 use super::*;
+use crate::ErrorKind;
 use alloc::collections::BTreeSet;
 
 pub(super) struct Instance {
@@ -15,6 +16,21 @@ pub(super) struct Instance {
 pub(super) struct Pattern {
     vars: Vec<Id>,
     constructor: Item,
+}
+
+struct Fold {
+    fixed: usize,
+    inferred: Option<Id>,
+}
+
+struct Branches<'a> {
+    family: &'a Instance,
+    subject: &'a Expr,
+    ordered: Vec<Option<&'a Arm>>,
+    definition: Option<&'a Definition>,
+    env: &'a Env,
+    expected: Option<Id>,
+    depth: usize,
 }
 
 impl Checker<'_> {
@@ -204,7 +220,7 @@ impl Checker<'_> {
         f: &Definition,
         family: &Instance,
         motive: Option<Id>,
-    ) -> Result<Option<usize>> {
+    ) -> Result<Option<Fold>> {
         let (params, indices) = family.args.split_at(family.parameters);
         let Some((subject, prefix)) = f.binders.split_last() else {
             return Ok(None);
@@ -217,11 +233,17 @@ impl Checker<'_> {
         {
             return Ok(None);
         }
-        for &(var, _) in &f.binders[fixed..] {
-            if self.kernel.mentions(f.level, var)?
-                || self.kernel.mentions(motive.unwrap_or(f.result), var)?
-            {
+        let varying = &f.binders[fixed..];
+        let mut dependent = false;
+        for &(var, _) in varying {
+            if self.kernel.mentions(f.level, var)? {
                 return Ok(None);
+            }
+            if self.kernel.mentions(motive.unwrap_or(f.result), var)? {
+                if motive.is_some() {
+                    return Ok(None);
+                }
+                dependent = true;
             }
         }
         for &index in indices {
@@ -234,7 +256,12 @@ impl Checker<'_> {
                 }
             }
         }
-        Ok(Some(fixed))
+        let inferred = if dependent {
+            Some(self.kernel.lambdas(varying, f.result)?)
+        } else {
+            None
+        };
+        Ok(Some(Fold { fixed, inferred }))
     }
 
     // Keep index equations local to the arm. Static key lookup also
@@ -310,30 +337,84 @@ impl Checker<'_> {
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
             .transpose()?;
-        let fixed = match &definition {
+        let fold = match &definition {
             Some(f) if matches!(subject.kind, Form::Var(_)) => {
                 self.fold_header(f, &family, motive)?
             }
             _ => None,
         };
+        let plan = Branches {
+            family: &family,
+            subject,
+            ordered,
+            definition: definition.as_ref(),
+            env,
+            expected,
+            depth,
+        };
+        let fixed = fold.as_ref().map(|f| f.fixed);
+        let mut called = false;
+        let Some(inferred) = fold.and_then(|f| f.inferred) else {
+            return self.check_arms(&plan, motive, fixed, &mut called);
+        };
+
+        // An ordinary match keeps the enclosing result fixed. A branch
+        // can fail before the first recursive call, even in a valid fold.
+        let original = match self.check_arms(&plan, None, None, &mut called) {
+            Ok(item) => return Ok(item),
+            Err(e) => e,
+        };
+        if original.unit.is_some()
+            || !matches!(original.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
+        {
+            return Err(original);
+        }
+
+        // Only a call resolved to this definition justifies the inferred
+        // motive. A shadowing binder can have exactly the same spelling.
+        let mut recursive_call = false;
+        match self.check_arms(&plan, Some(inferred), fixed, &mut recursive_call) {
+            Err(e) if called || e.kind == ErrorKind::Limit => Err(e),
+            result if recursive_call => result,
+            _ => Err(original),
+        }
+    }
+
+    fn check_arms(
+        &mut self,
+        plan: &Branches<'_>,
+        motive: Option<Id>,
+        fixed: Option<usize>,
+        called: &mut bool,
+    ) -> Result<Item> {
+        let Branches {
+            family,
+            subject,
+            ref ordered,
+            definition,
+            env,
+            expected,
+            depth,
+        } = *plan;
+        let input = family.input;
         let mut result = match motive {
             Some(m) => Some(self.kernel.apply_motive(m, input, 0)?),
             None => expected,
         };
         let mut extra = match (motive, fixed, expected) {
-            (None, None, Some(ty)) => self.transport_arguments(&family, env, ty)?,
+            (None, None, Some(ty)) => self.transport_arguments(family, env, ty)?,
             _ => Vec::new(),
         };
         let mut checked = Vec::with_capacity(ordered.len());
         let mut recursive = false;
-        for (index, arm) in ordered.into_iter().flatten().enumerate() {
+        for (index, arm) in ordered.iter().flatten().enumerate() {
             let mut scope = env.clone();
-            if let Some(f) = &definition {
+            if let Some(f) = definition {
                 scope.names.insert(f.name.clone(), f.marker);
             }
             let mut defined = BTreeSet::new();
             let pattern = self.pattern(
-                &family,
+                family,
                 index,
                 &arm.binders,
                 &mut scope,
@@ -346,8 +427,8 @@ impl Checker<'_> {
             };
             self.transport_arm(&mut extra, &mut scope, &pattern)?;
             let mut answers = Vec::new();
-            let keys = self.refine_arm(&family, &pattern, &mut scope)?;
-            if let Some(f) = &definition {
+            let keys = self.refine_arm(family, &pattern, &mut scope)?;
+            if let Some(f) = definition {
                 if fixed.is_some() {
                     for child in self
                         .kernel
@@ -365,16 +446,17 @@ impl Checker<'_> {
                     definition: f.clone(),
                     fixed,
                     answers: answers.clone(),
+                    called: false,
                 });
             }
             let outer = core::mem::replace(&mut self.key_refinements, keys);
             let item = self.term(&arm.body, &mut scope, target, depth);
             self.key_refinements = outer;
             if definition.is_some() {
-                self.recursion.pop();
+                *called |= self.recursion.pop().unwrap().called;
             }
             let item = item?;
-            if let Some(f) = &definition {
+            if let Some(f) = definition {
                 if self.kernel.mentions(item.value, f.marker.value)? {
                     return Err(Diagnostic::new(
                         arm.body.span.clone(),
@@ -426,6 +508,6 @@ impl Checker<'_> {
                 "an empty match requires an expected type",
             )
         })?;
-        self.transport_result(&family, ty, values, motive, recursive, extra)
+        self.transport_result(family, ty, values, motive, recursive, extra)
     }
 }

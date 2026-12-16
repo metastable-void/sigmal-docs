@@ -1,0 +1,9 @@
+Nat = .std.core.Nat;
+&{ U32; wrapAdd; } = .machine;
+Vec = .vector;
+cons = Vec.Cons Nat;
+xs = cons 1 4 (cons 0 2 (Vec.Nil Nat));
+one = \ (_ : Nat) -> U32 = 1;
+ys : Vec U32 2 = .map Nat U32 one 2 xs;
+step = \ (acc : U32) (x : U32) -> U32 = wrapAdd x acc;
+.left U32 U32 step 2 ys

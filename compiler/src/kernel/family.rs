@@ -56,6 +56,13 @@ impl Kernel {
         })))
     }
 
+    pub fn lambdas(&mut self, binders: &[(Id, Id)], mut body: Id) -> Result<Id> {
+        for &(var, _) in binders.iter().rev() {
+            body = self.put(Node::Lam { var, body })?;
+        }
+        Ok(body)
+    }
+
     pub fn products(&mut self, binders: &[(Id, Id)], mut result: Id) -> Result<Id> {
         for &(var, domain) in binders.iter().rev() {
             result = self.put(Node::Pi {

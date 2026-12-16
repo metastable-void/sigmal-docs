@@ -57,7 +57,7 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
-fn check_vectors() {
+fn check_vectors() -> sigmal::Checked {
     macro_rules! example {
         ($name:literal) => {
             include_bytes!(concat!("../../../book/src/examples/", $name, ".sigmal"))
@@ -71,6 +71,8 @@ fn check_vectors() {
         ("expanded", example!("refined-defaults-explicit")),
         ("left", example!("fold-left")),
         ("append", example!("fold-digits")),
+        ("map", example!("vector-map")),
+        ("addTwo", example!("map-add-two")),
     ];
     let mut compiler = Compiler::new();
     for &(key, source) in units {
@@ -79,7 +81,9 @@ fn check_vectors() {
     compiler.check(example!("refined-defaults-proof")).unwrap();
     let result = compiler.check(b".append 4 2").unwrap();
     assert_eq!(result.as_u32(), Some(42));
-    write(0xe9, b"Vector proof checked and fold returned 42\n");
+    assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
+    write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    compiler.check(b".addTwo").unwrap()
 }
 
 fn external(compiler: &Compiler, target: Target, tag: i32) {
@@ -145,14 +149,15 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
-    check_vectors();
+    let mapped = check_vectors();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
     assert!(compiler.check(b".missing").is_err());
     let checked = compiler.check("⊕ = .加算; ⊕".as_bytes()).unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
-        let bytes = checked.link("addTwo", 1, target).unwrap();
+        let bytes = mapped.link("addTwo", 1, target).unwrap();
+        assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert!(!bytes.is_empty());
         let tag = i32::from(target == Target::X86_64);
         let ok = unsafe {

@@ -59,7 +59,9 @@ The [addition example](../examples/zero-left.sigmal) proves that adding zero on 
 
 `add` recurses on its second argument. At zero, both sides of the claim reduce to `0`, so reflexivity suffices. For a successor, the checker needs a proof that `Nat.S (add 0 k)` equals `Nat.S k`. The recursive call `zeroLeft k` proves the equality for the predecessor. The helper `congS` applies the successor constructor to both sides.
 
-Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof. The annotation `^ n : Law` gives it the claim to check at each constructor and the claim available for each recursive child.
+Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof.
+
+With the original step, change `^ n : Law` to `^ n`. The checker infers the same claim from the return type `Law n` of `zeroLeft`. The step still has to prove `Law (Nat.S k)` using `Law k`. The match in `congS` needs its explicit motive because `congS` makes no recursive call.
 
 ## Checking a choice after an index changes
 
@@ -106,12 +108,30 @@ EOF
 
 The result index `Nat.S 0` converts to `1`. Changing the annotation to `Vec Nat 2` fails. The match returns `42`. The prototype requires both arms even though the length rules out `Nil`. Its tests also supply `Nat` and `Vec` to the [record rebuilding proofs](../examples/record-rebuild.sigmal).
 
-The [vector map](../examples/vector-map.sigmal) may change the element type from `A` to `B`. Its result still has the input length. The motive gives the recursive call type `Vec B k` at the tail, so the `Cons` arm returns a vector of length `Nat.S k`.
+The [vector map](../examples/vector-map.sigmal) changes the element type from `A` to `B` and preserves the length.
+
+```sigmal
+{{#include ../examples/vector-map.sigmal}}
+```
+
+The checker abstracts `n` and `xs` in the result type `Vec B n`. This gives the same motive as writing `^ xs : (\ (k : Nat) (_ : Vec A k) -> $ { 0 } = Vec B k)`. In the `Cons` arm, the tail has length `k`. The call `map _ _ f _ tail` returns a `Vec B k`, and the constructor adds one element.
 
 ```sh
 target/release/sigmalc check --unit vector=book/src/examples/vector-family.sigmal \
     < book/src/examples/vector-map.sigmal
 ```
+
+The [map and fold example](../examples/map-add-two.sigmal) maps two natural numbers to two machine words, each equal to one. Folding them into a caller’s starting value adds two. Supply all three dependencies to see the generated LLVM IR.
+
+```sh
+target/release/sigmalc ir addTwo 1 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit left=book/src/examples/fold-left.sigmal \
+    --unit map=book/src/examples/vector-map.sigmal \
+    < book/src/examples/map-add-two.sigmal
+```
+
+Both the length and the constructors disappear during checking. Only the two additions remain. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles this example inside a Rust kernel.
 
 The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
 
@@ -464,13 +484,26 @@ The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compi
 sh compiler/check-guest.sh
 ```
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It reports `Vector proof checked and fold returned 42` over the debug port. The resolver reads all seven dependencies from the boot image.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. The resolver reads all nine units from the boot image.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. A C caller uses `sigmal_compile` to check a missing dependency and retry with the same source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links both the generic addition and the vector implementation of `addTwo` and compares their bytes. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 The kernel then runs the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. The kernel sends the successful outputs to separate QEMU debug ports.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. For `addTwo`, the guest uses the local dictionary and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It compares all four guest artifacts byte for byte with the CLI outputs before executing them on the host. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
+
+### Booting the verified image again
+
+After the checks pass, the script saves the kernel in the bare target’s release directory. With Cargo’s default target directory, run this command to see the guest log again.
+
+```sh
+qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot \
+    -kernel target/x86_64-unknown-none/release/sigmal-kernel \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
+```
+
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the four output files on the host as well.
 
 ### What the kernel supplies
 
@@ -494,7 +527,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. The checker accepts direct recursive fields, including through records and function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A single-constructor family also supports a destructuring binding. |
-| Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. Use an explicit motive for a result type that depends on the indices or the matched parameter. A step may return a function. |
+| Recursion | A named function can match on its last parameter and call itself on direct children. Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A table of source units keyed by text. The built-in `.std.core` and its `prelude` expose [all thirteen standard names](compile-units.md#which-names-a-prelude-version-exports). |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
@@ -505,4 +538,4 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The current evaluator computes answers for all direct children of a recursive step. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions, inference of dependent motives for recursion, and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership and effects, and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+The prototype still requires an arm for every constructor, even when an index rules one out. Recursion through records or functions and recursion with a decrease proof remain open. Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership and effects, and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

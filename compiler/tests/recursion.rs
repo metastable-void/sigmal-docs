@@ -181,13 +181,7 @@ fn defining_name_shadows_an_outer_binding_even_in_unsupported_shapes() {
         Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => .std.core.Bool; };
         f = \ (n : N) -> Pick n = ^ n : Pick { Zero => 0; S(_) => .std.core.Bool.True; };
         { f = \ (n : N) -> Pick n = ^ n { Zero => f n; S(_) => f n; }; f 0 }";
-    assert_eq!(
-        Compiler::new()
-            .check(dependent.as_bytes())
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
-    );
+    reject(dependent);
 }
 
 #[test]
@@ -216,6 +210,41 @@ fn induction_proves_additive_identity_for_an_arbitrary_input() {
     reject(&src.replace("Eq (add 0 n) n", "Eq (add 0 n) (Nat.S n)"));
     let instantiated = format!("^ ({{ {src} }} 7) {{ Refl => 42; }}");
     assert_eq!(nat(&instantiated), 42);
+}
+
+#[test]
+fn an_inferred_induction_motive_agrees_with_the_explicit_proof() {
+    let proof = include_str!("../../book/src/examples/zero-left.sigmal");
+    let declarations = proof.strip_suffix("zeroLeft\n").unwrap();
+    let (_, body) = declarations.split_once("zeroLeft = ").unwrap();
+    let inferred = body
+        .replace("^ n : Law", "^ n")
+        .replace("zeroLeft k", "short k");
+    let same = r"ProofEq = \ (n : Nat) (x : Law n) (y : Law n) -> $ { 0 } = #{ R : ProofEq n x x; };
+        \ (n : Nat) -> ProofEq n (short n) (zeroLeft n) = ProofEq.R n (short n)";
+    let src = [declarations, "short = ", &inferred, same].concat();
+    Compiler::new().check(src.as_bytes()).unwrap();
+    reject(&src.replace("short k", "short n"));
+    reject(&src.replace("congS (add 0 k) k (short k)", "Eq.Refl (Nat.S k)"));
+}
+
+#[test]
+fn only_a_call_to_the_defining_name_allows_an_implicit_induction_motive() {
+    let src = r"N = .std.core.Nat;
+        B = .std.core.Bool;
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => B; };
+        choose = \ (n : N) -> Pick n = ^ n {
+            Zero => 7;
+            S(k) => { _ = choose k; B.True };
+        };
+        choose 0";
+    assert_eq!(nat(src), 7);
+    reject(&src.replace("_ = choose k;", ""));
+    reject(&src.replace(
+        "_ = choose k;",
+        r"choose = \ (i : N) -> N = i; _ = choose k;",
+    ));
+    reject(&src.replace("choose k", "choose n"));
 }
 
 #[test]
