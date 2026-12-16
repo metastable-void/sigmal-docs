@@ -311,4 +311,4 @@ wast2json words.wast -o words.json
 spectest-interp words.json
 ```
 
-The caller checks all pairs from −128 through 127 and a separate table containing signed endpoints and shift counts around the word width. It passed on x86-64 System V and bare wasm32 at optimization levels zero and two. The raw instruction script passed in WABT and Binaryen. Treating the exceptional remainder as a trap, masking shift counts with 15, or dropping the quotient's overflow check each failed its corresponding test.
+The caller checks all pairs from −128 through 127, a table containing signed endpoints and shift counts around the word width, divisors near powers of two and a repeatable sequence of 4,096 more pairs. All 70,068 cases passed on x86-64 System V and bare wasm32 at optimization levels zero and two. The [Sigmal implementation](running-compiler.md#checking-signed-division-in-sigmal) uses the same caller. The raw instruction script passed in WABT and Binaryen. Treating the exceptional remainder as a trap, masking shift counts with 15, or dropping the quotient's overflow check each failed its corresponding test.

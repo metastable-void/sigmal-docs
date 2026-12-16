@@ -1,0 +1,19 @@
+&{ Eq; Result; } = .types;
+&{ U32; } = .machine;
+&{ Fault; quotient; remainder; } = .division;
+Out = Result U32 Fault;
+ok = Result.Ok U32 Fault;
+trap = Result.Err U32 Fault;
+same = Eq Out;
+refl = Eq.Refl Out;
+negative : same (quotient 0xffff_fff9 3) (ok 0xffff_fffe) = refl (ok 0xffff_fffe);
+truncated : same (remainder 0xffff_fff9 3) (ok 0xffff_ffff) = refl (ok 0xffff_ffff);
+opposite : same (quotient 7 0xffff_fffd) (ok 0xffff_fffe) = refl (ok 0xffff_fffe);
+positive : same (remainder 7 0xffff_fffd) (ok 1) = refl (ok 1);
+zeroQ : same (quotient 7 0) (trap Fault.ByZero) = refl (trap Fault.ByZero);
+zeroR : same (remainder 7 0) (trap Fault.ByZero) = refl (trap Fault.ByZero);
+overflow : same (quotient 0x8000_0000 0xffff_ffff) (trap Fault.Overflow) = refl (trap Fault.Overflow);
+exact : same (remainder 0x8000_0000 0xffff_ffff) (ok 0) = refl (ok 0);
+least : same (quotient 0x8000_0000 1) (ok 0x8000_0000) = refl (ok 0x8000_0000);
+one : same (quotient 0x8000_0000 0x8000_0000) (ok 1) = refl (ok 1);
+&{ overflow = overflow; exact = exact; }

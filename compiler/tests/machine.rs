@@ -333,3 +333,61 @@ fn constant_shifts_and_rotations_agree_with_word_arithmetic() {
         }
     }
 }
+
+fn division() -> Compiler {
+    let mut compiler = Compiler::new();
+    for (key, source) in [
+        (
+            "types",
+            include_bytes!("../../book/src/examples/option-inputs.sigmal").as_slice(),
+        ),
+        (
+            "division",
+            include_bytes!("../../book/src/examples/word-division.sigmal"),
+        ),
+        (
+            "entry",
+            include_bytes!("../../book/src/examples/division-entry.sigmal"),
+        ),
+    ] {
+        compiler.add_unit(key, source).unwrap();
+    }
+    compiler
+}
+
+#[test]
+fn signed_quotient_overflow_does_not_make_the_remainder_fail() {
+    let compiler = division();
+    let proof = include_str!("../../book/src/examples/division-proof.sigmal");
+    compiler.check(proof.as_bytes()).unwrap();
+    for wrong in [
+        proof.replace("remainder 0x8000_0000", "quotient 0x8000_0000"),
+        proof.replace("quotient 0xffff_fff9 3", "quotient 0xffff_fff9 2"),
+        proof.replace("Fault.Overflow", "Fault.ByZero"),
+        proof.replace("remainder 7 0xffff_fffd", "remainder 0xffff_fff9 3"),
+    ] {
+        let error = compiler.check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(wrong[error.span].starts_with("refl "));
+    }
+}
+
+#[test]
+fn a_signed_division_export_keeps_one_copy_of_each_step() {
+    let compiler = division();
+    for op in ["quotient", "remainder"] {
+        let source = format!(".entry (.division.{op})");
+        let checked = compiler.check(source.as_bytes()).unwrap();
+        let export = Export::new("probe", 2)
+            .with_operations(&[("fail", CallbackU32(1))])
+            .unwrap();
+        let ir = export.llvm_ir(&checked).unwrap();
+        assert_eq!(ir.matches("icmp ult").count(), 32);
+        assert!(ir.lines().count() < 512);
+        assert!(!ir.contains("sdiv") && !ir.contains("srem"));
+        #[cfg(feature = "llvm")]
+        for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+            export.object(&checked, target).unwrap();
+        }
+    }
+}

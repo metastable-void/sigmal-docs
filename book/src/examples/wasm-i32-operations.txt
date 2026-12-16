@@ -101,6 +101,10 @@ static int check_pair(int32_t a, int32_t b) {
     return 0;
 }
 
+static int32_t as_signed(uint32_t x) {
+    return x <= INT32_MAX ? (int32_t)x : -1 - (int32_t)(UINT32_MAX - x);
+}
+
 int check_words(void) {
     static const int32_t edges[] = {
         INT32_MIN, INT32_MIN + 1, -33, -32, -31, -1, 0, 1,
@@ -117,6 +121,23 @@ int check_words(void) {
             int error = check_pair(a, b);
             if (error) return error;
         }
+    }
+    for (unsigned k = 1; k <= 30; ++k) {
+        for (int delta = -1; delta <= 1; ++delta) {
+            int32_t d = (INT32_C(1) << k) + delta;
+            int error = check_pair(INT32_MIN, d);
+            if (error) return error;
+            error = check_pair(INT32_MAX, -d);
+            if (error) return error;
+        }
+    }
+    uint32_t x = UINT32_C(0x5349474d);
+    for (unsigned i = 0; i < 4096; ++i) {
+        x = x * UINT32_C(1664525) + UINT32_C(1013904223);
+        int32_t a = as_signed(x);
+        x = x * UINT32_C(1664525) + UINT32_C(1013904223);
+        int error = check_pair(a, as_signed(x));
+        if (error) return error;
     }
     return 0;
 }

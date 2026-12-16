@@ -11,6 +11,8 @@ cc=${CC:-cc}
 option_objects
 . ./compiler/tests/ports.sh
 port_objects
+. ./compiler/tests/division.sh
+division_objects
 tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 target_dir=${CARGO_TARGET_DIR:-target}
 guest=compiler/tests/guest
@@ -76,6 +78,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=wordwasm,path=$work/guest-reader.wasm" -device isa-debugcon,iobase=0x545,chardev=wordwasm \
     -chardev "file,id=shiftelf,path=$work/guest-shifts.so" -device isa-debugcon,iobase=0x546,chardev=shiftelf \
     -chardev "file,id=shiftwasm,path=$work/guest-shifts.wasm" -device isa-debugcon,iobase=0x547,chardev=shiftwasm \
+    -chardev "file,id=divelf,path=$work/guest-signed.so" -device isa-debugcon,iobase=0x548,chardev=divelf \
+    -chardev "file,id=divwasm,path=$work/guest-signed.wasm" -device isa-debugcon,iobase=0x549,chardev=divwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -98,6 +102,8 @@ grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 . ./compiler/tests/machine.sh
 check_machine guest-
+grep -Fxq 'Checked signed division proofs and linked both arithmetic callers' "$work/log"
+check_division guest-
 . ./compiler/tests/packet.sh
 check_packet
 cmp "$work/libpacket.so" "$work/guest-packet.so"

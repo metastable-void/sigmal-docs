@@ -515,13 +515,57 @@ impl Kernel {
         depth: usize,
         mut affected: bool,
     ) -> Result<Id> {
-        self.step(depth)?;
-        if let Some(&v) = map.get(&id).or_else(|| memo.get(&id)) {
-            return Ok(v);
+        // A short source function can expand into hundreds of word
+        // operations. Walk their operands left to right under the same
+        // substitution. A non-binary operand resumes ordinary recursion.
+        enum Pending {
+            Right(Id, Op, Id),
+            Combine(Id, Op, Id),
         }
-        if self.gcd == Some(id) || map.first_key_value().is_none_or(|(&min, _)| id < min) {
-            return Ok(id);
+        let mut pending = Vec::new();
+        let mut term = id;
+        loop {
+            let level = depth + usize::from(!pending.is_empty());
+            self.step(level)?;
+            let mut value = if let Some(&v) = map.get(&term).or_else(|| memo.get(&term)) {
+                v
+            } else if self.gcd == Some(term)
+                || map.first_key_value().is_none_or(|(&min, _)| term < min)
+            {
+                term
+            } else if let Node::Binary(op, a, b) = *self.get(term) {
+                pending.push(Pending::Right(term, op, b));
+                term = a;
+                affected = false;
+                continue;
+            } else {
+                self.rebuild_other(term, map, memo, level, affected)?
+            };
+            loop {
+                match pending.pop() {
+                    None => return Ok(value),
+                    Some(Pending::Right(parent, op, rhs)) => {
+                        pending.push(Pending::Combine(parent, op, value));
+                        term = rhs;
+                        break;
+                    }
+                    Some(Pending::Combine(parent, op, lhs)) => {
+                        value = self.binary(op, lhs, value)?;
+                        memo.insert(parent, value);
+                    }
+                }
+            }
         }
+    }
+
+    fn rebuild_other(
+        &mut self,
+        id: Id,
+        map: &BTreeMap<Id, Id>,
+        memo: &mut BTreeMap<Id, Id>,
+        depth: usize,
+        mut affected: bool,
+    ) -> Result<Id> {
         let d = depth + 1;
         let v = match *self.get(id) {
             Node::Var
@@ -598,11 +642,7 @@ impl Kernel {
                 let x = self.rebuild(x, map, memo, d)?;
                 self.apply(f, x, d)?
             }
-            Node::Binary(op, a, b) => {
-                let a = self.rebuild(a, map, memo, d)?;
-                let b = self.rebuild(b, map, memo, d)?;
-                self.binary(op, a, b)?
-            }
+            Node::Binary(..) => unreachable!("handled by the operand stack"),
             Node::Sort(n) => {
                 let n = self.rebuild(n, map, memo, d)?;
                 self.put(Node::Sort(n))?
@@ -776,6 +816,49 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_word_operands_charge_each_visit_and_reduce_once() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let one = k.put(Node::Word(1))?;
+        let mut term = x;
+        let count = 10_000;
+        for _ in 0..count {
+            term = k.binary(Op::Add, term, one)?;
+        }
+        let both = k.binary(Op::Add, term, term)?;
+        let before = k.terms.len();
+        let visits = 2 * count + 3; // Parent, two visits per add, x and a memo hit.
+        k.remaining = visits;
+        let result = k.replace(both, x, one, 0)?;
+        assert!(matches!(k.get(result), Node::Word(20_002)));
+        assert_eq!(k.terms.len(), before + count + 1);
+        assert_eq!(k.remaining, 0);
+        k.remaining = visits - 1;
+        assert_eq!(
+            k.replace(both, x, one, 0).unwrap_err().kind,
+            crate::ErrorKind::Limit
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_mapped_operand_replaces_the_whole_expression_simultaneously() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let sum = k.binary(Op::Add, x, y)?;
+        let difference = k.binary(Op::Sub, x, sum)?;
+        let seven = k.put(Node::Word(7))?;
+        let map = BTreeMap::from([(x, seven), (sum, x)]);
+        let open = k.rewrite(difference, &map, 0)?;
+        assert!(matches!(k.get(open), Node::Binary(Op::Sub, a, b) if *a == seven && *b == x));
+        let two = k.put(Node::Word(2))?;
+        let closed = k.replace(open, x, two, 0)?;
+        assert!(matches!(k.get(closed), Node::Word(5)));
+        Ok(())
+    }
 
     #[test]
     fn a_shared_subterm_under_a_binder_keeps_its_bound_variable() -> Result<()> {

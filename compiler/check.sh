@@ -143,6 +143,9 @@ check_word_steps
 . ./compiler/tests/machine.sh
 check_machine
 check_machine_order
+. ./compiler/tests/division.sh
+division_objects
+check_division
 "$cli" wasm32 pick 1 > "$work/pick.wasm" <<'EOF'
 &{ ... } = .machine;
 choose = \ (x : U32) -> U8 = ^ eqWord x 0 { False => 128; True => 255; };

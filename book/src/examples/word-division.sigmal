@@ -1,0 +1,48 @@
+&{ U32; eqWord; ltWord; bitOr; bitXor; shiftLeft; shiftRight; wrapSub; wrapMul; } = .machine;
+&{ Result; } = .types;
+&{ Bool; } = .std.core.prelude;
+Pair = &{ q : U32; r : U32; };
+Fault = #@{} { ByZero; Overflow; };
+Out = Result U32 Fault;
+ok = Result.Ok U32 Fault;
+trap = Result.Err U32 Fault;
+
+unsigned = \ (x : U32) (d : U32) -> Pair = {
+    step = \ (p : Pair) -> Pair = {
+        trial = bitOr (shiftLeft p.r 1) (shiftRight p.q 31);
+        take : U32 = ^ ltWord trial d { True => 0; False => 1; };
+        &{
+            q = bitOr (shiftLeft p.q 1) take;
+            r = wrapSub trial (wrapMul take d);
+        }
+    };
+    twice = \ (f : Pair -> Pair) (p : Pair) -> Pair = f (f p);
+    steps = twice (twice (twice (twice (twice step))));
+    steps (&{ q = x; r = 0; })
+};
+sign = \ (x : U32) -> U32 = wrapSub 0 (shiftRight x 31);
+applySign = \ (x : U32) (s : U32) -> U32 = wrapSub (bitXor x s) s;
+divide = \ (x : U32) (d : U32) -> Pair = {
+    sx = sign x;
+    sd = sign d;
+    p = unsigned (applySign x sx) (applySign d sd);
+    &{ q = applySign p.q (bitXor sx sd); r = applySign p.r sx; }
+};
+quotient = \ (x : U32) (d : U32) -> Out = ^ eqWord d 0 {
+    True => trap Fault.ByZero;
+    False => {
+        overflow = ^ eqWord x 0x8000_0000 {
+            True => eqWord d 0xffff_ffff;
+            False => Bool.False;
+        };
+        ^ overflow {
+            True => trap Fault.Overflow;
+            False => ok (divide x d).q;
+        }
+    };
+};
+remainder = \ (x : U32) (d : U32) -> Out = ^ eqWord d 0 {
+    True => trap Fault.ByZero;
+    False => ok (divide x d).r;
+};
+&{ Fault = Fault; quotient = quotient; remainder = remainder; }

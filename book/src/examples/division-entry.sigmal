@@ -1,0 +1,9 @@
+&{ U32; } = .machine;
+&{ Result; } = .types;
+&{ Fault; } = .division;
+\ (f : U32 -> U32 -> Result U32 Fault)
+    (R : $ { 0 }) (done : U32 -> R) (ops : &{ fail : U32 -> (U32 -> R) -> R; })
+    (x : U32) (d : U32) -> R = ^ f x d {
+        Ok(value) => done value;
+        Err(code) => ^ code { ByZero => ops.fail 1 done; Overflow => ops.fail 2 done; };
+    }

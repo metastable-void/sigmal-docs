@@ -316,6 +316,57 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
     write(if target == Target::Wasm32 { 0xe4 } else { 0xe3 }, &image);
 }
 
+fn division(compiler: &Compiler, target: Target) {
+    let operation = |name, source: &[u8]| {
+        let unit = compiler.check(source).unwrap();
+        Export::new(name, 2)
+            .with_operations(&[("fail", Operation::CallbackU32(1))])
+            .unwrap()
+            .object(&unit, target)
+            .unwrap()
+    };
+    let quotient = operation("wordQuotient", b".entry (.division.quotient)");
+    let remainder = operation("wordRemainder", b".entry (.division.remainder)");
+    let shift = compiler
+        .check(b".machine.shiftLeft")
+        .unwrap()
+        .object("shiftLeft", 2, target)
+        .unwrap();
+    let (caller, port): (&[u8], _) = match target {
+        Target::Wasm32 => (
+            include_bytes!(concat!(env!("WIRE_OBJECTS"), "/division.wasm.o")),
+            0x549,
+        ),
+        Target::X86_64 => (
+            include_bytes!(concat!(env!("WIRE_OBJECTS"), "/division.elf.o")),
+            0x548,
+        ),
+    };
+    let input = |key, bytes| LinkInput {
+        key,
+        bytes: Some(bytes),
+    };
+    let objects = [
+        input("quotient", &quotient),
+        input("remainder", &remainder),
+        input("shift", &shift),
+        input("caller", caller),
+    ];
+    let entry = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/return-word.sigmal"
+        ))
+        .unwrap();
+    let binding = Export {
+        name: "checkSigned",
+        arity: 0,
+        import_u32: Some("runWords"),
+    };
+    // Our own compiler produced the arithmetic. The caller is a test fixture in the image.
+    let image = unsafe { binding.link(&entry, target, &objects) }.unwrap();
+    write(port, &image);
+}
+
 fn option(compiler: &Compiler, target: Target) {
     let decode = compiler.check(b".words.decodePair").unwrap();
     let encode = compiler.check(b".words.encodePair").unwrap();
@@ -411,6 +462,24 @@ pub extern "C" fn main() -> i32 {
             include_bytes!("../../../book/src/examples/option-words.sigmal"),
         )
         .unwrap();
+    compiler.add_unit("types", b".wireInputs").unwrap();
+    compiler
+        .add_unit(
+            "division",
+            include_bytes!("../../../book/src/examples/word-division.sigmal"),
+        )
+        .unwrap();
+    compiler
+        .add_unit(
+            "entry",
+            include_bytes!("../../../book/src/examples/division-entry.sigmal"),
+        )
+        .unwrap();
+    compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/division-proof.sigmal"
+        ))
+        .unwrap();
     // A different tag for Some must fail at the corresponding proof arm.
     let bad = include_bytes!(concat!(env!("WIRE_OBJECTS"), "/bad-tag.sigmal"));
     let error = compiler.check(bad).unwrap_err();
@@ -458,7 +527,12 @@ pub extern "C" fn main() -> i32 {
         machine(&compiler, target, tag);
         checksum(&compiler, target, tag);
         option(&compiler, target);
+        division(&compiler, target);
     }
+    write(
+        0xe9,
+        b"Checked signed division proofs and linked both arithmetic callers\n",
+    );
     write(
         0xe9,
         b"Checked the Option proof and linked the two-byte codec\n",

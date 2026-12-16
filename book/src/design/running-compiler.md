@@ -781,6 +781,47 @@ printf '%s\n' '.bits.rotateLeft' |
 
 The checker reduces shifts on known words. For runtime counts the [LLVM adapter](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) masks the count before shifting, including inside a choice. Each target can choose its own instructions.
 
+## Checking signed division in Sigmal
+
+The [Wasm integer contract](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm) has a useful boundary case. Dividing −2³¹ by −1 overflows. Taking the remainder of the same two words succeeds and returns zero.
+
+The [Sigmal model](../examples/word-division.sigmal) accepts the two’s-complement bits of each operand as a `U32`. It returns a `Result U32 Fault`, reusing the [result type from the codec](../examples/option-inputs.sigmal). `Fault.ByZero` applies to both operations and `Fault.Overflow` applies only to the quotient. Checking the model or evaluating a failure constructs an ordinary value. The [raw Wasm fixture](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) exercises the actual traps.
+
+| Inputs | Quotient | Remainder |
+| --- | --- | --- |
+| −7 and 3 | `Ok 0xffff_fffe` (−2) | `Ok 0xffff_ffff` (−1) |
+| 7 and −3 | `Ok 0xffff_fffe` (−2) | `Ok 1` |
+| 7 and 0 | `Err ByZero` | `Err ByZero` |
+| −2³¹ and −1 | `Err Overflow` | `Ok 0` |
+
+### How the 32 steps work
+
+The function first takes both magnitudes. Negating `0x8000_0000` with wrapping arithmetic leaves its bits unchanged, so the unsigned calculation can use the magnitude 2³¹. At each step `p.q` holds the unread dividend bits followed by the quotient bits found so far. The remainder is `p.r`.
+
+```sigmal
+{{#include ../examples/word-division.sigmal:11:21}}
+```
+
+The next dividend bit enters the low end of `trial`. Each step starts with a dividend prefix at most 31 bits long. The remainder is no larger than that prefix, so doubling it and adding a bit still fits in a word. For a positive divisor `d` the previous remainder is below `d`. The trial value is therefore below `2d`, and one conditional subtraction suffices.
+
+Five applications of `twice` give 32 steps. The quotient gets the sign of the product and the remainder gets the dividend’s sign. This gives truncation toward zero. Each exported function contains one copy of each step. The example uses the existing operations on words and needs no division primitive.
+
+### Running the examples
+
+```sh
+cli=target/release/sigmalc
+examples=book/src/examples
+set -- --unit "types=$examples/option-inputs.sigmal" \
+    --unit "division=$examples/word-division.sigmal" --unit "entry=$examples/division-entry.sigmal"
+"$cli" check "$@" < "$examples/division-proof.sigmal"
+printf '%s\n' '.entry (.division.quotient)' |
+    "$cli" ir wordQuotient 2 --callback-u32 fail/1 "$@"
+```
+
+The [proof unit](../examples/division-proof.sigmal) checks the displayed cases. It also checks that −2³¹ divided by 1 gives −2³¹ and divided by itself gives 1. Each proof covers the given inputs. The [export adapter](../examples/division-entry.sigmal) passes a successful word to its caller. On failure it calls `fail(state, code)` once and returns the callback’s answer. Code 1 means a zero divisor and code 2 means quotient overflow.
+
+Run `sh compiler/check.sh --llvm` for both targets. The [C adapter](../examples/check-division.c) verifies the callback count, code and returned word. This test and the [separate LLVM fixture](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) use the same [C caller](../examples/wasm-i32-operations.txt) to compare results with division in 64 bits. The test covers 70,068 pairs, including divisors on either side of powers of two.
+
 ## Reading a word in either byte order
 
 The [reader](../examples/read-word.sigmal) implements the [unaligned read example](machine-and-memory.md#width-alignment-and-byte-order) using the existing [byte and callback bindings](#passing-ram-and-callbacks-to-a-function). Give it a stable, readable array of `len` bytes. A null base works for an empty array. A nonzero `aligned` asks the reader to check that the offset is a multiple of four. The caller must also align the base if the address itself must be four-byte aligned. An `order` of zero selects little-endian decoding. Any other value selects big-endian decoding.
@@ -918,7 +959,9 @@ The kernel checks the [port-transfer proofs](#checking-the-program-with-a-model)
 
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all twenty guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the quotient, remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
+
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 22 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -931,7 +974,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the twenty output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 22 output files on the host as well.
 
 ### What the kernel supplies
 
@@ -964,7 +1007,9 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. When substituting into a chain of binary word operations, the checker keeps pending operands on an explicit stack and reuses shared results within that substitution. Each visit still costs a step. Other forms of nesting and comparisons of open terms can reach the depth limit.
+
+The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. For example, distinguishing `100` from `101` by stripping successors can exceed the limit. Supplying both arms avoids that proof. The prototype cannot in general compare fields whose types need a separate transport or infer that a value differs from a strict subterm of itself.
 
