@@ -399,7 +399,7 @@ impl Kernel {
 
     // Expose one layer of a constructor value. Even a very large literal only
     // supplies one predecessor. A neutral successor already knows its arm.
-    fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
+    pub(crate) fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
         let (index, fields) = match *self.get(subject) {
             Node::Natural(0) => (NAT_ZERO, Vec::new()),
             Node::Natural(n) => (NAT_SUCCESSOR, alloc::vec![self.natural(n - 1)?]),

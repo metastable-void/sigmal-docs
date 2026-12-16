@@ -1,0 +1,9 @@
+&{ Shape; Stack; popByte; topByte; topWord; } = .stack;
+&{ U32; widen; wrapAdd; } = .machine;
+
+word = Shape.Word Shape.Empty;
+push = \ (x : U32) -> Stack (Shape.Byte word) =
+    Stack.PushByte word 1 (Stack.PushWord Shape.Empty x Stack.Nil);
+add = \ (xs : Stack (Shape.Byte word)) -> U32 =
+    wrapAdd (widen (topByte word xs)) (topWord Shape.Empty (popByte word xs));
+\ (x : U32) -> U32 = add (push (add (push x)))

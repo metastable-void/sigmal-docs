@@ -1,0 +1,11 @@
+&{ Shape; Stack; popByte; topByte; topWord; } = .stack;
+&{ U8; U32; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+rest = \ (s : Shape) (b : U8) (xs : Stack s) ->
+    Eq (Stack s) (popByte s (Stack.PushByte s b xs)) xs = Eq.Refl (Stack s) xs;
+byte = \ (s : Shape) (b : U8) (xs : Stack s) ->
+    Eq U8 (topByte s (Stack.PushByte s b xs)) b = Eq.Refl U8 b;
+word = \ (s : Shape) (w : U32) (xs : Stack s) ->
+    Eq U32 (topWord s (Stack.PushWord s w xs)) w = Eq.Refl U32 w;
+&{ rest = rest; byte = byte; word = word; }

@@ -34,7 +34,7 @@ target/debug/sigmalc ir addTwo 1 < book/src/examples/checked-unpack.sigmal
 
 The compiler checks two versions of Euclid’s algorithm. [One version](book/src/examples/proved-euclid.sigmal) proves that each remainder is smaller than its divisor. The [other](book/src/examples/bounded-euclid.sigmal) bounds the number of steps in advance. A [three-unit example](book/src/design/running-compiler.md#computing-a-bound-before-code-generation) uses the second version to compute how many times to increment a word at runtime. See [Running the compiler](book/src/design/running-compiler.md) for the supported language features and native build requirements.
 
-The [generic addition example](book/src/design/running-compiler.md#selecting-a-local-addition-function) uses a local default to supply an implementation of `+`. The QEMU kernel compiles that example through both library interfaces, calls the generated x86-64 function and checks that `addTwo(40)` returns `42`.
+The [generic addition example](book/src/design/running-compiler.md#selecting-a-local-addition-function) uses a local default to supply an implementation of `+`. The QEMU kernel compiles that example through both library interfaces. It also checks that a [typed stack](book/src/design/running-compiler.md#a-stack-whose-type-records-each-element) produces identical Wasm and ELF bytes, then calls the generated x86-64 function and checks that `addTwo(40)` returns `42`.
 
 The [two-byte codec](book/src/design/option-wire.md#running-the-reference-compiler) proves that decoding a value after encoding it recovers the original. C and Wasm callers also check every possible byte pair, including malformed inputs the encoder never produces.
 

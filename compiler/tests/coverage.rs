@@ -14,6 +14,7 @@ fn compiler() -> Compiler {
     )
     .unwrap();
     c.add_unit("bounded", LOOKUP.as_bytes()).unwrap();
+    c.add_unit("stack", STACK.as_bytes()).unwrap();
     c
 }
 
@@ -113,11 +114,6 @@ fn coverage_never_depends_on_which_value_the_scrutinee_reduces_to() {
         r"N = .std.core.Nat;
         D = \ (n : N) -> $ { 0 } = #{ A : D 0; B : D 0; C : D 1; };
         ^ D.A { A => 0; }",
-    );
-    reject(
-        r"N = .std.core.Nat; F = #{ Zero; S : F -> F; };
-        D = \ (n : F) -> $ { 0 } = #{ A : D F.Zero; B : D (F.S F.Zero); };
-        \ (d : D F.Zero) -> N = ^ d { A => 0; }",
     );
     reject(
         r"N = .std.core.Nat; V = .vector;
@@ -484,4 +480,196 @@ fn the_argument_to_a_selected_type_function_can_depend_on_the_tag() {
     let src = format!("{prefix}{body}");
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(0));
     reject(&src.replace("Z : G Bool.True 0 0", "Z : G Bool.True 0 1"));
+}
+
+const STACK: &str = include_str!("../../book/src/examples/typed-stack.sigmal");
+const STACK_PROOF: &str = include_str!("../../book/src/examples/typed-stack-proof.sigmal");
+
+#[test]
+fn popping_a_byte_preserves_the_type_and_value_of_the_rest() {
+    let c = compiler();
+    c.check(STACK_PROOF.as_bytes()).unwrap();
+    let ir = |source: &[u8]| c.check(source).unwrap().llvm_ir("addTwo", 1).unwrap();
+    assert_eq!(
+        ir(include_bytes!(
+            "../../book/src/examples/stack-add-two.sigmal"
+        )),
+        ir(include_bytes!("../../book/src/examples/add-two.sigmal")),
+    );
+    reject(&STACK.replace(
+        "Stack (Shape.Byte s)) -> Stack s",
+        "Stack (Shape.Byte s)) -> Stack Shape.Empty",
+    ));
+    reject(&STACK.replace(
+        "PushByte(_, _, rest) = stack",
+        "PushWord(_, _, rest) = stack",
+    ));
+    reject(&STACK.replace("PushWord(_, x, _) => x;", ""));
+    reject(r"&{ Shape; Stack; popByte; } = .stack; popByte Shape.Empty Stack.Nil");
+    reject(&STACK_PROOF.replace("b = Eq.Refl U8 b", "b = Eq.Refl U8 0"));
+}
+
+#[test]
+fn structural_indices_use_their_own_constructor_keys() {
+    let src = r"N = .std.core.Nat; F = #{ Zero; S : F -> F; };
+        D = \ (n : F) -> $ { 0 } = #{ A : D F.Zero; B : D (F.S F.Zero); };
+        \ (d : D F.Zero) -> N = ^ d { A => 0; }";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("D (F.S F.Zero)", "D F.Zero"));
+    reject(&src.replace("(d : D F.Zero)", "(i : F) (d : D i)"));
+}
+
+#[test]
+fn repeated_variables_need_the_same_observer_on_both_paths() {
+    let tree = r"N = .std.core.Nat; T = #@{} { Leaf; Node : T -> T -> T; };
+l = T.Leaf; n = T.Node;
+F = \ (i : T) (j : T) -> $ { 0 } = #{ Dup : \ (t : T) -> F t t; };
+\ (t : T) (x : F (n t l) (n t (n l l))) -> N = ^ x {}";
+    compiler().check(tree.as_bytes()).unwrap();
+    reject(&tree.replace("(n t (n l l))", "(n t l)"));
+    reject(&tree.replace("(n t l) (n t (n l l))", "t (n l l)"));
+    reject(&tree.replace("-> F t t", "(u : T) -> F t u"));
+    let tags = r"N = .std.core.Nat; T = #{ Tag : N -> T; Blank; };
+F = \ (i : T) (j : T) -> $ { 0 } = #{ Dup : \ (t : T) -> F t t; };
+\ (x : F (T.Tag 2) (T.Tag 3)) -> N = ^ x {}";
+    compiler().check(tags.as_bytes()).unwrap();
+    reject(&tags.replace("T.Tag 3", "T.Tag 2"));
+}
+
+#[test]
+fn a_clash_can_be_inside_the_dependent_tail_of_a_vector_index() {
+    let src = r"N = .std.core.Nat; V = .vector;
+make = \ (n : N) -> V N 2 = V.Cons N 1 7 (V.Cons N 0 n (V.Nil N));
+F = \ (xs : V N 2) -> $ { 0 } = #{ A : F (make 0); B : F (make 1); };
+\ (x : F (make 0)) -> N = ^ x { A => 42; }";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("B : F (make 1)", "B : F (make 0)"));
+    reject(&src.replace("(x : F (make 0))", "(n : N) (x : F (make n))"));
+}
+
+#[test]
+fn a_neutral_tag_must_select_the_same_fallback_on_both_paths() {
+    let src = r"&{ Nat; Bool; } = .std.core.prelude;
+T = #@{} { L; P : T -> T; Q : T -> T; };
+Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => T; False => Nat; };
+F = \ (b : Bool) (i : Pick b) (j : Pick b) -> $ { 0 } = #{
+    Dup : \ (b : Bool) (i : Pick b) -> F b i i;
+};
+\ (x : F Bool.True T.L (T.P T.L)) -> Nat = ^ x {}";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("(T.P T.L)", "T.L"));
+    reject(&src.replace("-> F b i i", "(j : Pick b) -> F b i j"));
+}
+
+#[test]
+fn the_outer_constructor_can_decide_coverage_without_a_field_witness() {
+    let sup = r"N = .std.core.Nat; W = #@{} { Zero; Sup : (N -> W) -> W; };
+F = \ (w : W) -> $ { 0 } = #{ A : F W.Zero; B : \ (g : N -> W) -> F (W.Sup g); };
+\ (g : N -> W) (x : F (W.Sup g)) -> N = ^ x { B(_) => 1; }";
+    compiler().check(sup.as_bytes()).unwrap();
+    reject(&sup.replace("B(_) => 1;", ""));
+    let empty = r"N = .std.core.Nat; E = #{}; L = \ (A : $ { 0 }) -> $ { 0 } = #{ Nil; Cons : A -> L A -> L A; };
+F = \ (i : L E) -> $ { 0 } = #{ Std : F (L.Nil E); Other : \ (e : E) -> F (L.Cons E e (L.Nil E)); };
+\ (v : F (L.Nil E)) -> N = ^ v { Std => 1; }";
+    compiler().check(empty.as_bytes()).unwrap();
+    reject(&empty.replace("F (L.Cons E e (L.Nil E))", "F (L.Nil E)"));
+}
+
+#[test]
+fn a_missing_arm_needs_a_proof_at_the_right_level() {
+    reject(
+        r"N = .std.core.Nat; T = #{ Leaf; Node : T -> T; };
+F = \ (i : T) (j : T) -> $ { 0 } = #{ K : \ (k : T) -> F k (T.Node k); };
+\ (i : T) (v : F i i) -> N = ^ v {}",
+    );
+    let large = r"N = .std.core.Nat; Big : $ { 1 } = #{ Num; Ty : $ { 0 } -> Big; };
+F = \ (i : Big) -> $ { 1 } = #{ Std : F Big.Num; Other : F (Big.Ty N); };
+\ (v : F Big.Num) -> N = ^ v { Std => 1; }";
+    reject(large);
+    compiler()
+        .check(
+            large
+                .replace("Std => 1;", "Std => 1; Other => 0;")
+                .as_bytes(),
+        )
+        .unwrap();
+}
+
+const NESTED: &str = r"N = .std.core.Nat; Bool = .std.core.Bool;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };";
+
+#[test]
+fn a_field_inside_an_index_can_have_a_type_selected_by_a_tag() {
+    let src = r"Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => N; False => Bool; };
+S = #{ P : \ (b : Bool) -> Pick b -> S; };
+p = S.P Bool.True;
+F = \ (s : S) -> $ { 0 } = #{ A : F (p 0); B : F (p 1); };
+\ (x : F (p 0)) -> N = ^ x { A => 0; }";
+    let check = |body: &str| format!("{NESTED} {body}");
+    compiler().check(check(src).as_bytes()).unwrap();
+    compiler()
+        .check(check(&src.replace("p 1", "p 2").replace("p 0", "p 1")).as_bytes())
+        .unwrap();
+    reject(&check(&src.replace("p 1", "p 0")));
+    let read = r"Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => N; False => Bool; };
+S = #{ P : \ (b : Bool) -> Pick b -> S; };
+F = \ (s : S) -> $ { 0 } = #{
+    Make : \ (b : Bool) (i : Pick b) (e : Eq (Pick b) i i) -> F (S.P b i);
+};
+\ (x : F (S.P Bool.True 1)) -> Eq N 1 1 = ^ x { Make(_, _, e) => e; }";
+    compiler().check(check(read).as_bytes()).unwrap();
+    reject(&check(&read.replace("-> Eq N 1 1", "-> Eq N 2 2")));
+}
+
+#[test]
+fn a_dependent_proof_does_not_hide_an_independent_field() {
+    let src = r"Tag = \ (n : N) -> $ { 0 } = #{ T : \ (e : Eq N n n) (p : Eq (Eq N n n) e e) -> N -> Tag n; };
+t = Tag.T 0 (Eq.Refl N 0) (Eq.Refl (Eq N 0 0) (Eq.Refl N 0));
+G = \ (n : N) (u : Tag n) -> $ { 0 } = #{ A : G 0 (t 0); B : G 0 (t 1); };
+\ (x : G 0 (t 0)) -> N = ^ x { A => 0; }";
+    let body = format!("{NESTED} {src}");
+    compiler().check(body.as_bytes()).unwrap();
+    reject(&body.replace("t 1", "t 0"));
+}
+
+#[test]
+fn a_partially_applied_constructor_is_a_function_field() {
+    let src = r"N = .std.core.Nat;
+ T = #{ A; Wrap : (N -> N) -> T; };
+ F = \ (t : T) -> $ { 0 } = #{ Z : F T.A; K : F (T.Wrap N.S); };
+ \ (x : F (T.Wrap N.S)) -> N = ^ x { K => 1; }";
+    compiler().check(src.as_bytes()).unwrap();
+    reject(&src.replace("K => 1;", ""));
+}
+
+#[test]
+fn reaching_the_successor_limit_is_not_evidence_of_a_clash() {
+    let src = r"F = \ (i : N) -> $ { 0 } = #{ A : F 100; B : F 101; };
+\ (x : F 100) -> N = ^ x { A => 42; }";
+    let body = format!("{NESTED} {src}");
+    let error = compiler().check(body.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(!error.span.is_empty());
+    compiler()
+        .check(body.replace("A => 42;", "A => 42; B => 43;").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn two_paths_can_select_a_payload_using_different_tag_projections() {
+    let base = r"&{ Nat; Bool; } = .std.core.prelude;
+        T = #@{} { L; P : T -> T; };
+        Pick = \ (b : Bool) -> $ { 0 } = ^ b { True => T; False => Nat; };
+        S = #@{} { Pair : \ (b : Bool) -> Pick b -> S; Other; };
+        F = \ (i : S) (j : S) -> $ { 0 } = #{ Dup : \ (v : S) -> F v v; };";
+    for (tag, a, b) in [("True", "T.L", "(T.P T.L)"), ("False", "1", "2")] {
+        let check = |other| {
+            format!(
+                r"{base} p = S.Pair Bool.{tag}; \ (x : F (p {a}) (p {other})) -> Nat = ^ x {{}}"
+            )
+        };
+        compiler().check(check(b).as_bytes()).unwrap();
+        reject(&check(a));
+        reject(&check(b).replace("-> F v v", "(w : S) -> F v w"));
+    }
 }

@@ -8,18 +8,20 @@ pub(super) struct Indices {
     pub generic: Id,
     pub target: Item,
     pub y: Id,
-    pub columns: Vec<Column>,
-}
-
-pub(super) struct Column {
-    pub raw: Item,
-    pub observation: Item,
+    pub columns: Vec<Item>,
 }
 
 impl Indices {
     pub fn new(k: &mut Kernel, family: &Instance) -> Result<Option<Self>> {
         let (parameters, actual) = family.args.split_at(family.parameters);
-        if !actual.iter().any(|&arg| exposed(k, arg).is_some()) {
+        let mut any = false;
+        for &arg in actual {
+            if constructor_head(k, arg)? {
+                any = true;
+                break;
+            }
+        }
+        if !any {
             return Ok(None);
         }
 
@@ -46,7 +48,7 @@ impl Indices {
             let slot = k.put(Node::Var)?;
             binders.push((slot, domain));
             header = k.replace(result, var, slot, 0)?;
-            let mut keep = matches!(domain, NAT | BOOL) || small_choice(k, domain)?.is_some();
+            let mut keep = small_family(k, domain)? || small_choice(k, domain)?.is_some();
             for &missing in &skipped {
                 if k.mentions(domain, missing)? {
                     keep = false;
@@ -80,10 +82,8 @@ impl Indices {
             };
             let ty = k.rewrite(field.ty, &projections, 0)?;
             projections.insert(field.var, value);
-            if let Some((carrier, _)) = exposed(k, actual[i as usize]) {
-                let raw = Item { value, ty };
-                let observation = observe(k, raw, carrier)?;
-                columns.push(Column { raw, observation });
+            if constructor_head(k, actual[i as usize])? {
+                columns.push(Item { value, ty });
             }
         }
         if columns.is_empty() {
@@ -165,19 +165,64 @@ fn small_choice(k: &mut Kernel, domain: Id) -> Result<Option<Choice>> {
 // An index of type Pick b need not have the same carrier for both tags.
 // Observe it by Bool elimination at the motive λ b. Pick b -> carrier.
 // Keep a value of the right type and use a constant in the other branch.
-fn observe(k: &mut Kernel, raw: Item, carrier: Id) -> Result<Item> {
-    if raw.ty == carrier {
-        return Ok(raw);
+impl Comparison {
+    pub(super) fn select_type(
+        &mut self,
+        k: &mut Kernel,
+        indices: &Indices,
+        pack: Id,
+        fallbacks: &mut Vec<Item>,
+    ) -> Result<bool> {
+        if small_choice(k, self.ty)?.is_none() {
+            return Ok(self.other_ty.is_none());
+        }
+        let y = indices.y;
+        let requested = indices.target.value;
+        let carrier = k.replace(self.ty, y, requested, 0)?;
+        if !small_family(k, carrier)? {
+            return Ok(self.other_ty.is_none());
+        }
+        // When two fields share a neutral tag and value, their
+        // observers must agree in the unselected branch as well.
+        let mut fallback = Item {
+            value: self.a,
+            ty: carrier,
+        };
+        for &known in fallbacks.iter() {
+            if k.equal(known.ty, carrier, 0)? {
+                fallback = known;
+                break;
+            }
+        }
+        fallbacks.push(fallback);
+        let observer = observe_choice(k, self.ty, fallback, 0)?;
+        let endpoint = if self.from == self.to {
+            pack
+        } else {
+            requested
+        };
+        if let Some(other) = self.other_ty.take() {
+            // Each path must eliminate its own tag. The observations
+            // share a result type and a fallback, even on a neutral tag.
+            if small_choice(k, other)?.is_none() {
+                return Ok(false);
+            }
+            let right = observe_choice(k, other, fallback, 0)?;
+            self.from = k.apply(observer, self.from, 0)?;
+            self.to = k.apply(right, self.to, 0)?;
+        } else {
+            (self.from, self.to) = self.observe(k, observer)?;
+        }
+        self.a = k.replace(self.from, y, requested, 0)?;
+        self.b = k.replace(self.to, y, endpoint, 0)?;
+        self.ty = carrier;
+        Ok(true)
     }
-    let observer = observe_choice(k, raw.ty, carrier, 0)?;
-    Ok(Item {
-        value: k.apply(observer, raw.value, 0)?,
-        ty: carrier,
-    })
 }
 
 // A branch of the type-valued match can itself inspect a second tag.
-fn observe_choice(k: &mut Kernel, domain: Id, carrier: Id, depth: usize) -> Result<Id> {
+fn observe_choice(k: &mut Kernel, domain: Id, fallback: Item, depth: usize) -> Result<Id> {
+    let carrier = fallback.ty;
     k.step(depth)?;
     let Some(Choice {
         head,
@@ -191,8 +236,10 @@ fn observe_choice(k: &mut Kernel, domain: Id, carrier: Id, depth: usize) -> Resu
             var
         } else if carrier == NAT {
             ZERO
-        } else {
+        } else if carrier == BOOL {
             k.put(Node::Constructor(BOOL, bool_index(false)))?
+        } else {
+            fallback.value
         };
         return k.put(Node::Lam { var, body });
     };
@@ -210,7 +257,7 @@ fn observe_choice(k: &mut Kernel, domain: Id, carrier: Id, depth: usize) -> Resu
             vars.push(var);
             ty = k.apply(ty, var, 0)?;
         }
-        let mut body = observe_choice(k, ty, carrier, depth + 1)?;
+        let mut body = observe_choice(k, ty, fallback, depth + 1)?;
         for var in vars.into_iter().rev() {
             body = k.put(Node::Lam { var, body })?;
         }

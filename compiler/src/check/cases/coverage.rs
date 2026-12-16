@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Coverage at exposed Nat and Bool indices. The kernel still receives
+//! Coverage at exposed constructor indices. The kernel still receives
 //! every arm. Only ordinary equality and empty elimination justify a gap.
 mod indices;
+mod views;
 use super::*;
 use alloc::{boxed::Box, vec};
 use indices::Indices;
+use views::{constructor_head, small_family};
 
 pub(in crate::check) enum Patterns<'a> {
     Binding(usize),
@@ -71,20 +73,12 @@ impl Checker<'_> {
         let mut arms = Vec::new();
         let mut needs_proof = false;
         for i in 0..k.family(family.head)?.constructors.len() {
-            let mut constructor =
-                k.constructor(family.head, i, &family.args[..family.parameters])?;
-            let mut fields = Vec::new();
-            while let Node::Pi {
-                var,
-                domain,
-                result,
-            } = *k.get(constructor.ty)
-            {
-                let slot = k.put(Node::Var)?;
-                fields.push((slot, domain));
-                constructor.value = k.apply(constructor.value, slot, 0)?;
-                constructor.ty = k.replace(result, var, slot, 0)?;
-            }
+            let mut branch = views::instantiate_constructor(
+                k,
+                family.head,
+                &family.args[..family.parameters],
+                i,
+            )?;
             let supplied = match patterns {
                 Patterns::Binding(key) => key == i,
                 Patterns::Match { arms, .. } => arms[i].is_some(),
@@ -93,8 +87,8 @@ impl Checker<'_> {
             if let (Some(indices), Some(pred)) = (&indices, pred)
                 && (!supplied || binding || refine)
             {
-                let pack = indices.branch(k, constructor)?;
-                rule = indices.compare(k, pack, &fields, !supplied || binding, pred)?;
+                let pack = indices.branch(k, branch.constructor)?;
+                rule = indices.compare(k, pack, &branch.fields, !supplied || binding, pred)?;
             }
             match (&rule, supplied) {
                 (Rule::Clash(_), false) => needs_proof = true,
@@ -119,11 +113,8 @@ impl Checker<'_> {
                 // An explicitly supplied arm still has to check.
                 _ => rule = Rule::Plain,
             }
-            arms.push(Branch {
-                constructor,
-                fields,
-                rule,
-            });
+            branch.rule = rule;
+            arms.push(branch);
         }
         Ok(Coverage {
             arms,
@@ -178,6 +169,40 @@ fn predecessors(k: &mut Kernel, pred: Id, mut value: Id, depth: usize) -> Result
     Ok(value)
 }
 
+// A direct comparison follows one projection on both endpoints of the
+// index equality. A repeated endpoint compares two projections of the
+// requested pack, which must agree on the constructor's pack.
+#[derive(Clone, Copy)]
+struct Comparison {
+    ty: Id,
+    // Two paths can select a payload type using different tag projections.
+    other_ty: Option<Id>,
+    a: Id,
+    b: Id,
+    from: Id,
+    to: Id,
+    depth: usize,
+}
+
+impl Comparison {
+    fn peel(&mut self, k: &mut Kernel, pred: Id) -> Result<()> {
+        if self.ty != NAT {
+            return Ok(());
+        }
+        let (depth, a, b) = peel(k, self.a, self.b)?;
+        self.a = a;
+        self.b = b;
+        let direct = self.from == self.to;
+        self.from = predecessors(k, pred, self.from, depth)?;
+        self.to = if direct {
+            self.from
+        } else {
+            predecessors(k, pred, self.to, depth)?
+        };
+        Ok(())
+    }
+}
+
 impl Indices {
     fn compare(
         &self,
@@ -187,80 +212,109 @@ impl Indices {
         required: bool,
         pred: Id,
     ) -> Result<Rule> {
-        let mut solved = BTreeMap::new();
-        let mut seen = Vec::new();
-        for column in &self.columns {
-            let Item { value, ty: carrier } = column.observation;
+        let mut candidates = Vec::new();
+        let mut fallbacks = Vec::new();
+        let mut seen: Vec<Comparison> = Vec::new();
+        let mut work = Vec::new();
+        for &Item { value, ty } in self.columns.iter().rev() {
             let a = k.replace(value, self.y, self.target.value, 0)?;
             let b = k.replace(value, self.y, pack, 0)?;
-            // A supplied arm with a closed result index cannot refine a
+            work.push(Comparison {
+                ty,
+                other_ty: None,
+                a,
+                b,
+                from: value,
+                to: value,
+                depth: 0,
+            });
+        }
+        while let Some(mut pair) = work.pop() {
+            k.step(pair.depth)?;
+            // A supplied arm with a closed literal index cannot refine a
             // field here. Avoid walking large numerals in complete matches.
-            if !required && !matches!(k.get(b), Node::Next(_) | Node::Var) {
+            if !required && matches!(k.get(pair.b), Node::Natural(_) | Node::Constructor(BOOL, _)) {
                 continue;
             }
-            let (depth, a, b) = peel(k, a, b)?;
-            if let Some(high) = mismatch(k, a, b) {
-                let path = predecessors(k, pred, value, depth)?;
+            // Save the dependent projection before a Boolean observation
+            // replaces its carrier with one particular branch.
+            if pair.from == pair.to && matches!(k.get(pair.b), Node::Var) {
+                candidates.push(pair);
+            }
+            let original = pair.from;
+            if !pair.select_type(k, self, pack, &mut fallbacks)? {
+                continue;
+            }
+            pair.peel(k, pred)?;
+            if pair.from != original && pair.from == pair.to && matches!(k.get(pair.b), Node::Var) {
+                candidates.push(pair);
+            }
+            let Comparison {
+                ty,
+                a,
+                b,
+                from,
+                to,
+                depth,
+                ..
+            } = pair;
+            if matches!(ty, NAT | BOOL)
+                && let Some(high) = mismatch(k, a, b)
+            {
                 return Ok(Rule::Clash(Clash {
-                    from: path,
-                    to: path,
-                    carrier,
+                    from,
+                    to,
+                    carrier: ty,
                     high,
                 }));
             }
-            if exposed(k, b).is_some() {
+            if constructor_head(k, b)? {
+                if !matches!(ty, NAT | BOOL)
+                    && let Some(clash) = pair.descend(k, self.y, &mut work)?
+                {
+                    return Ok(Rule::Clash(clash));
+                }
                 continue;
             }
-            let projection = predecessors(k, pred, value, depth)?;
-            // The constructor may repeat a field or a stuck computation
-            // such as the same dependent projection at an unknown tag.
-            // Only compare the requested values after the other endpoints
-            // have converted at the same type.
+            if from != to {
+                continue;
+            }
+            // A repeated field or stuck computation can link two paths.
+            // Check that the two observations agree at the same type.
             if required {
-                for &(ty, endpoint, caller, path) in &seen {
-                    if ty != carrier || !k.equal(endpoint, b, 0)? {
-                        continue;
-                    }
-                    let (extra, left, right) = peel(k, caller, a)?;
-                    if let Some(high) = mismatch(k, left, right) {
-                        return Ok(Rule::Clash(Clash {
-                            from: predecessors(k, pred, path, extra)?,
-                            to: predecessors(k, pred, projection, extra)?,
-                            carrier,
-                            high,
-                        }));
+                for other in &seen {
+                    if k.equal(other.ty, ty, 0)? && k.equal(other.b, b, 0)? {
+                        work.push(Comparison {
+                            ty,
+                            other_ty: None,
+                            a: other.a,
+                            b: a,
+                            from: other.from,
+                            to: from,
+                            depth: depth.max(other.depth) + 1,
+                        });
                     }
                 }
-                seen.push((carrier, b, a, projection));
+                seen.push(pair);
             }
-            let Some(field) = fields.iter().position(|&(v, t)| v == b && t == carrier) else {
-                continue;
-            };
-            solved.entry(field).or_insert(Solution {
-                projection,
-                value: a,
-            });
         }
-        // A constructor may store the tag and the dependent index itself.
-        // Its field has type Pick b, so use the actual projection only
-        // when the earlier solutions make the domains agree for every y.
+        // Check solutions in field order. A later domain can refer to
+        // earlier solutions, and must agree for every generic index pack.
+        let mut solved = BTreeMap::new();
         let mut map = BTreeMap::new();
         for (i, &(var, domain)) in fields.iter().enumerate() {
-            if let Some(solution) = solved.get(&i) {
-                map.insert(var, solution.projection);
-            } else if matches!(k.get(domain), Node::Cases { .. } | Node::App(..)) {
+            for pair in candidates.iter().filter(|pair| pair.b == var) {
                 let ty = k.rewrite(domain, &map, 0)?;
-                for column in &self.columns {
-                    let Item {
-                        value: projection,
-                        ty: expected,
-                    } = column.raw;
-                    if k.replace(projection, self.y, pack, 0)? == var && k.equal(ty, expected, 0)? {
-                        let value = k.replace(projection, self.y, self.target.value, 0)?;
-                        solved.insert(i, Solution { projection, value });
-                        map.insert(var, projection);
-                        break;
-                    }
+                if k.equal(ty, pair.ty, 0)? {
+                    solved.insert(
+                        i,
+                        Solution {
+                            projection: pair.from,
+                            value: pair.a,
+                        },
+                    );
+                    map.insert(var, pair.from);
+                    break;
                 }
             }
         }

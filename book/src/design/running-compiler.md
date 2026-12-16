@@ -190,6 +190,30 @@ target/release/sigmalc check \
     < book/src/examples/indexed-entry-proof.sigmal
 ```
 
+## A stack whose type records each element
+
+A byte and a word have different widths. A program that pops a byte needs to know what comes next. Here the index is a value of the program’s own `Shape` type. The empty shape describes an empty stack. Each `Byte` or `Word` adds one element at the top.
+
+```sigmal
+{{#include ../examples/typed-stack.sigmal}}
+```
+
+In `popByte`, the input has type `Stack (Shape.Byte s)`. Neither `Nil` nor `PushWord` can build that stack. A `PushByte` with tail shape `t` produces `Stack (Shape.Byte t)`, so the checker can identify `t` with `s` and return `rest` at type `Stack s`. The same reasoning justifies the single arm of `topByte`.
+
+[Three equations](../examples/typed-stack-proof.sigmal) check these operations on arbitrary inputs. The first proves that pushing a byte and then popping it gives back the original stack, including its contents.
+
+```sigmal
+{{#include ../examples/stack-add-two.sigmal}}
+```
+
+Here `push` puts the byte `1` above a word. The two calls to `add` leave just two wrapping additions in the generated code. Run these commands to check the equations and inspect the LLVM IR.
+
+```sh
+set -- --unit stack=book/src/examples/typed-stack.sigmal
+target/release/sigmalc check "$@" < book/src/examples/typed-stack-proof.sigmal
+target/release/sigmalc ir addTwo 1 "$@" < book/src/examples/stack-add-two.sigmal
+```
+
 ## From a proof to a machine operation
 
 The [unpacking example](../examples/checked-unpack.sigmal) proves that a round trip through a box preserves the caller’s word.
@@ -666,9 +690,9 @@ sh compiler/check-guest.sh
 
 The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel checks the [entry proofs and repeated-index reader](#checking-several-indices-together), then calls two x86-64 functions it just compiled. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together), then calls two x86-64 functions it just compiled. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 Both trusted functions take and return a single `uint32_t` using the C calling convention. Each occupies one code section and needs no other code, data or relocations. The test rejects extra code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
 
@@ -676,7 +700,7 @@ The kernel then builds the [external call example](#linking-a-separately-compile
 
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all ten guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all ten guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -724,6 +748,6 @@ These limits describe this implementation. The [language specification](index.md
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
-The prototype compares [several indices together](#checking-several-indices-together). It recognizes standard `Bool`, `Nat` and small types selected by one or more Boolean matches. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep successor proofs can reach the checker’s depth limit. Coverage for arbitrary index types remains open.
+The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. The checker can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. For example, distinguishing `100` from `101` by stripping successors can exceed the limit. Supplying both arms avoids that proof. The prototype cannot in general compare fields whose types need a separate transport or infer that a value differs from a strict subterm of itself.
 
 Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and general foreign calls. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

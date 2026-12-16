@@ -68,6 +68,18 @@ Finally, apply the recursor result at `xs` to `Eq.Refl Nat (S n)`. On `Vec.Cons 
 
 The same disjointness argument works for different constructor keys of a fixed ordinary inductive carrier. Define a type-valued discriminator by case analysis, returning `Unit` at one key and `Empty` at the conflicting key. Transport along the claimed equality. For a dependent index or a comparison under another constructor, each use of injectivity or transport still needs a term at the required type. A coverage verdict or a Boolean comparison does not fill that obligation.
 
+### Inspecting a constructor inside an index
+
+Consider [a stack indexed by its shape](../running-compiler.md#a-stack-whose-type-records-each-element). The input to `popByte` has index `Shape.Byte s`. A case expression on shapes can return `Unit` for `Shape.Byte` and the empty type for `Shape.Empty` and `Shape.Word`. Transporting `unit` along the index equality rules out the two constructors that would produce those shapes.
+
+In the `PushByte` branch we have `e : Eq Shape (Shape.Byte s) (Shape.Byte t)`. Define a total function on shapes that returns `u` on `Shape.Byte u` and `s` otherwise. Applied to the two endpoints, it gives `s` and `t`. Transport with this function lets the branch use the tail at the requested shape. The fallback makes the function total and disappears at both endpoints.
+
+For a constructor with several fields, the compiler groups the fields it can inspect into a dependent record. Other arms return the corresponding fields of the requested constructor. A vector’s tail keeps the length supplied by its first field, so the checker can inspect another constructor inside that tail.
+
+The record needs a well-typed fallback at every index. Suppose `Tag n` stores a proof of `Eq Nat n n` and a separate natural number. The caller’s proof at zero cannot serve as the fallback proof for an arbitrary `n`. The prototype leaves out that field and any fields that depend on it. It can still compare the independent numbers.
+
+If a Boolean field determines the type of another field, the checker [eliminates the tag](#eliminating-at-two-dependent-indices) before testing the payload. For example, it can distinguish `1` from `2` in a branch where the payload type reduces to `Nat`. Two paths to a [repeated index](#when-a-constructor-repeats-an-index) can select a payload type through different projections of the tag. Each case expression inspects its own tag. Both use the same result type and fallback. The resulting observations must agree by conversion on the constructor side of the equation.
+
 ### Transporting the remaining fields together
 
 The reference compiler uses the same eliminators with the equality oriented from the requested index to the constructor index. For `tailOf`, its motive is `Q i ys = Eq Nat (S n) i -> Vec A n`. In the `Nil` branch the discriminator now returns `Unit` at a successor and `Empty` at zero.

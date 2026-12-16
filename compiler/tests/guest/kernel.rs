@@ -59,7 +59,7 @@ extern "C" fn sigmal_abort() -> ! {
     exit(1)
 }
 
-fn check_examples() -> (sigmal::Checked, sigmal::Checked) {
+fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     macro_rules! example {
         ($name:literal) => {
             include_bytes!(concat!("../../../book/src/examples/", $name, ".sigmal"))
@@ -70,6 +70,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked) {
         ("bounded", example!("vector-lookup")),
         ("lookupWord", example!("vector-lookup-word")),
         ("entries", example!("indexed-entry")),
+        ("stack", example!("typed-stack")),
         ("repeated", example!("repeated-index")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
@@ -104,6 +105,9 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Bounded vector lookup proved and both positions checked\n",
     );
+    compiler.check(example!("typed-stack-proof")).unwrap();
+    let stacked = compiler.check(example!("stack-add-two")).unwrap();
+    write(0xe9, b"Typed stack proofs and addTwo checked\n");
     compiler.check(example!("indexed-entry-proof")).unwrap();
     let stored = compiler
         .check(b".repeated.read 4 (.repeated.Reading2.Stored 0 5 42)")
@@ -122,6 +126,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked) {
         b"Euclid computed gcd(21, 15) = 3 with a decrease proof\n",
     );
     (
+        stacked,
         compiler.check(b".addTwo").unwrap(),
         compiler.check(example!("indexed-packet")).unwrap(),
     )
@@ -246,7 +251,7 @@ fn option(compiler: &Compiler, target: Target) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
-    let (mapped, indexed) = check_examples();
+    let (stacked, mapped, indexed) = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
@@ -298,7 +303,8 @@ pub extern "C" fn main() -> i32 {
         ))
         .unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
-        let bytes = mapped.link("addTwo", 1, target).unwrap();
+        let bytes = stacked.link("addTwo", 1, target).unwrap();
+        assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, handled.link("addTwo", 1, target).unwrap());
         assert!(!bytes.is_empty());
