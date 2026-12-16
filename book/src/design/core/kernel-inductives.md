@@ -196,7 +196,21 @@ The result of `At` reduces to `D tag k`. Both constructors preserve `tag`, and `
 
 In the result of `At`, change `(\ (_ : Unary) -> Unary = k) Unary.Zero` to `(\ (_ : Unary) -> Unary = k) i`. The result still reduces to `D tag k`. Once the checker removes the index binder, the constructor has no value for `i` to pass to the function. The same problem arises if only a lambda’s result annotation mentions `i`. The [Rust checker](../../examples/replay-identity.rs) and [Agda replay](../../examples/check-identity-source.sh) report `unavailable` in both cases. Writing `k` directly for the second argument of `D` restores the original result without referring to `i`.
 
+An ill-typed argument fails earlier. Replace `Unary.Zero` in the ignored argument of `At` with `Unary`. The function requires a value of type `Unary`, so the declaration fails even though the body returns `k`. The same check applies to an ignored argument inside a result annotation. Both fixtures report `invalid` for these changes.
+
 The [family’s result level](#a-result-level-computed-from-uniform-parameters) has a separate rule. The checker normalizes the level expression before removing the indices. If reduction discards an index there, only the remaining expression has to fit in the parameter scope.
+
+### When a field type discards a family application
+
+In [this declaration](../../examples/discarded-child.sigmal), the type of `x` mentions `D` at a different tag. To decide whether that use affects the parameter prefix, reduce the checked field type.
+
+```sigmal
+{{#include ../../examples/discarded-child.sigmal}}
+```
+
+The field type reduces to `Unary`. The constructor stores a number in `x`, and a match gets no recursive hypothesis for it. Only the results of `Start` and `At` contribute to the split. Both preserve `tag`, so it remains a uniform parameter. The call supplies `tag`, `k` and `x`, in that order, and has type `D Unary.Zero (Unary.Next Unary.Zero)`.
+
+Replace `Unary.Next tag` with `Unary`. Now the first argument to `D` is a type where the family requires a number. Both the [Rust checker](../../examples/replay-identity.rs) and [Agda replay](../../examples/check-identity-source.sh) reject the declaration before using the reduced field type.
 
 A function call can also expose a recursive occurrence. In a family `D` at level zero, a field of type `(\ (T : $ { 0 }) -> $ { 0 } = T) D` stores a direct child. Changing the body to `T -> Unary` makes the field take a child as input. The [positivity check](#finding-children-in-a-checked-field-type) rejects that declaration.
 

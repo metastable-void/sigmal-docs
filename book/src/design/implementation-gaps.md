@@ -197,6 +197,8 @@ For [inductive families](core/type-system.md#inductive-families-and-elimination)
 
 The [constructor tests from source](core/kernel-inductives.md#checking-constructor-types-from-source) compare parameter counts and the types of all installed constructors in Rust and Agda. A call with a partially applied constructor tests the type of a function-valued field. The [stored type example](../examples/packed-type.sigmal) checks that a type stored in a field raises the required level. Both checkers [unfold earlier definitions](core/kernel-inductives.md#using-an-earlier-definition-in-a-constructor) in constructor signatures. Rust accepts [literal finite levels](core/source-literals.md#reading-a-numeral-at-an-expected-integer-type). It still needs to handle levels computed from uniform parameters and record fields containing recursive children.
 
+An [ignored family application](core/kernel-inductives.md#when-a-field-type-discards-a-family-application) must type-check. If it disappears from the reduced field type, it contributes no child and cannot shorten the uniform parameter prefix.
+
 The fixtures report `unavailable` for an [index in an ignored argument](core/kernel-inductives.md#when-reduction-hides-an-index). May a source elaborator first reduce the checked expression and export a signature that omits the reference? A checked interface must already put every reference in scope.
 
 When the source index binders can be removed, [changing the surrounding binders](core/kernel-inductives.md#checking-the-split-after-a-change-of-scope) preserves the occurrence check on the whole constructor. The proof covers independent normalizations that finish in all three contexts. The source indices and branch locals must be fresh parameters.

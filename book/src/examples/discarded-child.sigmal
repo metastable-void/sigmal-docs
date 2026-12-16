@@ -1,0 +1,8 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+D = \ (tag : Unary) (i : Unary) -> $ { 0 } = #{
+    Start : D tag Unary.Zero;
+    At : \ (k : Unary)
+           (x : (\ (_ : $ { 0 }) -> $ { 0 } = Unary) (D (Unary.Next tag) Unary.Zero))
+        -> D tag k;
+};
+D.At Unary.Zero (Unary.Next Unary.Zero) Unary.Zero

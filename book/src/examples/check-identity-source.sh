@@ -1463,6 +1463,15 @@ sed 's/= k) Unary.Zero/= k) i/' "$examples/computed-constructor.sigmal" > lost-a
 check_table lostArgument lost-argument.sigmal 4
 sed 's/-> Unary = k/-> (\\ (_ : Unary) -> $ { 0 } = Unary) i = k/' "$examples/computed-constructor.sigmal" > lost-annotation.sigmal
 check_table lostAnnotation lost-annotation.sigmal 4
+# A discarded family application contributes no child, but its arguments must check.
+discarded_child=$examples/discarded-child.sigmal
+check_table discardedChild "$discarded_child" 4
+sed 's/(Unary.Next tag)/Unary/' "$discarded_child" > wrong-child.sigmal
+check_table wrongChild wrong-child.sigmal 4
+sed 's/= k) Unary.Zero/= k) Unary/' "$examples/computed-constructor.sigmal" > wrong-discard.sigmal
+check_table wrongDiscard wrong-discard.sigmal 4
+sed 's/= Unary) i = k/= Unary) Unary = k/' lost-annotation.sigmal > wrong-annotation.sigmal
+check_table discardedAnnotation wrong-annotation.sigmal 4
 cat >> SourceRun.agda <<'AGDA'
   computed-call : checkReadingAt 4 computed (App (App (var 2) (var 4)) one) ≡ ready accepted
   computed-call = refl
@@ -1472,6 +1481,19 @@ cat >> SourceRun.agda <<'AGDA'
 
   ignored-annotation : checkReadingAt 4 lostAnnotation (App (App (var 2) (var 4)) one) ≡ unavailable
   ignored-annotation = refl
+
+  -- Changing tag inside the unused argument cannot shorten the prefix.
+  keeps-tag : checkReadingAt 4 discardedChild (App (App (var 2) (var 4)) one) ≡ ready accepted
+  keeps-tag = refl
+
+  wrong-child : Tables.derive 4 nil (Reading.declarations wrongChild) ≡ invalid
+  wrong-child = refl
+
+  wrong-discard : Tables.derive 4 nil (Reading.declarations wrongDiscard) ≡ invalid
+  wrong-discard = refl
+
+  discarded-in-annotation : Tables.derive 4 nil (Reading.declarations discardedAnnotation) ≡ invalid
+  discarded-in-annotation = refl
 
   discarded-domain : checkReadingAt 4 ignoredDomain (var 1) ≡ ready accepted
   discarded-domain = refl
