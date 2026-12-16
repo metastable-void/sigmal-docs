@@ -80,6 +80,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=shiftwasm,path=$work/guest-shifts.wasm" -device isa-debugcon,iobase=0x547,chardev=shiftwasm \
     -chardev "file,id=divelf,path=$work/guest-signed.so" -device isa-debugcon,iobase=0x548,chardev=divelf \
     -chardev "file,id=divwasm,path=$work/guest-signed.wasm" -device isa-debugcon,iobase=0x549,chardev=divwasm \
+    -chardev "file,id=crcelf,path=$work/guest-crc.so" -device isa-debugcon,iobase=0x54a,chardev=crcelf \
+    -chardev "file,id=crcwasm,path=$work/guest-crc.wasm" -device isa-debugcon,iobase=0x54b,chardev=crcwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -98,6 +100,7 @@ grep -Fxq 'Port proofs checked and Rust and C linked conditional calls' "$work/l
 grep -Fxq 'Native store deltas 0 and 25, second read 42 at position 2' "$work/log"
 grep -Fxq 'Native word decoder passed both byte orders, bounds and alignment' "$work/log"
 grep -Fxq 'Native shifts and rotations passed at variable counts' "$work/log"
+grep -Fxq 'Native CRC-32 passed for eight digits and eight zeros' "$work/log"
 grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 . ./compiler/tests/machine.sh

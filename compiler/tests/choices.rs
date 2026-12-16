@@ -222,6 +222,65 @@ fn a_selected_record_supplies_both_the_item_and_its_reader() {
 }
 
 #[test]
+fn projecting_a_selected_record_preserves_the_previous_word() {
+    let source = r"&{ U32; eqWord; wrapAdd; } = .machine;
+twice = \ (f : U32 -> U32) (x : U32) -> U32 = f (f x);
+R = &{ v : U32; unused : U32; };
+f = \ (x : U32) -> U32 = {
+    r : R = ^ eqWord x 0 {
+        True => &{ unused = 123; v = x; };
+        False => &{ v = wrapAdd x 1; unused = 456; };
+    };
+    r.v
+};
+\ (x : U32) -> U32 = twice (twice (twice (twice (twice (twice (twice f)))))) x";
+    let compiler = Compiler::new();
+    for (x, expected) in [
+        (0u32, 0u32),
+        (1, 129),
+        (u32::MAX - 128, u32::MAX),
+        (u32::MAX - 127, 0),
+        (u32::MAX, 0),
+    ] {
+        let call = format!("step = {{ {source} }}; step {x}");
+        assert_eq!(
+            compiler.check(call.as_bytes()).unwrap().as_u32(),
+            Some(expected)
+        );
+    }
+    let checked = compiler.check(source.as_bytes()).unwrap();
+    let ir = checked.llvm_ir("project", 1).unwrap();
+    assert_eq!(ir.matches("select i1").count(), 128);
+    assert_eq!(ir.matches("add i32").count(), 128);
+}
+
+#[test]
+fn projected_fields_keep_their_scalar_widths_and_ignore_function_fields() {
+    let source = r"&{ ... } = .machine;
+\ (x : U32) -> U32 = {
+    p = ^ eqWord x 0 {
+        True => &{ small = lowByte x; keep = x; test = ltWord 0 x; other = widen; };
+        False => &{ small = lowByte (wrapAdd x 1); keep = x; test = eqWord x 5; other = widen; };
+    };
+    OUTPUT
+}";
+    let ir = |output: &str| {
+        Compiler::new()
+            .check(source.replace("OUTPUT", output).as_bytes())
+            .unwrap()
+            .llvm_ir("field", 1)
+            .unwrap()
+    };
+    let byte = ir("widen p.small");
+    assert!(byte.contains("select i1 %v0, i8 "));
+    assert!(byte.contains("zext i8"));
+    assert!(ir("^ p.test { True => 15; False => 0; }").contains("select i1 %v0, i1 "));
+    let same = ir("p.keep");
+    assert!(!same.contains("select"));
+    assert!(same.contains("ret i32 %arg0"));
+}
+
+#[test]
 fn the_reader_can_capture_an_input_and_unpack_a_pair() {
     let src = r"&{ ... } = .machine;
 Pair = &{ byte : U8; offset : U32; };
@@ -376,14 +435,39 @@ fn each_replayed_use_spends_the_same_request_budget() {
             i + 1
         );
     }
-    src += "f22 0 }";
     let mut compiler = Compiler::new();
     compiler.limits.steps = 50_000;
-    let checked = compiler.check(src.as_bytes()).unwrap();
-    assert_eq!(
-        checked.llvm_ir("branch", 1).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    let ir = |body: &str| {
+        let program = format!("{src}{body} }}");
+        compiler
+            .check(program.as_bytes())
+            .unwrap()
+            .llvm_ir("branch", 1)
+    };
+    assert_eq!(ir("f22 0").unwrap_err().kind, ErrorKind::Limit);
+
+    // Only the true branch reads guarded. Both a projected field and
+    // a later comparison must preserve the decision that ruled out f22.
+    for (body, expected) in [
+        (
+            "p : &{ v : U32; } = ^ b { True => &{ v = guarded; }; False => &{ v = 6; }; };",
+            "i32 5, i32 6",
+        ),
+        (
+            "a : U32 = ^ b { True => guarded; False => 6; };
+          p : &{ v : U32; } = ^ eqWord a 5 { True => &{ v = 1; }; False => &{ v = 2; }; };",
+            "i32 1, i32 2",
+        ),
+    ] {
+        let code = ir(&format!(
+            "b = eqWord flag 42;
+             guarded : U32 = ^ b {{ True => 5; False => f22 0; }};
+             {body} p.v",
+        ))
+        .unwrap();
+        assert_eq!(code.matches("select i1").count(), 1);
+        assert!(code.contains(expected));
+    }
 }
 
 const CODEC: &str = include_str!("../../book/src/examples/option-codec.sigmal");

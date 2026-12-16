@@ -1,0 +1,16 @@
+&{ U32; eqWord; shiftRight; bitAnd; bitXor; } = .machine;
+State = &{ value : U32; feedback : U32; };
+step = \ (r : U32) -> U32 = {
+    next = shiftRight r 1;
+    state : State = ^ eqWord (bitAnd r 1) 0 {
+        True => &{ value = next; feedback = 0; };
+        False => &{ feedback = 0xedb8_8320; value = bitXor next feedback; };
+    };
+    state.value
+};
+twice = \ (f : U32 -> U32) (r : U32) -> U32 = f (f r);
+word = twice (twice (twice (twice (twice step))));
+\ (lo : U32) (hi : U32) -> U32 = {
+    first = word (bitXor 0xffff_ffff lo);
+    bitXor 0xffff_ffff (word (bitXor first hi))
+}

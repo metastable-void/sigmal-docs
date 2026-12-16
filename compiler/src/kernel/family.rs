@@ -23,6 +23,17 @@ pub struct Eliminator {
     pub recursive: bool,
 }
 
+impl Eliminator {
+    // Substitution visits the family and motive before the constructor arms.
+    pub(super) fn part_mut(&mut self, index: usize) -> Option<&mut Id> {
+        match index {
+            0 => Some(&mut self.family),
+            1 => Some(&mut self.motive),
+            _ => self.arms.get_mut(index - 2),
+        }
+    }
+}
+
 impl FamilyDef {
     pub fn index(&self, key: &Symbol) -> Result<usize> {
         self.constructors

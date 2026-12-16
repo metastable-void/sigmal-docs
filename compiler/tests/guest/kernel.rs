@@ -180,6 +180,11 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
         ))
         .unwrap();
     let shifts = unsafe { Export::new("shiftWord", 3).link(&selected, target, &[]) }.unwrap();
+    let crc = compiler
+        .check(include_bytes!("../../../book/src/examples/crc32.sigmal"))
+        .unwrap()
+        .link("crc32Words", 2, target)
+        .unwrap();
     if target == Target::X86_64 {
         unsafe { native::machine(&delta, &second) };
         write(
@@ -200,9 +205,16 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
             b"Native shifts and rotations passed at variable counts\n",
         );
         write(0x546, &shifts);
+        unsafe { native::crc32(&crc) };
+        write(
+            0xe9,
+            b"Native CRC-32 passed for eight digits and eight zeros\n",
+        );
+        write(0x54a, &crc);
     } else {
         write(0x545, &image);
         write(0x547, &shifts);
+        write(0x54b, &crc);
         write(0x542, &delta);
         write(0x543, &second);
     }

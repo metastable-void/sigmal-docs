@@ -515,12 +515,16 @@ impl Kernel {
         depth: usize,
         mut affected: bool,
     ) -> Result<Id> {
-        // A short source function can expand into hundreds of word
-        // operations. Walk their operands left to right under the same
-        // substitution. A non-binary operand resumes ordinary recursion.
+        // Walk operands left to right under one substitution. Only the
+        // selected arm of a known, nonrecursive match is live. Recursive
+        // calls may need a different arm.
         enum Pending {
-            Right(Id, Op, Id),
-            Combine(Id, Op, Id),
+            Right(Id, Id),
+            Combine(Id, Id),
+            Project(Id),
+            Subject(Id, bool),
+            Selected(Id, Vec<Id>),
+            Part(Id, Id, Box<Eliminator>, usize),
         }
         let mut pending = Vec::new();
         let mut term = id;
@@ -533,27 +537,94 @@ impl Kernel {
                 || map.first_key_value().is_none_or(|(&min, _)| term < min)
             {
                 term
-            } else if let Node::Binary(op, a, b) = *self.get(term) {
-                pending.push(Pending::Right(term, op, b));
-                term = a;
-                affected = false;
-                continue;
             } else {
-                self.rebuild_other(term, map, memo, level, affected)?
+                match *self.get(term) {
+                    Node::Binary(_, a, b) | Node::App(a, b) | Node::Max(a, b) => {
+                        pending.push(Pending::Right(term, b));
+                        term = a;
+                        affected = false;
+                        continue;
+                    }
+                    Node::Projection(obj, _) => {
+                        pending.push(Pending::Project(term));
+                        term = obj;
+                        affected = false;
+                        continue;
+                    }
+                    Node::Cases { subject, ref elim } => {
+                        pending.push(Pending::Subject(term, elim.recursive));
+                        term = subject;
+                        affected = false;
+                        continue;
+                    }
+                    _ => self.rebuild_other(term, map, memo, level, affected)?,
+                }
             };
             loop {
-                match pending.pop() {
-                    None => return Ok(value),
-                    Some(Pending::Right(parent, op, rhs)) => {
-                        pending.push(Pending::Combine(parent, op, value));
+                let Some(frame) = pending.pop() else {
+                    return Ok(value);
+                };
+                // Real applications and recursion still consume depth.
+                let d = depth + 1 + usize::from(!pending.is_empty());
+                let parent = match frame {
+                    Pending::Right(parent, rhs) => {
+                        pending.push(Pending::Combine(parent, value));
                         term = rhs;
                         break;
                     }
-                    Some(Pending::Combine(parent, op, lhs)) => {
-                        value = self.binary(op, lhs, value)?;
-                        memo.insert(parent, value);
+                    Pending::Combine(parent, lhs) => {
+                        value = match *self.get(parent) {
+                            Node::Binary(op, ..) => self.binary(op, lhs, value)?,
+                            Node::App(..) => self.apply(lhs, value, d)?,
+                            Node::Max(..) => self.max(lhs, value)?,
+                            _ => unreachable!(),
+                        };
+                        parent
                     }
-                }
+                    Pending::Project(parent) => {
+                        let Node::Projection(_, ref key) = *self.get(parent) else {
+                            unreachable!()
+                        };
+                        value = self.project(value, &key.clone())?;
+                        parent
+                    }
+                    Pending::Subject(parent, recursive) => {
+                        let selected = if recursive {
+                            None
+                        } else {
+                            self.select_arm(value)?
+                        };
+                        let Node::Cases { ref elim, .. } = *self.get(parent) else {
+                            unreachable!()
+                        };
+                        if let Some((index, fields)) = selected {
+                            term = *elim
+                                .arms
+                                .get(index)
+                                .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
+                            pending.push(Pending::Selected(parent, fields));
+                        } else {
+                            term = elim.family;
+                            pending.push(Pending::Part(parent, value, elim.clone(), 0));
+                        }
+                        break;
+                    }
+                    Pending::Selected(parent, fields) => {
+                        value = self.specialize(value, &fields, d)?;
+                        parent
+                    }
+                    Pending::Part(parent, subject, mut elim, index) => {
+                        *elim.part_mut(index).unwrap() = value;
+                        if let Some(&mut next) = elim.part_mut(index + 1) {
+                            term = next;
+                            pending.push(Pending::Part(parent, subject, elim, index + 1));
+                            break;
+                        }
+                        value = self.cases(subject, elim, d)?;
+                        parent
+                    }
+                };
+                memo.insert(parent, value);
             }
         }
     }
@@ -637,12 +708,11 @@ impl Kernel {
                     result,
                 })?
             }
-            Node::App(f, x) => {
-                let f = self.rebuild(f, map, memo, d)?;
-                let x = self.rebuild(x, map, memo, d)?;
-                self.apply(f, x, d)?
-            }
-            Node::Binary(..) => unreachable!("handled by the operand stack"),
+            Node::App(..)
+            | Node::Max(..)
+            | Node::Projection(..)
+            | Node::Binary(..)
+            | Node::Cases { .. } => unreachable!("handled by the operand stack"),
             Node::Sort(n) => {
                 let n = self.rebuild(n, map, memo, d)?;
                 self.put(Node::Sort(n))?
@@ -650,11 +720,6 @@ impl Kernel {
             Node::Next(n) => {
                 let n = self.rebuild(n, map, memo, d)?;
                 self.next(n)?
-            }
-            Node::Max(a, b) => {
-                let a = self.rebuild(a, map, memo, d)?;
-                let b = self.rebuild(b, map, memo, d)?;
-                self.max(a, b)?
             }
             Node::Row(ref row) => {
                 let mut row = row.clone();
@@ -673,34 +738,6 @@ impl Kernel {
                     *value = self.rebuild(*value, map, memo, d)?;
                 }
                 self.put(Node::Record(fields))?
-            }
-            Node::Cases { subject, ref elim } => {
-                let mut elim = elim.clone();
-                let subject = self.rebuild(subject, map, memo, d)?;
-                if !elim.recursive
-                    && let Some((index, fields)) = self.select_arm(subject)?
-                {
-                    let branch = *elim
-                        .arms
-                        .get(index)
-                        .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"))?;
-                    let branch = self.rebuild(branch, map, memo, d)?;
-                    self.specialize(branch, &fields, d)?
-                } else {
-                    // A child can take another arm. Substitute the fixed arguments
-                    // in every branch before reducing a recursive match.
-                    elim.family = self.rebuild(elim.family, map, memo, d)?;
-                    elim.motive = self.rebuild(elim.motive, map, memo, d)?;
-                    for branch in &mut elim.arms {
-                        *branch = self.rebuild(*branch, map, memo, d)?;
-                    }
-                    self.cases(subject, elim, d)?
-                }
-            }
-            Node::Projection(obj, ref key) => {
-                let key = key.clone();
-                let obj = self.rebuild(obj, map, memo, d)?;
-                self.project(obj, &key)?
             }
         };
         memo.insert(id, v);
@@ -724,6 +761,21 @@ impl Kernel {
                 // still consumes depth even if it exposes another match.
                 let level = if (a, b) == (left, right) { depth } else { d };
                 match (self.get(a), self.get(b)) {
+                    // Both bodies already use the same neutral variable. Keep
+                    // comparisons shared with other arms, charging binder depth.
+                    (Node::Lam { var: x, body: u }, Node::Lam { var: y, body: v }) if x == y => {
+                        pending.push((*u, *v, d));
+                    }
+                    (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
+                        pending.push((*x, *y, level));
+                        pending.push((*u, *v, level));
+                    }
+                    (Node::Projection(u, x), Node::Projection(v, y)) => {
+                        if x != y {
+                            return Ok(false);
+                        }
+                        pending.push((*u, *v, level));
+                    }
                     (Node::Binary(p, u, x), Node::Binary(q, v, y)) => {
                         if p != q {
                             return Ok(false);
@@ -771,7 +823,11 @@ impl Kernel {
             _ => {}
         }
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
-            (Binary(..), Binary(..)) | (Cases { .. }, Cases { .. }) => {
+            (App(..), App(..))
+            | (Max(..), Max(..))
+            | (Projection(..), Projection(..))
+            | (Binary(..), Binary(..))
+            | (Cases { .. }, Cases { .. }) => {
                 unreachable!("handled by the comparison stack")
             }
             (Natural(x), Natural(y)) => x == y,
@@ -796,10 +852,6 @@ impl Kernel {
             (Lam { var: x, body: s }, Lam { var: y, body: t }) | (Bound(x, s), Bound(y, t)) => {
                 self.equal_under(x, s, y, t, d)?
             }
-            (App(f, x), App(g, y)) | (Max(f, x), Max(g, y)) => {
-                self.equal(f, g, d)? && self.equal(x, y, d)?
-            }
-            (Projection(u, x), Projection(v, y)) => x == y && self.equal(u, v, d)?,
             (Row(xs), Row(ys)) if xs.len() == ys.len() => {
                 let receiver = self.put(Var)?;
                 for x in &xs {
@@ -957,6 +1009,74 @@ mod tests {
         let error = k.equal(x, y, 0).unwrap_err();
         assert_eq!(error.kind, crate::ErrorKind::Limit);
         assert_eq!(error.message, "normalization depth limit exceeded");
+        Ok(())
+    }
+
+    #[test]
+    fn a_selected_field_is_already_in_the_new_context() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let n = k.put(Node::Var)?;
+        let x = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: NAT })?;
+        let field = k.put(Node::Var)?;
+        let identity = k.put(Node::Lam {
+            var: field,
+            body: field,
+        })?;
+        let mut arms = alloc::vec![x; 2];
+        arms[NAT_SUCCESSOR] = identity;
+        let term = k.cases(
+            n,
+            Box::new(Eliminator {
+                family: NAT,
+                motive,
+                arms,
+                recursive: false,
+            }),
+            0,
+        )?;
+        let successor = k.next(x)?;
+        // S(k) returns the x introduced by n's replacement. Zero returns
+        // the original free x. Only the second gets replaced by zero.
+        for (subject, expected) in [(successor, x), (ZERO, ZERO)] {
+            let map = BTreeMap::from([(n, subject), (x, ZERO)]);
+            assert_eq!(k.rewrite(term, &map, 0)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nested_matches_share_rewritten_arms_and_skip_unselected_ones() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: NAT })?;
+        let mut term = ZERO;
+        for _ in 0..10_000 {
+            term = k.cases(
+                x,
+                Box::new(Eliminator {
+                    family: BOOL,
+                    motive,
+                    arms: alloc::vec![term, term],
+                    recursive: false,
+                }),
+                0,
+            )?;
+        }
+        let before = k.terms.len();
+        let renamed = k.replace(term, x, y, 0)?;
+        assert_eq!(k.terms.len(), before + 10_000);
+        let yes = k.put(Node::Constructor(BOOL, bool_index(true)))?;
+        // Visit each match and its subject, then the final zero.
+        k.remaining = 20_001;
+        assert_eq!(k.replace(renamed, y, yes, 0)?, ZERO);
+        assert_eq!(k.remaining, 0);
+        k.remaining = 20_000;
+        let e = k.replace(renamed, y, yes, 0).unwrap_err();
+        assert_eq!(e.message, "checking step limit exceeded");
         Ok(())
     }
 

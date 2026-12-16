@@ -158,3 +158,10 @@ pub unsafe fn shift_word(elf: &[u8]) {
         }
     }
 }
+
+pub unsafe fn crc32(elf: &[u8]) {
+    type Checksum = unsafe extern "C" fn(u32, u32) -> u32;
+    let crc: Checksum = unsafe { transmute(runtime::install(7, code(elf, b"crc32Words\0"))) };
+    assert_eq!(unsafe { crc(0x3433_3231, 0x3837_3635) }, 0x9ae0_daaf);
+    assert_eq!(unsafe { crc(0, 0) }, 0x6522_df69);
+}

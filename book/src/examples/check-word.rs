@@ -12,12 +12,27 @@ unsafe extern "C" {
         order: u32,
         aligned: u32,
     ) -> u32;
+    fn crc32Words(lo: u32, hi: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
 }
 
 unsafe extern "C" fn record(state: *mut u32, code: u32) -> u32 {
     unsafe { *state = (*state << 4) | code };
     u32::MAX
+}
+
+// Scan bytes from the high end of the register. Sigmal uses the reflected
+// polynomial and shifts right, so this also checks the bit order.
+fn checksum(bytes: [u8; 8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in bytes {
+        crc ^= u32::from(byte.reverse_bits()) << 24;
+        for _ in 0..8 {
+            let high = crc >> 31;
+            crc = (crc << 1) ^ (high * 0x04c1_1db7);
+        }
+    }
+    (!crc).reverse_bits()
 }
 
 fn main() {
@@ -92,5 +107,22 @@ fn main() {
                 );
             }
         }
+    }
+
+    let samples = [
+        0,
+        u64::MAX,
+        u64::from_le_bytes(*b"12345678"),
+        u64::from_le_bytes(*b"87654321"),
+    ];
+    for n in samples.into_iter().chain((0..64).map(|i| 1u64 << i)) {
+        let lo = n as u32;
+        let hi = (n >> 32) as u32;
+        let expected = checksum(n.to_le_bytes());
+        assert_eq!(unsafe { crc32Words(lo, hi) }, expected, "{n:#018x}");
+        println!(
+            "(assert_return (invoke $crc \"crc32Words\" (i32.const {lo}) (i32.const {hi})) \
+            (i32.const {expected}))"
+        );
     }
 }

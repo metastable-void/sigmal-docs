@@ -334,6 +334,70 @@ fn constant_shifts_and_rotations_agree_with_word_arithmetic() {
     }
 }
 
+#[test]
+fn a_checksum_reuses_the_word_from_each_of_64_matches() {
+    let source = include_bytes!("../../book/src/examples/crc32.sigmal");
+    let mut compiler = Compiler::new();
+    compiler.add_unit("crc", source).unwrap();
+    let ir = compiler
+        .check(b".crc")
+        .unwrap()
+        .llvm_ir("crc32Words", 2)
+        .unwrap();
+    assert_eq!(ir.matches("select i1").count(), 64);
+    assert_eq!(ir.matches("lshr i32").count(), 64);
+    for (lo, hi, expected) in [
+        (0x3433_3231u32, 0x3837_3635u32, 0x9ae0_daafu32),
+        (0, 0, 0x6522_df69),
+        (u32::MAX, u32::MAX, 0x2144_df1c),
+    ] {
+        let call = format!(".crc {lo} {hi}");
+        assert_eq!(
+            compiler.check(call.as_bytes()).unwrap().as_u32(),
+            Some(expected)
+        );
+    }
+    let proof = br"U = .machine.U32;
+        Eq = \ (x : U) (y : U) -> $ { 0 } = #{ Refl : Eq x x; };
+        witness : Eq (.crc 0x3433_3231 0x3837_3635) 0x9ae0_daaf = Eq.Refl 0x9ae0_daaf;
+        witness";
+    compiler.check(proof).unwrap();
+    let mut wrong = Compiler::new();
+    let altered = core::str::from_utf8(source)
+        .unwrap()
+        .replace("0xedb8_8320", "0xedb8_8321");
+    wrong.add_unit("crc", altered.as_bytes()).unwrap();
+    let error = wrong.check(proof).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(&proof[error.span], b"Eq.Refl 0x9ae0_daaf");
+}
+
+#[test]
+fn byte_conversions_survive_composition_and_open_comparison() {
+    let source = r"&{ U32; wrapAdd; lowByte; widen; } = .machine;
+twice = \ (f : U32 -> U32) (x : U32) -> U32 = f (f x);
+\ (b : U32) (x : U32) -> U32 = {
+    f = \ (a : U32) -> U32 = widen (lowByte (wrapAdd a b));
+    twice (twice (twice (twice (twice f)))) x
+}";
+    let mut compiler = Compiler::new();
+    compiler.add_unit("step", source.as_bytes()).unwrap();
+    let f = compiler.check(b".step").unwrap();
+    let ir = f.llvm_ir("repeat", 2).unwrap();
+    assert_eq!(ir.matches("trunc i32").count(), 32);
+    assert_eq!(ir.matches("zext i8").count(), 32);
+    assert_eq!(compiler.check(b".step 7 255").unwrap().as_u32(), Some(223));
+    let witness = r"U = .machine.U32;
+        Eq = \ (x : U) (y : U) -> $ { 0 } = #{ Refl : Eq x x; };
+        \ (b : U) (x : U) -> Eq (.step b x) (.step b x) = Eq.Refl (.step b x)";
+    compiler.check(witness.as_bytes()).unwrap();
+    let wrong = witness.replace("Refl (.step b x)", "Refl (.step b b)");
+    assert_eq!(
+        compiler.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
 fn division() -> Compiler {
     let mut compiler = Compiler::new();
     for (key, source) in [

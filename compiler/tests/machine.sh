@@ -8,11 +8,12 @@ check_machine() (
         case $2 in
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
+            crc) "$cli" "$1" crc32Words 2 < "$examples/crc32.sigmal" ;;
             shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts; do
+    for module in ram device reader shifts crc; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -77,9 +78,11 @@ EOF
         rustc --edition=2024 -Dwarnings "$examples/check-word.rs" "$@" -o "$work/check-word"
         "$work/check-word"
     }
-    word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" > "$work/cases.wast"
+    word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" \
+        -C "link-arg=$work/${prefix}crc.so" > "$work/cases.wast"
     machine_entry ir reader > "$work/word.ll"
     machine_entry ir shifts >> "$work/word.ll"
+    machine_entry ir crc >> "$work/word.ll"
     "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
     "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
     word_cases -C "link-arg=$work/word.o" > "$work/optimized.wast"
@@ -87,9 +90,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts; do
+        for module in ram device visit reader shifts crc; do
             case $module in
-                ram|device|reader|shifts) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -105,8 +108,9 @@ EOF
     cmp visit.wasm machine.2.wasm
     cmp "${prefix}reader.wasm" machine.3.wasm
     cmp "${prefix}shifts.wasm" machine.4.wasm
+    cmp "${prefix}crc.wasm" machine.5.wasm
     spectest-interp machine.json
-    echo 'Byte views, callbacks, word decoding and shifts passed on x86-64 and Wasm.'
+    echo 'Byte views, callbacks, word decoding, shifts and CRC-32 passed on x86-64 and Wasm.'
 )
 
 # The three fields occupy four ABI slots. Every order runs the same program

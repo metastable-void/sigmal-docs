@@ -88,6 +88,26 @@ fn recursive_equations_hold_on_open_inputs_and_compare_all_arms() {
 }
 
 #[test]
+fn repeated_field_patterns_share_the_comparison_with_the_other_arm() {
+    let source = r"N = .std.core.Nat;
+Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
+run = \ (n : N) (x : N) -> N = {
+    f = \ (v : N) -> N = ^ n { S(_) => v; Zero => v; };
+    twice = \ (g : N -> N) (v : N) -> N = g (g v);
+    twice (twice (twice (twice f))) x
+};
+\ (n : N) (x : N) -> Eq (run n x) (run n x) = Eq.Refl (run n x)";
+    let mut compiler = Compiler::new();
+    compiler.limits.steps = 50_000;
+    compiler.check(source.as_bytes()).unwrap();
+    let wrong = source.replace("Refl (run n x)", "Refl (run n n)");
+    assert_eq!(
+        compiler.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
 fn multiple_children_use_their_positions_in_the_original_signature() {
     let src = r"N = .std.core.Nat;
         Tree = \ (A : $ { 0 }) -> $ { 0 } = #{

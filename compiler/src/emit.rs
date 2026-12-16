@@ -160,6 +160,11 @@ fn emit_value(
                 }
                 _ => {
                     let mut choice = Choice::find(k, id)?;
+                    if scope.is_none()
+                        && let Some(direct) = choice.projected(k, id)?
+                    {
+                        choice = direct;
+                    }
                     if choice.yes != choice.no && (choice.id != id || scope.is_some()) {
                         choice = choice.innermost(k)?;
                     }
@@ -271,6 +276,47 @@ struct Choice {
 }
 
 impl Choice {
+    // A projection can share the operands of a comparison directly
+    // when both fields only compute with those words, inputs and literals.
+    // A further choice may depend on the branch. Keep its assumption.
+    fn projected(&self, k: &mut Kernel, id: Id) -> Result<Option<Self>> {
+        let Node::Projection(obj, key) = k.get(id) else {
+            return Ok(None);
+        };
+        if *obj != self.id {
+            return Ok(None);
+        }
+        let field = |arm| {
+            let Node::Record(fields) = k.get(arm) else {
+                return None;
+            };
+            fields.iter().find(|(name, _)| name == key).map(|(_, v)| *v)
+        };
+        let (Some(yes), Some(no)) = (field(self.yes), field(self.no)) else {
+            return Ok(None);
+        };
+        // The test runs before either field. Share everything it must
+        // compute, stopping at choices. A bare match in the test must
+        // still split here so its arms retain the decision that chose them.
+        let mut seen = BTreeSet::new();
+        let mut work = vec![self.subject];
+        while let Some(leaf) = Self::first_choice(k, &mut seen, &mut work)? {
+            if matches!(k.get(leaf), Node::Cases { .. }) {
+                return Ok(None);
+            }
+        }
+        work.extend([no, yes]);
+        if Self::first_choice(k, &mut seen, &mut work)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            id,
+            subject: self.subject,
+            yes,
+            no,
+        }))
+    }
+
     fn find(k: &mut Kernel, mut id: Id) -> Result<Self> {
         loop {
             k.step(0)?;
@@ -295,12 +341,12 @@ impl Choice {
         }
     }
 
-    // Keep every assumption free of choices. A comparison on a selected
-    // word may equal a previous test only after selecting that word.
     // Follow scalar operands, never an unapplied function body.
-    fn innermost(mut self, k: &mut Kernel) -> Result<Self> {
-        let mut seen = BTreeSet::new();
-        let mut work = vec![self.subject];
+    fn first_choice(
+        k: &mut Kernel,
+        seen: &mut BTreeSet<Id>,
+        work: &mut Vec<Id>,
+    ) -> Result<Option<Id>> {
         while let Some(id) = work.pop() {
             if !seen.insert(id) {
                 continue;
@@ -310,12 +356,21 @@ impl Choice {
                 Node::Var | Node::Word(_) | Node::Byte(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
                 Node::App(WIDEN | LOW_BYTE, x) => work.push(x),
-                _ => {
-                    self = Self::find(k, id)?;
-                    work.clear();
-                    work.push(self.subject);
-                }
+                _ => return Ok(Some(id)),
             }
+        }
+        Ok(None)
+    }
+
+    // Keep every assumption free of choices. A comparison on a selected
+    // word may equal a previous test only after selecting that word.
+    fn innermost(mut self, k: &mut Kernel) -> Result<Self> {
+        let mut seen = BTreeSet::new();
+        let mut work = vec![self.subject];
+        while let Some(id) = Self::first_choice(k, &mut seen, &mut work)? {
+            self = Self::find(k, id)?;
+            work.clear();
+            work.push(self.subject);
         }
         Ok(self)
     }

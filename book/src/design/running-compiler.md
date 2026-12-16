@@ -781,6 +781,27 @@ printf '%s\n' '.bits.rotateLeft' |
 
 The checker reduces shifts on known words. For runtime counts the [LLVM adapter](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) masks the count before shifting, including inside a choice. Each target can choose its own instructions.
 
+## Computing CRC-32 over eight bytes
+
+To compute a checksum for the eight ASCII digits `12345678`, pack the first four into a little-endian word, `0x3433_3231`, and the next four into `0x3837_3635`. The [checksum function](../examples/crc32.sigmal) takes those two words in order and returns `0x9ae0_daaf`. It uses the [CRC-32 calculation from gzip](https://www.rfc-editor.org/rfc/rfc1952.html#section-8).
+
+```sigmal
+{{#include ../examples/crc32.sigmal}}
+```
+
+The register starts with all bits set. XOR each word into the register and apply `step` 32 times before taking the next word. Each step tests the low bit, shifts right and, if that bit was set, XORs the result with `0xedb8_8320`. The last XOR complements the result. Each step returns the `value` field of the selected record. The second arm uses its `feedback` field to compute `value`.
+
+```sh
+cli=target/release/sigmalc
+crc=book/src/examples/crc32.sigmal
+"$cli" ir crc32Words 2 < "$crc"
+printf '%s\n' '.crc 0x3433_3231 0x3837_3635' | "$cli" ir digits 0 --unit "crc=$crc"
+```
+
+The first command leaves the words as parameters. Each test depends on the preceding step. The checker keeps pending operands and match arms on a stack so it can reuse each intermediate result within a substitution. The emitted IR has 64 shifts and 64 selections. The second command supplies both words. The checker computes the checksum and the generated function returns the constant `2598427311`.
+
+The [Rust caller](../examples/check-word.rs) checks the same eight bytes by feeding one byte at a time into a register that shifts left. It tests every single-bit input, all zeros, all ones and the eight digits in both orders. The [integration test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.sh) runs all 68 cases on Wasm and x86-64 and repeats the native checks after `O3` optimization.
+
 ## Checking signed division in Sigmal
 
 The [Wasm integer contract](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm) has a useful boundary case. Dividing −2³¹ by −1 overflows. Taking the remainder of the same two words succeeds and returns zero.
@@ -834,7 +855,7 @@ The same unit also checks an equality before the caller supplies either input. H
 
 The second field ties the first to `quotient x d`, including the result on failure. Changing only `value` to `quotient d x` or `remainder x d` invalidates the proof. This checks which computation the record returns. Proving the division algorithm correct for all inputs would require a separate argument about its steps.
 
-Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. Under a binder, the checker renames the bound variables and starts a fresh comparison.
+Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. When two lambdas already bind the same internal variable, their bodies can reuse those comparisons. For different binders the checker opens both bodies with one fresh variable and starts a fresh comparison.
 
 Only `value` reaches the export. The [guest test](#booting-a-rust-kernel-in-qemu) compiles `checkedQuotient` inside the kernel and `quotient` on the host. Both routes have to produce the same Wasm and ELF bytes.
 
@@ -932,6 +953,23 @@ The emitter follows the choice of reader into each branch. Within that branch it
 
 The emitter tracks which decisions each result used. Both readers can reuse a computation that depends only on `x`. A result that assumes `p.A` is `U8` stays in the byte branch. Only the supported scalar operations can reach the output. Nested choices can still exhaust the request’s step or node budget.
 
+When a comparison chooses between two record literals, the emitter can select a scalar field directly. For example, if `x` is zero, keep it. Otherwise add one with wrapping arithmetic.
+
+```sigmal
+&{ U32; eqWord; wrapAdd; } = .machine;
+\ (x : U32) -> U32 = {
+    p : &{ v : U32; } = ^ eqWord x 0 {
+        True => &{ v = x; };
+        False => &{ v = wrapAdd x 1; };
+    };
+    p.v
+}
+```
+
+Both the comparison and the selected field use `x`. The [projection test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/choices.rs) repeats this update 128 times. It emits one addition and one selection per update. An input of 1 gives 129. An input of `0xffff_ffff` wraps to zero on the first update and stays there.
+
+The emitter can reuse values computed for the test when both fields use only those values, scalar inputs, literals, word operations and byte conversions. A match inside the test or a further decision in either field can require the original branch assumption. In that case the emitter keeps the decisions separate. Projections through several records and choices inside an existing branch can still reach the compiler’s resource limits.
+
 The [indexed packet reader](../examples/indexed-packet.sigmal) makes the same choice by inspecting the length stored in an [`Entry`](#checking-several-indices-together). The length depends on the runtime input. The checker has to preserve it when expanding the `More` binding inside `storedLength`.
 
 ```sigmal
@@ -959,7 +997,7 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls seven x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls eight x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
@@ -967,7 +1005,9 @@ The [word decoder](#reading-a-word-in-either-byte-order) reads the same four byt
 
 The kernel calls `shiftWord` at counts 0, 31, 32, 33 and `0xffff_ffff`. It compares both logical shifts, the signed right shift and both rotations with Rust.
 
-Each of the seven functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+For the [eight-byte CRC-32](#computing-crc-32-over-eight-bytes), the kernel calls the generated function on the digits `12345678` and on eight zero bytes. It checks the results against `0x9ae0_daaf` and `0x6522_df69`.
+
+Each of the eight functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -977,7 +1017,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 22 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 24 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -990,7 +1030,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 22 output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 24 output files on the host as well.
 
 ### What the kernel supplies
 
@@ -1023,7 +1063,7 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. When substituting into a chain of binary word operations, the checker keeps pending operands on an explicit stack and reuses shared results within that substitution. Each visit still costs a step. The checker also [shares comparisons](#returning-a-result-with-its-proof) across binary operations and matches. Other forms of nesting, including comparisons under many binders, can reach the depth limit.
+`Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Nested binders and recursive evaluation can still reach the depth limit.
 
 The evaluator builds a hypothesis for each field containing children. For a function field, it builds a function of the same arguments. Deep inputs can reach its nesting limit even when a branch ignores a child’s answer. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.
 
