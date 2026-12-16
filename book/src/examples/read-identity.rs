@@ -56,6 +56,15 @@ enum Slot {
 }
 
 impl Slot {
+    // Record fields and function parameters introduce the same kind of binder.
+    fn parameter(scope: &[Slot], name: String, ty: &Term) -> Self {
+        if ty.record_result(scope, 0) {
+            Self::Record(name, None)
+        } else {
+            Self::Local(name)
+        }
+    }
+
     fn alias(scope: &[Slot], name: String, value: Rc<Term>) -> Self {
         // Keep a call result in its own slot. Agda checks any projection from it.
         if matches!(&*value, Term::Get(..) | Term::Literal(_)) || value.record_call(scope) {
@@ -408,7 +417,7 @@ fn lambda(f: &mut Formatter<'_>, h: &Header, body: &Term) -> fmt::Result {
     }
 }
 
-// Emit a computation in RecordSource.Body where the expected type is in scope.
+// Emit an expression that RecordSource can also read from an earlier initializer.
 struct Build<'a>(&'a Term);
 
 impl Display for Build<'_> {
@@ -476,9 +485,9 @@ impl Display for Reading {
             write!(f, " ({op} {d}")?;
         }
         if records && self.body.needs_builder() {
-            write!(f, " {}", Build(&self.body))?;
+            write!(f, " (inScope {})", Build(&self.body))?;
         } else if records {
-            write!(f, " (finish {})", self.body)?;
+            write!(f, " (inScope (finish {}))", self.body)?;
         } else {
             write!(f, " {}", self.body)?;
         }
@@ -875,17 +884,17 @@ impl<'a> Reader<'a> {
         let mut domains = Vec::new();
         loop {
             self.tokens.expect("(")?;
-            let binding = if self.tokens.eat("_") {
-                Slot::Anonymous
+            let name = if self.tokens.eat("_") {
+                None
             } else {
-                Slot::Local(self.tokens.identifier()?.key().into())
+                Some(self.tokens.identifier()?.key().into())
             };
             self.tokens.expect(":")?;
             let ty = self.raw(scope, false)?;
             self.tokens.expect(")")?;
-            scope.push(match binding {
-                Slot::Local(n) if ty.record_result(scope, 0) => Slot::Record(n, None),
-                _ => binding,
+            scope.push(match name {
+                Some(n) => Slot::parameter(scope, n, &ty),
+                None => Slot::Anonymous,
             });
 
             domains.push(ty);
@@ -981,7 +990,7 @@ impl<'a> Reader<'a> {
                 self.expr(&inner)?.into_value()
             });
             inner.push(if separator == ":" {
-                Slot::Local(key.key().into())
+                Slot::parameter(&inner, key.key().into(), &value)
             } else {
                 Slot::alias(&inner, key.key().into(), value.clone())
             });
@@ -2065,6 +2074,28 @@ mod replay_tests {
         let later = include_str!("nested-initializer.sigmal").replace("A = Unary;", "A = T;");
         let err = super::read(later.as_bytes()).unwrap_err();
         assert_eq!(&later[err.range], "T");
+    }
+
+    #[test]
+    fn project_an_earlier_record_field_in_a_later_type() {
+        let source = include_str!("forward-initializer.sigmal");
+        let reading = super::read(source.as_bytes()).unwrap();
+        assert!(reading.contains("(RCons on 3 (Get on 0 (var 0))"));
+        assert!(reading.contains("(3 ∷ 2 ∷ []) ((nested [] (end)) within"));
+        let named = "Info : $ { 1 } = &{ T : $ { 0 }; }; \
+                     r : &{ a : $ { 0 }; p : Info; v : p.T; } = \
+                         &{ v = &{}; p = &{ T = &{}; }; a = &{}; }; r.v";
+        assert!(super::read(named.as_bytes())
+            .unwrap()
+            .contains("(Get on 0 (var 0))"));
+        let shadow = named.replace("a :", "Info :");
+        let error = super::read(shadow.as_bytes()).unwrap_err();
+        assert_eq!(&shadow[error.range], "T");
+
+        // A declaration does not bring later keys into an initializer's scope.
+        let premature = source.replace("x = &{};", "x = info.value;");
+        let error = super::read(premature.as_bytes()).unwrap_err();
+        assert_eq!(&premature[error.range], "info");
     }
 
     #[test]

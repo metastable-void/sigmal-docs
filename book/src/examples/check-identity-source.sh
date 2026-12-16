@@ -359,7 +359,51 @@ record_case nestedEmpty inner-empty.sigmal accepted emptyType
 record_case nestedHead inner-head.sigmal accepted '(C.U 0)'
 record_case nestedScope inner-scope.sigmal accepted unary
 read_record badInner bad-inner.sigmal
-read_record laterLiteral inner-later.sigmal
+forward=$examples/forward-initializer.sigmal
+sed 's/T = &{};/T = $ { 0 };/' "$forward" > forward-wrong.sigmal
+cat > forward-chain.sigmal <<'SIGMAL'
+box : &{
+    types : &{ Item : $ { 0 }; };
+    pair : &{ item : types.Item; T : $ { 0 }; };
+    copy : pair.T;
+} = &{
+    copy = &{};
+    pair = &{ item = &{}; T = &{}; };
+    types = &{ Item = &{}; };
+};
+box.copy
+SIGMAL
+cat > forward-sort.sigmal <<'SIGMAL'
+box : &{ p : &{ K : $ { 1 }; }; X : p.K; } = &{ X = &{}; p = &{ K = $ { 0 }; }; }; box.X
+SIGMAL
+cat > forward-call.sigmal <<'SIGMAL'
+R : $ { 0 } = &{};
+box : &{ U : $ { 0 }; info : &{ T : $ { 0 }; }; x : info.T; } = &{
+    U = R;
+    x = &{};
+    info = &{
+        T = (\ (p : &{ member : U; K : $ { 0 }; }) -> $ { 0 } = p.K)
+            &{ member = &{}; K = U; };
+    };
+};
+box.x
+SIGMAL
+cat > forward-skip.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ info : &{ T : $ { 0 }; }; u : &{}; x : info.T; } = &{
+    x = &{};
+    u = x;
+    info = &{ T = f u; };
+};
+r.x
+SIGMAL
+record_case laterLiteral inner-later.sigmal accepted emptyType
+record_case forwardPacket "$forward" accepted emptyType
+record_case forwardSort forward-sort.sigmal accepted '(C.U 0)'
+read_record forwardCall forward-call.sigmal
+read_record forwardWrong forward-wrong.sigmal
+read_record forwardSkip forward-skip.sigmal
+read_record forwardChain forward-chain.sigmal
 read_record capturedLater inner-capture.sigmal
 record_case nested "$nested" accepted
 read_record twoArguments two-arguments.sigmal
@@ -405,8 +449,35 @@ cat >> SourceRun.agda <<'AGDA'
   unknown-outer-row : check 0 nestedHead (C.U 0) ≡ unfinished
   unknown-outer-row = refl
 
-  later-needs-context : check 8 laterLiteral emptyType ≡ unavailable
-  later-needs-context = refl
+  import RawTyping true as Typing
+  emptyRecordValue = R.Rec R.on [] emptyType R.end
+  pairType = R.RCons R.on 0 (C.U 0) (R.RCons R.on 1 (R.var 0) emptyType)
+  written = R.Rec R.on (1 ∷ 0 ∷ []) pairType (R.var 1 R.▹ R.var 0 R.▹ R.end)
+  written-order : Input.body laterLiteral 8 Typing.nil ≡
+    ready (R.Let pairType (R.Let emptyType emptyRecordValue (R.Let (C.U 0) emptyType written))
+           (R.Get R.on 1 (R.var 0)))
+  written-order = refl
+
+  forward-wrong-result : check 8 forwardPacket (C.U 0) ≡ ready rejected
+  forward-wrong-result = refl
+
+  forward-bad-type : check 8 forwardWrong emptyType ≡ invalid
+  forward-bad-type = refl
+
+  forward-budget : check 1 forwardPacket emptyType ≡ unfinished
+  forward-budget = refl
+
+  forward-call : check 20 forwardCall emptyType ≡ ready accepted
+  forward-call = refl
+
+  forward-chain-small : check 8 forwardChain emptyType ≡ ready pending
+  forward-chain-small = refl
+
+  forward-chain : check 16 forwardChain emptyType ≡ ready accepted
+  forward-chain = refl
+
+  later-uses-intervening : check 8 forwardSkip emptyType ≡ unavailable
+  later-uses-intervening = refl
 
   later-uses-current : check 8 capturedLater emptyType ≡ unavailable
   later-uses-current = refl

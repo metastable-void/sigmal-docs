@@ -1,0 +1,5 @@
+packet : &{ info : &{ T : $ { 0 }; value : T; }; x : info.T; } = &{
+    x = &{};
+    info = &{ value = &{}; T = &{}; };
+};
+packet.x

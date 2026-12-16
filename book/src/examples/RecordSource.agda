@@ -26,33 +26,12 @@ import FunctionTyping as F
 open import FunctionBinders using (module Syntax)
 open Syntax true public
 
--- Form the body in the context installed by the source declarations.
-Body = Nat → Context → Result Term
-
-finish : Term → Body
-finish t _ _ = ready t
-
-assign : Term → Term → Body → Body
-assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
-
-Nested = ∀ {Γ} → Nat → Valid Γ → Maybe Term → Result Term
-
-data Entry : Set where
-  raw : Term → Entry
-  build : Body → Entry
-  inline : Nested → Entry
-
-data Entries : List Nat → Set where
-  end : Entries []
-  consEntry : ∀ {k ks} → Entry → Entries ks → Entries (k ∷ ks)
-
-pattern _▹_ v vs = consEntry (raw v) vs
-pattern _then_ f vs = consEntry (build f) vs
-pattern _within_ f vs = consEntry (inline f) vs
-infixr 8 _▹_ _then_ _within_
-
--- An unavailable slot matters only when the expected field type uses it.
+-- Source terms keep their original indices. A lookup from an earlier
+-- initializer can use only those indices available at the point of use.
 Partial = Nat → Result Term
+
+here : Partial
+here i = ready (var i)
 
 push : Result Term → Partial → Partial
 push v σ zero = v
@@ -72,26 +51,62 @@ mutual
   arguments σ (Raw._▹_ {d} t ts) =
     instantiate (lift d σ) t >>= λ u → arguments σ ts >>= λ us → ready (u Raw.▹ us)
 
--- A later raw initializer can supply a type only in the current scope.
-later : ∀ {ks} → Nat → Entries ks → Partial → Result Term
-later k end σ = invalid
-later k (consEntry {j} e vs) σ with k == j
-... | false = later k vs (push unavailable σ)
-... | true with e
-...   | raw v = instantiate σ v
-...   | _ = unavailable
+-- Only expressions can be read from an earlier initializer. Unit-level
+-- bindings always run in the context of their preceding declarations.
+Body = Nat → Context → Result Term
+Expression = Partial → Body
+Nested = ∀ {Γ} → Partial → Nat → Valid Γ → Maybe Term → Result Term
 
-lookupField : ∀ {ks} → List Nat → Nat → Entries ks → Nat → Result Term
-lookupField [] i vs k = later k vs (push unavailable (λ n → ready (var n)))
-lookupField (j ∷ js) i vs k with k == j
+inScope : Expression → Body
+inScope e = e here
+
+finish : Term → Expression
+finish t ρ _ _ = instantiate ρ t
+
+assign : Term → Term → Body → Body
+assign A v rest b Γ = rest b (local Γ A v) >>= λ t → ready (Let A v t)
+
+data Entry : Set where
+  raw : Term → Entry
+  build : Expression → Entry
+  inline : Nested → Entry
+
+data Entries : List Nat → Set where
+  end : Entries []
+  consEntry : ∀ {k ks} → Entry → Entries ks → Entries (k ∷ ks)
+
+pattern _▹_ v vs = consEntry (raw v) vs
+pattern _then_ f vs = consEntry (build f) vs
+pattern _within_ f vs = consEntry (inline f) vs
+infixr 8 _▹_ _then_ _within_
+
+-- A raw expression or call needs no expected field type. Force that
+-- computation only for a literal, which may itself depend on earlier fields.
+entry : ∀ {Γ} → Partial → Nat → Valid Γ → Entry → Result (Maybe Term) → Result Term
+entry ρ b g (raw t) _ = instantiate ρ t
+entry {Γ} ρ b g (build make) _ = make ρ b Γ
+entry ρ b g (inline make) expected = expected >>= make ρ b g
+
+-- Skip the current initializer and any intervening entries in source order.
+later : ∀ {Γ ks} → Nat → Valid Γ → Nat → Entries ks → Partial → Result Term → Result Term
+later b g k end ρ A = invalid
+later b g k (consEntry {j} e vs) ρ A with k == j
+... | false = later b g k vs (push unavailable ρ) A
+... | true = entry ρ b g e (A >>= λ T → ready (just T))
+
+lookupField : ∀ {Γ ks} → Nat → Valid Γ → List Nat → Nat → Entries ks → Partial →
+              Nat → Result Term → Result Term
+lookupField b g [] i vs ρ k A = later b g k vs (push unavailable ρ) A
+lookupField b g (j ∷ js) i vs ρ k A with k == j
 ... | true = ready (var i)
-... | false = lookupField js (suc i) vs k
+... | false = lookupField b g js (suc i) vs ρ k A
 
--- Walk the declaration in dependency order, looking up values by source key.
-fieldType : Nat → (Nat → Result Term) → Partial → Term → Result Term
+-- In declaration order every dependency has its own expected type before
+-- we look up its initializer. Only referenced entries need to be available.
+fieldType : Nat → (Nat → Result Term → Result Term) → Partial → Term → Result Term
 fieldType k value σ (RCons on j A B) with k == j
 ... | true = instantiate σ A
-... | false = fieldType k value (push (value j) σ) B
+... | false = fieldType k value (push (value j (instantiate σ A)) σ) B
 fieldType _ _ _ _ = invalid
 
 count : List Nat → Nat
@@ -109,30 +124,28 @@ expectedRow b g (just A) with Run.formationOf b g (Run.infer b g A)
 ...   | incomplete _ = unfinished
 ...   | yes (Heads.declaration {R = R} _ _ _) = ready (just R)
 
-readEntry : ∀ {Γ ks} → Nat → Valid Γ → Result (Maybe Term) → List Nat →
-            Nat → Entries ks → Entry → Result Term
-readEntry b g row prev k vs (raw t) = ready t
-readEntry {Γ} b g row prev k vs (build make) = make b Γ
-readEntry b g row prev k vs (inline make) = row >>= λ where
-  nothing → make b g nothing
-  (just R) → fieldType k (lookupField prev 0 vs) (λ i → ready (var (count prev + i))) R
-             >>= λ T → make b g (just T)
+expectedField : ∀ {Γ ks} → Partial → Nat → Valid Γ → Result (Maybe Term) → List Nat →
+                Nat → Entries ks → Result (Maybe Term)
+expectedField ρ b g row prev k vs = row >>= λ where
+  nothing → ready nothing
+  (just R) → fieldType k (lookupField b g prev 0 vs ρ) (λ i → ready (var (count prev + i))) R
+             >>= λ T → ready (just T)
 
 -- Keep one let per initializer. The inferred field types live outside
 -- these lets, so close each remaining type over the value just bound.
-initializers : ∀ {Γ} → (b : Nat) → Valid Γ → Result (Maybe Term) → List Nat →
+initializers : ∀ {Γ} → Partial → (b : Nat) → Valid Γ → Result (Maybe Term) → List Nat →
                (ks : List Nat) → Entries ks →
                Result (Σ Term (λ _ → Term → Term))
-initializers b g _ _ [] end = ready (RNil on , λ t → t)
-initializers b g row prev (k ∷ ks) (consEntry e vs) =
-  readEntry b g row prev k vs e >>= step
+initializers ρ b g _ _ [] end = ready (RNil on , λ t → t)
+initializers ρ b g row prev (k ∷ ks) (consEntry e vs) =
+  entry ρ b g e (expectedField ρ b g row prev k vs) >>= step
   where
     step : Term → Result (Σ Term (λ _ → Term → Term))
     step v with Run.infer b g v
     ... | no _ = invalid
     ... | incomplete _ = unfinished
     ... | yes (A , x) =
-      initializers b (local✓ g (Formed.formation (validType g x)) x)
+      initializers (lift inner ρ) b (local✓ g (Formed.formation (validType g x)) x)
         row (k ∷ prev) ks vs >>= λ where
         (tail , wrap) → ready (RCons on k A (ren suc (tail [ v ])) , λ t → Let A v (wrap t))
 
@@ -150,10 +163,10 @@ inferLocal v rest b Γ with Run.validateContext b Γ
 ...   | yes (A , _) = assign A v rest b Γ
 
 -- The initializer bindings belong inside the literal, including in an argument.
-assemble : ∀ {Γ} → Nat → Valid Γ → Maybe Term → (ks : List Nat) →
+assemble : ∀ {Γ} → Partial → Nat → Valid Γ → Maybe Term → (ks : List Nat) →
            Entries ks → (Term → Term → Result Term) → Result Term
-assemble b g annotation ks vs use =
-  initializers b g (expectedRow b g annotation) [] ks vs >>= λ where
+assemble ρ b g annotation ks vs use =
+  initializers ρ b g (expectedRow b g annotation) [] ks vs >>= λ where
     (row , wrap) → let A = choose annotation row
                    in use A (wrap (Rec on ks (ren (count ks +_) A) (refs ks)))
   where
@@ -161,38 +174,38 @@ assemble b g annotation ks vs use =
     choose nothing R = R
     choose (just A) _ = A
 
-literalAt : ∀ {Γ} → Nat → Valid Γ → Term → (ks : List Nat) → Entries ks → Result Term
-literalAt b g A [] end with Run.formationOf b g (Run.infer b g A)
+literalAt : ∀ {Γ} → Partial → Nat → Valid Γ → Term → (ks : List Nat) → Entries ks → Result Term
+literalAt ρ b g A [] end with Run.formationOf b g (Run.infer b g A)
 ... | no _ = invalid
 ... | incomplete _ = unfinished
 ... | yes a with Heads.expose b g a sort
 ...   | incomplete _ = unfinished
 ...   | yes _ = ready (RNil on)
 ...   | no _ = ready (Rec on [] (RNil on) Raw.end)
-literalAt b g A (k ∷ ks) vs = assemble b g (just A) (k ∷ ks) vs (λ _ → ready)
+literalAt ρ b g A (k ∷ ks) vs = assemble ρ b g (just A) (k ∷ ks) vs (λ _ → ready)
 
 nested : (ks : List Nat) → Entries ks → Nested
-nested ks vs b g nothing = assemble b g nothing ks vs (λ _ → ready)
-nested ks vs b g (just A) = literalAt b g A ks vs
+nested ks vs ρ b g nothing = assemble ρ b g nothing ks vs (λ _ → ready)
+nested ks vs ρ b g (just A) = literalAt ρ b g A ks vs
 
-recordAt : Term → (ks : List Nat) → Entries ks → Body
-recordAt A ks vs b Γ with Run.validateContext b Γ
+recordAt : Term → (ks : List Nat) → Entries ks → Expression
+recordAt A ks vs ρ b Γ with Run.validateContext b Γ
 ... | no _ = invalid
 ... | incomplete _ = unfinished
-... | yes g = literalAt b g A ks vs
+... | yes g = literalAt ρ b g A ks vs
 
 pack : Term → (ks : List Nat) → Entries ks → Body → Body
-pack A ks vs rest b Γ = recordAt A ks vs b Γ >>= λ v → assign A v rest b Γ
+pack A ks vs rest b Γ = recordAt A ks vs here b Γ >>= λ v → assign A v rest b Γ
 
 synthesize : (ks : List Nat) → Entries ks → Body → Body
 synthesize ks vs rest b Γ with Run.validateContext b Γ
 ... | no _ = invalid
 ... | incomplete _ = unfinished
-... | yes g = assemble b g nothing ks vs (λ A v → assign A v rest b Γ)
+... | yes g = assemble here b g nothing ks vs (λ A v → assign A v rest b Γ)
 
 -- Infer the function after all arguments to its left, in the caller's context.
-operand : Body → (ks : List Nat) → Entries ks → Body
-operand head ks vs b Γ = head b Γ >>= applyTo
+operand : Expression → (ks : List Nat) → Entries ks → Expression
+operand head ks vs ρ b Γ = head ρ b Γ >>= applyTo
   where
     applyTo : Term → Result Term
     applyTo f with Run.validateContext b Γ
@@ -201,28 +214,30 @@ operand head ks vs b Γ = head b Γ >>= applyTo
     ... | yes g with Run.functionOf b g (Run.infer b g f)
     ...   | no _ = invalid
     ...   | incomplete _ = unfinished
-    ...   | yes (A , _ , _) = literalAt b g A ks vs >>= λ v → ready (App f v)
+    ...   | yes (A , _ , _) = literalAt ρ b g A ks vs >>= λ v → ready (App f v)
 
-call : Body → Body → Body
-call fn arg b Γ = fn b Γ >>= λ f → arg b Γ >>= λ a → ready (App f a)
+call : Expression → Expression → Expression
+call fn arg ρ b Γ = fn ρ b Γ >>= λ f → arg ρ b Γ >>= λ a → ready (App f a)
 
-projected : Nat → Body → Body
-projected k source b Γ = source b Γ >>= λ r → ready (Get on k r)
+projected : Nat → Expression → Expression
+projected k source ρ b Γ = source ρ b Γ >>= λ r → ready (Get on k r)
 
 -- The result annotation is in scope only after the last parameter.
-underResult : Header → (Term → Body) → Body
-underResult (result A) body = body A
-underResult (bind A h) body b Γ =
-  underResult h body b (param Γ A) >>= λ t → ready (Lam A (signature h) t)
+underResult : Header → (Term → Expression) → Expression
+underResult (result A) body ρ b Γ = instantiate ρ A >>= λ T → body T ρ b Γ
+underResult (bind A h) body ρ b Γ =
+  instantiate ρ A >>= λ D →
+  instantiate (lift inner ρ) (signature h) >>= λ C →
+  underResult h body (lift inner ρ) b (param Γ D) >>= λ t → ready (Lam D C t)
 
-under : Header → Body → Body
+under : Header → Expression → Expression
 under h body = underResult h (λ _ → body)
 
-returning : Header → (ks : List Nat) → Entries ks → Body
+returning : Header → (ks : List Nat) → Entries ks → Expression
 returning h ks vs = underResult h (λ A → recordAt A ks vs)
 
-bindValue : Body → (Term → Body → Body) → Body → Body
-bindValue value put rest b Γ = value b Γ >>= λ v → put v rest b Γ
+bindValue : Expression → (Term → Body → Body) → Body → Body
+bindValue value put rest b Γ = value here b Γ >>= λ v → put v rest b Γ
 
 record Input : Set where
   pattern

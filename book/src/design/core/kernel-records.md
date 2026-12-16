@@ -1030,7 +1030,7 @@ When a unit returns or passes a record by name, the reader can rebuild the scope
 
 This fixture handles whole records after the last family declaration. Bindings before that declaration need explicit types or function headers. After the replay builds the calls and nested literals, the raw checker must be able to infer the type of each local definition. The [surface rules](syntax.md#when-a-later-field-determines-an-earlier-fields-type) also cover initializers that need an expected type to resolve a hole or a numeric literal.
 
-The reader recognizes projections from record bindings, parameters and calls whose declared result names a visible record type. To project from a literal in this fixture, bind it first, as in `r = &{ x = &{}; }; r.x`. For example, it can read `(factory Unary).make` through an alias of `factory`. Agda checks the type of the actual receiver. If a function takes two arguments and receives only one, the result is still a function and the projection fails.
+The reader recognizes projections from record bindings, record-typed parameters and earlier record-typed fields. It also recognizes projections from calls whose declared result names a visible record type. To project from a literal in this fixture, bind it first, as in `r = &{ x = &{}; }; r.x`. For example, it can read `(factory Unary).make` through an alias of `factory`. Agda checks the type of the actual receiver. If a function takes two arguments and receives only one, the result is still a function and the projection fails.
 
 A missing key fails during lookup on a literal expanded to locals. For a whole record, Agda checks the projections against the type at each step. If a path through bindings and literal fields [exposes a family](matches.md#following-a-family-through-nested-records), Rust looks up the constructor and supplies the arguments already bound by the receiver. Agda checks the resulting application. This path stops at a function call. If `r = keep box;`, the reader cannot use `r.tools.F.Mark` to select a constructor through the result of `keep`. Likewise, an initializer `F = choose n;` would require the reader to reduce `choose n`. The [computed receiver fixture](matches.md#computing-the-family-before-a-constructor-call) handles such calls only in units without whole records.
 
@@ -1046,9 +1046,39 @@ To check `inner`, look up its key in the outer declaration and substitute the su
 
 Remove the annotation on `box` and the checker infers `&{ A : $ { 0 }; f : Unary -> Unary; }` for `box.inner`. The [source checks](../../examples/check-identity-source.sh) replay both versions. Each fails when asked for the other version’s type.
 
-The [replay](../../examples/RecordSource.agda) looks up earlier initializers by their local bindings. A later raw term can supply a value here if all its free names are already in scope. The replay removes the intervening slots and preserves variables bound inside the term. It reports `unavailable` if a required term refers to a removed slot or still needs its own context to elaborate. An independent field can follow the nested literal even when the replay cannot bring its value forward.
+#### Using the type from a later literal
 
-For example, in `r : &{ X : $ { 0 }; i : X; } = &{ i = &{}; X = &{}; };`, deciding what `i` means requires elaborating the later `&{}` at a universe. The [language rules](syntax.md#empty-record-notation) give `X` the empty record type as its value and `i` the empty record value. The fixture can replay this example with `X` first. In the order shown it reports `unavailable`. Exhausting the allowance while exposing an expected type instead gives `unfinished`.
+Both initializers below have the same spelling. Their expected types give them different meanings.
+
+```sigmal
+r : &{ X : $ { 0 }; i : X; } = &{ i = &{}; X = &{}; };
+r.i
+```
+
+To check `i`, the [replay](../../examples/RecordSource.agda) needs the value of `X`. It checks the second `&{}` at the declared type of `X`, namely `$ { 0 }`. That selects the empty record type. The first `&{}` must therefore be the sole value of that type. The [source test](../../examples/check-identity-source.sh) checks the exact core term. It binds `i` once, then `X` once, and constructs the record from those two locals.
+
+The same rule applies to projections. In [this unit](../../examples/forward-initializer.sigmal), both record literals supply their fields in reverse declaration order.
+
+```sigmal
+{{#include ../../examples/forward-initializer.sigmal}}
+```
+
+The declaration brings `info` into scope for the **type** of `x`. To check the **initializer** of `x`, the replay needs `info.T`. It checks the supplied `info` at its declared record type. Inside that literal, the type of `value` comes from the later `T`. Projecting `T` now gives the empty record type. The final expression `packet.x` has that type.
+
+The replay walks the declaration in dependency order. It looks up a supplied value only when a field type refers to it.
+
+- For a field already bound, use its local variable.
+- For a later field, read its initializer in the current scope. A literal gets its own expected type from the declaration. For a projection such as `info.T`, the replay reads the whole initializer of `info`, including its other fields.
+
+This lookup determines the expected type. The replay still checks every initializer at its written position. For example, writing `x = info.value` fails during name resolution because no binding named `info` is in scope there.
+
+#### Which references survive a lookup?
+
+A later initializer can refer to earlier locals and enclosing parameters. It can also bind its own variables. The replay keeps those references and skips the slots for the current and intervening fields. It applies the same map inside function calls, lambda annotations and nested literals.
+
+The [Agda proof](../../examples/InitializerScope.agda) checks this map in both directions for raw terms. After a successful lookup, restoring the skipped slots recovers the original syntax. Conversely, take any term in the smaller scope, insert those slots and read it back. The lookup succeeds and returns the same term. The proof covers variable references under binders. The source tests check how the replay selects an expected type and builds a literal.
+
+If the replay needs a reference to a skipped slot, it returns `unavailable`. This can happen even when the source checks. For example, [`A = chooseByte x`](syntax.md#when-a-later-field-determines-an-earlier-fields-type) can constrain the type of `x` through the function’s domain. That inference step lies outside this fixture. Running out of reductions while exposing an expected type gives `unfinished`.
 
 #### Checking an empty record
 

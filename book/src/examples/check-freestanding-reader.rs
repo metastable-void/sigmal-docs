@@ -176,6 +176,7 @@ pub extern "C" fn check_records() {
         include_str!("inline-factory.sigmal"),
         include_str!("return-factory.sigmal"),
         include_str!("nested-initializer.sigmal"),
+        include_str!("forward-initializer.sigmal"),
     ] {
         check_call(source);
     }
