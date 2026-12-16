@@ -171,6 +171,31 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn patch(elf: &[u8]) {
+    type Patch = unsafe extern "C" fn(*const u8, *mut u8, u32, u32, u32) -> u32;
+    let patch: Patch = unsafe { transmute(runtime::install(9, code(elf, b"patchDelta\0"))) };
+    let mut long = [255u8; 68];
+    let p = long.as_mut_ptr();
+    assert_eq!(
+        unsafe { patch(p, p.add(67), 1, 67, 42) },
+        42u32.wrapping_sub(255)
+    );
+    assert_eq!(long[67], 42);
+    assert!(long[..67].iter().all(|&b| b == 255));
+    for (slot, delta) in [(2, 25), (3, 0)] {
+        let mut bytes = [0, 7, 17, 0];
+        let p = bytes.as_mut_ptr();
+        assert_eq!(unsafe { patch(p, p.add(slot), 1, 2, 0x12a) }, delta);
+        let mut expected = [0, 7, 17, 0];
+        expected[slot] = 42;
+        assert_eq!(bytes, expected);
+    }
+    assert_eq!(
+        unsafe { patch(core::ptr::null(), core::ptr::null_mut(), u32::MAX, 0, 42) },
+        0
+    );
+}
+
 pub unsafe fn crc32(elf: &[u8]) {
     type Checksum = unsafe extern "C" fn(u32, u32) -> u32;
     let crc: Checksum = unsafe { transmute(runtime::install(7, code(elf, b"crc32Words\0"))) };

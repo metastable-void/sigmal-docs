@@ -9,12 +9,13 @@ check_machine() (
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
             crc) "$cli" "$1" crc32Words 2 < "$examples/crc32.sigmal" ;;
+            patch) "$cli" "$1" patchDelta 3 --fold-u8 scan --store-u8 store < "$examples/fold-patch.sigmal" ;;
             update) "$cli" "$1" crcUpdate bytes/1 < "$examples/crc32-update.sigmal" ;;
             shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc update; do
+    for module in ram device reader shifts crc update patch; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -75,15 +76,18 @@ EOF
 
     "$cli" check --unit "bits=$examples/word-shifts.sigmal" --unit "reader=$examples/read-word.sigmal" \
         < "$examples/word-proof.sigmal"
+    "$cli" check --unit "patch=$examples/fold-patch.sigmal" < "$examples/fold-patch-proof.sigmal"
     word_cases() {
         rustc --edition=2024 -Dwarnings "$examples/check-word.rs" "$@" -o "$work/check-word"
         "$work/check-word"
     }
     word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" \
-        -C "link-arg=$work/${prefix}crc.so" -C "link-arg=$work/${prefix}update.so" > "$work/cases.wast"
+        -C "link-arg=$work/${prefix}crc.so" -C "link-arg=$work/${prefix}update.so" \
+        -C "link-arg=$work/${prefix}patch.so" > "$work/cases.wast"
     machine_entry ir reader > "$work/word.ll"
     machine_entry ir shifts >> "$work/word.ll"
     machine_entry ir crc >> "$work/word.ll"
+    machine_entry ir patch >> "$work/word.ll"
     machine_entry x86_64-ir update >> "$work/word.ll"
     "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
     "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
@@ -92,9 +96,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc update; do
+        for module in ram device visit reader shifts crc update patch; do
             case $module in
-                ram|device|reader|shifts|crc|update) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update|patch) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -112,8 +116,9 @@ EOF
     cmp "${prefix}shifts.wasm" machine.4.wasm
     cmp "${prefix}crc.wasm" machine.5.wasm
     cmp "${prefix}update.wasm" machine.6.wasm
+    cmp "${prefix}patch.wasm" machine.7.wasm
     spectest-interp machine.json
-    echo 'Byte views, callbacks, word decoding, shifts and CRC-32 passed on x86-64 and Wasm.'
+    echo 'Byte views, folds across stores, callbacks, word decoding, shifts and CRC-32 passed on x86-64 and Wasm.'
 )
 
 # The three fields occupy four ABI slots. Every order runs the same program
@@ -180,12 +185,21 @@ EOF
     for t in x86_64 wasm32; do
         "$cli" "$t-object" wide bytes/62 < book/src/examples/fold-arguments.sigmal > "$work/$t-wide.o"
     done
-    set -- -O2 -std=c11 -Wall -Wextra -Werror "$work/wide.c"
-    "$cc" "$@" "$work/x86_64-wide.o" -o "$work/wide"
-    "$work/wide"
-    "$clang" --target=wasm32-unknown-unknown -ffreestanding -c "$@" -o "$work/wide-caller.o"
-    "$cli" wasm32 checkWide 0 --import-u32 run_case --object "fold=$work/wasm32-wide.o" \
-        --object "caller=$work/wide-caller.o" < book/src/examples/return-word.sigmal > "$work/wide.wasm"
-    test "$(wasm-interp "$work/wide.wasm" -r checkWide)" = 'checkWide() => i32:0'
-    echo 'Both targets passed a slice and 62 words to a byte fold.'
+    for t in x86_64 wasm32; do
+        "$cli" "$t-object" mix 3 --fold-u8 read --callback-u32 fetch/1 \
+            < book/src/examples/fold-choice.sigmal > "$work/$t-mix.o"
+    done
+    check_fold() {
+        name=$1
+        set -- -O2 -std=c11 -Wall -Wextra -Werror "$2"
+        "$cc" "$@" "$work/x86_64-$name.o" -o "$work/$name"
+        "$work/$name"
+        "$clang" --target=wasm32-unknown-unknown -ffreestanding -c "$@" -o "$work/$name-caller.o"
+        "$cli" wasm32 checkFold 0 --import-u32 run_case --object "fold=$work/wasm32-$name.o" \
+            --object "caller=$work/$name-caller.o" < book/src/examples/return-word.sigmal > "$work/$name.wasm"
+        test "$(wasm-interp "$work/$name.wasm" -r checkFold)" = 'checkFold() => i32:0'
+    }
+    check_fold wide "$work/wide.c"
+    check_fold mix book/src/examples/check-fold-choice.c
+    echo 'Both targets passed the 62-word slice test and folded a suffix after a branch.'
 )

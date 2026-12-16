@@ -142,6 +142,25 @@ int main(void) {
         assert(r.called == 10 && r.output_len == 0);
     }
     {
+        sigmal_request req = {0};
+        req.operation = SIGMAL_IR;
+        req.export_name = B("sum");
+        req.source = B("&{ U8; U32; wrapAdd; widen; } = .machine; "
+            "\\ (R : $ { 0 }) (done : U32 -> R) "
+            "(ops : &{ scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R; }) "
+            "-> R = ops.scan 1 2 (\\ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b)) 0 done");
+        sigmal_binding scan = {B("scan"), SIGMAL_FOLD_U8, 0};
+        r = (result){0};
+        assert(sigmal_build_operations(&req, &scan, 1, receive, &r) == SIGMAL_OK);
+        assert(r.output_len != 0 && r.called == 1);
+        scan.arity = 1;
+        assert(sigmal_build_operations(&req, &scan, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        scan.arity = 0;
+        req.arity = 64;
+        assert(sigmal_build_operations(&req, &scan, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        assert(r.output_len == 0 && r.called == 3);
+    }
+    {
         int target, operation, repeat;
         for (target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target)
             for (operation = SIGMAL_OBJECT; operation <= SIGMAL_LINK; ++operation)

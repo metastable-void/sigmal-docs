@@ -733,6 +733,7 @@ Use the same generic entry shape as for [linked calls](#calling-foreign-function
 | CLI option | Rust operation | Field type after any word arguments for calls | Parameters added to the export |
 | --- | --- | --- | --- |
 | `--load-u8 key` | `LoadU8` | `U32 -> (U8 -> R) -> R` | Readable base pointer |
+| `--fold-u8 key` | `FoldU8` | `U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R` | Readable base pointer |
 | `--store-u8 key` | `StoreU8` | `U32 -> U8 -> (Unit -> R) -> R` | Writable base pointer |
 | `--callback-u32 key/n` | `CallbackU32(n)` | `(U32 -> R) -> R` | Function pointer, then state pointer |
 | `--call-u32 name/n` | `CallU32(n)` | `(U32 -> R) -> R` | None |
@@ -758,6 +759,8 @@ To relink saved objects, put the entry first. Use `sigmal::link_objects` in Rust
 
 These raw operations access ordinary RAM. For each access that execution reaches, the caller must supply a non-null base and grant access to the addressed byte. The unsigned offset counts bytes from the corresponding base. The base and the addressed byte must lie in the same live allocation, with no address wrap. Loads need initialized readable bytes. Stores need writable bytes. The views may overlap. An integer offset alone grants no access. The adapter supplies no implicit length check or synchronization.
 
+A fold has the same access requirements as loading each byte in the range. Every offset must fit in `U32`. For a nonempty range, check `start + count ≤ 2³²` in widened arithmetic as well as the allocation bounds. Keep the range readable and unchanged for that request. A zero count allows any offset and a null base. A store or callback between folds may change the bytes. Keep the bases and allocations needed by later requests live at their original addresses.
+
 LLVM can remove an unused load or an overwritten store. If reading a device consumes a byte, use a callback or a linked function that performs the device access.
 
 The [visitor](../examples/visit-byte.sigmal) checks the offset before making a request. The caller supplies the actual length. Passing a null base and callback for an empty range works because this branch reaches neither operation.
@@ -774,6 +777,43 @@ target/release/sigmalc ir observe 2 --callback-u32 visit/2 --load-u8 load \
 The callback can have permission to change the same byte. In the [native and Wasm tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.sh), it receives 255, writes 42 and returns 255. The program reads the byte again and returns 297. The emitted LLVM IR widens the unsigned offset before [`getelementptr`](https://releases.llvm.org/20.1.0/docs/LangRef.html#getelementptr-instruction) so bit 31 never becomes a sign bit on a 64-bit target.
 
 A [four-step program](../examples/byte-views.sigmal) passes two views of one array and a callback that changes the array. The tests try every ordering of the three bindings with 256 inputs and five offsets between the views. On both targets, the returned word, call count and each final byte must agree with the [C model](../examples/check-byte-views.c).
+
+### Folding a range before and after a store
+
+How much does changing one byte affect a checksum? `patchDelta` adds up the bytes in a window, writes the low byte of `value` through a second pointer, then sums the same window again. It returns the difference modulo 2³². An empty window skips the store.
+
+```sigmal
+{{#include ../examples/fold-patch.sigmal}}
+```
+
+`scan` takes a byte offset, a byte count, a pure step, a starting value and a continuation. Start with the seed. For each byte in increasing offset order, apply the step to the accumulator and the byte. Pass the final accumulator to the continuation. A zero count passes the seed straight through. The step can use earlier replies and ordinary word expressions. It cannot issue requests.
+
+```sh
+cli=target/release/sigmalc
+src=book/src/examples/fold-patch.sigmal
+"$cli" check --unit "patch=$src" < book/src/examples/fold-patch-proof.sigmal
+"$cli" x86_64 patchDelta 3 --fold-u8 scan --store-u8 store < "$src" > patch.so
+"$cli" wasm32 patchDelta 3 --fold-u8 scan --store-u8 store < "$src" > patch.wasm
+```
+
+Each binding adds one base pointer. The three word arguments follow them. In C, select `SIGMAL_FOLD_U8` and `SIGMAL_STORE_U8`, both with arity zero. The generated function has this signature.
+
+```c
+uint32_t patchDelta(const uint8_t *read_base, uint8_t *write_base,
+                    uint32_t start, uint32_t len, uint32_t value);
+```
+
+Start each call with `p` pointing at the four bytes `[0, 7, 17, 0]`. The window at offset 1 has length 2 and sums to 24.
+
+| Call | Final bytes | Result |
+| --- | --- | --- |
+| `patchDelta(p, p + 2, 1, 2, 42)` | `[0, 7, 42, 0]` | 25 |
+| `patchDelta(p, p + 3, 1, 2, 42)` | `[0, 7, 17, 42]` | 0 |
+| `patchDelta(NULL, NULL, UINT32_MAX, 0, 42)` | No access | 0 |
+
+The [proof unit](../examples/fold-patch-proof.sigmal) supplies a pure memory model for lengths zero and two. It checks the overlap case for every replacement word, plus concrete adjacent and empty cases. The [Rust caller](../examples/check-word.rs) and [Wasm caller](../examples/check-machine.wast) test all 45 windows of an eight-byte array, all eight store positions and three replacement words. They check the entire array as well as the result.
+
+A [second example](../examples/fold-choice.sigmal) gets a prefix value from either a fold or a callback. Both paths [resume at the same continuation](#sharing-a-continuation-across-branches), which folds a suffix of 2 or 67 bytes using the prefix in its seed and step. Each LLVM `phi` takes its fold results from the corresponding loop exits. The [C caller](../examples/check-fold-choice.c) changes the first byte of the suffix during the callback and checks that the next fold sees the change on both targets.
 
 ### Calling from another Wasm instance
 
@@ -912,6 +952,8 @@ The [proof unit](../examples/word-proof.sigmal) supplies a handler that records 
 The [Rust caller](../examples/check-word.rs) checks 960 combinations of length, offset, order and alignment against native code. It generates the same assertions for a [Wasm caller](../examples/check-machine.wast). A [second entry](../examples/shift-word.sigmal) selects one of the five shifts and rotations at runtime. The caller compares each operation with Rust on six inputs and 67 counts per input, including every count from 0 through 64. The test repeats both comparisons after optimizing the LLVM IR at `O3`.
 
 ## Folding a borrowed byte slice
+
+Use `bytes` for a single fold over a borrowed slice. Use [`--fold-u8`](#folding-a-range-before-and-after-a-store) when a program chooses a range or combines folds with stores and calls.
 
 The [checksum](ffi.md#exporting-a-checksum) adds the bytes of a caller’s buffer modulo 2³². Its only dependency is an ordinary [compile unit](../examples/checksum-inputs.sigmal) that selects six names from `.machine` and packages `foldBytes` as `bytes.foldLeft`.
 
@@ -1066,9 +1108,11 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls nine x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls ten x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
+
+Rust and C compile [`patchDelta`](#folding-a-range-before-and-after-a-store) for both targets. The kernel checks the proof, calls the native function on a 67-byte window and on overlapping and adjacent views, then passes two null pointers for an empty window. It checks the resulting bytes as well as the differences.
 
 The [word decoder](#reading-a-word-in-either-byte-order) reads the same four bytes in both orders. The kernel records the two failure codes when it asks for an aligned read at offset 1 and a read at offset `0xffff_ffff`.
 
@@ -1078,7 +1122,7 @@ For the [eight-byte CRC-32](#computing-crc-32-over-eight-bytes), the kernel call
 
 The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice and a starting checksum. Rust and C compile it for both targets. The kernel splits `123456789` at each of the ten possible positions and checks that the result is always `0xcbf4_3926`.
 
-Each of the nine functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+Each of the ten functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -1088,7 +1132,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 26 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 28 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -1101,7 +1145,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 24 output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the 28 output files on the host as well.
 
 ### What the kernel supplies
 
@@ -1131,7 +1175,7 @@ These limits describe this implementation. The [language specification](index.md
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
 | Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
-| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
+| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. Nested binders and recursive evaluation can still reach the depth limit.

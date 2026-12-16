@@ -27,6 +27,10 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         for (&name, &binding) in calls {
             let var = k.put(Node::Var)?;
             let ty = match binding.operation {
+                Operation::FoldU8 => {
+                    let step = k.arrows(&[U32, U8], U32)?;
+                    k.arrows(&[U32, U32, step, U32], handler)?
+                }
                 Operation::LoadU8 => {
                     let next = k.arrows(&[U8], r)?;
                     k.arrows(&[U32, next], r)?
@@ -120,14 +124,8 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         }
         write!(ir, "i32 %arg{i}").unwrap();
     }
-    ir.push_str(") {\nentry:\n");
-    Body {
-        inputs,
-        ir: &mut ir,
-        next: 0,
-        calls: 0,
-    }
-    .emit(&mut k, action, done, &imports, !calls.is_empty())?;
+    ir.push_str(") {\n");
+    Body::new(&mut ir, inputs).emit(&mut k, action, done, &imports, !calls.is_empty())?;
     ir.push_str("}\n");
     // Keep the table requirement with its entry, even if the optimizer
     // eliminates every call. A private table used by a dependency does
@@ -163,7 +161,7 @@ impl Request<'_> {
         match self.binding.operation {
             Operation::LoadU8 => U8,
             Operation::StoreU8 => UNIT_TYPE,
-            Operation::CallU32(_) | Operation::CallbackU32(_) => U32,
+            Operation::CallU32(_) | Operation::CallbackU32(_) | Operation::FoldU8 => U32,
         }
     }
 }
@@ -175,6 +173,7 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
     let arity = match binding.operation {
         Operation::LoadU8 => 1,
         Operation::StoreU8 => 2,
+        Operation::FoldU8 => 4,
         Operation::CallU32(n) | Operation::CallbackU32(n) => n,
     };
     if args.len() != arity + 1 {
@@ -188,21 +187,8 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
     }))
 }
 
-// Each call result occupies a fresh slot. A sibling branch cannot name
-// that slot. emit_value must stay in the current block, using select for
-// scalar choices. The phi in shared names the two blocks that issue uses.
-struct Body<'a> {
-    inputs: Inputs,
-    ir: &'a mut String,
-    next: usize,
-    calls: usize,
-}
-
+// Each reply gets a fresh slot that no sibling branch can name.
 impl Body<'_> {
-    fn scalar(&mut self, k: &mut Kernel, value: Id, ty: Id) -> Result<String> {
-        emit_value(k, value, ty, &self.inputs, &mut self.next, self.ir)
-    }
-
     fn issue(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<Reply> {
         let n = self.calls;
         self.calls += 1;
@@ -213,6 +199,16 @@ impl Body<'_> {
             format!("%import{n}")
         };
         match operation {
+            Operation::FoldU8 => {
+                let range = ByteRange::Ram {
+                    index: n,
+                    pointer: first,
+                    offset: op.args[0],
+                    count: op.args[1],
+                };
+                let result = self.fold(k, op.args[2], op.args[3], range)?;
+                Ok(Reply::Scalar(U32, result))
+            }
             Operation::LoadU8 | Operation::StoreU8 => {
                 let index = self.scalar(k, op.args[0], U32)?;
                 // GEP sign-extends narrower indices. Widen the unsigned
@@ -290,15 +286,17 @@ impl Body<'_> {
             return Ok(None);
         }
         let n = self.calls;
-        writeln!(
-            self.ir,
-            "  br i1 {test}, label %yes{n}, label %no{n}\nyes{n}:"
-        )
-        .unwrap();
+        writeln!(self.ir, "  br i1 {test}, label %yes{n}, label %no{n}").unwrap();
+        self.label(format!("yes{n}"));
         let a = self.issue(k, left)?;
-        writeln!(self.ir, "  br label %join{n}\nno{n}:").unwrap();
+        // A fold ends in a different block from the one that started it.
+        let a_exit = self.block.clone();
+        writeln!(self.ir, "  br label %join{n}").unwrap();
+        self.label(format!("no{n}"));
         let b = self.issue(k, right)?;
-        writeln!(self.ir, "  br label %join{n}\njoin{n}:").unwrap();
+        let b_exit = self.block.clone();
+        writeln!(self.ir, "  br label %join{n}").unwrap();
+        self.label(format!("join{n}"));
         let reply = match (a, b) {
             (Reply::Unit, Reply::Unit) => Reply::Unit,
             (Reply::Scalar(ty, a), Reply::Scalar(t, b)) if ty == t => {
@@ -306,7 +304,7 @@ impl Body<'_> {
                 let width = if ty == U8 { "i8" } else { "i32" };
                 writeln!(
                     self.ir,
-                    "  {value} = phi {width} [ {a}, %yes{n} ], [ {b}, %no{n} ]"
+                    "  {value} = phi {width} [ {a}, %{a_exit} ], [ {b}, %{b_exit} ]"
                 )
                 .unwrap();
                 Reply::Scalar(ty, value)
@@ -330,7 +328,7 @@ impl Body<'_> {
         let mut charged = self.ir.len();
         while let Some((scope, mut action)) = work.pop() {
             if let Some(block) = scope {
-                writeln!(self.ir, "b{block}:").unwrap();
+                self.label(format!("b{block}"));
             }
             loop {
                 // Distinct continuations can duplicate the rest of the

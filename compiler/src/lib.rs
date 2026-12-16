@@ -162,6 +162,10 @@ pub enum Operation {
     LoadU8,
     /// One writable RAM pointer. Store a U8 at a U32 byte offset, returning Unit.
     StoreU8,
+    /// One RAM base. Fold a U32 count of bytes from a U32 offset using
+    /// a pure step and seed. Each offset must fit in U32. Grant stable,
+    /// initialized RAM for this request. An empty fold permits a null base.
+    FoldU8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -288,7 +292,7 @@ impl<'a> Export<'a> {
                     }
                     pointers += 2;
                 }
-                Operation::LoadU8 | Operation::StoreU8 => pointers += 1,
+                Operation::LoadU8 | Operation::StoreU8 | Operation::FoldU8 => pointers += 1,
             }
             if pointers + self.arity > 64 {
                 return Err(Diagnostic::unsupported(

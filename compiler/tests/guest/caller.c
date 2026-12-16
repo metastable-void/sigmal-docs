@@ -143,7 +143,10 @@ int check_transfer(int32_t target, const sigmal_bytes *cases) {
 }
 
 int check_machine(int32_t target, const sigmal_bytes *cases) {
-    enum { RAM, DEVICE, DELTA, SECOND, ENTRY };
+    enum { RAM, DEVICE, DELTA, SECOND, ENTRY, PATCH, PATCH_IMAGE };
+    const sigmal_binding scan[] = {
+        {TEXT("scan"), SIGMAL_FOLD_U8, 0}, {TEXT("store"), SIGMAL_STORE_U8, 0}
+    };
     const sigmal_binding memory[] = {
         {TEXT("load"), SIGMAL_LOAD_U8, 0}, {TEXT("store"), SIGMAL_STORE_U8, 0}
     };
@@ -157,6 +160,14 @@ int check_machine(int32_t target, const sigmal_bytes *cases) {
     if (sigmal_build_operations(&request, memory, 2, check_link, &test) != SIGMAL_OK ||
         test.calls != 1 || !test.passed)
         return 0;
+    request.source = cases[PATCH];
+    request.export_name = TEXT("patchDelta");
+    request.arity = 3;
+    test = (struct link_check){cases[PATCH_IMAGE], SIGMAL_OK, 0, 0};
+    if (sigmal_build_operations(&request, scan, 2, check_link, &test) != SIGMAL_OK ||
+        test.calls != 1 || !test.passed)
+        return 0;
+    request.arity = 0;
     request.source = cases[DEVICE];
     request.export_name = TEXT("read_second");
     test = (struct link_check){cases[SECOND], SIGMAL_OK, 0, 0};

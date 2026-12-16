@@ -1,0 +1,15 @@
+&{ Unit; } = .std.core.prelude;
+&{ U8; U32; wrapAdd; wrapSub; widen; lowByte; eqWord; } = .machine;
+add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+\ (R : $ { 0 }) (done : U32 -> R) (ram : &{
+    scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R;
+    store : U32 -> U8 -> (Unit -> R) -> R;
+}) (start : U32) (len : U32) (value : U32) -> R =
+    ram.scan start len add 0 \ (before : U32) -> R =
+    ^ eqWord len 0 {
+        True => done before;
+        False =>
+            ram.store 0 (lowByte value) \ (_ : Unit) -> R =
+            ram.scan start len add 0 \ (after : U32) -> R =
+            done (wrapSub after before);
+    }

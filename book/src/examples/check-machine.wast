@@ -61,6 +61,23 @@
   (import "update" "memory" (memory 1 1))
   (data (i32.const 65524) "123456789\00\80\ff"))
 
+;; Put the last byte of the test buffer at the end of linear memory.
+(module $patcher
+  (import "patch" "patchDelta" (func $patch (param i32 i32 i32 i32 i32) (result i32)))
+  (import "patch" "memory" (memory 1))
+  (global $p (mut i32) (i32.const 0))
+  (func $init
+    (global.set $p (i32.add (i32.shl (memory.grow (i32.const 1)) (i32.const 16)) (i32.const 65528))))
+  (start $init)
+  (func (export "patch") (param $start i32) (param $len i32) (param $slot i32) (param $value i32)
+      (result i32 i64)
+    (i64.store (global.get $p) (i64.const 0x020180ff00110700))
+    (call $patch (global.get $p) (i32.add (global.get $p) (local.get $slot))
+      (local.get $start) (local.get $len) (local.get $value))
+    (i64.load (global.get $p))))
+(assert_return (invoke $patch "patchDelta" (i32.const 0) (i32.const 0)
+  (i32.const -1) (i32.const 0) (i32.const 42)) (i32.const 0))
+
 ;; The Rust test driver supplies the assertions for these nine bytes.
 (module $decoder
   (import "reader" "readWord" (func $read (param i32 i32 i32 i32 i32 i32 i32) (result i32)))

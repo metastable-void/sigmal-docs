@@ -1,0 +1,40 @@
+&{ Unit; unit; } = .std.core.prelude;
+&{ U8; U32; widen; lowByte; wrapAdd; wrapSub; eqWord; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Memory = U32 -> U8;
+Seen = #{ Out(delta : U32)(second : U8)(next : U8); BadLength; };
+State = Memory -> Seen;
+finish = \ (d : U32) (m : Memory) -> Seen = Seen.Out d (m 2) (m 3);
+initial = \ (i : U32) -> U8 = ^ eqWord i 1 {
+    True => 7;
+    False => ^ eqWord i 2 { True => 17; False => 0; };
+};
+
+:: This test handler accepts just the two lengths used below.
+Step = U32 -> U8 -> U32;
+scan = \ (i : U32) (n : U32) (step : Step) (seed : U32)
+    (k : U32 -> State) (m : Memory) -> Seen = ^ eqWord n 0 {
+        True => k seed m;
+        False => ^ eqWord n 2 {
+            True => k (step (step seed (m i)) (m (wrapAdd i 1))) m;
+            False => Seen.BadLength;
+        };
+    };
+run = \ (at : U32) (len : U32) (value : U32) -> Seen =
+    .patch State finish (&{
+        scan = scan;
+        store = \ (i : U32) (b : U8) (k : Unit -> State) (m : Memory) -> Seen =
+            k unit \ (j : U32) -> U8 = ^ eqWord (wrapAdd at i) j {
+                True => b;
+                False => m j;
+            };
+    }) 1 len value initial;
+
+overlap = \ (x : U32) -> Eq Seen (run 2 2 x)
+    (Seen.Out (wrapSub (wrapAdd 7 (widen (lowByte x))) 24) (lowByte x) 0)
+    = Eq.Refl Seen (run 2 2 x);
+outside : Eq Seen (run 3 2 42) (Seen.Out 0 17 42)
+    = Eq.Refl Seen (run 3 2 42);
+empty : Eq Seen (run 2 0 42) (Seen.Out 0 17 0)
+    = Eq.Refl Seen (run 2 0 42);
+&{ overlap = overlap; outside = outside; empty = empty; }

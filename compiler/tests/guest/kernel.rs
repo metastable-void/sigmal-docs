@@ -75,6 +75,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("stack", example!("typed-stack")),
         ("transfer", example!("port-transfer")),
         ("delta", example!("store-delta")),
+        ("patch", example!("fold-patch")),
         ("second", example!("read-second")),
         ("bits", example!("word-shifts")),
         ("reader", example!("read-word")),
@@ -114,6 +115,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     );
     compiler.check(example!("port-proof")).unwrap();
     compiler.check(example!("machine-proof")).unwrap();
+    compiler.check(example!("fold-patch-proof")).unwrap();
     compiler.check(example!("word-proof")).unwrap();
     compiler.check(example!("typed-stack-proof")).unwrap();
     let stacked = compiler.check(example!("stack-add-two")).unwrap();
@@ -156,7 +158,21 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
     let program = compiler.check(device).unwrap();
     let second = unsafe { read.link(&program, target, &[]) }.unwrap();
     let entry = read.object(&program, target).unwrap();
-    let cases = [ram.as_slice(), device.as_slice(), &delta, &second, &entry].map(|b| Bytes {
+    let patch = include_bytes!("../../../book/src/examples/fold-patch.sigmal");
+    let binding = Export::new("patchDelta", 3)
+        .with_operations(&[("scan", Operation::FoldU8), ("store", Operation::StoreU8)])
+        .unwrap();
+    let patched = unsafe { binding.link(&compiler.check(patch).unwrap(), target, &[]) }.unwrap();
+    let cases = [
+        ram.as_slice(),
+        device.as_slice(),
+        &delta,
+        &second,
+        &entry,
+        patch,
+        &patched,
+    ]
+    .map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
     });
@@ -211,10 +227,17 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
             b"Native CRC-32 passed for eight digits and eight zeros\n",
         );
         write(0x54a, &crc);
+        unsafe { native::patch(&patched) };
+        write(
+            0xe9,
+            b"Native byte folds saw deltas 25 and 0 across a store, empty range skipped\n",
+        );
+        write(0x54e, &patched);
     } else {
         write(0x545, &image);
         write(0x547, &shifts);
         write(0x54b, &crc);
+        write(0x54f, &patched);
         write(0x542, &delta);
         write(0x543, &second);
     }

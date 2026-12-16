@@ -12,6 +12,7 @@ unsafe extern "C" {
         order: u32,
         aligned: u32,
     ) -> u32;
+    fn patchDelta(read: *const u8, write: *mut u8, start: u32, len: u32, value: u32) -> u32;
     fn crc32Words(lo: u32, hi: u32) -> u32;
     fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
@@ -70,8 +71,51 @@ fn chunks() {
     }
 }
 
+// Compare the delta and the entire buffer for every window and store slot.
+fn patches() {
+    let initial = [0u8, 7, 17, 0, 255, 128, 1, 2];
+    for start in 0..=initial.len() {
+        for end in start..=initial.len() {
+            let len = end - start;
+            for slot in 0..initial.len() {
+                for value in [0u32, 0x12a, u32::MAX] {
+                    let mut bytes = initial;
+                    let p = bytes.as_mut_ptr();
+                    let delta =
+                        unsafe { patchDelta(p, p.add(slot), start as u32, len as u32, value) };
+                    let mut expected = initial;
+                    if len != 0 {
+                        expected[slot] = value as u8;
+                    }
+                    let change = if (start..end).contains(&slot) {
+                        u32::from(expected[slot]).wrapping_sub(u32::from(initial[slot]))
+                    } else {
+                        0
+                    };
+                    assert_eq!(
+                        (delta, bytes),
+                        (change, expected),
+                        "{start}..{end} at {slot}"
+                    );
+                    println!(
+                        "(assert_return (invoke $patcher \"patch\" (i32.const {start}) \
+                        (i32.const {len}) (i32.const {slot}) (i32.const {value})) \
+                        (i32.const {change}) (i64.const {}))",
+                        u64::from_le_bytes(expected)
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        unsafe { patchDelta(core::ptr::null(), core::ptr::null_mut(), u32::MAX, 0, 42) },
+        0
+    );
+}
+
 fn main() {
     chunks();
+    patches();
     // The decoder in check-machine.wast uses the same nine bytes.
     #[repr(align(4))]
     struct Data([u8; 9]);

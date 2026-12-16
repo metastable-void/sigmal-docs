@@ -109,6 +109,12 @@ test ! -s "$tmp/out"
 grep -Fq 'getelementptr i8, ptr %ptr1' "$tmp/out"
 test "$(grep -c 'load i8' "$tmp/out")" -eq 2
 test "$(grep -c 'store i8' "$tmp/out")" -eq 1
+src=book/src/examples/fold-patch.sigmal
+"$cli" ir patchDelta 3 --fold-u8 scan --store-u8 store < "$src" > "$tmp/out"
+test "$(grep -c 'load i8' "$tmp/out")" -eq 2
+test "$(grep -c 'store i8' "$tmp/out")" -eq 1
+if "$cli" ir patchDelta 3 --load-u8 scan --store-u8 store < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
 src=book/src/examples/read-second.sigmal
 "$cli" ir read_second 0 --callback-u32 read/0 < "$src" > "$tmp/out"
 test "$(grep -c 'call i32 %ptr0(ptr %ptr1)' "$tmp/out")" -eq 2
@@ -140,7 +146,7 @@ for target in wasm32 x86_64; do
         if "$cli" "$target-ir" crcUpdate "$bad" < "$update" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
         test ! -s "$tmp/out"
     done
-    for option in --object --import-u32 --call-u32 --callback-u32 --load-u8 --store-u8; do
+    for option in --object --import-u32 --call-u32 --callback-u32 --load-u8 --store-u8 --fold-u8; do
         if "$cli" "$target" sum bytes --unit "$inputs" "$option" "$inputs" < "$src" > "$tmp/out" 2> "$tmp/err"; then
             exit 1
         fi

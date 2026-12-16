@@ -37,6 +37,73 @@ fn both_read_results_and_state_changes_matter() {
     }
 }
 
+const PATCH: &str = include_str!("../../book/src/examples/fold-patch.sigmal");
+const CHOICE: &str = include_str!("../../book/src/examples/fold-choice.sigmal");
+
+#[test]
+fn the_pure_patch_model_observes_both_folds_and_the_store() {
+    let check = |source: &str| {
+        let mut compiler = Compiler::new();
+        compiler.add_unit("patch", source.as_bytes()).unwrap();
+        compiler.check(include_bytes!(
+            "../../book/src/examples/fold-patch-proof.sigmal"
+        ))
+    };
+    check(PATCH).unwrap();
+    for wrong in [
+        PATCH.replace("after before", "after after"),
+        PATCH.replace("store 0", "store 1"),
+        PATCH.replace(
+            "True => done before",
+            r"True => ram.store 0 1 \ (_ : Unit) -> R = done before",
+        ),
+    ] {
+        assert_eq!(check(&wrong).unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn a_fold_is_one_pointer_and_each_request_names_its_range() {
+    let c = Compiler::new();
+    let unit = c.check(PATCH.as_bytes()).unwrap();
+    let ops = [("scan", FoldU8), ("store", StoreU8)];
+    let export = Export::new("patchDelta", 3);
+    let bound = export.with_operations(&ops).unwrap();
+    let ir = bound.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("@patchDelta(ptr %ptr0, ptr %ptr1, i32 %arg0, i32 %arg1, i32 %arg2)"));
+    let (before, after) = ir.split_once("store i8").unwrap();
+    for section in [before, after] {
+        assert!(section.contains("zext i32 %arg0 to i64"));
+        assert!(section.contains("zext i32 %arg1 to i64"));
+        assert!(section.contains("getelementptr i8, ptr %ptr0, i64"));
+        assert!(section.contains("icmp ult i64"));
+        assert!(section.contains("load i8"));
+    }
+    assert!(!ir.contains("noalias") && !ir.contains("inbounds"));
+    let wrong = export
+        .with_operations(&[("scan", LoadU8), ("store", StoreU8)])
+        .unwrap();
+    assert_eq!(
+        wrong.llvm_ir(&unit).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert!(Export::new("f", 62).with_operations(&ops).is_ok());
+    assert!(Export::new("f", 63).with_operations(&ops).is_err());
+}
+
+#[test]
+fn a_common_continuation_joins_the_actual_loop_exit_blocks() {
+    let c = Compiler::new();
+    let binding = Export::new("mix", 3)
+        .with_operations(&[("read", FoldU8), ("fetch", CallbackU32(1))])
+        .unwrap();
+    let unit = c.check(CHOICE.as_bytes()).unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("phi i32 [ %acc0, %done0 ], [ %import1, %no0 ]"));
+    assert!(ir.contains("phi i32 [ %acc2, %done2 ], [ %acc3, %done3 ]"));
+    assert_eq!(ir.matches("load i8").count(), 3);
+}
+
 const VISIT: &str = include_str!("../../book/src/examples/visit-byte.sigmal");
 
 #[test]
@@ -501,5 +568,65 @@ fn a_signed_division_export_keeps_one_copy_of_each_step() {
         for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
             export.object(&checked, target).unwrap();
         }
+    }
+}
+
+#[test]
+fn a_runtime_choice_can_pick_the_fold_and_the_step() {
+    let src = CHOICE
+        .replace(
+            "    fetch :",
+            "    other : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R;\n    fetch :",
+        )
+        .replace(
+            "ops.read n 2 step",
+            "(^ eqWord mode 0 { True => ops.read; False => ops.other; }) n 2 \
+            (^ eqWord n 0 { True => step; False => add; })",
+        );
+    let unit = Compiler::new().check(src.as_bytes()).unwrap();
+    let binding = Export::new("mix", 3)
+        .with_operations(&[
+            ("read", FoldU8),
+            ("fetch", CallbackU32(1)),
+            ("other", FoldU8),
+        ])
+        .unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert_eq!(ir.matches("getelementptr i8, ptr %ptr0").count(), 3);
+    assert_eq!(ir.matches("getelementptr i8, ptr %ptr3").count(), 1);
+    assert_eq!(ir.matches("select i1").count(), 2);
+    assert!(ir.contains("phi i32 [ %acc3, %done3 ], [ %acc4, %done4 ]"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        binding.object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn an_unused_scan_still_needs_the_exact_field_type() {
+    let binding = Export::new("f", 0)
+        .with_operations(&[("scan", FoldU8)])
+        .unwrap();
+    let source = r"&{ U8; U32; } = .machine; \ (R : $ { 0 }) (done : U32 -> R)
+        (ops : &{ scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R; }) -> R = done 0";
+    let c = Compiler::new();
+    binding
+        .llvm_ir(&c.check(source.as_bytes()).unwrap())
+        .unwrap();
+    for (part, wrong) in [
+        ("scan : U32", "scan : U8"),
+        ("U32 -> U32 -> (", "U32 -> U8 -> ("),
+        ("U32 -> U8", "U8 -> U32"),
+        ("U8 -> U32)", "U8 -> U8)"),
+        ("U8 -> U32)", "U8 -> R)"),
+        (") -> U32 -> (", ") -> U8 -> ("),
+        ("(U32 -> R)", "(U8 -> R)"),
+    ] {
+        let invalid = source.replace(part, wrong);
+        let unit = c.check(invalid.as_bytes()).unwrap();
+        assert_eq!(
+            binding.llvm_ir(&unit).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
     }
 }

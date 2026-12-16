@@ -182,6 +182,7 @@ unsafe fn run(request: Request, bindings: Option<(Bindings, usize)>) -> Result<V
                         (1, n) => Operation::CallbackU32(n),
                         (2, 0) => Operation::LoadU8,
                         (3, 0) => Operation::StoreU8,
+                        (4, 0) => Operation::FoldU8,
                         _ => return Err(invalid("invalid operation kind or arity")),
                     };
                     operations.push((unsafe { text(entry.name)? }, op));

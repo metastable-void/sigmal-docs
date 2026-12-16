@@ -454,7 +454,7 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
         ty: k.replace(result, var, input, 0)?,
         value: k.apply(unit.result.value, input, 0)?,
     };
-    let (mut names, words) = word_inputs(&mut k, arity)?;
+    let (names, words) = word_inputs(&mut k, arity)?;
     let Item { ty, value: action } = apply_words(&mut k, applied, words)?;
     if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
         return Err(Diagnostic::unsupported(
@@ -472,43 +472,126 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
             "the fold must read the borrowed input",
         ));
     }
-    // Seed instructions dominate the loop. Only the step can see the
-    // accumulator and the current byte. Both blocks share one SSA counter.
+    let size = count_type(target);
     let mut params = String::new();
     for i in 0..arity {
         write!(params, ", i32 %arg{i}").unwrap();
     }
-    let mut counter = 0;
-    let mut init = String::new();
-    let seed = emit_value(&mut k, seed, U32, &names, &mut counter, &mut init)?;
-    let acc = k.put(Node::Var)?;
-    let byte = k.put(Node::Var)?;
-    let value = k.specialize(step, &[acc, byte], 0)?;
-    names.insert(acc, (U32, "%acc".into()));
-    names.insert(byte, (U8, "%byte".into()));
-    let mut body = String::new();
-    let next = emit_value(&mut k, value, U32, &names, &mut counter, &mut body)?;
-    let size = match target {
+    let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
+    let mut body = Body::new(&mut ir, names);
+    let result = body.fold(&mut k, step, seed, ByteRange::Slice(target))?;
+    writeln!(ir, "  ret i32 {result}\n}}").unwrap();
+    Ok(ir)
+}
+
+// A slice comes with its target-sized length. An operation uses a base
+// pointer plus two unsigned words supplied by the program.
+enum ByteRange {
+    Slice(Target),
+    Ram {
+        index: usize,
+        pointer: usize,
+        offset: Id,
+        count: Id,
+    },
+}
+
+struct Body<'a> {
+    inputs: Inputs,
+    ir: &'a mut String,
+    block: String,
+    next: usize,
+    calls: usize,
+}
+
+impl<'a> Body<'a> {
+    fn new(ir: &'a mut String, inputs: Inputs) -> Self {
+        ir.push_str("entry:\n");
+        Self {
+            inputs,
+            ir,
+            block: "entry".into(),
+            next: 0,
+            calls: 0,
+        }
+    }
+
+    fn label(&mut self, name: String) {
+        writeln!(self.ir, "{name}:").unwrap();
+        self.block = name;
+    }
+
+    fn scalar(&mut self, k: &mut Kernel, value: Id, ty: Id) -> Result<String> {
+        emit_value(k, value, ty, &self.inputs, &mut self.next, self.ir)
+    }
+
+    fn fold(&mut self, k: &mut Kernel, step: Id, seed: Id, range: ByteRange) -> Result<String> {
+        let (tag, size, base, address, index) = match range {
+            ByteRange::Slice(target) => (
+                String::new(),
+                count_type(target),
+                "%data".into(),
+                String::new(),
+                "%i".into(),
+            ),
+            ByteRange::Ram {
+                index: n,
+                pointer,
+                offset,
+                count,
+            } => {
+                let start = self.scalar(k, offset, U32)?;
+                let len = self.scalar(k, count, U32)?;
+                // Add only after widening. Wasm takes the low 32 bits of
+                // a valid address and native offsets keep their high bit.
+                writeln!(self.ir, "  %start{n} = zext i32 {start} to i64").unwrap();
+                writeln!(self.ir, "  %len{n} = zext i32 {len} to i64").unwrap();
+                (
+                    n.to_string(),
+                    "i64",
+                    format!("%ptr{pointer}"),
+                    format!("  %off{n} = add i64 %start{n}, %i{n}\n"),
+                    format!("%off{n}"),
+                )
+            }
+        };
+        let seed = self.scalar(k, seed, U32)?;
+        let acc = k.put(Node::Var)?;
+        let byte = k.put(Node::Var)?;
+        let value = k.specialize(step, &[acc, byte], 0)?;
+        let result = format!("%acc{tag}");
+        // Only the step can see these two inputs. A scalar expression
+        // stays in one basic block and shares the function's SSA counter.
+        self.inputs.insert(acc, (U32, result.clone()));
+        self.inputs.insert(byte, (U8, format!("%byte{tag}")));
+        let mut body = String::new();
+        let next = emit_value(k, value, U32, &self.inputs, &mut self.next, &mut body)?;
+        self.inputs.remove(&acc);
+        self.inputs.remove(&byte);
+        let from = &self.block;
+        writeln!(
+            self.ir,
+            "  br label %test{tag}
+test{tag}:
+  %i{tag} = phi {size} [ 0, %{from} ], [ %next{tag}, %loop{tag} ]
+  {result} = phi i32 [ {seed}, %{from} ], [ {next}, %loop{tag} ]
+  %more{tag} = icmp ult {size} %i{tag}, %len{tag}
+  br i1 %more{tag}, label %loop{tag}, label %done{tag}
+loop{tag}:
+{address}  %p{tag} = getelementptr i8, ptr {base}, {size} {index}
+  %byte{tag} = load i8, ptr %p{tag}, align 1
+{body}  %next{tag} = add {size} %i{tag}, 1
+  br label %test{tag}"
+        )
+        .unwrap();
+        self.label(format!("done{tag}"));
+        Ok(result)
+    }
+}
+
+fn count_type(target: Target) -> &'static str {
+    match target {
         Target::Wasm32 => "i32",
         Target::X86_64 => "i64",
-    };
-    Ok(format!(
-        "define i32 @{name}(ptr %data, {size} %len{params}) {{
-entry:
-{init}  br label %test
-test:
-  %i = phi {size} [ 0, %entry ], [ %next, %loop ]
-  %acc = phi i32 [ {seed}, %entry ], [ {next}, %loop ]
-  %more = icmp ult {size} %i, %len
-  br i1 %more, label %loop, label %done
-loop:
-  %p = getelementptr i8, ptr %data, {size} %i
-  %byte = load i8, ptr %p, align 1
-{body}  %next = add {size} %i, 1
-  br label %test
-done:
-  ret i32 %acc
-}}
-"
-    ))
+    }
 }

@@ -1,0 +1,19 @@
+&{ U8; U32; widen; eqWord; wrapAdd; wrapMul; } = .machine;
+add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+\ (R : $ { 0 }) (done : U32 -> R) (ops : &{
+    read : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R;
+    fetch : U32 -> (U32 -> R) -> R;
+}) (n : U32) (seed : U32) (mode : U32) -> R = {
+    finish = \ (prefix : U32) -> R = {
+        step = \ (s : U32) (b : U8) -> U32 = wrapAdd (wrapMul s prefix) (widen b);
+        start = wrapAdd prefix seed;
+        ^ eqWord mode 2 {
+            True => ops.read n 67 step start done;
+            False => ops.read n 2 step start done;
+        }
+    };
+    ^ eqWord mode 0 {
+        True => ops.read 0 n add seed finish;
+        False => ops.fetch seed finish;
+    }
+}
