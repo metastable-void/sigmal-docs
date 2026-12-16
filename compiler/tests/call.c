@@ -3,10 +3,18 @@
 #include <assert.h>
 
 extern uint32_t addTwo(uint32_t);
+extern uint32_t compare(uint32_t, uint32_t);
 
 int main(void) {
     assert(addTwo(40) == 42);
     assert(addTwo(41) == 43);
     assert(addTwo(UINT32_MAX) == 1);
+    const uint32_t words[] = {0, 1, 0x7fffffff, 0x80000000, UINT32_MAX};
+    for (unsigned i = 0; i < sizeof words / sizeof *words; ++i) {
+        for (unsigned j = 0; j < sizeof words / sizeof *words; ++j) {
+            uint32_t a = words[i], b = words[j];
+            assert(compare(a, b) == (a < b ? 0u : a == b ? 1u : 2u));
+        }
+    }
     return 0;
 }

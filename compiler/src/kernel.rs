@@ -25,18 +25,29 @@ pub enum Op {
     And,
     Or,
     Xor,
+    Eq,
+    Lt,
 }
 
 impl Op {
-    pub fn eval(self, a: u32, b: u32) -> u32 {
+    pub fn result(self) -> Id {
         match self {
+            Op::Eq | Op::Lt => BOOL,
+            _ => U32,
+        }
+    }
+
+    fn eval(self, a: u32, b: u32) -> Node {
+        Node::Word(match self {
+            Op::Eq => return Node::Constructor(BOOL, bool_index(a == b)),
+            Op::Lt => return Node::Constructor(BOOL, bool_index(a < b)),
             Op::Add => a.wrapping_add(b),
             Op::Sub => a.wrapping_sub(b),
             Op::Mul => a.wrapping_mul(b),
             Op::And => a & b,
             Op::Or => a | b,
             Op::Xor => a ^ b,
-        }
+        })
     }
 }
 
@@ -63,6 +74,7 @@ pub enum Node {
     Family(Option<Brand>, Vec<String>),
     Constructor(Id, usize),
     Cases {
+        family: Id,
         subject: Id,
         result: Id,
         arms: Vec<Id>,
@@ -95,6 +107,14 @@ pub const UNIT: Id = 3;
 pub const ZERO: Id = 4;
 pub const TYPE: Id = 5;
 pub const BOOL: Id = 6;
+const BOOL_KEYS: [&str; 2] = ["False", "True"];
+
+pub fn bool_index(value: bool) -> usize {
+    let key = if value { "True" } else { "False" };
+    BOOL_KEYS
+        .binary_search(&key)
+        .expect("standard Bool constructor")
+}
 
 #[derive(Debug, Clone)]
 pub struct Kernel {
@@ -119,7 +139,7 @@ impl Kernel {
             Node::Sort(ZERO),
             Node::Family(
                 Some(Brand::Bool),
-                alloc::vec!["False".into(), "True".into()],
+                BOOL_KEYS.into_iter().map(String::from).collect(),
             ),
         ] {
             k.put(node)?;
@@ -207,13 +227,13 @@ impl Kernel {
 
     fn binary(&mut self, op: Op, a: Id, b: Id) -> Result<Id> {
         match (self.get(a), self.get(b)) {
-            (Node::Word(x), Node::Word(y)) => self.put(Node::Word(op.eval(*x, *y))),
+            (Node::Word(x), Node::Word(y)) => self.put(op.eval(*x, *y)),
             _ => self.put(Node::Binary(op, a, b)),
         }
     }
 
     // Constructor positions and arm vectors use the family's sorted key order.
-    pub fn cases(&mut self, subject: Id, result: Id, arms: Vec<Id>) -> Result<Id> {
+    pub fn cases(&mut self, family: Id, subject: Id, result: Id, arms: Vec<Id>) -> Result<Id> {
         if let Node::Constructor(_, index) = self.get(subject) {
             return arms
                 .get(*index)
@@ -221,6 +241,7 @@ impl Kernel {
                 .ok_or_else(|| Diagnostic::new(0..0, "missing match arm"));
         }
         self.put(Node::Cases {
+            family,
             subject,
             result,
             arms,
@@ -357,6 +378,7 @@ impl Kernel {
                 self.put(Node::Record(fields))?
             }
             Node::Cases {
+                family,
                 subject,
                 result,
                 mut arms,
@@ -369,7 +391,7 @@ impl Kernel {
                     for branch in &mut arms {
                         *branch = self.rebuild(*branch, map, memo, d)?;
                     }
-                    self.cases(subject, result, arms)?
+                    self.cases(family, subject, result, arms)?
                 }
             }
             Node::Projection(obj, key) => {
@@ -394,17 +416,23 @@ impl Kernel {
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (
                 Cases {
+                    family: a,
                     subject: x,
                     result: p,
                     arms: xs,
                 },
                 Cases {
+                    family: b,
                     subject: y,
                     result: q,
                     arms: ys,
                 },
             ) => {
-                if xs.len() != ys.len() || !self.equal(x, y, d)? || !self.equal(p, q, d)? {
+                if xs.len() != ys.len()
+                    || !self.equal(a, b, d)?
+                    || !self.equal(x, y, d)?
+                    || !self.equal(p, q, d)?
+                {
                     return Ok(false);
                 }
                 for (l, r) in xs.into_iter().zip(ys) {

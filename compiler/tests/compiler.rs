@@ -296,3 +296,50 @@ fn deeply_nested_imports_share_the_source_depth_limit() {
     }
     assert_eq!(c.check(b".u0").unwrap_err().kind, ErrorKind::Limit);
 }
+
+#[test]
+fn unsigned_comparison_agrees_with_specialization() {
+    let source = include_str!("../../book/src/examples/compare-words.sigmal");
+    let ir = check(source).llvm_ir("compare", 2).unwrap();
+    assert!(ir.contains("icmp ult i32"));
+    assert!(ir.contains("icmp eq i32"));
+    assert_eq!(ir.matches("select i1").count(), 2);
+    for x in [0_u32, 1, 0x7fff_ffff, 0x8000_0000, u32::MAX] {
+        for y in [0_u32, 1, 0x7fff_ffff, 0x8000_0000, u32::MAX] {
+            let result = check(&format!("compare = {{ {source} }}; compare {x} {y}"));
+            assert_eq!(
+                result.as_u32(),
+                Some(match x.cmp(&y) {
+                    std::cmp::Ordering::Less => 0,
+                    std::cmp::Ordering::Equal => 1,
+                    std::cmp::Ordering::Greater => 2,
+                })
+            );
+        }
+    }
+    let wrap = check("&{ ... } = .machine; ^ ltWord (wrapSub 0 1) 0 { True => 1; False => 0; }");
+    assert_eq!(wrap.as_nat(), Some(0));
+    assert!(check(".machine.ltWord").llvm_ir("lt", 2).is_err());
+    rejects("r : .machine.U32 = .machine.ltWord 1 2; r");
+    rejects(
+        r"&{ ... } = .machine; \ (x : U32) -> U32 = ^ ltWord x 0 { True => 0; False => .std.core.Bool.True; }",
+    );
+    rejects("B = #{ False; True; }; r : B = .machine.eqWord 0 0; r");
+}
+
+#[test]
+fn a_match_can_compute_the_next_boolean_scrutinee() {
+    let src = r"&{ ... } = .machine;
+        Bool = .std.core.Bool;
+        \ (x : U32) (y : U32) -> U32 = {
+            le = ^ ltWord x y { True => Bool.True; False => eqWord x y; };
+            ^ le { True => x; False => y; }
+        }";
+    let ir = check(src).llvm_ir("minimum", 2).unwrap();
+    assert_eq!(ir.matches("select i1").count(), 2);
+    assert!(ir.contains("i1 true"));
+    assert_eq!(
+        check(&format!("min = {{ {src} }}; min 4294967295 1")).as_u32(),
+        Some(1)
+    );
+}

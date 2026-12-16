@@ -2,7 +2,7 @@
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
     Checked, Diagnostic, Result,
-    kernel::{Id, Node, Op, U32},
+    kernel::{BOOL, Id, Node, Op, U32, bool_index},
 };
 use alloc::{
     collections::BTreeMap,
@@ -68,6 +68,31 @@ pub fn llvm_ir(unit: &Checked, name: &str, arity: usize) -> Result<String> {
         k.step(0)?;
         let operand = match *k.get(id) {
             Node::Word(n) => n.to_string(),
+            Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
+            Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
+            Node::Cases {
+                family: BOOL,
+                subject,
+                result,
+                ref arms,
+            } if matches!(result, U32 | BOOL) => {
+                let no = arms[bool_index(false)];
+                let yes = arms[bool_index(true)];
+                if !visited {
+                    stack.extend([(id, true), (no, false), (yes, false), (subject, false)]);
+                    continue;
+                }
+                // All supported instructions are pure and defined for every input.
+                let ty = if result == BOOL { "i1" } else { "i32" };
+                let reg = format!("%v{}", names.len());
+                writeln!(
+                    ir,
+                    "  {reg} = select i1 {}, {ty} {}, {ty} {}",
+                    names[&subject], names[&yes], names[&no]
+                )
+                .unwrap();
+                reg
+            }
             Node::Binary(op, a, b) => {
                 if !visited {
                     stack.extend([(id, true), (b, false), (a, false)]);
@@ -95,6 +120,8 @@ fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: 
         Op::And => "and",
         Op::Or => "or",
         Op::Xor => "xor",
+        Op::Eq => "icmp eq",
+        Op::Lt => "icmp ult",
     };
     let register = format!("%v{}", names.len());
     writeln!(ir, "  {register} = {op} i32 {}, {}", names[&a], names[&b]).unwrap();

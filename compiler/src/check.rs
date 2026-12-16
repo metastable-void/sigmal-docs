@@ -112,19 +112,24 @@ impl Checker<'_> {
         Ok(value)
     }
 
-    fn machine(&mut self) -> Result<Item> {
+    fn binary_type(&mut self, result: Id) -> Result<Id> {
         let var = self.kernel.put(Node::Var)?;
         let unary = self.kernel.put(Node::Pi {
             var,
             domain: U32,
-            result: U32,
+            result,
         })?;
         let var = self.kernel.put(Node::Var)?;
-        let binary = self.kernel.put(Node::Pi {
+        self.kernel.put(Node::Pi {
             var,
             domain: U32,
             result: unary,
-        })?;
+        })
+    }
+
+    fn machine(&mut self) -> Result<Item> {
+        let arithmetic = self.binary_type(U32)?;
+        let comparison = self.binary_type(BOOL)?;
         let mut fields = alloc::vec![(
             "U32".into(),
             Item {
@@ -139,9 +144,16 @@ impl Checker<'_> {
             ("bitAnd", Op::And),
             ("bitOr", Op::Or),
             ("bitXor", Op::Xor),
+            ("eqWord", Op::Eq),
+            ("ltWord", Op::Lt),
         ] {
             let value = self.kernel.put(Node::Builtin(op))?;
-            fields.push((name.into(), Item { value, ty: binary }));
+            let ty = if op.result() == BOOL {
+                comparison
+            } else {
+                arithmetic
+            };
+            fields.push((name.into(), Item { value, ty }));
         }
         self.record(fields)
     }
@@ -473,7 +485,7 @@ impl Checker<'_> {
             )
         })?;
         Ok(Item {
-            value: self.kernel.cases(input.value, ty, values)?,
+            value: self.kernel.cases(input.ty, input.value, ty, values)?,
             ty,
         })
     }

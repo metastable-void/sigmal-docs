@@ -15,6 +15,16 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
 
 Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
 
+## Choosing a result at runtime
+
+The [comparison example](../examples/compare-words.sigmal) takes two unsigned words. It returns `0` when the first is smaller, `1` when the two are equal and `2` when the first is greater.
+
+```sigmal
+{{#include ../examples/compare-words.sigmal}}
+```
+
+Run `target/release/sigmalc ir compare 2 < book/src/examples/compare-words.sigmal`. Both comparisons return the standard `Bool`. The compiler looks up each arm by constructor key, so reversing the order of `True` and `False` preserves the result. Here it emits an unsigned comparison, an equality test and two LLVM `select` instructions. Both alternatives contain only total, pure operations that can run on every input.
+
 ## Checking several units
 
 The [identity function](../examples/level-identity.sigmal) takes a universe level, a type at that level and a value of the type. The [second unit](../examples/level-api.sigmal) returns a record containing the function. The [client](../examples/level-client.sigmal) applies it at two levels.
@@ -55,7 +65,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. The script runs the same function in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT to test both builds. The script runs the same function in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ## What the prototype accepts
 
@@ -69,7 +79,7 @@ These limits describe this implementation. The [language specification](index.md
 | Families | Structural families of nullary constructors, qualified selection and exhaustive matches with a common result type. The compiler checks every arm. An empty match needs an expected type. |
 | Resolver | A table of source units. The built-in `.std.core` and its `prelude` currently expose `Nat`, `Unit`, `unit` and `Bool`. The standard families `Unit` and `Bool` have distinct brands. |
 | Integers | Whole numbers default to `Nat`, currently bounded by the compiler’s 128-bit representation. Exact integral decimals work at an expected `Nat` or `U32`. |
-| Machine operations | The prototype supplies `.machine.U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr` and `bitXor` through the same record. Arithmetic wraps modulo 2³². |
+| Machine operations | The `.machine` record supplies `U32`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². Runtime matches on standard `Bool` can select a `U32` or another `Bool`. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 `Compiler::limits` bounds source bytes per unit, arena nodes and checking steps. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. These bounds do not guarantee recovery from allocation failure.

@@ -56,6 +56,21 @@ for pair in 40:42 41:43 4294967295:1; do
     test "$result" = "addTwo(i32:$input) => i32:$output"
 done
 "$cli" x86_64 addTwo 1 < "$src" > "$work/libadd.so"
-"$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -o "$work/call"
+src=book/src/examples/compare-words.sigmal
+"$cli" wasm32 compare 2 < "$src" > "$work/compare.wasm"
+wasm-validate "$work/compare.wasm"
+words='0 1 2147483647 2147483648 4294967295'
+for x in $words; do
+    for y in $words; do
+        if [ "$x" -lt "$y" ]; then expected=0
+        elif [ "$x" -eq "$y" ]; then expected=1
+        else expected=2
+        fi
+        result=$(wasm-interp "$work/compare.wasm" -r compare -a "i32:$x" -a "i32:$y")
+        test "$result" = "compare(i32:$x, i32:$y) => i32:$expected"
+    done
+done
+"$cli" x86_64 compare 2 < "$src" > "$work/libcompare.so"
+"$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -o "$work/call"
 LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

@@ -1,0 +1,8 @@
+&{ U32; eqWord; ltWord; } = .machine;
+\ (x : U32) (y : U32) -> U32 = ^ ltWord x y {
+    True => 0;
+    False => ^ eqWord x y {
+        False => 2;
+        True => 1;
+    };
+}
