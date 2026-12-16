@@ -222,3 +222,114 @@ fn one_ignored_parameter_can_accept_different_reply_types() {
     assert!(ir.contains("call i32 %ptr1(ptr %ptr2)"));
     assert!(!ir.contains("phi "));
 }
+
+const BITS: &[u8] = include_bytes!("../../book/src/examples/word-shifts.sigmal");
+const READER: &str = include_str!("../../book/src/examples/read-word.sigmal");
+const WORD_PROOF: &[u8] = include_bytes!("../../book/src/examples/word-proof.sigmal");
+
+fn words(reader: &str) -> Compiler {
+    let mut compiler = Compiler::new();
+    compiler.add_unit("bits", BITS).unwrap();
+    compiler.add_unit("reader", reader.as_bytes()).unwrap();
+    compiler
+}
+
+#[test]
+fn byte_order_and_rejections_are_observable_in_the_trace() {
+    let compiler = words(READER);
+    compiler.check(WORD_PROOF).unwrap();
+    let checked = compiler.check(READER.as_bytes()).unwrap();
+    let ir = Export::new("readWord", 4)
+        .with_operations(&[("load", LoadU8), ("fail", CallbackU32(1))])
+        .unwrap()
+        .llvm_ir(&checked)
+        .unwrap();
+    assert!(ir.contains("zext i32 %arg1 to i64"));
+    assert_eq!(
+        ir.matches("getelementptr i8, ptr %ptr0, i64 %offset")
+            .count(),
+        4
+    );
+    for wrong in [
+        READER.replace("pack d c b a", "pack a b c d"),
+        READER.replace("bitAnd i 3", "bitAnd i 0"),
+        READER.replace("eqWord order 0", "eqWord (bitAnd order 1) 0"),
+        READER.replace("eqWord aligned 0", "eqWord (bitAnd aligned 1) 0"),
+        READER.replace("ltWord (wrapSub len i) 4", "ltWord len (wrapAdd i 4)"),
+        READER.replace(
+            "ram.fail 1 done",
+            r"ram.load i \ (_ : U8) -> R = ram.fail 1 done",
+        ),
+    ] {
+        let error = words(&wrong).check(WORD_PROOF).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(WORD_PROOF[error.span].starts_with(b"saw "));
+    }
+}
+
+#[test]
+fn shifts_mask_counts_inside_a_choice_and_share_nested_rotations() {
+    let compiler = words(READER);
+    let choice = compiler
+        .check(
+            br"&{ U32; ltWord; shiftLeft; shiftRight; } = .machine;
+        \ (x : U32) (n : U32) -> U32 = ^ ltWord x 128 {
+            True => shiftLeft x n;
+            False => shiftRight x n;
+        }",
+        )
+        .unwrap();
+    let entry = Export::new("choose", 2);
+    let ir = entry.llvm_ir(&choice).unwrap();
+    assert!(ir.contains("select i1"));
+    assert_eq!(ir.matches("and i32 %arg1, 31").count(), 2);
+    assert!(ir.contains("shl i32 %arg0, %v"));
+    assert!(ir.contains("lshr i32 %arg0, %v"));
+    let nested = (0..8).fold("x".to_owned(), |x, _| format!("turn ({x}) n"));
+    let program = format!(
+        r"&{{ U32; }} = .machine; turn = .bits.rotateLeft;
+        \ (x : U32) (n : U32) -> U32 = {nested}"
+    );
+    let turns = compiler.check(program.as_bytes()).unwrap();
+    let ir = entry.llvm_ir(&turns).unwrap();
+    assert_eq!(ir.matches("shl i32").count(), 8);
+    assert_eq!(ir.matches("lshr i32").count(), 8);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        entry.object(&choice, target).unwrap();
+        entry.object(&turns, target).unwrap();
+    }
+}
+
+#[test]
+fn constant_shifts_and_rotations_agree_with_word_arithmetic() {
+    let compiler = words(READER);
+    let proof = core::str::from_utf8(WORD_PROOF).unwrap();
+    let wrong = proof.replace("shiftLeft 1 32", "shiftLeft 1 33");
+    assert_eq!(
+        compiler.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    for bad in [
+        b"&{ shiftLeft; lowByte; } = .machine; shiftLeft (lowByte 7) 1".as_slice(),
+        b"&{ shiftRight; lowByte; } = .machine; shiftRight 7 (lowByte 1)",
+    ] {
+        assert_eq!(compiler.check(bad).unwrap_err().kind, ErrorKind::Invalid);
+    }
+    for x in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0x8123_4567, u32::MAX] {
+        for n in [0, 1, 31, 32, 33, 63, 64, 0x8000_0000, u32::MAX] {
+            let k = n % 32;
+            for (operation, result) in [
+                (".machine.shiftLeft", x << k),
+                (".machine.shiftRight", x >> k),
+                (".bits.signedRight", ((x as i32) >> k) as u32),
+                (".bits.rotateLeft", x.rotate_left(k)),
+                (".bits.rotateRight", x.rotate_right(k)),
+            ] {
+                let source = format!("{operation} {x} {n}");
+                let value = compiler.check(source.as_bytes()).unwrap();
+                assert_eq!(value.as_u32(), Some(result), "{source}");
+            }
+        }
+    }
+}

@@ -31,6 +31,8 @@ pub enum Op {
     And,
     Or,
     Xor,
+    Shl,
+    Shr,
     Eq,
     Lt,
 }
@@ -39,7 +41,7 @@ impl Op {
     pub fn result(self) -> Id {
         match self {
             Op::Eq | Op::Lt => BOOL,
-            _ => U32,
+            Op::Add | Op::Sub | Op::Mul | Op::And | Op::Or | Op::Xor | Op::Shl | Op::Shr => U32,
         }
     }
 
@@ -53,6 +55,8 @@ impl Op {
             Op::And => a & b,
             Op::Or => a | b,
             Op::Xor => a ^ b,
+            Op::Shl => a.wrapping_shl(b),
+            Op::Shr => a.wrapping_shr(b),
         })
     }
 }

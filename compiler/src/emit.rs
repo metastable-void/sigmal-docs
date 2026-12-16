@@ -215,15 +215,17 @@ fn emit_value(
                 reg
             }
             Binary(op, a, b) => {
+                let left = read((scope, a))?;
+                let mut right = read((scope, b))?;
+                let masked;
+                if matches!(op, Op::Shl | Op::Shr) {
+                    // LLVM shifts by the word width or more produce poison.
+                    masked = register();
+                    writeln!(ir, "  {masked} = and i32 {right}, 31").unwrap();
+                    right = &masked;
+                }
                 let reg = register();
-                let op = instruction(op);
-                writeln!(
-                    ir,
-                    "  {reg} = {op} i32 {}, {}",
-                    read((scope, a))?,
-                    read((scope, b))?
-                )
-                .unwrap();
+                writeln!(ir, "  {reg} = {} i32 {left}, {right}", instruction(op)).unwrap();
                 reg
             }
             Select(subject, yes, no) => {
@@ -342,6 +344,8 @@ fn instruction(op: Op) -> &'static str {
         Op::And => "and",
         Op::Or => "or",
         Op::Xor => "xor",
+        Op::Shl => "shl",
+        Op::Shr => "lshr",
         Op::Eq => "icmp eq",
         Op::Lt => "icmp ult",
     }

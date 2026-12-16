@@ -57,7 +57,7 @@ fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
     contents(text)
 }
 
-// Safety for all three tests: supply only the named trusted fixtures with
+// Safety for these tests: supply only the named trusted fixtures with
 // the stated ABI while interrupts are off. The section checks cannot prove
 // the calling convention or that the function can move independently.
 pub unsafe fn check(add: &[u8], packet: &[u8]) {
@@ -108,4 +108,53 @@ pub unsafe fn machine(ram: &[u8], device: &[u8]) {
     let mut position = 0;
     assert_eq!(unsafe { read(consume, &mut position) }, 42);
     assert_eq!(position, 2);
+}
+
+pub unsafe fn read_word(elf: &[u8]) {
+    type Fail = unsafe extern "C" fn(*mut u32, u32) -> u32;
+    type Read = unsafe extern "C" fn(*const u8, Fail, *mut u32, u32, u32, u32, u32) -> u32;
+    unsafe extern "C" fn fail(state: *mut u32, code: u32) -> u32 {
+        unsafe { *state = (*state << 4) | code };
+        7
+    }
+    let read: Read = unsafe { transmute(runtime::install(5, code(elf, b"readWord\0"))) };
+    #[repr(align(4))]
+    struct Buffer([u8; 5]);
+    let bytes = Buffer([0, 0x44, 0x33, 0x22, 0x11]);
+    let base = bytes.0.as_ptr();
+    let mut state = 0;
+    assert_eq!(
+        unsafe { read(base, fail, &mut state, 5, 1, 0, 0) },
+        0x1122_3344
+    );
+    assert_eq!(
+        unsafe { read(base, fail, &mut state, 5, 1, 1, 0) },
+        0x4433_2211
+    );
+    assert_eq!(state, 0);
+    assert_eq!(unsafe { read(base, fail, &mut state, 5, 1, 0, 1) }, 7);
+    assert_eq!(
+        unsafe { read(base, fail, &mut state, 5, u32::MAX, 0, 0) },
+        7
+    );
+    assert_eq!(state, 0x21);
+}
+
+pub unsafe fn shift_word(elf: &[u8]) {
+    type Shift = unsafe extern "C" fn(u32, u32, u32) -> u32;
+    let shift: Shift = unsafe { transmute(runtime::install(6, code(elf, b"shiftWord\0"))) };
+    let x = 0x8123_4567u32;
+    for n in [0, 31, 32, 33, u32::MAX] {
+        let k = n % 32;
+        let expected = [
+            x << k,
+            x >> k,
+            ((x as i32) >> k) as u32,
+            x.rotate_left(k),
+            x.rotate_right(k),
+        ];
+        for (op, value) in expected.into_iter().enumerate() {
+            assert_eq!(unsafe { shift(op as u32, x, n) }, value);
+        }
+    }
 }

@@ -760,6 +760,56 @@ When an entry takes a callback, the compiler directs LLD to [export a growable f
 
 The compiler records the entry name in a `sigmal.callbacks` [custom section](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Target/WebAssembly/WebAssemblyAsmPrinter.cpp#L385-L400) of the Wasm object. Keep each entry in its original object with this section intact. Combining multiple entries into a single relocatable object can concatenate their names and lose the table export. Supply the other objects separately at link time. The linker exports the table only when the section in the first object names the selected entry. This works even if optimization removes every callback call. A callback used only inside a dependency leaves the table private. The final module may still contain the section and the dependency’s name. Check the module’s exports to see which tables a caller can use.
 
+## Shifting a word
+
+The [machine profile](machine-and-memory.md#signed-division-remainder-and-shifts-in-wasm) in the unreleased compiler supplies `shiftLeft` and `shiftRight`. Each takes a `U32` value and a `U32` count. Both shifts fill with zeros and use the low five bits of the count. Shifting 1 left by 31, 32, 33 and `0xffff_ffff` gives `0x8000_0000`, 1, 2 and `0x8000_0000`. Shifting `0x8000_0000` right by 31 gives 1.
+
+The signed right shift and both rotations from the [Wasm inventory](machine-and-memory.md#the-integer-instructions-of-wasm32) have short Sigmal definitions. The following compile unit returns them as a record.
+
+```sigmal
+{{#include ../examples/word-shifts.sigmal}}
+```
+
+For a rotation by `n`, the low five bits of `wrapSub 0 n` give the count in the other direction. At a multiple of 32 both shifts preserve the input. For a signed right shift, `sign` is either zero or all ones. When the top bit is set, complementing the input and then the result turns each new zero into a one.
+
+```sh
+cli=target/release/sigmalc
+examples=book/src/examples
+printf '%s\n' '.bits.rotateLeft' |
+    "$cli" ir rotateLeft 2 --unit "bits=$examples/word-shifts.sigmal"
+```
+
+The checker reduces shifts on known words. For runtime counts the [LLVM adapter](llvm-lowering.md#checking-wasm-integer-operations-through-llvm) masks the count before shifting, including inside a choice. Each target can choose its own instructions.
+
+## Reading a word in either byte order
+
+The [reader](../examples/read-word.sigmal) implements the [unaligned read example](machine-and-memory.md#width-alignment-and-byte-order) using the existing [byte and callback bindings](#passing-ram-and-callbacks-to-a-function). Give it a stable, readable array of `len` bytes. A null base works for an empty array. A nonzero `aligned` asks the reader to check that the offset is a multiple of four. The caller must also align the base if the address itself must be four-byte aligned. An `order` of zero selects little-endian decoding. Any other value selects big-endian decoding.
+
+```c
+uint32_t readWord(const uint8_t *base, uint32_t (*fail)(void *, uint32_t),
+                  void *state, uint32_t len, uint32_t i,
+                  uint32_t order, uint32_t aligned);
+```
+
+The reader checks `i < len` before subtracting. It can then check that `len - i` is at least four without wrapping either calculation. A short range calls `fail(state, 1)`. If all four bytes fit but the requested alignment fails, the call is `fail(state, 2)`. Both paths return the callback’s answer without reading the array. The callback can record the error in `state`. Every word, including `0xffff_ffff`, is a possible successful result.
+
+For the bytes `44 33 22 11` at offsets 1 through 4, allowing an unaligned read gives `0x11223344` in little-endian order and `0x44332211` in big-endian order. Requiring alignment reports error 2. If the array ends before offset 4, error 1 takes priority.
+
+```sh
+cli=target/release/sigmalc
+examples=book/src/examples
+"$cli" check --unit "bits=$examples/word-shifts.sigmal" \
+    --unit "reader=$examples/read-word.sigmal" < "$examples/word-proof.sigmal"
+"$cli" x86_64 readWord 4 --load-u8 load --callback-u32 fail/1 \
+    < "$examples/read-word.sigmal" > reader.so
+"$cli" wasm32 readWord 4 --load-u8 load --callback-u32 fail/1 \
+    < "$examples/read-word.sigmal" > reader.wasm
+```
+
+The [proof unit](../examples/word-proof.sigmal) supplies a handler that records each read, failure and return. It checks these examples by reduction, including a three-byte remainder at the end of a range of length `0xffff_ffff`. Its successful traces contain four consecutive byte requests. The compiler may combine ordinary RAM reads when that preserves the [observable result](machine-and-memory.md#what-a-ram-optimization-must-preserve).
+
+The [Rust caller](../examples/check-word.rs) checks 960 combinations of length, offset, order and alignment against native code. It generates the same assertions for a [Wasm caller](../examples/check-machine.wast). A [second entry](../examples/shift-word.sigmal) selects one of the five shifts and rotations at runtime. The caller compares each operation with Rust on six inputs and 67 counts per input, including every count from 0 through 64. The test repeats both comparisons after optimizing the LLVM IR at `O3`.
+
 ## Folding a borrowed byte slice
 
 The [checksum](ffi.md#exporting-a-checksum) adds the bytes of a caller’s buffer modulo 2³². Its only dependency is an ordinary [compile unit](../examples/checksum-inputs.sigmal) that selects six names from `.machine` and packages `foldBytes` as `bytes.foldLeft`.
@@ -852,11 +902,15 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls five x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls seven x86-64 functions it just compiled. It starts with the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
-Each of the five functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+The [word decoder](#reading-a-word-in-either-byte-order) reads the same four bytes in both orders. The kernel records the two failure codes when it asks for an aligned read at offset 1 and a read at offset `0xffff_ffff`.
+
+The kernel calls `shiftWord` at counts 0, 31, 32, 33 and `0xffff_ffff`. It compares both logical shifts, the signed right shift and both rotations with Rust.
+
+Each of the seven functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -864,7 +918,7 @@ The kernel checks the [port-transfer proofs](#checking-the-program-with-a-model)
 
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all sixteen guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all twenty guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -877,7 +931,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the sixteen output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the twenty output files on the host as well.
 
 ### What the kernel supplies
 
@@ -906,7 +960,7 @@ These limits describe this implementation. The [language specification](index.md
 | Resolver | A table of source units keyed by text. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. Natural numbers, signed constructor payloads and each component of a reduced source fraction must fit in 128 unsigned bits. |
-| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
+| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or one `Bytes -> M U32` fold. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

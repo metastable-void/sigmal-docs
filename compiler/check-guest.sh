@@ -72,6 +72,10 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=machine1,path=$work/guest-device.so" -device isa-debugcon,iobase=0x541,chardev=machine1 \
     -chardev "file,id=machine2,path=$work/guest-ram.wasm" -device isa-debugcon,iobase=0x542,chardev=machine2 \
     -chardev "file,id=machine3,path=$work/guest-device.wasm" -device isa-debugcon,iobase=0x543,chardev=machine3 \
+    -chardev "file,id=wordelf,path=$work/guest-reader.so" -device isa-debugcon,iobase=0x544,chardev=wordelf \
+    -chardev "file,id=wordwasm,path=$work/guest-reader.wasm" -device isa-debugcon,iobase=0x545,chardev=wordwasm \
+    -chardev "file,id=shiftelf,path=$work/guest-shifts.so" -device isa-debugcon,iobase=0x546,chardev=shiftelf \
+    -chardev "file,id=shiftwasm,path=$work/guest-shifts.wasm" -device isa-debugcon,iobase=0x547,chardev=shiftwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -88,6 +92,8 @@ grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
 grep -Fxq 'Native readPacket(298) returned 42 and both widths passed' "$work/log"
 grep -Fxq 'Port proofs checked and Rust and C linked conditional calls' "$work/log"
 grep -Fxq 'Native store deltas 0 and 25, second read 42 at position 2' "$work/log"
+grep -Fxq 'Native word decoder passed both byte orders, bounds and alignment' "$work/log"
+grep -Fxq 'Native shifts and rotations passed at variable counts' "$work/log"
 grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"
 . ./compiler/tests/machine.sh

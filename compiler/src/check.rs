@@ -183,6 +183,8 @@ impl<'a> Checker<'a> {
             ("bitAnd", Op::And),
             ("bitOr", Op::Or),
             ("bitXor", Op::Xor),
+            ("shiftLeft", Op::Shl),
+            ("shiftRight", Op::Shr),
             ("eqWord", Op::Eq),
             ("ltWord", Op::Lt),
         ] {

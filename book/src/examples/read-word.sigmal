@@ -1,0 +1,35 @@
+&{ Bool; } = .std.core.prelude;
+&{ U8; U32; eqWord; ltWord; wrapSub; wrapAdd; bitAnd; bitOr; shiftLeft; widen; } = .machine;
+pack = \ (a : U8) (b : U8) (c : U8) (d : U8) -> U32 = {
+    lo = bitOr (widen a) (shiftLeft (widen b) 8);
+    hi = bitOr (widen c) (shiftLeft (widen d) 8);
+    bitOr lo (shiftLeft hi 16)
+};
+\ (R : $ { 0 }) (done : U32 -> R) (ram : &{
+    load : U32 -> (U8 -> R) -> R;
+    fail : U32 -> (U32 -> R) -> R;
+}) (len : U32) (i : U32) (order : U32) (aligned : U32) -> R = {
+    misaligned = ^ eqWord aligned 0 {
+        True => Bool.False;
+        False => ltWord 0 (bitAnd i 3);
+    };
+    short = ram.fail 1 done;
+    ^ ltWord i len {
+        False => short;
+        True => ^ ltWord (wrapSub len i) 4 {
+            True => short;
+            False => ^ misaligned {
+                True => ram.fail 2 done;
+                False =>
+                    ram.load i \ (a : U8) -> R =
+                    ram.load (wrapAdd i 1) \ (b : U8) -> R =
+                    ram.load (wrapAdd i 2) \ (c : U8) -> R =
+                    ram.load (wrapAdd i 3) \ (d : U8) -> R =
+                    done (^ eqWord order 0 {
+                        True => pack a b c d;
+                        False => pack d c b a;
+                    });
+            };
+        };
+    }
+}

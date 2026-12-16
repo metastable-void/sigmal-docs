@@ -8,9 +8,11 @@ check_machine() (
         case $2 in
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
+            shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
+            reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device; do
+    for module in ram device reader shifts; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -69,24 +71,42 @@ EOF
     wasm-objdump -x "$work/unused.wasm" > "$work/unused.txt"
     grep -Fq ' -> "__indirect_function_table"' "$work/unused.txt"
 
+    "$cli" check --unit "bits=$examples/word-shifts.sigmal" --unit "reader=$examples/read-word.sigmal" \
+        < "$examples/word-proof.sigmal"
+    word_cases() {
+        rustc --edition=2024 -Dwarnings "$examples/check-word.rs" "$@" -o "$work/check-word"
+        "$work/check-word"
+    }
+    word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" > "$work/cases.wast"
+    machine_entry ir reader > "$work/word.ll"
+    machine_entry ir shifts >> "$work/word.ll"
+    "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
+    "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
+    word_cases -C "link-arg=$work/word.o" > "$work/optimized.wast"
+    cmp "$work/cases.wast" "$work/optimized.wast"
+
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit; do
-            input=$work/$prefix$module.wasm
-            if [ "$module" = visit ]; then input=$work/visit.wasm; fi
-            printf '(module binary "'
+        for module in ram device visit reader shifts; do
+            case $module in
+                ram|device|reader|shifts) input=$work/$prefix$module.wasm ;;
+                *) input=$work/$module.wasm ;;
+            esac
+            printf '(module $%s binary "' "$module"
             od -A n -v -t x1 "$input" | awk '{for(i=1;i<=NF;i++) printf "\\%s", $i}'
             printf '")\n(register "%s")\n' "$module"
         done
-        cat "$examples/check-machine.wast"
+        cat "$examples/check-machine.wast" "$work/cases.wast"
     } > "$work/machine.wast"
     cd "$work"
     wast2json machine.wast -o machine.json
     cmp "${prefix}ram.wasm" machine.0.wasm
     cmp "${prefix}device.wasm" machine.1.wasm
     cmp visit.wasm machine.2.wasm
+    cmp "${prefix}reader.wasm" machine.3.wasm
+    cmp "${prefix}shifts.wasm" machine.4.wasm
     spectest-interp machine.json
-    echo 'Overlapping views and two consuming reads passed on x86-64 and Wasm.'
+    echo 'Byte views, callbacks, word decoding and shifts passed on x86-64 and Wasm.'
 )
 
 # The three fields occupy four ABI slots. Every order runs the same program

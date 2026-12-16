@@ -76,6 +76,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("transfer", example!("port-transfer")),
         ("delta", example!("store-delta")),
         ("second", example!("read-second")),
+        ("bits", example!("word-shifts")),
+        ("reader", example!("read-word")),
         ("repeated", example!("repeated-index")),
         ("id", example!("level-identity")),
         ("context", example!("refined-defaults-context")),
@@ -112,6 +114,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     );
     compiler.check(example!("port-proof")).unwrap();
     compiler.check(example!("machine-proof")).unwrap();
+    compiler.check(example!("word-proof")).unwrap();
     compiler.check(example!("typed-stack-proof")).unwrap();
     let stacked = compiler.check(example!("stack-add-two")).unwrap();
     write(0xe9, b"Typed stack proofs and addTwo checked\n");
@@ -158,6 +161,25 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
         len: b.len(),
     });
     assert_eq!(unsafe { check_machine(tag, cases.as_ptr()) }, 1);
+    let word = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/read-word.sigmal"
+        ))
+        .unwrap();
+    let reader = Export::new("readWord", 4)
+        .with_operations(&[
+            ("load", Operation::LoadU8),
+            ("fail", Operation::CallbackU32(1)),
+        ])
+        .unwrap();
+    // The caller supplies both the readable view and the failure callback.
+    let image = unsafe { reader.link(&word, target, &[]) }.unwrap();
+    let selected = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/shift-word.sigmal"
+        ))
+        .unwrap();
+    let shifts = unsafe { Export::new("shiftWord", 3).link(&selected, target, &[]) }.unwrap();
     if target == Target::X86_64 {
         unsafe { native::machine(&delta, &second) };
         write(
@@ -166,7 +188,21 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
         );
         write(0x540, &delta);
         write(0x541, &second);
+        unsafe { native::read_word(&image) };
+        write(
+            0xe9,
+            b"Native word decoder passed both byte orders, bounds and alignment\n",
+        );
+        write(0x544, &image);
+        unsafe { native::shift_word(&shifts) };
+        write(
+            0xe9,
+            b"Native shifts and rotations passed at variable counts\n",
+        );
+        write(0x546, &shifts);
     } else {
+        write(0x545, &image);
+        write(0x547, &shifts);
         write(0x542, &delta);
         write(0x543, &second);
     }
@@ -332,6 +368,12 @@ pub extern "C" fn main() -> i32 {
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");
     compiler.add_unit("加算", source).unwrap();
+    compiler
+        .add_unit(
+            "bits",
+            include_bytes!("../../../book/src/examples/word-shifts.sigmal"),
+        )
+        .unwrap();
     assert!(compiler.check(b".missing").is_err());
     let checked = compiler.check("⊕ = .加算; ⊕".as_bytes()).unwrap();
     compiler

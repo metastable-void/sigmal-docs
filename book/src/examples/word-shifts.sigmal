@@ -1,0 +1,9 @@
+&{ U32; bitOr; bitXor; shiftLeft; shiftRight; wrapSub; } = .machine;
+rotateLeft = \ (x : U32) (n : U32) -> U32 =
+    bitOr (shiftLeft x n) (shiftRight x (wrapSub 0 n));
+rotateRight = \ (x : U32) (n : U32) -> U32 = rotateLeft x (wrapSub 0 n);
+signedRight = \ (x : U32) (n : U32) -> U32 = {
+    sign = wrapSub 0 (shiftRight x 31);
+    bitXor sign (shiftRight (bitXor x sign) n)
+};
+&{ rotateLeft = rotateLeft; rotateRight = rotateRight; signedRight = signedRight; }

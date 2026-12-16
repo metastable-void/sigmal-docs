@@ -1,0 +1,15 @@
+&{ U32; eqWord; shiftLeft; shiftRight; } = .machine;
+&{ signedRight; rotateLeft; rotateRight; } = .bits;
+\ (op : U32) (x : U32) (n : U32) -> U32 = {
+    apply = ^ eqWord op 0 {
+        True => shiftLeft;
+        False => ^ eqWord op 1 {
+            True => shiftRight;
+            False => ^ eqWord op 2 {
+                True => signedRight;
+                False => ^ eqWord op 3 { True => rotateLeft; False => rotateRight; };
+            };
+        };
+    };
+    apply x n
+}

@@ -1,0 +1,96 @@
+// Run each native function and give the same arguments and expected results
+// to the Wasm interpreter. The linked modules have the names used below.
+type Fail = unsafe extern "C" fn(*mut u32, u32) -> u32;
+
+unsafe extern "C" {
+    fn readWord(
+        base: *const u8,
+        fail: Fail,
+        state: *mut u32,
+        len: u32,
+        at: u32,
+        order: u32,
+        aligned: u32,
+    ) -> u32;
+    fn shiftWord(op: u32, x: u32, n: u32) -> u32;
+}
+
+unsafe extern "C" fn record(state: *mut u32, code: u32) -> u32 {
+    unsafe { *state = (*state << 4) | code };
+    u32::MAX
+}
+
+fn main() {
+    // The decoder in check-machine.wast uses the same nine bytes.
+    #[repr(align(4))]
+    struct Data([u8; 9]);
+    let bytes = Data([0, 0x44, 0x33, 0x22, 0x11, 255, 255, 255, 255]);
+    for len in 0..=9u32 {
+        for i in (0..=9u32).chain([u32::MAX - 2, u32::MAX]) {
+            for (order, aligned) in [
+                (0, 0),
+                (1, 0),
+                (0, 1),
+                (1, 1),
+                (2, 0),
+                (0x100, 2),
+                (0, 0x8000_0000),
+                (0x8000_0000, 0x100),
+            ] {
+                let (word, code) = if u64::from(i) + 4 > u64::from(len) {
+                    (u32::MAX, 1)
+                } else if aligned != 0 && i % 4 != 0 {
+                    (u32::MAX, 2)
+                } else {
+                    let b = bytes.0[i as usize..][..4].try_into().unwrap();
+                    (
+                        if order == 0 {
+                            u32::from_le_bytes(b)
+                        } else {
+                            u32::from_be_bytes(b)
+                        },
+                        0,
+                    )
+                };
+                let mut state = 0;
+                let value = unsafe {
+                    let ptr = if len == 0 {
+                        core::ptr::null()
+                    } else {
+                        bytes.0.as_ptr()
+                    };
+                    readWord(ptr, record, &mut state, len, i, order, aligned)
+                };
+                assert_eq!((value, state), (word, code));
+                println!(
+                    "(assert_return (invoke $decoder \"read\" (i32.const {len}) (i32.const {i}) \
+                    (i32.const {order}) (i32.const {aligned})) (i32.const {word}) (i32.const {code}))"
+                );
+            }
+        }
+    }
+
+    for x in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0x8123_4567, u32::MAX] {
+        for n in (0..=64u32).chain([0x8000_0000, u32::MAX]) {
+            let k = n % 32;
+            let expected = [
+                x << k,
+                x >> k,
+                ((x as i32) >> k) as u32,
+                x.rotate_left(k),
+                x.rotate_right(k),
+            ];
+            for (op, answer) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    unsafe { shiftWord(op as u32, x, n) },
+                    answer,
+                    "{op}({x}, {n})"
+                );
+                println!(
+                    "(assert_return (invoke $shifts \"shiftWord\" (i32.const {op}) \
+                    (i32.const {x}) (i32.const {n})) (i32.const {answer}))"
+                );
+            }
+        }
+    }
+}

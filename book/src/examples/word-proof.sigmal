@@ -1,0 +1,37 @@
+&{ U8; U32; shiftLeft; shiftRight; eqWord; } = .machine;
+&{ rotateLeft; rotateRight; signedRight; } = .bits;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+same = Eq U32;
+refl = Eq.Refl U32;
+byWidth : same (shiftLeft 1 32) 1 = refl 1;
+byMax : same (shiftRight 0x8000_0000 0xffff_ffff) 1 = refl 1;
+sign : same (signedRight 0x8000_0000 33) 0xc000_0000 = refl 0xc000_0000;
+turn : same (rotateRight (rotateLeft 0x8123_4567 35) 3) 0x8123_4567 = refl 0x8123_4567;
+
+bytes = \ (i : U32) -> U8 = ^ eqWord i 1 {
+    True => 0x44;
+    False => ^ eqWord i 2 {
+        True => 0x33;
+        False => ^ eqWord i 3 { True => 0x22; False => 0x11; };
+    };
+};
+Trace = #{ Return : U32 -> Trace; Read : U32 -> Trace -> Trace; Fail : U32 -> Trace -> Trace; };
+run = .reader Trace Trace.Return (&{
+    load = \ (i : U32) (k : U8 -> Trace) -> Trace = Trace.Read i (k (bytes i));
+    fail = \ (code : U32) (k : U32 -> Trace) -> Trace = Trace.Fail code (k 7);
+});
+four = \ (v : U32) -> Trace =
+    Trace.Read 1 (Trace.Read 2 (Trace.Read 3 (Trace.Read 4 (Trace.Return v))));
+short = Trace.Fail 1 (Trace.Return 7);
+unaligned = Trace.Fail 2 (Trace.Return 7);
+expect = Eq Trace;
+saw = Eq.Refl Trace;
+little : expect (run 5 1 0 0) (four 0x1122_3344) = saw (four 0x1122_3344);
+big : expect (run 5 1 1 0) (four 0x4433_2211) = saw (four 0x4433_2211);
+wideOrder : expect (run 5 1 0x8000_0000 0) (four 0x4433_2211) = saw (four 0x4433_2211);
+wideAlignment : expect (run 5 1 2 0x100) unaligned = saw unaligned;
+alignment : expect (run 5 1 0 1) unaligned = saw unaligned;
+bounds : expect (run 4 1 0 1) short = saw short;
+wrap : expect (run 0xffff_ffff 0xffff_fffc 0 0) short = saw short;
+past : expect (run 4 0xffff_ffff 0 0) short = saw short;
+&{ little = little; big = big; alignment = alignment; bounds = bounds; wrap = wrap; past = past; }

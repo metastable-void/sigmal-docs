@@ -1,4 +1,4 @@
-;; The harness registers the linked modules as "ram", "device" and "visit".
+;; The harness registers the linked modules as "ram", "device", "visit", "reader" and "shifts".
 (module $caller
   (import "ram" "store_delta" (func $delta (param i32 i32) (result i32)))
   (import "ram" "memory" (memory 1))
@@ -55,3 +55,31 @@
     (call $observe (i32.const 0) (i32.const 0) (i32.const 0) (i32.const -1) (i32.const 0))))
 (assert_return (invoke $visitor "visit") (i32.const 297) (i32.const 42))
 (assert_return (invoke $visitor "skip") (i32.const -1))
+
+;; The Rust test driver supplies the assertions for these nine bytes.
+(module $decoder
+  (import "reader" "readWord" (func $read (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "reader" "memory" (memory 1))
+  (import "reader" "__indirect_function_table" (table 1 funcref))
+  (elem declare func $fail)
+  (global $p (mut i32) (i32.const 0))
+  (global $slot (mut i32) (i32.const 0))
+  (func $fail (param $state i32) (param $code i32) (result i32)
+    (i32.store (local.get $state)
+      (i32.or (i32.shl (i32.load (local.get $state)) (i32.const 4)) (local.get $code)))
+    (i32.const -1))
+  (func $init
+    (global.set $p (i32.shl (memory.grow (i32.const 1)) (i32.const 16)))
+    (global.set $slot (table.grow (ref.func $fail) (i32.const 1)))
+    (i32.store offset=1 (global.get $p) (i32.const 0x11223344))
+    (i32.store offset=5 (global.get $p) (i32.const -1)))
+  (start $init)
+  (func (export "read") (param $len i32) (param $i i32) (param $order i32) (param $aligned i32)
+      (result i32 i32)
+    (local $state i32)
+    (local.set $state (i32.add (global.get $p) (i32.const 12)))
+    (i32.store (local.get $state) (i32.const 0))
+    (call $read (select (global.get $p) (i32.const 0) (local.get $len))
+      (global.get $slot) (local.get $state)
+      (local.get $len) (local.get $i) (local.get $order) (local.get $aligned))
+    (i32.load (local.get $state))))
