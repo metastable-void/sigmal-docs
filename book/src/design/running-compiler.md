@@ -613,9 +613,11 @@ Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/
 
 ## Building the embedded backends
 
-The optional backend builds on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with X86 and WebAssembly enabled, and matching LLD headers and static archives. Install the static archives listed by `llvm-config-20 --link-static --libnames all`, including Polly if listed. LLD initializes every target in its build. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
+The optional backend builds on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with X86 and WebAssembly enabled, and matching LLD headers and static archives. Install the static archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
 
 Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
+
+LLD normally registers every target in its LLVM build. Sigmal accepts only wasm32 and x86-64 objects, so the private copies of LLD redirect the other registration calls to an empty function. The build also limits the archive search to the two targets, link-time optimization, the option parser and their dependencies. Even one shared C++ function can bring in a whole backend. In one musl build, the linker pulled in SPIR-V to get a `std::string` destructor. The build now checks that the bundled backend contains exactly the X86 and WebAssembly target registrations.
 
 ```sh
 cargo build --locked --offline --release --workspace --all-features
@@ -1207,7 +1209,7 @@ Both sources produce the same LLVM IR. The host and guest compare the linked Was
 
 ## Booting a Rust kernel in QEMU
 
-The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 192 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
+The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
 
 ```sh
 sh compiler/check-guest.sh
@@ -1252,7 +1254,7 @@ The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compi
 After the checks pass, the script saves the kernel in the bare target’s release directory. With Cargo’s default target directory, run this command to see the guest log again.
 
 ```sh
-qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
+qemu-system-x86_64 -accel tcg -cpu max -m 128M -smp 1 \
     -nodefaults -nic none -display none -no-reboot \
     -kernel target/x86_64-unknown-none/release/sigmal-kernel \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
@@ -1262,7 +1264,9 @@ The kernel signals success with the value `42`. QEMU’s debug exit device retur
 
 ### What the kernel supplies
 
-The Rust compiler and caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
+The build script supplies the same RAM size to QEMU and the guest. It reserves a 28 MiB window for anonymous mappings and leaves 4 MiB above it. The heap grows from the end of the image up to the window. The linker rejects an image that leaves no room for the heap. The test reports the image size, peak heap and mapping use, and stack use for the actual run.
+
+The compiler’s Rust code and its Rust caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
 
 GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` or `getpwuid_r`. The guest has no shared libraries or user database. The test covers the compilation and linking paths above. It does not exercise plugin loading or user lookups.
 

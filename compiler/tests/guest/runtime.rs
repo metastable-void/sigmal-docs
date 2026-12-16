@@ -5,9 +5,8 @@ use crate::{exit, write};
 use core::arch::asm;
 
 const PAGE: usize = 4096;
-const RAM: usize = 192 << 20;
-const MAP_START: usize = 150 << 20;
-const MAP_END: usize = 178 << 20;
+include!(concat!(env!("WIRE_OBJECTS"), "/memory.rs"));
+const MAP_END: usize = RAM - (4 << 20);
 const TABLES: usize = RAM / (512 * PAGE);
 
 unsafe extern "C" {

@@ -386,7 +386,7 @@ The guest ran the libraries’ Linux-targeted runtimes against its own service i
 | Peak combined heap-break growth and active anonymous mappings, from process-style startup to exit | 2,306,048 bytes |
 | Extent of the application stack touched, measured against a fill pattern after the run | 19,880 bytes |
 
-The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The [Rust kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) measures the compiler with its frontend and both interfaces on a small Sigmal program. That test also links a second object. Larger programs still need measurements.
+The allocation figure excludes the loaded image, zero-initialized static storage, page tables, and stacks. The stack measurement covers the application stack on which LLVM and LLD ran. The boot code and service calls used separate stacks. These figures describe the two small IR inputs and this build of the libraries. The [Rust kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) now runs the compiler frontend and both interfaces on Sigmal programs and proofs. It [limits target registration](running-compiler.md#building-the-embedded-backends) to X86 and WebAssembly and reports the image size, peak allocations and stack use on each run. The table above records the earlier test with two IR inputs.
 
 ## Including only the Wasm target
 

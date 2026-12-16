@@ -36,6 +36,10 @@
 LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
 
+// LLD normally asks LLVM to register every compiled-in target.
+// Only its private calls for unsupported targets are redirected here.
+extern "C" void sigmal_lld_skip_target() {}
+
 namespace {
 // Serialize calls through this adapter because LLD uses a process-wide
 // context and can install an LLVM fatal error handler.

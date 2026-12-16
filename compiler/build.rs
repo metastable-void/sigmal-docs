@@ -76,6 +76,33 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
 
     let cxx = env::var_os("CXX").unwrap_or_else(|| "c++".into());
+    // The registration functions in llvm-c/Target.h have signature void(void).
+    // Keep the registrations for the two architectures the adapter accepts.
+    let targets = config_value(&config, "--targets-built");
+    let supported = ["X86", "WebAssembly"];
+    for arch in supported {
+        assert!(
+            targets.split_whitespace().any(|t| t == arch),
+            "LLVM lacks {arch}"
+        );
+    }
+    let mut registrations = std::collections::BTreeMap::new();
+    let parts = [
+        "TargetInfo",
+        "Target",
+        "TargetMC",
+        "AsmPrinter",
+        "AsmParser",
+    ];
+    for arch in targets.split_whitespace() {
+        for part in parts {
+            registrations.insert(
+                format!("LLVMInitialize{arch}{part}"),
+                supported.contains(&arch),
+            );
+        }
+    }
+
     let mut compile = Command::new(&cxx);
     if config_value(&config, "--has-rtti") == "NO" {
         compile.arg("-fno-rtti");
@@ -95,6 +122,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", input.display());
         let original = undefined_symbols(&bin, &input);
         let mut objcopy = Command::new(bin.join("llvm-objcopy"));
+        for (symbol, &enabled) in &registrations {
+            if !enabled && original.lines().any(|line| line == symbol) {
+                objcopy.arg(format!("--redefine-sym={symbol}=sigmal_lld_skip_target"));
+            }
+        }
         for (symbol, hook, drivers) in HOOKS {
             let required = drivers.contains(&driver);
             assert_eq!(
@@ -110,6 +142,16 @@ fn main() {
         let patched = out.join(archive);
         run(objcopy.arg(&input).arg(&patched));
         let references = undefined_symbols(&bin, &patched);
+        for name in references
+            .lines()
+            .filter(|s| s.starts_with("LLVMInitialize"))
+        {
+            assert_eq!(
+                registrations.get(name),
+                Some(&true),
+                "unexpected registration {name} in {driver}"
+            );
+        }
         for (symbol, hook, drivers) in HOOKS {
             assert!(
                 !references.lines().any(|line| line == *symbol)
@@ -120,11 +162,24 @@ fn main() {
         }
     }
 
-    // LLD initializes every configured LLVM target. Resolve the archive cycle
-    // here so downstream Rust and C callers need no LLVM installation.
+    // Resolve the archive cycle here so downstream Rust and C callers
+    // need no LLVM installation.
     let libdir = PathBuf::from(config_value(&config, "--libdir"));
-    let components = stdout(Command::new(&config).args(["--link-static", "--libnames", "all"]));
-    let system = stdout(Command::new(&config).args(["--link-static", "--system-libs", "all"]));
+    // An unrelated archive can supply a C++ template before libstdc++
+    // and pull in its entire target. Ask for the two targets, LLVM's LTO
+    // implementation and the option parser used by the LLD drivers.
+    let libraries = |what: &str| {
+        stdout(Command::new(&config).args([
+            "--link-static",
+            what,
+            "x86",
+            "webassembly",
+            "lto",
+            "option",
+        ]))
+    };
+    let components = libraries("--libnames");
+    let system = libraries("--system-libs");
     let mut link = Command::new(&cxx);
     // Resolve COMDAT duplicates before localizing. Otherwise the final link
     // could discard a private definition in favor of a caller's C++ template.
@@ -179,6 +234,22 @@ fn main() {
             "combined.o",
             "backend.o",
         ]));
+    let definitions = stdout(Command::new(bin.join("llvm-nm")).current_dir(&out).args([
+        "--defined-only",
+        "--just-symbol-name",
+        "backend.o",
+    ]));
+    let mut registered: Vec<_> = definitions
+        .lines()
+        .filter_map(|f| f.strip_prefix("LLVMInitialize")?.strip_suffix("TargetInfo"))
+        .collect();
+    registered.sort_unstable();
+    assert_eq!(
+        registered,
+        ["WebAssembly", "X86"],
+        "unexpected embedded LLVM targets"
+    );
+
     let symbols = stdout(Command::new(bin.join("llvm-nm")).current_dir(&out).args([
         "--extern-only",
         "--format=posix",

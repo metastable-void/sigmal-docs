@@ -19,6 +19,14 @@ guest=compiler/tests/guest
 host=x86_64-unknown-linux-gnu
 bare=x86_64-unknown-none
 
+# The heap ends where the 28 MiB mapping window begins. Leave 4 MiB above it.
+ram_mib=128
+map_start=$(((ram_mib - 32) * 1024 * 1024))
+printf 'const RAM: usize = %s << 20;\nconst MAP_START: usize = %s;\n' \
+    "$ram_mib" "$map_start" > "$work/memory.rs"
+printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the mapping window")\n' \
+    "$map_start" > "$work/check.ld"
+
 # Build the static CLI separately so the two hosts can compare results.
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features cli,llvm --bin sigmalc
@@ -44,7 +52,7 @@ ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_c
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
     -c "$guest/caller.c" -o "$work/caller.o"
 "$cc" -static -no-pie -s -Wl,--gc-sections -o "$work/kernel" \
-    "$work/boot.o" "$work/caller.o" "$work/private.o" "$work/backend.o" -lm
+    "$work/boot.o" "$work/caller.o" "$work/private.o" "$work/backend.o" -lm "$work/check.ld"
 for image in "$work/kernel" "$cli"; do
     readelf -ld "$image" > "$work/headers"
     if grep -E 'INTERP|NEEDED' "$work/headers"; then
@@ -56,7 +64,7 @@ wc -c "$work/kernel"
 
 status=0
 # FAILED(2026-12-17): Debug output at 0x510 and 0x511 -> shadowed QEMU fw_cfg and stalled boot. Now: use 0x540 through 0x543 for the machine examples.
-timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
+timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -nodefaults -nic none -display none -no-reboot -kernel "$work/kernel" \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon "file:$work/log" \
     -chardev "file,id=wasm,path=$work/add.wasm" -device isa-debugcon,iobase=0xe8,chardev=wasm \
