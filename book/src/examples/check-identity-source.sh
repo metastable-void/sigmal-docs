@@ -555,6 +555,84 @@ read_record badFunction bad-function.sigmal
 read_record computedFirst computed-first.sigmal
 read_record selfArgument self-argument.sigmal
 read_record extraLiteral extra-literal.sigmal
+# A bare reference carries the original field's type through local bindings.
+alias=$examples/field-alias.sigmal
+sed 's/^api : [^=]*=/api =/' "$alias" > no-expected.sigmal
+cat > through-copy.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+pass = \ (x : &{}) -> &{} = x;
+r : &{ T : $ { 0 }; i : T; n : T; U : $ { 0 }; y : T; } = &{
+    i = &{};
+    n = i;
+    U = &{};
+    y = n;
+    T = f (pass y);
+};
+r.i
+SIGMAL
+cat > alias-gap.sigmal <<'SIGMAL'
+f = \ (x : &{}) (y : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; n : T; U : $ { 0 }; } = &{
+    i = &{};
+    n = i;
+    U = &{};
+    T = f n i;
+};
+r.i
+SIGMAL
+cat > explicit-alias.sigmal <<'SIGMAL'
+pass = \ (x : &{}) -> &{} = x;
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; n : T; j : &{}; } = &{ i = &{}; n = i; j = pass n; T = f i; };
+r.i
+SIGMAL
+cat > bad-operator.sigmal <<'SIGMAL'
+c : $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; n : T; } = &{ i = &{}; n = i; T = c n; };
+&{}
+SIGMAL
+cat > clash.sigmal <<'SIGMAL'
+id = \ (x : &{}) -> &{} = x;
+kind = \ (A : $ { 0 }) -> $ { 1 } = $ { 0 };
+r : &{ T : $ { 1 }; i : T; n : T; j : &{}; } = &{ i = &{}; n = i; j = id n; T = kind i; };
+&{}
+SIGMAL
+cat > alias-conflict.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+r : &{ T : $ { 0 }; i : T; n : $ { 0 }; } = &{
+    i = &{};
+    n = i;
+    T = f n;
+};
+&{}
+SIGMAL
+cat > unrelated.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{};
+v : &{} = &{};
+r : &{ T : $ { 0 }; i : T; n : T; } = &{ i = &{}; n = v; T = f n; };
+r.i
+SIGMAL
+cat > alias-projection.sigmal <<'SIGMAL'
+f = \ (x : &{}) -> $ { 0 } = &{ value : &{}; };
+r : &{ T : $ { 0 }; i : T; n : &{}; } = &{ i = &{ value = &{}; }; n = i.value; T = f n; };
+r.n
+SIGMAL
+cat > named-head.sigmal <<'SIGMAL'
+f = \ (t : $ { 0 }) (x : t) -> $ { 0 } = t;
+r : &{ T : $ { 0 }; i : T; U : $ { 0 }; n : T; } = &{ i = &{}; U = &{}; n = i; T = f U n; };
+r.i
+SIGMAL
+record_case interfaceAlias "$alias" accepted '(C.U 0)'
+record_case throughCopy through-copy.sigmal accepted emptyType
+record_case aliasGap alias-gap.sigmal accepted emptyType
+record_case explicitAlias explicit-alias.sigmal accepted emptyType
+read_record noExpected no-expected.sigmal
+read_record badOperator bad-operator.sigmal
+read_record clash clash.sigmal
+read_record aliasConflict alias-conflict.sigmal
+read_record unrelated unrelated.sigmal
+read_record aliasProjection alias-projection.sigmal
+read_record namedHead named-head.sigmal
 # The inferred type of r.i must expose a record before the second lookup.
 projected=$examples/selector-projection.sigmal
 sed 's/^r\.i\.X$/r.i.other/' "$projected" > selector-absent.sigmal
@@ -687,6 +765,27 @@ cat >> SourceRun.agda <<'AGDA'
 
   discarded-argument : check 8 extraLiteral emptyType ≡ invalid
   discarded-argument = refl
+
+  no-expected : check 8 noExpected (C.U 0) ≡ invalid
+  no-expected = refl
+
+  bad-operator : check 8 badOperator emptyType ≡ invalid
+  bad-operator = refl
+
+  alias-before-direct : check 8 clash emptyType ≡ invalid
+  alias-before-direct = refl
+
+  wrong-alias-type : check 8 aliasConflict emptyType ≡ invalid
+  wrong-alias-type = refl
+
+  unrelated-local : check 8 unrelated emptyType ≡ unavailable
+  unrelated-local = refl
+
+  alias-projection : check 8 aliasProjection emptyType ≡ unavailable
+  alias-projection = refl
+
+  named-head : check 8 namedHead emptyType ≡ unavailable
+  named-head = refl
 
   -- The same reduction budget applies before both successful and failed lookups.
   before-row : check 4 computedRow (C.U 0) ≡ ready pending

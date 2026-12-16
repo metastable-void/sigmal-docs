@@ -1106,7 +1106,7 @@ A call can constrain `i` even when it appears inside another call. In [this unit
 
 The argument of `pass` must have type `&{}`, so `i` is the empty record **value**. Once the replay binds `i`, it can check `pass i` and the second argument of `f`. The call to `f` returns the empty record **type**, so the supplied `i` checks at `T`. An extra field in the second argument would fail even though `f` ignores that argument.
 
-The [source replay](../../examples/RecordSource.agda) searches later initializers in written order. Within a call it visits the function before the argument. It looks for the resolved binding of `i` as a whole argument and uses the first function expression it can reconstruct in the scope just before `i`.
+The [source replay](../../examples/RecordSource.agda) searches later initializers in written order. Within a call it visits the function before the argument. It looks for `i` or [one of its local aliases](#when-a-call-uses-an-alias) as a whole argument and uses the first function expression it can reconstruct in the scope just before `i`.
 
 | Later expression | What supplies the domain of `i`? |
 | --- | --- |
@@ -1121,7 +1121,21 @@ If the selected expression cannot have a function type in the earlier scope, the
 
 The replay checks every initializer in written order and then checks the completed record. Two incompatible calls fail in either order. A function that accepts `i` but returns the wrong type for `T` also fails, even when the program ignores `r`. [Source tests](../../examples/check-identity-source.sh)
 
-The search stops at binders and at the fields of an inline literal. In `f i &{}` it can use the domain of `f`. In `f &{} i` it would first have to elaborate the literal to recover the domain of `f &{}`. It also cannot yet follow an intervening definition such as `n = i; T = f n;`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
+#### When a call uses an alias
+
+An interface can use the same type for both input and output. In [this example](../../examples/field-alias.sigmal), the call to `kindOf` mentions only `Output`. It still tells the checker how to read `Input = &{}`.
+
+```sigmal
+{{#include ../../examples/field-alias.sigmal}}
+```
+
+The parameter of `kindOf` requires `Output : $ { 0 }`. Since `Output = Input`, the initializer of `Input` must supply a type. The call returns `$ { 0 }`, which is the required `kind` of both fields. Remove the annotation on `api` and `Input` finishes first as an empty record value. The call then fails.
+
+The [replay](../../examples/RecordSource.agda) tracks the binding of the field it is checking. It adds a later binding only when its entire initializer is a reference to a tracked binding. With `n = i; m = n; T = f m;`, the domain of `f` therefore constrains `i`. An unrelated field between those bindings leaves the chain intact. A projection such as `n = i.value;` can have a different type from `i` and adds no alias.
+
+The [proof](../../examples/InitializerScope.agda) gives the original binding and each tracked reference a common type. A domain required at any one of them must agree with that type by conversion. The replay keeps each local definition and checks the corresponding field against the declared type. The separate [ownership check](../owned-fields.md#borrowing-in-a-record-initializer) accounts for each use in written order.
+
+The search stops at binders and at the fields of an inline literal. In `f i &{}` it can use the domain of `f`. In `f &{} i` it would first have to elaborate the literal to recover the domain of `f &{}`. Likewise, in `U = &{}; n = i; T = f U n;` the replay can follow `n` to `i`, but `U` is still out of scope before `i`. If no other call supplies a domain, the replay reports `unavailable` and leaves the program undecided. The [general rule](syntax.md#when-several-initializers-share-a-type) propagates constraints across all the affected initializers.
 
 #### Projecting through a computed field type
 

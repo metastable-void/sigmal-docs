@@ -1,0 +1,7 @@
+kindOf = \ (A : $ { 0 }) -> $ { 1 } = $ { 0 };
+api : &{ kind : $ { 1 }; Input : kind; Output : kind; } = &{
+    Input = &{};
+    Output = Input;
+    kind = kindOf Output;
+};
+api.Input

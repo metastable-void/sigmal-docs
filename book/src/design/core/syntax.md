@@ -427,6 +427,8 @@ Suppose a record expects `x : A` and `chooseByte : U8 -> $ { 0 }` always returns
 
 In `A = chooseByte (pass x)`, the parameter of `pass` constrains `x`. The parameter of `chooseByte` constrains the result of `pass`. The [source replay](kernel-records.md#when-a-later-call-needs-the-current-field) uses this distinction to choose between the empty record type and its value.
 
+Suppose the expected record also includes `copy : A`. In `&{ x = 7; copy = x; A = chooseByte copy; }`, the [reference to `x`](kernel-records.md#when-a-call-uses-an-alias) gives `copy` the same type as `x`. The call therefore requires `7` to check as a byte. The emitted term binds `x`, `copy` and `A` in that order.
+
 The argument type alone cannot justify the record. If the function instead returns `Nat`, the expected field type reduces to `Nat` and the supplied byte fails the check. An opaque function with the same signature leaves the required conversion unproved. With the original `chooseByte`, replacing `7` with `300` fails the range check for `U8`.
 
 Use the expected record's field constraints before choosing defaults for initializer holes. The following compile unit assumes `Nat` and `U8` are in scope. [Source fixture](../../examples/record-initializers.sigmal)

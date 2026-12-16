@@ -2,7 +2,7 @@
 
 module RecordSource where
 
-open import Agda.Builtin.Bool using (true; false)
+open import Agda.Builtin.Bool using (Bool; true; false)
 open import Agda.Builtin.Maybe using (Maybe; just; nothing)
 open import Agda.Builtin.Nat using (_+_; _==_)
 open import Agda.Builtin.String using (String)
@@ -10,7 +10,6 @@ open import Agda.Builtin.Sigma using (Σ; _,_)
 open import RawTerms true public hiding (end; _▹_)
 import RawTerms true as Raw
 open import RawTyping true using (Context; local; param)
-open import RawEquality true using (natEq)
 open import RawChecking true using (yes; no; incomplete)
 open import NestedChecking using (module Run)
 open import RecordHeads using (sort; recordType)
@@ -169,6 +168,19 @@ expectedRow b g (just A) with Run.formationOf b g (Run.infer b g A)
 ...   | incomplete _ = unfinished
 ...   | yes (Heads.declaration {R = R} _ _ _) = ready (just R)
 
+-- Each marked index names the current field or a later field bound
+-- directly to one of its names. Only a bare reference adds a name.
+Aliases = Nat → Bool
+
+current : Aliases
+current zero = true
+current (suc _) = false
+
+extend : Aliases → Entry → Aliases
+extend aliases _ (suc j) = aliases j
+extend aliases (build (atom (var j))) zero = aliases j
+extend _ _ zero = false
+
 -- At an argument, the candidate is the function applied to everything
 -- on its left. Nested calls supply their own candidates. A projection
 -- can contain a call, but its receiver is not itself the argument.
@@ -176,24 +188,24 @@ _orElse_ : Result Term → Result Term → Result Term
 unavailable orElse y = y
 x orElse _ = x
 
-search : Partial → Nat → Result Term → Expression → Result Term
-search ρ i f (atom (var j)) with natEq i j
-... | yes _ = f
-... | no _ = unavailable
-search ρ i _ (call fn arg) =
-  search ρ i unavailable fn orElse search ρ i (run prefix ρ fn) arg
-search ρ i _ (projected _ r) = search ρ i unavailable r
-search ρ i _ (supplied fn _) = search ρ i unavailable fn
+search : Partial → Aliases → Result Term → Expression → Result Term
+search ρ aliases f (atom (var j)) with aliases j
+... | true = f
+... | false = unavailable
+search ρ aliases _ (call fn arg) =
+  search ρ aliases unavailable fn orElse search ρ aliases (run prefix ρ fn) arg
+search ρ aliases _ (projected _ r) = search ρ aliases unavailable r
+search ρ aliases _ (supplied fn _) = search ρ aliases unavailable fn
 search _ _ _ _ = unavailable
 
-caller : Partial → Nat → Entry → Result Term
-caller ρ i (build e) = search ρ i unavailable e
+caller : Partial → Aliases → Entry → Result Term
+caller ρ aliases (build e) = search ρ aliases unavailable e
 caller _ _ (inline _) = unavailable
 
-laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Nat → Entries ks → Result Term
-laterDomain b g ρ i end = unavailable
-laterDomain b g ρ i (consEntry v vs) with caller ρ i v
-... | unavailable = laterDomain b g (push unavailable ρ) (suc i) vs
+laterDomain : ∀ {Γ ks} → Nat → Valid Γ → Partial → Aliases → Entries ks → Result Term
+laterDomain b g ρ aliases end = unavailable
+laterDomain b g ρ aliases (consEntry v vs) with caller ρ aliases v
+... | unavailable = laterDomain b g (push unavailable ρ) (extend aliases v) vs
 ... | ready f = nextDomain b g f
 ... | invalid = invalid
 ... | unfinished = unfinished
@@ -205,7 +217,7 @@ expectedField ρ b g row prev k vs = row >>= resolve
     resolve : Maybe Term → Result (Maybe Term)
     resolve nothing = ready nothing
     resolve (just R) with fieldType k (lookupField b g prev 0 vs ρ) (λ i → ready (var (count prev + i))) R
-    ... | unavailable = laterDomain b g (push unavailable ρ) 0 vs >>= λ T → ready (just T)
+    ... | unavailable = laterDomain b g (push unavailable ρ) current vs >>= λ T → ready (just T)
     ... | other = other >>= λ T → ready (just T)
 
 -- Keep one let per initializer. The inferred field types live outside

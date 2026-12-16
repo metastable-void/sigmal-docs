@@ -3,21 +3,21 @@
 module InitializerScope where
 
 open import FamilyConstructors using (Result; ready; unavailable; invalid; _>>=_)
-open import Agda.Builtin.Bool using (true)
+open import Agda.Builtin.Bool using (true; false)
 open import RawTerms true
-open import Agda.Builtin.Sigma using (Σ; _,_; snd)
-open import RawEquality true using (yes; no; incomplete; natEq)
-open import RawConversion true using (both; Empty)
+open import Agda.Builtin.Sigma using (Σ; _,_)
+open import RawEquality true using (yes; no; incomplete)
+open import RawConversion true using (Both; both; Empty)
 open import RecordSource using (Partial; here; push; lift; instantiate; arguments; nextDomain;
-  caller; build; search; Expression; atom; call; projected; supplied; scoped; Nested;
+  Aliases; extend; current; entry; caller; build; inline; search; Expression; atom; call; projected; supplied; scoped; Nested;
   run; prefix; make; argumentAt)
 open import NestedChecking using (module Run; argumentBy; byKey; callParts;
   module Applied; module RecordRules; Typed)
-open import NestedTransport using (weakerD; renameTyped; substitute; initializer)
-open import NestedTyping using (Valid; local✓; _⊢_∶_; unique; productParts; Formed)
+open import NestedTransport using (weakerD; moveEq; renameTyped; substitute; initializer)
+open import NestedTyping using (Valid; local✓; variable′; convert; _⊢_∶_; unique; productParts; Formed)
 open import NestedReduction using (validType)
 open import RawChecking true using (module Model)
-open import RawTyping true using (env; Context; local)
+open import RawTyping true using (env; Context; local; hereD)
 open import RawDefinitions true using (asRenaming; dropRaised)
 
 -- Compare two readings of the same source. The later one may itself
@@ -121,23 +121,51 @@ restart {σ = σ} {τ} ok i with σ i | τ i | ok i
     identical : ∀ t {u} → ren (λ j → j) t ≡ u → Restores (ren (λ j → j)) (ready u) (ready t)
     identical t refl = kept t
 
-record Site (Γ Δ : Context) (ρ : Ren) (σ τ : Partial) (i : Nat) : Set where
+-- At the later initializer every marked name has one common type.
+-- A lookup uses this fact only for checking, never for replacing a value.
+Known : Context → Partial → Aliases → Term → Set
+Known Δ τ aliases W = ∀ j {x} → aliases j ≡ true → τ j ≡ ready x → Δ ⊢ x ∶ W
+
+record Site (Γ Δ : Context) (ρ : Ren) (σ τ : Partial) (i : Nat) (aliases : Aliases) : Set where
   pattern
   constructor site
   field
     steps : Later Γ Δ ρ
     slotsOK : RestoresSlots ρ σ τ
-    bound : τ i ≡ ready (var i)
+    W : Term
+    originalAt : Δ ⊢ var i ∶ W
+    known : Known Δ τ aliases W
 
--- The first step skips the current field. Each following step skips
--- one intervening definition and increments the index of the argument.
 first : ∀ {Γ ρ σ τ A v} → RestoresSlots ρ σ τ →
-        Site Γ (local Γ A v) suc (push unavailable σ) (lift inner σ) 0
-first ok = site (more initial) (skip (restart ok)) refl
+        Site Γ (local Γ A v) suc (push unavailable σ) (lift inner σ) 0 current
+first ok = site (more initial) (skip (restart ok)) _ (variable′ hereD)
+  λ { zero _ refl → variable′ hereD ; (suc _) () }
 
-next : ∀ {Γ Δ ρ σ τ i A v} → Site Γ Δ ρ σ τ i →
-       Site Γ (local Δ A v) (λ j → suc (ρ j)) (push unavailable σ) (lift inner τ) (suc i)
-next (site m ok q) = site (more m) (skip ok) (cong (λ x → x >>= λ t → ready (ren suc t)) q)
+-- A new mark requires a bare reference whose reading has the common type.
+reference : ∀ {Δ τ aliases W b v} {d : Valid Δ} → Known Δ τ aliases W →
+            ∀ e exp → extend aliases e 0 ≡ true → entry τ b d e exp ≡ ready v → Δ ⊢ v ∶ W
+reference k (build (atom (var j))) _ = k j
+reference k (build (atom (node _ _))) _ ()
+reference k (build (call _ _)) _ ()
+reference k (build (projected _ _)) _ ()
+reference k (build (supplied _ _)) _ ()
+reference k (build (scoped _)) _ ()
+reference k (inline _) _ ()
+
+next : ∀ {Γ Δ ρ σ τ i aliases A v b} (d : Valid Δ) → Δ ⊢ v ∶ A →
+       Site Γ Δ ρ σ τ i aliases → ∀ e exp → entry τ b d e exp ≡ ready v →
+       Site Γ (local Δ A v) (λ j → suc (ρ j)) (push unavailable σ) (lift inner τ)
+            (suc i) (extend aliases e)
+next {Δ = Δ} {τ = τ} {aliases = aliases} {A} {v} {b} d x (site m ok W src k) e exp eq =
+  site (more m) (skip ok) (ren suc W) (renameTyped weakerD src) after
+  where
+    after : Known (local Δ A v) (lift inner τ) (extend aliases e) (ren suc W)
+    after zero mark refl =
+      convert (variable′ hereD) (renameTyped weakerD (Formed.formation (validType d same)))
+        (moveEq {Δ} {local Δ A v} {suc} {A} {W} weakerD (unique d x same))
+      where same = reference {b = b} {d = d} k e exp mark eq
+    after (suc j) mark q with τ j in lookup | q
+    ... | ready _ | refl = renameTyped weakerD (k j mark lookup)
 
 raise : ∀ {Γ Δ ρ t T} → Later Γ Δ ρ → Γ ⊢ t ∶ T → Δ ⊢ ren ρ t ∶ ren ρ T
 raise {t = t} {T} initial p rewrite unchanged t | unchanged T = p
@@ -205,30 +233,29 @@ restored ok (supply _) = missing
 restored ok scope = missing
 
 -- Every hit in a well-typed reading identifies an actual application.
-module Search {Δ ρ σ τ} (i : Nat) (h : Term)
-              (ok : RestoresSlots ρ σ τ) (bound : τ i ≡ ready (var i)) where
-  Hit = Typed Δ (App (ren ρ h) (var i))
+module Search {Δ ρ σ τ W} (aliases : Aliases) (h : Term)
+              (ok : RestoresSlots ρ σ τ) (known : Known Δ τ aliases W) where
+  Hit = Σ Term (λ x → Both (Δ ⊢ x ∶ W) (Typed Δ (App (ren ρ h) x)))
 
   -- Only an immediate argument can use the enclosing function.
   Parent : Term → Result Term → Set
-  Parent t f = t ≡ var i → f ≡ ready h → Hit
+  Parent t f = Δ ⊢ t ∶ W → f ≡ ready h → Hit
 
   none : ∀ {t} → Parent t unavailable
   none _ ()
 
   use : ∀ {f x T e} → Shape τ e f → Δ ⊢ App f x ∶ T → Parent x (run prefix σ e)
-  use {e = e} shape p refl eq with run prefix σ e | restored ok shape | eq
+  use {e = e} shape p atW eq with run prefix σ e | restored ok shape | eq
   ... | _ | missing | ()
-  ... | _ | kept _ | refl = _ , p
+  ... | _ | kept _ | refl = _ , both atW (_ , p)
 
   found : ∀ {e t f T} → Shape τ e t → Δ ⊢ t ∶ T → Parent t f →
-          search σ i f e ≡ ready h → Hit
-  found (leaf {var j} eq) p parent hit with natEq i j | hit
-  ... | no _ | ()
-  ... | yes refl | e with sym eq ∙ bound
-  ...   | refl = parent refl e
+          search σ aliases f e ≡ ready h → Hit
+  found (leaf {var j} eq) p parent hit with aliases j in mark | hit
+  ... | false | ()
+  ... | true | e = parent (known j mark eq) e
   found (leaf {node _ _} _) _ _ ()
-  found (apply {e} l r) p _ hit with search σ i unavailable e in left | hit
+  found (apply {e} l r) p _ hit with search σ aliases unavailable e in left | hit
   ... | unavailable | other = found r (Applied.operand′ (callParts p)) (use l p) other
   ... | ready _ | refl = found l (Applied.operator (callParts p)) none left
   found (project′ rec) p _ hit with RecordRules.receiver p
@@ -237,21 +264,22 @@ module Search {Δ ρ σ τ} (i : Nat) (h : Term)
   found scope _ _ ()
 
 -- These two results cover the two conclusive answers from nextDomain.
-caller-domain : ∀ {Γ Δ ρ σ τ b i e t h A T} (g : Valid Γ) → Valid Δ →
-                Site Γ Δ ρ σ τ i → Shape τ e t →
-                caller σ i (build e) ≡ ready h → nextDomain b g h ≡ ready A →
+caller-domain : ∀ {Γ Δ ρ σ τ b i aliases e t h A T} (g : Valid Γ) → Valid Δ →
+                Site Γ Δ ρ σ τ i aliases → Shape τ e t →
+                caller σ aliases (build e) ≡ ready h → nextDomain b g h ≡ ready A →
                 Δ ⊢ t ∶ T → Δ ⊢ var i ∶ ren ρ A
-caller-domain {Δ = Δ} {b = b} {i} {h = h} g d (site m ok bound) shape hit q typing =
-  forced {b = b} {f = h} g d m q (snd (S.found shape typing S.none hit))
-  where module S = Search {Δ} i h ok bound
+caller-domain {Δ = Δ} {b = b} {aliases = aliases} {h = h} g d (site m ok W src known) shape hit q typing
+  with Search.found {Δ} aliases h ok known shape typing (Search.none {Δ} aliases h ok known) hit
+... | x , both atW (_ , p) =
+  convert src (Formed.formation (validType d arg)) (unique d atW arg)
+  where arg = forced {b = b} {f = h} g d m q p
 
-caller-invalid : ∀ {Γ Δ ρ σ τ b i e t h T} (g : Valid Γ) → Valid Δ →
-                 Site Γ Δ ρ σ τ i → Shape τ e t →
-                 caller σ i (build e) ≡ ready h → nextDomain b g h ≡ invalid →
+caller-invalid : ∀ {Γ Δ ρ σ τ b i aliases e t h T} (g : Valid Γ) → Valid Δ →
+                 Site Γ Δ ρ σ τ i aliases → Shape τ e t →
+                 caller σ aliases (build e) ≡ ready h → nextDomain b g h ≡ invalid →
                  Δ ⊢ t ∶ T → Empty
-caller-invalid {Δ = Δ} {b = b} {i} {h = h} g d (site m ok bound) shape hit q typing
+caller-invalid {Δ = Δ} {b = b} {aliases = aliases} {h = h} g d (site m ok W src known) shape hit q typing
   with Run.functionOf b g (Run.infer b g h) | q
-... | no refute | refl = refute (lower {f = h} m d (Applied.operator (callParts p)))
-  where
-    module S = Search {Δ} i h ok bound
-    p = snd (S.found shape typing S.none hit)
+     | Search.found {Δ} aliases h ok known shape typing (Search.none {Δ} aliases h ok known) hit
+... | no refute | refl | _ , both _ (_ , p) =
+  refute (lower {f = h} m d (Applied.operator (callParts p)))
