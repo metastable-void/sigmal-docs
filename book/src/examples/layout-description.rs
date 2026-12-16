@@ -23,10 +23,20 @@ type Leaf = (String, bool, u64, u64, u64, u64);
 const MAX_BYTES: u64 = u64::MAX / 8;
 const ARRAY_ALLOWANCE: u64 = 4096;
 
-/// Validates `[kind, size, align, members]` and lists its leaves.
-fn record(
-    item: &Item, base: u64, room: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool, left: &mut u64,
-) -> Checked<u64> {
+/// A record paused while we check one member, including all its leaves.
+struct Fields<'a> {
+    rest: std::slice::Iter<'a, Item>,
+    keys: Vec<&'a str>,
+    union: bool,
+    base: u64,
+    size: u64,
+    high: u64,
+    first: usize,
+    prefix: usize,
+    before: Option<usize>,
+}
+
+fn fields(item: &Item, base: u64, room: u64, first: usize, prefix: usize) -> Checked<Fields<'_>> {
     let [Uint(kind @ (0 | 1)), Uint(size), Uint(align), members] = list(item)? else {
         return Err("record expected".into());
     };
@@ -36,59 +46,132 @@ fn record(
     if *size > room {
         return Err("record ends past its enclosing object".into());
     }
-    let mut high = 0;
-    let (mut keys, first) = (Vec::new(), leaves.len());
-    for member in list(members)? {
-        let [Text(key), Uint(offset), rep] = list(member)? else { return Err("member expected".into()) };
-        if keys.contains(&key) {
-            return Err("duplicate member key".into());
-        }
-        keys.push(key);
-        let before = leaves.len();
-        if leaves[first..].iter().any(|l| l.4 == 8) {
-            return Err("a member follows the flexible array".into());
-        }
-        let room = size.checked_sub(*offset).ok_or("member ends past its record")?;
-        let name = format!("{path}{key}");
-        if let [Uint(8), Uint(stride), element] = list(rep)? {
-            if *kind == 1 || !path.is_empty() {
-                return Err("a flexible array ends a top-level struct".into());
-            }
-            if *offset < high {
-                return Err("flexible array overlaps an earlier member".into());
-            }
-            check_element(element, *stride, &name, big, left)?;
-            leaves.push((name, false, (base + offset) * 8, 0, 8, *stride));
-            continue;
-        }
-        let length = representation(rep, base + offset, room, &name, leaves, big, left)?;
-        if length > room {
-            return Err(format!("member {key} ends past its record"));
-        }
-        high = high.max(offset + length);
-        // Struct members occupy disjoint bits. Union members may share them.
-        let (earlier, new) = leaves[first..].split_at(before - first);
-        if *kind == 0 && new.iter().any(|n| earlier.iter().any(|e| n.2 < e.2 + e.3 && e.2 < n.2 + n.3)) {
-            return Err(format!("member {key} overlaps an earlier member"));
-        }
-    }
-    Ok(*size)
+    Ok(Fields {
+        rest: list(members)?.iter(), keys: Vec::new(), union: *kind == 1,
+        base, size: *size, high: 0, first, prefix, before: None,
+    })
 }
 
-// A flexible or empty array has no in-place element to validate.
-fn check_element(element: &Item, stride: u64, path: &str, big: bool, left: &mut u64) -> Checked<()> {
-    if stride > MAX_BYTES {
-        return Err("stride exceeds the fixture's bit range, check incomplete".into());
-    }
-    if representation(element, 0, stride, path, &mut Vec::new(), big, left)? > stride {
-        return Err("array element exceeds its stride".into());
-    }
-    Ok(())
+enum Step<'a> {
+    Next(Fields<'a>),
+    Elements { element: &'a Item, base: u64, stride: u64, index: u64, count: u64, prefix: usize },
+    Discard(usize),
 }
 
-/// Returns the size in bytes that the representation occupies from its offset.
-fn representation(
-    item: &Item, base: u64, room: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool, left: &mut u64,
+/// Walk one member or array element at a time, keeping a single path to the current leaf.
+fn record(top: &Item, big: bool) -> Checked<Vec<Leaf>> {
+    use Step::*;
+    let mut pending = vec![Next(fields(top, 0, MAX_BYTES, 0, 0)?)];
+    let mut leaves: Vec<Leaf> = Vec::new();
+    let mut path = String::new();
+    let mut left = ARRAY_ALLOWANCE;
+    while let Some(step) = pending.pop() {
+        let (element, base, stride) = match step {
+            Next(mut record) => {
+                // All leaves of the previous member are now present. A union may overlap.
+                if let Some(before) = record.before {
+                    let (earlier, new) = leaves[record.first..].split_at(before - record.first);
+                    if !record.union && new.iter().any(|n| earlier.iter().any(|e| n.2 < e.2 + e.3 && e.2 < n.2 + n.3)) {
+                        let key = record.keys.last().unwrap();
+                        return Err(format!("member {key} overlaps an earlier member"));
+                    }
+                }
+                let Some(member) = record.rest.next() else { continue };
+                let [Text(key), Uint(offset), rep] = list(member)? else { return Err("member expected".into()) };
+                if record.keys.contains(&key.as_str()) {
+                    return Err("duplicate member key".into());
+                }
+                record.keys.push(key);
+                if leaves[record.first..].last().is_some_and(|l| l.4 == 8) {
+                    return Err("a member follows the flexible array".into());
+                }
+                let room = record.size.checked_sub(*offset).ok_or("member ends past its record")?;
+                let base = record.base + offset;
+                path.truncate(record.prefix);
+                path += key;
+                if let [Uint(8), Uint(stride), element] = list(rep)? {
+                    if record.union || record.prefix != 0 {
+                        return Err("a flexible array ends a top-level struct".into());
+                    }
+                    if *offset < record.high {
+                        return Err("flexible array overlaps an earlier member".into());
+                    }
+                    leaves.push((path.clone(), false, base * 8, 0, 8, *stride));
+                    record.before = None;
+                    pending.push(Next(record));
+                    pending.push(Discard(leaves.len()));
+                    (element, 0, *stride)
+                } else {
+                    record.before = Some(leaves.len());
+                    let (length, child) = representation(rep, base, room, &mut path, &mut leaves, big, &mut left)?;
+                    if length > room {
+                        return Err(format!("member {key} ends past its record"));
+                    }
+                    record.high = record.high.max(offset + length);
+                    pending.push(Next(record));
+                    pending.extend(child);
+                    continue;
+                }
+            }
+            Elements { element, base, stride, index, count, prefix } => {
+                if count == 0 {
+                    pending.push(Discard(leaves.len()));
+                    (element, 0, stride)
+                } else {
+                    path.truncate(prefix);
+                    path += &format!("[{index}]");
+                    if index + 1 < count {
+                        pending.push(Elements { element, base, stride, index: index + 1, count, prefix });
+                    }
+                    (element, base + index * stride, stride)
+                }
+            }
+            Discard(start) => {
+                // Empty and flexible arrays have no in-place element.
+                leaves.truncate(start);
+                continue;
+            }
+        };
+        if stride > MAX_BYTES {
+            return Err("stride exceeds the fixture's bit range, check incomplete".into());
+        }
+        let (length, child) = representation(element, base, stride, &mut path, &mut leaves, big, &mut left)?;
+        if length > stride {
+            return Err("array element exceeds its stride".into());
+        }
+        pending.extend(child);
+    }
+    Ok(leaves)
+}
+
+/// The head gives the size in bytes. Return any members or elements still to check.
+fn representation<'a>(
+    item: &'a Item, base: u64, room: u64, path: &mut String, leaves: &mut Vec<Leaf>, big: bool, left: &mut u64,
+) -> Checked<(u64, Option<Step<'a>>)> {
+    let item = match list(item)? {
+        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => inner,
+        _ => item,
+    };
+    match list(item)? {
+        [Uint(2), Uint(count), Uint(stride), element] => {
+            let bytes = count.checked_mul(*stride).filter(|n| *n <= room).ok_or("array ends past its record")?;
+            *left = left.checked_sub(*count).ok_or("array expansion limit, check incomplete")?;
+            Ok((bytes, Some(Step::Elements {
+                element, base, stride: *stride, index: 0, count: *count, prefix: path.len(),
+            })))
+        }
+        [Uint(3), inner] => {
+            path.push('.');
+            let nested = fields(inner, base, room, leaves.len(), path.len())?;
+            Ok((nested.size, Some(Step::Next(nested))))
+        }
+        [Uint(8), ..] => Err("a flexible array must be a direct member".into()),
+        _ => Ok((scalar(item, base, room, path, leaves, big)?, None)),
+    }
+}
+
+fn scalar(
+    item: &Item, base: u64, room: u64, path: &str, leaves: &mut Vec<Leaf>, big: bool,
 ) -> Checked<u64> {
     match list(item)? {
         [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] => {
@@ -119,24 +202,6 @@ fn representation(
             leaves.push((path.into(), *signed == 1, base * 8 + first, *width, 1, 0));
             Ok(*span)
         }
-        [Uint(2), Uint(count), Uint(stride), element] => {
-            let bytes = count.checked_mul(*stride).filter(|n| *n <= room).ok_or("array ends past its record")?;
-            if *count == 0 {
-                check_element(element, *stride, path, big, left)?;
-            }
-            *left = left.checked_sub(*count).ok_or("array expansion limit, check incomplete")?;
-            for i in 0..*count {
-                let size = representation(element, base + i * stride, *stride, &format!("{path}[{i}]"), leaves, big, left)?;
-                if size > *stride {
-                    return Err("array element exceeds its stride".into());
-                }
-            }
-            Ok(bytes)
-        }
-        [Uint(3), inner] => record(inner, base, room, &format!("{path}."), leaves, big, left),
-        [Uint(8), ..] => Err("a flexible array must be a direct member".into()),
-        // A volatile scalar keeps the placement of the scalar it wraps.
-        [Uint(6), inner] if matches!(list(inner)?, [Uint(0 | 1 | 4 | 5), ..]) => representation(inner, base, room, path, leaves, big, left),
         _ => Err("unknown representation".into()),
     }
 }
@@ -158,15 +223,16 @@ fn read(bytes: &[u8]) -> Checked<Layout> {
     if magic != "sigmal-layout" {
         return Err("layout header expected".into());
     }
-    let mut leaves = Vec::new();
     // Every nested byte range must fit before we convert its offsets to bits.
     if matches!(list(top)?, [_, Uint(size), ..] if *size > MAX_BYTES) {
         return Err("layout exceeds the fixture's bit range, check incomplete".into());
     }
-    let mut left = ARRAY_ALLOWANCE;
-    let size = record(top, 0, MAX_BYTES, "", &mut leaves, *order == 1, &mut left)?;
+    let leaves = record(top, *order == 1)?;
     let fields = list(top)?;
-    Ok(Layout { target: target.clone(), big: *order == 1, union: fields[0] == Uint(1), size, align: uint(&fields[2])?, leaves })
+    Ok(Layout {
+        target: target.clone(), big: *order == 1, union: fields[0] == Uint(1),
+        size: uint(&fields[1])?, align: uint(&fields[2])?, leaves,
+    })
 }
 
 /// Prints static assertions and one run-time check for a C type with this layout.
@@ -430,6 +496,46 @@ mod tests {
         let at_limit = check(field(MAX_BYTES, MAX_BYTES - 1, byte.clone())).unwrap();
         assert_eq!(at_limit.leaves[0].2, (MAX_BYTES - 1) * 8);
         check(make(0, 8, 4, vec![("tag", 3, byte), ("data", 4, tail(1))])).unwrap();
+    }
+
+    #[test]
+    fn nested_arrays() {
+        // The envelope, record, list of members, member and byte each use one array.
+        let depth = DEPTH_LIMIT - 5;
+        let nested = |count| {
+            let mut rep = int(1, 0);
+            for _ in 0..depth {
+                rep = Array(vec![Uint(2), Uint(count), Uint(1), rep]);
+            }
+            rep
+        };
+        let top = |rep| make(0, 1, 1, vec![("x", 0, rep)]);
+        let layout = check(top(nested(1))).unwrap();
+        assert_eq!(layout.leaves, [(format!("x{}", "[0]".repeat(depth)), false, 0, 8, 0, 0)]);
+        assert!(check(top(nested(0))).unwrap().leaves.is_empty());
+        let extra = Array(vec![Uint(2), Uint(1), Uint(1), nested(1)]);
+        assert!(check(top(extra)).err().unwrap().contains("incomplete"));
+    }
+
+    #[test]
+    fn scratch_elements_do_not_occupy_the_record() {
+        let pair = || Array(vec![Uint(3), make(0, 2, 1, vec![("a", 0, int(1, 0)), ("b", 1, int(1, 0))])]);
+        let empty = Array(vec![Uint(2), Uint(0), Uint(2), pair()]);
+        let tail = Array(vec![Uint(8), Uint(2), pair()]);
+        let top = make(0, 1, 1, vec![("empty", 0, empty), ("tag", 0, int(1, 0)), ("tail", 1, tail)]);
+        assert_eq!(check(top).unwrap().leaves, [
+            ("tag".into(), false, 0, 8, 0, 0),
+            ("tail".into(), false, 8, 0, 8, 2),
+        ]);
+    }
+
+    #[test]
+    fn overlap_in_the_innermost_record() {
+        let mut top = make(0, 1, 1, vec![("a", 0, int(1, 0)), ("b", 0, int(1, 0))]);
+        for _ in 0..(DEPTH_LIMIT - 5) / 4 {
+            top = make(0, 1, 1, vec![("child", 0, Array(vec![Uint(3), top]))]);
+        }
+        assert_eq!(check(top).err().unwrap(), "member b overlaps an earlier member");
     }
 
     #[test]

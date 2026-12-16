@@ -20,59 +20,88 @@ struct Binding {
 }
 
 fn scalar(rep: &Item, wasm: bool) -> Checked<String> {
-    Ok(match list(rep)? {
-        [Uint(0), Uint(bytes @ (4 | 8)), Uint(0 | 1)] if wasm => format!("i{}", bytes * 8),
-        [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] if !wasm => {
-            format!("{}int{}_t", if *signed == 1 { "" } else { "u" }, bytes * 8)
-        }
-        [Uint(4), Uint(8), Uint(constant @ (0 | 1)), pointee] if !wasm => {
-            format!("{}{} *", if *constant == 1 { "const " } else { "" }, scalar(pointee, false)?)
-        }
-        // A binary128 parameter is two 64-bit halves, low half first.
-        [Uint(5), Uint(16)] if wasm => "i64, i64".to_string(),
-        [Uint(10), Uint(16)] if !wasm => "long double".to_string(),
-        [Uint(5), Uint(bytes @ (4 | 8))] if wasm => format!("f{}", bytes * 8),
-        [Uint(5), Uint(bytes @ (4 | 8))] => (if *bytes == 4 { "float" } else { "double" }).to_string(),
-        // shortcut: a record by value holds integer and floating-point members and is
-        // named after them; add nested records and the Wasm lowering with their rules.
-        [Uint(3), record] if !wasm => format!("struct {}", by_value(record)?.0),
-        [Uint(3), _] if wasm => single(rep)?.map_or("i32".to_string(), |scalar| scalar.0),
-        [Uint(9)] if !wasm => "...".to_string(),
-        // A callback is a code address on the native target and a table index in Wasm.
-        [Uint(7), Uint(bytes @ (4 | 8)), takes, gives] if (*bytes == 4) == wasm => {
-            let takes = list(takes)?.iter().map(|p| scalar(p, wasm)).collect::<Checked<Vec<_>>>()?;
-            let gives = scalar(gives, wasm)?;
-            if takes.iter().any(|t| t == "...") {
-                return Err("a callback takes fixed parameters here".into());
+    enum Step<'a> {
+        Type(&'a Item),
+        Pointer(bool),
+        Callback(usize),
+    }
+    use Step::*;
+    let mut pending = vec![Type(rep)];
+    let mut types: Vec<String> = Vec::new();
+    while let Some(step) = pending.pop() {
+        let ty = match step {
+            Pointer(constant) => {
+                let pointee = types.pop().unwrap();
+                format!("{}{pointee} *", if constant { "const " } else { "" })
             }
-            if wasm { "i32".to_string() } else { format!("{gives} (*)({})", if takes.is_empty() { "void".into() } else { takes.join(", ") }) }
-        }
-        _ => return Err("representation outside the target's calling convention".into()),
-    })
+            Callback(start) => {
+                let gives = types.pop().unwrap();
+                let takes = types.split_off(start);
+                if wasm { "i32".to_string() } else {
+                    format!("{gives} (*)({})", if takes.is_empty() { "void".into() } else { takes.join(", ") })
+                }
+            }
+            Type(rep) => match list(rep)? {
+                [Uint(0), Uint(bytes @ (4 | 8)), Uint(0 | 1)] if wasm => format!("i{}", bytes * 8),
+                [Uint(0), Uint(bytes @ (1 | 2 | 4 | 8)), Uint(signed @ (0 | 1))] if !wasm => {
+                    format!("{}int{}_t", if *signed == 1 { "" } else { "u" }, bytes * 8)
+                }
+                [Uint(4), Uint(8), Uint(constant @ (0 | 1)), pointee] if !wasm => {
+                    pending.extend([Pointer(*constant == 1), Type(pointee)]);
+                    continue;
+                }
+                // A binary128 parameter is two 64-bit halves, low half first.
+                [Uint(5), Uint(16)] if wasm => "i64, i64".to_string(),
+                [Uint(10), Uint(16)] if !wasm => "long double".to_string(),
+                [Uint(5), Uint(bytes @ (4 | 8))] if wasm => format!("f{}", bytes * 8),
+                [Uint(5), Uint(bytes @ (4 | 8))] => (if *bytes == 4 { "float" } else { "double" }).to_string(),
+                // shortcut: a record by value holds integer and floating-point members and is
+                // named after them; add nested records and the Wasm lowering with their rules.
+                [Uint(3), record] if !wasm => format!("struct {}", by_value(record)?.0),
+                [Uint(3), _] if wasm => single(rep)?.map_or("i32".to_string(), |scalar| scalar.0),
+                [Uint(9)] => return Err("an ellipsis belongs in the outer parameter list".into()),
+                // A callback is a code address on the native target and a table index in Wasm.
+                [Uint(7), Uint(bytes @ (4 | 8)), takes, gives] if (*bytes == 4) == wasm => {
+                    // Visit parameters and the result even when the callback lowers to a table index.
+                    pending.extend([Callback(types.len()), Type(gives)]);
+                    pending.extend(list(takes)?.iter().rev().map(Type));
+                    continue;
+                }
+                _ => return Err("representation outside the target's calling convention".into()),
+            },
+        };
+        types.push(ty);
+    }
+    Ok(types.pop().unwrap())
 }
 
 /// The Wasm value type and size of a record that holds one scalar and nothing else.
 /// Such a record is passed as that scalar. Every other record is passed by address.
-fn single(rep: &Item) -> Checked<Option<(String, u64)>> {
-    Ok(match list(rep)? {
-        [Uint(0), Uint(bytes @ (4 | 8)), _] => Some((format!("i{}", bytes * 8), *bytes)),
-        [Uint(5), Uint(bytes @ (4 | 8))] => Some((format!("f{}", bytes * 8), *bytes)),
-        [Uint(2), Uint(1), _, element] => single(element)?,
-        [Uint(3), record] => {
-            let [Uint(0 | 1), Uint(size), _, members] = list(record)? else { return Err("record expected".into()) };
-            match list(members)? {
-                [member] => match list(member)? {
-                    // An over-aligned member leaves padding, so the record is larger than its scalar.
-                    [Text(_), Uint(0), rep] => single(rep)?.filter(|scalar| scalar.1 == *size),
-                    _ => None,
-                },
-                _ => None,
+fn single(mut rep: &Item) -> Checked<Option<(String, u64)>> {
+    let mut sizes = Vec::new();
+    loop {
+        let scalar = match list(rep)? {
+            [Uint(0), Uint(bytes @ (4 | 8)), _] => (format!("i{}", bytes * 8), *bytes),
+            [Uint(5), Uint(bytes @ (4 | 8))] => (format!("f{}", bytes * 8), *bytes),
+            [Uint(2), Uint(1), _, element] => {
+                rep = element;
+                continue;
             }
-        }
-        // shortcut: narrow integers and bit-fields are refused; add them with a fixture.
-        [Uint(0 | 1), ..] => return Err("this member is not lowered here".into()),
-        _ => None,
-    })
+            [Uint(3), record] => {
+                let [Uint(0 | 1), Uint(size), _, members] = list(record)? else { return Err("record expected".into()) };
+                let [member] = list(members)? else { return Ok(None) };
+                let [Text(_), Uint(0), inner] = list(member)? else { return Ok(None) };
+                sizes.push(*size);
+                rep = inner;
+                continue;
+            }
+            // shortcut: narrow integers and bit-fields are refused; add them with a fixture.
+            [Uint(0 | 1), ..] => return Err("this member is not lowered here".into()),
+            _ => return Ok(None),
+        };
+        // An over-aligned member leaves padding in at least one enclosing record.
+        return Ok(sizes.iter().all(|size| *size == scalar.1).then_some(scalar));
+    }
 }
 
 /// The C name, declaration with layout assertions, and a sample value of a record passed by value.
@@ -141,14 +170,15 @@ fn read(bytes: &[u8]) -> Checked<Binding> {
         let [memory, Uint(start), Uint(length), Uint(1..), Uint(0 | 1), Uint(0 | 1), Uint(0 | 1)] = list(grant)? else {
             return Err("grant expected".into());
         };
-        let parameter = |i: &u64| parameters.get(*i as usize).ok_or("a grant names a missing parameter");
-        let is_pointer = matches!(list(parameter(start)?)?, [Uint(4), ..]);
-        if matches!(list(parameter(length)?)?, [Uint(4), ..]) {
+        let parameter = |i: &u64| usize::try_from(*i).ok().and_then(|i| parameters.get(i))
+            .ok_or("a grant names a missing parameter");
+        let start = list(parameter(start)?)?;
+        if !matches!(list(parameter(length)?)?, [Uint(0), ..]) {
             return Err("a grant length is not an integer".into());
         }
-        memories.push(match (list(memory)?, is_pointer) {
-            ([Uint(0)], true) => None,
-            ([Uint(1), Text(memory)], false) if wasm => Some(memory.clone()),
+        memories.push(match (list(memory)?, start) {
+            ([Uint(0)], [Uint(4), ..]) => None,
+            ([Uint(1), Text(memory)], [Uint(0), ..]) if wasm => Some(memory.clone()),
             _ => return Err("a grant's memory does not match its start parameter".into()),
         });
     }
@@ -197,7 +227,11 @@ fn checksum(wasm: bool, variant: &str) -> Vec<u8> {
 
 /// A C caller for the export. The prototype comes from the description.
 fn c_caller(b: &Binding, expected: &str) -> Checked<String> {
-    let types = b.parameters.iter().map(|p| scalar(p, false)).collect::<Checked<Vec<_>>>()?;
+    let parameter = |p: &Item| match list(p)? {
+        [Uint(9)] => Ok("...".to_string()),
+        _ => scalar(p, false),
+    };
+    let types = b.parameters.iter().map(parameter).collect::<Checked<Vec<_>>>()?;
     let (mut declarations, mut arguments) = (String::new(), Vec::new());
     for (parameter, ty) in b.parameters.iter().zip(&types) {
         arguments.push(match (list(parameter)?, ty.as_str()) {
@@ -463,7 +497,7 @@ fn main() {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, binding_positions_wasm))]
 mod tests {
     use super::*;
 
@@ -532,6 +566,79 @@ mod tests {
         let at = wide.windows(2).position(|w| w == [7, 4]).unwrap();
         wide[at + 1] = 8;
         assert!(read(&wide).err().unwrap().contains("calling convention"));
+    }
+
+    #[cfg_attr(test, test)]
+    #[cfg_attr(binding_positions_wasm, no_mangle)]
+    fn grant_positions() {
+        let grant = |i, j| Array(vec![Array(vec![Uint(1), Text("memory".into())]),
+            Uint(i), Uint(j), Uint(1), Uint(0), Uint(0), Uint(1)]);
+        let good = grant(0, 1);
+        patched(true, &good, &good).unwrap();
+        for bad in [grant(1 << 32, 1), grant(0, (1 << 32) + 1)] {
+            let error = patched(true, &good, &bad).err().unwrap();
+            assert_eq!(error, "a grant names a missing parameter");
+        }
+        let pair = |a, b| Array(vec![a, b]);
+        let args = pair(int(4), int(4));
+        let float = Array(vec![Uint(5), Uint(4)]);
+        let start = patched(true, &args, &pair(float.clone(), int(4)));
+        assert!(start.err().unwrap().contains("does not match"));
+        let length = patched(true, &args, &pair(int(4), float));
+        assert!(length.err().unwrap().contains("not an integer"));
+    }
+
+    #[test]
+    fn ellipsis_is_not_a_type() {
+        let dots = || Array(vec![Uint(9)]);
+        for result in [
+            dots(),
+            Array(vec![Uint(4), Uint(8), Uint(0), dots()]),
+            Array(vec![Uint(7), Uint(8), Array(vec![int(4)]), dots()]),
+            Array(vec![Uint(7), Uint(8), Array(vec![int(4), dots()]), int(4)]),
+        ] {
+            assert!(patched(false, &int(4), &result).err().unwrap().contains("ellipsis"));
+        }
+    }
+
+    #[test]
+    fn nested_representations() {
+        // Each callback adds one array for its type and one for its parameter list.
+        let mut ty = int(4);
+        for _ in 0..(DEPTH_LIMIT - 2) / 2 {
+            ty = Array(vec![Uint(7), Uint(8), Array(vec![ty]), int(4)]);
+        }
+        let b = patched(false, &int(4), &ty).unwrap();
+        assert_eq!(scalar(&b.result, false).unwrap().matches("(*)").count(), (DEPTH_LIMIT - 2) / 2);
+
+        let mut pointer = int(4);
+        let mut callback = int(4);
+        for _ in 0..DEPTH_LIMIT - 2 {
+            pointer = Array(vec![Uint(4), Uint(8), Uint(0), pointer]);
+            callback = Array(vec![Uint(7), Uint(4), Array(vec![]), callback]);
+        }
+        assert_eq!(scalar(&pointer, false).unwrap().matches('*').count(), DEPTH_LIMIT - 2);
+        assert_eq!(scalar(&callback, true).unwrap(), "i32");
+
+        let mut rep = int(8);
+        for _ in 0..DEPTH_LIMIT - 1 {
+            rep = Array(vec![Uint(2), Uint(1), Uint(8), rep]);
+        }
+        assert_eq!(single(&rep).unwrap(), Some(("i64".into(), 8)));
+    }
+
+    #[test]
+    fn padding_does_not_hide_an_unsupported_member() {
+        let wrap = |size, ty| {
+            let field = Array(vec![Text("x".into()), Uint(0), ty]);
+            Array(vec![Uint(3), Array(vec![Uint(0), Uint(size), Uint(4), Array(vec![field])])])
+        };
+        let mut rep = int(2);
+        for _ in 0..(DEPTH_LIMIT - 5) / 4 {
+            rep = wrap(4, rep);
+        }
+        assert_eq!(single(&wrap(8, rep)).unwrap_err(), "this member is not lowered here");
+        assert_eq!(single(&wrap(8, wrap(4, int(4)))).unwrap(), None);
     }
 
     #[test]

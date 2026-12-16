@@ -13,6 +13,12 @@ rustc --edition=2021 -Dwarnings --test "$examples/read-checksum.rs" -o check-sou
 rustc --edition=2021 -Dwarnings "$examples/read-checksum.rs" -o translate
 rustc --edition=2021 -Dwarnings --test "$examples/binding-description.rs" -o check-binding
 ./check-binding
+
+# A 32-bit reader must reject grant positions whose low bits name valid parameters.
+rustc --edition=2021 -Dwarnings --cfg binding_positions_wasm --target wasm32-unknown-unknown \
+    -C opt-level=s -C panic=abort "$examples/binding-description.rs" -o binding.wasm
+[ "$(wasm-interp binding.wasm --run-export=grant_positions)" = 'grant_positions() =>' ]
+
 rustc --edition=2021 -Dwarnings "$examples/binding-description.rs" -o binding-description
 cp "$examples/checksum.sigmal" sum.sigmal
 sed 's/wrapAdd acc (widen byte)/wrapAdd (wrapAdd acc acc) (widen byte)/; s/step 0 input/step 1 input/' sum.sigmal > twice.sigmal
