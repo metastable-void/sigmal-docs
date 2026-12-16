@@ -570,7 +570,23 @@ Run `target/release/sigmalc wasm32-ir first bytes < book/src/examples/first-nonz
 
 This transformation runs during code generation. It leaves kernel conversion and the checked proof unchanged. The compiler can evaluate both alternatives because the supported operations are pure and defined on all their inputs. The byte load remains inside the loop.
 
-Each intermediate type must be independent of the value being replaced. For example, if one branch needs a byte and the other needs a word, a second match on the same condition could supply an argument with the right dependent type. The checker can accept such a program. The current backend rejects that export because applying the same argument in both branches would be ill-typed. It can still compile a call whose condition reduces during checking. Repeatedly moving an operation into both arms can also exhaust the request’s step or node budget.
+## Choosing a value and its reader together
+
+The [packet example](../examples/read-packet.sigmal) chooses a type, an item of that type and a function that can read the item. The expression `p.read p.item` checks because both fields refer to `p.A`. A byte reader in the word branch would fail during checking.
+
+```sigmal
+{{#include ../examples/read-packet.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir readPacket 1 < book/src/examples/read-packet.sigmal
+```
+
+For inputs below 512, the reader widens the low byte. The low byte of 298 is 42. Starting at 512, the reader adds one to the full word, wrapping to zero at 4294967295. The generated function compares the input with 512 and selects between two `U32` results. It needs no runtime representation of `p.A`.
+
+The emitter follows the choice of reader into each branch. Within that branch it can use the same decision for the item, even if a later application exposes a second match on a definitionally equal condition. If the condition itself reads a selected value, the emitter resolves that choice first.
+
+The emitter tracks which decisions each result used. Both readers can reuse a computation that depends only on `x`. A result that assumes `p.A` is `U8` stays in the byte branch. Only the supported scalar operations can reach the output. Nested choices can still exhaust the request’s step or node budget.
 
 ## Booting a Rust kernel in QEMU
 
@@ -584,15 +600,15 @@ The kernel first checks the [proof about defaults](#checking-a-choice-after-an-i
 
 The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust links three implementations of `addTwo` and compares their bytes. The third implementation [interprets two requests](#interpreting-two-requests) using a pure handler. A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
-The kernel calls the x86-64 version of `addTwo` itself. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds the export in the ELF dynamic symbol table, copies the function to its own page and removes write access before the first call.
+The kernel calls two x86-64 functions it just compiled. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls [`readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
-This test relies on a trusted function with the C signature `uint32_t addTwo(uint32_t)`. Its machine code occupies one section and needs no other code, data or relocations. Even a function without relocations can refer to data in another section, so the section checks alone cannot justify moving a function. The read-only page guards this copy against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
+Both trusted functions take and return a single `uint32_t` using the C calling convention. Each occupies one code section and needs no other code, data or relocations. The test rejects extra code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native example.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
 The kernel also checks the [round-trip proof for the two-byte codec](option-wire.md#running-the-reference-compiler). In a second copy, changing the tag for `Some` to 2 must fail at that constructor’s proof arm. The kernel compiles the original encoder and decoder from Sigmal and links them with C objects supplied in the boot image. The host compiles those objects before starting QEMU. Both the native and Wasm callers exercise the guest’s linked code on every pair of bytes.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all eight guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all ten guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the vector implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -605,7 +621,7 @@ qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
 ```
 
-The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the eight output files on the host as well.
+The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the ten output files on the host as well.
 
 ### What the kernel supplies
 

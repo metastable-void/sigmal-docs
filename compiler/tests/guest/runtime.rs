@@ -49,19 +49,23 @@ unsafe fn set_page(address: usize, value: usize) {
     }
 }
 
-// The boot CPU installs this trusted integer leaf once. Check the page
+// The boot CPU installs each trusted integer leaf once. Check the page
 // before writing so a second call reports a failure instead of faulting.
-pub unsafe fn install_add_two(code: &[u8]) -> unsafe extern "C" fn(u32) -> u32 {
+pub unsafe fn install_leaf(slot: usize, code: &[u8]) -> unsafe extern "C" fn(u32) -> u32 {
     #[repr(align(4096))]
     struct Code([u8; PAGE]);
-    static mut CODE: Code = Code([0; PAGE]);
+    static mut CODE: [Code; 2] = [const { Code([0; PAGE]) }; 2];
     assert!(!code.is_empty() && code.len() <= PAGE);
     unsafe {
-        let p = (&raw mut CODE.0).cast::<u8>();
+        let p = (&raw mut CODE[slot].0).cast::<u8>();
         assert_eq!(entry(p as usize).read_volatile() & 3, 3);
         core::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
         p.add(code.len()).write_bytes(0xcc, PAGE - code.len()); // INT3 padding
         set_page(p as usize, p as usize | 1);
+        assert_eq!(entry(p as usize).read_volatile() & 3, 1);
+        let cr0: usize;
+        asm!("mov {}, cr0", out(reg) cr0);
+        assert_ne!(cr0 & (1 << 16), 0); // Supervisor writes respect read-only pages.
         core::mem::transmute::<*mut u8, unsafe extern "C" fn(u32) -> u32>(p)
     }
 }

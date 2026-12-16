@@ -263,6 +263,11 @@ pub extern "C" fn main() -> i32 {
     let error = compiler.check(bad).unwrap_err();
     assert_eq!(error.kind, sigmal::ErrorKind::Invalid);
     assert_eq!(&bad[error.span], b"Eq.Refl Out (ok (some b))");
+    let packet = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/read-packet.sigmal"
+        ))
+        .unwrap();
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = mapped.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
@@ -279,10 +284,18 @@ pub extern "C" fn main() -> i32 {
             )
         };
         assert_eq!(ok, 1);
+        let reader = packet.link("readPacket", 1, target).unwrap();
         if target == Target::X86_64 {
-            // All three units reduce to a leaf U32 -> U32 with no imports.
-            unsafe { native::check(&bytes) };
+            // Each image contains a trusted U32 -> U32 leaf with no imports.
+            unsafe { native::check(&bytes, &reader) };
             write(0xe9, b"Native addTwo(40) returned 42 in the guest\n");
+            write(
+                0xe9,
+                b"Native readPacket(298) returned 42 and both widths passed\n",
+            );
+            write(0xea, &reader);
+        } else {
+            write(0xeb, &reader);
         }
         write(port, &bytes);
         external(&compiler, target, tag);

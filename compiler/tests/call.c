@@ -3,6 +3,7 @@
 #include <assert.h>
 
 extern uint32_t addTwo(uint32_t);
+extern uint32_t readPacket(uint32_t);
 extern uint32_t compare(uint32_t, uint32_t);
 extern uint32_t append(uint32_t, uint32_t);
 extern uint32_t complexReal(uint32_t, uint32_t, uint32_t, uint32_t);
@@ -14,6 +15,9 @@ int main(void) {
     assert(append(4, 2) == 42);
     assert(append(0, 2) == 2);
     assert(append(UINT32_MAX, 2) == UINT32_MAX - 7);
+    for (uint32_t x = 0; x < 1024; ++x)
+        assert(readPacket(x) == (x < 512 ? (uint8_t)x : x + 1));
+    assert(readPacket(UINT32_MAX) == 0);
     assert(addTwo(40) == 42);
     assert(addTwo(41) == 43);
     assert(addTwo(UINT32_MAX) == 1);

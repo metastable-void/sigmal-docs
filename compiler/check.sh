@@ -190,6 +190,8 @@ EOF
     if [ "$body" = 7 ]; then set -- ignore; else set --; fi
     LD_LIBRARY_PATH=$work "$work/probe" "$@"
 done
+. ./compiler/tests/packet.sh
+check_packet
 src=book/src/examples/compare-words.sigmal
 PATH=/nonexistent "$cli" wasm32 compare 2 < "$src" > "$work/compare.wasm"
 wasm-validate "$work/compare.wasm"
@@ -244,7 +246,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/default-add.sigmal
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
     "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
-    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -o "$work/call"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lpacket -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

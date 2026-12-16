@@ -3,15 +3,15 @@
 use crate::{
     Checked, Diagnostic, Export, Result, Target,
     kernel::{
-        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN,
-        bool_index,
+        BOOL, BYTES, FOLD_BYTES, Id, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN, bool_index,
     },
 };
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     format,
     string::{String, ToString},
     vec,
+    vec::Vec,
 };
 use core::fmt::Write;
 
@@ -62,7 +62,7 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
         };
         let x = k.put(Node::Var)?;
         if index == 0 && import_u32.is_some() {
-            names.insert(x, "%import".into());
+            names.insert(x, (U32, "%import".into()));
         } else {
             let i = index - usize::from(import_u32.is_some());
             let symbol = format!("%arg{i}");
@@ -70,7 +70,7 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
                 ir.push_str(", ");
             }
             write!(&mut ir, "i32 {symbol}").unwrap();
-            names.insert(x, symbol);
+            names.insert(x, (U32, symbol));
         }
         ty = k.replace(result, var, x, 0)?;
         value = k.apply(value, x, 0)?;
@@ -92,119 +92,247 @@ pub fn llvm_ir(unit: &Checked, export: Export<'_>) -> Result<String> {
     Ok(ir)
 }
 
+// A scalar term can have different values under different choices.
+// Inputs stay fixed across every branch.
+type Scope = Option<usize>;
+type Slot = (Scope, Id);
+
+struct Operand {
+    ty: Id,
+    name: String,
+    facts: BTreeSet<usize>,
+}
+
+struct Assumption {
+    parent: Scope,
+    subject: Id,
+    arm: bool,
+}
+
+impl Assumption {
+    fn lookup(
+        k: &mut Kernel,
+        path: &[Self],
+        mut scope: Scope,
+        test: Id,
+    ) -> Result<Option<(bool, Scope)>> {
+        while let Some(i) = scope {
+            let fact = &path[i];
+            if k.equal(fact.subject, test, 0)? {
+                return Ok(Some((fact.arm, scope)));
+            }
+            scope = fact.parent;
+        }
+        Ok(None)
+    }
+}
+
 fn emit_value(
     k: &mut Kernel,
     value: Id,
-    mut names: BTreeMap<Id, String>,
+    inputs: BTreeMap<Id, (Id, String)>,
     ir: &mut String,
 ) -> Result<String> {
-    // The checked term is a DAG. Emit a shared operation once, after its inputs.
     enum Task {
         Visit,
+        Alias(Id, Scope),
         Cast(&'static str, Id, &'static str),
         Binary(Op, Id, Id),
-        Select(Choice),
+        Select(Id, Slot, Slot),
     }
     use Task::*;
-    let mut stack = vec![(value, Visit)];
-    while let Some((id, task)) = stack.pop() {
-        if names.contains_key(&id) {
+    let mut path = Vec::<Assumption>::new();
+    let mut names: BTreeMap<Slot, Operand> = BTreeMap::new();
+    let mut stack = vec![((None, value), U32, Visit)];
+    let mut next = 0;
+    let mut register = || {
+        let reg = format!("%v{next}");
+        next += 1;
+        reg
+    };
+    while let Some((slot @ (scope, id), ty, task)) = stack.pop() {
+        let mut lookup = |(mut scope, id): Slot| -> Result<Option<&Operand>> {
+            loop {
+                k.step(0)?;
+                if let Some(value) = names.get(&(scope, id)) {
+                    return Ok(Some(value));
+                }
+                let Some(i) = scope else { return Ok(None) };
+                scope = path[i].parent;
+            }
+        };
+        if let Some(actual) = lookup(slot)? {
+            if actual.ty != ty {
+                return Err(Diagnostic::unsupported(
+                    "inconsistent runtime operand width",
+                ));
+            }
             continue;
         }
-        k.step(0)?;
-        let operand = match task {
+        let mut facts = BTreeSet::new();
+        let mut read = |key| -> Result<&str> {
+            let operand = lookup(key)?.unwrap();
+            facts.extend(&operand.facts);
+            Ok(&operand.name)
+        };
+        let name = match task {
             Visit => match *k.get(id) {
-                Node::Word(n) => n.to_string(),
-                Node::Byte(n) => n.to_string(),
-                Node::Constructor(BOOL, i) if i == bool_index(false) => "false".into(),
-                Node::Constructor(BOOL, i) if i == bool_index(true) => "true".into(),
-                Node::App(WIDEN, x) => {
-                    stack.extend([(id, Cast("zext i8", x, "i32")), (x, Visit)]);
+                Node::Var => {
+                    let Some((_, name)) = inputs.get(&id).filter(|(t, _)| *t == ty) else {
+                        return Err(Diagnostic::unsupported("expected a matching scalar input"));
+                    };
+                    name.clone()
+                }
+                Node::Word(n) if ty == U32 => n.to_string(),
+                Node::Byte(n) if ty == U8 => n.to_string(),
+                Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(false) => {
+                    "false".into()
+                }
+                Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(true) => "true".into(),
+                Node::App(WIDEN, x) if ty == U32 => {
+                    stack.extend([
+                        (slot, ty, Cast("zext i8", x, "i32")),
+                        ((scope, x), U8, Visit),
+                    ]);
                     continue;
                 }
-                Node::App(LOW_BYTE, x) => {
-                    stack.extend([(id, Cast("trunc i32", x, "i8")), (x, Visit)]);
+                Node::App(LOW_BYTE, x) if ty == U8 => {
+                    stack.extend([
+                        (slot, ty, Cast("trunc i32", x, "i8")),
+                        ((scope, x), U32, Visit),
+                    ]);
                     continue;
                 }
-                Node::Binary(op, a, b) => {
-                    stack.extend([(id, Binary(op, a, b)), (b, Visit), (a, Visit)]);
+                Node::Binary(op, a, b) if ty == op.result() => {
+                    stack.extend([
+                        (slot, ty, Binary(op, a, b)),
+                        ((scope, b), U32, Visit),
+                        ((scope, a), U32, Visit),
+                    ]);
                     continue;
                 }
                 _ => {
-                    let choice = Choice::lower(k, id)?;
-                    let Choice {
-                        subject, yes, no, ..
-                    } = choice;
+                    let mut choice = Choice::find(k, id)?;
+                    if choice.yes != choice.no && (choice.id != id || scope.is_some()) {
+                        choice = choice.innermost(k)?;
+                    }
+                    let test = choice.subject;
+                    // Identical arms need no assumption. Splitting here
+                    // would duplicate the rest of a shared computation.
+                    let known = if choice.yes == choice.no {
+                        Some((true, None))
+                    } else {
+                        Assumption::lookup(k, &path, scope, test)?
+                    };
+                    if let Some((arm, fact)) = known {
+                        let selected = choice.reduce(k, id, arm)?;
+                        stack.extend([
+                            (slot, ty, Alias(selected, fact)),
+                            ((scope, selected), ty, Visit),
+                        ]);
+                        continue;
+                    }
+                    let mut branch = |arm| -> Result<Slot> {
+                        let value = choice.reduce(k, id, arm)?;
+                        if choice.id == id {
+                            // A direct scalar select can share both arms'
+                            // computations with the surrounding expression.
+                            return Ok((scope, value));
+                        }
+                        path.push(Assumption {
+                            parent: scope,
+                            subject: test,
+                            arm,
+                        });
+                        Ok((Some(path.len() - 1), value))
+                    };
+                    let yes = branch(true)?;
+                    let no = branch(false)?;
                     stack.extend([
-                        (id, Select(choice)),
-                        (no, Visit),
-                        (yes, Visit),
-                        (subject, Visit),
+                        (slot, ty, Select(test, yes, no)),
+                        (no, ty, Visit),
+                        (yes, ty, Visit),
+                        ((scope, test), BOOL, Visit),
                     ]);
                     continue;
                 }
             },
+            Alias(other, fact) => {
+                let name = read((scope, other))?.to_string();
+                facts.extend(fact);
+                name
+            }
             Cast(op, arg, ty) => {
-                let reg = format!("%v{}", names.len());
-                writeln!(ir, "  {reg} = {op} {} to {ty}", names[&arg]).unwrap();
+                let reg = register();
+                writeln!(ir, "  {reg} = {op} {} to {ty}", read((scope, arg))?).unwrap();
                 reg
             }
-            Binary(op, a, b) => instruction(ir, &names, op, a, b),
-            Select(Choice {
-                subject,
-                yes,
-                no,
-                ty,
-            }) => {
+            Binary(op, a, b) => {
+                let reg = register();
+                let op = instruction(op);
+                writeln!(
+                    ir,
+                    "  {reg} = {op} i32 {}, {}",
+                    read((scope, a))?,
+                    read((scope, b))?
+                )
+                .unwrap();
+                reg
+            }
+            Select(subject, yes, no) => {
                 // All supported instructions are pure and defined for every input.
                 let ty = match ty {
                     BOOL => "i1",
                     U8 => "i8",
                     U32 => "i32",
-                    _ => {
-                        return Err(Diagnostic::unsupported(
-                            "a runtime selection must yield Bool, U8 or U32",
-                        ));
-                    }
+                    _ => unreachable!(),
                 };
-                let reg = format!("%v{}", names.len());
+                let reg = register();
                 writeln!(
                     ir,
                     "  {reg} = select i1 {}, {ty} {}, {ty} {}",
-                    names[&subject], names[&yes], names[&no]
+                    read((scope, subject))?,
+                    read(yes)?,
+                    read(no)?
                 )
                 .unwrap();
                 reg
             }
         };
-        names.insert(id, operand);
+        // A select discharges the facts introduced by its branches. All
+        // remaining facts are ancestors, numbered from oldest to newest.
+        // Share the result below the last decision it actually used.
+        facts.retain(|&i| Some(i) <= scope);
+        for _ in &facts {
+            k.step(0)?;
+        }
+        let key = (facts.last().copied(), id);
+        names.insert(key, Operand { ty, name, facts });
     }
-    Ok(names.remove(&value).unwrap())
+    Ok(names.remove(&(None, value)).unwrap().name)
 }
 
 // Follow the receiver of a stuck application, projection or match to
-// the Bool that picks its value. Replay the same uses in both arms in the
-// private emission arena. This optimization has no role in conversion.
+// the Bool that picks its value. Only the emission arena sees the split.
 struct Choice {
+    id: Id,
     subject: Id,
     yes: Id,
     no: Id,
-    ty: Id,
 }
 
 impl Choice {
-    fn lower(k: &mut Kernel, mut id: Id) -> Result<Self> {
-        let mut uses = vec![];
-        let (subject, motive, yes, no) = loop {
+    fn find(k: &mut Kernel, mut id: Id) -> Result<Self> {
+        loop {
             k.step(0)?;
-            let receiver = match *k.get(id) {
+            id = match *k.get(id) {
                 Node::Cases { subject, ref elim } if elim.family == BOOL => {
-                    break (
+                    return Ok(Self {
+                        id,
                         subject,
-                        elim.motive,
-                        elim.arms[bool_index(true)],
-                        elim.arms[bool_index(false)],
-                    );
+                        yes: elim.arms[bool_index(true)],
+                        no: elim.arms[bool_index(false)],
+                    });
                 }
                 Node::App(f, _) => f,
                 Node::Projection(obj, _) => obj,
@@ -215,80 +343,52 @@ impl Choice {
                     ));
                 }
             };
-            uses.push(id);
-            id = receiver;
-        };
-
-        // A fresh value tests independence even when the actual condition
-        // also appears elsewhere in the motive or in a subsequent argument.
-        let fresh = k.put(Node::Var)?;
-        let ty = k.apply_motive(
-            motive,
-            Item {
-                ty: BOOL,
-                value: fresh,
-            },
-            0,
-        )?;
-        let mut choice = Self {
-            subject,
-            yes,
-            no,
-            ty,
-        };
-        for usage in uses.into_iter().rev() {
-            k.step(0)?;
-            if k.mentions(choice.ty, fresh)? {
-                return Err(Diagnostic::unsupported(
-                    "runtime choice has a dependent intermediate type",
-                ));
-            }
-            match k.get(usage).clone() {
-                Node::App(_, arg) => {
-                    let Node::Pi { var, result, .. } = *k.get(choice.ty) else {
-                        return Err(Diagnostic::unsupported("expected a callable choice"));
-                    };
-                    choice.ty = k.replace(result, var, arg, 0)?;
-                    choice.map(|f| k.apply(f, arg, 0))?;
-                }
-                Node::Projection(_, key) => {
-                    let Node::Row(row) = k.get(choice.ty).clone() else {
-                        return Err(Diagnostic::unsupported("expected a record choice"));
-                    };
-                    choice.ty = k.field_type(&row, fresh, &key, 0)?;
-                    choice.map(|r| k.project(r, &key))?;
-                }
-                Node::Cases { elim, .. } => {
-                    choice.ty = k.apply_motive(
-                        elim.motive,
-                        Item {
-                            ty: choice.ty,
-                            value: fresh,
-                        },
-                        0,
-                    )?;
-                    choice.map(|value| k.cases(value, elim.clone(), 0))?;
-                }
-                _ => unreachable!(),
-            }
         }
-        Ok(choice)
     }
 
-    fn map(&mut self, mut f: impl FnMut(Id) -> Result<Id>) -> Result<()> {
-        let yes = f(self.yes)?;
-        self.no = if self.yes == self.no {
-            yes
-        } else {
-            f(self.no)?
-        };
-        self.yes = yes;
-        Ok(())
+    // Keep every assumption free of choices. A comparison on a selected
+    // word may equal a previous test only after selecting that word.
+    // Follow scalar operands, never an unapplied function body.
+    fn innermost(mut self, k: &mut Kernel) -> Result<Self> {
+        let mut seen = BTreeSet::new();
+        let mut work = vec![self.subject];
+        while let Some(id) = work.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            k.step(0)?;
+            match *k.get(id) {
+                Node::Var | Node::Word(_) | Node::Byte(_) => {}
+                Node::Binary(_, a, b) => work.extend([b, a]),
+                Node::App(WIDEN | LOW_BYTE, x) => work.push(x),
+                _ => {
+                    self = Self::find(k, id)?;
+                    work.clear();
+                    work.push(self.subject);
+                }
+            }
+        }
+        Ok(self)
+    }
+
+    fn reduce(&self, k: &mut Kernel, root: Id, arm: bool) -> Result<Id> {
+        let value = if arm { self.yes } else { self.no };
+        // Apply a selected function directly so both arms keep the
+        // original argument DAG. A rewrite could rebuild all of it.
+        if self.id == root {
+            return Ok(value);
+        }
+        if let Node::App(f, x) = *k.get(root)
+            && f == self.id
+        {
+            return k.apply(value, x, 0);
+        }
+        k.replace(root, self.id, value, 0)
     }
 }
 
-fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: Id) -> String {
-    let op = match op {
+fn instruction(op: Op) -> &'static str {
+    match op {
         Op::Add => "add",
         Op::Sub => "sub",
         Op::Mul => "mul",
@@ -297,10 +397,7 @@ fn instruction(ir: &mut String, names: &BTreeMap<Id, String>, op: Op, a: Id, b: 
         Op::Xor => "xor",
         Op::Eq => "icmp eq",
         Op::Lt => "icmp ult",
-    };
-    let register = format!("%v{}", names.len());
-    writeln!(ir, "  {register} = {op} i32 {}, {}", names[&a], names[&b]).unwrap();
-    register
+    }
 }
 
 // Run a single borrowed read action. The checker never dereferences a pointer.
@@ -338,7 +435,7 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, target: Target) -> Result<String
     let acc = k.put(Node::Var)?;
     let byte = k.put(Node::Var)?;
     let value = k.specialize(step, &[acc, byte], 0)?;
-    let names = BTreeMap::from([(acc, "%acc".into()), (byte, "%byte".into())]);
+    let names = BTreeMap::from([(acc, (U32, "%acc".into())), (byte, (U8, "%byte".into()))]);
     let mut body = String::new();
     let next = emit_value(&mut k, value, names, &mut body)?;
     let size = match target {

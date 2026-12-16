@@ -60,6 +60,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m 192M -smp 1 \
     -chardev "file,id=sumelf,path=$work/libchecksum.so" -device isa-debugcon,iobase=0xe3,chardev=sumelf \
     -chardev "file,id=opts,path=$work/guest-option.wasm" -device isa-debugcon,iobase=0xe2,chardev=opts \
     -chardev "file,id=optelf,path=$work/guest-option.so" -device isa-debugcon,iobase=0xe1,chardev=optelf \
+    -chardev "file,id=packetwasm,path=$work/guest-packet.wasm" -device isa-debugcon,iobase=0xeb,chardev=packetwasm \
+    -chardev "file,id=packetelf,path=$work/guest-packet.so" -device isa-debugcon,iobase=0xea,chardev=packetelf \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -70,6 +72,12 @@ grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
 grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
+grep -Fxq 'Native readPacket(298) returned 42 and both widths passed' "$work/log"
+. ./compiler/tests/packet.sh
+check_packet
+cmp "$work/libpacket.so" "$work/guest-packet.so"
+cmp "$work/packet.wasm" "$work/guest-packet.wasm"
+test "$(wasm-interp "$work/guest-packet.wasm" -r readPacket -a i32:298)" = 'readPacket(i32:298) => i32:42'
 
 grep -Fxq 'Rust and C compiled checksum for Wasm and ELF' "$work/log"
 sh book/src/examples/check-checksum.sh --compiler "$cli" "$work/checksum.wasm" "$work/libchecksum.so"
@@ -92,14 +100,18 @@ cmp "$work/wasm32.result" "$work/answer.wasm"
 cmp "$work/x86_64.result" "$work/libanswer.so"
 wasm-validate "$work/answer.wasm"
 test "$(wasm-interp "$work/answer.wasm" -r answer)" = 'answer() => i32:42'
-"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -o "$work/observe" <<'EOF'
+"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -x none "$work/guest-packet.so" -o "$work/observe" <<'EOF'
 #include <stdint.h>
 extern uint32_t addTwo(uint32_t);
 extern uint32_t answer(void);
-int main(void) { return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1; }
+extern uint32_t readPacket(uint32_t);
+int main(void) {
+    return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1 ||
+           readPacket(298) != 42 || readPacket(512) != 513 || readPacket(UINT32_MAX) != 0;
+}
 EOF
 LD_LIBRARY_PATH=$work "$work/observe"
-echo 'Guest Wasm and ELF match the static CLI. Both answer() and addTwo(40) return 42. The three-byte checksum is 314.'
+echo 'Guest Wasm and ELF match the static CLI. answer(), addTwo(40) and readPacket(298) return 42. The three-byte checksum is 314.'
 image=$target_dir/$bare/release/sigmal-kernel
 mv "$work/kernel" "$image"
 printf 'Verified kernel image at %s\n' "$image"

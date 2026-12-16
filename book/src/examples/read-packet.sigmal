@@ -1,0 +1,9 @@
+&{ ... } = .machine;
+Packet = &{ A : $ { 0 }; item : A; read : A -> U32; };
+\ (x : U32) -> U32 = {
+    p : Packet = ^ ltWord x 512 {
+        True => &{ A = U8; item = lowByte x; read = widen; };
+        False => &{ A = U32; item = x; read = wrapAdd 1; };
+    };
+    p.read p.item
+}

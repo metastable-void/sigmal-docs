@@ -48,7 +48,7 @@ choose = \ (x : U32) -> Value = ^ eqWord x 0 {
 }
 
 #[test]
-fn a_dependent_choice_cannot_reuse_an_argument_in_both_arms() {
+fn a_selected_function_receives_the_argument_for_its_own_domain() {
     let src = r"&{ ... } = .machine;
 Bool = .std.core.Bool;
 T = \ (b : Bool) -> $ { 0 } = ^ b { True => U8; False => U32; };
@@ -56,21 +56,195 @@ F = \ (b : Bool) -> $ { 0 } = T b -> U32;
 \ (x : U32) -> U32 = {
     b = eqWord x 0;
     f = ^ b : F { True => widen; False => wrapAdd 1; };
-    arg = ^ b : T { True => 255; False => x; };
+    arg = ^ b : T { True => lowByte x; False => x; };
     f arg
 }";
     let c = Compiler::new();
-    let choice = c.check(src.as_bytes()).unwrap();
-    let err = choice.llvm_ir("choose", 1).unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Unsupported);
-    assert!(err.message.contains("dependent intermediate"), "{err}");
-    for (input, expected) in [(0, 255), (1, 2)] {
+    let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("choose", 1).unwrap();
+    let direct = ir(r"&{ ... } = .machine;
+        \ (x : U32) -> U32 = ^ eqWord x 0 { True => widen (lowByte x); False => wrapAdd 1 x; }");
+    assert_eq!(ir(src), direct);
+    // Equivalent tests can have different slots in the checked term.
+    assert_eq!(ir(&src.replace("arg = ^ b", "arg = ^ eqWord x 0")), direct);
+    let wrong = src.replace("arg = ^ b", "arg = ^ eqWord x 1");
+    assert_eq!(
+        c.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    for (input, expected) in [(0, 0), (1, 2), (u32::MAX, 0)] {
         let applied = format!("{{ {src} }} {input}");
         assert_eq!(
             c.check(applied.as_bytes()).unwrap().as_u32(),
             Some(expected)
         );
     }
+}
+
+#[test]
+fn a_later_application_can_reveal_an_earlier_test() {
+    // Only after choosing get or other and substituting x for y can
+    // the compiler see that the innermost test is the original b.
+    let src = r"&{ ... } = .machine;
+Bool = .std.core.Bool;
+T = \ (b : Bool) -> $ { 0 } = ^ b { True => U8; False => U32; };
+F = \ (b : Bool) -> $ { 0 } = T b -> U32;
+Get = \ (y : U32) -> F (eqWord y 0);
+G = \ (c : Bool) -> $ { 0 } = T c -> Get;
+get = \ (y : U32) -> F (eqWord y 0) = ^ eqWord y 0 : F { True => widen; False => wrapAdd 1; };
+other = \ (y : U32) -> F (eqWord y 0) = ^ eqWord y 0 : F { True => widen; False => wrapAdd 2; };
+\ (x : U32) -> U32 = {
+    b = eqWord x 0;
+    choose = ^ ltWord x 10 { True => get; False => other; };
+    k = ^ b : G {
+        True => \ (_ : U8) -> Get = choose;
+        False => \ (_ : U32) -> Get = choose;
+    };
+    arg = ^ b : T { True => lowByte x; False => x; };
+    k arg x arg
+}";
+    let direct = r"&{ ... } = .machine;
+\ (x : U32) -> U32 = {
+    byte = lowByte x;
+    ^ eqWord x 0 {
+        True => ^ ltWord x 10 { True => widen byte; False => widen byte; };
+        False => ^ ltWord x 10 { True => wrapAdd 1 x; False => wrapAdd 2 x; };
+    }
+}";
+    let c = Compiler::new();
+    let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("choose", 1).unwrap();
+    assert_eq!(ir(src), ir(direct));
+    for (input, expected) in [(0, 0), (1, 2), (10, 12)] {
+        let applied = format!("{{ {src} }} {input}");
+        assert_eq!(
+            c.check(applied.as_bytes()).unwrap().as_u32(),
+            Some(expected)
+        );
+    }
+    let wrong = src.replace("k arg x arg", "k arg (wrapAdd x 1) arg");
+    assert_eq!(
+        c.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn the_condition_can_itself_select_a_comparison_or_an_operand() {
+    let shared = r"&{ ... } = .machine;
+Bool = .std.core.Bool;
+T = \ (b : Bool) -> $ { 0 } = ^ b { True => U8; False => U32; };
+F = \ (b : Bool) -> $ { 0 } = T b -> U32;
+\ (x : U32) -> U32 = {
+    c = ltWord x 512;
+    flag = \ (d : Bool) -> Bool = ^ d { True => Bool.True; False => Bool.False; };
+    pick = \ (d : Bool) -> Bool = ^ flag d { True => eqWord x 298; False => eqWord x 600; };
+";
+    let nested = shared.to_owned()
+        + r"    M = \ (d : Bool) -> $ { 0 } = F (pick d);
+    g = ^ c : M {
+        True => ^ eqWord x 298 : F { True => widen; False => wrapAdd 1; };
+        False => ^ eqWord x 600 : F { True => widen; False => wrapAdd 1; };
+    };
+    arg = ^ pick c : T { True => lowByte x; False => x; };
+    g arg
+}";
+    let reversed = shared.to_owned()
+        + r"    M = \ (d : Bool) -> $ { 0 } = T (pick d);
+    g = ^ pick c : F { True => widen; False => wrapAdd 1; };
+    arg = ^ c : M {
+        True => ^ eqWord x 298 : T { True => lowByte x; False => x; };
+        False => ^ eqWord x 600 : T { True => lowByte x; False => x; };
+    };
+    g arg
+}";
+    let operand = nested
+        .replace(
+            "^ flag d { True => eqWord x 298; False => eqWord x 600; }",
+            "eqWord (^ d { True => x; False => wrapAdd 1 x; }) 298",
+        )
+        .replace("eqWord x 600 : F", "eqWord (wrapAdd 1 x) 298 : F");
+
+    let direct = r"&{ ... } = .machine;
+\ (x : U32) -> U32 = ^ ltWord x 512 {
+    True => ^ eqWord x 298 { True => widen (lowByte x); False => wrapAdd 1 x; };
+    False => ^ eqWord x 600 { True => widen (lowByte x); False => wrapAdd 1 x; };
+}";
+    let c = Compiler::new();
+    let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("choose", 1).unwrap();
+    for src in [&nested, &reversed] {
+        assert_eq!(ir(src), ir(direct));
+        for (input, expected) in [(298, 42), (299, 300), (600, 88), (601, 602)] {
+            let applied = format!("{{ {src} }} {input}");
+            assert_eq!(
+                c.check(applied.as_bytes()).unwrap().as_u32(),
+                Some(expected)
+            );
+        }
+    }
+    assert_eq!(
+        ir(&operand),
+        ir(&direct.replace("eqWord x 600", "eqWord (wrapAdd 1 x) 298"))
+    );
+}
+
+#[test]
+fn a_selected_record_supplies_both_the_item_and_its_reader() {
+    let src = include_str!("../../book/src/examples/read-packet.sigmal");
+    let mut c = Compiler::new();
+    c.add_unit("read", src.as_bytes()).unwrap();
+    let ir = |s: &str| {
+        c.check(s.as_bytes())
+            .unwrap()
+            .llvm_ir("readPacket", 1)
+            .unwrap()
+    };
+    let direct = r"&{ ... } = .machine;
+        \ (x : U32) -> U32 = ^ ltWord x 512 {
+            True => widen (lowByte x);
+            False => wrapAdd 1 x;
+        }";
+    assert_eq!(ir(".read"), ir(direct));
+    for (input, expected) in [(0, 0), (298, 42), (511, 255), (512, 513), (u32::MAX, 0)] {
+        let applied = format!(".read {input}");
+        assert_eq!(
+            c.check(applied.as_bytes()).unwrap().as_u32(),
+            Some(expected)
+        );
+    }
+    for wrong in [
+        src.replace("read = widen", "read = wrapAdd 2"),
+        src.replace("p.read p.item", "p.read x"),
+        src.replace("p.read p.item", "p.read (lowByte x)"),
+    ] {
+        let err = c.check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(!err.span.is_empty());
+    }
+}
+
+#[test]
+fn the_reader_can_capture_an_input_and_unpack_a_pair() {
+    let src = r"&{ ... } = .machine;
+Pair = &{ byte : U8; offset : U32; };
+Packet = &{ A : $ { 0 }; item : A; read : A -> U32; };
+\ (x : U32) -> U32 = {
+    p : Packet = ^ ltWord x 512 {
+        True => &{
+            A = Pair;
+            item = &{ byte = lowByte x; offset = 1; };
+            read = \ (r : Pair) -> U32 = wrapAdd x (wrapAdd r.offset (widen r.byte));
+        };
+        False => &{ A = U32; item = x; read = wrapAdd 1; };
+    };
+    p.read p.item
+}";
+    let direct = r"&{ ... } = .machine;
+        \ (x : U32) -> U32 = ^ ltWord x 512 {
+            True => wrapAdd x (wrapAdd 1 (widen (lowByte x)));
+            False => wrapAdd 1 x;
+        }";
+    let c = Compiler::new();
+    let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("read", 1).unwrap();
+    assert_eq!(ir(src), ir(direct));
 }
 
 #[test]
@@ -89,6 +263,102 @@ fn the_step_can_choose_a_function_before_receiving_the_byte() {
             .unwrap()
     };
     assert_eq!(ir(src), ir(explicit));
+}
+
+#[test]
+fn a_chain_of_shared_functions_stays_within_the_request_budget() {
+    let mut src = String::from(
+        r"&{ ... } = .machine; \ (x : U32) -> U32 = {
+        f0 = wrapAdd 1; ",
+    );
+    for i in 0..20 {
+        src += &format!(
+            "f{} = ^ eqWord x {i} {{ True => f{i}; False => f{i}; }}; ",
+            i + 1
+        );
+    }
+    src += "test = ^ eqWord x 2 { True => eqWord x 0; False => eqWord x 1; };
+            g = ^ test { True => f20; False => f20; }; g x }";
+    let c = Compiler::new();
+    let ir = c
+        .check(src.as_bytes())
+        .unwrap()
+        .llvm_ir("shared", 1)
+        .unwrap();
+    assert_eq!(ir.matches("add i32").count(), 1);
+}
+
+#[test]
+fn joining_an_inner_choice_preserves_the_outer_decision() {
+    let src = r"&{ ... } = .machine;
+\ (x : U32) (y : U32) -> U32 = {
+    b = eqWord x 0;
+    first = ^ b { True => wrapAdd 1; False => wrapAdd 2; };
+    payload : U32 = ^ b { True => 10; False => 20; };
+    c = eqWord y 0;
+    delta : U32 = ^ c { True => 3; False => 4; };
+    second = ^ c { True => wrapAdd delta; False => wrapSub delta; };
+    combined = second payload;
+    first combined
+}";
+    let c = Compiler::new();
+    let ir = c
+        .check(src.as_bytes())
+        .unwrap()
+        .llvm_ir("nested", 2)
+        .unwrap();
+    for payload in [10, 20] {
+        assert!(ir.contains(&format!("add i32 3, {payload}")));
+        assert!(ir.contains(&format!("sub i32 4, {payload}")));
+    }
+}
+
+#[test]
+fn independent_results_are_shared_across_dependent_stages() {
+    let mut src = String::from(
+        r"&{ ... } = .machine;
+        Bool = .std.core.Bool;
+        T = \ (b : Bool) -> $ { 0 } = ^ b { True => U8; False => U32; };
+        F = \ (b : Bool) -> $ { 0 } = T b -> U32;
+        \ (x : U32) -> U32 = { y0 = x; ",
+    );
+    for i in 0..24 {
+        src += &format!(
+            "c{i} = ltWord x {next};
+             f{i} = ^ c{i} : F {{ True => widen; False => wrapAdd 1; }};
+             a{i} = ^ c{i} : T {{ True => lowByte y{i}; False => y{i}; }};
+             y{next} = f{i} a{i}; ",
+            next = i + 1
+        );
+    }
+    src += "y24 }";
+    let c = Compiler::new();
+    let ir = c
+        .check(src.as_bytes())
+        .unwrap()
+        .llvm_ir("stages", 1)
+        .unwrap();
+    assert_eq!(ir.matches("select i1").count(), 24);
+    assert_eq!(ir.matches("add i32").count(), 24);
+
+    // Inside either branch, all stages still depend on b. They can
+    // share results within that branch but not with the other one.
+    let outer = src
+        .replace(
+            "y0 = x;",
+            "b = eqWord x 30;
+            y0 : U32 = ^ b { True => wrapAdd 2 x; False => x; };",
+        )
+        .replace(
+            "y24 }",
+            "g = ^ b { True => wrapAdd 1; False => wrapAdd 2; }; g y24 }",
+        );
+    let ir = c
+        .check(outer.as_bytes())
+        .unwrap()
+        .llvm_ir("stages", 1)
+        .unwrap();
+    assert_eq!(ir.matches("select i1").count(), 2 * 24 + 1);
 }
 
 #[test]
