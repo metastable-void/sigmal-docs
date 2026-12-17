@@ -13,58 +13,77 @@ impl Checker<'_> {
             unreachable!()
         };
         let mut scope = env.clone();
+        let pending = self.block_bindings(bindings, &mut scope, d)?;
+        let mut tail = match result {
+            Some(last) => self.term(last, &mut scope, expected, d),
+            None => Ok(Item {
+                value: UNIT,
+                ty: UNIT_TYPE,
+            }),
+        }?;
+        for (family, coverage, pattern) in pending.into_iter().rev() {
+            self.closed_result(tail.ty, &pattern, e)?;
+            tail = self.covered_result(
+                &family,
+                &coverage,
+                tail.ty,
+                None,
+                alloc::vec![(pattern, tail.value)],
+            )?;
+        }
+        Ok(tail)
+    }
+
+    pub(super) fn block_bindings(
+        &mut self,
+        bindings: &[Binding],
+        scope: &mut Env,
+        d: usize,
+    ) -> Result<Vec<(cases::Instance, cases::Coverage, cases::Pattern)>> {
         let mut defined = alloc::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let base = scope.defaults.len();
         for binding in bindings {
             match binding {
                 Binding::Register(span, ty, expr) => {
-                    let ty = self.type_of(ty, &mut scope, d)?.0;
-                    let item = self.term(expr, &mut scope, Some(ty), d)?;
-                    self.register(&mut scope, base, item, span)?;
+                    let ty = self.type_of(ty, scope, d)?.0;
+                    let item = self.term(expr, scope, Some(ty), d)?;
+                    self.register(scope, base, item, span)?;
                 }
                 Binding::Define(name, ann, expr) => {
-                    let symbol = self.binder(name, &mut scope, d)?;
+                    let symbol = self.binder(name, scope, d)?;
                     let ty = ann
                         .as_ref()
-                        .map(|a| self.type_of(a, &mut scope, d).map(|(t, _)| t))
+                        .map(|a| self.type_of(a, scope, d).map(|(t, _)| t))
                         .transpose()?;
-                    let item = self.named_term(expr, &mut scope, ty, d, symbol.as_ref())?;
+                    let item = self.named_term(expr, scope, ty, d, symbol.as_ref())?;
                     if let (Some(key), Some(name)) = (symbol, name) {
-                        define(&mut scope, &mut defined, &key, item, &name.span)?;
+                        define(scope, &mut defined, &key, item, &name.span)?;
                     }
                 }
                 Binding::Destructure(key, names, expr) => {
-                    let input = self.term(expr, &mut scope, None, d)?;
+                    let input = self.term(expr, scope, None, d)?;
                     let family = self.instance(input).map_err(|err| err.at(&expr.span))?;
-                    let name = self.key(key, &mut scope, d)?;
+                    let name = self.key(key, scope, d)?;
                     let def = self.kernel.family(family.head)?;
                     let index = def.index(&name).map_err(|err| err.at(&key.span))?;
                     let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
-                    let names = self.pattern_names(names, &mut scope, d)?;
-                    let pattern = coverage.bind(
-                        self.kernel,
-                        index,
-                        &names,
-                        &mut scope,
-                        &mut defined,
-                        expr,
-                    )?;
-                    self.key_refinements = self.refine_arm(&family, &pattern, &mut scope)?;
+                    let names = self.pattern_names(names, scope, d)?;
+                    let pattern =
+                        coverage.bind(self.kernel, index, &names, scope, &mut defined, expr)?;
+                    self.key_refinements = self.refine_arm(&family, &pattern, scope)?;
                     pending.push((family, coverage, pattern));
                 }
                 Binding::Open(keys, expr) => {
-                    let obj = self.term(expr, &mut scope, None, d)?;
+                    let obj = self.term(expr, scope, None, d)?;
                     let obj = self.payload(obj).map_err(|err| err.at(&expr.span))?;
                     let mut selections = Vec::new();
                     if let Some(keys) = keys {
                         for (key, target) in keys {
-                            let name = self.key(key, &mut scope, d)?;
+                            let name = self.key(key, scope, d)?;
                             let local = match target {
                                 Target::Discard => None,
-                                Target::Named(key) => {
-                                    Some((self.key(key, &mut scope, d)?, &key.span))
-                                }
+                                Target::Named(key) => Some((self.key(key, scope, d)?, &key.span)),
                                 Target::Same => Some((text_binding(&name, &key.span)?, &key.span)),
                             };
                             selections.push((name, &key.span, local));
@@ -99,29 +118,12 @@ impl Checker<'_> {
                     for (key, span, target) in selections {
                         let Some((name, at)) = target else { continue };
                         let field = self.field(obj, &key).map_err(|err| err.at(span))?;
-                        define(&mut scope, &mut defined, &name, field, at)?;
+                        define(scope, &mut defined, &name, field, at)?;
                     }
                 }
             }
         }
-        let mut tail = match result {
-            Some(last) => self.term(last, &mut scope, expected, d),
-            None => Ok(Item {
-                value: UNIT,
-                ty: UNIT_TYPE,
-            }),
-        }?;
-        for (family, coverage, pattern) in pending.into_iter().rev() {
-            self.closed_result(tail.ty, &pattern, e)?;
-            tail = self.covered_result(
-                &family,
-                &coverage,
-                tail.ty,
-                None,
-                alloc::vec![(pattern, tail.value)],
-            )?;
-        }
-        Ok(tail)
+        Ok(pending)
     }
 }
 

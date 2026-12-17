@@ -10,11 +10,14 @@ struct Pending<'a> {
     source: &'a Expr,
     supplied: Option<Item>,
     scope: usize,
+    depth: usize,
 }
 
 #[derive(Default)]
 struct Call<'a> {
     pending: Vec<Pending<'a>>,
+    // The carrier of a delayed field is inferred, never defaulted on its own.
+    carriers: BTreeMap<Id, Id>,
     solved: BTreeMap<Id, Id>,
     comparing: Vec<Id>,
     scopes: Vec<Env>,
@@ -30,108 +33,168 @@ pub(super) fn has_hole(mut e: &Expr) -> bool {
     false
 }
 
-pub(super) fn field_call(expr: &Expr) -> Option<(&[Binding], &Expr)> {
+// Ordinary definitions finish in their own scope. A constructor binding
+// also refines indices and must close its eliminator over the whole tail.
+fn field_block(expr: &Expr) -> Option<(&[Binding], &Expr)> {
+    let Form::Block(bindings, Some(tail)) = &expr.kind else {
+        return None;
+    };
+    if bindings
+        .iter()
+        .any(|b| matches!(b, Binding::Destructure(..)))
+    {
+        return None;
+    }
+    Some((bindings, tail))
+}
+
+pub(super) fn field_call(mut expr: &Expr) -> bool {
+    while let Some((_, tail)) = field_block(expr) {
+        expr = tail;
+    }
+    matches!(expr.kind, Form::Apply(..))
+}
+
+// A numeral can be read directly once its type is known. These forms can
+// also use the values and types of earlier fields in their saved scope.
+fn needs_scope(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        Form::Record(_) | Form::Block(..) | Form::Match(..) | Form::Project(..)
+    )
+}
+
+// A constructor binding keeps its eliminator around the tail, but a
+// numeral there still waits for the same defaults as a bare numeral.
+fn numeral_tail(mut expr: &Expr) -> Option<&str> {
+    while let Form::Block(_, Some(tail)) = &expr.kind {
+        expr = tail;
+    }
     match &expr.kind {
-        Form::Block(bindings, Some(tail))
-            if has_hole(tail) && bindings.iter().all(|b| matches!(b, Binding::Register(..))) =>
-        {
-            Some((bindings, tail))
-        }
-        _ if has_hole(expr) => Some((&[], expr)),
+        Form::Number(text) => Some(text),
         _ => None,
     }
 }
 
 impl Checker<'_> {
-    // The first record pass already resolved all labels and checked any
-    // independent initializers. Collect the remaining calls in source order.
-    pub(super) fn shared_calls(
+    // Labels and independent initializers have already checked. Keep the
+    // source scope distinct from the substitution for the expected row.
+    pub(super) fn finish_fields(
         &mut self,
         ordered: &[&Field],
         fields: &[(Key, Expr)],
-        checked: &BTreeMap<Id, Item>,
-        known: &BTreeMap<Id, Id>,
+        checked: &mut BTreeMap<Id, Item>,
+        mut values: BTreeMap<Id, Id>,
         env: &Env,
         d: usize,
-    ) -> Result<BTreeMap<Id, Item>> {
+    ) -> Result<()> {
         let mut call = Call::default();
         let mut scope = env.clone();
-        let mut values = known.clone();
-        let mut group = BTreeMap::new();
+        let mut carriers = BTreeMap::new();
+        let mut deferred = Vec::new();
+        let mut row = ordered
+            .iter()
+            .map(|f| Item {
+                value: f.var,
+                ty: f.ty,
+            })
+            .collect();
         for (&field, (_, expr)) in ordered.iter().zip(fields) {
             if let Some(&item) = checked.get(&field.var) {
                 bind_field(&mut scope, &field.name, item);
+                // A symbol used in a computed label still owes a type check.
+                if values.insert(field.var, item.value).is_none() {
+                    deferred.push((field, expr));
+                }
                 continue;
             }
-            if let Some((bindings, tail)) = field_call(expr) {
-                let mut local = scope.clone();
-                let base = local.defaults.len();
-                for binding in bindings {
-                    let Binding::Register(span, ty, init) = binding else {
-                        unreachable!()
-                    };
-                    let ty = self.type_of(ty, &mut local, d + 1)?.0;
-                    let item = self.term(init, &mut local, Some(ty), d + 1)?;
-                    self.register(&mut local, base, item, span)?;
+            let mut local = scope.clone();
+            let mut tail = expr;
+            let mut depth = d;
+            while let Some((bindings, result)) = field_block(tail) {
+                self.source_step(depth)?;
+                depth += 1;
+                self.block_bindings(bindings, &mut local, depth)?;
+                tail = result;
+            }
+            let start = call.pending.len();
+            let item = if matches!(tail.kind, Form::Apply(..)) {
+                call.collect(self, tail, &mut local, depth + 1, None, None)?
+            } else {
+                let want = self.kernel.rewrite(field.ty, &values, 0)?;
+                let mut ready = !call.open(self.kernel, want)?;
+                for later in ordered {
+                    if !values.contains_key(&later.var) && self.kernel.mentions(want, later.var)? {
+                        ready = false;
+                        break;
+                    }
                 }
-                let start = call.pending.len();
-                let item = call.collect(self, tail, &mut local, d + 1, None, None)?;
-                // Only deferred record expressions need the named bindings.
+                if ready && matches!(tail.kind, Form::Var(_)) {
+                    let item = self.term(tail, &mut local, None, depth)?;
+                    self.local_at(&local, item, Some(want))?
+                } else if ready && !call.pending.is_empty() && needs_scope(tail) {
+                    let value = call.delay(self.kernel, tail, want, None, depth)?;
+                    Item { value, ty: want }
+                } else if ready {
+                    self.term(tail, &mut local, Some(want), depth)?
+                } else if matches!(tail.kind, Form::Number(_)) || needs_scope(tail) {
+                    // A later use can determine the expected type before
+                    // the expression supplying that type can reduce.
+                    let ty = if let Some(&ty) = carriers.get(&field.ty) {
+                        ty
+                    } else {
+                        let kind = candidate_type(self.kernel, env, field.ty, &mut row, 0)?
+                            .ok_or_else(|| {
+                                Diagnostic::unsupported(
+                                    "cannot determine the universe of a delayed field",
+                                )
+                            })?;
+                        let ty = self.kernel.put(Node::Var)?;
+                        call.carriers.insert(ty, kind);
+                        carriers.insert(field.ty, ty);
+                        ty
+                    };
+                    let value = call.delay(self.kernel, tail, ty, None, depth)?;
+                    Item { value, ty }
+                } else {
+                    self.term(tail, &mut local, None, depth)?
+                }
+            };
+            if call.pending.len() > start {
+                // Keep names only for expressions we still have to check.
                 if !call.pending[start..]
                     .iter()
-                    .any(|p| matches!(p.source.kind, Form::Record(_)))
+                    .any(|p| p.supplied.is_none() && needs_scope(p.source))
                 {
                     local.names.clear();
                 }
                 call.scopes.push(local);
-                values.insert(field.var, item.value);
-                group.insert(field.var, item);
             }
-            // Until a deferred value checks, it shadows the outer binding.
-            scope.names.remove(&field.name);
+            bind_field(&mut scope, &field.name, item);
+            values.insert(field.var, item.value);
+            checked.insert(field.var, item);
+            deferred.push((field, expr));
+        }
+        for kind in call.carriers.values_mut() {
+            *kind = self.kernel.rewrite(*kind, &values, 0)?;
         }
         let mut equations = Vec::new();
-        for field in ordered {
-            if let Some(item) = group.get(&field.var) {
-                let want = self.kernel.rewrite(field.ty, &values, 0)?;
-                for prior in ordered {
-                    if !values.contains_key(&prior.var) && self.kernel.mentions(want, prior.var)? {
-                        return Err(Diagnostic::unsupported(
-                            "cannot determine shared initializer type",
-                        ));
-                    }
-                }
-                equations.push((item.ty, want));
-            }
+        for &(field, _) in &deferred {
+            let want = self.kernel.rewrite(field.ty, &values, 0)?;
+            equations.push((checked[&field.var].ty, want));
         }
-        call.solve(self, &mut scope, &equations, d)?;
-        for (&field, (_, expr)) in ordered.iter().zip(fields) {
-            if let Some(item) = group.get_mut(&field.var) {
-                item.value = self.kernel.rewrite(item.value, &call.solved, 0)?;
-                item.ty = self.kernel.rewrite(item.ty, &call.solved, 0)?;
-                values.insert(field.var, item.value);
-            }
-            if let Some(&guess) = known.get(&field.var)
-                && !self.kernel.equal(values[&field.var], guess, 0)?
-            {
-                return Err(Diagnostic::new(
-                    expr.span.clone(),
-                    "inconsistent record initializer",
-                ));
-            }
+        call.solve(self, &mut scope, &equations)?;
+        for &(field, _) in &deferred {
+            let item = checked.get_mut(&field.var).unwrap();
+            item.value = self.kernel.rewrite(item.value, &call.solved, 0)?;
+            item.ty = self.kernel.rewrite(item.ty, &call.solved, 0)?;
+            values.insert(field.var, item.value);
         }
-        for (&field, (_, expr)) in ordered.iter().zip(fields) {
-            if let Some(item) = group.get(&field.var) {
-                let want = self.kernel.rewrite(field.ty, &values, 0)?;
-                if !self.kernel.equal(item.ty, want, 0)? {
-                    return Err(Diagnostic::new(
-                        expr.span.clone(),
-                        "initializer does not have the expected type",
-                    ));
-                }
-            }
+        for (field, expr) in deferred {
+            let want = self.kernel.rewrite(field.ty, &values, 0)?;
+            self.expect_type(expr, checked[&field.var], want)?;
         }
-        Ok(group)
+        Ok(())
     }
 
     pub(super) fn inferred_call(
@@ -145,7 +208,7 @@ impl Checker<'_> {
         let mut call = Call::default();
         let item = call.collect(self, expr, env, d, expected, recursive_head)?;
         let equation = expected.map(|want| (item.ty, want));
-        call.solve(self, env, equation.as_slice(), d)?;
+        call.solve(self, env, equation.as_slice())?;
         Ok(Item {
             value: self.kernel.rewrite(item.value, &call.solved, 0)?,
             ty: self.kernel.rewrite(item.ty, &call.solved, 0)?,
@@ -154,6 +217,26 @@ impl Checker<'_> {
 }
 
 impl<'a> Call<'a> {
+    fn delay(
+        &mut self,
+        k: &mut Kernel,
+        source: &'a Expr,
+        domain: Id,
+        supplied: Option<Item>,
+        depth: usize,
+    ) -> Result<Id> {
+        let var = k.put(Node::Var)?;
+        self.pending.push(Pending {
+            var,
+            domain,
+            source,
+            supplied,
+            scope: self.scopes.len(),
+            depth,
+        });
+        Ok(var)
+    }
+
     fn collect(
         &mut self,
         c: &mut Checker<'_>,
@@ -192,6 +275,11 @@ impl<'a> Call<'a> {
             };
             let supplied = match &x.kind {
                 Form::Hole => None,
+                Form::Var(_) if !self.scopes.is_empty() => Some(c.term(x, env, None, d)?),
+                Form::Apply(..) if !self.scopes.is_empty() => {
+                    Some(self.collect(c, x, env, d + 1, None, None)?)
+                }
+                _ if !self.scopes.is_empty() && needs_scope(x) => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d)?),
                 Form::Number(_) | Form::Record(_) => None,
                 Form::Apply(..) if has_hole(x) => {
@@ -204,15 +292,7 @@ impl<'a> Call<'a> {
             {
                 item.value
             } else {
-                let var = c.kernel.put(Node::Var)?;
-                self.pending.push(Pending {
-                    var,
-                    domain,
-                    source: x,
-                    supplied,
-                    scope: self.scopes.len(),
-                });
-                var
+                self.delay(c.kernel, x, domain, supplied, d)?
             };
             f = c.apply_argument(f.value, var, result, value)?;
         }
@@ -220,9 +300,14 @@ impl<'a> Call<'a> {
     }
 
     fn open(&self, k: &mut Kernel, term: Id) -> Result<bool> {
-        for arg in &self.pending {
+        for var in self
+            .pending
+            .iter()
+            .map(|p| p.var)
+            .chain(self.carriers.keys().copied())
+        {
             k.step(0)?;
-            if k.mentions(term, arg.var)? {
+            if k.mentions(term, var)? {
                 return Ok(true);
             }
         }
@@ -237,17 +322,42 @@ impl<'a> Call<'a> {
                 *v = value;
             }
         }
+        self.carriers.remove(&var);
         self.solved.insert(var, value);
         self.pending.retain(|p| p.var != var);
     }
 
-    fn solve(
+    fn check_delayed(
         &mut self,
         c: &mut Checker<'_>,
         env: &mut Env,
-        equations: &[(Id, Id)],
-        d: usize,
+        i: usize,
+        expected: Option<Id>,
     ) -> Result<()> {
+        let p = self.pending[i];
+        let local = if let Some(scope) = self.scopes.get_mut(p.scope) {
+            // Substitution can reveal the type of an earlier field. Keep
+            // names that entered scope after this literal out of its lookup.
+            for item in scope.names.values_mut() {
+                for id in [&mut item.ty, &mut item.value] {
+                    if c.kernel
+                        .free_variables(*id)?
+                        .iter()
+                        .any(|v| self.solved.contains_key(v))
+                    {
+                        *id = c.kernel.rewrite(*id, &self.solved, 0)?;
+                    }
+                }
+            }
+            scope
+        } else {
+            env
+        };
+        self.pending[i].supplied = Some(c.term(p.source, local, expected, p.depth)?);
+        Ok(())
+    }
+
+    fn solve(&mut self, c: &mut Checker<'_>, env: &mut Env, equations: &[(Id, Id)]) -> Result<()> {
         // Equal holes share a solution, but each occurrence can still
         // supply a default from its own scope.
         let requests: Vec<_> = self
@@ -265,6 +375,7 @@ impl<'a> Call<'a> {
                     continue 'again;
                 }
             }
+            let mut delayed = None;
             for i in 0..self.pending.len() {
                 let p = self.pending[i];
                 let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
@@ -297,22 +408,28 @@ impl<'a> Call<'a> {
                         continue 'again;
                     }
                 } else if !matches!(p.source.kind, Form::Hole) && !self.open(c.kernel, domain)? {
-                    let scope = self.scopes.get_mut(p.scope).unwrap_or(env);
-                    let item = c.term(p.source, scope, Some(domain), d)?;
+                    if needs_scope(p.source) && !self.scopes.is_empty() {
+                        // Propagate constraints from all supplied arguments
+                        // before checking a literal that can refer to them.
+                        delayed.get_or_insert((i, domain));
+                        continue;
+                    }
+                    let item = c.term(p.source, env, Some(domain), p.depth)?;
                     self.bind(p.var, item.value);
                     continue 'again;
                 }
             }
 
-            // A later argument or an expected result may supply a nominal
-            // record type. Only synthesize a structural type if neither did.
-            if let Some(p) = self
-                .pending
-                .iter_mut()
-                .find(|p| p.supplied.is_none() && matches!(p.source.kind, Form::Record(_)))
-            {
-                let scope = self.scopes.get_mut(p.scope).unwrap_or(env);
-                p.supplied = Some(c.term(p.source, scope, None, d)?);
+            if let Some((i, domain)) = delayed {
+                self.check_delayed(c, env, i, Some(domain))?;
+                continue;
+            }
+            // Only synthesize a structural type if neither an argument
+            // nor an expected result supplied a nominal one.
+            if let Some(i) = self.pending.iter().position(|p| {
+                p.supplied.is_none() && needs_scope(p.source) && numeral_tail(p.source).is_none()
+            }) {
+                self.check_delayed(c, env, i, None)?;
                 continue;
             }
             for p in &requests {
@@ -327,13 +444,20 @@ impl<'a> Call<'a> {
                 }
                 let scope = self.scopes.get(p.scope).unwrap_or(env);
                 if let Some(item) = c.lookup_default(scope, domain, &p.source.span)? {
-                    self.bind(var, item.value);
+                    if self.scopes.is_empty() {
+                        self.bind(var, item.value);
+                    } else {
+                        // A local registration can name an earlier field whose
+                        // value still depends on a hole. Keep this choice fixed.
+                        let target = self.pending.iter_mut().find(|q| q.var == var).unwrap();
+                        target.supplied = Some(item);
+                    }
                     continue 'again;
                 }
             }
             let mut numbers = BTreeMap::<Id, bool>::new();
             for p in &self.pending {
-                if let Form::Number(text) = &p.source.kind {
+                if let Some(text) = numeral_tail(p.source) {
                     let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
                     *numbers.entry(domain).or_default() |= numeral::decimal(text);
                 }
@@ -364,8 +488,9 @@ impl<'a> Call<'a> {
     fn hole(&self, id: Id) -> Option<Id> {
         self.pending
             .iter()
-            .find(|p| p.var == id && matches!(p.source.kind, Form::Hole))
+            .find(|p| p.var == id && p.supplied.is_none() && matches!(p.source.kind, Form::Hole))
             .map(|p| p.domain)
+            .or_else(|| self.carriers.get(&id).copied())
     }
 
     // A successful step removes one unknown. The caller then retries every
@@ -384,7 +509,13 @@ impl<'a> Call<'a> {
             if let Some(other) = self.hole(value) {
                 let got = k.rewrite(other, &self.solved, 0)?;
                 if k.equal(want, got, 0)? {
-                    self.bind(var.max(value), var.min(value));
+                    // An explicit hole must remain available for default lookup.
+                    let (first, last) = (var.min(value), var.max(value));
+                    if self.carriers.contains_key(&first) {
+                        self.bind(first, last);
+                    } else {
+                        self.bind(last, first);
+                    }
                     return Ok(true);
                 }
                 return self.constrain(k, env, want, got, d);

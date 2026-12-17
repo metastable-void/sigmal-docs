@@ -234,6 +234,89 @@ fn field_order_selects_the_first_eligible_default_in_a_shared_group() {
 }
 
 #[test]
+fn a_selector_reduces_after_a_shared_default_has_been_chosen() {
+    let source = include_str!("../../book/src/examples/inspected-default.sigmal");
+    let c = Compiler::new();
+    assert_eq!(c.check(source.as_bytes()).unwrap().as_nat(), Some(42));
+    let bad = source.replace("_ (Bool) = Bool.True", "_ (Bool) = Bool.False");
+    assert_eq!(
+        c.check(bad.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    let missing = source.replace("_ (Bool) = Bool.True;", "");
+    let err = c.check(missing.as_bytes()).unwrap_err();
+    assert_eq!(&missing[err.span], "_");
+    assert!(err.message.contains("Bool"));
+}
+
+#[test]
+fn a_default_can_refer_to_a_preceding_deferred_value() {
+    let src = r"R = &{ A : $ { 0 }; x : A; y : A; };
+        _ (U32) = 19;
+        r : R = &{
+            x = identity 0 U32 _;
+            y = { _ (U32) = x; identity 0 _ _ };
+            A = U32;
+        }; r.y";
+    assert_eq!(check(src).as_u32(), Some(19));
+    assert_eq!(
+        check(&src.replace("= x;", "= wrapAdd x 1;")).as_u32(),
+        Some(20)
+    );
+}
+
+#[test]
+fn a_deferred_record_literal_can_copy_a_preceding_value() {
+    let src = r"R = &{ A : $ { 0 }; B : $ { 0 }; x : A; y : B; };
+        _ (U32) = 19;
+        row = \ (_ : U32) -> $ { 0 } = &{ n : U32; };
+        r : R = &{
+            x = identity 0 U32 _;
+            y = &{ n = wrapAdd x 1; };
+            A = U32;
+            B = row x;
+        }; r.y.n";
+    assert_eq!(check(src).as_u32(), Some(20));
+    let inferred = src
+        .replace("identity 0 U32 _", "19")
+        .replace("A = U32;", "A = pick x;");
+    let pick =
+        r"pick = \ (x : U32) -> $ { 0 } = ^ .machine.eqWord x 19 { True => U32; False => Nat; };";
+    for body in [
+        inferred.clone(),
+        inferred.replace("B = row x;", "B = &{ n : U32; };"),
+    ] {
+        assert_eq!(check(&format!("{pick} {body}")).as_u32(), Some(20));
+    }
+}
+
+#[test]
+fn a_field_block_finishes_definitions_but_shares_its_tail() {
+    let src = r"R = &{ A : $ { 0 }; x : A; };
+        _ ($ { 0 }) = U32;
+        r : R = &{ x = { 7 }; A = identity 1 ($ { 0 }) _; }; r.x";
+    for block in ["{ 7 }", "{ k = 0; { 7 } }", "{ &{ U32; } = .machine; 7 }"] {
+        assert_eq!(check(&src.replace("{ 7 }", block)).as_u32(), Some(7));
+    }
+    let destructure = format!(
+        "One = #{{ Only; }}; {}",
+        src.replace("{ 7 }", "{ Only() = One.Only; 7 }")
+    );
+    assert_eq!(check(&destructure).as_u32(), Some(7));
+    assert_eq!(
+        check(&destructure.replace("_ ($ { 0 }) = U32;", "")).as_nat(),
+        Some(7)
+    );
+    reject(&destructure.replace("Only() = One.Only", "Only() = Nat.Zero"));
+    let local = src.replace("{ 7 }", "{ local = 7; local }");
+    assert_eq!(check(&local).as_nat(), Some(7));
+    let explicit = src.replace("identity 1 ($ { 0 }) _", "U32");
+    reject(&explicit.replace("{ 7 }", "{ local = 7; local }"));
+    let override_local = src.replace("{ 7 }", "{ T = Nat; _ ($ { 0 }) = T; identity 0 _ 7 }");
+    assert_eq!(check(&override_local).as_nat(), Some(7));
+}
+
+#[test]
 fn an_equal_hole_can_still_supply_a_missing_default() {
     let src = r"R = &{ A : $ { 0 }; x : A; y : A; };
         pair : R = &{

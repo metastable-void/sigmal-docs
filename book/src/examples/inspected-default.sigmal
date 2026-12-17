@@ -1,0 +1,14 @@
+&{ Bool; Nat; } = .std.core.prelude;
+Packet = &{ A : $ { 0 }; item : A; copy : A; };
+right = \ (T : $ { 0 }) (_ : T) (y : T) -> T = y;
+chooseFlag = \ (b : Bool) -> $ { 0 } = ^ b {
+    True => Bool;
+    False => Nat;
+};
+_ (Bool) = Bool.True;
+packet : Packet = &{
+    item = Bool.True;
+    copy = right _ item _;
+    A = chooseFlag copy;
+};
+^ packet.copy { True => 42; False => 0; }

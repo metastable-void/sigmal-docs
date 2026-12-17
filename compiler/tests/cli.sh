@@ -10,6 +10,14 @@ trap 'rm -rf "$tmp"' 0 HUP INT TERM
 "$cli" ir addTwo 1 < book/src/examples/low-bits-add.sigmal > "$tmp/bits"
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/add"
 cmp "$tmp/bits" "$tmp/add"
+
+"$cli" ir addTwo 1 < book/src/examples/inspected-field.sigmal > "$tmp/step"
+cmp "$tmp/step" "$tmp/add"
+"$cli" check < book/src/examples/inspected-default.sigmal
+sed 's/_ (Bool) = Bool.True/_ (Bool) = Bool.False/' book/src/examples/inspected-default.sigmal > "$tmp/mismatch"
+if "$cli" check < "$tmp/mismatch" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'does not have the expected type' "$tmp/err"
+
 "$cli" check --unit add=book/src/examples/narrow-add.sigmal < book/src/examples/narrow-add-proof.sigmal
 
 pack=book/src/examples/closed-identity.cbor

@@ -2,8 +2,7 @@
 mod coverage;
 mod transport;
 
-use coverage::Coverage;
-pub(super) use coverage::Patterns;
+pub(super) use coverage::{Coverage, Patterns};
 
 use super::functions::{Definition, Hypothesis, Recursion};
 use super::*;

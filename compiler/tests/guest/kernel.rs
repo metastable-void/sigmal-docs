@@ -304,6 +304,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     drop(sum);
+    let packet = compiler.check(example!("inspected-default")).unwrap();
+    assert_eq!(packet.as_nat(), Some(42));
+    drop(packet);
+    write(0xe9, b"Dependent fields agreed after selecting a Boolean default\n");
     compiler.check(example!("low-bits-proof")).unwrap();
     write(0xe9, b"Checked arbitrary-width residues and the byte adapter\n");
     compiler
@@ -1270,6 +1274,11 @@ pub extern "C" fn main() -> i32 {
             .unwrap();
         assert_eq!(bytes, bits.link("addTwo", 1, target).unwrap());
         drop(bits);
+        let step = compiler
+            .check(include_bytes!("../../../book/src/examples/inspected-field.sigmal"))
+            .unwrap();
+        assert_eq!(bytes, step.link("addTwo", 1, target).unwrap());
+        drop(step);
         assert_eq!(bytes, copied.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, tree_edit.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());

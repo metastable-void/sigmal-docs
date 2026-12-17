@@ -540,15 +540,108 @@ fn a_hint_cannot_hide_a_domain_error_or_capture_a_name() {
 }
 
 #[test]
-fn a_result_that_inspects_an_unknown_argument_needs_more_inference() {
-    let src = br"&{ ... } = .machine;
+fn a_selector_checks_its_argument_before_computing_the_field_type() {
+    let src = r"&{ ... } = .machine;
         pick = \ (x : U32) -> $ { 0 } = ^ eqWord x 7 { True => U32; False => .std.core.Nat; };
         r : &{ A : $ { 0 }; x : A; } = &{ x = 7; A = pick x; };
         r.x";
+    assert_eq!(check(src).as_u32(), Some(7));
+    rejects(&src.replace("x = 7;", "x = 8;"));
+    rejects(&src.replace("x = 7;", "x = 4294967296;"));
+    rejects(&src.replace("pick x;", "pick missing;"));
+    let add = include_str!("../../book/src/examples/inspected-field.sigmal");
+    assert_eq!(check(&format!("{{ {add} }} 40")).as_u32(), Some(42));
     assert_eq!(
-        Compiler::new().check(src).unwrap_err().kind,
-        ErrorKind::Unsupported
+        check(add).llvm_ir("addTwo", 1).unwrap(),
+        Compiler::new()
+            .check(ADD_TWO)
+            .unwrap()
+            .llvm_ir("addTwo", 1)
+            .unwrap()
     );
+    rejects(&add.replace("amount = 1", "amount = 2"));
+}
+
+#[test]
+fn a_selector_can_return_a_type_inside_a_record() {
+    let src = r"&{ U32; eqWord; } = .machine;
+        Meta = &{ T : $ { 0 }; };
+        pick = \ (v : U32) -> Meta = &{
+            T = ^ eqWord v 7 { True => U32; False => .std.core.Nat; };
+        };
+        r : &{ info : Meta; x : info.T; } = &{ x = 7; info = pick x; };
+        r.x";
+    assert_eq!(check(src).as_u32(), Some(7));
+    rejects(&src.replace("x = 7", "x = 8"));
+    let constant = src.replace(
+        "^ eqWord v 7 { True => U32; False => .std.core.Nat; }",
+        "U32",
+    );
+    assert_eq!(check(&constant).as_u32(), Some(7));
+}
+
+#[test]
+fn a_selector_argument_can_project_from_a_delayed_record() {
+    let src = r"U32 = .machine.U32;
+        Cell = &{ n : U32; };
+        pick = \ (_ : U32) -> $ { 0 } = Cell;
+        r : &{ A : $ { 0 }; x : A; } = &{ x = &{ n = 7; }; A = pick x.n; };
+        r.x.n";
+    assert_eq!(check(src).as_u32(), Some(7));
+    rejects(&src.replace("pick x.n", "pick x.missing"));
+    rejects(&src.replace("(_ : U32)", "(_ : .std.core.Nat)"));
+    let branded = src.replace("Cell = &{", "Cell = &@{} {");
+    assert_eq!(check(&branded).as_u32(), Some(7));
+    rejects(&branded.replace("pick x.n", "pick x.missing"));
+}
+
+#[test]
+fn selector_constraints_reach_aliases_blocks_and_nested_calls() {
+    let src = r"&{ U8; eqWord8; } = .machine;
+        Nat = .std.core.Nat;
+        pass = \ (b : U8) -> U8 = b;
+        pick = \ (v : U8) -> $ { 0 } = ^ eqWord8 v 7 { True => U8; False => Nat; };
+        x = 1000;
+        r : &{ A : $ { 0 }; x : A; y : A; } = &{
+            x = 7; y = x; A = pick (pass (pass y));
+        }; r.y";
+    for expr in [
+        "7",
+        "{ 7 }",
+        "{ k : U8 = 7; k }",
+        "pass 7",
+        "^ .std.core.Bool.True { True => 7; False => 8; }",
+    ] {
+        let program = src.replace("x = 7;", &format!("x = {expr};"));
+        assert_eq!(check(&program).as_u8(), Some(7), "{expr}");
+        rejects(&program.replace("v 7", "v 6"));
+    }
+    rejects(&src.replace("x = 7;", "x = 256;"));
+    rejects(&src.replace("x = 7;", "x = y;"));
+}
+
+#[test]
+fn delayed_literals_keep_their_source_depth() {
+    let program = |depth| {
+        format!(
+            r"U = .machine.U32;
+        Row = &{{ n : U; }};
+        select = \ (_ : Row) -> $ {{ 0 }} = Row;
+        r : &{{ A : $ {{ 0 }}; x : A; }} = &{{
+            x = {} &{{ n = {}7{}; }} {};
+            A = select x;
+        }};
+        r.x.n",
+            "{ ".repeat(depth),
+            "{ ".repeat(depth),
+            " }".repeat(depth),
+            " }".repeat(depth)
+        )
+    };
+    assert_eq!(check(&program(4)).as_u32(), Some(7));
+    let err = Compiler::new().check(program(17).as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Limit);
+    assert!(err.message.contains("source checking depth"));
 }
 
 #[test]

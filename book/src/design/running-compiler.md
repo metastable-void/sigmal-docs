@@ -1248,7 +1248,37 @@ In [this record](../examples/later-carrier.sigmal), `x` needs the type stored in
 
 The result of `choose` is always `U32`. That tells the checker how to read `7`. The checker still verifies that `x` is a valid argument to `choose` and that the actual result agrees with the type used for `x`. Replacing `choose x` with `choose {}` fails because the empty block has type `Unit`. Writing `x = A` would require an outer binding named `A`. Later fields supply type information without entering the lexical scope of earlier initializers.
 
-Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/later-carrier.sigmal`. The result is a function returning `7`. The current checker can still get stuck when a later call must inspect a value whose type is unknown. [Record rules and examples](core/kernel-records.md#when-a-later-call-needs-the-current-field)
+Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/later-carrier.sigmal`. The result is a function returning `7`. [Record rules and examples](core/kernel-records.md#when-a-later-call-needs-the-current-field)
+
+### When the selector inspects its argument
+
+In [this example](../examples/inspected-field.sigmal), the type stored in `A` depends on the value of `amount`.
+
+```sigmal
+{{#include ../examples/inspected-field.sigmal}}
+```
+
+The signature of `pick` requires a `U32` argument. That gives the numeral `1` its type. Now `pick 1` reduces to `U32`, so the stored type agrees with the type of `amount`. Change the initializer to `amount = 2;` and the argument still fits, but `pick 2` returns `Nat`. The checker rejects the record.
+
+```sh
+target/release/sigmalc ir addTwo 1 < book/src/examples/inspected-field.sigmal
+```
+
+A block can supply the numeral too. With `amount = { 1 };`, the final expression of the block still takes its type from the call. With `amount = { one = 1; one };`, the local definition must finish before the checker can use `one`. Its numeral defaults to `Nat` and the call fails. Writing `amount = { one : U32 = 1; one };` makes the call check again. [Inference at a local definition](core/lexical-defaults.md#inference-at-a-local-definition)
+
+The selector runs during checking. The generated code adds one twice. The [QEMU guest](#booting-a-rust-kernel-in-qemu) compares the linked output with the [direct version](../examples/add-two.sigmal) on each enabled target.
+
+The [next record](../examples/inspected-default.sigmal) needs a default before its selector can reduce.
+
+```sigmal
+{{#include ../examples/inspected-default.sigmal}}
+```
+
+The first value argument of `right` fixes `T` to `Bool`. The last argument takes the registered value `Bool.True`. This makes `chooseFlag copy` reduce to `Bool`, and the final match returns 42. Register `Bool.False` instead and `A` becomes `Nat`. Both stored values still have type `Bool`, so the record fails. [Shared defaults](core/syntax.md#when-several-initializers-share-a-type)
+
+```sh
+target/release/sigmalc check < book/src/examples/inspected-default.sigmal
+```
 
 ## Building the embedded backends
 
@@ -2382,7 +2412,7 @@ The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-
 
 It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes with versions using [map and fold](#checking-lengths-and-universe-levels), a [list converted to a vector and back](#converting-between-lists-and-vectors), an [imported list copy function](#exporting-a-local-family), a [pure handler for two requests](#interpreting-two-requests), a [computed name](#computing-a-local-name), a [tree edit](#checking-a-tree-edit) and a [typed stack](#a-stack-whose-type-records-each-element). The guest also checks both conversion proofs, the fold law and the [symbol search](collections.md#searching-a-list-by-a-symbol-value). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes with versions using [map and fold](#checking-lengths-and-universe-levels), a [list converted to a vector and back](#converting-between-lists-and-vectors), an [imported list copy function](#exporting-a-local-family), a [pure handler for two requests](#interpreting-two-requests), a [computed name](#computing-a-local-name), a [tree edit](#checking-a-tree-edit) and a [typed stack](#a-stack-whose-type-records-each-element). The guest also compares the versions that [select a field type](#when-the-selector-inspects-its-argument) and [extract a low byte](#extracting-the-low-bits-of-an-integer). It checks both conversion proofs, the fold law and the [symbol search](collections.md#searching-a-list-by-a-symbol-value). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
@@ -2497,7 +2527,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
+| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |

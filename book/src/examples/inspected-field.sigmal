@@ -1,0 +1,10 @@
+&{ Nat; } = .std.core.prelude;
+&{ U32; eqWord; wrapAdd; } = .machine;
+
+pick = \ (n : U32) -> $ { 0 } = ^ eqWord n 1 {
+    True => U32;
+    False => Nat;
+};
+Step = &{ A : $ { 0 }; amount : A; };
+step : Step = &{ amount = 1; A = pick amount; };
+\ (x : U32) -> U32 = wrapAdd step.amount (wrapAdd step.amount x)

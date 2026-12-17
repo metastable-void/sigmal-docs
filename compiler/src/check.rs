@@ -407,7 +407,7 @@ impl<'a> Checker<'a> {
             Form::Apply(..) if !self.recursion.is_empty() || inference::has_hole(e) => {
                 self.inferred_call(e, env, expected, d, None)
             }
-            Form::Apply(..) => self.application(e, env, d, false),
+            Form::Apply(..) => self.application(e, env, d),
             Form::Project(base, key) => {
                 // Reading .std.core alone need not check the machine library.
                 if let Form::Root(std) = &base.kind
@@ -522,7 +522,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn application(&mut self, e: &Expr, env: &mut Env, d: usize, preview: bool) -> Result<Item> {
+    fn application(&mut self, e: &Expr, env: &mut Env, d: usize) -> Result<Item> {
         let (head, args) = functions::split_call(e);
         // The caller already charged the outermost application.
         self.kernel.spend(args.len() - 1)?;
@@ -539,17 +539,6 @@ impl<'a> Checker<'a> {
                     "expected a function",
                 ));
             };
-            // A constant function can tell us a later field's value while its
-            // argument waits for a type. The normal pass still checks the argument.
-            if preview && let Node::Lam { var: binder, body } = *self.kernel.get(f.value) {
-                let fresh = self.kernel.put(Node::Var)?;
-                let ty = self.kernel.replace(result, var, fresh, 0)?;
-                let value = self.kernel.replace(body, binder, fresh, 0)?;
-                if self.kernel.equal(ty, result, 0)? && self.kernel.equal(value, body, 0)? {
-                    f = Item { value, ty };
-                    continue;
-                }
-            }
             let x = self.argument(operand, env, domain, d)?.value;
             f = self.apply_argument(f.value, var, result, x)?;
         }
@@ -567,20 +556,6 @@ impl<'a> Checker<'a> {
             value: self.kernel.apply(f, arg, 0)?,
             ty: self.kernel.replace(result, var, arg, 0)?,
         })
-    }
-
-    fn hint(
-        &mut self,
-        e: &Expr,
-        env: &mut Env,
-        expected: Option<Id>,
-        depth: usize,
-    ) -> Result<Item> {
-        if !matches!(e.kind, Form::Apply(..)) {
-            return self.term(e, env, expected, depth);
-        }
-        self.kernel.step(depth)?;
-        self.application(e, env, depth + 1, true)
     }
 
     fn field_key(
@@ -608,8 +583,8 @@ impl<'a> Checker<'a> {
         d: usize,
     ) -> Result<Item> {
         let mut seen = alloc::collections::BTreeSet::new();
-        let mut scope = env.clone();
         let Some(ty) = expected else {
+            let mut scope = env.clone();
             let mut values = Vec::with_capacity(fields.len());
             for (key, expr) in fields {
                 let name = self.field_key(key, &mut scope, d, &mut seen)?;
@@ -631,10 +606,7 @@ impl<'a> Checker<'a> {
         let mut known = BTreeMap::new();
         let mut checked = BTreeMap::new();
         let mut unavailable = BTreeMap::new();
-        let mut hints = BTreeMap::new();
-        let mut symbols = BTreeMap::new();
         let mut blocked = false;
-        let mut shared = false;
         let mut partial = env.clone();
         let last_label = fields
             .iter()
@@ -666,12 +638,11 @@ impl<'a> Checker<'a> {
             // A later type-producing call may share a hole with an earlier
             // initializer. Give the earlier call the first chance to fill it.
             let mut defer = false;
-            if ready && blocked && inference::field_call(expr).is_some() {
+            if ready && blocked && inference::field_call(expr) {
                 for prior in &ordered[..i] {
-                    if !checked.contains_key(&prior.var)
+                    if !known.contains_key(&prior.var)
                         && self.kernel.mentions(prior.ty, field.var)?
                     {
-                        shared = true;
                         defer = true;
                         break;
                     }
@@ -704,17 +675,6 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
-                if matches!(expr.kind, Form::Apply(..)) {
-                    // A constant result can help type a deferred field.
-                    // The replay below must still check the entire call.
-                    match self.hint(expr, &mut partial, Some(expected), d) {
-                        Ok(item) if self.kernel.equal(item.ty, expected, 0)? => {
-                            hints.insert(field.var, item.value);
-                        }
-                        Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
-                        _ => {}
-                    }
-                }
             } else if last_label.is_some_and(|last| i < last) {
                 // The expression synthesizes its own type. Let later labels
                 // use it, but keep it out of substitutions into the row
@@ -722,7 +682,7 @@ impl<'a> Checker<'a> {
                 match self.term(expr, &mut partial, None, d) {
                     Ok(item) if self.kernel.is_symbol_type(item.ty) => {
                         bind_field(&mut partial, &name, item);
-                        symbols.insert(field.var, item);
+                        checked.insert(field.var, item);
                         blocked = true;
                         continue;
                     }
@@ -735,58 +695,13 @@ impl<'a> Checker<'a> {
             // including in later computed labels.
             partial.names.remove(&name);
         }
-        for (slot, value) in hints {
-            unavailable.remove(&slot);
-            known.insert(slot, value);
+        if blocked {
+            self.finish_fields(&ordered, fields, &mut checked, known, env, d)?;
         }
-        if shared {
-            let group = self.shared_calls(&ordered, fields, &checked, &known, env, d)?;
-            for (var, item) in group {
-                unavailable.remove(&var);
-                known.insert(var, item.value);
-                checked.insert(var, item);
-            }
-        }
-        let mut values = Vec::with_capacity(fields.len());
-        for (field, (_, expr)) in ordered.into_iter().zip(fields) {
-            let name = &field.name;
-            let item = if let Some(&item) = checked.get(&field.var) {
-                item
-            } else {
-                let expected = self.kernel.rewrite(field.ty, &known, 0)?;
-                if !unavailable.is_empty() {
-                    let renamed = self.kernel.rewrite(expected, &unavailable, 0)?;
-                    if !self.kernel.equal(renamed, expected, 0)? {
-                        return Err(Diagnostic::unsupported(format!(
-                            "cannot determine the type of {name} from later initializers"
-                        )));
-                    }
-                    unavailable.remove(&field.var);
-                }
-                let item = if let Some(symbol) = symbols.get(&field.var) {
-                    if !self.kernel.equal(symbol.ty, expected, 0)? {
-                        return Err(Diagnostic::new(
-                            expr.span.clone(),
-                            "symbol does not have the declared field type",
-                        ));
-                    }
-                    *symbol
-                } else {
-                    self.term(expr, &mut scope, Some(expected), d)?
-                };
-                if let Some(guess) = known.insert(field.var, item.value)
-                    && !self.kernel.equal(guess, item.value, 0)?
-                {
-                    return Err(Diagnostic::new(
-                        expr.span.clone(),
-                        "inconsistent record initializer",
-                    ));
-                }
-                item
-            };
-            bind_field(&mut scope, name, item);
-            values.push((name.clone(), item.value));
-        }
+        let values = ordered
+            .into_iter()
+            .map(|field| (field.name.clone(), checked[&field.var].value))
+            .collect();
         Ok(Item {
             value: self.kernel.put(Node::Record(values))?,
             ty,
