@@ -829,7 +829,9 @@ SIGMAL
 
 The command succeeds silently. Change the request to `2046` and the proof fails because the position differs. Request `2048` and the proof fails because the error arm returns zero.
 
-Before using a shortcut, the compiler checks the three equations against the standard definition with arbitrary arguments. For two closed naturals it can then compare the digits and return either `Ok` with a [compact position](#replaying-a-257-bit-position) or `Err BoundsError.OutOfBounds`. Even `checkIndex 65536 1` used to exceed the default term budget because it built an answer for every smaller bound. A separate definition with the same name still uses ordinary recursion. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
+Before using a shortcut, the compiler checks the three equations against the standard definition with arbitrary arguments. For two closed naturals it can then compare the digits and return either `Ok` with a [compact position](#replaying-a-257-bit-position) or `Err BoundsError.OutOfBounds`. A separate definition with the same name still uses ordinary recursion. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
+
+The proof writer can export the general function `checkIndex` or a result such as `checkIndex 65536 1` within the default limits. Exporting just `checkIndex 65536` still exhausts the term budget. The writer tries to expand the recursion at that bound before it knows the request. You can bind `at = checkIndex 65536;` locally and export `at 1` because the checker waits for the second argument.
 
 The [word adapter](../examples/vector-read-word.sigmal) takes an unsigned index, two table entries and a fallback. It preserves 0 and 1 and sends every other index to the first invalid position, 2. This works because the table has exactly two elements and the error carries no index. For `readWordAt 1 17 42 99` the result is 42. Both `readWordAt 2 17 42 99` and `readWordAt 4294967295 17 42 99` return 99.
 
