@@ -791,6 +791,23 @@ impl Kernel {
             let Node::Lam { var, body } = *self.get(f) else {
                 return Err(Diagnostic::new(0..0, "expected a checked binary function"));
             };
+            // At a positive bound expose just the successor arm. Its
+            // induction hypothesis is checkIndex at the preceding bound.
+            // The requested index can then select an arm before we recur.
+            if self.indices.is_some_and(|p| p.check.value == f)
+                && arg != ZERO
+                && let Node::Natural(n) = self.get(arg)
+                && let Node::Cases { subject, elim } = self.get(body)
+                && *subject == var
+                && elim.family == NAT
+                && elim.recursive
+            {
+                let step = elim.arm(NAT_SUCCESSOR)?;
+                let prev = self.predecessor(n.clone())?;
+                let ih = self.apply(f, prev, depth)?;
+                let step = self.replace(step, var, arg, depth)?;
+                return self.apply_fields(step, &[prev, ih], depth);
+            }
             return self.replace(body, var, arg, depth);
         }
         if matches!(*self.get(f), Node::App(head, _) if self.delayed_binary(head)) {

@@ -289,3 +289,99 @@ fn index_laws_replay_without_the_producers_local_bindings() {
         );
     }
 }
+
+#[test]
+fn a_pending_index_exports_the_checked_function_and_the_bound() {
+    for n in [
+        "3",
+        "2048",
+        "65536",
+        "0x1_00000000_00000000_00000000_00000000",
+    ] {
+        let ty = format!("Nat -> Result (Fin {n}) BoundsError");
+        for expr in [
+            format!("checkIndex {n}"),
+            format!(r"\ (i : Nat) -> Result (Fin {n}) BoundsError = checkIndex {n} i"),
+        ] {
+            let proof = check(&expr, &ty);
+            assert!(proof.len() < 1024);
+            reject(
+                &decode(&proof).unwrap(),
+                format!("{CORE} Nat -> Result (Fin (Nat.S {n})) BoundsError").as_bytes(),
+                ErrorKind::Invalid,
+                "requested type",
+            );
+        }
+    }
+    let ty = "Nat -> Result (Fin 65536) BoundsError";
+    let mut p = decode(&check("checkIndex 65536", ty)).unwrap();
+    let f = edit(&mut p, &[7]);
+    assert_eq!(*edit(f, &[0]), Uint(5));
+    assert_eq!(*edit(f, &[1, 0]), Uint(4));
+    assert_eq!(*edit(f, &[2, 2]), Uint(65536));
+    *edit(f, &[2, 2]) = Uint(65535);
+    reject(
+        &p,
+        format!("{CORE} {ty}").as_bytes(),
+        ErrorKind::Invalid,
+        "wrong type",
+    );
+}
+
+#[test]
+fn a_function_with_the_same_index_signature_keeps_its_own_body() {
+    let def = r"\ (n : Nat) -> Nat -> Result (Fin n) BoundsError =
+        ^ n : (\ (j : Nat) -> $ { 0 } = Nat -> Result (Fin j) BoundsError) {
+        Zero => \ (_ : Nat) -> Result (Fin 0) BoundsError =
+            Result.Err (Fin 0) BoundsError BoundsError.OutOfBounds;
+        S(k) => \ (_ : Nat) -> Result (Fin (Nat.S k)) BoundsError =
+            Result.Ok (Fin (Nat.S k)) BoundsError (Fin.First k);
+    }";
+    let ty = r"\ (n : Nat) -> Nat -> Result (Fin n) BoundsError";
+    let mut p = decode(&check(def, ty)).unwrap();
+    // Apply the function in the package. This one returns First even
+    // when the requested index is exactly the length.
+    let expected = "Result (Fin 4) BoundsError";
+    let always_first = check("Result.Ok (Fin 4) BoundsError (Fin.First 3)", expected);
+    let mut result = decode(&check("checkIndex 4", &format!("Nat -> {expected}"))).unwrap();
+    assert_eq!(edit(&mut p, &[4]), edit(&mut result, &[4]));
+    *edit(&mut result, &[6]) = edit(&mut result, &[6, 2]).clone();
+    let f = edit(&mut p, &[7]).clone();
+    let four = a![Uint(19), a![Uint(0)], Uint(4)];
+    *edit(&mut result, &[7]) = app(app(f, four.clone()), four);
+    let read = Compiler::new()
+        .replay(&bytes(&result), format!("{CORE} {expected}").as_bytes())
+        .unwrap();
+    assert_eq!(read.into_proof_package().unwrap(), always_first);
+}
+
+#[test]
+fn the_page_checker_must_agree_with_both_equations() {
+    let source = include_str!("../../../book/src/examples/page-index-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/page-index-claim.sigmal");
+    let p = decode(&round_trip(source, claim)).unwrap();
+    for bad in [
+        claim.replace("Fin.Next 65535 p", "Fin.First 65535"),
+        claim.replace(
+            "Zero => Result.Ok (Fin 65536) BoundsError (Fin.First 65535)",
+            "Zero => Result.Err (Fin 65536) BoundsError BoundsError.OutOfBounds",
+        ),
+    ] {
+        reject(&p, bad.as_bytes(), ErrorKind::Invalid, "requested type");
+    }
+}
+
+#[test]
+fn a_large_bound_waits_for_an_open_request() {
+    for request in ["Nat.S i", "g i"] {
+        let result = "Result (Fin 65536) BoundsError";
+        let expr =
+            format!(r"\ (g : Nat -> Nat) (i : Nat) -> {result} = checkIndex 65536 ({request})");
+        check(&expr, &format!("(Nat -> Nat) -> Nat -> {result}"));
+        for n in [0, 65534, 65535, 65536] {
+            let source = format!("apply = {expr}; apply Nat.S {n}");
+            let direct = format!("checkIndex 65536 {}", n + 1);
+            assert_eq!(check(&source, result), check(&direct, result));
+        }
+    }
+}

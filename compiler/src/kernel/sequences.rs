@@ -46,10 +46,11 @@ pub(crate) struct IndexProfile {
     pub check: Item,
     pub hit: Id,
     pub miss: Id,
+    pub advance: Id,
 }
 
 impl IndexProfile {
-    fn arguments(self, k: &Kernel, term: Id) -> Option<(Id, Option<Id>)> {
+    pub(crate) fn arguments(self, k: &Kernel, term: Id) -> Option<(Id, Option<Id>)> {
         match *k.get(term) {
             Node::App(f, n) if f == self.check.value => Some((n, None)),
             Node::App(g, i) => match *k.get(g) {
@@ -100,6 +101,24 @@ impl IndexProfile {
             }
             let position = k.put(Node::Position { bound, index })?;
             return k.specialize(self.hit, &[bound, position], d);
+        }
+        // Peel a known prefix of successors together. Rebuild each step
+        // with the checked advance equation, without nesting Rust calls.
+        let (base, count) = k.open_successors(index);
+        if count != 0
+            && let Node::Natural(n) = k.get(bound)
+        {
+            if *n <= Nat::Small(count as u128) {
+                return k.apply(self.miss, bound, d);
+            }
+            let smaller = n.clone().remove(k, count)?;
+            let mut size = k.natural(smaller)?;
+            let mut result = k.specialize(self.check.value, &[size, base], d + 1)?;
+            for _ in 0..count {
+                result = k.apply_fields(self.advance, &[size, result], d + 1)?;
+                size = k.next(size)?;
+            }
+            return Ok(result);
         }
         // A bare variable can acquire a large value after specialization.
         // A zero bound needs no request. Expose successors and run-time

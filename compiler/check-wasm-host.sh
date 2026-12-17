@@ -21,6 +21,7 @@ sed 's/_0002;/_0003;/' "$claim" > "$work/wrong.sigmal"
 "$cli" prove < "$examples/last-byte-proof.sigmal" > "$work/last.cbor"
 "$cli" prove < "$examples/last-position-proof.sigmal" > "$work/top.cbor"
 "$cli" prove < "$examples/index-range-proof.sigmal" > "$work/range.cbor"
+"$cli" prove < "$examples/page-index-proof.sigmal" > "$work/page-index.cbor"
 "$cli" prove --unit "laws=$examples/vector-lookup-proof.sigmal" \
     < "$examples/index-laws-proof.sigmal" > "$work/index-laws.cbor"
 "$cli" prove --unit "wire=$examples/c-string.sigmal" < "$examples/label-proof.sigmal" > "$work/label.cbor"

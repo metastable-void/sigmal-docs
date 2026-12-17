@@ -441,3 +441,42 @@ fn a_long_import_chain_uses_an_explicit_stack() {
         .replay_with(&root, TYPE, |hash, offer| offer(inputs.get(hash).unwrap()))
         .unwrap();
 }
+
+#[test]
+fn a_client_can_supply_the_offset_after_importing_the_page_checker() {
+    let c = Compiler::new();
+    let prove = |src: &str| {
+        c.check(src.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let source = include_str!("../../../book/src/examples/page-index-proof.sigmal");
+    let mut child = decode(&prove(source)).unwrap();
+    let ty = edit(&mut child, &[6]).clone();
+    let body = edit(&mut child, &[7]).clone();
+    *edit(&mut child, &[5]) = a![a![ty, body]];
+    *edit(&mut child, &[7]) = a![Uint(1), Uint(0)];
+    let child = bytes(&child);
+    let page = a![Uint(16), Uint(0), Uint(0)];
+    let at = a![Uint(9), page, key("at")];
+    for request in [0, 1, 65535, 65536, 65537] {
+        let src = format!(
+            r"&{{ Result; Fin; BoundsError; checkIndex; }} = .std.core;
+              Index = Result (Fin 65536) BoundsError;
+              Eq = \ (x : Index) (y : Index) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+              answer = checkIndex 65536 {request};"
+        );
+        let direct = prove(&format!("{src} Eq.Refl answer"));
+        let claim = format!("{src} Eq answer answer");
+        // Keep the direct claim. Only the evidence calls the imported field.
+        let run = |offset| {
+            let mut client = decode(&direct).unwrap();
+            *edit(&mut client, &[7, 2]) = app(at.clone(), a![Uint(19), a![Uint(0)], Uint(offset)]);
+            replay(&pin(client, &[&child]), claim.as_bytes(), &[&child])
+        };
+        assert_eq!(run(request).unwrap().into_proof_package().unwrap(), direct);
+        let other = if request < 65536 { 65536 } else { 65535 };
+        assert_eq!(run(other).unwrap_err().kind, ErrorKind::Invalid);
+    }
+}

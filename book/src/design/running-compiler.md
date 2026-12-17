@@ -831,7 +831,7 @@ The command succeeds silently. Change the request to `2046` and the proof fails 
 
 Before using a shortcut, the compiler checks the three equations against the standard definition with arbitrary arguments. For two closed naturals it can then compare the digits and return either `Ok` with a [compact position](#replaying-a-257-bit-position) or `Err BoundsError.OutOfBounds`. A separate definition with the same name still uses ordinary recursion. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
 
-The proof writer can export the general function `checkIndex` or a result such as `checkIndex 65536 1` within the default limits. Exporting just `checkIndex 65536` still exhausts the term budget. The writer tries to expand the recursion at that bound before it knows the request. You can bind `at = checkIndex 65536;` locally and export `at 1` because the checker waits for the second argument.
+You can also [export `checkIndex 65536`](#exporting-a-page-checker) before the caller supplies the offset. The proof carries the function and its bound. A caller that supplies both arguments up front gets a package containing the result.
 
 The [word adapter](../examples/vector-read-word.sigmal) takes an unsigned index, two table entries and a fallback. It preserves 0 and 1 and sends every other index to the first invalid position, 2. This works because the table has exactly two elements and the error carries no index. For `readWordAt 1 17 42 99` the result is 42. Both `readWordAt 2 17 42 99` and `readWordAt 4294967295 17 42 99` return 99.
 
@@ -847,6 +847,34 @@ target/release/sigmalc x86_64 readWordAt 4 < "$src" > libtable.so
 ```
 
 The IR has two comparisons and two selections. All four parameters and the result are words. The compiler can eliminate the constructors because it knows the vector length and all three possible natural numbers. This example needs no runtime representation of an arbitrary `Nat` or vector.
+
+### Exporting a page checker
+
+A 64 KiB page has 65,536 byte positions. A producer can fix that bound while the caller still has to choose an offset. In this [record](../examples/page-index-proof.sigmal), `at` takes the offset and `agrees` proves that `at` gives the same answer as `checkIndex 65536` for every input.
+
+```sigmal
+{{#include ../examples/page-index-proof.sigmal}}
+```
+
+The [consumer](../examples/page-index-claim.sigmal) describes the answer one step at a time. Zero selects the first byte. For `Nat.S j`, check `j` against the remaining 65,535 positions. Advance a successful position by one and pass a bounds error through unchanged.
+
+```sigmal
+{{#include ../examples/page-index-claim.sigmal}}
+```
+
+After [building the small kernel](#booting-the-compiler-without-a-c-runtime), run the producer and consumer in separate boots.
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove < "$ex/page-index-proof.sigmal" > page-index.cbor
+sh compiler/run-guest.sh replay "$ex/page-index-claim.sigmal" < page-index.cbor
+```
+
+Try replacing `Fin.Next 65535 p` with `Fin.First 65535` in the claim. Both expressions have type `Fin 65536`, but the replacement would send offset 1 back to position zero. Replay rejects the changed equation.
+
+The [package](checked-interfaces.md#referring-to-a-standard-family) uses an ordinary function application. The reader checks the complete recursive definition. To compare it with `expected`, the checker opens the successor arm once and keeps the smaller check until it needs the next step. The proof fits within the default limits without constructing a branch for each byte.
+
+If a caller adds 24 to an unknown offset `i`, the checker can strip all 24 successors at once. It checks `i` against 65,512 and applies the [successor equation](#checking-a-position-before-lookup) 24 times in a loop. With a bound of 24, it can return a bounds error immediately, since even the smallest possible request is 24.
 
 ### Checking the last element and the end of a range
 
@@ -3464,7 +3492,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), [their general proofs](#checking-a-position-before-lookup), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), [their general proofs](#checking-a-position-before-lookup), the [page checker](#exporting-a-page-checker), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 

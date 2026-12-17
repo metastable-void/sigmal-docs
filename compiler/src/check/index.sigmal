@@ -14,4 +14,4 @@ zero = \ (n : Nat) -> Eq (S n) (checkIndex (S n) 0) (hit (S n) (Fin.First n)) =
     Eq.Refl (S n) (checkIndex (S n) 0);
 step = \ (n : Nat) (j : Nat) -> Eq (S n) (checkIndex (S n) (S j)) (advance n (checkIndex n j)) =
     Eq.Refl (S n) (checkIndex (S n) (S j));
-&{ hit = hit; miss = miss; }
+&{ hit = hit; miss = miss; advance = advance; }

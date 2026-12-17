@@ -48,6 +48,12 @@ pub extern "C" fn verify() -> u32 {
     assert!(compiler.check(top).unwrap().into_proof_package().unwrap() == native);
     reader.replay(native, claim).unwrap();
 
+    let page = include_bytes!("../../../book/src/examples/page-index-proof.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/page-index-claim.sigmal");
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/page-index.cbor"));
+    assert!(compiler.check(page).unwrap().into_proof_package().unwrap() == native);
+    reader.replay(native, claim).unwrap();
+
     let range = include_bytes!("../../../book/src/examples/index-range-proof.sigmal");
     let claim = include_bytes!("../../../book/src/examples/index-range-claim.sigmal");
     let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/range.cbor"));

@@ -159,6 +159,7 @@ impl Checker<'_> {
             check: exports.names[&Symbol::from("checkIndex")],
             hit: self.field(index, &"hit".into())?.value,
             miss: self.field(index, &"miss".into())?.value,
+            advance: self.field(index, &"advance".into())?.value,
         });
         let vector = exports.names[&Symbol::from("Vec")];
         let bytes = exports.names[&Symbol::from("bytes")];

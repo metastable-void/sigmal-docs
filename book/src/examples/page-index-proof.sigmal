@@ -1,0 +1,12 @@
+&{ Nat; Fin; Result; BoundsError; checkIndex; } = .std.core;
+Index = Result (Fin 65536) BoundsError;
+Eq = \ (x : Index) (y : Index) -> $ { 0 } = #{ Refl : Eq x x; };
+Page = &{
+    at : Nat -> Index;
+    agrees : \ (i : Nat) -> Eq (at i) (checkIndex 65536 i);
+};
+page : Page = &{
+    at = checkIndex 65536;
+    agrees = \ (i : Nat) -> Eq (at i) (at i) = Eq.Refl (at i);
+};
+page

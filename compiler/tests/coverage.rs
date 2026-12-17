@@ -1185,3 +1185,31 @@ fn closed_index_check_matches_the_recursive_definition() {
     }
     c.check(src.as_bytes()).unwrap();
 }
+
+#[test]
+fn a_fixed_offset_into_a_page_preserves_the_open_tail() {
+    let mut c = Compiler::new();
+    c.add_unit("laws", PROOF.as_bytes()).unwrap();
+    let header = r"
+        &{ Nat; checkIndex; } = .std.core;
+        plus = \ (i : Nat) (count : Nat) -> Nat = ^ count {
+            Zero => i; S(k) => Nat.S (plus i k);
+        };
+        after = \ (i : Nat) -> Nat = ^ checkIndex 65536 (plus i 24) {
+            Ok(p) => .laws.rank 65536 p; Err(_) => 0;
+        };
+        Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+        past = \ (i : Nat) -> Nat = ^ checkIndex 24 (plus i 24) { Ok(_) => 1; Err(_) => 0; };
+        never : \ (i : Nat) -> Eq (past i) 0 = \ (i : Nat) -> Eq (past i) 0 = Eq.Refl 0;
+    ";
+    for (offset, expected) in [(0, 24), (65511, 65535), (65512, 0), (65536, 0)] {
+        let source = format!("{header} after {offset}");
+        assert_eq!(c.check(source.as_bytes()).unwrap().as_nat(), Some(expected));
+    }
+    // With one more position the unknown tail could still be zero.
+    let bad = header.replace("checkIndex 24", "checkIndex 25");
+    assert_eq!(
+        c.check(bad.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}

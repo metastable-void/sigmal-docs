@@ -136,6 +136,18 @@ sed 's/(rank n i)/0/' "$laws" > "$work/drop-index"
 reject 'proof claim differs' replay "$work/drop-index" "$kernel" < "$work/index-laws"
 echo 'Replayed both index laws and rejected the claim that every position has rank zero.'
 
+# Export a page checker before its caller supplies the byte offset.
+page_index=$examples/page-index-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" < "$examples/page-index-proof.sigmal" > "$work/page-index"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/page-index-proof.sigmal" > "$work/host"
+    cmp "$work/page-index" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$page_index" "$kernel" < "$work/page-index"
+sed 's/Fin.Next 65535 p/Fin.First 65535/' "$page_index" > "$work/reset-index"
+reject 'proof claim differs' replay "$work/reset-index" "$kernel" < "$work/page-index"
+echo 'Replayed the page checker for every offset and rejected a step that resets to zero.'
+
 # Check the rounding equations in the guest, including both components.
 sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.sigmal" \
     --unit "binary32=$examples/binary32-add.sigmal" --unit "times=$examples/binary32-multiply.sigmal" \

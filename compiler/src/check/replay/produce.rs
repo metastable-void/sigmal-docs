@@ -214,6 +214,18 @@ impl Writer<'_> {
                 Ok(Array(vec![Uint(4), annotation, body]))
             }
             Node::App(f, arg) => {
+                // Beyond two positions the ordinary application is smaller
+                // than the function obtained by expanding every predecessor.
+                if let Some(p) = self.k.indices
+                    && let Some((bound, request)) = p.arguments(self.k, id)
+                    && matches!(self.k.get(bound), Node::Natural(n) if n > &Nat::Small(2))
+                {
+                    let mut t = self.term(p.check.value, Some(p.check.ty), d)?;
+                    for arg in [Some(bound), request].into_iter().flatten() {
+                        t = Array(vec![Uint(5), t, self.term(arg, Some(NAT), d)?]);
+                    }
+                    return Ok(t);
+                }
                 // A delayed profile call can still have a lambda at its head.
                 // Export the same ordinary application that conversion sees.
                 let expanded = self.k.unfold_binary(id, d)?;

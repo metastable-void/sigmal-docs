@@ -385,8 +385,20 @@ impl<'a, 'b> Replay<'a, 'b> {
                 Ok(item)
             }
             [Uint(5), f, arg] => {
-                let f = self.term(f, d)?;
+                let mut f = self.term(f, d)?;
                 let arg = self.term(arg, d)?;
+                // Share the delayed call only after checking the complete
+                // function and comparing both its type and its body.
+                let k = &mut *self.checker.kernel;
+                if let Some(p) = k.indices
+                    && matches!(k.get(arg.value), Node::Natural(_))
+                    && let Node::Lam { var, body } = *k.get(f.value)
+                    && matches!(k.get(body), Node::Cases { subject, .. } if *subject == var)
+                    && k.equal(f.ty, p.check.ty, d)?
+                    && k.equal(f.value, p.check.value, d)?
+                {
+                    f = p.check;
+                }
                 self.checker.apply_checked(f, arg)
             }
             [Uint(6), ty, value, body] => {
