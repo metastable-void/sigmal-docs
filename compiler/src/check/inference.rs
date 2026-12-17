@@ -277,11 +277,11 @@ impl<'a> Call<'a> {
         d: usize,
     ) -> Result<Item> {
         let item = c.term(expr, env, None, d)?;
-        let item = c.local_at(env, item, Some(ty))?;
         if self.open(c.kernel, item.ty)? || self.open(c.kernel, ty)? {
             let value = self.delay(c.kernel, expr, ty, Some(item), d)?;
             Ok(Item { value, ty })
         } else {
+            let item = c.local_at(env, item, Some(ty))?;
             c.expect_type(expr, item, ty)
         }
     }
@@ -435,8 +435,13 @@ impl<'a> Call<'a> {
                 if let Some(item) = p.supplied {
                     // A result constraint may just have fixed the index
                     // required of a previously synthesized name.
-                    let item = if matches!(p.source.kind, Form::Var(_)) {
-                        let scope = self.scopes.get(p.scope).unwrap_or(env);
+                    // An open domain can still take its index from the
+                    // original local, without specializing the arm binder.
+                    let scope = self.scopes.get(p.scope).unwrap_or(env);
+                    let item = if matches!(p.source.kind, Form::Var(_))
+                        && scope.transported.contains_key(&item.value)
+                        && !self.open(c.kernel, domain)?
+                    {
                         c.local_at(scope, item, Some(domain))?
                     } else {
                         item
@@ -695,7 +700,7 @@ pub(super) fn candidate_type(
         .iter()
         .rev()
         .chain(env.names.values())
-        .chain(&env.binders)
+        .chain(env.known_binders())
         .find(|x| x.value == term)
     {
         return Ok(Some(item.ty));
@@ -803,7 +808,7 @@ pub(super) fn candidate_type(
                 for &var in k.free_variables(term)? {
                     if !local
                         .iter()
-                        .chain(&env.binders)
+                        .chain(env.known_binders())
                         .chain(env.names.values())
                         .any(|item| item.value == var)
                     {

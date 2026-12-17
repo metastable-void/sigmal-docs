@@ -96,7 +96,7 @@ fn close_family(k: &mut Kernel, head: Id, env: &Env) -> Result<Id> {
     // A binder's type can only mention earlier binders. Walking backwards
     // finds its dependencies even when their names have since been shadowed.
     let mut captures = Vec::new();
-    for &item in env.binders.iter().rev() {
+    for &item in env.known_binders().rev() {
         k.step(0)?;
         if needed.remove(&item.value) {
             needed.extend(k.free_variables(item.ty)?);
@@ -226,10 +226,10 @@ impl Checker<'_> {
         if let Some(key) = name
             && !names.iter().flatten().any(|param| param == key)
         {
-            scope.binders.push(Item {
+            scope.binders.push(Binder::Checked(Item {
                 value: self_var,
                 ty: head_type,
-            });
+            }));
             scope.names.insert(
                 key.clone(),
                 Item {

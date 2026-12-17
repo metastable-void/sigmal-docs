@@ -18,7 +18,21 @@ use crate::{
     Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*,
     parser, syntax::*,
 };
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
+use core::cell::OnceCell;
+
+#[derive(Clone)]
+enum Binder {
+    Checked(Item),
+    Carried(Rc<ArmSlot>),
+}
+
+struct ArmSlot {
+    value: Id,
+    original_ty: Id,
+    indices: Rc<BTreeMap<Id, Id>>,
+    checked: OnceCell<Item>,
+}
 
 #[derive(Clone, Default)]
 struct Env {
@@ -26,16 +40,23 @@ struct Env {
     defaults: Vec<defaults::Registration>,
     lookup_indices: Vec<(Id, Id)>,
     key_refinements: BTreeMap<Id, Symbol>,
-    transported: BTreeMap<Id, Item>,
-    binders: Vec<Item>,
+    transported: BTreeMap<Id, Rc<ArmSlot>>,
+    binders: Vec<Binder>,
 }
 
 impl Env {
+    fn known_binders(&self) -> impl DoubleEndedIterator<Item = &Item> {
+        self.binders.iter().filter_map(|b| match b {
+            Binder::Checked(item) => Some(item),
+            Binder::Carried(slot) => slot.checked.get(),
+        })
+    }
+
     // A later type may expose a binder whose name was discarded or shadowed.
     // Inference can use the slot's type without making its name visible.
     fn fresh_binder(&mut self, kernel: &mut Kernel, ty: Id) -> Result<Id> {
         let value = kernel.put(Node::Var)?;
-        self.binders.push(Item { value, ty });
+        self.binders.push(Binder::Checked(Item { value, ty }));
         Ok(value)
     }
 }

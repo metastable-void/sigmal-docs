@@ -1,0 +1,9 @@
+Size = #{ Zero; More : Size -> Size; };
+Vec = \ (A : $ { 0 }) (n : Size) -> $ { 0 } = #{
+    Nil : Vec A Size.Zero;
+    Cons : \ (k : Size) -> A -> Vec A k -> Vec A (Size.More k);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+\ (A : $ { 0 }) (f : Size -> Size) (n : Size) (m : Size)
+  (xs : Vec A (f m)) (p : Eq Size n m) -> Vec A (f n)

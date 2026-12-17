@@ -1,29 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
 
-// Given a subject at index m and a local ys : F m, a branch at index
-// i can receive a fresh y : F i. The motive becomes \ j q -> F j -> R.
-// Applying the eliminator to ys discharges the extra argument.
+// For a local xs : Vec A (f m), infer the motive \ j q -> Vec A (f j) -> R.
+// Each arm receives a fresh xs at its own index. The match is then applied
+// to the original xs.
 pub(super) struct Argument {
     original: Item,
-    family: Id,
-    positions: Vec<usize>,
     slots: Vec<Id>,
 }
 
-impl Argument {
-    // The local can use the subject's indices in a different order, or
-    // use only some of them. Keep the same positions in every arm.
-    fn domain(&self, kernel: &mut Kernel, indices: &[Id]) -> Result<Id> {
-        let mut ty = self.family;
-        for &i in &self.positions {
-            ty = kernel.apply(ty, indices[i], 0)?;
+impl ArmSlot {
+    // An unused local can have an arbitrarily expensive index. Specialize
+    // it only when the arm asks for a different type. Cloned scopes share
+    // the checked binder in its original position in the telescope.
+    fn resolve(&self, kernel: &mut Kernel) -> Result<Item> {
+        if let Some(&item) = self.checked.get() {
+            return Ok(item);
         }
-        Ok(ty)
+        let ty = kernel.rewrite(self.original_ty, &self.indices, 0)?;
+        Ok(*self.checked.get_or_init(|| Item {
+            value: self.value,
+            ty,
+        }))
     }
 }
 
 impl Checker<'_> {
+    pub(in crate::check) fn local_at(
+        &mut self,
+        env: &Env,
+        item: Item,
+        expected: Option<Id>,
+    ) -> Result<Item> {
+        if let Some(ty) = expected
+            && let Some(slot) = env.transported.get(&item.value)
+            && !self.kernel.equal(ty, item.ty, 0)?
+        {
+            let bound = slot.resolve(self.kernel)?;
+            if self.kernel.equal(ty, bound.ty, 0)? {
+                return Ok(bound);
+            }
+        }
+        Ok(item)
+    }
+
     pub(super) fn transport_arguments(
         &mut self,
         family: &Instance,
@@ -35,15 +55,14 @@ impl Checker<'_> {
         if indices.is_empty() {
             return Ok(args);
         }
-        let mut positions = BTreeMap::new();
-        for (i, &index) in indices.iter().enumerate() {
+        let mut changing = BTreeSet::new();
+        for &index in indices {
             self.kernel.step(0)?;
-            if !matches!(self.kernel.get(index), Node::Var) || positions.insert(index, i).is_some()
-            {
+            if !matches!(self.kernel.get(index), Node::Var) || !changing.insert(index) {
                 return Ok(args);
             }
         }
-        let varies = |id: &Id| positions.contains_key(id);
+        let varies = |id: &Id| changing.contains(id);
         for &term in [family.head, result]
             .iter()
             .chain(&family.args[..family.parameters])
@@ -52,8 +71,24 @@ impl Checker<'_> {
                 return Ok(args);
             }
         }
+        // An index can call f m for f : Nat -> Nat. In g m xs, a captured
+        // xs : Vec A m would still have its old length after replacing m.
+        // Follow binder types in order to catch indirect dependencies too.
+        let mut stable = BTreeSet::new();
+        for binder in env.known_binders() {
+            self.kernel.step(0)?;
+            if !varies(&binder.value)
+                && self
+                    .kernel
+                    .free_variables(binder.ty)?
+                    .iter()
+                    .all(|v| stable.contains(v))
+            {
+                stable.insert(binder.value);
+            }
+        }
         let mut seen = BTreeSet::new();
-        for &item in env
+        'locals: for &item in env
             .names
             .values()
             .chain(env.defaults.iter().map(|d| &d.item))
@@ -68,30 +103,32 @@ impl Checker<'_> {
             {
                 continue;
             }
-            // Peel only direct index variables. Every remaining argument
-            // must be a fixed parameter, so the universe stays constant.
-            let mut base = item.ty;
-            let mut order = Vec::new();
-            while let Node::App(f, x) = *self.kernel.get(base)
-                && let Some(&i) = positions.get(&x)
-            {
-                self.kernel.step(0)?;
-                order.push(i);
-                base = f;
-            }
-            if order.is_empty() || self.kernel.free_variables(base)?.iter().any(varies) {
+            if !self.kernel.free_variables(item.ty)?.iter().any(varies) {
                 continue;
             }
-            let (head, params) = self.kernel.spine(base)?;
-            if matches!(self.kernel.get(head), Node::Family(f) if f.parameters == params.len()) {
-                order.reverse();
-                args.push(Argument {
-                    original: item,
-                    family: base,
-                    positions: order,
-                    slots: Vec::new(),
-                });
+            let (head, args_ty) = self.kernel.spine(item.ty)?;
+            let Node::Family(def) = self.kernel.get(head) else {
+                continue;
+            };
+            // A family's universe can depend on its uniform parameters.
+            // Only the indices may change inside the motive.
+            let (params, terms) = args_ty.split_at(def.parameters);
+            for &fixed in core::iter::once(&head).chain(params) {
+                if self.kernel.free_variables(fixed)?.iter().any(varies) {
+                    continue 'locals;
+                }
             }
+            for &term in terms {
+                for var in self.kernel.free_variables(term)? {
+                    if !varies(var) && !stable.contains(var) {
+                        continue 'locals;
+                    }
+                }
+            }
+            args.push(Argument {
+                original: item,
+                slots: Vec::new(),
+            });
         }
         args.sort_by_key(|a| a.original.value);
         Ok(args)
@@ -108,12 +145,23 @@ impl Checker<'_> {
             return Ok(());
         }
         let (_, args_ty) = self.kernel.spine(pattern.constructor.ty)?;
+        let indices = Rc::new(
+            family.args[family.parameters..]
+                .iter()
+                .copied()
+                .zip(args_ty.into_iter().skip(family.parameters))
+                .collect(),
+        );
         for arg in args {
-            let ty = arg.domain(self.kernel, &args_ty[family.parameters..])?;
-            let value = scope.fresh_binder(self.kernel, ty)?;
-            scope
-                .transported
-                .insert(arg.original.value, Item { ty, value });
+            let value = self.kernel.put(Node::Var)?;
+            let slot = Rc::new(ArmSlot {
+                value,
+                original_ty: arg.original.ty,
+                indices: Rc::clone(&indices),
+                checked: OnceCell::new(),
+            });
+            scope.binders.push(Binder::Carried(Rc::clone(&slot)));
+            scope.transported.insert(arg.original.value, slot);
             arg.slots.push(value);
         }
         Ok(())
@@ -152,9 +200,14 @@ impl Checker<'_> {
             .iter()
             .map(|_| self.kernel.put(Node::Var))
             .collect::<Result<Vec<_>>>()?;
+        let substitution = family.args[family.parameters..]
+            .iter()
+            .copied()
+            .zip(indices.iter().copied())
+            .collect();
         let mut body = result;
         for arg in used.iter().rev() {
-            let domain = arg.domain(self.kernel, &indices)?;
+            let domain = self.kernel.rewrite(arg.original.ty, &substitution, 0)?;
             let var = self.kernel.put(Node::Var)?;
             body = self.kernel.put(Node::Pi {
                 var,

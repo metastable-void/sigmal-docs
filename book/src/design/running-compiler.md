@@ -325,13 +325,42 @@ The [motive](core/type-system.md#checking-a-match-result) `P` describes what the
 
 In `read`, the compiler infers `P` from the uses of `xs` and `ys` in the arm. It adds the vectors as arguments in binding order and applies the result of the match to the original vectors. `proof` compares `read` with `expanded` before either function receives any inputs. Try replacing `addHeads n` in `expanded` with `\ (_ : Vec U32 (S n)) (_ : Vec U32 (S (S n))) -> U32 = 42`. This gives the same answer on the sample input, but the proof fails.
 
-For this inference, each index of the subject must be a distinct variable. A local can use any of those variables as indices of its own family, even in another order. For example, a match on `Lengths a b` can carry a matrix with `b` rows and `a` columns. The family and its parameters must stay fixed. Write the motive explicitly for computed indices such as `Vec U32 (S a)` or when the result depends on an index.
+For this inference, each index of the subject must be a distinct variable. A local can use any of those variables as indices of its own family, even in another order. For example, a match on `Lengths a b` can carry a matrix with `b` rows and `a` columns. The family and its parameters must stay fixed. Write the motive explicitly when the result depends on a changing index.
 
 ```sh
 target/release/sigmalc ir answer 0 < book/src/examples/adjacent-lengths.sigmal
 ```
 
 The first vector contains just `17`. The second starts with `25`. The generated function returns `42`.
+
+### Carrying a vector with a computed length
+
+Suppose `xs` has length `f m`. If `p` proves that `n` and `m` are equal, you can return `xs` where the caller expects a vector of length `f n`. The [function](../examples/computed-length.sigmal) works before the caller chooses `f`.
+
+```sigmal
+{{#include ../examples/computed-length.sigmal}}
+```
+
+The compiler gives the match a function type at each index `i`. The function takes a vector of length `f i` and returns one of length `f n`. At `Refl`, both lengths are `f n`, so the identity function suffices. The compiler then passes `xs` to the result of the match. Here is the same body with the motive written out.
+
+```sigmal
+{
+    P = \ (i : Size) (_ : Eq Size n i) -> $ { 0 } = Vec A (f i) -> Vec A (f n);
+    receive = ^ p : P { Refl => \ (v : Vec A (f n)) -> Vec A (f n) = v; };
+    receive xs
+}
+```
+
+Both versions produce identical proof bytes. The [request](../examples/computed-length-claim.sigmal) gives the function type to a separate checker. The example defines `Size` and `Vec` locally so that the proof includes their complete structural declarations.
+
+```sh
+target/release/sigmalc prove < book/src/examples/computed-length.sigmal |
+    target/release/sigmalc replay book/src/examples/computed-length-claim.sigmal
+```
+
+Try changing just the requested result from `Vec A (f n)` to `Vec A (f m)`. The checker rejects the new claim. The two types agree in the `Refl` arm, but the caller still has distinct parameters `n` and `m`.
+
+The calculation may use other locals whose types stay fixed as the index changes. Suppose instead that `xs : Vec A m` and a second vector has length `measure m xs`, where `measure i` needs a vector of length `i`. Replacing `m` with `i` would leave `xs` at its old length. The compiler declines to infer that motive. An explicit motive can take both vectors, with the second length computed from the first.
 
 ## Checking lengths and universe levels
 
@@ -2465,7 +2494,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. For each example it compares the bytes and replays the package against a separate claim.
+The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. It also exports the [function that carries a vector of length `f m`](#carrying-a-vector-with-a-computed-length) before the caller supplies `f`. For each example it compares the bytes and replays the package against a separate claim.
 
 The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
@@ -2619,4 +2648,4 @@ When embedding the checker, account for temporary allocations as well as the ret
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. To [distinguish two byte strings](core/indexed-elimination.md#comparing-indices-through-a-record-field), the checker can follow a record field inside a constructor payload. It can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. [Long successor prefixes](#proving-a-lower-bound-from-an-open-expression) consume steps and nodes. The checker can handle thousands of predecessors without a nested call for each one. For `Nat`, the [induction proof](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor) covers a term and any fixed positive number of successors of that same term. For other small inductive types, the checker can [follow a path through recursive fields](core/indexed-elimination.md#when-a-tree-would-contain-itself) and reduce the contradiction to the same induction. It stops at function fields and still needs help with comparisons that require transporting a field to a different type.
 
-Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [one or more variable indices](#carrying-two-vectors-through-a-match). The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a computed length](#carrying-a-vector-with-a-computed-length). The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

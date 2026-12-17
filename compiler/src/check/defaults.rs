@@ -11,18 +11,6 @@ pub(super) struct Registration {
 }
 
 impl Checker<'_> {
-    // Only a checked branch binder can supply a value at a refined type.
-    pub(super) fn local_at(&mut self, env: &Env, item: Item, expected: Option<Id>) -> Result<Item> {
-        if let Some(ty) = expected
-            && let Some(&bound) = env.transported.get(&item.value)
-            && !self.kernel.equal(ty, item.ty, 0)?
-            && self.kernel.equal(ty, bound.ty, 0)?
-        {
-            return Ok(bound);
-        }
-        Ok(item)
-    }
-
     // An arm can bring two registrations into competition. Index
     // substitutions affect lookup only. The selected value must still
     // check in the original context without any implicit coercion.
@@ -40,17 +28,19 @@ impl Checker<'_> {
         item: Item,
         span: &Range<usize>,
     ) -> Result<()> {
-        let new = self.lookup_type(env, item.ty)?;
-        for old in &env.defaults[base..] {
-            let prior = self.lookup_type(env, old.item.ty)?;
-            if self.kernel.equal(new, prior, 0)? {
-                return Err(Diagnostic::new(
-                    span.clone(),
-                    format!(
-                        "duplicate default, first registered at bytes {:?}",
-                        old.span
-                    ),
-                ));
+        if base < env.defaults.len() {
+            let new = self.lookup_type(env, item.ty)?;
+            for old in &env.defaults[base..] {
+                let prior = self.lookup_type(env, old.item.ty)?;
+                if self.kernel.equal(new, prior, 0)? {
+                    return Err(Diagnostic::new(
+                        span.clone(),
+                        format!(
+                            "duplicate default, first registered at bytes {:?}",
+                            old.span
+                        ),
+                    ));
+                }
             }
         }
         env.defaults.push(Registration {

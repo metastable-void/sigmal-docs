@@ -40,6 +40,13 @@ sed 's/Next(k) => k;/Next(k) => N.Zero;/' "$pred" > "$tmp/all-zero"
 if "$cli" replay "$tmp/all-zero" < "$tmp/pred" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 
+length=book/src/examples/computed-length-claim.sigmal
+"$cli" prove < book/src/examples/computed-length.sigmal > "$tmp/length"
+"$cli" replay "$length" < "$tmp/length"
+sed 's/-> Vec A (f n)$/-> Vec A (f m)/' "$length" > "$tmp/unchanged"
+if "$cli" replay "$tmp/unchanged" < "$tmp/length" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+
 copy=book/src/examples/captured-list.sigmal
 "$cli" prove < "$copy" > "$tmp/copy"
 "$cli" replay book/src/examples/captured-list-claim.sigmal < "$tmp/copy"

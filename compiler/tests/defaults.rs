@@ -564,6 +564,129 @@ fn transport_has_the_same_open_term_as_the_written_motive() {
 }
 
 #[test]
+fn a_computed_length_exports_the_same_proof_with_or_without_a_motive() {
+    let source = include_str!("../../book/src/examples/computed-length.sigmal");
+    let request = include_bytes!("../../book/src/examples/computed-length-claim.sigmal");
+    let package = |body: &str| {
+        let s = source.replace("^ p { Refl => xs; }", body);
+        assert_ne!(s, source);
+        Compiler::new()
+            .check(s.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let explicit = package(
+        r"{
+        P = \ (i : Size) (_ : Eq Size n i) -> $ { 0 } = Vec A (f i) -> Vec A (f n);
+        receive = ^ p : P { Refl => \ (v : Vec A (f n)) -> Vec A (f n) = v; };
+        receive xs
+    }",
+    );
+    let c = Compiler::new();
+    let inferred = c
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(inferred, explicit);
+    c.replay(&inferred, request).unwrap();
+    let default = package(
+        r"{
+        id = \ (T : $ { 0 }) (x : T) -> T = x;
+        _ (Vec A (f m)) = xs;
+        ^ p { Refl => id (Vec A (f n)) _; }
+    }",
+    );
+    assert_eq!(default, explicit);
+    // Closing a local family has to find the arm binder, even if the
+    // initializer that selected it ran inside a nested scope.
+    let captured = package(
+        r"^ p { Refl => {
+        carried : Vec A (f n) = { xs };
+        Box = #{ Pack : Eq (Vec A (f n)) carried carried -> Box; };
+        _ = Box.Pack (Eq.Refl (Vec A (f n)) carried);
+        carried
+    }; }",
+    );
+    assert_eq!(captured, explicit);
+}
+
+#[test]
+fn changing_an_index_cannot_retype_a_captured_argument() {
+    let source = r"Vec = .std.core.Vec;
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        P = \ (k : Nat) -> $ { 0 } = Vec Nat k -> Nat;
+        measure = \ (k : Nat) -> Vec Nat k -> Nat = ^ k : P {
+            Zero => \ (_ : Vec Nat 0) -> Nat = 0;
+            S(j) => \ (_ : Vec Nat (S j)) -> Nat = j;
+        };
+        \ (n : Nat) (xs : Vec Nat n) (ys : Vec Nat (measure n xs)) (p : Eq Nat 0 n)
+          -> Vec Nat 0 = ^ p { Refl => ys; }";
+    // measure 0 ignores its argument, but measure i xs in the general
+    // motive would require xs : Vec Nat i for an arbitrary i.
+    assert!(reject(source).contains("expected type"));
+    check(&source.replace(
+        "-> Vec Nat 0 = ^ p { Refl => ys; }",
+        "-> Vec Nat (measure n xs) = ys",
+    ));
+    check(&source.replace("measure n xs", "n"));
+    let both = source.replace(
+        "^ p { Refl => ys; }",
+        r"{
+            Both = \ (i : Nat) (_ : Eq Nat 0 i) -> $ { 0 } =
+                \ (v : Vec Nat i) -> Vec Nat (measure i v) -> Vec Nat 0;
+            (^ p : Both {
+                Refl => \ (_ : Vec Nat 0) (w : Vec Nat 0) -> Vec Nat 0 = w;
+            }) xs ys
+        }",
+    );
+    check(&both);
+    assert!(reject(&both.replace("measure i v", "measure i xs")).contains("expected type"));
+}
+
+#[test]
+fn a_computed_length_uses_both_indices_in_the_written_order() {
+    let source = r"Vec = .std.core.Vec;
+        Pair = \ (n : Nat) (m : Nat) -> $ { 0 } = #{ Left : Pair 0 1; Right : Pair 1 0; };
+        count = \ (x : Nat) (y : Nat) -> Nat = ^ x { Zero => y; S(_) => S (S y); };
+        first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = { Cons(_, x, _) = xs; x };
+        read = \ (a : Nat) (b : Nat) (xs : Vec Nat (S (count b a))) (p : Pair a b) -> Nat =
+            ^ p { Left => first 2 xs; Right => first 1 xs; };
+        one = Vec.Cons Nat 0 10 (Vec.Nil Nat);
+        two = Vec.Cons Nat 1 25 one;
+        three = Vec.Cons Nat 2 42 two;";
+    assert_eq!(
+        check(&format!("{source} read 0 1 three Pair.Left")).as_nat(),
+        Some(42)
+    );
+    assert_eq!(
+        check(&format!("{source} read 1 0 two Pair.Right")).as_nat(),
+        Some(25)
+    );
+    let wrong = source.replace("count b a", "count a b");
+    assert!(reject(&format!("{wrong} read")).contains("expected type"));
+}
+
+#[test]
+fn an_unused_refinement_does_not_run_a_large_recursion() {
+    let source = r"Vec = .std.core.Vec;
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        count = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(k) => count k; };
+        take = \ (k : Nat) (v : Vec Nat k) -> Nat = 0;
+        \ (n : Nat) (ys : Vec Nat (count n)) (p : Eq Nat 10000000000 n)
+          -> Nat = ^ p { Refl => BODY; }";
+    for body in [
+        "0",
+        "take _ ys",
+        "{ _ = identity 0 _ ys; 0 }",
+        "{ _ (Vec Nat (count n)) = ys; 0 }",
+    ] {
+        check(&source.replace("BODY", body));
+    }
+}
+
+#[test]
 fn two_indices_give_the_same_reader_with_names_defaults_or_an_explicit_motive() {
     let source = include_str!("../../book/src/examples/adjacent-lengths.sigmal");
     let c = Compiler::new();
