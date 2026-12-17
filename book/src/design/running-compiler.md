@@ -1569,7 +1569,11 @@ target/release/sigmalc check \
     < book/src/examples/saturating-countdown-proof.sigmal
 ```
 
-Try replacing `k 0` with `ops.mix 0 0 k`. The extra subtraction leaves the answer unchanged, but the proof for 67 fails. The spelling `ops.mix 1 1 k` also matters for this prototype. Using `m` in place of the first `1` can exhaust the term budget when the checker reduces the pure handler. The code generator only uses branch decisions after checking.
+Try replacing `k 0` with `ops.mix 0 0 k`. The extra subtraction leaves the answer unchanged, but the proof for 67 fails.
+
+The checker applies the countdown to the counting handler before it knows the starting value. At that point it cannot tell whether the second subtraction will use `ops.mix m 1 k` or `ops.mix m 2 k`. Expanding both paths at every step would exhaust the term budget. The checker can keep a pending substitution inside each arm of an undecided Boolean match. Once it knows the starting value, it can follow the selected path.
+
+This changes when the checker computes an expression. The rules for comparing two expressions stay the same. For example, when `m` is unknown, the test `eqWord m 1` alone does not make `m` convertible to `1` in the true arm. A proof about two open matches can still require the checker to compare both pairs of arms.
 
 ### Supplying the operations from memory
 

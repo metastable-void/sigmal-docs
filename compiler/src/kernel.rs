@@ -259,6 +259,10 @@ pub struct Kernel {
     terms: Vec<Node>,
     // One sorted set of free variable slots per immutable arena term.
     free: Vec<Box<[Id]>>,
+    // A shared arm must stay shared when several branches use it.
+    // (body, variable, argument) names the application until its first
+    // demand, then the result of the same capture-avoiding substitution.
+    delayed_arms: BTreeMap<(Id, Id, Id), Id>,
     max_nodes: usize,
     remaining: usize,
     // Only the closed, checked prelude definition can take this shortcut.
@@ -273,6 +277,7 @@ impl Kernel {
         let mut k = Self {
             terms: Vec::new(),
             free: Vec::new(),
+            delayed_arms: BTreeMap::new(),
             max_nodes: limits.nodes,
             remaining: limits.steps,
             gcd: None,
@@ -766,6 +771,94 @@ impl Kernel {
         Ok(Evaluation::Body(body, Substitution::new(bindings)))
     }
 
+    // Only an arm of a stuck, nonrecursive Bool match can contain a
+    // suspended beta step. The ordinary Lam and App nodes already track
+    // scope and protect the argument from capture. A partial gcd call is
+    // handled separately by lambda().
+    fn delayed(&self, arm: Id) -> Option<(Id, Id, Id)> {
+        let Node::App(f, arg) = *self.get(arm) else {
+            return None;
+        };
+        let (var, body) = self.lambda(f)?;
+        Some((body, var, arg))
+    }
+
+    pub(crate) fn force_arm(&mut self, arm: Id, depth: usize) -> Result<Id> {
+        let Some(key @ (body, var, arg)) = self.delayed(arm) else {
+            return Ok(arm);
+        };
+        self.step(depth)?;
+        if let Some(&known) = self.delayed_arms.get(&key)
+            && known != arm
+        {
+            return Ok(known);
+        }
+        let value = self.replace(body, var, arg, depth + 1)?;
+        self.delayed_arms.insert(key, value);
+        Ok(value)
+    }
+
+    // Look through the parameters and arguments of a continuation. Keep
+    // ordinary arithmetic eager so it shares work with the condition.
+    fn returns_choice(&mut self, mut head: Id) -> Result<bool> {
+        loop {
+            self.step(0)?;
+            match *self.get(head) {
+                Node::Cases { .. } => return Ok(true),
+                Node::App(f, _) => head = f,
+                Node::Lam { body, .. } => head = body,
+                _ => return Ok(false),
+            }
+        }
+    }
+
+    // The subject and motive have already been rewritten. Defer just a
+    // variable replaced by open word arithmetic. It cannot expose a
+    // constructor or a function, so the free slots stay exact. A later
+    // concrete input can then select one path through a tree of calls.
+    fn delay_arms(&mut self, elim: &mut Eliminator, map: &Substitution, d: usize) -> Result<bool> {
+        if elim.family != BOOL || elim.recursive {
+            return Ok(false);
+        }
+        let [left, right] = &mut elim.arms[..] else {
+            return Ok(false);
+        };
+        if self.delayed(*left).is_some() || self.delayed(*right).is_some() {
+            // Never stack suspensions. Variable substitution can traverse
+            // the application directly. A replacement by expression identity
+            // must see the arm after its local binding has taken effect.
+            self.spend(map.len())?;
+            if map.keys().any(|&key| !matches!(self.get(key), Node::Var)) {
+                *left = self.force_arm(*left, d)?;
+                *right = self.force_arm(*right, d)?;
+            }
+            return Ok(false);
+        }
+        if left == right || map.len() != 1 {
+            return Ok(false);
+        }
+        let (&var, &x) = map.first_key_value().unwrap();
+        if !matches!(self.get(var), Node::Var)
+            || !matches!(self.get(x), Node::Binary(op, ..) if op.result() != BOOL)
+            || !(self.returns_choice(*left)? || self.returns_choice(*right)?)
+        {
+            return Ok(false);
+        }
+        for arm in [left, right] {
+            if self.mentions(*arm, var)? {
+                let key = (*arm, var, x);
+                if let Some(&known) = self.delayed_arms.get(&key) {
+                    *arm = known;
+                } else {
+                    let f = self.put(Node::Lam { var, body: *arm })?;
+                    *arm = self.put(Node::App(f, x))?;
+                    self.delayed_arms.insert(key, *arm);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
         self.step(depth)?;
         if elim.recursive {
@@ -787,7 +880,8 @@ impl Kernel {
         let Some((index, fields)) = self.select_arm(subject)? else {
             return self.put(Node::Cases { subject, elim });
         };
-        match self.prepare_fields(elim.arm(index)?, &fields, &BTreeMap::new(), depth + 1)? {
+        let arm = self.force_arm(elim.arm(index)?, depth)?;
+        match self.prepare_fields(arm, &fields, &BTreeMap::new(), depth + 1)? {
             Evaluation::Value(value) => Ok(value),
             Evaluation::Body(body, map) => {
                 self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 2)
@@ -1056,7 +1150,7 @@ impl Kernel {
                             unreachable!()
                         };
                         if let Some((index, fields)) = selected {
-                            term = elim.arm(index)?;
+                            term = self.force_arm(elim.arm(index)?, d)?;
                             if fields.is_empty() {
                                 pending.push(Pending::Save(parent));
                                 break;
@@ -1170,7 +1264,9 @@ impl Kernel {
                     }
                     Pending::Part(parent, subject, mut elim, index) => {
                         *elim.part_mut(index).unwrap() = value;
-                        if let Some(&mut next) = elim.part_mut(index + 1) {
+                        if !(index == 1 && self.delay_arms(&mut elim, &map, d)?)
+                            && let Some(&mut next) = elim.part_mut(index + 1)
+                        {
                             term = next;
                             pending.push(Pending::Part(parent, subject, elim, index + 1));
                             break;
@@ -1357,6 +1453,8 @@ impl Kernel {
             self.step(depth)?;
             if left != right && seen.insert((left, right)) {
                 let d = depth + 1;
+                let left = self.force_arm(left, d)?;
+                let right = self.force_arm(right, d)?;
                 let a = self.unfold_gcd(left, d)?;
                 let b = self.unfold_gcd(right, d)?;
                 let (a, b) = self.constructor_forms(a, b)?;
@@ -1733,6 +1831,61 @@ mod tests {
             let map = BTreeMap::from([(n, subject), (x, ZERO)]);
             assert_eq!(k.rewrite(term, &map, 0)?, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_delayed_arm_keeps_the_substitution_scope_and_compares_by_value() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let one = k.put(Node::Word(U32, 1))?;
+        let arg = k.binary(ADD, y, one)?;
+        let test = k.put(Node::Var)?;
+        let inner = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: U32 })?;
+        let choose = |k: &mut Kernel, subject, yes, no| {
+            let mut arms = alloc::vec![no; 2];
+            arms[bool_index(true)] = yes;
+            k.cases(
+                subject,
+                Box::new(Eliminator {
+                    family: BOOL,
+                    motive,
+                    arms,
+                    recursive: false,
+                }),
+                0,
+            )
+        };
+        let before = choose(&mut k, inner, x, one)?;
+        let body = choose(&mut k, test, before, x)?;
+        let delayed = k.replace(body, x, arg, 0)?;
+        let after = choose(&mut k, inner, arg, one)?;
+        let direct = choose(&mut k, test, after, arg)?;
+        assert!(k.equal(delayed, direct, 0)?);
+        assert!(!k.equal(delayed, body, 0)?);
+        assert!(!k.mentions(delayed, x)?);
+        assert!(k.mentions(delayed, y)?);
+
+        // The emitter can replace an entire expression. The original inner
+        // match no longer occurs after x has been replaced by y + 1.
+        let unchanged = k.replace(delayed, before, one, 0)?;
+        assert!(k.equal(unchanged, direct, 0)?);
+        let changed = k.replace(delayed, arg, one, 0)?;
+        let expected = choose(&mut k, inner, one, one)?;
+        let expected = choose(&mut k, test, expected, one)?;
+        assert!(k.equal(changed, expected, 0)?);
+
+        let yes = k.put(Node::Constructor(BOOL, bool_index(true)))?;
+        let no = k.put(Node::Constructor(BOOL, bool_index(false)))?;
+        let both = BTreeMap::from([(test, yes), (inner, yes), (y, one)]);
+        let two = k.binary(ADD, one, one)?;
+        let selected = k.rewrite(delayed, &both, 0)?;
+        assert!(k.equal(selected, two, 0)?);
+        let outer = k.replace(delayed, test, yes, 0)?;
+        assert_eq!(k.replace(outer, inner, no, 0)?, one);
         Ok(())
     }
 

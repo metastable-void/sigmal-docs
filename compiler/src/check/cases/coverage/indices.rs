@@ -250,7 +250,7 @@ fn observe_choice(k: &mut Kernel, domain: Id, fallback: Item, depth: usize) -> R
     // The caller's arguments can be applied only after eliminating the tag.
     let mut arms = Vec::new();
     for &arm in &elim.arms {
-        let mut ty = arm;
+        let mut ty = k.force_arm(arm, depth)?;
         let mut vars = Vec::new();
         for _ in &params {
             let var = k.put(Node::Var)?;

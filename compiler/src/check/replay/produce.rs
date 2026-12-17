@@ -348,6 +348,7 @@ impl Writer<'_> {
         let (motive, level) = self.motive(head, fixed, elim.motive, d)?;
         let mut branches = Vec::new();
         for (i, arm) in elim.arms.into_iter().enumerate() {
+            let arm = self.k.force_arm(arm, d)?;
             let name = self.k.family(head)?.constructors[i].0.clone();
             let ctor = self.k.constructor(head, i, fixed)?;
             let (ty, uses_children) = elimination::branch_type(self.k, ctor, i, elim.motive)?;

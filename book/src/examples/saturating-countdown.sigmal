@@ -8,7 +8,7 @@
         False => ops.mix n 1 \ (m : U32) -> R = ^ eqWord m 0 {
             True => k 0;
             False => ^ eqWord m 1 {
-                True => ops.mix 1 1 k;
+                True => ops.mix m 1 k;
                 False => ops.mix m 2 k;
             };
         };

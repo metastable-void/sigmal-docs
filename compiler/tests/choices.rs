@@ -325,6 +325,43 @@ fn the_step_can_choose_a_function_before_receiving_the_byte() {
 }
 
 #[test]
+fn an_open_word_under_a_match_preserves_the_original_branch_values() {
+    let source = r"&{ U32; eqWord; wrapAdd; } = .machine;
+        choose = \ (x : U32) -> U32 = ^ eqWord x 0 {
+            True => 10;
+            False => ^ eqWord x 1 { True => x; False => wrapAdd x 2; };
+        };
+        shifted = \ (y : U32) -> U32 = choose (wrapAdd y 1);
+        direct = \ (y : U32) -> U32 = {
+            n = wrapAdd y 1;
+            ^ eqWord n 0 {
+                True => 10;
+                False => ^ eqWord n 1 { True => n; False => wrapAdd n 2; };
+            }
+        };
+        Same = \ (a : U32 -> U32) (b : U32 -> U32) -> $ { 0 } = #{ Refl : Same a a; };
+        proof : Same shifted direct = Same.Refl shifted;
+        shifted";
+    let c = Compiler::new();
+    for (input, result) in [(0, 1), (1, 4), (u32::MAX, 10)] {
+        let value = c.check(format!("{source} {input}").as_bytes()).unwrap();
+        assert_eq!(value.as_u32(), Some(result));
+    }
+    // The branch condition does not add a new conversion rule.
+    let changed = source.replace("True => n;", "True => 1;");
+    assert_eq!(
+        c.check(changed.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    let ir = c
+        .check(source.as_bytes())
+        .unwrap()
+        .llvm_ir("run", 1)
+        .unwrap();
+    assert_eq!(ir.matches("select i1").count(), 2);
+}
+
+#[test]
 fn a_chain_of_shared_functions_stays_within_the_request_budget() {
     let mut src = String::from(
         r"&{ ... } = .machine; \ (x : U32) -> U32 = {
@@ -345,6 +382,40 @@ fn a_chain_of_shared_functions_stays_within_the_request_budget() {
         .llvm_ir("shared", 1)
         .unwrap();
     assert_eq!(ir.matches("add i32").count(), 1);
+
+    let shifted = format!(
+        r"f = {{ {src} }}; \ (y : .machine.U32) -> .machine.U32 = f (.machine.wrapAdd y 1)"
+    );
+    let ir = c
+        .check(shifted.as_bytes())
+        .unwrap()
+        .llvm_ir("shared", 1)
+        .unwrap();
+    assert_eq!(ir.matches("add i32").count(), 2);
+}
+
+#[test]
+fn different_paths_to_the_same_nested_match_share_its_result() {
+    let mut src = String::from(
+        r"&{ U32; wrapAdd; eqWord; } = .machine;
+        share = \ (x : U32) -> U32 = { f0 = wrapAdd 1 x; ",
+    );
+    for i in 0..24 {
+        src += &format!(
+            "f{next} = ^ eqWord x {i} {{
+                True => f{i};
+                False => ^ eqWord x {next} {{ True => f{i}; False => x; }};
+            }}; ",
+            next = i + 1
+        );
+    }
+    src += r"f24 }; \ (n : U32) -> U32 = share (wrapAdd n 1)";
+    let ir = Compiler::new()
+        .check(src.as_bytes())
+        .unwrap()
+        .llvm_ir("shared", 1)
+        .unwrap();
+    assert!(ir.matches("select i1").count() <= 3 * 24);
 }
 
 #[test]

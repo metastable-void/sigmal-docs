@@ -426,11 +426,18 @@ impl Choice {
             k.step(0)?;
             id = match *k.get(id) {
                 Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                    let yes = elim.arms[bool_index(true)];
+                    let no = elim.arms[bool_index(false)];
+                    let yes_value = k.force_arm(yes, 0)?;
                     return Ok(Self {
                         id,
                         subject,
-                        yes: elim.arms[bool_index(true)],
-                        no: elim.arms[bool_index(false)],
+                        yes: yes_value,
+                        no: if yes == no {
+                            yes_value
+                        } else {
+                            k.force_arm(no, 0)?
+                        },
                     });
                 }
                 Node::App(f, _) => f,
