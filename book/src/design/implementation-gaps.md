@@ -304,7 +304,7 @@ The compiler checks [dependent matches](../examples/unit-elimination.sigmal) and
 
 The [page example](running-compiler.md#proving-a-lower-bound-from-an-open-expression) rules out a repeated index after 255 predecessors on an open expression and 4,096 on literal indices. The search and proof use the same step and node budgets as the rest of the check.
 
-Generalizing the induction to arbitrary recursive fields, synthesizing other branch proofs and forming motives at inferred infinite levels remain open.
+For a [tree edit](running-compiler.md#checking-a-tree-edit), the compiler follows the original tree through two different recursive fields. A [fold over the path](core/indexed-elimination.md#when-a-tree-would-contain-itself) reduces the contradiction to induction on `Nat`. The search also follows children in records. The checker can use the proof when either the constructor or the scrutinee repeats an index. Finding arguments for function fields, synthesizing other branch proofs and forming motives at inferred infinite levels remain open.
 
 ### K10. Trusted code and proof replay
 

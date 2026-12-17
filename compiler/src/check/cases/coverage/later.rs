@@ -6,12 +6,13 @@ pub(super) struct Later {
     low: Id,
     high: Id,
     pub distance: usize,
+    at_constructor: bool,
 }
 
 impl Later {
     // The common prefix is gone. Only a positive chain of actual
     // successors on one endpoint can now expose the other endpoint.
-    pub fn find(pair: &Comparison, k: &mut Kernel) -> Result<Option<Self>> {
+    pub fn find(pair: &Comparison, k: &mut Kernel, at_constructor: bool) -> Result<Option<Self>> {
         // For a direct comparison the second endpoint is the constructor
         // index itself. A repeated index uses two paths through the pack.
         let right = if pair.from == pair.to {
@@ -34,11 +35,13 @@ impl Later {
             low,
             high,
             distance,
+            at_constructor,
         }))
     }
 
-    // Transport "low differs from high" to the constructor pack. Both
-    // observations there must agree, so reflexivity gives Empty.
+    // One end of the equality has identical observations. At the other
+    // end induction proves they differ. Transport from the requested
+    // indices to the constructor in both cases.
     pub fn prove(
         &self,
         k: &mut Kernel,
@@ -50,11 +53,15 @@ impl Later {
     ) -> Result<Id> {
         let Self { low, high, .. } = *self;
         let y = evidence.indices.y;
-        let a = evidence.indices.target.value;
+        let (different, same) = if self.at_constructor {
+            (evidence.b, evidence.indices.target.value)
+        } else {
+            (evidence.indices.target.value, evidence.b)
+        };
         let eq = k.specialize(eq_nat, &[low, high], 0)?;
         let target = k.arrows(&[eq], empty)?;
-        let start = k.replace(target, y, a, 0)?;
-        let n = k.replace(low, y, a, 0)?;
+        let expected = k.replace(target, y, different, 0)?;
+        let n = k.replace(low, y, different, 0)?;
         let Node::Pi {
             var,
             domain: NAT,
@@ -64,15 +71,20 @@ impl Later {
             return Err(Diagnostic::new(0..0, "invalid natural-number induction"));
         };
         let ty = k.replace(result, var, n, 0)?;
-        let left = k.replace(low, y, evidence.b, 0)?;
-        let right = k.replace(high, y, evidence.b, 0)?;
-        if !k.equal(start, ty, 0)? || !k.equal(left, right, 0)? {
+        let left = k.replace(low, y, same, 0)?;
+        let right = k.replace(high, y, same, 0)?;
+        if !k.equal(expected, ty, 0)? || !k.equal(left, right, 0)? {
             return Err(Diagnostic::new(0..0, "successor clash could not be proved"));
         }
         let base = k.apply(proof.value, n, 0)?;
-        let consume = transport(k, evidence.equality, evidence.e, y, target, base)?;
         let refl = k.apply(refl_nat, left, 0)?;
-        k.apply(consume, refl, 0)
+        if self.at_constructor {
+            let equal = transport(k, evidence.equality, evidence.e, y, eq, refl)?;
+            k.apply(base, equal, 0)
+        } else {
+            let consume = transport(k, evidence.equality, evidence.e, y, target, base)?;
+            k.apply(consume, refl, 0)
+        }
     }
 }
 

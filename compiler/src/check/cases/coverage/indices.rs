@@ -82,7 +82,8 @@ impl Indices {
             };
             let ty = k.rewrite(field.ty, &projections, 0)?;
             projections.insert(field.var, value);
-            if (missing && ty == NAT) || constructor_head(k, actual[i as usize])? {
+            // Even a neutral index can repeat, or occur under a constructor.
+            if missing || constructor_head(k, actual[i as usize])? {
                 columns.push(Item { value, ty });
             }
         }

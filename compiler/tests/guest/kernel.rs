@@ -1145,6 +1145,9 @@ pub extern "C" fn main() -> i32 {
             "../../../book/src/examples/list-add-two.sigmal"
         ))
         .unwrap();
+    let tree_edit = compiler
+        .check(include_bytes!("../../../book/src/examples/tree-change.sigmal"))
+        .unwrap();
     let injected = compiler
         .check(include_bytes!(
             "../../../book/src/examples/injected-name.sigmal"
@@ -1174,6 +1177,7 @@ pub extern "C" fn main() -> i32 {
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, listed.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, copied.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, tree_edit.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());

@@ -182,6 +182,25 @@ The compiler checks the proof in `compiler/src/check/cases/coverage/later.sigmal
 
 The two occurrences of `t` must agree by conversion. This works for `f n` and `S (f n)` even if `f` is unknown. For `f n` and `f (S n)`, a constant `f` makes the indices equal.
 
+### When a tree would contain itself
+
+In the [tree edit example](../../examples/tree-change.sigmal), `grow t` is `fork (fork leaf t) leaf`. A `Same` value at `Change t (grow t)` would equate `t` with that larger tree. We can rule this out even when `t` is unknown.
+
+Follow the left child of the outer fork, then the right child of the inner fork. This reaches `t` after two steps. Counting only left children would miss it. The checker builds a fold that returns two natural numbers. The first starts on the left and the second starts on the right. Each changes direction at the next fork.
+
+| Tree | First count | Second count |
+| --- | --- | --- |
+| `leaf` | `0` | `0` |
+| `fork x y` | `S (second x)` | `S (first y)` |
+
+Now `first (grow t)` reduces to `S (S (first t))`. The [induction on natural numbers](#when-a-number-would-equal-its-own-successor) rules out equality with `first t`. The checker transports the contradiction to the `Same` arm just as it does for a repeated natural index.
+
+The repetition can also be on the caller’s side. Suppose `K t` has result `F t (grow t)`, and we match at `F x x`. The two counts agree at the requested indices, so start with reflexivity. Transport that equality to the constructor’s indices, then apply the induction proof there. In both directions the checker verifies the two endpoints by conversion.
+
+For a longer path the fold can return one count per step. Each count follows the selected recursive field of the selected constructor, adds one to the next count and returns zero on other constructors. The last step uses the first count again. A path that always takes the same field of the same constructor needs only one count. The [Agda fixture](../../examples/NaturalCoverage.agda) proves the count equation for binary trees whenever the path comes back to its starting direction or, more generally, its starting state.
+
+The compiler follows recursive fields in the checked constructor signature, including children inside records. A child can have different indices from its parent. The descendant at the end of the path must have the type of the other endpoint and agree with it by conversion. An arbitrary function `f` can ignore its argument, so `f t` and `f (grow t)` can still coincide. Reaching a child through a function field would require an argument of its domain, which might be empty. The search stops at such a field.
+
 ### When a constructor carries the equality as a field
 
 The [complete example](../../examples/no-next.sigmal) defines `noNext` with an empty match. The compiler constructs the induction proof for the missing `Refl` arm.

@@ -3,6 +3,7 @@
 //! every arm. Only ordinary equality and empty elimination justify a gap.
 mod indices;
 mod later;
+mod subterm;
 mod views;
 use super::*;
 use alloc::{boxed::Box, vec};
@@ -230,13 +231,14 @@ impl Indices {
     ) -> Result<Rule> {
         let mut candidates = Vec::new();
         let mut fallbacks = Vec::new();
-        let mut seen: Vec<Comparison> = Vec::new();
+        let mut neutral: Vec<Comparison> = Vec::new();
+        let mut known = Vec::new();
         let mut work = Vec::new();
         for &Item { value, ty } in self.columns.iter().rev() {
             let a = k.replace(value, self.y, self.target.value, 0)?;
-            // A neutral Nat can rule out a constructor, but must not
+            // Neutral indices can rule out a constructor, but must not
             // change which fields bind at a refined type in supplied arms.
-            if ty == NAT && exposed(k, a).is_none() && !required {
+            if !required && !constructor_head(k, a)? {
                 continue;
             }
             let b = k.replace(value, self.y, pack, 0)?;
@@ -267,7 +269,7 @@ impl Indices {
             // replaces its carrier with one particular branch.
             if pair.from == pair.to
                 && matches!(k.get(pair.b), Node::Var)
-                && (pair.nested || pair.ty != NAT || exposed(k, pair.a).is_some())
+                && (pair.nested || constructor_head(k, pair.a)?)
             {
                 candidates.push(pair);
             }
@@ -292,10 +294,7 @@ impl Indices {
                     high,
                 })));
             }
-            if required
-                && ty == NAT
-                && let Some(later) = Later::find(&pair, k)?
-            {
+            if required && let Some(later) = pair.later(k, self, pack, false)? {
                 return Ok(Rule::Clash(Clash::Later(later)));
             }
             if required
@@ -313,34 +312,53 @@ impl Indices {
                 }
                 continue;
             }
-            if constructor_head(k, b)? {
-                if !matches!(ty, NAT | BOOL)
-                    && let Some(clash) = pair.descend(k, self.y, &mut work)?
-                {
-                    return Ok(Rule::Clash(Clash::Heads(clash)));
-                }
-                continue;
+            let fixed = constructor_head(k, b)?;
+            if fixed
+                && !matches!(ty, NAT | BOOL)
+                && let Some(clash) = pair.descend(k, self.y, &mut work)?
+            {
+                return Ok(Rule::Clash(Clash::Heads(clash)));
             }
-            if from != to {
-                continue;
-            }
-            // A repeated field or stuck computation can link two paths.
-            // Check that the two observations agree at the same type.
-            if required {
-                for other in &seen {
-                    if k.equal(other.ty, ty, 0)? && k.equal(other.b, b, 0)? {
-                        work.push(Comparison {
-                            ty,
-                            other_ty: None,
-                            a: other.a,
-                            b: a,
-                            from: other.from,
-                            to: from,
-                            nested: true,
-                        });
+            // A repetition at either end links two paths. At the other
+            // end a constructor may contain the very term it must equal.
+            if required && from == to {
+                // Two known heads are compared through their fields. Never
+                // cross-compare every pair of nodes in a closed index.
+                // Peeling a common successor can still expose a variable.
+                let known_head = fixed && !matches!(k.get(b), Node::Next(_));
+                let extra = if known_head { &[][..] } else { &known[..] };
+                for other in neutral.iter().chain(extra) {
+                    if !k.equal(other.ty, ty, 0)? {
+                        continue;
+                    }
+                    let linked = Comparison {
+                        ty,
+                        other_ty: None,
+                        a: other.a,
+                        b: a,
+                        from: other.from,
+                        to: from,
+                        nested: true,
+                    };
+                    if !fixed && k.equal(other.b, b, 0)? {
+                        work.push(linked);
+                    } else if (fixed || constructor_head(k, other.b)?) && k.equal(other.a, a, 0)? {
+                        let mut reverse = Comparison {
+                            a: other.b,
+                            b,
+                            ..linked
+                        };
+                        reverse.peel(k, observers)?;
+                        if let Some(later) = reverse.later(k, self, pack, true)? {
+                            return Ok(Rule::Clash(Clash::Later(later)));
+                        }
                     }
                 }
-                seen.push(pair);
+                if known_head {
+                    known.push(pair);
+                } else {
+                    neutral.push(pair);
+                }
             }
         }
         // Check solutions in field order. A later domain can refer to

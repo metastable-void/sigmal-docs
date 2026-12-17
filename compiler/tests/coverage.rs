@@ -674,12 +674,134 @@ F = \ (i : L E) -> $ { 0 } = #{ Std : F (L.Nil E); Other : \ (e : E) -> F (L.Con
 }
 
 #[test]
-fn a_missing_arm_needs_a_proof_at_the_right_level() {
-    reject(
-        r"N = .std.core.Nat; T = #{ Leaf; Node : T -> T; };
-F = \ (i : T) (j : T) -> $ { 0 } = #{ K : \ (k : T) -> F k (T.Node k); };
-\ (i : T) (v : F i i) -> N = ^ v {}",
+fn a_tree_cannot_equal_one_of_its_descendants() {
+    let program = |pair| {
+        format!(
+            r"N = .std.core.Nat;
+        T = #@{{}} {{ Leaf; Node : T -> T -> T; }};
+        l = T.Leaf; n = T.Node;
+        Eq = \ (x : T) (y : T) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+        \ (t : T) (u : T) (f : T -> T) (e : Eq {pair}) -> N = ^ e {{}}"
+        )
+    };
+    for pair in [
+        "t (n t l)",
+        "(n l t) t",
+        "(n u t) (n u (n t u))",
+        "(f t) (n (n u (f t)) l)",
+        "(n l (n (n l (n u t)) u)) t",
+    ] {
+        compiler().check(program(pair).as_bytes()).unwrap();
+    }
+    for pair in [
+        "t t",
+        "t (n l u)",
+        "(n u t) (n u (n u l))",
+        "(f t) (n (n u (f u)) l)",
+        "(f t) (f (n t t))",
+        "t (f (n l t))",
+    ] {
+        let error = compiler().check(program(pair).as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(
+            error.message.contains("missing match arm"),
+            "{pair}: {error}"
+        );
+    }
+    let impossible = program("t (n l t)").replace("^ e {}", "{ Refl() = e; 1 }");
+    assert!(
+        compiler()
+            .check(impossible.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("impossible")
     );
+}
+
+#[test]
+fn tree_edit_coverage_checks_the_entire_path_and_erases_it() {
+    let tree = include_str!("../../book/src/examples/tree-change.sigmal");
+    let c = compiler();
+    let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("addTwo", 1).unwrap();
+    assert_eq!(
+        ir(tree),
+        ir(include_str!("../../book/src/examples/add-two.sigmal"))
+    );
+    reject(&tree.replace("fork (fork leaf t) leaf", "fork (fork leaf leaf) leaf"));
+    reject(&tree.replace("Change t t;", "Change t (grow t);"));
+    reject(&tree.replace("Change t t;", "(u : Tree) -> Change t u;"));
+}
+
+#[test]
+fn a_long_unary_path_uses_one_counter_and_respects_the_budget() {
+    let source = r"N = .std.core.Nat;
+        T = #@{} { End; Step : T -> T; };
+        Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
+        long = \ (t : T) (n : N) -> T = ^ n {
+            Zero => t;
+            S(i) => T.Step (long t i);
+        };
+        \ (x : T) (y : T) (e : Eq x (long x 4096)) -> N = ^ e {}";
+    let mut c = compiler();
+    c.check(source.as_bytes()).unwrap();
+    reject(&source.replace("long x 4096", "long y 4096"));
+    c.limits.steps = 50_000;
+    assert_eq!(
+        c.check(source.as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
+
+#[test]
+fn an_index_path_can_change_indices_and_cross_nested_records() {
+    let src = r"N = .std.core.Nat; B = .std.core.Bool;
+        D = \ (A : $ { 0 }) (b : B) -> $ { 0 } = #@{} {
+            Tip : A -> D A B.True;
+            In : D A B.False -> D A B.True;
+            Out : &{ tag : A; left : D A B.True; right : &{ child : D A B.True; }; } -> D A B.False;
+        };
+        T = D N B.True;
+        Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
+        grow = \ (t : T) (u : T) -> T =
+            D.In N (D.Out N (&{ tag = 0; left = u; right = &{ child = t; }; }));
+        \ (t : T) (u : T) (e : Eq (grow t u) t) -> N = ^ e {}";
+    compiler().check(src.as_bytes()).unwrap();
+    compiler()
+        .check(src.replace("t) -> N = ^ e", "u) -> N = ^ e").as_bytes())
+        .unwrap();
+    reject(&src.replace("child = t;", "child = u;"));
+}
+
+#[test]
+fn an_uninhabited_function_domain_gives_no_child() {
+    let src = r"N = .std.core.Nat; Void = #{};
+        T = #{ Leaf; Branch : (Void -> T) -> T; };
+        Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
+        wrap = \ (t : T) -> T = T.Branch (\ (_ : Void) -> T = t);
+        \ (t : T) (e : Eq t (wrap t)) -> N = ^ e {}";
+    reject(src);
+    compiler()
+        .check(src.replace("^ e {}", "^ e { Refl => 0; }").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn a_repeated_request_transports_reflexivity_to_the_constructor() {
+    let step = r"N = .std.core.Nat; T = #{ Leaf; Node : T -> T; };
+        F = \ (i : T) (j : T) -> $ { 0 } = #{ K : \ (k : T) -> F k (T.Node k); };
+        \ (i : T) (v : F i i) -> N = ^ v {}";
+    compiler().check(step.as_bytes()).unwrap();
+    reject(&step.replace("v : F i i", "v : F i (T.Node i)"));
+    reject(&step.replace("F k (T.Node k)", "(j : T) -> F k (T.Node j)"));
+    let nat = step
+        .replace("T = #{ Leaf; Node : T -> T; }", "T = N")
+        .replace("T.Node", "N.S");
+    compiler().check(nat.as_bytes()).unwrap();
+    reject(&nat.replace("v : F i i", "v : F i (N.S i)"));
+}
+
+#[test]
+fn a_missing_arm_needs_a_proof_at_the_right_level() {
     let large = r"N = .std.core.Nat; Big : $ { 1 } = #{ Num; Ty : $ { 0 } -> Big; };
 F = \ (i : Big) -> $ { 1 } = #{ Std : F Big.Num; Other : F (Big.Ty N); };
 \ (v : F Big.Num) -> N = ^ v { Std => 1; }";

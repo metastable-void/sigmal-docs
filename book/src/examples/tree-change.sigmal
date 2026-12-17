@@ -1,0 +1,17 @@
+&{ U32; wrapAdd; } = .machine;
+Tree = #@{} { Leaf; Fork : Tree -> Tree -> Tree; };
+fork = Tree.Fork;
+leaf = Tree.Leaf;
+grow = \ (t : Tree) -> Tree = fork (fork leaf t) leaf;
+
+Change = \ (before : Tree) (after : Tree) -> $ { 0 } = #@{} {
+    Same : \ (t : Tree) -> Change t t;
+    Edited : \ (s : Tree) (t : Tree) -> U32 -> Change s t;
+};
+cost = \ (t : Tree) (c : Change t (grow t)) -> U32 = {
+    Edited(_, _, n) = c;
+    n
+};
+
+\ (x : U32) -> U32 =
+    cost leaf (Change.Edited leaf (grow leaf) (wrapAdd 1 (wrapAdd 1 x)))

@@ -276,3 +276,59 @@ module FunctionIndex where
   no-general-cancellation :
     ((f : N → N) → f 1 ≡ f 0 → 1 ≡ 0) → Empty
   no-general-cancellation cancel = one-is-not-zero (cancel constant refl)
+
+-- A finite schedule can select a different child on each visit to fork.
+-- The compiler stores one natural per position in this schedule.
+module TreeCoverage where
+  data Tree : Set where
+    leaf : Tree
+    fork : Tree → Tree → Tree
+
+  data Side : Set where
+    left right : Side
+
+  pick : {A : Set} → Side → A → A → A
+  pick left x y = x
+  pick right x y = y
+
+  module Walk (State : Set) (side : State → Side) (next : State → State) where
+    rank : Tree → State → N
+    rank leaf i = zero
+    rank (fork x y) i = succ (pick (side i) (rank x (next i)) (rank y (next i)))
+
+    data Path : N → State → Tree → State → Tree → Set where
+      here : ∀ {i x} → Path zero i x i x
+      down : ∀ {n i x y j t} → Path n (next i) (pick (side i) x y) j t →
+             Path (succ n) i (fork x y) j t
+
+    follows : ∀ {n i t j u} → Path n i t j u → rank t i ≡ advance n (rank u j)
+    follows here = refl
+    follows (down {i = i} p) with side i
+    ... | left  = succEq (follows p)
+    ... | right = succEq (follows p)
+
+    apart : ∀ {n i t u} → Path (succ n) i t i u → u ≡ t → Empty
+    apart {n} {i} {t} p refl = noLater n (rank t i) (follows p)
+
+  swap : Side → Side
+  swap left = right
+  swap right = left
+
+  open Walk Side (λ i → i) swap
+
+  grow : Tree → Tree
+  grow t = fork (fork leaf t) leaf
+
+  change : ∀ t → t ≡ grow t → Empty
+  change t = apart {i = left} (down (down here))
+
+  data Change : Tree → Tree → Set where
+    same : ∀ t → Change t t
+    edited : ∀ t u → N → Change t u
+
+  cost : ∀ {t u} → (t ≡ u → Empty) → Change t u → N
+  cost different (same t) = fromEmpty (different refl)
+  cost different (edited t u n) = n
+
+  beta : ∀ t n → cost (change t) (edited t (grow t) n) ≡ n
+  beta t n = refl
