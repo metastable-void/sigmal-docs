@@ -4,7 +4,11 @@ Sigmal is a total formal language for systems programming. It aims for a minimal
 
 The [Rust reference compiler](compiler/) checks a subset of Sigmal. Its Rust and C interfaces take source from memory and return bare WebAssembly modules or x86-64 ELF shared libraries. The Rust library uses `core` and `alloc`.
 
-A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-without-a-c-runtime) boots in QEMU with 16 MiB of RAM. It checks a proof and emits LLVM IR without a C runtime. Run `sh compiler/check-minimal.sh` to try it.
+A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-without-a-c-runtime) boots in QEMU with 16 MiB of RAM. It checks a proof and emits LLVM IR without a C runtime. Build it with `sh compiler/check-minimal.sh`, then [send it a function at boot](book/src/design/running-compiler.md#supplying-source-at-boot).
+
+```sh
+printf '.machine.wrapAdd 7\n' | sh compiler/run-guest.sh ir
+```
 
 A [second kernel](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles, links and runs Sigmal code without a filesystem. One example [sums a byte range before and after a write](book/src/design/running-compiler.md#folding-a-range-before-and-after-a-store) to show how a store through one pointer affects reads through another. Another [computes a CRC-32 across buffers](book/src/design/running-compiler.md#updating-a-crc-32-across-buffers) by [folding over borrowed bytes](book/src/design/running-compiler.md#folding-a-borrowed-byte-slice). A [word decoder](book/src/design/running-compiler.md#reading-a-word-in-either-byte-order) reads either byte order and reports errors to Rust.
 

@@ -2,6 +2,7 @@
 //! A single-core test kernel. Boot and syscall entry live in boot.S.
 #![no_std]
 extern crate sigmal_c_api as _;
+mod input;
 mod native;
 mod runtime;
 
@@ -1179,6 +1180,9 @@ fn option(compiler: &Compiler, target: Target) {
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
+    if input::run(Some(|unit, target| unit.link("apply", 1, target))) {
+        return 0;
+    }
     let before = LIVE_ALLOCATIONS.load(Relaxed);
     refuse_allocations();
     let rejected = unsafe { check_handle_failure() };

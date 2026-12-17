@@ -2,6 +2,7 @@
 //! Boot the compiler front end without a C or C++ runtime.
 #![no_std]
 #![no_main]
+mod input;
 
 use core::{
     alloc::{GlobalAlloc, Layout},
@@ -57,8 +58,12 @@ unsafe impl GlobalAlloc for Arena {
 }
 
 fn log(bytes: &[u8]) {
+    write(0xe9, bytes);
+}
+
+fn write(port: u16, bytes: &[u8]) {
     for &byte in bytes {
-        unsafe { asm!("out dx, al", in("dx") 0xe9u16, in("al") byte) };
+        unsafe { asm!("out dx, al", in("dx") port, in("al") byte) };
     }
 }
 
@@ -83,6 +88,9 @@ extern "C" fn host_call() -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn run() -> ! {
     log(b"Sigmal bare Rust guest\n");
+    if input::run(None) {
+        exit(42);
+    }
     let mut compiler = Compiler::new();
     compiler
         .add_unit(

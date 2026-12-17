@@ -181,6 +181,28 @@ grep -Fxq 'Entry proofs checked and repeated-index reader returned 42' "$work/lo
 grep -Fxq 'Successor proof checked and independent indices kept Same reachable' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
+# Supply the same source after the kernel has been built. The guest reads
+# its bytes from fw_cfg and sends the linked image over a separate port.
+boot_source=book/src/examples/inspected-field.sigmal
+for format in wasm32 x86_64; do
+    if [ "$selected" != both ] && [ "$selected" != "$format" ]; then continue; fi
+    sh compiler/run-guest.sh "$format" "$work/kernel" < "$boot_source" > "$work/apply.$format"
+    "$cli" "$format" apply 1 < "$boot_source" > "$work/reference"
+    cmp "$work/reference" "$work/apply.$format"
+done
+if [ "$selected" != x86_64 ]; then
+    result=$(wasm-interp "$work/apply.wasm32" -r apply -a i32:40)
+    test "$result" = 'apply(i32:40) => i32:42'
+fi
+format=$selected
+if [ "$selected" = both ]; then format=x86_64; fi
+if printf '42\n' | sh compiler/run-guest.sh "$format" "$work/kernel" > "$work/bad" 2> "$work/rejected"; then
+    exit 1
+fi
+test ! -s "$work/bad"
+grep -Fq 'export expects more parameters' "$work/rejected"
+echo 'Boot source matched the static CLI and an invalid export produced no bytes.'
+
 save_kernel() {
     image=$target_dir/$bare/release/sigmal-kernel
     if [ "$selected" != both ]; then image=$image-$selected; fi
@@ -325,14 +347,16 @@ cmp "$work/wasm32.result" "$work/answer.wasm"
 cmp "$work/x86_64.result" "$work/libanswer.so"
 wasm-validate "$work/answer.wasm"
 test "$(wasm-interp "$work/answer.wasm" -r answer)" = 'answer() => i32:42'
-"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -x none "$work/guest-packet.so" "$work/guest-abs.so" -o "$work/observe" <<'EOF'
+"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -x none "$work/apply.x86_64" "$work/guest-packet.so" "$work/guest-abs.so" -o "$work/observe" <<'EOF'
 #include <stdint.h>
+extern uint32_t apply(uint32_t);
 extern uint32_t addTwo(uint32_t);
 extern uint32_t answer(void);
 extern uint32_t readPacket(uint32_t);
 extern uint32_t absBits(uint32_t);
 int main(void) {
     return absBits(0x80000000) != 0 || absBits(0xff801234) != 0x7f801234 ||
+           apply(40) != 42 || apply(UINT32_MAX) != 1 ||
            answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1 ||
            readPacket(298) != 42 || readPacket(512) != 513 || readPacket(UINT32_MAX) != 0;
 }
