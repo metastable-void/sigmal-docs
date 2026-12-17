@@ -1,0 +1,18 @@
+&{ Nat; Fin; Result; BoundsError; checkIndex; } = .std.core;
+Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+rank = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
+    First(_) => 0;
+    Next(k, p) => Nat.S (rank k p);
+};
+add = \ (extra : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => extra;
+    S(k) => Nat.S (add extra k);
+};
+&{
+    inBounds : \ (n : Nat) (i : Fin n) ->
+        Eq (Index n) (checkIndex n (rank n i)) (Result.Ok (Fin n) BoundsError i);
+    outOfRange : \ (extra : Nat) (n : Nat) ->
+        Eq (Index n) (checkIndex n (add extra n))
+            (Result.Err (Fin n) BoundsError BoundsError.OutOfBounds);
+}

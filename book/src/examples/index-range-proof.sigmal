@@ -1,0 +1,7 @@
+&{ Nat; Fin; Result; BoundsError; checkIndex; } = .std.core;
+final = 0x1_00000000_00000000_00000000_00000000;
+size = Nat.S final;
+Index = Result (Fin size) BoundsError;
+Eq = \ (x : Index) (y : Index) -> $ { 0 } = #{ Refl : Eq x x; };
+at = checkIndex size;
+&{ inside = Eq.Refl (at final); outside = Eq.Refl (at size); }

@@ -103,7 +103,7 @@ A caller with `requested : Nat` can check it before indexing. In this example `c
 {{#include ../examples/vector-read-word.sigmal:1:7}}
 ```
 
-The [reference implementation](running-compiler.md#checking-a-position-before-lookup) recurses on the bound. Every branch returns a function of the requested position. Here `S` names `Nat.S`.
+The [Sigmal definition](running-compiler.md#checking-a-position-before-lookup) recurses on the bound. Every branch returns a function of the requested position. Here `S` names `Nat.S`.
 
 ```sigmal
 {{#include ../examples/vector-lookup.sigmal:23:38}}

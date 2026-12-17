@@ -1,0 +1,13 @@
+&{ Nat; Fin; Result; BoundsError; } = .std.core;
+size = 0x1_00000000_00000000_00000000_00000001;
+Index = Result (Fin size) BoundsError;
+Eq = \ (x : Index) (y : Index) -> $ { 0 } = #{ Refl : Eq x x; };
+last = \ (n : Nat) -> Fin (Nat.S n) = ^ n {
+    Zero => Fin.First 0;
+    S(k) => Fin.Next (Nat.S k) (last k);
+};
+before = 0xffffffff_ffffffff_ffffffff_ffffffff;
+final = Fin.Next (Nat.S before) (last before);
+hit = Result.Ok (Fin size) BoundsError final;
+miss = Result.Err (Fin size) BoundsError BoundsError.OutOfBounds;
+&{ inside : Eq hit hit; outside : Eq miss miss; }

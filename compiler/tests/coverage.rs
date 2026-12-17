@@ -1070,10 +1070,10 @@ fn check_index_distinguishes_positions_from_split_points() {
         assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(valid));
     }
     c.limits.nodes = 32_768;
-    assert_eq!(
-        c.check(b".std.core.checkIndex 2048 2047").unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    c.check(b".std.core.checkIndex 2048 2047").unwrap();
+    // The independently checked copy still follows the ordinary recursor.
+    let slow = format!("copy = {{ {LOOKUP} }}; copy.checkIndex 2048 2047");
+    assert_eq!(c.check(slow.as_bytes()).unwrap_err().kind, ErrorKind::Limit);
     reject(&PROOF.replace("Fin.First n", "Fin.First (Nat.S n)"));
     reject(&PROOF.replace("Fin.Next n i", "Fin.First n"));
     reject(&PROOF.replace("(miss 0) =", "(miss 1) ="));
@@ -1122,4 +1122,66 @@ fn prelude_projections_can_skip_loading_unrelated_definitions() {
     assert_eq!(c.check(local).unwrap().as_nat(), Some(17));
     reject(".std.core.prelude.Fin");
     reject(".std.core.@{ 42 }");
+}
+
+#[test]
+fn check_index_uses_the_whole_bound_after_specialization() {
+    let source = r"
+        &{ Nat; Fin; Result; BoundsError; checkIndex; } = .std.core;
+        Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; };
+        Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
+        n = 0x1_00000000_00000000_00000000_00000000;
+        last = 0xffffffff_ffffffff_ffffffff_ffffffff;
+        same = \ (i : Nat) -> Eq (Index n) (checkIndex n i) (checkIndex n i) =
+            Eq.Refl _ (checkIndex n i);
+        _ = same last;
+        at = \ (j : Nat) -> Index n = checkIndex n j;
+        read = \ (size : Nat) (i : Nat) -> Nat = ^ checkIndex size i {
+            Ok(p) => .laws.rank size p;
+            Err(_) => size;
+        };
+        valid : Eq Nat (read n last) last = Eq.Refl Nat last;
+        end : Eq Nat (read n n) n = Eq.Refl Nat n;
+        larger : Eq Nat (read last n) last = Eq.Refl Nat last;
+        ^ at last { Ok(p) => .laws.rank n p; Err(_) => 0; }";
+    let mut c = Compiler::new();
+    c.add_unit("laws", PROOF.as_bytes()).unwrap();
+    let result = c.check(source.as_bytes()).unwrap();
+    assert_eq!(result.as_nat(), Some(u128::MAX));
+    for bad in [
+        source.replace("read n last", "read n n"),
+        source.replace("read n n", "read n last"),
+        source.replace("Eq.Refl _ (checkIndex n i)", "Eq.Refl _ (checkIndex n 0)"),
+    ] {
+        let error = c.check(bad.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid, "{error}");
+    }
+}
+
+#[test]
+fn closed_index_check_matches_the_recursive_definition() {
+    let c = Compiler::new();
+    let mut src = format!(
+        r"&{{ Nat; checkIndex; }} = .std.core;
+        copy = {{ {LOOKUP} }};
+        Eq = \ (x : Nat) (y : Nat) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+        slow = \ (n : Nat) (p : copy.Fin n) -> Nat = ^ p {{
+            First(_) => 0;
+            Next(k, q) => Nat.S (slow k q);
+        }};
+        fast = \ (n : Nat) (p : .std.core.Fin n) -> Nat = ^ p {{
+            First(_) => 0;
+            Next(k, q) => Nat.S (fast k q);
+        }};"
+    );
+    for n in 0..=7 {
+        for i in 0..=n + 1 {
+            src.push_str(&format!(
+                "a{n}_{i} = ^ checkIndex {n} {i} {{ Ok(p) => fast {n} p; Err(_) => {n}; }};
+                 b{n}_{i} = ^ copy.checkIndex {n} {i} {{ Ok(p) => slow {n} p; Err(_) => {n}; }};
+                 law{n}_{i} : Eq a{n}_{i} b{n}_{i} = Eq.Refl b{n}_{i};"
+            ));
+        }
+    }
+    c.check(src.as_bytes()).unwrap();
 }

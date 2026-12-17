@@ -13,6 +13,7 @@ pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
 pub(crate) use nat::Nat;
+pub(crate) use sequences::IndexProfile;
 pub use sequences::SequenceProfile;
 pub use symbols::{KeyAdapters, SymbolProfile};
 
@@ -322,6 +323,7 @@ pub struct Kernel {
     pub(crate) rat: Option<(Id, Item)>,
     pub(crate) distance_step: Option<Id>,
     bits: Option<bits::BitProfile>,
+    pub(crate) indices: Option<IndexProfile>,
     pub(crate) symbols: Option<Box<SymbolProfile>>,
     pub(crate) sequences: Option<SequenceProfile>,
 }
@@ -338,6 +340,7 @@ impl Kernel {
             rat: None,
             distance_step: None,
             bits: None,
+            indices: None,
             symbols: None,
             sequences: None,
         };
@@ -741,6 +744,9 @@ impl Kernel {
                 let partial = self.unfold_binary(f, depth + 1)?;
                 self.apply(partial, arg, depth + 1)
             }
+            Node::App(head, n) if self.indices.is_some_and(|p| p.check.value == head) => {
+                self.indices.unwrap().evaluate(self, f, n, arg, depth)
+            }
             Node::App(head, a) if self.is_gcd(head) => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
                     let (x, y) = (x.clone(), y.clone());
@@ -772,7 +778,9 @@ impl Kernel {
 
     // Conversion can compare a suspended call with the ordinary recursor.
     fn delayed_binary(&self, f: Id) -> bool {
-        self.is_gcd(f) || self.bits.is_some_and(|p| p.residue == f || p.value == f)
+        self.is_gcd(f)
+            || self.indices.is_some_and(|p| p.check.value == f)
+            || self.bits.is_some_and(|p| p.residue == f || p.value == f)
     }
 
     pub(crate) fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
@@ -1641,6 +1649,15 @@ impl Kernel {
                 let d = depth + 1;
                 let left = self.force_arm(left, d)?;
                 let right = self.force_arm(right, d)?;
+                if let Some(indices) = self.indices
+                    && let Some(same) = indices.compare(self, left, right)?
+                {
+                    if !same {
+                        return Ok(false);
+                    }
+                    next = pending.pop();
+                    continue;
+                }
                 let a = self.unfold_binary(left, d)?;
                 let b = self.unfold_binary(right, d)?;
                 // Count code unfolding against depth. Exposing a literal's

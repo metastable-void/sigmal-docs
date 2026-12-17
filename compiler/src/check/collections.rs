@@ -149,6 +149,17 @@ impl Checker<'_> {
         for key in ["Scalar", "Holds", "validScalar"].map(Symbol::from) {
             fields.push((key.clone(), self.field(types, &key)?));
         }
+        // Check the open equations using ordinary reduction. The resulting
+        // functions wrap a position or error in this profile's Result type.
+        let equations = parser::parse(include_str!("index.sigmal"))?;
+        let index = self.term(&equations, &mut exports, None, 0)?;
+        self.kernel.indices = Some(IndexProfile {
+            result: exports.names[&Symbol::from("Result")],
+            error: exports.names[&Symbol::from("BoundsError")],
+            check: exports.names[&Symbol::from("checkIndex")],
+            hit: self.field(index, &"hit".into())?.value,
+            miss: self.field(index, &"miss".into())?.value,
+        });
         let vector = exports.names[&Symbol::from("Vec")];
         let bytes = exports.names[&Symbol::from("bytes")];
         let length = self.field(bytes, &"length".into())?;

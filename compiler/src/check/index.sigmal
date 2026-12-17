@@ -1,0 +1,17 @@
+:: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+:: Check the three equations before installing the shortcut for closed inputs.
+S = Nat.S;
+Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
+hit = \ (n : Nat) (i : Fin n) -> Index n = Result.Ok (Fin n) BoundsError i;
+miss = \ (n : Nat) -> Index n = Result.Err (Fin n) BoundsError BoundsError.OutOfBounds;
+advance = \ (n : Nat) (r : Index n) -> Index (S n) = ^ r {
+    Ok(i) => hit (S n) (Fin.Next n i);
+    Err(e) => Result.Err (Fin (S n)) BoundsError e;
+};
+Eq = \ (n : Nat) (x : Index n) (y : Index n) -> $ { 0 } = #{ Refl : Eq n x x; };
+empty = \ (j : Nat) -> Eq 0 (checkIndex 0 j) (miss 0) = Eq.Refl 0 (miss 0);
+zero = \ (n : Nat) -> Eq (S n) (checkIndex (S n) 0) (hit (S n) (Fin.First n)) =
+    Eq.Refl (S n) (checkIndex (S n) 0);
+step = \ (n : Nat) (j : Nat) -> Eq (S n) (checkIndex (S n) (S j)) (advance n (checkIndex n j)) =
+    Eq.Refl (S n) (checkIndex (S n) (S j));
+&{ hit = hit; miss = miss; }

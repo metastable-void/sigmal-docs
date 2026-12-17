@@ -578,7 +578,8 @@ package-v2 = ["sigmal-proof", 2, "first", [* import],
               claim: term, evidence: term]
 profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" /
                             "Text" / "ByteString" / "CString" /
-                            "List" / "Fin" / "Scalar" / "Holds" / scalar]
+                            "List" / "Fin" / "Scalar" / "Holds" /
+                            "Result" / "BoundsError" / scalar]
 scalar = "U8" / "U16" / "U32" / "U64" /
          "I8" / "I16" / "I32" / "I64" / "Float32" / "Float64"
 ```
@@ -592,7 +593,7 @@ For example, the compiler writes the following package for `42`. The claim `[10,
 
 Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
 
-The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload) and the [families in their signatures](../examples/sequence-types.sigmal). The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
+The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload), the [families in their signatures](../examples/sequence-types.sigmal) and the [result and error types](../examples/vector-lookup.sigmal) used by `checkIndex`. The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
 
 | Role | Public constructor keys |
 | --- | --- |
@@ -604,10 +605,14 @@ The next roles identify the [literal types](core/kernel-literals.md#replaying-a-
 | `Fin` | `First`, `Next` |
 | `Scalar` | `Make` |
 | `Holds` | `Yes` |
+| `Result` | `Err`, `Ok` |
+| `BoundsError` | `OutOfBounds` |
 
 For example, the constructor reference for `Int.NegativeStep` has type `Nat -> Int`. The producer supplies only the natural argument. To check a match, the reader recovers the hidden arguments from the profile and checks the written parameters, indices and branches against the resulting family. The package cannot insert another brand into the parameter list.
 
 The reader takes each family’s type from its checked declaration. In particular, `List` takes a type, `Fin` takes a natural number and `Holds` takes a Boolean. In a match on `List (Fin 256)`, the parameter list contains `Fin 256` and the index list is empty. In a match on `Fin n`, the parameter list is empty and the index list contains `n`. Omitting either argument changes what the branch checker can assume and fails replay. The [C string encoder](running-compiler.md#checking-an-encoder-for-every-c-string) uses both families.
+
+In a match on `Result (Fin n) BoundsError`, the parameter list contains both `Fin n` and `BoundsError`, in that order. The index list is empty. An `Ok` arm binds a position and an `Err` arm binds the error. The [range example](running-compiler.md#checking-the-last-element-and-the-end-of-a-range) checks both results at the same type. A separately branded error with a constructor named `OutOfBounds` would give a different type.
 
 A closed position in `Fin n` can travel as a constructor term or as an application of the [position function](../examples/fin-position.sigmal) to two natural numbers. The Rust writer uses the function for chains of 16 or more `Next` constructors to bound the nesting depth. It includes the function body in the term, so the reader needs only the usual application and induction rules. The [low byte example](running-compiler.md#checking-the-low-byte-of-1) checks a position obtained from `lowBits` against one built by induction. The [257-bit example](running-compiler.md#replaying-a-257-bit-position) uses the same function with a larger argument. Both arguments use the [natural number encoding](#where-the-integer-encoding-changes) regardless of the reader’s pointer width.
 

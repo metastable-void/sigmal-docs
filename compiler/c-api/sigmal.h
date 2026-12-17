@@ -45,7 +45,7 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
    Empty input permits a null native pointer or the Wasm end offset. */
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* Check the source and return a closed proof. A family slot for the
-   profile's literal types, Bool, Unit, List, Fin, Scalar or Holds
+   profile's literal types, Bool, Unit, List, Fin, Scalar, Holds, Result or BoundsError
    requires experimental version 2. Other judgments use version 1.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 enum { SIGMAL_PROVE = 8 };

@@ -185,3 +185,107 @@ fn a_fresh_reader_checks_the_encoder_for_all_inputs() {
         );
     }
 }
+
+#[test]
+fn index_results_preserve_their_tag_and_both_parameter_types() {
+    let src = include_str!("../../../book/src/examples/index-range-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/index-range-claim.sigmal");
+    let package = decode(&round_trip(src, claim)).unwrap();
+    for bad in [
+        claim.replace("outside : Eq miss miss", "outside : Eq hit hit"),
+        claim.replace("inside : Eq hit hit", "inside : Eq miss miss"),
+        claim.replace(
+            "Fin.Next (Nat.S before) (last before)",
+            "Fin.First (Nat.S before)",
+        ),
+    ] {
+        reject(
+            &package,
+            bad.as_bytes(),
+            ErrorKind::Invalid,
+            "requested type",
+        );
+    }
+
+    check("BoundsError.OutOfBounds", "BoundsError");
+    check("Result", "$ { 0 } -> $ { 0 } -> $ { 0 }");
+    check("Result.Ok Nat Bool 42", "Result Nat Bool");
+    check("Result.Err Nat Bool Bool.False", "Result Nat Bool");
+    let read = r"\ (r : Result Nat BoundsError) -> Nat = ^ r { Ok(x) => x; Err(_) => 0; }";
+    let ty = "Result Nat BoundsError -> Nat";
+    let mut p = decode(&check(read, ty)).unwrap();
+    let arm = edit(&mut p, &[7, 2]);
+    let params = edit(arm, &[3]);
+    assert_eq!(super::list(params).unwrap().len(), 2);
+    *params = a![edit(params, &[0]).clone()];
+    reject(
+        &p,
+        format!("{CORE} {ty}").as_bytes(),
+        ErrorKind::Invalid,
+        "family parameters",
+    );
+}
+
+#[test]
+fn a_reader_can_load_index_types_without_opening_the_prelude() {
+    round_trip(
+        ".std.core.Result (.std.core.Nat) (.std.core.BoundsError)",
+        "$ { 0 }",
+    );
+    let ty = r"\ (n : Nat) -> Nat -> Result (Fin n) BoundsError";
+    let bytes = check("checkIndex", ty);
+    assert_eq!(
+        check(
+            r"\ (n : Nat) -> Nat -> Result (Fin n) BoundsError = checkIndex n",
+            ty
+        ),
+        bytes
+    );
+    // With n unknown, the match on n returns a function. The kernel lacks
+    // function eta, so adding a second lambda changes the normal form.
+    assert_ne!(
+        check(
+            r"\ (n : Nat) (i : Nat) -> Result (Fin n) BoundsError = checkIndex n i",
+            ty
+        ),
+        bytes
+    );
+    let copy = r"Copy = #@{} { OutOfBounds; }; Copy";
+    let p = check("BoundsError.OutOfBounds", "BoundsError");
+    reject(
+        &decode(&p).unwrap(),
+        copy.as_bytes(),
+        ErrorKind::Invalid,
+        "requested type",
+    );
+}
+
+#[test]
+fn index_laws_replay_without_the_producers_local_bindings() {
+    let claim = include_str!("../../../book/src/examples/index-laws-claim.sigmal");
+    let proof = include_bytes!("../../../book/src/examples/index-laws-proof.sigmal");
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "laws",
+            include_bytes!("../../../book/src/examples/vector-lookup-proof.sigmal"),
+        )
+        .unwrap();
+    let bytes = compiler.check(proof).unwrap().into_proof_package().unwrap();
+    let reader = Compiler::new();
+    let checked = reader.replay(&bytes, claim.as_bytes()).unwrap();
+    reader
+        .replay(&checked.into_proof_package().unwrap(), claim.as_bytes())
+        .unwrap();
+    for bad in [
+        claim.replace("(rank n i)", "0"),
+        claim.replace("(add extra n)", "extra"),
+    ] {
+        reject(
+            &decode(&bytes).unwrap(),
+            bad.as_bytes(),
+            ErrorKind::Invalid,
+            "requested type",
+        );
+    }
+}

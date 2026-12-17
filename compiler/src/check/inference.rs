@@ -849,6 +849,12 @@ pub(super) fn candidate_type(
             k.apply_motive(motive, Item { value: subject, ty }, d)?
         }
         Node::Lam { .. } => {
+            // Suspended calls still have their checked profile signatures.
+            for op in [k.indices.map(|p| p.check), k.gcd].into_iter().flatten() {
+                if op.value == term {
+                    return Ok(Some(op.ty));
+                }
+            }
             let Some(ops) = k.symbols.as_ref().and_then(|p| p.adapters) else {
                 return Ok(None);
             };

@@ -38,6 +38,84 @@ impl SequenceProfile {
     }
 }
 
+// Only the checked checkIndex definition can take this shortcut.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IndexProfile {
+    pub result: Item,
+    pub error: Item,
+    pub check: Item,
+    pub hit: Id,
+    pub miss: Id,
+}
+
+impl IndexProfile {
+    fn arguments(self, k: &Kernel, term: Id) -> Option<(Id, Option<Id>)> {
+        match *k.get(term) {
+            Node::App(f, n) if f == self.check.value => Some((n, None)),
+            Node::App(g, i) => match *k.get(g) {
+                Node::App(f, n) if f == self.check.value => Some((n, Some(i))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    // A suspended call is a function, a match, or an application of a
+    // stuck match. It cannot be a variable or a Result constructor.
+    // Equal inputs suffice, but different inputs still need reduction.
+    pub(super) fn compare(self, k: &mut Kernel, a: Id, b: Id) -> Result<Option<bool>> {
+        match (self.arguments(k, a), self.arguments(k, b)) {
+            (Some(_), None) | (None, Some(_)) => {
+                let other = if self.arguments(k, a).is_some() { b } else { a };
+                let (head, _) = k.spine(other)?;
+                Ok(matches!(k.get(head), Node::Var | Node::Constructor(..)).then_some(false))
+            }
+            (Some((n, i)), Some((m, j))) if i == j => {
+                let same = n == m
+                    || (matches!((k.get(n), k.get(m)), (Node::Natural(_), Node::Natural(_)))
+                        && k.equal(n, m, 0)?);
+                Ok(same.then_some(true))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn evaluate(
+        self,
+        k: &mut Kernel,
+        partial: Id,
+        bound: Id,
+        index: Id,
+        d: usize,
+    ) -> Result<Id> {
+        if let (Node::Natural(n), Node::Natural(i)) = (k.get(bound), k.get(index)) {
+            let cost = match (n, i) {
+                (Nat::Large(n), Nat::Large(i)) => n.bytes().len().min(i.bytes().len()),
+                _ => 0,
+            };
+            let (i, n) = (i.clone(), n.clone());
+            k.spend(cost)?;
+            if i >= n {
+                return k.apply(self.miss, bound, d);
+            }
+            let position = k.put(Node::Position { bound, index })?;
+            return k.specialize(self.hit, &[bound, position], d);
+        }
+        // A bare variable can acquire a large value after specialization.
+        // A zero bound needs no request. Expose successors and run-time
+        // choices through the ordinary definition so matches can reduce.
+        if matches!(k.get(bound), Node::Var)
+            || (bound != ZERO
+                && matches!(k.get(bound), Node::Natural(_))
+                && matches!(k.get(index), Node::Var))
+        {
+            return k.put(Node::App(partial, index));
+        }
+        let function = k.unfold_binary(partial, d + 1)?;
+        k.apply(function, index, d + 1)
+    }
+}
+
 // For every nonzero byte, the last Next 255 takes the very position
 // that CString.More needs. Zero has no such position.
 #[derive(Clone, Copy, Debug)]

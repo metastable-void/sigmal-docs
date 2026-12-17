@@ -801,6 +801,17 @@ The [proof unit](../examples/vector-lookup-proof.sigmal) above checks three equa
 
 Two induction proofs use those equations. For every `i : Fin n`, `inBounds` proves that checking its numeric position `rank n i` returns `Ok i`. For every natural number `extra`, `outOfRange` proves that checking `extra + n` at bound `n` gives the bounds error. Taking `extra = 0` covers the first invalid position.
 
+To replay both proofs for arbitrary bounds, give the [producer](../examples/index-laws-proof.sigmal) the unit that defines the proofs. On the next boot, supply only the package and the [claim](../examples/index-laws-claim.sigmal).
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove --unit "laws=$ex/vector-lookup-proof.sigmal" \
+    < "$ex/index-laws-proof.sigmal" > index-laws.cbor
+sh compiler/run-guest.sh replay "$ex/index-laws-claim.sigmal" < index-laws.cbor
+```
+
+The claim defines `rank` and addition independently. Replace `(rank n i)` with `0` in the claim and repeat the second command. Replay rejects the new claim because checking zero can recover only the first position. Replacing `(add extra n)` with `extra` also fails. For example, `extra = 0` is in range when `n = 1`.
+
 You can check a particular result by asking the compiler to accept a proof by reflexivity. This example recovers the last position in a vector of length 2,048. It needs only the bound, so you can run it without constructing a vector.
 
 ```sh
@@ -818,7 +829,7 @@ SIGMAL
 
 The command succeeds silently. Change the request to `2046` and the proof fails because the position differs. Request `2048` and the proof fails because the error arm returns zero.
 
-The prototype builds recursive answers up to the bound. At each step the two result constructors share the same `Fin` type. The checker can reuse that type once it has substituted the bound. With the default limits it can distinguish `Ok` from `Err` at bound 4,096 for requests 4,095 and 4,096. Computing the rank of the successful position also requires walking its chain of constructors. That extra work can exhaust the term budget. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
+Before using a shortcut, the compiler checks the three equations against the standard definition with arbitrary arguments. For two closed naturals it can then compare the digits and return either `Ok` with a [compact position](#replaying-a-257-bit-position) or `Err BoundsError.OutOfBounds`. Even `checkIndex 65536 1` used to exceed the default term budget because it built an answer for every smaller bound. A separate definition with the same name still uses ordinary recursion. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
 
 The [word adapter](../examples/vector-read-word.sigmal) takes an unsigned index, two table entries and a fallback. It preserves 0 and 1 and sends every other index to the first invalid position, 2. This works because the table has exactly two elements and the error carries no index. For `readWordAt 1 17 42 99` the result is 42. Both `readWordAt 2 17 42 99` and `readWordAt 4294967295 17 42 99` return 99.
 
@@ -834,6 +845,32 @@ target/release/sigmalc x86_64 readWordAt 4 < "$src" > libtable.so
 ```
 
 The IR has two comparisons and two selections. All four parameters and the result are words. The compiler can eliminate the constructors because it knows the vector length and all three possible natural numbers. This example needs no runtime representation of an arbitrary `Nat` or vector.
+
+### Checking the last element and the end of a range
+
+A range of length 2¹²⁸ + 1 has a final element at position 2¹²⁸. The length itself is a valid split point. Using it as an element index must fail.
+
+The [producer](../examples/index-range-proof.sigmal) supplies the length once and uses the resulting function for both requests. It exports evidence for each result.
+
+```sigmal
+{{#include ../examples/index-range-proof.sigmal}}
+```
+
+The [consumer](../examples/index-range-claim.sigmal) constructs the last position independently. It applies `Fin.Next` once to the final position in the shorter range, then asks for `Ok` with that position and `Err` with the standard bounds error.
+
+```sigmal
+{{#include ../examples/index-range-claim.sigmal}}
+```
+
+Run the two units in [separate guests](#checking-a-proof-across-boots).
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove < "$ex/index-range-proof.sigmal" > range.cbor
+sh compiler/run-guest.sh replay "$ex/index-range-claim.sigmal" < range.cbor
+```
+
+Changing `outside : Eq miss miss` to `outside : Eq hit hit` leaves the claim well typed. Replay rejects it because the second request returned an error. The [package](checked-interfaces.md#referring-to-a-standard-family) names the standard `Result` and `BoundsError` families. The consumer needs neither a vector of this length nor the producer’s implementation of `checkIndex`.
 
 ## Checking several indices together
 
@@ -1998,7 +2035,7 @@ RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static" \
 
 With the default target directory, the first Cargo command builds a static CLI under `target/x86_64-unknown-linux-musl/release/`. The second builds a dynamic CLI under `target/dynamic/x86_64-unknown-linux-musl/release/`. Each directory also contains the Rust library and the C archive.
 
-The dynamic CLI includes the static unwinder. Rust’s linker may still need to find the musl toolchain’s `libgcc_s` and `libgcc.a` at build time. If the cross toolchain keeps the GCC libraries outside the search path, add each missing directory with `-Lnative=...` in `RUSTFLAGS` before building.
+The dynamic CLI includes the static unwinder. Rust’s linker may still need to find the musl toolchain’s `libgcc_s` and `libgcc.a` at build time. If the cross toolchain keeps the GCC libraries outside the search path, use `-Lnative=...` in `RUSTFLAGS` to point to the directories containing those libraries. Keep unrelated copies of `libc.a` and `libc.so` out of those directories. Otherwise the linker can pick up a static libc even when the executable requests the musl interpreter.
 
 For a C caller, link the same unwinder after the compiler archive. This [example](../examples/compile-wasm.c) supplies the source in memory and writes the Wasm module to standard output before the callback returns.
 
@@ -3405,7 +3442,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 

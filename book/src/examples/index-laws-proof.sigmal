@@ -1,0 +1,2 @@
+&{ inBounds; outOfRange; } = .laws;
+&{ inBounds = inBounds; outOfRange = outOfRange; }

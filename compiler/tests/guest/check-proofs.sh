@@ -110,6 +110,32 @@ sed 's/Eq (Fin (Nat.S mask)) top top/Eq (Fin (Nat.S mask)) top (Fin.First mask)/
 reject 'proof claim differs' replay "$work/first-wide" "$kernel" < "$work/top"
 echo 'Replayed the last of 2^257 positions and rejected the first at the same bound.'
 
+# Check both sides of a bound that is one more than 2^128.
+range=$examples/index-range-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" < "$examples/index-range-proof.sigmal" > "$work/range"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/index-range-proof.sigmal" > "$work/host"
+    cmp "$work/range" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$range" "$kernel" < "$work/range"
+sed 's/outside : Eq miss miss/outside : Eq hit hit/' "$range" > "$work/past-end"
+reject 'proof claim differs' replay "$work/past-end" "$kernel" < "$work/range"
+echo 'Replayed Ok at 2^128 and Err at the end of the range.'
+
+# Export both general proofs from a dependency. A fresh VM has only the claim.
+laws=$examples/index-laws-claim.sigmal
+source_unit=laws=$examples/vector-lookup-proof.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "$source_unit" \
+    < "$examples/index-laws-proof.sigmal" > "$work/index-laws"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "$source_unit" < "$examples/index-laws-proof.sigmal" > "$work/host"
+    cmp "$work/index-laws" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$laws" "$kernel" < "$work/index-laws"
+sed 's/(rank n i)/0/' "$laws" > "$work/drop-index"
+reject 'proof claim differs' replay "$work/drop-index" "$kernel" < "$work/index-laws"
+echo 'Replayed both index laws and rejected the claim that every position has rank zero.'
+
 # Check the rounding equations in the guest, including both components.
 sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.sigmal" \
     --unit "binary32=$examples/binary32-add.sigmal" --unit "times=$examples/binary32-multiply.sigmal" \
