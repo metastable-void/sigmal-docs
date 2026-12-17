@@ -69,6 +69,7 @@ enum Binding<'a> {
     Function(BoundExport<'a>),
     Record(RecordExports<'a>),
     Slice(Export<'a>),
+    Objects(Vec<&'a str>),
 }
 
 pub struct Build<'a> {
@@ -167,6 +168,28 @@ impl<'a> Build<'a> {
         has_objects: bool,
         usage: &'static str,
     ) -> Result<Self, Box<dyn Error>> {
+        if name == "--link-objects" {
+            let target = match format {
+                Format::Link(t) => t,
+                Format::Executable => Target::X86_64,
+                _ => return Err("--link-objects requires a linked output".into()),
+            };
+            if !has_objects {
+                return Err("--link-objects requires an entry object".into());
+            }
+            let output_bytes = match options {
+                [] => usize::MAX,
+                [("--max-link-bytes", limit)] => digits(limit, "invalid link size limit")?,
+                _ => return Err("a saved link accepts only objects and one output limit".into()),
+            };
+            target.require_backend()?;
+            return Ok(Self {
+                format,
+                binding: Binding::Objects(spec.split(',').collect()),
+                startup: None,
+                output_bytes,
+            });
+        }
         let executable = matches!(format, Format::Executable);
         let mut startup = None;
         let mut limit = None;
@@ -267,36 +290,42 @@ impl<'a> Build<'a> {
         })
     }
 
+    pub fn objects_only(&self) -> bool {
+        match &self.binding {
+            Binding::Objects(names) => !names.is_empty(),
+            _ => false,
+        }
+    }
+
     /// # Safety
     /// Every object returned by the reader must come from a trusted toolchain.
     pub unsafe fn emit<K: AsRef<str>, T>(
         &self,
-        unit: &Checked,
+        unit: Option<&Checked>,
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
         use Binding::{Function, Record, Slice};
-        match (self.format, &self.binding) {
-            (Format::Ir, Record(fields)) => return Ok(fields.llvm_ir(unit)?.into_bytes()),
-            (Format::Ir, Function(f)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
-            (Format::SliceIr(t), Slice(f)) => return Ok(f.byte_fold_ir(unit, t)?.into_bytes()),
+        match (self.format, &self.binding, unit) {
+            (Format::Ir, Record(fields), Some(unit)) => {
+                return Ok(fields.llvm_ir(unit)?.into_bytes());
+            }
+            (Format::Ir, Function(f), Some(unit)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
+            (Format::SliceIr(t), Slice(f), Some(unit)) => {
+                return Ok(f.byte_fold_ir(unit, t)?.into_bytes());
+            }
             _ => {}
         }
         #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
         {
+            use Binding::Objects;
             use sigmal::{LinkInput, LinkOptions, ProviderError};
-            let target = match self.format {
-                Format::Object(t) => {
-                    return match &self.binding {
-                        Record(fields) => fields.object(unit, t),
-                        Function(f) => f.object(unit, t),
-                        Slice(f) => f.byte_fold_object(unit, t),
-                    };
-                }
-                Format::Link(t) => t,
-                Format::Executable => Target::X86_64,
-                _ => unreachable!(),
-            };
+            match (self.format, &self.binding, unit) {
+                (Format::Object(t), Record(fields), Some(u)) => return fields.object(u, t),
+                (Format::Object(t), Function(f), Some(u)) => return f.object(u, t),
+                (Format::Object(t), Slice(f), Some(u)) => return f.byte_fold_object(u, t),
+                _ => {}
+            }
             // Repeated keys can supply different objects. Read in link order.
             let mut next = objects.iter();
             let mut provide = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
@@ -319,26 +348,35 @@ impl<'a> Build<'a> {
                 })
                 .collect();
             // The caller vouches for each input in this plan.
-            let image = if let Some(startup) = self.startup {
-                let Function(f) = &self.binding else {
-                    unreachable!("startup requires a single function")
-                };
-                link.link_program(startup, f, unit)?
-            } else if matches!(self.format, Format::Executable) {
-                use sigmal::ExecutableExports;
-                let exports = match &self.binding {
-                    Record(r) => ExecutableExports::Record(r),
-                    Slice(f) => ExecutableExports::ByteFold(*f),
-                    Function(f) => ExecutableExports::Function(f),
-                };
-                unsafe { link.link_executable(exports, unit, &plan) }?
-            } else {
-                match &self.binding {
-                    Record(fields) => link.link_record(fields, unit, target)?,
-                    Slice(f) => link.link_byte_fold(*f, unit, target)?,
-                    Function(f) => unsafe { link.link(f, unit, target, &plan) }?,
+            let image = match (self.format, &self.binding, unit) {
+                (Format::Link(t), Objects(names), None) => unsafe {
+                    link.link_object_exports(t, names, &plan)
+                },
+                (Format::Executable, Objects(names), None) => unsafe {
+                    link.link_executable_objects(names, &plan)
+                },
+                (Format::Link(t), Record(fields), Some(u)) => link.link_record(fields, u, t),
+                (Format::Link(t), Slice(f), Some(u)) => link.link_byte_fold(*f, u, t),
+                (Format::Link(t), Function(f), Some(u)) => unsafe { link.link(f, u, t, &plan) },
+                (Format::Executable, binding, Some(u)) => {
+                    use sigmal::ExecutableExports;
+                    let exports = match binding {
+                        Record(r) => ExecutableExports::Record(r),
+                        Slice(f) => ExecutableExports::ByteFold(*f),
+                        Function(f) => {
+                            if let Some(startup) = self.startup {
+                                return link
+                                    .link_program(startup, f, u)
+                                    .map(sigmal::Artifact::into_vec);
+                            }
+                            ExecutableExports::Function(f)
+                        }
+                        Objects(_) => unreachable!("a saved link has no source"),
+                    };
+                    unsafe { link.link_executable(exports, u, &plan) }
                 }
-            };
+                _ => unreachable!("invalid build inputs"),
+            }?;
             Ok(image.into_vec())
         }
         #[cfg(not(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86")))]

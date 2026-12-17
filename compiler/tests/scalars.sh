@@ -19,6 +19,15 @@ check_record_exports() (
         sh compiler/run-guest.sh "$format" --export add=2 "$kernel" "$@" < "$source" > "$work/fields.guest"
         cmp "$image" "$work/fields.guest"
     fi
+    "$cli" "$format-object" --export add=2 "$@" < "$source" > "$work/fields.o"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$format" --link-objects add,difference,echo,answer "$kernel" \
+            --object "fields=$work/fields.o" > "$work/relinked"
+    else
+        "$cli" "$format" --link-objects add,difference,echo,answer \
+            --object "fields=$work/fields.o" > "$work/relinked"
+    fi
+    cmp "$image" "$work/relinked"
     size=$(wc -c < "$image")
     if "$cli" "$format" --export add=2 "$@" --max-link-bytes "$((size - 1))" \
         < "$source" > "$work/limit.out" 2> "$work/limit.err"; then exit 1; fi

@@ -245,6 +245,25 @@ static void test_delivery(int32_t operation, int32_t target) {
         assert(sigmal_link_into(&req, NULL, options, output) == SIGMAL_OK);
         assert(obs.errors == 4 && obs.offers == 3);
     }
+    if (operation == SIGMAL_BYTES_LINK) {
+        /* The saved entry carries the Wasm memory contract across links. */
+        sigmal_request saved = req;
+        saved.operation = SIGMAL_BYTES_OBJECT;
+        sigmal_artifact *code = NULL;
+        sigmal_delivery capture = {&code, NULL, report, &obs};
+        assert(sigmal_build_into(&saved, NULL, NULL, 0, capture) == SIGMAL_OK);
+        sigmal_bytes object;
+        object.ptr = sigmal_artifact_view(code, &object.len);
+        sigmal_object input = {B("entry"), &object};
+        saved.operation = SIGMAL_LINK_OBJECTS;
+        saved.source = (sigmal_bytes){0};
+        saved.objects = &input;
+        saved.object_count = 1;
+        obs.nested = NULL;
+        assert(sigmal_link_into(&saved, NULL, options, output) == SIGMAL_OK);
+        assert(obs.errors == 4 && obs.offers == 4);
+        sigmal_artifact_release(code);
+    }
     assert(sigmal_artifact_view(first, &fresh) == ptr && fresh == length);
     sigmal_artifact_release(first);
 }

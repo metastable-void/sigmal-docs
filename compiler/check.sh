@@ -171,6 +171,8 @@ else
     done
 fi
 sh compiler/tests/executable.sh "$cli" "$work"
+sh compiler/tests/relink.sh "$cli" wasm32
+sh compiler/tests/relink.sh "$cli" x86_64
 sh book/src/examples/check-checksum.sh --compiler "$cli"
 . ./compiler/tests/option.sh
 option_objects

@@ -2267,7 +2267,7 @@ let ir = entry.llvm_ir(&checked)?;
 
 The [C API](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h) takes an ordered array of `sigmal_binding` entries through `sigmal_build_operations`. Leave `import_u32` empty and set each memory binding’s `arity` to zero.
 
-To relink saved objects, put the entry first. Use `sigmal::link_objects` in Rust or `sigmal_build` with `SIGMAL_LINK_OBJECTS` in C. Leave the C request’s source, units and `import_u32` empty and set `arity` to zero, even if the entry takes word arguments. Keep the original signature with the object. The linker cannot reconstruct the Sigmal type or verify pointer order.
+To relink saved objects, put the entry first. Use [`--link-objects`](#relinking-a-saved-entry) on the CLI, `sigmal::link_objects` in Rust or `sigmal_build` with `SIGMAL_LINK_OBJECTS` in C. Leave the C request’s source, units and `import_u32` empty and set `arity` to zero, even if the entry takes word arguments. Keep the original signature with the object. The linker cannot reconstruct the Sigmal type or verify pointer order.
 
 ### What the caller grants
 
@@ -2732,7 +2732,9 @@ The generated loop tests the unsigned index before each read. It visits bytes in
 | Object | `wasm32-object` or `x86_64-object` | `byte_fold_object` | `SIGMAL_BYTES_OBJECT` |
 | Linked image | `wasm32` or `x86_64` | `link_byte_fold` | `SIGMAL_BYTES_LINK` |
 
-All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For this checksum, pass the target and set `arity` to zero in C. Leave `import_u32` and the object list empty. The linked Wasm image sets the memory limits. If you link the relocatable object yourself, supply the memory layout in that link.
+All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For this checksum, pass the target and set `arity` to zero in C. Leave `import_u32` and the object list empty. The compiler records the export name in the Wasm object’s `sigmal.byte_fold` custom section. When you [relink the saved object](#relinking-a-saved-entry), the linker sees that name and applies the same one-page limit and 16 KiB stack as a direct build. The object must supply the sole selected export and be the only input. A fold in a dependency cannot set the entry’s memory layout.
+
+Rebuild older Wasm byte-fold objects that lack this section. A stripped marker leaves the linker unable to distinguish a fold from an ordinary function with the same machine signature. When using an external linker, supply the [memory layout](compilation.md#a-memory-contract-for-the-checksum-fixture) explicitly.
 
 Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
 
@@ -3061,7 +3063,42 @@ wasm-interp answer.wasm -r answer
 
 The call returns `42`. For an ELF shared library use `x86_64-object` and `x86_64` in the two commands. Rebuild the provider for that target. You can also inspect the call with the small kernel by running `sh compiler/run-guest.sh ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal`.
 
-Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. For a Wasm module or ELF shared library, only final links of individual word or scalar functions accept this option. A [static executable](#linking-a-static-executable) with several exports or a byte fold needs a caller-supplied startup object. For `run 0`, you can instead [select a built-in adapter](#running-one-program-on-linux-and-qemu).
+Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. When compiling source to a Wasm module or ELF shared library, only a single function with a word or scalar signature accepts additional objects. A saved link can select several functions. A [static executable](#linking-a-static-executable) with several exports or a byte fold needs a caller-supplied startup object. For `run 0`, you can instead [select a built-in adapter](#running-one-program-on-linux-and-qemu).
+
+### Relinking a saved entry
+
+Use `--link-objects` when you already have the entry object. The CLI and the kernel skip source checking and object emission. Supply the names of the functions to export, then every object in link order. The first object must define all the named functions. For example, `--link-objects add,answer` selects two exports from the same entry. A definition of `answer` in a later object cannot satisfy that request.
+
+The [revision example](compilation.md#one-snapshot-from-resolution-through-linking) calls `other()` once and adds a bias of 100. Compile the caller once and change the implementation of `other` between links.
+
+```sh
+cli=target/release/sigmalc
+ex=book/src/examples
+printf 'n : .api.U32 = 100; n' > bias.sigmal
+"$cli" wasm32-object answer 0 --call-u32 other/0 \
+    --unit "api=$ex/revision-api.sigmal" --unit "entry=$ex/revision-entry.sigmal" \
+    --unit bias=bias.sigmal < "$ex/revision-answer.sigmal" > entry.o
+for n in 7 9; do
+    printf 'v : .machine.U32 = %s; v' "$n" | "$cli" wasm32-object other 0 > member.o
+    "$cli" wasm32 --link-objects answer --object entry=entry.o \
+        --object member=member.o > answer.wasm
+    wasm-interp answer.wasm -r answer
+done
+```
+
+The first call returns 107 and the second returns 109. Each link reads the object bytes supplied for that request. The [provider](#reading-objects-on-demand) decides whether those bytes belong to the requested snapshot. An object’s file name and ABI alone cannot distinguish the two versions of `other`.
+
+To repeat the last link in the [compiler kernel](#booting-a-rust-kernel-in-qemu), supply just the two objects. The launcher sends an empty entry and puts the export names in the binding header. Neither command reads standard input for a saved link.
+
+```sh
+sh compiler/run-guest.sh wasm32 --link-objects answer \
+    --object entry=entry.o --object member=member.o > guest.wasm
+cmp answer.wasm guest.wasm
+```
+
+Use `wasm32`, `x86_64` or `x86_64-exe` and objects from a trusted toolchain for the selected target. An executable needs an object defining [`_start`](#linking-a-static-executable). A saved link accepts `--object` and [`--max-link-bytes`](#limiting-the-linked-image). Specify operation bindings, signatures and source units when emitting the object. Keep the ABI with the object so the eventual caller knows how to use it.
+
+In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::link_executable_objects`. In C, request `SIGMAL_LINK_OBJECTS`. The [record example](#selecting-fields-from-rust-and-c) shows how to list several names. A [Wasm byte fold](#folding-a-borrowed-byte-slice) requires a single self-contained entry.
 
 ## Booting a Rust kernel in QEMU
 

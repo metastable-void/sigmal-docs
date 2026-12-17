@@ -288,9 +288,14 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
   return llvm::Error::success();
 }
 
+struct WasmExports {
+  bool callbacks = false;
+  bool byteFold = false;
+};
+
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
                                   bool wasm, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
-                                  Calls &calls, bool &callbacks) {
+                                  Calls &calls, WasmExports &requirements) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
@@ -310,19 +315,23 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   llvm::StringMap<bool> found;
   for (const auto &entry : entries)
     found.try_emplace(llvm::StringRef(entry.data, entry.size), false);
-  // Only a selected entry can request a host-visible function table.
+  // Only a selected entry can request a host-visible table or exchange buffer.
   if (wasm) {
     for (const auto &section : obj.sections()) {
       auto kind = section.getName();
       if (!kind)
         return kind.takeError();
-      if (*kind != "sigmal.callbacks")
+      if (*kind != "sigmal.callbacks" && *kind != "sigmal.byte_fold")
         continue;
       auto key = section.getContents();
       if (!key)
         return key.takeError();
-      if (found.contains(*key))
-        callbacks = true;
+      if (!found.contains(*key))
+        continue;
+      if (*kind == "sigmal.callbacks")
+        requirements.callbacks = true;
+      else
+        requirements.byteFold = true;
     }
   }
   for (const auto &candidate : obj.symbols()) {
@@ -377,7 +386,7 @@ static llvm::Error validateExecutable(llvm::StringRef bytes) {
   return llvm::Error::success();
 }
 
-extern "C" bool sigmal_link_objects(bool wasm, bool byteFold, bool executable,
+extern "C" bool sigmal_link_objects(bool wasm, bool executable,
                                     const ObjectBuffer *objects, size_t count,
                                     const ObjectBuffer *symbols, size_t symbolCount, size_t *failed,
                                     void *context, Receive receive, Allocate allocate) noexcept {
@@ -387,7 +396,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold, bool executable,
   Calls calls;
   if (executable)
     calls["_start"].required = true;
-  bool callbacks = false;
+  WasmExports requirements;
   llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
   llvm::SmallVector<const char *, 9> args{
       wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
@@ -397,7 +406,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold, bool executable,
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
     auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
-    if (auto error = validateObject(bytes, name, wasm, executable, entry, calls, callbacks)) {
+    if (auto error = validateObject(bytes, name, wasm, executable, entry, calls, requirements)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
@@ -417,9 +426,11 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold, bool executable,
       exportArgs.push_back((llvm::Twine("--export=") + llvm::StringRef(entry.data, entry.size)).str());
     for (const auto &arg : exportArgs)
       args.push_back(arg.c_str());
-    if (callbacks)
+    if (requirements.callbacks)
       args.append({"--export-table", "--growable-table"});
-    if (byteFold)
+    if (requirements.byteFold && (count != 1 || symbolCount != 1 || requirements.callbacks))
+      return dest.error("a Wasm byte fold requires one self-contained export");
+    if (requirements.byteFold)
       args.append({"--export-memory", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});
   } else if (executable) {

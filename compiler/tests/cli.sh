@@ -22,6 +22,20 @@ for bad in --import-u32 --load-u8 --object; do
 done
 
 "$cli" check < book/src/examples/low-bits-proof.sigmal
+
+# Check the trace for an arbitrary foreign reply, including the call count.
+(
+    src=book/src/examples
+    printf 'n : .api.U32 = 100; n' > "$tmp/bias"
+    set -- --unit "api=$src/revision-api.sigmal" --unit "bias=$tmp/bias" \
+        --unit "answer=$src/revision-answer.sigmal" --unit "trace=$src/revision-trace.sigmal"
+    "$cli" check "$@" --unit "entry=$src/revision-entry.sigmal" < "$src/revision-proof.sigmal"
+    sed 's/add bias x/add bias bias/' "$src/revision-entry.sigmal" > "$tmp/ignore"
+    if "$cli" check "$@" --unit "entry=$tmp/ignore" < "$src/revision-proof.sigmal" \
+        > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    grep -Fq 'expression does not have the expected type' "$tmp/err"
+)
 "$cli" ir addTwo 1 < book/src/examples/low-bits-add.sigmal > "$tmp/bits"
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/add"
 cmp "$tmp/bits" "$tmp/add"

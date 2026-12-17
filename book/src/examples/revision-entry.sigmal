@@ -1,0 +1,3 @@
+&{ ... } = .api;
+bias : U32 = .bias;
+\ (_ : Unit) -> M U32 = mapWord (\ (x : U32) -> U32 = add bias x) other

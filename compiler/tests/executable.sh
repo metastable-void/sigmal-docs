@@ -84,6 +84,10 @@ size=$(wc -c < "$work/process")
 "$cli" x86_64-exe addTwo 1 --object "other=$entry" --max-link-bytes "$size" \
     < "$source" > "$work/repeat"
 cmp "$work/process" "$work/repeat"
+"$cli" x86_64-object addTwo 1 < "$source" > "$work/saved.o"
+"$cli" x86_64-exe --link-objects addTwo --object "code=$work/saved.o" --object "entry=$entry" \
+    > "$work/repeat"
+cmp "$work/process" "$work/repeat"
 reject_link 'output byte limit' --object "entry=$entry" --max-link-bytes "$((size - 1))"
 reject_link '_start'
 reject_link '_start' --object "entry=$entry" --object "second=$entry"

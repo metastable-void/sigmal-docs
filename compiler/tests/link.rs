@@ -128,6 +128,114 @@ mod native {
         }
     }
 
+    include!("../../book/src/examples/package-digest.rs");
+
+    #[test]
+    fn a_pending_build_keeps_its_member_when_the_live_snapshot_changes() {
+        use sigmal::Lookup;
+
+        let compiler = Compiler::new();
+        let resolve = |bias: &[u8]| {
+            compiler
+                .check_with(
+                    include_bytes!("../../book/src/examples/revision-answer.sigmal"),
+                    None,
+                    |query, offer| match query {
+                        Lookup::Text("api") => offer(b"Api"),
+                        Lookup::Text("entry") => offer(b"Entry"),
+                        Lookup::Text("bias") => offer(b"Bias"),
+                        Lookup::Read("Api") => offer(include_bytes!(
+                            "../../book/src/examples/revision-api.sigmal"
+                        )),
+                        Lookup::Read("Entry") => offer(include_bytes!(
+                            "../../book/src/examples/revision-entry.sigmal"
+                        )),
+                        Lookup::Read("Bias") => offer(bias),
+                        _ => Err(ProviderError::Missing),
+                    },
+                )
+                .unwrap()
+        };
+        let answer = Export::new("answer", 0)
+            .with_calls(&[("other", 0)])
+            .unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            let seven = object(target, "other", 7);
+            let nine = object(target, "other", 9);
+            let a = (b"n : .api.U32 = 100; n", seven.as_slice());
+            let b = (b"n : .api.U32 = 200; n", nine.as_slice());
+            let mut live = a;
+            let pending = resolve(live.0);
+            let pin = sha256(live.1);
+            let member = LinkInput {
+                key: "member.o",
+                bytes: None,
+            };
+            let direct = |unit: &sigmal::Checked, bytes: &[u8]| {
+                // Every version of member.o was emitted by this compiler.
+                unsafe {
+                    answer.link(
+                        unit,
+                        target,
+                        &[LinkInput {
+                            bytes: Some(bytes),
+                            ..member
+                        }],
+                    )
+                }
+                .unwrap()
+            };
+            let baseline = direct(&pending, a.1);
+            let mut completed = None;
+            let mut finish = |cached: Option<&[u8]>| {
+                let mut provide = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
+                    assert_eq!(key, "member.o");
+                    // The entry is now compiled. Complete B before resuming A.
+                    if completed.is_none() {
+                        live = b;
+                        completed = Some(direct(&resolve(live.0), live.1));
+                    }
+                    let bytes = cached.unwrap_or(live.1);
+                    for chunk in bytes.chunks(127) {
+                        offer(chunk)?;
+                    }
+                    // A streaming provider may discover the mismatch only at EOF.
+                    if sha256(bytes) != pin {
+                        return Err(ProviderError::Failed);
+                    }
+                    Ok(())
+                };
+                let options = LinkOptions {
+                    provider: Some(&mut provide),
+                    ..Default::default()
+                };
+                unsafe { options.link(&answer, &pending, target, &[member]) }
+            };
+            let err = finish(None).unwrap_err();
+            assert_eq!(err.kind, ErrorKind::ProviderFailed);
+            assert_eq!(err.unit.as_deref(), Some("member.o"));
+            assert_eq!(finish(Some(a.1)).unwrap().as_bytes(), baseline);
+            assert_eq!(live, b);
+            assert_eq!(completed.unwrap(), direct(&resolve(b.0), b.1));
+
+            // C intentionally combines A's emitted entry with B's member.
+            let entry = answer.object(&pending, target).unwrap();
+            let inputs = [
+                LinkInput {
+                    key: "entry",
+                    bytes: Some(&entry),
+                },
+                LinkInput {
+                    bytes: Some(b.1),
+                    ..member
+                },
+            ];
+            let c = unsafe { link_objects(target, "answer", &inputs) }.unwrap();
+            assert_eq!(c, direct(&resolve(a.0), b.1));
+            assert_ne!(c, baseline);
+        }
+    }
+
     #[test]
     fn provider_runs_in_plan_order_outside_the_linker_and_can_reuse_one_chunk() {
         let unit = Compiler::new().check(CONTINUATION).unwrap();

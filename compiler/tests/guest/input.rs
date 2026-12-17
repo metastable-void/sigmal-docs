@@ -241,6 +241,17 @@ pub fn run() -> bool {
         _ if settings.is_some() || !objects.is_empty() => fail("unexpected export input"),
         _ => None,
     };
+    if let Some(build) = build.as_ref().filter(|b| b.objects_only()) {
+        if entry.size != 0 || !units.is_empty() {
+            fail("a saved link takes no source units");
+        }
+        let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
+        // The boot host selects trusted objects, including the entry.
+        let bytes = unsafe { build.emit(None, &inputs, |item, offer| item.send(offer)) }
+            .unwrap_or_else(|error| fail(&error.to_string()));
+        write(0x580, &bytes);
+        return true;
+    }
     let mut index = BTreeMap::new();
     for item in units {
         let (key, item) = item.named();
@@ -292,7 +303,7 @@ pub fn run() -> bool {
     if let Some(build) = build {
         let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
         // The boot host selects trusted toolchain outputs for the link.
-        let bytes = unsafe { build.emit(&unit, &inputs, |item, offer| item.send(offer)) }
+        let bytes = unsafe { build.emit(Some(&unit), &inputs, |item, offer| item.send(offer)) }
             .unwrap_or_else(|error| fail(&error.to_string()));
         write(0x580, &bytes);
     } else if matches!(command, Request::Prove) {

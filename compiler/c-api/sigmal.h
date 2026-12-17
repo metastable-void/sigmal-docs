@@ -128,7 +128,9 @@ sigmal_status sigmal_build_calls(const sigmal_request *request,
 /* Supply the exact nonempty operation record. Use the same requests and
    input lifetimes as sigmal_build_calls. To relink a saved object use
    sigmal_build with SIGMAL_LINK_OBJECTS and arity zero. The entry object
-   records whether it needs a growable Wasm function table.
+   records whether it needs a growable Wasm function table. A Wasm byte
+   fold also records its one-page memory requirement. For that export,
+   supply only the original unmodified object and its single export name.
    Each LOAD_U8, STORE_U8 or FOLD_U8 adds a base pointer. Each CALLBACK_U32 adds a
    function pointer followed by a state pointer. Pointers are passed in
    table order before the request's arity ordinary uint32_t arguments.

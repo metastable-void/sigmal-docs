@@ -567,6 +567,14 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
         false,
     )?;
     ir.push_str("}\n");
+    if target == Target::Wasm32 {
+        // A saved link must keep the exchange buffer clear of the stack.
+        writeln!(
+            ir,
+            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.byte_fold\", !\"{name}\"}}"
+        )
+        .unwrap();
+    }
     Ok(ir)
 }
 

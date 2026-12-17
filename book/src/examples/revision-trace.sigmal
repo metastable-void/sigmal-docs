@@ -1,0 +1,9 @@
+&{ U32; } = .machine;
+Trace = #{ Call : Trace -> Trace; Done : U32 -> Trace; };
+run = \ (reply : U32) -> Trace =
+    .answer Trace Trace.Done (&{
+        other = \ (k : U32 -> Trace) -> Trace = Trace.Call (k reply);
+    });
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+&{ Trace = Trace; run = run; Eq = Eq; }

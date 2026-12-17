@@ -35,7 +35,6 @@ unsafe extern "C" {
 
     fn sigmal_link_objects(
         wasm: bool,
-        byte_fold: bool,
         executable: bool,
         objects: *const ObjectBuffer,
         count: usize,
@@ -133,7 +132,6 @@ pub enum ExecutableExports<'a> {
 #[derive(PartialEq)]
 enum LinkMode {
     Library,
-    ByteFold,
     Executable,
 }
 
@@ -297,7 +295,7 @@ impl LinkOptions<'_> {
             bytes: Some(&obj),
         };
         // The fold has no external objects.
-        unsafe { self.finish(target, &[entry.name], &[input], LinkMode::ByteFold) }
+        unsafe { self.link_objects(target, entry.name, &[input]) }
     }
 
     fn load(&mut self, key: &str) -> crate::Result<Vec<u8>> {
@@ -377,7 +375,6 @@ impl LinkOptions<'_> {
         collect(self.output_bytes, |context| unsafe {
             sigmal_link_objects(
                 target == Target::Wasm32,
-                mode == LinkMode::ByteFold,
                 mode == LinkMode::Executable,
                 objects.as_ptr(),
                 objects.len(),
@@ -537,7 +534,6 @@ mod tests {
                 unsafe {
                     sigmal_link_objects(
                         target == Target::Wasm32,
-                        false,
                         false,
                         &input,
                         1,

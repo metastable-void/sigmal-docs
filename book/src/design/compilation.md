@@ -199,12 +199,10 @@ The script builds B with the CLI in a separate directory. It sets `LLD_VERSION` 
 A build can read a compile unit long before the linker requests a foreign object. Once the request selects a snapshot, each stage uses that snapshot for its inputs. Consider this entry unit.
 
 ```sigmal
-&{ ... } = .api;
-bias : U32 = .bias;
-\ (_ : Unit) -> M U32 = mapWord (\ (x : U32) -> U32 = add bias x) other
+{{#include ../examples/revision-entry.sigmal}}
 ```
 
-The fixture’s `.api` supplies the types in the example, unsigned word addition, and `other : M U32`, a description of a call to the foreign function `other()`. The `mapWord` operation applies its pure function to the returned word. The export adapter takes no foreign arguments, supplies the unit value, and executes the resulting description with the target handler. Both versions of the foreign object define the same symbol with the same 32-bit result ABI. [Foreign calls and handlers](ffi.md)
+The [API unit](../examples/revision-api.sigmal) supplies the types in the example, unsigned word addition, and `other : M U32`, a description of a call to the foreign function `other()`. The `mapWord` operation applies its pure function to the returned word. The [export unit](../examples/revision-answer.sigmal) applies the entry to `unit`. The compiler binds the resulting description to a nullary foreign call through `--call-u32 other/0`. Both versions of the foreign object define the same symbol with the same 32-bit result ABI. [Foreign calls and handlers](ffi.md)
 
 Keep the entry source, API, target, and toolchain fixed. The resolver maps `.bias` to the logical unit `Bias`, whose source is `n : .api.U32 = 100; n` or `n : .api.U32 = 200; n`. Each snapshot also identifies the exact contents of the required linker input `member.o` for that target.
 
@@ -217,6 +215,28 @@ Keep the entry source, API, target, and toolchain fixed. The resolver maps `.bia
 Start a request on A and emit its entry object. Now point the live resolver at B and replace the live `member.o`. A request started on B can finish while A is waiting. To finish A, the compiler needs the object A selected or an already verified result covering the same build inputs. If neither is available, report the unavailable input. A copy of B’s object under the right logical name cannot satisfy A. Restoring A’s object lets a retry reproduce A’s complete artifact, even while the live resolver points to B.
 
 C deliberately pairs A’s source with B’s object. Its result of 109 is correct for C and would be an error under A. A host can identify this pair in a build description even when it keeps its source rows and foreign objects in separate stores. Each input must match the request that selected it. [Replay with in-memory LLVM and LLD](embedded-backend-tests.md#switching-revisions-between-object-emission-and-linking)
+
+#### Checking the call and the selected revision
+
+The [trace handler](../examples/revision-trace.sigmal) records a call before resuming the program with a supplied reply. The [proof](../examples/revision-proof.sigmal) checks that every 32-bit reply produces one call followed by the wrapping sum of the bias and that reply.
+
+```sigmal
+{{#include ../examples/revision-proof.sigmal}}
+```
+
+The checker accepts the proof with an unknown `x`. The current proof writer needs a concrete reply to reduce the machine addition. For A, the guest exports the proof at 7 and a fresh guest checks it against `Eq (run 7) (Trace.Call (Trace.Done 107))`. Changing the verifier’s bias to 200 makes replay fail. The proof describes what happens given a reply. The native and Wasm tests check which reply a particular object actually supplies.
+
+The Rust test starts B from A’s object provider. B finishes before the provider resumes A. The provider checks the object against A’s pinned SHA-256 digest. Even if the provider has already offered every chunk, its final failure prevents linking. A retry with the saved bytes reproduces A. The caller chooses the digest and verifies it. The compiler enforces the provider’s result.
+
+After [building both backends](running-compiler.md#building-the-embedded-backends), run the three [saved links](running-compiler.md#relinking-a-saved-entry) and compare them with direct builds.
+
+```sh
+cargo test --locked --offline -p sigmal --all-features --test link a_pending_build
+sh compiler/tests/relink.sh target/release/sigmalc wasm32
+sh compiler/tests/relink.sh target/release/sigmalc x86_64
+```
+
+The [kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) also emits and relinks these objects across separate boots.
 
 ### When both archives define the requested function
 

@@ -9,6 +9,8 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
         [--object KEY=PATH]... [--max-link-bytes N]
+       sh compiler/run-guest.sh wasm32|x86_64|x86_64-exe --link-objects NAME[,NAME...]
+        [kernel] --object ENTRY=PATH [--object KEY=PATH]... [--max-link-bytes N]
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object
         --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
@@ -47,7 +49,7 @@ if [ "$format" = replay ]; then
 elif [ "$checking" = no ]; then
     # A lone positional argument still selects a previously built kernel.
     case ${1-} in
-        --export) [ "$#" -ge 2 ] || usage; symbol=$1; arity=$2; shift 2 ;;
+        --export|--link-objects) [ "$#" -ge 2 ] || usage; symbol=$1; arity=$2; shift 2 ;;
         --*|'') ;;
         *) case ${2-} in
             --*|'') ;;
@@ -96,7 +98,7 @@ while [ "$left" -gt 0 ]; do
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
-        --unit) kind=unit ;;
+        --unit) [ "$symbol" != --link-objects ] || usage; kind=unit ;;
         --object)
             case $format in wasm32|x86_64|x86_64-exe) kind=object ;; *) usage ;; esac ;;
         *) usage ;;
@@ -122,6 +124,8 @@ if [ "$format" = replay ]; then
     copy_source < "$claim" > "$work/source"
     cat > "$work/proof"
     set -- "$@" -fw_cfg name=opt/sigmal/proof,file=proof
+elif [ "$symbol" = --link-objects ]; then
+    : > "$work/source"
 else
     copy_source > "$work/source"
 fi
@@ -129,7 +133,7 @@ if [ "$checking" = no ]; then
     printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"
     cat "$work/options" >> "$work/binding"
     set -- "$@" -fw_cfg name=opt/sigmal/binding,file=binding
-    if [ ! -s "$work/source" ]; then
+    if [ "$symbol" != --link-objects ] && [ ! -s "$work/source" ]; then
         echo 'empty boot source' >&2
         exit 1
     fi

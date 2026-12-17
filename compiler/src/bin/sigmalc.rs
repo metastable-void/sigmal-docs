@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc {check|prove} [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} --export NAME=ARITY [--export NAME=ARITY]... [--unit KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nFor custom startup supply --object KEY=PATH defining _start instead. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc {check|prove} [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} --export NAME=ARITY [--export NAME=ARITY]... [--unit KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nFor custom startup supply --object KEY=PATH defining _start instead. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
 fn offer_file(
     path: &str,
@@ -98,6 +98,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             USAGE,
         )?)
     };
+    if let Some(build) = build.as_ref().filter(|b| b.objects_only()) {
+        if !units.is_empty() {
+            return Err("a saved link takes no source units".into());
+        }
+        // The caller selects trusted objects, including the entry.
+        let image = unsafe { build.emit(None, &objects, |path, offer| offer_file(path, offer)) }?;
+        io::stdout().lock().write_all(&image)?;
+        return Ok(());
+    }
     let mut compiler = sigmal::Compiler::new();
     for (key, path) in units {
         compiler.add_unit(key, &std::fs::read(path)?)?;
@@ -120,8 +129,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(build) = build {
         // The caller explicitly selects these trusted input files.
-        let bytes =
-            unsafe { build.emit(&checked, &objects, |path, offer| offer_file(path, offer)) }?;
+        let bytes = unsafe {
+            build.emit(Some(&checked), &objects, |path, offer| {
+                offer_file(path, offer)
+            })
+        }?;
         io::stdout().lock().write_all(&bytes)?;
     }
     Ok(())

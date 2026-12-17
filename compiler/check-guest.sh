@@ -258,6 +258,9 @@ EOF
     sh compiler/run-guest.sh "$format" crcUpdate bytes/1 "$work/kernel" \
         --max-link-bytes "$limit" < "$update" > "$work/boot"
     cmp "$work/reference" "$work/boot"
+    sh compiler/run-guest.sh "$format" --link-objects crcUpdate "$work/kernel" \
+        --object "entry=$work/boot.o" --max-link-bytes "$limit" > "$work/relinked"
+    cmp "$work/reference" "$work/relinked"
     if sh compiler/run-guest.sh "$format" crcUpdate bytes/1 "$work/kernel" \
         --max-link-bytes "$((limit - 1))" < "$update" > "$work/bad" 2> "$work/rejected"; then
         exit 1
@@ -278,6 +281,8 @@ EOF
             --object "ports=$work/ports.$port.o" < book/src/examples/port-transfer.sigmal > "$work/boot"
         cmp "$work/guest-transfer.$ext" "$work/boot"
     fi
+
+    sh compiler/tests/relink.sh "$cli" "$format" "$work/kernel"
 
     # Each object comes from a separate boot. Equal keys still identify
     # separate occurrences in the link plan.
@@ -378,6 +383,10 @@ else
             < "$program" > "$work/program"
         "$cli" x86_64-exe addTwo 1 --object "entry=$work/start.o" < "$program" > "$work/ref"
         cmp "$work/program" "$work/ref"
+        sh compiler/run-guest.sh x86_64-object addTwo 1 "$work/kernel" < "$program" > "$work/code.o"
+        sh compiler/run-guest.sh x86_64-exe --link-objects addTwo "$work/kernel" \
+            --object "code=$work/code.o" --object "startup=$work/start.o" > "$work/relinked"
+        cmp "$work/program" "$work/relinked"
         status=0
         timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
             -nodefaults -nic none -display none -no-reboot -kernel "$work/program" \

@@ -94,6 +94,36 @@ fn lowering_follows_the_checked_action_and_the_target() {
     }
 }
 
+#[cfg(feature = "llvm-wasm")]
+#[test]
+fn a_saved_wasm_fold_keeps_the_exchange_buffer_clear() {
+    use sigmal::{LinkInput, link_objects};
+    let compiler = fixture();
+    let unit = compiler.check(CHECKSUM.as_bytes()).unwrap();
+    let target = Target::Wasm32;
+    let fold = Export::new("sum", 0);
+    let direct = fold.link_byte_fold(&unit, target).unwrap();
+    let bytes = fold.byte_fold_object(&unit, target).unwrap();
+    let entry = LinkInput {
+        key: "entry",
+        bytes: Some(&bytes),
+    };
+    let plain = compiler.check(b".machine.wrapAdd 40 2").unwrap();
+    let word = plain.object("word", 0, target).unwrap();
+    let other = LinkInput {
+        key: "member",
+        bytes: Some(&word),
+    };
+    // All objects are emitted above by this compiler. A marker belongs only
+    // to a selected export in the entry, never to a supplemental object.
+    unsafe {
+        assert_eq!(link_objects(target, "sum", &[entry]).unwrap(), direct);
+        let error = link_objects(target, "sum", &[entry, other]).unwrap_err();
+        assert!(error.message.contains("one self-contained export"));
+        link_objects(target, "word", &[other, entry]).unwrap();
+    }
+}
+
 #[test]
 fn a_byte_grant_requires_the_exact_profile() {
     let c = fixture();
