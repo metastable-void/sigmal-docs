@@ -42,7 +42,7 @@ impl Checker<'_> {
         ])
     }
 
-    fn check_base_family(
+    pub(super) fn check_base_family(
         &mut self,
         compact: Id,
         source: &Expr,

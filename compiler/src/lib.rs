@@ -715,8 +715,8 @@ pub struct Checked {
 
 impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
-    /// uses version 1 unless a family slot needs the profile's Nat, Bool or
-    /// Unit, in which case it writes experimental version 2.
+    /// uses experimental version 2 for references to the profile's Nat,
+    /// Bool, Unit or machine scalars. Other judgments use version 1.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

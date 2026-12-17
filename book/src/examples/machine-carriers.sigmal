@@ -1,0 +1,23 @@
+Pair = \ (A : $ { 0 }) -> $ { 0 } = &{ lo : A; hi : A; };
+Bits2 = Pair Bool;
+Bits4 = Pair Bits2;
+Bits8 = Pair Bits4;
+Bits16 = Pair Bits8;
+Bits32 = Pair Bits16;
+Bits64 = Pair Bits32;
+
+U8 = #@{} { Pack(bits : Bits8); };
+U16 = #@{} { Pack(bits : Bits16); };
+U32 = #@{} { Pack(bits : Bits32); };
+U64 = #@{} { Pack(bits : Bits64); };
+I8 = #@{} { Pack(bits : Bits8); };
+I16 = #@{} { Pack(bits : Bits16); };
+I32 = #@{} { Pack(bits : Bits32); };
+I64 = #@{} { Pack(bits : Bits64); };
+Float32 = #@{} { Pack(bits : Bits32); };
+Float64 = #@{} { Pack(bits : Bits64); };
+&{
+    U8 = U8; U16 = U16; U32 = U32; U64 = U64;
+    I8 = I8; I16 = I16; I32 = I32; I64 = I64;
+    Float32 = Float32; Float64 = Float64;
+}

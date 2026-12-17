@@ -2,6 +2,7 @@
 //! Replay scoped proof terms directly in the source checker's arena.
 mod elimination;
 mod produce;
+mod scalar;
 mod wire;
 
 pub(crate) use produce::produce;
@@ -10,14 +11,23 @@ use super::*;
 use family::Header;
 use wire::Item::{self as Term, Array, Bytes, Text, Uint};
 
-// These slots are installed by Kernel::new after checking the three
-// branded declarations. No source lookup can supply a replacement.
+// A package can only select a role. The checker owns its declaration.
 impl wire::ProfileFamily {
     fn head(self) -> Id {
         match self {
             Self::Nat => NAT,
             Self::Bool => BOOL,
             Self::Unit => UNIT_TYPE,
+            Self::U8 => U8,
+            Self::U16 => U16,
+            Self::U32 => U32,
+            Self::U64 => U64,
+            Self::I8 => I8,
+            Self::I16 => I16,
+            Self::I32 => I32,
+            Self::I64 => I64,
+            Self::Float32 => FLOAT32,
+            Self::Float64 => FLOAT64,
         }
     }
 }
@@ -63,6 +73,8 @@ struct Replay<'a, 'b> {
     checker: &'a mut Checker<'b>,
     families: Vec<Item>,
     definitions: Vec<Item>,
+    carriers: Option<scalar::Carriers>,
+    expand: bool,
     // Removing indices must leave all other de Bruijn offsets intact.
     locals: Vec<Option<Item>>,
 }
@@ -107,6 +119,8 @@ impl<'a, 'b> Replay<'a, 'b> {
             checker,
             families: Vec::new(),
             definitions: Vec::new(),
+            carriers: None,
+            expand: false,
             locals: Vec::new(),
         }
     }
@@ -125,11 +139,35 @@ impl<'a, 'b> Replay<'a, 'b> {
             &mut self.checker.inputs.remaining,
         )?;
         let package = data.scoped().map_err(|e| Diagnostic::new(0..0, e))?;
+        let proof = self.judgment(&package)?;
+        if !self.checker.kernel.equal(proof.ty, wanted, 0)? {
+            return Err(Diagnostic::new(
+                0..0,
+                "proof claim differs from the requested type",
+            ));
+        }
+        // Check the very same terms with the ordinary branded types and
+        // constructors. Reuse the scoped bytes, resolver results and budget.
+        if self.carriers.is_some() {
+            self.expand = true;
+            self.families.clear();
+            self.definitions.clear();
+            self.judgment(&package)?;
+        }
+        Ok(proof)
+    }
+
+    fn judgment(&mut self, package: &wire::Contents<'_>) -> Result<Item> {
         for family in package.families {
             if let Some(role) = package.profile_family(family).map_err(|_| invalid())? {
-                let value = role.head();
-                let ty = self.checker.kernel.family(value)?.head_type;
-                self.families.push(Item { value, ty });
+                let item = match role.head() {
+                    value @ (NAT | BOOL | UNIT_TYPE) => {
+                        let ty = self.checker.kernel.family(value)?.head_type;
+                        Item { value, ty }
+                    }
+                    id => self.scalar_type(id)?,
+                };
+                self.families.push(item);
             } else {
                 self.declare(family)?;
             }
@@ -145,14 +183,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             self.definitions.push(item);
         }
         let claim = self.ty(package.claim, 0)?.0;
-        let proof = self.at(package.evidence, claim, 0)?;
-        if !self.checker.kernel.equal(claim, wanted, 0)? {
-            return Err(Diagnostic::new(
-                0..0,
-                "proof claim differs from the requested type",
-            ));
-        }
-        Ok(proof)
+        self.at(package.evidence, claim, 0)
     }
 
     fn ty(&mut self, t: &Term, d: usize) -> Result<(Id, Id)> {
@@ -481,11 +512,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             ([Uint(4)], Text(s)) => Literal::Text(s.clone()),
             ([Uint(5)], Bytes(b)) => Literal::Bytes(b.clone()),
             ([Uint(6)], Bytes(b)) => Literal::CString(b.clone()),
-            ([Uint(3 | 7), ..], _) => {
-                return Err(Diagnostic::unsupported(
-                    "machine literal expansion unavailable",
-                ));
-            }
+            ([Uint(3 | 7), ..], _) => return self.scalar_literal(carrier, payload),
             _ => return Err(invalid()),
         };
         let ty = self.checker.sequence_profile()?.literal_type(&literal);

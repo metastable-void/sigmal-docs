@@ -685,15 +685,23 @@ int main(void) {
     assert(sigmal_replay(generated, B(".std.core.Nat"), NULL, 0, receive, &r) == SIGMAL_OK);
     assert(sigmal_replay(generated, B(".std.core.Bool"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
     sigmal_artifact_release(owned);
-    assert(sigmal_compile(B("x : .machine.U32 = 42; x"), NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &r)
-           == SIGMAL_REQUEST_FAILED);
-    assert(r.called == 6 && !r.output_len);
+    row.source = B("x : .machine.U32 = 42; x");
+    owned = NULL;
+    assert(sigmal_build_into(&proof, &provider, NULL, 0, delivery) == SIGMAL_OK);
+    assert(owned && !obs.errors && row.reads == 3);
+    generated.ptr = sigmal_artifact_view(owned, &generated.len);
+    assert(sigmal_replay(generated, B(".machine.U32"), NULL, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_replay(generated, B(".machine.I32"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    sigmal_artifact_release(owned);
+    assert(sigmal_compile(B("\\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1"),
+                          NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 8 && !r.output_len);
     proof.import_u32 = B("bad");
     assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
     proof.import_u32 = empty;
     proof.object_count = 1;
     assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
-    assert(r.called == 8 && !r.output_len);
+    assert(r.called == 10 && !r.output_len);
     r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
         "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");

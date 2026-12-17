@@ -224,6 +224,30 @@ fn each_import_checks_the_declaring_version_even_after_placement() {
 }
 
 #[test]
+fn both_scalar_replays_share_the_import_snapshot() {
+    let value = a![
+        Uint(19),
+        a![Uint(3), Uint(8), Uint(1)],
+        a![Uint(1), Uint(127)]
+    ];
+    let mut child = profile_package("I8", family(0), value.clone());
+    *edit(&mut child, &[5]) = a![a![family(0), value]];
+    let child = bytes(&child);
+    let root = profile_package("I8", family(0), a![Uint(16), Uint(0), Uint(0)]);
+    let root = pin(root, &[&child]);
+    let mut reads = 0;
+    let result = Compiler::new()
+        .replay_with(&root, b".machine.I8", |hash, offer| {
+            reads += 1;
+            assert_eq!(*hash, sha256(&child));
+            offer(&child)
+        })
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert_eq!(result.as_i8(), Some(-128));
+}
+
+#[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
         (1, Uint(3), ErrorKind::Invalid),

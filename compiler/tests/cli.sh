@@ -127,7 +127,13 @@ grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 printf '42\n' | "$cli" prove > "$tmp/nat"
 printf '.std.core.Nat\n' > "$tmp/type"
 "$cli" replay "$tmp/type" < "$tmp/nat"
-if printf 'n : .machine.U32 = 42; n\n' | "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+printf 'n : .machine.U32 = 42; n\n' | "$cli" prove > "$tmp/word"
+printf '.machine.U32\n' > "$tmp/type"
+"$cli" replay "$tmp/type" < "$tmp/word"
+if "$cli" replay "$tmp/type" < "$tmp/nat" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs' "$tmp/err"
+if printf '%s\n' '\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1' |
+    "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 test -s "$tmp/err"
 client=book/src/examples/identity-client.cbor

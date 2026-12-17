@@ -576,7 +576,9 @@ The experimental format keeps the version 1 terms and adds a choice in the famil
 package-v2 = ["sigmal-proof", 2, "first", [* import],
               [* (family / profile-family)], [* definition],
               claim: term, evidence: term]
-profile-family = ["profile", "Nat" / "Bool" / "Unit"]
+profile-family = ["profile", "Nat" / "Bool" / "Unit" / scalar]
+scalar = "U8" / "U16" / "U32" / "U64" /
+         "I8" / "I16" / "I32" / "I64" / "Float32" / "Float64"
 ```
 
 For example, the compiler writes the following package for `42`. The claim `[10, 0]` refers to family slot zero. The evidence `[19, [0], 42]` has the type that the profile assigns to natural literals.
@@ -586,7 +588,9 @@ For example, the compiler writes the following package for `42`. The claim `[10,
  [10, 0], [19, [0], 42]]
 ```
 
-The checker takes each reference from the [three branded declarations it has already checked](core/kernel.md#checking-the-compact-families). The names are exact. A package cannot supply a replacement declaration or a brand. The constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks. Two slots for the same role name the same type, even across imports.
+Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
+
+A scalar slot names a type. The package can use it as a parameter, field or result type and supply [closed literals](#reading-words-and-floating-point-bits) of that type. The representation is private. The scope checker rejects constructor references and eliminators on a scalar slot, including a match with no branches. A private constructor still gives the type inhabitants.
 
 Version 2 can import either version. Version 1 can import only version 1. The [linker](#importing-another-package) checks each edge, including repeated visits to a digest. It checks a family reference against the version of the package that contains it before assigning the joined positions. The result keeps the root version. Neither version carries evidence for arbitrary local symbol sites.
 
@@ -1030,7 +1034,11 @@ A floating-point payload lists bytes from most to least significant. The checked
 | binary64 | `80 00 00 00 00 00 00 00` | `8000000000000000`, negative zero |
 | binary64 | `7F C0 00 01` | Rejected because the payload has only 32 bits |
 
-The Rust reader supplies the bytes to Agda in package order. Neither side needs to perform [floating-point arithmetic](core/kernel-literals.md#floating-point-conversion) to check the bits.
+The Rust compiler checks [ten branded declarations](../examples/machine-carriers.sigmal) on first use. Each has one constructor `Pack` whose argument holds exactly the specified number of Boolean leaves. Each pair stores the lower half in `lo` and the upper half in `hi`. For example, bit zero of an `I8` is at `lo.lo.lo` in the payload and the sign bit is at `hi.hi.hi`. The compiler checks each defining site and the full constructor signature. Even at the same width, `I32`, `U32` and `Float32` have distinct brands.
+
+For a judgment involving these scalars, the compiler first checks the compact terms against the caller’s claim. It then checks the same declarations, definitions, claim and evidence with the ordinary types and packed Boolean values. Both passes use the same resolved inputs and share the request’s remaining budget. The compiler returns evidence only if both succeed. It can [replay the data logger’s two trace proofs](running-compiler.md#calling-c-with-different-scalar-types) this way because the branch tests reduce before export.
+
+The separate Rust fixture supplies the bytes to Agda in package order. Neither side needs to perform [floating-point arithmetic](core/kernel-literals.md#floating-point-conversion) to check the bits.
 
 ### Comparing the reader with the literal fixtures
 

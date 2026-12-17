@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. When a proof needs a family slot for the standard `Nat`, `Bool` or `Unit`, the writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family). Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. When a proof needs a family slot for `Nat`, `Bool`, `Unit` or a machine scalar, the writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family). Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
 
 ### Checking predecessor without a recursive call
 
@@ -219,7 +219,7 @@ Success produces no output. The checker validates the [package encoding and scop
 
 In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. The package uses its own declaration positions and profile.
 
-The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. The checker reports machine literals, opaque definitions and local symbol sites as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. It can expand literals of type `Nat`, `Int`, `Rat`, `Text`, `ByteString`, `CString` and [all ten machine scalar types](checked-interfaces.md#reading-words-and-floating-point-bits). Opaque definitions and local symbol sites remain unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
 
 ### Supplying a proof import
 
@@ -1977,11 +1977,16 @@ A zero `live` selects `lastSample`. Any other value selects `readSample`. Both p
 The [pure handler](../examples/log-sample-proof.sigmal) records each request and reply in a trace. For `live = 1` it proves the trace is a read, a write of the fresh sample and a return of the writer’s status. For `live = 0` the write uses the cached sample. Both proofs quantify over the channel, slot, two samples and status. They cover the Sigmal program under that handler. The target tests below exercise the actual ABI.
 
 ```sh
-target/release/sigmalc check --unit logSample=book/src/examples/log-sample.sigmal \
-    < book/src/examples/log-sample-proof.sigmal
+cli=target/release/sigmalc
+examples=book/src/examples
+logger=$examples/log-sample.sigmal
+"$cli" prove --unit "logSample=$logger" < "$examples/log-sample-proof.sigmal" |
+    "$cli" replay "$examples/log-sample-claim.sigmal" --unit "logSample=$logger"
 ```
 
-The checker accepts these proofs from source. The current [proof package](#exporting-a-proof-from-source) format does not yet cover their machine types.
+The verifier supplies its own [claim](../examples/log-sample-claim.sigmal) and its own copy of the logger. To test the difference, change `io.readSample channel slot save` to `io.lastSample channel save` in the verifier’s copy alone. That program still type checks. Its live path now reads the cached sample, so the original proof fails the claim comparison.
+
+The two calls use known flags. The checker reduces both comparisons before export. The package still needs the exact types of the channel, slot, samples and status. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) names those types. A comparison on an unknown flag would still need a checked definition of the machine operation.
 
 Give each operation its own [scalar signature](#passing-a-floating-point-value-across-a-call). For a linked function, `--call` uses the field key as the external symbol. For a callback, `--callback` adds a function pointer and a state pointer to the exported parameters. Omit those pointers from the scalar signatures. The callback receives its state first.
 
@@ -2869,6 +2874,17 @@ sh compiler/run-guest.sh prove < book/src/examples/zero-left.sigmal |
 
 The guest also checks the [proof that copying preserves every element](#proving-that-the-copy-preserves-every-element). A caller can bind `.copy` to a different function with the same type. If it drops the tail, the original proof fails because the claim now refers to that different function.
 
+Both kernels can also exchange the [data logger’s proofs](#calling-c-with-different-scalar-types) across boots. Each guest gets its own copy of the implementation. The verifier needs no access to the proof source.
+
+```sh
+examples=book/src/examples
+logger=$examples/log-sample.sigmal
+sh compiler/run-guest.sh prove --unit "logSample=$logger" < "$examples/log-sample-proof.sigmal" |
+    sh compiler/run-guest.sh replay "$examples/log-sample-claim.sigmal" --unit "logSample=$logger"
+```
+
+A separate test exports a reflexivity proof for the binary64 NaN with bits `7FF8000000000042`. Replay accepts the same bits and rejects a request ending in `0043`.
+
 The [client proof](../examples/identity-client.cbor) also needs a library. This example asks for the claim by its source name and the proof library by its digest.
 
 ```sh
@@ -3091,7 +3107,7 @@ The script reports image size, peak combined heap growth and anonymous mappings,
 
 ## What the prototype accepts
 
-These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Independent proof replay](implementation-gaps.md#k1-a-checkable-core) still needs checked definitions of the machine types and operations.
+These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Proof replay](implementation-gaps.md#k1-a-checkable-core) covers machine types and closed values. To replay an operation that survives reduction, the checker still needs its definition.
 
 | Area | Current support |
 | --- | --- |

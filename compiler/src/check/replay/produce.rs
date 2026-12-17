@@ -70,6 +70,14 @@ fn magnitude(k: &mut Kernel, n: Nat) -> Result<Term> {
     Ok(Bytes(bytes))
 }
 
+fn float(width: u64, bits: &[u8]) -> Term {
+    Array(vec![
+        Uint(19),
+        Array(vec![Uint(7), Uint(width)]),
+        Bytes(bits.to_vec()),
+    ])
+}
+
 fn key(k: &mut Kernel, name: Symbol) -> Result<Term> {
     Ok(match name {
         Symbol::Text(s) => {
@@ -108,10 +116,27 @@ impl Writer<'_> {
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
         self.k.step(depth)?;
         let d = depth + 1;
-        if matches!(self.k.get(id), Node::Family(_)) {
+        if matches!(self.k.get(id), Node::Family(_))
+            || word_type(id).is_some()
+            || matches!(id, FLOAT32 | FLOAT64)
+        {
             return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
         }
         match self.k.get(id).clone() {
+            Node::Word(ty, bits) => {
+                let w = word_type(ty).ok_or_else(unavailable)?;
+                let payload = if !w.signed {
+                    Uint(bits)
+                } else if bits <= w.literal_max() {
+                    Array(vec![Uint(0), Uint(bits)])
+                } else {
+                    Array(vec![Uint(1), Uint(w.mask() ^ bits)])
+                };
+                let carrier = Array(vec![Uint(3), Uint(w.bits.into()), Uint(w.signed.into())]);
+                Ok(Array(vec![Uint(19), carrier, payload]))
+            }
+            Node::Float32(n) => Ok(float(32, &n.to_be_bytes())),
+            Node::Float64(n) => Ok(float(64, &n.to_be_bytes())),
             Node::Var if self.self_var == Some(id) => Ok(Array(vec![Uint(10), Uint(SELF)])),
             Node::Var => {
                 let i = self
@@ -281,12 +306,10 @@ impl Writer<'_> {
                 "proof export needs a closed family declaration",
             ));
         }
-        let def = self.k.family(id)?;
-        if def.expansion.is_some() {
-            let role = wire::ProfileFamily::ALL
-                .into_iter()
-                .find(|role| role.head() == id)
-                .ok_or_else(|| Diagnostic::unsupported("unknown checked profile family"))?;
+        if let Some(role) = wire::ProfileFamily::ALL
+            .into_iter()
+            .find(|role| role.head() == id)
+        {
             self.version = 2;
             let slot = self.families.len() as u64;
             self.families.push(Array(vec![
@@ -296,7 +319,7 @@ impl Writer<'_> {
             self.slots.insert(id, slot);
             return Ok(slot);
         }
-        let def = def.clone();
+        let def = self.k.family(id)?.clone();
         let outer = core::mem::take(&mut self.locals);
         let parent = self.self_var.replace(def.self_var);
         self.locals.push(Item {

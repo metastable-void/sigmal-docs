@@ -61,6 +61,29 @@ sh compiler/run-guest.sh replay "$law" "$kernel" --unit "copy=$copy" < "$work/la
 sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$work/drop"
 reject 'proof claim differs' replay "$law" "$kernel" --unit "copy=$work/drop" < "$work/law"
 
+# Recheck both trace laws against the verifier's copy of the logger.
+logger=$examples/log-sample.sigmal
+laws=$examples/log-sample-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "logSample=$logger" \
+    < "$examples/log-sample-proof.sigmal" > "$work/logger"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "logSample=$logger" < "$examples/log-sample-proof.sigmal" > "$work/host"
+    cmp "$work/logger" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$laws" "$kernel" --unit "logSample=$logger" < "$work/logger"
+sed 's/io.readSample channel slot save/io.lastSample channel save/' "$logger" > "$work/stale"
+reject 'proof claim differs' replay "$laws" "$kernel" --unit "logSample=$work/stale" < "$work/logger"
+
+# Changing one bit in the requested NaN must change the claim.
+printf '%s\n' 'F = .machine.Float64; x = .machine.fromBits64 0x7ff8000000000042;' \
+    'Eq = \ (a : F) (b : F) -> $ { 0 } = #{ Refl : Eq a a; };' > "$work/float"
+{ cat "$work/float"; echo 'Eq.Refl x'; } | sh compiler/run-guest.sh prove "$kernel" > "$work/nan"
+{ cat "$work/float"; echo 'Eq x x'; } > "$work/same"
+sh compiler/run-guest.sh replay "$work/same" "$kernel" < "$work/nan"
+sed 's/0042/0043/' "$work/same" > "$work/other"
+reject 'proof claim differs' replay "$work/other" "$kernel" < "$work/nan"
+echo 'Replayed the logger trace laws and preserved the Float64 NaN payload.'
+
 # A digest selects a proof dependency. Only the claim uses source names.
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
 client=$examples/identity-client.cbor

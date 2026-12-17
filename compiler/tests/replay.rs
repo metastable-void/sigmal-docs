@@ -451,3 +451,5 @@ fn malformed_heads_and_out_of_range_positions_fail_before_narrowing() {
 mod imports;
 #[path = "replay/produce.rs"]
 mod produce;
+#[path = "replay/scalars.rs"]
+mod scalars;

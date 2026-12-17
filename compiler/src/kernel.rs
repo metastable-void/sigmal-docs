@@ -89,7 +89,7 @@ pub fn word_type(id: Id) -> Option<WordType> {
 }
 
 impl WordType {
-    fn mask(self) -> u64 {
+    pub(crate) fn mask(self) -> u64 {
         u64::MAX >> (64 - self.bits)
     }
 

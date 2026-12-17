@@ -190,6 +190,9 @@ impl<'a> Scope<'a> {
                 [Uint(12), Uint(n), Uint(_), parameters, motive, branches, indices, scrutinee] => {
                     let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
                     let branches = keyed(branches)?;
+                    if matches!(family, ConstructorKeys::Profile([])) {
+                        return Err("a scalar has no public eliminator".into());
+                    }
                     if branches.len() != family.len() || branches.iter().any(|b| !family.contains(b.0)) {
                         return Err("branches do not match the constructors".into());
                     }
@@ -219,17 +222,32 @@ pub(crate) struct Contents<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ProfileFamily { Nat, Bool, Unit }
+pub(crate) enum ProfileFamily {
+    Nat, Bool, Unit, U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
+}
 
 impl ProfileFamily {
-    pub(crate) const ALL: [Self; 3] = [Self::Nat, Self::Bool, Self::Unit];
+    pub(crate) const ALL: [Self; 13] = [
+        Self::Nat, Self::Bool, Self::Unit,
+        Self::U8, Self::U16, Self::U32, Self::U64,
+        Self::I8, Self::I16, Self::I32, Self::I64,
+        Self::Float32, Self::Float64,
+    ];
 
     pub(crate) fn name(self) -> &'static str {
-        match self { Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit" }
+        match self {
+            Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit",
+            Self::U8 => "U8", Self::U16 => "U16", Self::U32 => "U32", Self::U64 => "U64",
+            Self::I8 => "I8", Self::I16 => "I16", Self::I32 => "I32", Self::I64 => "I64",
+            Self::Float32 => "Float32", Self::Float64 => "Float64",
+        }
     }
 
     fn keys(self) -> &'static [&'static str] {
-        match self { Self::Nat => &["S", "Zero"], Self::Bool => &["False", "True"], Self::Unit => &["unit"] }
+        match self {
+            Self::Nat => &["S", "Zero"], Self::Bool => &["False", "True"], Self::Unit => &["unit"],
+            _ => &[], // Private representation. Only type references are public.
+        }
     }
 }
 
