@@ -16,6 +16,7 @@ usage() {
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
 For EFI use x86_64-exe run "U64->U64" --startup uefi with SIGMAL_GUEST_TARGET=uefi.
+Add --callback "outputChar=U32->U64" for EFI console output.
 Set SIGMAL_GUEST_BOOT=ovmf to start the kernel via firmware.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2

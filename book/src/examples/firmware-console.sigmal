@@ -1,0 +1,26 @@
+&{ Nat; Scalar; List; } = .std.core;
+&{ U32; U64; wrapAdd; eqWord64; } = .machine;
+
+Console = \ (R : $ { 0 }) -> $ { 0 } = &{
+    outputChar : U32 -> (U64 -> R) -> R;
+};
+word = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S(k) => wrapAdd (word k) 1;
+};
+code = \ (c : Scalar) -> U32 = ^ c { Make(n, _) => word n; };
+
+\ (R : $ { 0 }) (done : U64 -> R) (io : Console R) (signature : U64) -> R = {
+    write = \ (xs : List Scalar) -> R = ^ xs {
+        Nil => done 0;
+        Cons(c, tail) => io.outputChar (code c) \ (status : U64) -> R =
+            ^ eqWord64 status 0 {
+                True => write tail;
+                False => done status;
+            };
+    };
+    ^ eqWord64 signature 0x5453_5953_2049_4249 {
+        True => write "Sigmal42\r\n".scalars;
+        False => done 0x8000_0000_0000_0002;
+    }
+}

@@ -329,7 +329,7 @@ int check_log(int32_t target, sigmal_bytes source, sigmal_bytes image, const uin
     return 1;
 }
 
-int check_uefi(sigmal_bytes source, sigmal_bytes image) {
+int check_uefi(sigmal_bytes source, sigmal_bytes image, int console) {
     sigmal_request request = {0};
     request.source = source;
     request.operation = SIGMAL_LINK;
@@ -343,6 +343,17 @@ int check_uefi(sigmal_bytes source, sigmal_bytes image) {
     sigmal_artifact *artifact = NULL;
     struct comparison test = {0};
     sigmal_delivery output = {&artifact, NULL, receive, &test};
+    if (console) {
+        const uint8_t signature[] = {SIGMAL_U32, SIGMAL_U64};
+        const sigmal_typed_binding field = {
+            TEXT("outputChar"), SIGMAL_CALLBACK, {signature, sizeof signature}
+        };
+        sigmal_status status = sigmal_build_typed_into(
+            &request, NULL, options.signature, &field, 1, output);
+        int ok = status == SIGMAL_OK && !test.calls && same_view(artifact, image);
+        sigmal_artifact_release(artifact);
+        return ok;
+    }
     sigmal_status status = sigmal_link_into(&request, NULL, options, output);
     if (status != SIGMAL_REQUEST_FAILED || artifact || test.calls != 1 || !test.equal)
         return 0;

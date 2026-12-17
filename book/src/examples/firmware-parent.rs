@@ -4,6 +4,15 @@
 use core::{arch::asm, ptr::null_mut};
 use r_efi::efi;
 
+// Check the x64 offsets used by the two Sigmal startup adapters.
+const _: () = {
+    use core::mem::offset_of;
+    assert!(offset_of!(efi::SystemTable, hdr.signature) == 0);
+    assert!(offset_of!(efi::SystemTable, hdr.header_size) == 12);
+    assert!(offset_of!(efi::SystemTable, con_out) == 64);
+    assert!(offset_of!(efi::protocols::simple_text_output::Protocol, output_string) == 8);
+};
+
 static CHILD: &[u8] = include_bytes!("child.efi");
 static INVALID: [u8; 512] = [0; 512];
 
@@ -57,7 +66,12 @@ pub unsafe extern "efiapi" fn efi_main(
     };
     let mut size = 0;
     let status = (services.start_image)(image, &mut size, null_mut());
-    if status != efi::Status::ABORTED {
+    let expected = if cfg!(console_child) {
+        efi::Status::SUCCESS
+    } else {
+        efi::Status::ABORTED
+    };
+    if status != expected {
         report(12);
     }
 

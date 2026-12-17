@@ -29,7 +29,7 @@ unsafe extern "C" {
     fn check_reports(target: i32, source: Bytes, report: Bytes, image: Bytes) -> i32;
     fn check_log(target: i32, source: Bytes, image: Bytes, entry: *const u8) -> i32;
     #[cfg(feature = "llvm-uefi")]
-    fn check_uefi(source: Bytes, image: Bytes) -> i32;
+    fn check_uefi(source: Bytes, image: Bytes, console: i32) -> i32;
     fn check_scalar(target: i32, cases: *const Bytes, entry: *const u8) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
@@ -1263,7 +1263,24 @@ fn firmware() {
         ptr: b.as_ptr(),
         len: b.len(),
     };
-    assert_eq!(unsafe { check_uefi(range(source), range(bytes)) }, 1);
+    assert_eq!(unsafe { check_uefi(range(source), range(bytes), 0) }, 1);
+    {
+        let source = include_bytes!("../../../book/src/examples/firmware-console.sigmal");
+        let unit = Compiler::new().check(source).unwrap();
+        let console = Export::new("run", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_callback("outputChar", &[Scalar::U32], Scalar::U64)
+            .unwrap();
+        let app = LinkOptions::default()
+            .link_program(sigmal::Startup::Uefi, &console, &unit)
+            .unwrap();
+        assert_ne!(app.as_bytes(), bytes);
+        assert_eq!(
+            unsafe { check_uefi(range(source), range(app.as_bytes()), 1) },
+            1
+        );
+    }
     assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
     write(
         0xe9,

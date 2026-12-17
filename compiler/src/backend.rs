@@ -174,7 +174,7 @@ impl LinkOptions<'_> {
     }
 
     /// Link a checked `run` export with a built-in x86-64 startup adapter.
-    /// ELF uses a separate startup object. EFI emits both functions together.
+    /// ELF uses a separate startup object. EFI emits the adapter with the entry.
     /// The object provider is never called. The output byte limit applies.
     pub fn link_program(
         self,
@@ -190,7 +190,11 @@ impl LinkOptions<'_> {
                 #[cfg(feature = "llvm-uefi")]
                 Startup::Uefi => {
                     let mut ir = entry.llvm_ir(unit)?;
-                    ir.push_str(include_str!("../native/uefi.ll"));
+                    ir.push_str(if entry.imports.is_empty() {
+                        include_str!("../native/uefi.ll")
+                    } else {
+                        include_str!("../native/uefi-console.ll")
+                    });
                     // The driver sees only the checked function and the fixed adapter.
                     return collect(self.output_bytes, |context| unsafe {
                         sigmal_link_uefi(ir.as_ptr(), ir.len(), context, receive, allocate)

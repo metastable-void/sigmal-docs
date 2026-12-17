@@ -56,8 +56,12 @@ enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
    at 0xe9 and returns 1. The result of run goes to exit or port 0xf4. */
 enum { SIGMAL_X86_64_LINUX = 3, SIGMAL_X86_64_QEMU_PVH = 4 };
 /* With llvm-uefi, SIGMAL_LINK accepts a single scalar export named run,
-   U64 -> U64, with no operations or objects. The EFI startup adapter reads
-   the system table signature and returns the status from run. */
+   U64 -> U64, with no objects or import_u32. EFI startup reads the system
+   table signature and returns the status from run. For console output,
+   use sigmal_build_typed_into with one SIGMAL_CALLBACK named outputChar.
+   Its signature is {SIGMAL_U32, SIGMAL_U64}. Startup supplies the callback
+   and its state. Each call writes one nonzero, nonsurrogate BMP character
+   and returns the full EFI status. */
 enum { SIGMAL_X86_64_UEFI = 5 };
 /* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
    Supply trusted objects defining one strong _start in executable code.

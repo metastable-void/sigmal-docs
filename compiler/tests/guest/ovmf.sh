@@ -23,7 +23,7 @@ ovmf_boot() (
     CDPATH='' cd "$work" || exit 1
     cp template.fd vars.fd || exit 1
     timeout 75 qemu-system-x86_64 -machine q35,accel=tcg -cpu max -smp 1 -m "${memory}M" \
-        -display none -serial none -monitor none -nic none -no-reboot \
+        -display none -serial file:console -monitor none -nic none -no-reboot \
         -drive if=pflash,format=raw,readonly=on,file=code.fd \
         -drive if=pflash,format=raw,file=vars.fd -drive format=raw,file=fat:rw:boot \
         -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:log "$@"

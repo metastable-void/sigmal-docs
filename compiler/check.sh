@@ -123,6 +123,9 @@ check_musl() {
     if [ "$features" = cli,llvm,llvm-uefi ]; then
         PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
             < book/src/examples/firmware-status.sigmal > "$work/efi.$linkage"
+        PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
+            --callback 'outputChar=U32->U64' < book/src/examples/firmware-console.sigmal \
+            > "$work/console.$linkage"
     fi
     PATH=/nonexistent "$work/example" > "$work/answer.$linkage"
     test "$(wasm-interp "$work/answer.$linkage" -r answer)" = 'answer() => i32:42'
@@ -159,7 +162,10 @@ if [ "$musl" = yes ]; then
     for t in wasm32 x86_64 answer; do
         cmp "$work/$t.static" "$work/$t.dynamic"
     done
-    if [ "$features" = cli,llvm,llvm-uefi ]; then cmp "$work/efi.static" "$work/efi.dynamic"; fi
+    if [ "$features" = cli,llvm,llvm-uefi ]; then
+        cmp "$work/efi.static" "$work/efi.dynamic"
+        cmp "$work/console.static" "$work/console.dynamic"
+    fi
     echo 'Static and dynamic musl dependency and output checks passed.'
 else
     LC_ALL=C readelf -dW "$cli" > "$work/dependencies"
@@ -176,6 +182,26 @@ else
             exit 1
         fi
     done
+fi
+if [ "$features" = cli,llvm,llvm-uefi ]; then
+    # Use the same entry and console adapter on the host. Expose the internal
+    # callback here so the test can also pass arbitrary character codes.
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "$cli" ir run 'U64->U64' --callback 'outputChar=U32->U64' \
+        < book/src/examples/firmware-console.sigmal > "$work/console.ll"
+    cat compiler/native/uefi-console.ll >> "$work/console.ll"
+    cat >> "$work/console.ll" <<'IR'
+define i64 @probe(ptr %table, i32 %code) {
+  %result = call i64 @outputChar(ptr %table, i32 %code)
+  ret i64 %result
+}
+IR
+    "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
+        "$work/console.ll" -o "$work/console.o"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/uefi-console.c \
+        "$work/console.o" -o "$work/console"
+    "$work/console"
+    echo 'EFI console preserved the character and status and stopped after the first warning or error.'
 fi
 sh compiler/tests/executable.sh "$cli" "$work"
 sh compiler/tests/relink.sh "$cli" wasm32

@@ -1976,7 +1976,7 @@ target/release/sigmalc x86_64-exe run 'U64->U64' --startup uefi \
     < book/src/examples/firmware-status.sigmal > child.efi
 ```
 
-The library emits the function and the adapter in one COFF object. The embedded linker produces an unsigned PE32+ EFI application with a zero timestamp. The request takes no extra objects, operations or imports. It needs no Windows SDK. Ordinary `x86_64-object` output remains ELF. To include Wasm in the same compiler, build with `--features cli,llvm,llvm-uefi`.
+The library emits the function and the adapter in one COFF object. The embedded linker produces an unsigned PE32+ EFI application with a zero timestamp. The link accepts no additional objects and needs no Windows SDK. The only optional operation is [console output](#writing-to-the-firmware-console). Ordinary `x86_64-object` output remains ELF. To include Wasm in the same compiler, build with `--features cli,llvm,llvm-uefi`.
 
 ```rust,ignore
 use sigmal::{Export, LinkOptions, Scalar, Startup};
@@ -1986,9 +1986,45 @@ let image = LinkOptions::default().link_program(Startup::Uefi, &entry, &checked)
 
 In C, pass `SIGMAL_LINK`, `SIGMAL_X86_64_UEFI`, the name `run` and arity 1 to `sigmal_build_scalars_into`. Both signature bytes are `SIGMAL_U64`. Use `sigmal_link_into` to set the [output limit](#limiting-the-linked-image). Run `sh compiler/check.sh --uefi` for the hosted checks. Add `--musl` to compare static and dynamic builds.
 
+#### Writing to the firmware console
+
+The [console program](../examples/firmware-console.sigmal) checks the table signature, then writes `Sigmal42` followed by CR and LF. It stops on the first nonzero reply, including a warning, and returns that status to its caller. The text is a constant. The compiler reduces the list traversal and the conversion from each scalar to a word, leaving ten conditional calls.
+
+```sigmal
+{{#include ../examples/firmware-console.sigmal}}
+```
+
+Bind the operation explicitly. The [signature-only program](#building-an-x86-64-uefi-application) still works without a console.
+
+```sh
+target/release/sigmalc x86_64-exe run 'U64->U64' --startup uefi \
+    --callback 'outputChar=U32->U64' < book/src/examples/firmware-console.sigmal > console.efi
+```
+
+The adapter passes a callback and its state to `run`. Sigmal receives the [operation record](#calling-c-with-different-scalar-types). The adapter keeps the system table pointer private. Only an `outputChar` request can reach [the firmware console](operating-systems.md#borrowing-the-firmware-console). Checking the program, reducing it and generating the image perform no output requests.
+
+In Rust, add the callback to the scalar binding before linking.
+
+```rust,ignore
+use sigmal::{Export, LinkOptions, Scalar, Startup};
+let entry = Export::new("run", 1)
+    .with_scalars(&[Scalar::U64], Scalar::U64)?
+    .with_callback("outputChar", &[Scalar::U32], Scalar::U64)?;
+let image = LinkOptions::default().link_program(Startup::Uefi, &entry, &checked)?;
+```
+
+In C, use `sigmal_build_typed_into` with the same request and two-byte entry signature as for the pure program. Pass one `sigmal_typed_binding` with the name `outputChar`, kind `SIGMAL_CALLBACK` and signature bytes `SIGMAL_U32, SIGMAL_U64`. Startup supplies the function and state. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) compares the linked bytes with the Rust result.
+
+The [proof](../examples/firmware-console-proof.sigmal) replaces the console with a pure handler that records the attempted characters and final status. It checks a bad signature with no writes, a warning at the first character, a device error at the second and the complete greeting. Changing `False => done status` to `False => done 0` breaks the proof.
+
+```sh
+target/release/sigmalc prove --unit program=book/src/examples/firmware-console.sigmal \
+    < book/src/examples/firmware-console-proof.sigmal > console.cbor
+```
+
 #### Loading the guest's output in firmware
 
-Build the [compiler kernel](#booting-a-rust-kernel-in-qemu) with the EFI adapter. The Rust and C callers link the same application. They test a budget one byte short and retry at the exact limit. The Rust caller also refuses a real allocation. The test checks that the failed requests release their storage.
+Build the [compiler kernel](#booting-a-rust-kernel-in-qemu) with the EFI adapter. The Rust and C callers link both applications. For the signature-only program they test a budget one byte short and retry at the exact limit. The Rust caller also refuses a real allocation. The test checks that the failed requests release their storage.
 
 ```sh
 SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh
@@ -1999,6 +2035,8 @@ SIGMAL_GUEST_TARGET=uefi sh compiler/run-guest.sh x86_64-exe run 'U64->U64' \
 To run the child, install the Rust target `x86_64-unknown-uefi`. Set `R_EFI_DIR` to the unpacked `r-efi` 5.3.0 crate and `OVMF_CODE` and `OVMF_VARS` to the [firmware and variable store template](operating-systems.md#replaying-the-parent-and-child-in-qemu). The image policy must permit the unsigned fixture. Run `sh compiler/check-uefi.sh` with the kernel and static CLI from the preceding build. To try a smaller compiler guest, export `SIGMAL_GUEST_RAM_MIB=96` before building it and keep that setting for both scripts. Both 96 and 128 MiB worked in the tests. The separate OVMF guest uses 128 MiB.
 
 The script gives the source to the compiler guest and compares its output with the static CLI’s. A second VM boots a Rust parent under OVMF. The parent loads the child from memory, checks the returned status and rejects an invalid image. QEMU exits with 85. Changing one digit of the signature in Sigmal still lets the child load, but it changes its return value. The parent reports the mismatch and QEMU exits with 25.
+
+The script then runs the console application on an OVMF build that sends console output to the first serial port. The parent expects `EFI_SUCCESS`. The test checks the last ten bytes of the serial log, including CR and LF. The [host test](operating-systems.md#borrowing-the-firmware-console) exercises failures that a working console rarely produces.
 
 ### Linking a static executable
 
@@ -3521,7 +3559,7 @@ These limits describe this implementation. The [language specification](index.md
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
-| Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader. |
+| Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
 | Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.

@@ -51,24 +51,35 @@ pub enum Startup {
     Linux,
     /// Boot via PVH and use QEMU's debug exit and debug console devices.
     QemuPvh,
-    /// Read the signature of the EFI system table and return the program's status.
+    /// Read the EFI system table signature and optionally supply console output.
     Uefi,
 }
 
 impl Startup {
     /// The ELF adapters call `uint32_t run(void)` with an optional byte writer.
-    /// The EFI adapter calls `uint64_t run(uint64_t signature)` without imports.
+    /// EFI passes the system table signature to `run` and returns its U64 status.
+    /// It can also supply the `outputChar` callback and its state.
     pub fn validate(self, entry: &BoundExport<'_>) -> Result<()> {
         if self == Self::Uefi {
             if entry.export.name != "run"
                 || entry.export.import_u32.is_some()
-                || !entry.imports.is_empty()
                 || entry.parameters != [Scalar::U64]
                 || entry.result != Scalar::U64
             {
                 return Err(Diagnostic::unsupported(
-                    "UEFI startup requires run with signature U64->U64 and no imports",
+                    "UEFI startup requires run with signature U64->U64",
                 ));
+            }
+            for (&name, binding) in &entry.imports {
+                if !matches!((name, binding),
+                    ("outputChar", Binding::Call {
+                        parameters, result: Scalar::U64, callback: Some(0)
+                    }) if parameters == &[Scalar::U32]
+                ) {
+                    return Err(Diagnostic::unsupported(
+                        "UEFI startup only supplies the callback outputChar : U32 -> U64",
+                    ));
+                }
             }
             if !cfg!(feature = "llvm-uefi") {
                 return Err(Diagnostic::unsupported(

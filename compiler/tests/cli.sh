@@ -255,6 +255,15 @@ if "$cli" check --unit "greeting=$tmp/ignore-error" < "$proof" > "$tmp/out" 2> "
 test ! -s "$tmp/out"
 grep -Fq 'expression does not have the expected type' "$tmp/err"
 
+console=book/src/examples/firmware-console.sigmal
+proof=book/src/examples/firmware-console-proof.sigmal
+"$cli" prove --unit "program=$console" < "$proof" > "$tmp/console"
+test -s "$tmp/console"
+sed 's/False => done status/False => done 0/' "$console" > "$tmp/ignore-status"
+if "$cli" check --unit "program=$tmp/ignore-status" < "$proof" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'expression does not have the expected type' "$tmp/err"
+
 log=book/src/examples/log-sample.sigmal
 set -- ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
     --call 'lastSample=I8->Float64'

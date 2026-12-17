@@ -1,0 +1,30 @@
+&{ U32; U64; eqWord; wrapSub; } = .machine;
+Trace = #{ Try : U32 -> Trace -> Trace; Done : U64 -> Trace; };
+Try = Trace.Try;
+Done = Trace.Done;
+
+:: The handler replies with zero until its budget runs out.
+Writer = U32 -> Trace;
+finish = \ (status : U64) (_ : U32) -> Trace = Done status;
+run = \ (reply : U64) -> U64 -> Writer = .program Writer finish (&{
+    outputChar = \ (c : U32) (resume : U64 -> Writer) (left : U32) -> Trace =
+        Try c (^ eqWord left 0 {
+            True => resume reply 0;
+            False => resume 0 (wrapSub left 1);
+        });
+});
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+signature : U64 = 0x5453_5953_2049_4249;
+error : U64 = 0x8000_0000_0000_0007;
+invalid : Eq (run error 0 10) (Done 0x8000_0000_0000_0002) =
+    Eq.Refl (run error 0 10);
+warning : Eq (run 1 signature 0) (Try 83 (Done 1)) =
+    Eq.Refl (run 1 signature 0);
+failure : Eq (run error signature 1) (Try 83 (Try 105 (Done error))) =
+    Eq.Refl (run error signature 1);
+ending = Try 52 (Try 50 (Try 13 (Try 10 (Done 0))));
+success : Eq (run error signature 10)
+    (Try 83 (Try 105 (Try 103 (Try 109 (Try 97 (Try 108 ending)))))) =
+    Eq.Refl (run error signature 10);
+&{ invalid = invalid; warning = warning; failure = failure; success = success; }

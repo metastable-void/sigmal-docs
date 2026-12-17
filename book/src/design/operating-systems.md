@@ -212,6 +212,20 @@ test "$status" -eq 85
 
 The success report is 42, which the device exposes as process status 85. The parent checks the return from `StartImage` and requires a format or unsupported-image error for the 512 zero bytes. As a control, change the child’s observed return from `EFI_ABORTED` to `EFI_SUCCESS`, relink it, and rebuild the parent so it embeds the changed bytes. The parent then reports 12, giving process status 25. Both images loaded, but only the original passed the call test.
 
+### Borrowing the firmware console
+
+The [console application](running-compiler.md#writing-to-the-firmware-console) requests one character at a time. Its `outputChar` callback borrows the [system table](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html) while boot services are active. The adapter checks that `Hdr.HeaderSize` covers `ConOut`, reads that protocol pointer and calls [`OutputString`](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-simple-text-output-protocol-outputstring) with the protocol as its first argument. The second argument points to a two-element `CHAR16` array containing the requested character and a zero terminator. The array lives until the call returns. No handle changes ownership.
+
+| Request or condition | Reply |
+| --- | --- |
+| Zero, a surrogate, or a value above U+FFFF | `EFI_INVALID_PARAMETER` without a firmware call |
+| Short table, null `ConOut` or null `OutputString` | `EFI_UNSUPPORTED` without a firmware call |
+| Any other request | The complete 64-bit firmware status, including any warning |
+
+This binding accepts a single nonzero Unicode scalar in the Basic Multilingual Plane. The firmware must grant a readable table header, valid storage for all fields it advertises and a callable protocol when present. The adapter holds no global console pointer. A [kernel that takes over from firmware](running-compiler.md#booting-the-compiler-through-uefi) needs another output device after `ExitBootServices`.
+
+The [host test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/uefi-console.c) calls the entry adapter with a test console. It injects a warning or device error at each position, checks each character and terminator, and checks that the application returns the first nonzero reply. The [firmware test](running-compiler.md#loading-the-guests-output-in-firmware) checks the table and protocol offsets against the Rust UEFI bindings, then runs the linked application under OVMF.
+
 ### When a failed load supplies an image handle
 
 UEFI’s `LoadImage` has two policy-related failures with different ownership consequences. With `EFI_ACCESS_DENIED` the firmware declines to load the image and returns a null handle. With `EFI_SECURITY_VIOLATION` it creates a loaded-image handle, but the current policy forbids starting that image. The parent can unload the unstarted image through boot services. A raw binding must interpret each status together with the outputs that its contract defines. [UEFI 2.10 image services, §§7.4.1–7.4.3](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#image-services)

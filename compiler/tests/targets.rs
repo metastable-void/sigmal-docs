@@ -73,7 +73,7 @@ fn unavailable_linker_cannot_request_objects() {
 }
 
 #[test]
-fn uefi_startup_takes_only_the_system_table_signature() {
+fn uefi_startup_takes_the_system_table_signature_and_optional_console() {
     use sigmal::{Export, Scalar, Startup};
     let run = Export::new("run", 1);
     let status = run.with_scalars(&[Scalar::U64], Scalar::U64).unwrap();
@@ -85,6 +85,17 @@ fn uefi_startup_takes_only_the_system_table_signature() {
             Err(ErrorKind::Unsupported)
         }
     );
+    let callback = |name, ty| {
+        run.with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_callback(name, &[ty], Scalar::U64)
+            .unwrap()
+    };
+    let console = callback("outputChar", Scalar::U32);
+    assert_eq!(
+        Startup::Uefi.validate(&console).is_ok(),
+        cfg!(feature = "llvm-uefi")
+    );
     for bad in [
         run.with_scalars(&[Scalar::I64], Scalar::U64).unwrap(),
         run.with_scalars(&[Scalar::U64], Scalar::I64).unwrap(),
@@ -92,13 +103,25 @@ fn uefi_startup_takes_only_the_system_table_signature() {
             .with_scalars(&[Scalar::U64], Scalar::U64)
             .unwrap(),
         Export::new("run", 0).with_calls(&[]).unwrap(),
-        run.with_scalars(&[Scalar::U64], Scalar::U64)
-            .unwrap()
-            .with_call("extra", &[], Scalar::U64)
-            .unwrap(),
     ] {
         let err = Startup::Uefi.validate(&bad).unwrap_err();
         assert!(err.message.contains("U64->U64"), "{err}");
+    }
+    for bad in [
+        callback("other", Scalar::U32),
+        callback("outputChar", Scalar::I32),
+        run.with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_callback("outputChar", &[Scalar::U32], Scalar::U32)
+            .unwrap(),
+        run.with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_call("outputChar", &[Scalar::U32], Scalar::U64)
+            .unwrap(),
+        console.with_call("extra", &[], Scalar::U64).unwrap(),
+    ] {
+        let err = Startup::Uefi.validate(&bad).unwrap_err();
+        assert!(err.message.contains("outputChar"), "{err}");
     }
 }
 
@@ -146,4 +169,36 @@ fn the_same_driver_can_link_efi_after_an_undersized_request() {
     let elf = status.object(&unit, Target::X86_64).unwrap();
     assert!(elf.starts_with(b"\x7fELF"));
     assert_eq!(bytes, link(&unit, bytes.len()).unwrap().as_bytes());
+}
+
+#[cfg(feature = "llvm-uefi")]
+#[test]
+fn efi_console_links_only_when_explicitly_requested() {
+    use sigmal::{Export, LinkOptions, Scalar, Startup};
+    let console = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/firmware-console.sigmal"
+        ))
+        .unwrap();
+    let pure = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/firmware-status.sigmal"
+        ))
+        .unwrap();
+    let signature = Export::new("run", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap();
+    let link = |binding: &sigmal::BoundExport<'_>, unit: &sigmal::Checked| {
+        LinkOptions::default().link_program(Startup::Uefi, binding, unit)
+    };
+    assert!(link(&signature, &console).is_err());
+    let writer = signature
+        .with_callback("outputChar", &[Scalar::U32], Scalar::U64)
+        .unwrap();
+    assert!(link(&writer, &pure).is_err());
+    let image = link(&writer, &console).unwrap();
+    let bytes = image.as_bytes();
+    let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[pe + 24 + 120..pe + 24 + 128], &[0; 8]); // No imports
+    assert_eq!(bytes, link(&writer, &console).unwrap().as_bytes());
 }

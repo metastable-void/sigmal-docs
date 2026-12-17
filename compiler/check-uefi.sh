@@ -16,8 +16,13 @@ cp book/src/examples/firmware-parent.rs "$work/"
 
 boot() {
     expected=$1
-    sh compiler/run-guest.sh x86_64-exe run 'U64->U64' --startup uefi > "$work/child.efi"
-    ovmf_build "$work/firmware-parent.rs"
+    shift
+    sh compiler/run-guest.sh x86_64-exe run 'U64->U64' --startup uefi "$@" > "$work/child.efi"
+    if [ "$#" -gt 0 ]; then
+        ovmf_build --cfg console_child "$work/firmware-parent.rs"
+    else
+        ovmf_build "$work/firmware-parent.rs"
+    fi
     status=0
     ovmf_boot 128 || status=$?
     if [ "$status" != "$expected" ]; then
@@ -37,3 +42,13 @@ cmp "$work/child.efi" "$work/host.efi"
 sed 's/2049_4249/2049_4248/' "$src" > "$work/wrong.sigmal"
 boot 25 < "$work/wrong.sigmal"
 echo 'OVMF ran both guest-built EFI applications. Only the correct signature returned EFI_ABORTED.'
+
+src=book/src/examples/firmware-console.sigmal
+boot 85 --callback 'outputChar=U32->U64' < "$src"
+PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
+    --callback 'outputChar=U32->U64' < "$src" > "$work/host.efi"
+cmp "$work/child.efi" "$work/host.efi"
+# OVMF sends boot messages to the same port. Require the complete final line.
+printf 'Sigmal42\r\n' > "$work/expected"
+tail -c 10 "$work/console" | cmp - "$work/expected"
+echo 'The guest-built application wrote Sigmal42 through ConOut and returned EFI_SUCCESS.'
