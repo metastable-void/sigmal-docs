@@ -19,6 +19,7 @@ claim=$examples/wide-offset-claim.sigmal
 sed 's/_0002;/_0003;/' "$claim" > "$work/wrong.sigmal"
 "$cli" prove < "$examples/page-advance-proof.sigmal" > "$work/page.cbor"
 "$cli" prove < "$examples/last-byte-proof.sigmal" > "$work/last.cbor"
+"$cli" prove < "$examples/last-position-proof.sigmal" > "$work/top.cbor"
 "$cli" prove --unit "wire=$examples/c-string.sigmal" < "$examples/label-proof.sigmal" > "$work/label.cbor"
 "$cli" prove --unit "wire=$examples/c-string.sigmal" --unit "contract=$examples/encoder-claim.sigmal" \
     < "$examples/encoder-proof.sigmal" > "$work/encoder.cbor"

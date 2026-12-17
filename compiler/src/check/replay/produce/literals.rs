@@ -92,41 +92,37 @@ impl Writer<'_> {
     // A long chain of Next applications can exceed the reader's nesting
     // budget. Write the same function call for explicit and computed positions.
     fn position(&mut self, mut tail: Id, d: usize) -> Result<Option<Term>> {
-        let mut count = 1;
-        let base = loop {
+        let mut prefix = 1u128;
+        let (base, index) = loop {
             self.k.step(d)?;
             if let Node::Position { bound, index } = *self.k.get(tail) {
                 let (Node::Natural(n), Node::Natural(i)) = (self.k.get(bound), self.k.get(index))
                 else {
                     return Err(unavailable());
                 };
-                let n = n.clone();
-                let steps = i
-                    .as_u128()
-                    .and_then(|i| usize::try_from(i).ok())
-                    .ok_or_else(|| Diagnostic::limit("checking step limit exceeded"))?;
-                // Replay needs at least one step for every Next.
-                self.k.spend(steps)?;
-                count += steps;
-                break n.remove(self.k, steps + 1)?;
+                // Adding a prefix increments both bound and index, so
+                // the argument of First stays the same even at wide bounds.
+                let (n, i) = (n.clone(), i.clone());
+                let base = n.distance(self.k, &i)?.remove(self.k, 1)?;
+                break (base, i.advance(self.k, 1, &Nat::Small(prefix))?);
             }
             let Some((_, fields)) = self.k.select_arm(tail, d)? else {
                 return Ok(None);
             };
             match *fields.as_slice() {
                 [n] => match self.k.get(n) {
-                    Node::Natural(n) => break n.clone(),
+                    Node::Natural(n) => break (n.clone(), Nat::Small(prefix)),
                     _ => return Ok(None),
                 },
                 [_, prev] => {
-                    count += 1;
+                    prefix += 1;
                     tail = prev;
                 }
                 _ => return Ok(None),
             }
         };
         // Short positions need fewer bytes as ordinary constructors.
-        if count < 16 {
+        if index < Nat::Small(16) {
             return Ok(None);
         }
         let fin = self.k.sequence_profile()?.fin;
@@ -145,7 +141,7 @@ impl Writer<'_> {
         let private = Compiler::new();
         let builder = Checker::new(&private, self.k).term(&source, &mut env, None, 0)?;
         let mut term = self.term(builder.value, Some(builder.ty), d)?;
-        for n in [base, Nat::Small(count as u128)] {
+        for n in [base, index] {
             term = Array(vec![Uint(5), term, literal(0, magnitude(self.k, n)?)]);
         }
         Ok(Some(term))

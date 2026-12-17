@@ -173,7 +173,7 @@ impl Nat {
         Ok(Self::from_bytes(bytes))
     }
 
-    pub(super) fn advance(&self, k: &mut Kernel, stride: u32, start: &Self) -> Result<Self> {
+    pub(crate) fn advance(&self, k: &mut Kernel, stride: u32, start: &Self) -> Result<Self> {
         if let (Self::Small(n), Self::Small(base)) = (self, start)
             && let Some(value) = n
                 .checked_mul(stride.into())

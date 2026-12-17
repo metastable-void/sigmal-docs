@@ -2915,7 +2915,7 @@ The [proof unit](../examples/low-bits-proof.sigmal) passes an unknown positive w
 {{#include ../examples/low-bits-proof.sigmal:1:5}}
 ```
 
-Use `value (pow2 k) i` to read the natural number at position `i`. At 257 bits, −(2²⁵⁶ + 1) gives the position 2²⁵⁶ − 1. Expanding that value would require 2²⁵⁶ − 1 calls to `Fin.Next`. The checker keeps the bound and position as two closed naturals. A match exposes one constructor, and comparison with an explicit constructor uses the same expansion. The profile’s `value` function can read the position directly. A user-defined recursive traversal still visits every predecessor and can exhaust the checking budget.
+Use `value (pow2 k) i` to read the natural number at position `i`. At 257 bits, −(2²⁵⁶ + 1) gives the position 2²⁵⁶ − 1. Expanding that value would require 2²⁵⁶ − 1 calls to `Fin.Next`. The checker keeps the bound and position as two closed naturals. A match exposes one constructor, and comparison with an explicit constructor uses the same expansion. The profile’s `value` function reads the index directly. A caller can also [define a reader by induction](#replaying-a-257-bit-position).
 
 The [reference definitions](../examples/low-bits.sigmal) use ordinary recursion. The [Agda model](../examples/PositionCycle.agda) proves that the algorithm gives the specified position. The compiler tests compare the accelerated results with a separately checked copy of the Sigmal definitions at small widths. At larger widths they compare each output bit with the corresponding input bit or its complement. The compact representation stays inside the checker. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) can name the standard `Fin` family. The scalar ABI still requires an explicit machine representation for runtime inputs and outputs.
 
@@ -2937,13 +2937,33 @@ sh compiler/run-guest.sh replay "$ex/last-byte-claim.sigmal" < last-byte.cbor
 
 The reader checks that the supplied proof has the requested type. The equality check compares position 255 with the consumer’s `last 255`. Replace `last 255` with `Fin.First 255` in the claim and replay fails. Both positions have type `Fin 256`.
 
-Writing 255 nested applications of `Fin.Next` would exhaust the reader’s nesting budget. Instead, the writer includes the following [checked function](../examples/fin-position.sigmal) and applies it to 0 and 255. The reader checks the function body and reconstructs the position by ordinary recursion.
+Writing 255 nested applications of `Fin.Next` would exhaust the reader’s nesting budget. Instead, the writer includes the following [checked function](../examples/fin-position.sigmal) and applies it to 0 and 255. The reader checks the function body using the ordinary rules for recursion.
 
 ```sigmal
 {{#include ../examples/fin-position.sigmal}}
 ```
 
-For position `i` in `Fin n`, the first argument is `n − i − 1`. The constructor `First` accounts for the first place, and each `Next` adds one to both the position and the bound. The [package](checked-interfaces.md#referring-to-a-standard-family) stays shallow. Checking it still takes at least one step per `Next`. A position of 255 in `Fin (pow2 257)` can replay within the default budget. A position of 2²⁵⁷ − 1 in that same type exceeds the budget, so the writer returns a limit error and produces no proof.
+For position `i` in `Fin n`, the first argument is `n − i − 1`. The constructor `First` accounts for the first place, and each `Next` adds one to both the position and the bound. The [Agda proof](../examples/PositionCycle.agda) shows that these two arguments reconstruct both the bound and the position for every `Fin` value.
+
+### Replaying a 257-bit position
+
+The [producer](../examples/last-position-proof.sigmal) takes the low 257 bits of −1. The [consumer](../examples/last-position-claim.sigmal) writes the expected index in hexadecimal and defines its own functions to construct the last position and read its index.
+
+```sigmal
+{{#include ../examples/last-position-claim.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove < "$ex/last-position-proof.sigmal" > top.cbor
+sh compiler/run-guest.sh replay "$ex/last-position-claim.sigmal" < top.cbor
+```
+
+The [package](checked-interfaces.md#referring-to-a-standard-family) contains the same function as in the byte example. Its arguments are 0 and 2²⁵⁷ − 1. After checking both arms, the compiler can compute `position b i` directly on the digits. Its index is `i` and its bound is `b + i + 1`. The checker recognizes the standard constructors by their declaration and brand. A separate type with constructors named `First` and `Next` keeps its own recursion.
+
+The reader’s `rank` starts at zero and adds one for each `Next`. More generally, when `First` returns a constant `a` and `Next` adds a fixed number `s` of successors to the recursive answer, the result at index `i` is `a + s × i`. For example, with a four-byte header and three bytes per entry, position 3 starts at byte 13. If the first arm reads the remaining bound or the step inspects the previous position, the checker may still have to visit every predecessor.
+
+Try replacing the last `top` in the final line with `(Fin.First mask)`. This changes the requested position while keeping its type. Replay rejects the claim.
 
 ## Adding signed bytes
 
@@ -3385,7 +3405,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 

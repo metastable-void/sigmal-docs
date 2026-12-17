@@ -12,6 +12,34 @@ open Remainder
 open import SignedResidues using
   (mask; powerOfTwo; succLeft; last; weaken; boundedIndex; complement; lowBits)
 
+-- The proof writer supplies the distance after the position and its
+-- zero-based index. The checked function in fin-position.sigmal uses
+-- those two naturals to recover the original bound and value.
+module Replay where
+  open import Agda.Builtin.Nat using (_-_)
+  open import Agda.Builtin.Sigma using (Σ; _,_)
+  open import IntegerConversions using (magnitude)
+  open WellFounded.DivisionEquation using (cong)
+
+  position : (b i : N) → Fin (suc (b + i))
+  position b zero = first
+  position b (suc i) = next (position b i)
+
+  index : ∀ b i → magnitude (position b i) ≡ i
+  index b zero = refl
+  index b (suc i) = cong suc (index b i)
+
+  grow : Σ N Fin → Σ N Fin
+  grow (n , p) = suc n , next p
+
+  rebuild : N → N → Σ N Fin
+  rebuild b i = suc (b + i) , position b i
+
+  roundTrip : ∀ {n} (p : Fin n) →
+    rebuild (n - suc (magnitude p)) (magnitude p) ≡ (n , p)
+  roundTrip first = refl
+  roundTrip (next p) = cong grow (roundTrip p)
+
 -- The reference implementation walks the finite positions directly.
 twice : N → N
 twice zero = zero

@@ -143,6 +143,23 @@ fn moving_the_position_while_preserving_its_bound_invalidates_the_proof() {
 }
 
 #[test]
+fn a_high_bit_cannot_move_a_position_while_preserving_the_bound() {
+    let src = include_str!("../../../book/src/examples/last-position-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/last-position-claim.sigmal");
+    let mut package = decode(&round_trip(src, claim)).unwrap();
+    // Move 2^256 from the index to the base. Both values inhabit Fin (2^257).
+    let position = edit(&mut package, &[7, 2]);
+    let mut top = vec![0xff; 33];
+    top[0] = 1;
+    assert_eq!(*edit(position, &[2, 2]), Bytes(top));
+    let mut base = vec![0; 33];
+    base[0] = 1;
+    *edit(position, &[1, 2, 2]) = Bytes(base);
+    *edit(position, &[2, 2]) = Bytes(vec![0xff; 32]);
+    reject(&package, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+}
+
+#[test]
 fn a_fresh_reader_checks_the_encoder_for_all_inputs() {
     let mut c = Compiler::new();
     let claim = include_str!("../../../book/src/examples/encoder-claim.sigmal");

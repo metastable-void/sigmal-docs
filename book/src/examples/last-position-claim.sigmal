@@ -1,0 +1,14 @@
+&{ Nat; Fin; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+last = \ (n : Nat) -> Fin (Nat.S n) = ^ n {
+    Zero => Fin.First 0;
+    S(k) => Fin.Next (Nat.S k) (last k);
+};
+mask = 0x1_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff;
+rank = \ (n : Nat) (p : Fin n) -> Nat = ^ p {
+    First(_) => 0;
+    Next(k, q) => Nat.S (rank k q);
+};
+top = last mask;
+index : Eq Nat (rank (Nat.S mask) top) mask = Eq.Refl Nat mask;
+Eq (Fin (Nat.S mask)) top top

@@ -5,12 +5,9 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BitProfile {
-    value_step: Id,
     pub(super) value: Id,
     pub(super) residue: Id,
     negative: usize,
-    fin: Id,
-    next: usize,
 }
 
 impl Kernel {
@@ -28,7 +25,7 @@ impl Kernel {
         let (head, _) = self.spine(fin)?;
         let first = self.family(head)?.index(&"First".into())?;
         let next = self.family(head)?.index(&"Next".into())?;
-        let step = |f, family, base, step, fields, increment| -> Result<Id> {
+        let step = |f, family, base, step, fields, increment| -> Result<()> {
             let Node::Lam { var, body } = *self.get(f) else {
                 return Err(invalid());
             };
@@ -53,20 +50,10 @@ impl Kernel {
             while let Node::Lam { body, .. } = *self.get(zero) {
                 zero = body;
             }
-            let mut answer = arm;
-            for _ in 0..fields {
-                let Node::Lam { body, .. } = *self.get(answer) else {
-                    return Err(invalid());
-                };
-                answer = body;
-            }
-            let Node::Lam { var, body } = *self.get(answer) else {
-                return Err(invalid());
-            };
-            if zero != ZERO || self.open_successors(body) != (var, increment) {
+            if zero != ZERO || self.fixed_stride(arm, fields) != Some(increment) {
                 return Err(invalid());
             }
-            Ok(arm)
+            Ok(())
         };
         // The width computation still depends on the definition of twice.
         // Evaluation uses the same rule as any other fixed increment.
@@ -74,28 +61,113 @@ impl Kernel {
         let Node::Lam { body, .. } = *self.get(value) else {
             return Err(invalid());
         };
-        let value_step = step(body, head, first, next, 2, 1)?;
+        step(body, head, first, next, 2, 1)?;
         self.bits = Some(BitProfile {
-            value_step,
             value,
             residue,
             negative,
-            fin,
-            next,
         });
         Ok(())
     }
 
-    pub(super) fn bit_fold(&mut self, elim: &Eliminator, subject: Id) -> Result<Option<Id>> {
-        let Some(profile) = self.bits else {
+    // A fresh projection of Fin.Next can have a different term number.
+    // The declaration, constructor slot and hidden brand must all agree.
+    fn branded_constructor(&self, term: Id) -> Option<(Id, usize, Id)> {
+        let Node::App(head, brand) = *self.get(term) else {
+            return None;
+        };
+        let Node::Constructor(owner, slot) = *self.get(head) else {
+            return None;
+        };
+        Some((owner, slot, brand))
+    }
+
+    // Read the bound from First b or from the partial application Next b.
+    fn fin_argument(&self, term: Id, expected: Id) -> Option<Id> {
+        let Node::App(f, arg) = *self.get(term) else {
+            return None;
+        };
+        (self.branded_constructor(f)? == self.branded_constructor(expected)?).then_some(arg)
+    }
+
+    // position b 0 = First b
+    // position b (S k) = Next (S (plus b k)) (position b k)
+    // Check the bound too. The special case last k uses k for plus 0 k.
+    fn position_base(&self, zero: Id, step: Id) -> Option<(Id, Id)> {
+        let profile = self.sequences.as_ref()?;
+        let base = self.fin_argument(zero, profile.first)?;
+        let (k, body) = self.lambda(step)?;
+        let (answer, body) = self.lambda(body)?;
+        let Node::App(prefix, tail) = *self.get(body) else {
+            return None;
+        };
+        let bound = self.fin_argument(prefix, profile.next)?;
+        let (sum, 1) = self.open_successors(bound) else {
+            return None;
+        };
+        if tail != answer {
+            return None;
+        }
+        if sum == k {
+            return Some((base, ZERO));
+        }
+        let Node::Cases { subject, ref elim } = *self.get(sum) else {
+            return None;
+        };
+        if subject != k
+            || elim.family != NAT
+            || !elim.recursive
+            || self.fixed_stride(*elim.arms.get(NAT_SUCCESSOR)?, 1) != Some(1)
+        {
+            return None;
+        }
+        Some((base, *elim.arms.get(NAT_ZERO)?))
+    }
+
+    pub(super) fn position_fold(&mut self, zero: Id, step: Id, index: Id) -> Result<Option<Id>> {
+        let Some((base, initial)) = self.position_base(zero, step) else {
             return Ok(None);
         };
-        match *self.get(subject) {
-            Node::Position { index, .. } if elim.arm(profile.next)? == profile.value_step => {
-                Ok(Some(index))
-            }
-            _ => Ok(None),
+        let (Node::Natural(start), Node::Natural(_), Node::Natural(n)) =
+            (self.get(base), self.get(initial), self.get(index))
+        else {
+            return Ok(None);
+        };
+        let (start, n) = (start.clone(), n.clone());
+        if !self.equal(base, initial, 0)? {
+            return Ok(None);
         }
+        // Each step raises both the bound and the index by one.
+        let size = n.advance(self, 1, &start)?.successor(self)?;
+        let bound = self.natural(size)?;
+        self.put(Node::Position { bound, index }).map(Some)
+    }
+
+    // At First the answer must be a constant, independent of the bound.
+    // Each Next contributes exactly the same number of successors.
+    pub(super) fn position_value(&mut self, elim: &Eliminator, subject: Id) -> Result<Option<Id>> {
+        let Node::Position { index, .. } = *self.get(subject) else {
+            return Ok(None);
+        };
+        let p = self.sequence_profile()?;
+        let arm = |ctor| {
+            let (_, slot, _) = self.branded_constructor(ctor)?;
+            elim.arms.get(slot).copied()
+        };
+        if let Some((_, start)) = arm(p.first).and_then(|f| self.lambda(f))
+            && let Node::Natural(base) = self.get(start)
+            && let Some(step) = arm(p.next)
+            && let Some(len) = self.fixed_stride(step, 2)
+            && let Ok(stride) = u32::try_from(len)
+            && let Node::Natural(n) = self.get(index)
+        {
+            if start == ZERO && stride == 1 {
+                return Ok(Some(index));
+            }
+            let result = n.clone().advance(self, stride, &base.clone())?;
+            return self.natural(result).map(Some);
+        }
+        Ok(None)
     }
 
     pub(super) fn bit_residue(
@@ -130,7 +202,7 @@ impl Kernel {
     }
 
     pub(crate) fn position_type(&mut self, bound: Id) -> Result<Id> {
-        self.apply(self.bits.unwrap().fin, bound, 0)
+        self.apply(self.sequence_profile()?.fin.value, bound, 0)
     }
 
     pub(crate) fn expand_position(&mut self, term: Id) -> Result<Id> {

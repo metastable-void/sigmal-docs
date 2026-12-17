@@ -1,0 +1,5 @@
+&{ Int; Fin; } = .std.core;
+&{ Positive; pow2; lowBits; } = .std.low.bits;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+allOnes = lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0);
+Eq.Refl (Fin (pow2 257)) allOnes

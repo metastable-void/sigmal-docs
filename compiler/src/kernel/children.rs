@@ -122,6 +122,17 @@ impl Children {
 }
 
 impl Kernel {
+    // Skip the constructor fields and require S^m of the recursive
+    // answer. S^m of a field can have the same type and a different value.
+    pub(super) fn fixed_stride(&self, mut step: Id, fields: usize) -> Option<usize> {
+        for _ in 0..fields {
+            step = self.lambda(step)?.1;
+        }
+        let (answer, result) = self.lambda(step)?;
+        let (base, len) = self.open_successors(result);
+        (base == answer && len > 0).then_some(len)
+    }
+
     // Specialize only an explicit arm. Replay may supply a neutral branch,
     // in which case all answers must still be passed in their original shape.
     fn split_arm(
@@ -427,7 +438,7 @@ impl Reduction {
         Ok(visits)
     }
 
-    fn closed_nat(&self, k: &mut Kernel, n: Nat) -> Result<Option<Id>> {
+    fn closed_nat(&self, k: &mut Kernel, value: Id, n: Nat) -> Result<Option<Id>> {
         let zero = self.elim.arm(NAT_ZERO)?;
         if n == Nat::Small(0) {
             return Ok(Some(zero));
@@ -438,10 +449,7 @@ impl Reduction {
                 return Ok(None);
             };
             start.clone().distance(k, &n)?
-        } else if let Some((_, body)) = k.lambda(step)
-            && let Some((answer, body)) = k.lambda(body)
-            && let Node::Next { base, len, .. } = *k.get(body)
-            && base == answer
+        } else if let Some(len) = k.fixed_stride(step, 1)
             && let Ok(stride) = u32::try_from(len)
         {
             // F(0) = start, F(S k) = S^stride (F k). The chain must
@@ -466,7 +474,7 @@ impl Reduction {
             };
             n.advance(k, stride, &start.clone())?
         } else {
-            return Ok(None);
+            return k.position_fold(zero, step, value);
         };
         k.natural(result).map(Some)
     }
@@ -491,7 +499,7 @@ impl Reduction {
                         // substitution, has delivered its result.
                         self.work.push(Task::Save(item));
                     }
-                    if let Some(result) = k.bit_fold(&self.elim, value)? {
+                    if let Some(result) = k.position_value(&self.elim, value)? {
                         self.values.push(result);
                         continue;
                     }
@@ -509,7 +517,7 @@ impl Reduction {
                     if let Node::Natural(n) = k.get(count) {
                         let steps = n.as_u128().unwrap_or(u128::MAX);
                         if ty == NAT
-                            && let Some(result) = self.closed_nat(k, n.clone())?
+                            && let Some(result) = self.closed_nat(k, value, n.clone())?
                         {
                             self.values.push(result);
                             continue;

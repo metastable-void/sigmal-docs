@@ -42,6 +42,12 @@ pub extern "C" fn verify() -> u32 {
     assert!(compiler.check(last).unwrap().into_proof_package().unwrap() == native);
     reader.replay(native, claim).unwrap();
 
+    let top = include_bytes!("../../../book/src/examples/last-position-proof.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/last-position-claim.sigmal");
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/top.cbor"));
+    assert!(compiler.check(top).unwrap().into_proof_package().unwrap() == native);
+    reader.replay(native, claim).unwrap();
+
     compiler
         .add_unit(
             "wire",

@@ -135,19 +135,47 @@ fn specializing_a_successor_width_keeps_the_compact_result() {
 }
 
 #[test]
-fn only_the_checked_index_reader_skips_the_predecessor_chain() {
-    let src = format!(
-        r"{PRE}
-        custom = \ (n : Nat) (i : Fin n) -> Nat = ^ i {{
-            First(_) => 1;
-            Next(j, p) => Nat.S (custom j p);
-        }};
-        small = lowBits 3 (Positive.Succ 2) (Int.NegativeStep 0);
-        p : Eq Nat (custom 8 small) 8 = Eq.Refl Nat 8;
-        custom (pow2 257) (lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0))"
+fn a_fixed_increment_can_read_a_wide_position_without_the_profile_reader() {
+    let c = Compiler::new();
+    let read = |base: &str, step: &str, bound: &str, pos: &str| {
+        let src = format!(
+            r"{PRE}
+            custom = \ (n : Nat) (i : Fin n) -> Nat = ^ i {{
+                First(k) => {base};
+                Next(j, p) => {step};
+            }};
+            custom ({bound}) ({pos})"
+        );
+        c.check(src.as_bytes())
+    };
+    let wide = "lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0)";
+    let small = "lowBits 3 (Positive.Succ 2) 3";
+    let inc = "Nat.S (custom j p)";
+    let mut bound = vec![0; 33];
+    bound[32] = 2;
+    assert_eq!(
+        read("1", inc, "pow2 257", wide).unwrap().nat_le_bytes(),
+        Some(bound)
     );
-    let err = Compiler::new().check(src.as_bytes()).unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Limit);
+
+    // Three bytes per position and a four-byte header yield 3 * 2^257 + 1.
+    let stride = "Nat.S (Nat.S (Nat.S (custom j p)))";
+    let mut offset = vec![0; 33];
+    offset[32] = 6;
+    offset[0] = 1;
+    assert_eq!(
+        read("4", stride, "pow2 257", wide).unwrap().nat_le_bytes(),
+        Some(offset)
+    );
+    assert_eq!(read("4", stride, "8", small).unwrap().as_nat(), Some(13));
+
+    // A base that reads the remaining capacity depends on the constructor.
+    assert_eq!(read("Nat.S k", inc, "8", small).unwrap().as_nat(), Some(8));
+    assert_eq!(
+        read("Nat.S k", inc, "pow2 257", wide).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+    assert_eq!(read("0", "Nat.S j", "8", small).unwrap().as_nat(), Some(8));
 }
 
 #[test]
@@ -184,12 +212,81 @@ fn closed_positions_replay_as_ordinary_constructor_terms() {
 }
 
 #[test]
-fn enormous_positions_stop_before_rebuilding_their_predecessors() {
-    let src = format!("{PRE} lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0)");
-    let unit = Compiler::new().check(src.as_bytes()).unwrap();
+fn replay_handles_wide_bounds_indices_and_constructor_prefixes() {
+    let c = Compiler::new();
+    let build = include_str!("../../book/src/examples/fin-position.sigmal");
+    let prove = |term: &str| {
+        c.check(format!("{PRE} {term}").as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    for width in [16, 32, 64, 127, 128, 129, 256, 257] {
+        let raw = format!("lowBits {width} (Positive.Succ {})", width - 1);
+        let claim = format!("{PRE} Fin (pow2 {width})");
+        for n in ["0", "1", "127", "65534"] {
+            let package = prove(&format!("{raw} (Int.NegativeStep {n})"));
+            let verified = c.replay(&package, claim.as_bytes()).unwrap();
+            assert_eq!(verified.into_proof_package().unwrap(), package);
+        }
+        // One explicit Next adds a carry to an all-ones position.
+        let prefix = format!("Fin.Next (pow2 {width}) ({raw} (Int.NegativeStep 0))");
+        let simple = format!("make = {{ {build} }}; make 0 (pow2 {width})");
+        assert_eq!(prove(&prefix), prove(&simple));
+    }
+    // Both arguments of the exported position function exceed 128 bits.
+    let big = "pow2 256";
+    let mask = format!("0x{}", "f".repeat(64));
+    let raw = format!("lowBits 257 (Positive.Succ 256) (Int.NegativeStep ({big}))");
     assert_eq!(
-        unit.into_proof_package().unwrap_err().kind,
-        ErrorKind::Limit
+        prove(&raw),
+        prove(&format!("make = {{ {build} }}; make ({big}) {mask}"))
+    );
+}
+
+#[test]
+fn position_builder_agrees_with_explicit_constructors() {
+    let build = include_str!("../../book/src/examples/fin-position.sigmal");
+    for base in [0, 1, 16, u128::MAX - 20] {
+        let mut raw = format!("Fin.First {base}");
+        let mut src = format!("{PRE} make = {{ {build} }};");
+        for i in 0..=18 {
+            let bound = base + i + 1;
+            src.push_str(&format!(
+                "p{i} : Eq (Fin {bound}) (make {base} {i}) ({raw}) = Eq.Refl _ ({raw});"
+            ));
+            raw = format!("Fin.Next {bound} ({raw})");
+        }
+        Compiler::new().check(src.as_bytes()).unwrap();
+    }
+}
+
+#[test]
+fn another_brand_or_a_different_step_keeps_ordinary_recursion() {
+    let src = format!(
+        r"{PRE}
+        Other = \ (n : Nat) -> $ {{ 0 }} = #@{{}} {{
+            First : \ (k : Nat) -> Other (Nat.S k);
+            Next : \ (k : Nat) -> Other k -> Other (Nat.S k);
+        }};
+        copy = \ (n : Nat) -> Other (Nat.S n) = ^ n {{
+            Zero => Other.First 0;
+            S(k) => Other.Next (Nat.S k) (copy k);
+        }};
+        two = Other.Next 2 (Other.Next 1 (Other.First 0));
+        law : Eq (Other 3) (copy 2) two = Eq.Refl _ two;
+        reset = \ (n : Nat) -> Fin (Nat.S n) = ^ n {{
+            Zero => Fin.First 0;
+            S(k) => Fin.Next (Nat.S k) (^ reset k {{
+                First(_) => Fin.First k;
+                Next(_, _) => Fin.First k;
+            }});
+        }};
+        value 42 (reset 41)"
+    );
+    assert_eq!(
+        Compiler::new().check(src.as_bytes()).unwrap().as_nat(),
+        Some(1)
     );
 }
 

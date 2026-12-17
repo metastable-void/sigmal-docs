@@ -19,7 +19,7 @@ reject() {
     grep -Fq "$message" "$work/err" || { cat "$work/err" >&2; exit 1; }
 }
 
-claim=$examples/identity-claim.sigmal
+identity_claim=$examples/identity-claim.sigmal
 theorem=$examples/closed-identity.sigmal
 printf '.claim' > "$work/request"
 printf '.theorem' > "$work/entry"
@@ -34,11 +34,11 @@ if [ "$#" -ge 2 ]; then
     "$2" prove < "$theorem" > "$work/host"
     cmp "$work/proof" "$work/host"
 fi
-sh compiler/run-guest.sh replay "$claim" "$kernel" < "$work/proof" > "$work/out"
+sh compiler/run-guest.sh replay "$identity_claim" "$kernel" < "$work/proof" > "$work/out"
 test ! -s "$work/out"
 printf '$ { 0 }' > "$work/wrong"
 reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
-reject 'truncated input' replay "$claim" "$kernel" < /dev/null
+reject 'truncated input' replay "$identity_claim" "$kernel" < /dev/null
 
 # The profile supplies the same nominal Nat on both boots. A structural
 # copy with the same two constructors cannot stand in for the claim.
@@ -97,6 +97,18 @@ sh compiler/run-guest.sh replay "$last" "$kernel" < "$work/last"
 sed 's/byte = last 255;/byte = Fin.First 255;/' "$last" > "$work/first"
 reject 'proof claim differs' replay "$work/first" "$kernel" < "$work/last"
 echo 'Replayed the low byte of -1 as the last position in Fin 256 and rejected the first.'
+
+# The bound and the position exceed the guest's word size.
+top=$examples/last-position-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" < "$examples/last-position-proof.sigmal" > "$work/top"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/last-position-proof.sigmal" > "$work/host"
+    cmp "$work/top" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$top" "$kernel" < "$work/top"
+sed 's/Eq (Fin (Nat.S mask)) top top/Eq (Fin (Nat.S mask)) top (Fin.First mask)/' "$top" > "$work/first-wide"
+reject 'proof claim differs' replay "$work/first-wide" "$kernel" < "$work/top"
+echo 'Replayed the last of 2^257 positions and rejected the first at the same bound.'
 
 # Check the rounding equations in the guest, including both components.
 sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.sigmal" \
@@ -289,14 +301,14 @@ echo 'Replayed both countdown proofs and rejected an extra subtraction.'
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
 client=$examples/identity-client.cbor
 library=$digest=$examples/identity-library.cbor
-sh compiler/run-guest.sh replay "$work/request" "$kernel" --unit "claim=$claim" \
+sh compiler/run-guest.sh replay "$work/request" "$kernel" --unit "claim=$identity_claim" \
     --package "$library" < "$client" > "$work/out"
 test ! -s "$work/out"
-reject 'missing proof import' replay "$claim" "$kernel" --unit "$library" < "$client"
-reject 'digest differs' replay "$claim" "$kernel" --package "$digest=$work/proof" < "$client"
-reject 'duplicate proof package digest' replay "$claim" "$kernel" \
+reject 'missing proof import' replay "$identity_claim" "$kernel" --unit "$library" < "$client"
+reject 'digest differs' replay "$identity_claim" "$kernel" --package "$digest=$work/proof" < "$client"
+reject 'duplicate proof package digest' replay "$identity_claim" "$kernel" \
     --package "$library" --package "$library" < "$client"
-reject 'expected 64 hex digits' replay "$claim" "$kernel" --package "ab=$claim" < "$client"
+reject 'expected 64 hex digits' replay "$identity_claim" "$kernel" --package "ab=$identity_claim" < "$client"
 
 # One field name appears in both the claim and the evidence. The binary
 # package is larger than the source buffer, even though both units fit.
@@ -312,8 +324,8 @@ reject 'boot source exceeds 4096 bytes' replay "$work/oversize" "$kernel" < "$wo
 # required import and as a root, before the checker decodes that package.
 dd if=/dev/zero bs=1024 count=1024 > "$work/oversize" 2>/dev/null
 printf 'x' >> "$work/oversize"
-sh compiler/run-guest.sh replay "$claim" "$kernel" --package "$digest=$work/oversize" < "$work/proof"
-reject 'resolver input byte limit exceeded' replay "$claim" "$kernel" \
+sh compiler/run-guest.sh replay "$identity_claim" "$kernel" --package "$digest=$work/oversize" < "$work/proof"
+reject 'resolver input byte limit exceeded' replay "$identity_claim" "$kernel" \
     --package "$digest=$work/oversize" < "$client"
-reject 'package byte limit exceeded' replay "$claim" "$kernel" < "$work/oversize"
+reject 'package byte limit exceeded' replay "$identity_claim" "$kernel" < "$work/oversize"
 echo 'Checked source, exported evidence and replayed closed and imported proofs across boots.'
