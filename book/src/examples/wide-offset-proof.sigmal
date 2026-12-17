@@ -1,0 +1,12 @@
+Nat = .std.core.Nat;
+Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+offset = \ (base : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => base;
+    S(k) => Nat.S (Nat.S (Nat.S (offset base k)));
+};
+
+checked : .claim = &{
+    offset = offset;
+    boundary = Eq.Refl 1361129467683753853853498429727072845826;
+};
+checked

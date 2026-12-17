@@ -5,7 +5,6 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BitProfile {
-    twice: Id,
     value_step: Id,
     pub(super) value: Id,
     pub(super) residue: Id,
@@ -69,13 +68,14 @@ impl Kernel {
             }
             Ok(arm)
         };
-        let twice = step(twice, NAT, NAT_ZERO, NAT_SUCCESSOR, 1, 2)?;
+        // The width computation still depends on the definition of twice.
+        // Evaluation uses the same rule as any other fixed increment.
+        step(twice, NAT, NAT_ZERO, NAT_SUCCESSOR, 1, 2)?;
         let Node::Lam { body, .. } = *self.get(value) else {
             return Err(invalid());
         };
         let value_step = step(body, head, first, next, 2, 1)?;
         self.bits = Some(BitProfile {
-            twice,
             value_step,
             value,
             residue,
@@ -91,14 +91,6 @@ impl Kernel {
             return Ok(None);
         };
         match *self.get(subject) {
-            Node::Natural(ref n)
-                if elim.family == NAT
-                    && elim.arm(NAT_SUCCESSOR)? == profile.twice
-                    && elim.arm(NAT_ZERO)? == ZERO =>
-            {
-                let n = n.clone().twice(self)?;
-                self.natural(n).map(Some)
-            }
             Node::Position { index, .. } if elim.arm(profile.next)? == profile.value_step => {
                 Ok(Some(index))
             }

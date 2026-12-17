@@ -1,13 +1,13 @@
 &{ Nat; Bool; } = .std.core.prelude;
 &{ U32; wrapAdd; } = .machine;
 
-advance = \ (n : Nat) -> Nat = ^ n {
-    Zero => 1;
-    S(k) => Nat.S (advance k);
+advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S(k) => advance k (Nat.S m);
 };
 choose = \ (n : Nat) (skip : Bool) -> Nat = ^ skip {
     True => 0;
-    False => advance n;
+    False => advance n 1;
 };
 
 _ (Bool) = Bool.True;

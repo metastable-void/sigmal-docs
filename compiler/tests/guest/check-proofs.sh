@@ -61,6 +61,19 @@ sh compiler/run-guest.sh replay "$law" "$kernel" --unit "copy=$copy" < "$work/la
 sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$work/drop"
 reject 'proof claim differs' replay "$law" "$kernel" --unit "copy=$work/drop" < "$work/law"
 
+# Replay the exported function at the two large arguments in the claim.
+offset=$examples/wide-offset-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "claim=$offset" \
+    < "$examples/wide-offset-proof.sigmal" > "$work/offset"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "claim=$offset" < "$examples/wide-offset-proof.sigmal" > "$work/host"
+    cmp "$work/offset" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$offset" "$kernel" < "$work/offset"
+sed 's/_0002;/_0003;/' "$offset" > "$work/wrong-offset"
+reject 'proof claim differs' replay "$work/wrong-offset" "$kernel" < "$work/offset"
+echo 'Replayed a three-byte stride above 2^128 and rejected the next offset.'
+
 # The caller supplies the fold implementations again on replay.
 (
     host=${2-}

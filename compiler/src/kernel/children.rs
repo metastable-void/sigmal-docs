@@ -427,6 +427,32 @@ impl Reduction {
         Ok(visits)
     }
 
+    fn closed_nat(&self, k: &mut Kernel, n: Nat) -> Result<Option<Id>> {
+        let zero = self.elim.arm(NAT_ZERO)?;
+        let Node::Natural(start) = k.get(zero) else {
+            return Ok(None);
+        };
+        if n == Nat::Small(0) {
+            return Ok(Some(zero));
+        }
+        let step = self.elim.arm(NAT_SUCCESSOR)?;
+        let result = if Some(step) == k.distance_step {
+            start.clone().distance(k, &n)?
+        } else if let Some((_, body)) = k.lambda(step)
+            && let Some((answer, body)) = k.lambda(body)
+            && let Node::Next { base, len, .. } = *k.get(body)
+            && base == answer
+            && let Ok(stride) = u32::try_from(len)
+        {
+            // F(0) = start, F(S k) = S^stride (F k). The chain must
+            // end at the hypothesis. S^stride k has a different value.
+            n.advance(k, stride, &start.clone())?
+        } else {
+            return Ok(None);
+        };
+        k.natural(result).map(Some)
+    }
+
     pub(super) fn advance(&mut self, k: &mut Kernel, depth: usize) -> Result<Evaluation> {
         let mismatch = || Diagnostic::new(0..0, "wrong number of recursive answers");
         while let Some(task) = self.work.pop() {
@@ -455,28 +481,24 @@ impl Reduction {
                         self.values.push(result);
                         continue;
                     }
-                    // A fold that needs the previous answer visits every predecessor.
-                    // A checked arm may also ignore its recursive argument.
+                    // Check the cost of visiting every predecessor only if
+                    // no shortcut applies and the arm needs its answer.
                     let count = match *k.get(value) {
                         Node::Position { index, .. } => index,
                         _ => value,
                     };
                     let mut limit = None;
                     if let Node::Natural(n) = k.get(count) {
-                        // The checked distance step decrements the previous answer
-                        // and leaves zero unchanged. Open limits still use the arms.
+                        let steps = n.as_u128().unwrap_or(u128::MAX);
                         if ty == NAT
-                            && Some(self.elim.arm(NAT_SUCCESSOR)?) == k.distance_step
-                            && let Node::Natural(limit) = k.get(self.elim.arm(NAT_ZERO)?)
+                            && let Some(result) = self.closed_nat(k, n.clone())?
                         {
-                            let left = limit.clone().distance(k, &n.clone())?;
-                            self.values.push(k.natural(left)?);
+                            self.values.push(result);
                             continue;
                         }
-                        let n = n.as_u128().unwrap_or(u128::MAX);
-                        if n > k.remaining as u128 {
+                        if steps > k.remaining as u128 {
                             limit = Some("checking step limit exceeded");
-                        } else if n.saturating_sub(1) > (k.max_nodes - k.terms.len()) as u128 {
+                        } else if steps.saturating_sub(1) > (k.max_nodes - k.terms.len()) as u128 {
                             limit = Some("term limit exceeded");
                         }
                     }

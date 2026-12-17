@@ -992,6 +992,34 @@ The checker stores small naturals inline and shares the bytes of larger values. 
 
 For a closed natural, Rust’s `Checked::nat_le_bytes()` returns its shortest unsigned little-endian encoding. Zero gives `Some(vec![])`. A result of another type gives `None`. The convenience method `as_nat()` returns `Some(n)` only for naturals that fit in a `u128`.
 
+### Checking a wide offset by recursion
+
+Suppose the first entry of a table starts at byte *b* and each entry occupies three bytes. Entry *n*, counting from zero, starts at *b + 3n*. The [claim](../examples/wide-offset-claim.sigmal) asks for a function and a proof of one calculation. With *b* = 2¹²⁸ − 1 and *n* = 2¹²⁸ + 1, the offset is 2¹³⁰ + 2. These are mathematical offsets. Using one as a machine address would require a separate range check.
+
+```sigmal
+{{#include ../examples/wide-offset-claim.sigmal}}
+```
+
+The [producer](../examples/wide-offset-proof.sigmal) defines the calculation by structural recursion. Its proof by reflexivity gives the expected offset in decimal.
+
+```sigmal
+{{#include ../examples/wide-offset-proof.sigmal}}
+```
+
+```sh
+cli=target/release/sigmalc
+ex=book/src/examples
+"$cli" prove --unit "claim=$ex/wide-offset-claim.sigmal" \
+    < "$ex/wide-offset-proof.sigmal" > offset.cbor
+"$cli" replay "$ex/wide-offset-claim.sigmal" < offset.cbor
+```
+
+The package contains the function. The reader checks its two arms and applies it to the numbers in the claim. Removing one successor from the packaged step leaves a well-typed function, but its result no longer matches the proof. Replacing the recursive answer with the predecessor also fails.
+
+The evaluator recognizes a fixed increment in the checked term. The subject and the zero arm must both be standard `Nat` numerals. After the two binders for the predecessor and the recursive answer, the step must apply a positive number *d* of standard successors directly to that answer. At zero the result is *b*. If the answer at *k* is *b + dk*, the next step gives *b + dk + d*. The checker can therefore compute *b + dn* on the stored digits and charge for those digits. This covers ordinary addition at *d* = 1 and doubling at *b* = 0 and *d* = 2.
+
+The name of the function plays no role. With an unknown subject, the recursor still waits for a constructor. For example, the [proof of left identity](#checking-a-proof-by-induction) still needs induction. An [accumulator passed to the recursive call](#binding-constructor-fields-together) takes a different sequence of steps and can exhaust the budget.
+
 ## Rounding a literal to a floating-point format
 
 Give a numeral an expected type to choose its format. For example, `x : .machine.Float64 = 0.1;` rounds one tenth to binary64. Written alone, `0.1` still gives the exact rational 1/10. The prototype supplies `Float32` and `Float64` in `.machine`. Neither name comes from `.std.core.prelude`.
@@ -1212,17 +1240,17 @@ The evaluator stores the length and base of an open successor chain along with i
 
 ## Binding constructor fields together
 
-The following match needs both fields of `Mk`. The flag tells the checker whether to run `advance`, which visits every predecessor of `n` to compute its successor.
+The following match needs both fields of `Mk`. The flag tells the checker whether to run `advance n 1`. This function increments its second argument before each recursive call. The [fixed increment shortcut](#checking-a-wide-offset-by-recursion) applies to increments of a recursive answer, so this version visits every predecessor of `n`.
 
 ```sigmal
 &{ Nat; Bool; } = .std.core.prelude;
-advance = \ (n : Nat) -> Nat = ^ n {
-    Zero => 1;
-    S(k) => Nat.S (advance k);
+advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S(k) => advance k (Nat.S m);
 };
 Pair = #{ Mk(n : Nat)(b : Bool); };
 read = \ (p : Pair) -> Nat = ^ p {
-    Mk(n, b) => ^ b { True => 0; False => advance n; };
+    Mk(n, b) => ^ b { True => 0; False => advance n 1; };
 };
 read (Pair.Mk 340282366920938463463374607431768211455 Bool.True)
 ```
@@ -3044,6 +3072,8 @@ Both kernels repeat the [induction test](#checking-a-proof-by-induction) across 
 sh compiler/run-guest.sh prove < book/src/examples/zero-left.sigmal |
     sh compiler/run-guest.sh replay book/src/examples/zero-left-claim.sigmal
 ```
+
+Both kernels also replay the [wide offset calculation](#checking-a-wide-offset-by-recursion). The producer reads the requested record type from `.claim`. The consumer gets the same type directly. Increasing the requested offset by one makes replay fail.
 
 The [saturating countdown](#resuming-after-a-nested-decision) exercises the 16 MiB guest’s memory limit. The compiler stores terms and their free variables in blocks of 256 entries. When one block fills, it allocates another and keeps the existing term numbers. This avoids copying the whole table to a larger allocation while the old table is still live. The producer can check the countdown, encode its proof and recheck the bytes within the same 8 MiB heap.
 

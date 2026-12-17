@@ -1,0 +1,9 @@
+Nat = .std.core.Nat;
+Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+start = 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffff;
+count = 0x1_0000_0000_0000_0000_0000_0000_0000_0001;
+end = 0x4_0000_0000_0000_0000_0000_0000_0000_0002;
+&{
+    offset : Nat -> Nat -> Nat;
+    boundary : Eq (offset start count) end;
+}

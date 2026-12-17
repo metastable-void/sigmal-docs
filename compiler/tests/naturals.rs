@@ -84,10 +84,10 @@ fn a_match_sees_one_constructor_across_the_inline_boundary() {
 #[test]
 fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
     let read = r"&{ Nat; Bool; } = .std.core.prelude;
-        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
         Pair = #{ Mk(n : Nat)(b : Bool); };
         read = \ (p : Pair) -> Nat = ^ p {
-            Mk(n, b) => ^ b { True => 0; False => advance n; };
+            Mk(n, b) => ^ b { True => 0; False => advance n 1; };
         };";
     let max = u128::MAX;
     let src = format!("{read} read (Pair.Mk {max} Bool.True)");
@@ -99,10 +99,10 @@ fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
     );
     let immediate = format!(
         r"&{{ Nat; Bool; }} = .std.core.prelude;
-        advance = \ (n : Nat) -> Nat = ^ n {{ Zero => 1; S(k) => Nat.S (advance k); }};
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {{ Zero => m; S(k) => advance k (Nat.S m); }};
         Pair = #{{ Mk(n : Nat)(b : Bool); }};
         ^ Pair.Mk {max} Bool.True {{
-            Mk(n, b) => ^ b {{ True => 0; False => advance n; }};
+            Mk(n, b) => ^ b {{ True => 0; False => advance n 1; }};
         }}"
     );
     assert_eq!(check(&immediate).as_nat(), Some(0));
@@ -150,7 +150,7 @@ fn curried_arguments_can_select_a_branch_before_recursing() {
     let open = format!(
         r"{prefix}
         pass = \ (n : Nat) (skip : Bool) (x : Nat) -> Nat =
-            ^ skip {{ True => x; False => advance n; }};
+            ^ skip {{ True => x; False => advance n 1; }};
         run = \ (x : Nat) -> Nat = pass {max} Bool.True x;
         run 42"
     );
@@ -216,11 +216,11 @@ fn comparing_or_emitting_an_open_choice_needs_both_delayed_values() {
 #[test]
 fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     let wrapped = r"&{ Nat; Bool; } = .std.core.prelude;
-        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
         Wrap = #{ W(b : Bool); };
         Row = #{ Mk(n : Nat)(w : Wrap)(base : Nat); };
         read = \ (row : Row) -> Nat = ^ row {
-            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => advance n; }; };
+            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => advance n 1; }; };
         };";
     let src = format!(
         "{wrapped} read (Row.Mk {} (Wrap.W Bool.True) 42)",
@@ -230,11 +230,11 @@ fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
 
     let tree = r"Nat = .std.core.Nat;
-        advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
         Tree = #{ Leaf; Node(n : Nat)(child : Tree); };
         fold = \ (t : Tree) -> Nat = ^ t {
             Leaf => 0;
-            Node(n, child) => ^ fold child { Zero => 0; S(_) => advance n; };
+            Node(n, child) => ^ fold child { Zero => 0; S(_) => advance n 1; };
         };";
     let src = format!("{tree} fold (Tree.Node {} Tree.Leaf)", u128::MAX);
     assert_eq!(check(&src).as_nat(), Some(0));
@@ -335,6 +335,58 @@ add = \ (n : N) (i : N) -> N = ^ i {
 Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
 offset = \ (n : N) -> N = add n 256;
 ";
+
+#[test]
+fn a_closed_sum_can_supply_a_level_and_a_symbol() {
+    let src = format!(
+        r"{ADVANCE}
+        key = .std.core.NatSym;
+        high = 0x1_0000_0000_0000_0000_0000_0000_0000_0000;
+        sum = add 17 high;
+        below : $ {{ sum }} = $ {{ add high 16 }};
+        row = &{{ @{{ key sum }} = 42; }};
+        row.@{{ key 340282366920938463463374607431768211473 }}"
+    );
+    assert_eq!(check(&src).as_nat(), Some(42));
+    error(
+        &src.replace("add high 16", "add high 17"),
+        ErrorKind::Invalid,
+    );
+    error(&src.replace("11473", "11474"), ErrorKind::Invalid);
+    // Equality at every closed input does not justify rewriting a neutral call.
+    error(
+        &format!(r"{ADVANCE} \ (n : N) -> Eq (add 0 n) n = Eq.Refl n"),
+        ErrorKind::Invalid,
+    );
+}
+
+#[test]
+fn fixed_increments_agree_with_a_changing_accumulator() {
+    let step = |n| (0..n).fold("x".to_owned(), |t, _| format!("N.S ({t})"));
+    for stride in [1, 2, 3, 7, 16] {
+        let inc = step(stride);
+        let definitions = format!(
+            r"N = .std.core.Nat;
+            inc = \ (x : N) -> N = {inc};
+            fast = \ (base : N) (n : N) -> N = ^ n {{
+                Zero => base; S(k) => inc (fast base k);
+            }};
+            slow = \ (n : N) (base : N) -> N = ^ n {{
+                Zero => base; S(k) => slow k (inc base);
+            }};
+            Eq = \ (x : N) (y : N) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};"
+        );
+        for (base, n) in [(0, 0), (0, 31), (19, 11), (u128::MAX - 2, 5)] {
+            let src = format!(
+                "{definitions} a = fast {base} {n}; p : Eq a (slow {n} {base}) = Eq.Refl a; a"
+            );
+            assert_eq!(
+                check(&src).nat_le_bytes(),
+                check(&format!("{definitions} slow {n} {base}")).nat_le_bytes()
+            );
+        }
+    }
+}
 
 #[test]
 fn an_open_chain_of_successors_can_be_applied_and_compared() {
@@ -440,5 +492,7 @@ fn large_levels_still_compare_exactly_and_recursion_stays_bounded() {
     let fold = format!(
         r"{NAT} count = \ (n : Nat) -> Nat = ^ n {{ Zero => 0; S(k) => Nat.S (count k); }}; count {big}"
     );
-    error(&fold, ErrorKind::Limit);
+    assert_eq!(check(&fold).nat_le_bytes(), check(big).nat_le_bytes());
+    let expensive = fold.replace("Nat.S (count k)", "^ count k { Zero => 1; S(_) => 0; }");
+    error(&expensive, ErrorKind::Limit);
 }

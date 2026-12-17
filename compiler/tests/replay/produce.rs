@@ -327,6 +327,29 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
 }
 
 #[test]
+fn replay_recomputes_the_offset_from_the_proved_function() {
+    let claim = include_str!("../../../book/src/examples/wide-offset-claim.sigmal");
+    let src = include_bytes!("../../../book/src/examples/wide-offset-proof.sigmal");
+    let mut producer = Compiler::new();
+    producer.add_unit("claim", claim.as_bytes()).unwrap();
+    let package = producer.check(src).unwrap().into_proof_package().unwrap();
+    Compiler::new().replay(&package, claim.as_bytes()).unwrap();
+
+    let mut p = decode(&package).unwrap();
+    let wrong = claim.replace("_0002;", "_0003;");
+    reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
+    // Alter the step in the evidence alone. Its innermost argument is
+    // the recursive answer (slot 0), next to the predecessor (slot 1).
+    let body = &[7, 2, 0, 1, 2, 2, 5, 0, 1, 2, 2];
+    let next = |x| app(ctor("S"), x);
+    assert_eq!(*edit(&mut p, body), next(next(next(var(0)))));
+    for changed in [next(next(var(0))), next(next(next(var(1))))] {
+        *edit(&mut p, body) = changed;
+        reject(&p, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+    }
+}
+
+#[test]
 fn levels_and_natural_keys_keep_every_bit() {
     round_trip("$ { 18446744073709551615 }", "$ { 18446744073709551616 }");
     round_trip(

@@ -10,7 +10,8 @@ const SOURCE: &str = include_str!("../../book/src/examples/low-bits.sigmal");
 
 #[test]
 fn reference_recursors_agree_on_both_sides_of_wraparound() {
-    // Check a second copy as user code. Only the profile's own slots are accelerated.
+    // A separate copy shares the doubling rule but computes the residue
+    // by following the constructors instead of using the profile shortcut.
     for k in 1..=4 {
         let bound = 1 << k;
         let mut src = format!(

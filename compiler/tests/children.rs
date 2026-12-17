@@ -80,10 +80,10 @@ fn sharing_an_action_still_runs_every_requested_call() {
 #[test]
 fn an_unused_answer_between_live_ones_keeps_its_place() {
     let src = r"N = .std.core.Nat;
-        count = \ (n : N) -> N = ^ n { Zero => 0; S(k) => N.S (count k); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
         T = #{ Tip(n : N); Fork(a : T)(f : N -> T)(b : T)(p : &{ t : T; }); };
         read = \ (t : T) -> N -> N = ^ t {
-            Tip(n) => \ (x : N) -> N = count n;
+            Tip(n) => \ (x : N) -> N = count n 0;
             Fork(a, f, b, p) => \ (x : N) -> N = ^ x {
                 Zero => read a x;
                 S(i) => read b i;
@@ -126,10 +126,10 @@ fn a_branch_reads_only_the_needed_recursive_field() {
 #[test]
 fn function_arguments_follow_selected_leaves_through_nested_records() {
     let src = r"N = .std.core.Nat;
-        count = \ (n : N) -> N = ^ n { Zero => 0; S(i) => N.S (count i); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
         T = #{ Tip(n : N); Join(f : N -> &{ a : T; b : N -> &{ fail : T; ok : T; }; }); };
         read = \ (t : T) -> N = ^ t {
-            Tip(n) => count n;
+            Tip(n) => count n 0;
             Join(f) => read ((f 1).b 7).ok;
         };
         big = T.Tip 0x1_0000_0000_0000_0000;
@@ -157,13 +157,13 @@ fn a_reused_arm_takes_the_current_child_at_each_index() {
             Leaf : \ (i : N) -> N -> T i;
             Fork : \ (k : N) -> &{ left : T k; right : T (N.S k); } -> T (N.S k);
         };
-        count = \ (n : N) -> N = ^ n { Zero => 0; S(i) => N.S (count i); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
         make = \ (i : N) -> T i = ^ i {
             Zero => T.Leaf 0 7;
             S(k) => T.Fork k (&{ left = make k; right = T.Leaf (N.S k) 0x1_0000_0000_0000_0000; });
         };
         read = \ (i : N) (t : T i) -> N = ^ t {
-            Leaf(_, n) => count n;
+            Leaf(_, n) => count n 0;
             Fork(k, p) => N.S (read k p.left);
         };
         read 512 (make 512)";

@@ -114,7 +114,7 @@ impl Nat {
             return Ok(Self::Small(next));
         }
         let mut bytes = self.copy(k)?;
-        mul_add(&mut bytes, 1, 1);
+        mul_add(&mut bytes, 1, &[1]);
         Ok(Self::from_bytes(bytes))
     }
 
@@ -163,18 +163,26 @@ impl Nat {
         for chunk in digits.as_bytes().chunks(block) {
             k.spend(bytes.len().max(1))?;
             let part = u32::from_str_radix(core::str::from_utf8(chunk).unwrap(), radix).unwrap();
-            mul_add(&mut bytes, radix.pow(chunk.len() as u32), part);
+            mul_add(
+                &mut bytes,
+                radix.pow(chunk.len() as u32),
+                &part.to_le_bytes(),
+            );
         }
         scale(k, &mut bytes, 10, power)?;
         Ok(Self::from_bytes(bytes))
     }
 
-    pub(super) fn twice(&self, k: &mut Kernel) -> Result<Self> {
-        if let Some(n) = self.as_u128().and_then(|n| n.checked_mul(2)) {
-            return Ok(Self::Small(n));
+    pub(super) fn advance(&self, k: &mut Kernel, stride: u32, start: &Self) -> Result<Self> {
+        if let (Self::Small(n), Self::Small(base)) = (self, start)
+            && let Some(value) = n
+                .checked_mul(stride.into())
+                .and_then(|x| x.checked_add(*base))
+        {
+            return Ok(Self::Small(value));
         }
         let mut bytes = self.copy(k)?;
-        mul_add(&mut bytes, 2, 0);
+        mul_add(&mut bytes, stride, &start.copy(k)?);
         Ok(Self::from_bytes(bytes))
     }
 
@@ -299,10 +307,14 @@ fn halve(x: &mut Vec<u8>) {
     trim(x);
 }
 
-fn mul_add(x: &mut Vec<u8>, factor: u32, add: u32) {
-    let mut carry = u64::from(add);
-    for byte in x.iter_mut() {
-        let n = u64::from(*byte) * u64::from(factor) + carry;
+// x = factor * x + add, least significant byte first. The carry never
+// exceeds factor, even with a full byte of the addend at every position.
+fn mul_add(x: &mut Vec<u8>, factor: u32, add: &[u8]) {
+    x.resize(x.len().max(add.len()), 0);
+    let mut carry = 0;
+    for (i, byte) in x.iter_mut().enumerate() {
+        let extra = add.get(i).copied().unwrap_or(0);
+        let n = u64::from(*byte) * u64::from(factor) + u64::from(extra) + carry;
         *byte = n as u8;
         carry = n >> 8;
     }
@@ -310,6 +322,7 @@ fn mul_add(x: &mut Vec<u8>, factor: u32, add: u32) {
         x.push(carry as u8);
         carry >>= 8;
     }
+    trim(x);
 }
 
 fn scale(k: &mut Kernel, bytes: &mut Vec<u8>, factor: u32, mut power: u64) -> Result<()> {
@@ -327,7 +340,7 @@ fn scale(k: &mut Kernel, bytes: &mut Vec<u8>, factor: u32, mut power: u64) -> Re
     while power != 0 {
         k.spend(bytes.len().max(1))?;
         let step = power.min(block);
-        mul_add(bytes, factor.pow(step as u32), 0);
+        mul_add(bytes, factor.pow(step as u32), &[]);
         power -= step;
     }
     Ok(())
@@ -371,10 +384,34 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_stride_carries_across_the_inline_boundary() {
+        let mut k = Kernel::new(Limits::default()).unwrap();
+        for width in [128, 136, 1024] {
+            let ones = Nat::from_bytes(vec![255; width / 8]);
+            // (2^32 - 1) * x + x = x shifted left by four bytes.
+            let mut expected = vec![0; 4];
+            expected.extend(ones.to_bytes());
+            assert_eq!(
+                ones.advance(&mut k, u32::MAX, &ones).unwrap().to_bytes(),
+                expected
+            );
+            for (count, base) in [(&ones, &Nat::Small(1)), (&Nat::Small(1), &ones)] {
+                assert_eq!(count.advance(&mut k, 1, base).unwrap(), power(width));
+            }
+        }
+        let wide = power(1024);
+        for (count, base) in [(&wide, &Nat::Small(1)), (&Nat::Small(1), &wide)] {
+            k.remaining = 128;
+            let err = count.advance(&mut k, 1, base).unwrap_err();
+            assert_eq!(err.kind, crate::ErrorKind::Limit);
+        }
+    }
+
+    #[test]
     fn wide_gcd_preserves_the_common_power_of_two() {
         let mut k = Kernel::new(Limits::default()).unwrap();
         let mut triple = power(128).to_bytes();
-        mul_add(&mut triple, 3, 0);
+        mul_add(&mut triple, 3, &[]);
         for (x, y, answer) in [
             (power(128), Nat::Small(0), power(128)),
             (power(200), power(130), power(130)),

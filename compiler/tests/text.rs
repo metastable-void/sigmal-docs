@@ -226,10 +226,14 @@ fn literal_projection_and_user_recursion_respect_the_budget() {
         c.check(format!("{user}4").as_bytes()).unwrap().as_nat(),
         Some(7)
     );
+    let large = format!("{user}0x10ffff");
+    assert_eq!(c.check(large.as_bytes()).unwrap().as_nat(), Some(0x110002));
+    let countdown = large.replace(
+        "Nat.S (distance limit i)",
+        "^ distance limit i { Zero => 0; S(p) => p; }",
+    );
     assert_eq!(
-        c.check(format!("{user}0x10ffff").as_bytes())
-            .unwrap_err()
-            .kind,
+        c.check(countdown.as_bytes()).unwrap_err().kind,
         ErrorKind::Limit
     );
 }
