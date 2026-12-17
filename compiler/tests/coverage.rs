@@ -2,7 +2,9 @@
 use sigmal::{Compiler, ErrorKind};
 
 const LOOKUP: &str = concat!(
-    "Nat = .std.core.Nat;\n",
+    "Nat = .std.core.Nat; &{ Fin; } = {\n",
+    include_str!("../../book/src/examples/sequence-types.sigmal"),
+    "};\n",
     include_str!("../../book/src/examples/vector-lookup.sigmal")
 );
 const PROOF: &str = include_str!("../../book/src/examples/vector-lookup-proof.sigmal");

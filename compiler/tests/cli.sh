@@ -16,6 +16,11 @@ test ! -s "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
 test ! -s "$tmp/err"
 
+"$cli" check < book/src/examples/byte-string-proof.sigmal
+"$cli" check < book/src/examples/byte-tag.sigmal
+"$cli" ir answer 0 < book/src/examples/byte-packet.sigmal > "$tmp/packet-answer.ll"
+cmp "$tmp/out" "$tmp/packet-answer.ll"
+
 pair=book/src/examples/add-pair.sigmal
 "$cli" ir addPair 'U16,U8,U8->U16' < "$pair" > "$tmp/out"
 grep -Fq 'define zeroext i16 @addPair(i16 zeroext %arg0, i8 zeroext %arg1, i8 zeroext %arg2)' "$tmp/out"

@@ -4,7 +4,10 @@
 use super::*;
 
 pub(super) fn constructor_head(k: &mut Kernel, value: Id) -> Result<bool> {
-    if matches!(k.get(value), Node::Natural(_) | Node::Next(_)) {
+    if matches!(
+        k.get(value),
+        Node::Natural(_) | Node::Next(_) | Node::Literal(Literal::Bytes(_))
+    ) {
         return Ok(true);
     }
     let (head, _) = k.spine(value)?;
@@ -124,6 +127,38 @@ impl Comparison {
         Ok((from, to))
     }
 
+    // Project the same key on both generic paths. In a dependent row
+    // the second path may give the field a different type.
+    pub(super) fn project(
+        &self,
+        k: &mut Kernel,
+        row: &[Field],
+        key: &Symbol,
+        a: Id,
+        b: Id,
+    ) -> Result<Self> {
+        let ty = k.field_type(row, self.from, key, 0)?;
+        let from = k.project(self.from, key)?;
+        let (to, other_ty) = if self.from == self.to {
+            (from, None)
+        } else {
+            let other = k.field_type(row, self.to, key, 0)?;
+            (
+                k.project(self.to, key)?,
+                (!k.equal(ty, other, 0)?).then_some(other),
+            )
+        };
+        Ok(Self {
+            ty,
+            other_ty,
+            a,
+            b,
+            from,
+            to,
+            nested: true,
+        })
+    }
+
     pub(super) fn descend(
         &self,
         k: &mut Kernel,
@@ -204,26 +239,8 @@ impl Comparison {
             if left[i] == right[i] {
                 continue;
             }
-            let ty = k.field_type(&row, from, &field.name, 0)?;
-            let a = k.project(from, &field.name)?;
-            let (b, other_ty) = if from == to {
-                (a, None)
-            } else {
-                let other = k.field_type(&row, to, &field.name, 0)?;
-                (
-                    k.project(to, &field.name)?,
-                    (!k.equal(ty, other, 0)?).then_some(other),
-                )
-            };
-            work.push(Self {
-                ty,
-                other_ty,
-                a: left[i],
-                b: right[i],
-                from: a,
-                to: b,
-                depth: self.depth + 1,
-            });
+            let paths = Self { from, to, ..*self };
+            work.push(paths.project(k, &row, &field.name, left[i], right[i])?);
         }
         Ok(None)
     }

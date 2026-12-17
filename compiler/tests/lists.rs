@@ -4,7 +4,9 @@ use sigmal::{Compiler, ErrorKind};
 const LAWS: &str = include_str!("../../book/src/examples/list-proof.sigmal");
 const ADD: &str = include_str!("../../book/src/examples/list-add-two.sigmal");
 const LISTS: &str = concat!(
-    "&{ Nat; Vec; } = .std.core;\n",
+    "&{ Nat; Vec; } = .std.core; &{ List; } = {\n",
+    include_str!("../../book/src/examples/sequence-types.sigmal"),
+    "};\n",
     include_str!("../../book/src/examples/list.sigmal")
 );
 

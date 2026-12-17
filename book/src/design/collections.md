@@ -12,7 +12,7 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 
 `List.Nil Nat` and `Vec.Nil Nat` give empty sequences at different types. In a match, the scrutinee's family determines which `Nil` the pattern selects. [Constructor lookup](core/matches.md#referring-to-constructors)
 
-`ByteString` holds immutable bytes of any finite length. A function taking `ByteString` accepts both `b"A"` and `b"AB"`. A caller that needs the length in the type can explicitly obtain a `Vec U8 n` at the string’s length `n`. A `Slice U8` carries a borrow of storage, with the corresponding lifetime obligations. [Literal types](core/source-literals.md#literal-contents)
+`ByteString` holds immutable bytes of any finite length. A function taking `ByteString` accepts both `b"A"` and `b"AB"`. A caller that needs the length in the type can [convert the string](#converting-a-byte-string-to-a-vector) to a `Vec U8 n` at the string’s length `n`. A `Slice U8` carries a borrow of storage, with the corresponding lifetime obligations. [Literal types](core/source-literals.md#literal-contents)
 
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
@@ -21,7 +21,8 @@ The inductive types support pattern matching and proof by induction. Their const
 Use `List A` when the length can vary and `Vec A n` when the caller needs a particular length. In the reference compiler, `.std.core` supplies both types, `Option`, and a record named `list`. The [list definitions](../examples/list.sigmal) take element types in `$ { 0 }`.
 
 ```sigmal
-{{#include ../examples/list.sigmal:2:11}}
+{{#include ../examples/sequence-types.sigmal:7:10}}
+{{#include ../examples/list.sigmal:2:7}}
 ```
 
 For instance, `list.head Nat (List.Nil Nat)` returns `Option.None Nat`. A caller with a nonempty vector can instead [select the first element](#indexing-a-vector-with-a-bounded-natural) using its length.
@@ -29,7 +30,7 @@ For instance, `list.head Nat (List.Nil Nat)` returns `Option.None Nat`. A caller
 `list.toVec A xs` has type `Vec A (list.length A xs)` even when the caller knows nothing about `xs`. The recursive helper `pack` computes the length and the vector together. In the `Cons` arm, `rest.n` is exactly the length that `Vec.Cons` requires for `rest.items`. The helper and its result type stay private.
 
 ```sigmal
-{{#include ../examples/list.sigmal:14:27}}
+{{#include ../examples/list.sigmal:10:23}}
 ```
 
 The [round-trip proofs](../examples/list-proof.sigmal) show that both conversions preserve the elements in order. In `back`, the checker infers the [length of the intermediate vector](running-compiler.md#inferring-a-length-chosen-at-runtime) from the result type of `toVec`. The proof for a list applies `List.Cons A x` to both sides of the induction hypothesis for the tail.
@@ -39,6 +40,24 @@ The [round-trip proofs](../examples/list-proof.sigmal) show that both conversion
 ```
 
 For a vector `xs : Vec A n`, converting to a list and back gives a vector whose length is `list.length A (list.fromVec A n xs)`. With `xs` still unknown, that expression need not reduce to `n`. The proof packages each vector with its length and proves equality of the two packages. It can then prepend the same element to both, with the right length on each side. [Running the proofs](running-compiler.md#converting-between-lists-and-vectors)
+
+## Converting a byte string to a vector
+
+In the reference compiler, `bytes.length s` counts the octets in `s : ByteString`. The result of `bytes.toVec s` has type `Vec U8 (bytes.length s)`. Both operations belong to `.std.core.bytes`. A zero byte counts as one element, even at the start of the string.
+
+```sigmal
+{{#include ../examples/byte-packet.sigmal}}
+```
+
+The packet contains 0, 42 and 255. The index `second : Fin 3` selects 42. The annotation `Vec U8 3` checks because the string has exactly three octets. Removing one byte makes that annotation fail. The [compiler example](running-compiler.md#reading-a-byte-string-as-a-vector) also selects between two strings of different lengths at runtime.
+
+The [standard declaration](../examples/sequence-types.sigmal) gives `ByteString` one field, `octets : List (Fin 256)`. The [conversion](../examples/byte-string.sigmal) first turns that list into a vector, then changes the element type while keeping the length. The helper `low` counts `Next` constructors using byte addition. Each closed position in `Fin 256` has at most 255 such constructors, so the result fits in `U8`.
+
+```sigmal
+{{#include ../examples/byte-string.sigmal:4:16}}
+```
+
+The [proof](../examples/byte-string-proof.sigmal) checks the empty string and the one-byte string containing zero against their constructors. For an arbitrary octet `x` and tail `xs`, converting the longer string gives `Vec.Cons` with the converted head, the length of the tail and its converted elements. The entire operation is pure. Passing the bytes to a target that expects a [borrowed slice](ffi.md#exporting-a-checksum) still requires a storage grant.
 
 ## Searching a list by a symbol value
 
@@ -57,18 +76,18 @@ For example, let text keys carry natural numbers and numeric keys carry Booleans
 `Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its nominal declaration at the defining site. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:13:16}}
+{{#include ../examples/sequence-types.sigmal:3:6}}
 ```
 
 A total lookup on a pure vector returns a function that accepts an index at that vector’s length. `At` names the motive of the outer match.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:18:25}}
+{{#include ../examples/vector-lookup.sigmal:14:21}}
 ```
 
 The `Next` arm can discard its first field. Matching the constructor’s bound against `S k` gives `prev : Fin k`, which fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/indexed-elimination.md#looking-up-an-element-at-a-finite-index)
 
-The [reference compiler](running-compiler.md#looking-up-a-vector-element) checks the two lookup equations and compiles a choice between two machine words. The compiler checks [the definitions](../examples/vector-lookup.sigmal) once per request. The proof and the caller both use `.std.core.Fin` and `.std.core.Vec`.
+The [reference compiler](running-compiler.md#looking-up-a-vector-element) checks the two lookup equations and compiles a choice between two machine words. The compiler checks [the index type](../examples/sequence-types.sigmal) and [the lookup function](../examples/vector-lookup.sigmal) once per request that uses them. The proof and the caller both use `.std.core.Fin` and `.std.core.Vec`.
 
 Consider a two-element table containing `17` and `42` in that order. Checking the natural number 2 against the bound fails. Deliberately taking the low bit of `2 : Int` instead supplies position zero and selects `17`. Taking the low bit of −1 supplies position one and selects `42`. The same `Fin 2` can select a position in any other two-element table. [Low-bit extraction](core/numbers.md#extracting-a-chosen-number-of-bits)
 
@@ -87,7 +106,7 @@ A caller with `requested : Nat` can check it before indexing. In this example `c
 The [reference implementation](running-compiler.md#checking-a-position-before-lookup) recurses on the bound. Every branch returns a function of the requested position. Here `S` names `Nat.S`.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:27:42}}
+{{#include ../examples/vector-lookup.sigmal:23:38}}
 ```
 
 The [Sigmal proofs](../examples/vector-lookup-proof.sigmal) count the `Next` constructors in a position to recover its numeric value. Induction on the position shows that checking this number returns the original position. A second induction, on the bound, shows that a request at or beyond the end gives `Err BoundsError.OutOfBounds`. [Check both proofs](running-compiler.md#checking-a-position-before-lookup)

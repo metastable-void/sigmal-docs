@@ -80,6 +80,18 @@ The record needs a well-typed fallback at every index. Suppose `Tag n` stores a 
 
 If a Boolean field determines the type of another field, the checker [eliminates the tag](#eliminating-at-two-dependent-indices) before testing the payload. For example, it can distinguish `1` from `2` in a branch where the payload type reduces to `Nat`. Two paths to a [repeated index](#when-a-constructor-repeats-an-index) can select a payload type through different projections of the tag. Each case expression inspects its own tag. Both use the same result type and fallback. The resulting observations must agree by conversion on the constructor side of the equation.
 
+### Comparing indices through a record field
+
+A nominal record has one constructor. To tell two values of that type apart, the checker can examine the constructor’s payload. In this example `Blank` requires an empty byte string and `Nul` requires a string containing one zero.
+
+```sigmal
+{{#include ../../examples/byte-tag.sigmal}}
+```
+
+Suppose `Blank` could produce the input to `get`. The branch would have an equality between `b"\0"` and `b""`. Matching `Wrap` and projecting `octets` would give an equality between a `Cons` and a `Nil` in the same list family. A case expression that distinguishes these two constructors gives the contradiction. The compiler checks this proof before it accepts the missing arm. If `Blank` instead requires `b"\x00"`, both arms are possible.
+
+The projection uses the field key on each side. When a field type refers to earlier fields, the checker computes its type along each path. The observations must agree in type or the checker needs a separate justification for comparing them, such as [eliminating a Boolean tag](#eliminating-at-two-dependent-indices). [Byte string expansion](kernel-literals.md#replaying-text-and-byte-strings)
+
 ### Transporting the remaining fields together
 
 The reference compiler uses the same eliminators with the equality oriented from the requested index to the constructor index. For `tailOf`, its motive is `Q i ys = Eq Nat (S n) i -> Vec A n`. In the `Nil` branch the discriminator now returns `Unit` at a successor and `Empty` at zero.

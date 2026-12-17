@@ -1,0 +1,7 @@
+&{ ByteString; Nat; } = .std.core;
+Tag = \ (s : ByteString) -> $ { 0 } = #{
+    Blank : Tag b"";
+    Nul : Tag b"\0";
+};
+get = \ (x : Tag b"\0") -> Nat = ^ x { Nul => 42; };
+get Tag.Nul

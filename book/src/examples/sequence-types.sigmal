@@ -1,0 +1,13 @@
+:: This profile source receives Nat in its checking scope.
+S = Nat.S;
+Fin = \ (n : Nat) -> $ { 0 } = #@{} {
+    First : \ (k : Nat) -> Fin (S k);
+    Next : \ (k : Nat) -> Fin k -> Fin (S k);
+};
+List = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
+    Nil;
+    Cons(x : A)(xs : List A);
+};
+ByteString = &@{} { octets : List (Fin 256); };
+
+&{ Fin = Fin; List = List; ByteString = ByteString; }

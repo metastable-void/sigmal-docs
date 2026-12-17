@@ -1,0 +1,6 @@
+&{ Vec; Fin; bytes; lookup; } = .std.core;
+&{ U8; widen; } = .machine;
+
+packet : Vec U8 3 = bytes.toVec b"\0\x2a\xff";
+second = Fin.Next 2 (Fin.First 1);
+widen (lookup U8 _ packet second)

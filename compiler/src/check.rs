@@ -2,6 +2,7 @@
 mod accessibility;
 mod block;
 mod cases;
+mod collections;
 mod defaults;
 mod family;
 mod functions;
@@ -43,6 +44,8 @@ struct Checker<'a> {
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
     foundation: Option<Vec<(Symbol, Item)>>,
+    sequences: Option<Item>,
+    byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
     int: Option<Id>,
     rat: Option<(Id, Item)>,
@@ -71,6 +74,8 @@ impl<'a> Checker<'a> {
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
             foundation: None,
+            sequences: None,
+            byte_vector: None,
             coverage_library: None,
             int: None,
             rat: None,
@@ -92,11 +97,11 @@ impl<'a> Checker<'a> {
         self.term(&body, &mut Env::default(), None, depth)
     }
 
-    // A request for a prelude name needs no collection or recursion code.
-    // The complete .std.core record reuses exactly these checked fields.
+    // The prelude and the full .std.core record share the same carriers.
     fn foundation(&mut self) -> Result<&[(Symbol, Item)]> {
         if self.foundation.is_none() {
             let (int, rat) = self.ensure_numbers()?;
+            let byte_string = self.byte_string_type()?;
             let mut fields = Vec::new();
             for (name, value) in [
                 ("Nat", NAT),
@@ -106,7 +111,7 @@ impl<'a> Checker<'a> {
                 ("Bool", BOOL),
                 ("Sym", SYM),
                 ("Text", TEXT),
-                ("ByteString", BYTE_STRING),
+                ("ByteString", byte_string),
                 ("CString", C_STRING),
             ] {
                 fields.push((name.into(), Item { value, ty: TYPE }));
@@ -150,36 +155,8 @@ impl<'a> Checker<'a> {
                 let (acc, rec) = self.accessibility().map_err(numeral::profile_error)?;
                 fields.push(("Acc".into(), acc));
                 fields.push(("wfRec".into(), rec));
-                // Check the collection declarations once so all consumers
-                // in this request see the same nominal families.
-                let mut exports = Env::default();
-                exports.names.insert(
-                    "Nat".into(),
-                    Item {
-                        value: NAT,
-                        ty: TYPE,
-                    },
-                );
-                for source in [
-                    include_str!("../../book/src/examples/vector-lookup.sigmal"),
-                    include_str!("../../book/src/examples/list.sigmal"),
-                ] {
-                    let collection = parser::parse(source)
-                        .and_then(|source| self.term(&source, &mut exports, None, 0))
-                        .map_err(numeral::profile_error)?;
-                    let Node::Row(row) = self.kernel.get(collection.ty).clone() else {
-                        return Err(Diagnostic::new(0..0, "expected collection exports"));
-                    };
-                    // Import the checked Vec into the list definitions so
-                    // conversions preserve the family's original brand.
-                    for field in row {
-                        let item = self
-                            .field(collection, &field.name)
-                            .map_err(numeral::profile_error)?;
-                        bind_field(&mut exports, &field.name, item);
-                        fields.push((field.name, item));
-                    }
-                }
+                self.collections(&mut fields)
+                    .map_err(numeral::profile_error)?;
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?
             }
@@ -367,7 +344,7 @@ impl<'a> Checker<'a> {
                 value: self.kernel.put(Node::Literal(literal.clone()))?,
                 ty: match literal {
                     Literal::Text(_) => TEXT,
-                    Literal::Bytes(_) => BYTE_STRING,
+                    Literal::Bytes(_) => self.byte_string_type()?,
                     Literal::CString(_) => C_STRING,
                 },
             }),
@@ -566,9 +543,19 @@ impl<'a> Checker<'a> {
             }
         }
         let x = self.argument(operand, env, domain, d)?.value;
+        self.apply_argument(f.value, var, result, x)
+    }
+
+    fn apply_argument(&mut self, f: Id, var: Id, result: Id, arg: Id) -> Result<Item> {
+        if let Some(bytes) = self.byte_vector
+            && let Node::Literal(Literal::Bytes(xs)) = self.kernel.get(arg)
+            && let Some(item) = bytes.evaluate(self.kernel, f, arg, xs.len())?
+        {
+            return Ok(item);
+        }
         Ok(Item {
-            value: self.kernel.apply(f.value, x, 0)?,
-            ty: self.kernel.replace(result, var, x, 0)?,
+            value: self.kernel.apply(f, arg, 0)?,
+            ty: self.kernel.replace(result, var, arg, 0)?,
         })
     }
 

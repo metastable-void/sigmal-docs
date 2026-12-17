@@ -1,0 +1,14 @@
+&{ ByteString; bytes; list; } = .std.core;
+&{ U8; U32; eqWord; widen; } = .machine;
+
+\ (flag : U32) -> U32 = {
+    s : ByteString = ^ eqWord flag 0 {
+        True => b"\xff\0\x11";
+        False => b"";
+    };
+    v = bytes.toVec s;
+    ^ list.head U8 (list.fromVec U8 _ v) {
+        Some(x) => widen x;
+        None => 42;
+    }
+}

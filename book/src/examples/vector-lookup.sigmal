@@ -1,4 +1,4 @@
-:: This profile source receives Nat in its checking scope.
+:: This profile source receives Nat and Fin in its checking scope.
 S = Nat.S;
 Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } = #@{} {
     Ok(value : A);
@@ -9,10 +9,6 @@ BoundsError = #@{} { OutOfBounds; };
 Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #@{} {
     Nil : Vec A 0;
     Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
-};
-Fin = \ (n : Nat) -> $ { 0 } = #@{} {
-    First : \ (k : Nat) -> Fin (S k);
-    Next : \ (k : Nat) -> Fin k -> Fin (S k);
 };
 
 At = \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) -> $ { 0 } = Fin n -> A;

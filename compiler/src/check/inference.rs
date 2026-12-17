@@ -218,10 +218,7 @@ impl<'a> Call<'a> {
                 });
                 var
             };
-            f = Item {
-                value: c.kernel.apply(f.value, value, 0)?,
-                ty: c.kernel.replace(result, var, value, 0)?,
-            };
+            f = c.apply_argument(f.value, var, result, value)?;
         }
         Ok(f)
     }
@@ -521,7 +518,7 @@ fn candidate_type(
         }
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {
-            Literal::Bytes(_) => BYTE_STRING,
+            Literal::Bytes(_) => k.byte_string_type()?,
             Literal::Text(_) => TEXT,
             Literal::CString(_) => C_STRING,
         },
@@ -569,25 +566,47 @@ fn candidate_type(
         }
         Node::Family(ref def) => def.head_type,
         Node::Constructor(f, i) => k.constructor(f, i, &[])?.ty,
-        Node::App(f, x) => {
-            let Some(ty) = candidate_type(k, env, f, local, d)? else {
-                return Ok(None);
-            };
-            let Node::Pi {
-                var,
-                domain,
-                result,
-            } = *k.get(ty)
-            else {
-                return Ok(None);
-            };
-            let Some(got) = candidate_type(k, env, x, local, d)? else {
-                return Ok(None);
-            };
-            if !k.equal(got, domain, 0)? {
-                return Ok(None);
+        Node::App(..) => {
+            let (head, args) = k.spine(term)?;
+            let constructor = matches!(k.get(head), Node::Constructor(..));
+            // A constructor payload was checked against its declared domain.
+            // Records and lambdas need not have independent inferred types.
+            // Check scope over the whole payload before using that domain.
+            if constructor {
+                for &var in k.free_variables(term)? {
+                    if !local
+                        .iter()
+                        .chain(&env.binders)
+                        .chain(env.names.values())
+                        .any(|item| item.value == var)
+                    {
+                        return Ok(None);
+                    }
+                }
             }
-            k.replace(result, var, x, 0)?
+            let Some(mut ty) = candidate_type(k, env, head, local, d)? else {
+                return Ok(None);
+            };
+            for arg in args {
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *k.get(ty)
+                else {
+                    return Ok(None);
+                };
+                if !constructor {
+                    let Some(got) = candidate_type(k, env, arg, local, d)? else {
+                        return Ok(None);
+                    };
+                    if !k.equal(got, domain, 0)? {
+                        return Ok(None);
+                    }
+                }
+                ty = k.replace(result, var, arg, 0)?;
+            }
+            ty
         }
         Node::Pi {
             var,

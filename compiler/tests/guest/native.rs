@@ -237,6 +237,14 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn choose_byte(elf: &[u8]) {
+    type Choose = unsafe extern "C" fn(u32) -> u32;
+    let choose: Choose = unsafe { transmute(runtime::install(19, code(elf, b"chooseByte\0"))) };
+    for (flag, expected) in [(0, 255), (1, 42), (u32::MAX, 42)] {
+        assert_eq!(unsafe { choose(flag) }, expected);
+    }
+}
+
 pub unsafe fn read_at(elf: &[u8]) {
     type ReadAt = unsafe extern "C" fn(u32, u32, u32, u32) -> u32;
     let read: ReadAt = unsafe { transmute(runtime::install(15, code(elf, b"readWordAt\0"))) };

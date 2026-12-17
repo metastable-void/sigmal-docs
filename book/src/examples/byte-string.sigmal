@@ -1,0 +1,20 @@
+:: This profile source receives Nat, Fin, Vec, list and ByteString.
+&{ U8; wrapAdd8; } = .machine;
+
+low = \ (n : Nat) (i : Fin n) -> U8 = ^ i {
+    First(_) => 0;
+    Next(k, j) => wrapAdd8 (low k j) 1;
+};
+Octet = Fin 256;
+words = \ (n : Nat) (xs : Vec Octet n) -> Vec U8 n = ^ xs {
+    Nil => Vec.Nil U8;
+    Cons(k, x, tail) => Vec.Cons U8 k (low 256 x) (words k tail);
+};
+
+length = \ (s : ByteString) -> Nat = list.length Octet s.octets;
+toVec = \ (s : ByteString) -> Vec U8 (length s) =
+    words (length s) (list.toVec Octet s.octets);
+
+&{
+    bytes = &{ length = length; toVec = toVec; };
+}

@@ -1,8 +1,4 @@
-:: This profile source receives the standard Nat and Vec in scope.
-List = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
-    Nil;
-    Cons(x : A)(xs : List A);
-};
+:: This profile source receives the standard Nat, Vec and List in scope.
 Option = \ (A : $ { 0 }) -> $ { 0 } = #@{} { None; Some(x : A); };
 
 head = \ (A : $ { 0 }) (xs : List A) -> Option A = ^ xs {

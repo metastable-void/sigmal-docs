@@ -239,7 +239,7 @@ impl Checker<'_> {
             if !self.kernel.mentions(value, var)? {
                 scope.lookup_indices.push((var, value));
             }
-            let Some(key) = self.resolved_symbol(value) else {
+            let Some(key) = self.resolved_symbol(value)? else {
                 continue;
             };
             if keys.get(&var).is_some_and(|old| *old != key) {

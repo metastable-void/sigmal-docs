@@ -206,7 +206,7 @@ struct Comparison {
     b: Id,
     from: Id,
     to: Id,
-    depth: usize,
+    nested: bool,
 }
 
 impl Comparison {
@@ -256,21 +256,29 @@ impl Indices {
                 b,
                 from: value,
                 to: value,
-                depth: 0,
+                nested: false,
             });
         }
         while let Some(mut pair) = work.pop() {
-            k.step(pair.depth)?;
+            // A projection adds work to the queue without growing the call stack.
+            k.spend(1)?;
             // A supplied arm with a closed literal index cannot refine a
             // field here. Avoid walking large numerals in complete matches.
-            if !required && matches!(k.get(pair.b), Node::Natural(_) | Node::Constructor(BOOL, _)) {
+            if !required
+                && matches!(
+                    k.get(pair.b),
+                    Node::Natural(_)
+                        | Node::Constructor(BOOL, _)
+                        | Node::Literal(Literal::Bytes(_))
+                )
+            {
                 continue;
             }
             // Save the dependent projection before a Boolean observation
             // replaces its carrier with one particular branch.
             if pair.from == pair.to
                 && matches!(k.get(pair.b), Node::Var)
-                && (pair.depth != 0 || pair.ty != NAT || exposed(k, pair.a).is_some())
+                && (pair.nested || pair.ty != NAT || exposed(k, pair.a).is_some())
             {
                 candidates.push(pair);
             }
@@ -283,13 +291,7 @@ impl Indices {
                 candidates.push(pair);
             }
             let Comparison {
-                ty,
-                a,
-                b,
-                from,
-                to,
-                depth,
-                ..
+                ty, a, b, from, to, ..
             } = pair;
             if matches!(ty, NAT | BOOL)
                 && let Some(high) = mismatch(k, a, b)
@@ -306,6 +308,21 @@ impl Indices {
                 && let Some(later) = Later::find(&pair, k)?
             {
                 return Ok(Rule::Clash(Clash::Later(later)));
+            }
+            if required
+                && let Node::Row(row) = k.get(ty)
+                && matches!(k.get(a), Node::Record(_))
+                && matches!(k.get(b), Node::Record(_))
+            {
+                let row = row.clone();
+                for field in row.iter().rev() {
+                    let x = k.project(a, &field.name)?;
+                    let y = k.project(b, &field.name)?;
+                    if x != y {
+                        work.push(pair.project(k, &row, &field.name, x, y)?);
+                    }
+                }
+                continue;
             }
             if constructor_head(k, b)? {
                 if !matches!(ty, NAT | BOOL)
@@ -330,7 +347,7 @@ impl Indices {
                             b: a,
                             from: other.from,
                             to: from,
-                            depth: depth.max(other.depth) + 1,
+                            nested: true,
                         });
                     }
                 }

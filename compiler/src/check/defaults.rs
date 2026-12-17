@@ -112,7 +112,7 @@ impl Checker<'_> {
             SYM => "Sym",
             TEXT => "Text",
             BYTES => "Bytes",
-            BYTE_STRING => "ByteString",
+            _ if Some(ty) == self.kernel.bytes.as_ref().map(|b| b.ty) => "ByteString",
             C_STRING => "CString",
             _ if Some(ty) == self.int => "Int",
             _ if Some(ty) == self.rat.map(|r| r.0) => "Rat",

@@ -189,6 +189,25 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     write(0xe9, b"Runtime list selection matched vector lookup\n");
+    compiler.check(example!("byte-string-proof")).unwrap();
+    assert_eq!(
+        compiler.check(example!("byte-tag")).unwrap().as_nat(),
+        Some(42)
+    );
+    let choose = compiler.check(example!("byte-choice")).unwrap();
+    for target in [Target::Wasm32, Target::X86_64] {
+        if target.require_backend().is_err() {
+            continue;
+        }
+        let image = choose.link("chooseByte", 1, target).unwrap();
+        if target == Target::X86_64 {
+            unsafe { native::choose_byte(&image) };
+            write(0x562, &image);
+        } else {
+            write(0x563, &image);
+        }
+    }
+    write(0xe9, b"Byte string proofs checked and chooseByte linked\n");
     let read_at = compiler.check(example!("vector-read-word")).unwrap();
     if Target::X86_64.require_backend().is_ok() {
         let image = read_at.link("readWordAt", 4, Target::X86_64).unwrap();
@@ -547,6 +566,12 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
         .unwrap();
     let good = wide.object("other", 0, target).unwrap();
     assert_eq!(good, provider.object("other", 0, target).unwrap());
+    let packet = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/byte-packet.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(good, packet.object("other", 0, target).unwrap());
     let unrelated = provider.object("unrelated", 0, target).unwrap();
     let binding = binding.with_calls(&[]).unwrap();
     let link = |bytes: Option<&[u8]>| {

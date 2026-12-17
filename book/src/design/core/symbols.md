@@ -378,6 +378,8 @@ The [wrapper check](../../examples/StringKeyWrapper.agda) derives the eliminator
 
 For `s = b"\x00\xff"`, the match hands the record to the branch. Applying the branch and projecting the field leaves the call to `keyFromOctets` on the two-element list. The zero byte stays first. If the checker knows only that `s : ByteString`, the match waits for a constructor. A wrapper with another brand can hold the same record. Passing it to this function fails the type check.
 
+The reference compiler accepts both literal and constructed byte strings as keys. For example, `BytesSym b"\0"` and `BytesSym (ByteString.Wrap (&{ octets = List.Cons (Fin 256) (Fin.First 255) (List.Nil (Fin 256)); }))` select the same field. A concrete prefix with an unknown tail cannot select a field. An unknown octet also leaves the key unresolved, even inside a function that takes `i : Fin 0`. Applying `Next` 256 times to `i` gives a term of type `Fin 256`, but the checker still has no closed byte to use.
+
 The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a resolved declaration site. It checks the adapter with the actual list type and converter in scope. For every finite list, the call after projection is the starting term of the [list proof](#encoding-a-list-of-bytes), with its variable references shifted past the wrapper declarations. The proof assumes that the resolver has already established the site’s identity.
 
 #### From branded text to a key

@@ -31,7 +31,7 @@ impl Checker<'_> {
             return Ok(Symbol::Text(name.clone()));
         }
         let value = self.identity(&key.name, env, depth)?;
-        self.resolved_symbol(value).ok_or_else(|| {
+        self.resolved_symbol(value)?.ok_or_else(|| {
             Diagnostic::new(key.span.clone(), "key must reduce to a concrete symbol")
         })
     }
@@ -67,10 +67,11 @@ impl Checker<'_> {
             .collect()
     }
 
-    pub(super) fn resolved_symbol(&self, value: Id) -> Option<Symbol> {
-        self.kernel
-            .symbol(value)
-            .or_else(|| self.key_refinements.get(&value).cloned())
+    pub(super) fn resolved_symbol(&mut self, value: Id) -> Result<Option<Symbol>> {
+        Ok(self
+            .kernel
+            .symbol(value)?
+            .or_else(|| self.key_refinements.get(&value).cloned()))
     }
 
     // Compare the unapplied declaration. A different family may happen to

@@ -134,6 +134,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=pairwasm,path=$work/guest-pair.wasm" -device isa-debugcon,iobase=0x55f,chardev=pairwasm \
     -chardev "file,id=signedelf,path=$work/guest-sati8.so" -device isa-debugcon,iobase=0x560,chardev=signedelf \
     -chardev "file,id=signedwasm,path=$work/guest-sati8.wasm" -device isa-debugcon,iobase=0x561,chardev=signedwasm \
+    -chardev "file,id=choiceelf,path=$work/guest-choice.so" -device isa-debugcon,iobase=0x562,chardev=choiceelf \
+    -chardev "file,id=choicewasm,path=$work/guest-choice.wasm" -device isa-debugcon,iobase=0x563,chardev=choicewasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -141,6 +143,7 @@ test "$status" -eq 85
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'List and vector round trips and fold order proved' "$work/log"
 grep -Fxq 'Runtime list selection matched vector lookup' "$work/log"
+grep -Fxq 'Byte string proofs checked and chooseByte linked' "$work/log"
 grep -Fxq 'Verified position 2047 at bound 2048' "$work/log"
 grep -Fxq 'Bounded vector lookup proved and both positions checked' "$work/log"
 grep -Fxq 'Typed stack proofs and addTwo checked' "$work/log"
@@ -163,6 +166,8 @@ if [ "$selected" != wasm32 ]; then
     grep -Fxq 'Native satAdd8 matched Rust for all 65536 pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    test "$(wasm-interp "$work/guest-choice.wasm" -r chooseByte -a i32:0)" = 'chooseByte(i32:0) => i32:255'
+    test "$(wasm-interp "$work/guest-choice.wasm" -r chooseByte -a i32:1)" = 'chooseByte(i32:1) => i32:42'
     test "$(wasm-interp "$work/guest-sati8.wasm" -r satAddI8 -a i32:4294967168 -a i32:4294967295)" = 'satAddI8(i32:4294967168, i32:4294967295) => i32:4294967168'
     test "$(wasm-interp "$work/guest-pair.wasm" -r addPair -a i32:65535 -a i32:0 -a i32:1)" = 'addPair(i32:65535, i32:0, i32:1) => i32:1'
     test "$(wasm-interp "$work/guest-byte.wasm" -r satAdd8 -a i32:128 -a i32:128)" = 'satAdd8(i32:128, i32:128) => i32:255'

@@ -2,9 +2,11 @@
 //! Terms and types share the same arena. Each parameter has a unique slot.
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
+mod bytes;
 mod children;
 mod family;
 mod nat;
+pub use bytes::ByteProfile;
 pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
@@ -231,23 +233,22 @@ pub const BOOL: Id = 7;
 pub const NAT: Id = 11;
 pub const SYM: Id = 12;
 pub const TEXT: Id = 13;
-pub const BYTE_STRING: Id = 14;
-pub const C_STRING: Id = 15;
-pub const TEXT_SYM: Id = 16;
-pub const NAT_SYM: Id = 17;
-pub const BYTES_SYM: Id = 18;
-pub const U8: Id = 19;
-pub const BYTES: Id = 20;
-pub const MEMORY: Id = 21;
-pub const FOLD_BYTES: Id = 22;
-pub const FLOAT32: Id = 23;
-pub const FLOAT64: Id = 24;
-pub const U64: Id = 25;
-pub const U16: Id = 26;
-pub const I8: Id = 27;
-pub const I16: Id = 28;
-pub const I32: Id = 29;
-pub const I64: Id = 30;
+pub const C_STRING: Id = 14;
+pub const TEXT_SYM: Id = 15;
+pub const NAT_SYM: Id = 16;
+pub const BYTES_SYM: Id = 17;
+pub const U8: Id = 18;
+pub const BYTES: Id = 19;
+pub const MEMORY: Id = 20;
+pub const FOLD_BYTES: Id = 21;
+pub const FLOAT32: Id = 22;
+pub const FLOAT64: Id = 23;
+pub const U64: Id = 24;
+pub const U16: Id = 25;
+pub const I8: Id = 26;
+pub const I16: Id = 27;
+pub const I32: Id = 28;
+pub const I64: Id = 29;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -270,6 +271,7 @@ pub struct Kernel {
     remaining: usize,
     // Only the closed, checked prelude definition can take this shortcut.
     pub(crate) gcd: Option<Id>,
+    pub(crate) bytes: Option<ByteProfile>,
 }
 
 impl Kernel {
@@ -280,6 +282,7 @@ impl Kernel {
             max_nodes: limits.nodes,
             remaining: limits.steps,
             gcd: None,
+            bytes: None,
         };
         assert_eq!(k.put(Node::Atom)?, U32);
         assert_eq!(k.put(Node::Natural(Nat::Small(0)))?, ZERO);
@@ -317,25 +320,8 @@ impl Kernel {
         })))?;
         assert_eq!(nat, NAT);
         for id in [
-            SYM,
-            TEXT,
-            BYTE_STRING,
-            C_STRING,
-            TEXT_SYM,
-            NAT_SYM,
-            BYTES_SYM,
-            U8,
-            BYTES,
-            MEMORY,
-            FOLD_BYTES,
-            FLOAT32,
-            FLOAT64,
-            U64,
-            U16,
-            I8,
-            I16,
-            I32,
-            I64,
+            SYM, TEXT, C_STRING, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES,
+            FLOAT32, FLOAT64, U64, U16, I8, I16, I32, I64,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -346,10 +332,10 @@ impl Kernel {
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
             _ if word_type(value).is_some() => Ok(TYPE),
-            FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | BYTE_STRING | C_STRING => Ok(TYPE),
+            FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | C_STRING => Ok(TYPE),
             TEXT_SYM => self.arrows(&[TEXT], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
-            BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
+            BYTES_SYM => self.arrows(&[self.byte_string_type()?], SYM),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -448,6 +434,11 @@ impl Kernel {
         slots.sort_unstable();
         slots.dedup();
         Ok(slots.into_boxed_slice())
+    }
+
+    pub fn free_variables(&mut self, term: Id) -> Result<&[Id]> {
+        self.spend(self.free[term].len())?;
+        Ok(&self.free[term])
     }
 
     fn unaffected(&self, term: Id, key: Id) -> bool {
@@ -667,6 +658,7 @@ impl Kernel {
     // Expose one layer of a constructor value. Even a very large literal only
     // supplies one predecessor. A neutral successor already knows its arm.
     pub(crate) fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
+        let subject = self.expand_bytes(subject)?;
         let (index, fields) = match *self.get(subject) {
             Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
             Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
@@ -758,17 +750,17 @@ impl Kernel {
     }
 
     /// The caller has checked the expression at Sym and reduced it.
-    pub fn symbol(&self, value: Id) -> Option<Symbol> {
-        match *self.get(value) {
+    pub fn symbol(&mut self, value: Id) -> Result<Option<Symbol>> {
+        Ok(match *self.get(value) {
             Node::LocalSymbol => Some(Symbol::Local(value)),
             Node::App(head, arg) => match (head, self.get(arg)) {
                 (TEXT_SYM, Node::Literal(Literal::Text(s))) => Some(Symbol::Text(s.clone())),
                 (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(n.clone())),
-                (BYTES_SYM, Node::Literal(Literal::Bytes(b))) => Some(Symbol::Bytes(b.clone())),
+                (BYTES_SYM, _) => self.byte_key(arg)?.map(Symbol::Bytes),
                 _ => None,
             },
             _ => None,
-        }
+        })
     }
 
     pub fn project(&mut self, obj: Id, key: &Symbol) -> Result<Id> {
@@ -1314,6 +1306,12 @@ impl Kernel {
                 let d = depth + 1;
                 let a = self.unfold_gcd(left, d)?;
                 let b = self.unfold_gcd(right, d)?;
+                // A compact literal can also be spelled with ByteString.Wrap.
+                let (a, b) = match (self.get(a), self.get(b)) {
+                    (Node::Literal(Literal::Bytes(_)), Node::App(..)) => (self.expand_bytes(a)?, b),
+                    (Node::App(..), Node::Literal(Literal::Bytes(_))) => (a, self.expand_bytes(b)?),
+                    _ => (a, b),
+                };
                 // Structural descent uses the worklist. Unfolding code
                 // still consumes depth even if it exposes another match.
                 let level = if (a, b) == (left, right) { depth } else { d };
