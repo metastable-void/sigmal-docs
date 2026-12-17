@@ -3002,6 +3002,22 @@ target/release/sigmalc ir readPacket 1 \
 
 Both sources produce the same LLVM IR. The host and guest compare the linked Wasm and ELF bytes for the two implementations.
 
+## Running the compiler inside bare WebAssembly
+
+The same Rust library can run on a 32-bit host. This test builds the native CLI and a `no_std` Wasm module. The module has no host imports. It uses the [small kernel’s allocator](#booting-the-compiler-without-a-c-runtime) with an 8 MiB heap. The module can use at most 16 MiB of linear memory.
+
+Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, `wasm-objdump` and `wasm-interp -r`. Run this test from the repository root.
+
+```sh
+sh compiler/check-wasm-host.sh
+```
+
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim.
+
+The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. Finally, the guest calls the offset function with a base of 39 and an index of 1. The script calls `verify` twice in the same instance to exercise the allocator across calls. Look for two lines of `verify() => i32:42`.
+
+This test stops at LLVM IR. The [larger QEMU kernel](#booting-a-rust-kernel-in-qemu) also runs LLVM and LLD.
+
 ## Booting the compiler without a C runtime
 
 The [small Rust kernel](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/minimal.rs) boots on one x86-64 CPU with 16 MiB of RAM. It embeds Sigmal’s checker and LLVM IR generator. It can run the examples in the image or [compile a source unit supplied at boot](#supplying-source-at-boot). It runs without an operating system, disk or network. Any system call fails the test.

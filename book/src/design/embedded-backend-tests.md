@@ -4,6 +4,8 @@ A hosted process can check which inputs LLVM and LLD obtain from the provider. A
 
 ## Reading Sigmal source in a bare Wasm host
 
+To run the [reference compiler inside bare Wasm](running-compiler.md#running-the-compiler-inside-bare-webassembly), use `sh compiler/check-wasm-host.sh`. The smaller readers below isolate source handling, name resolution and proof replay.
+
 The first of two small Rust readers accepts the closed identity proof as a byte slice. It can return the resolved term for independent replay or [check it in the guest](#checking-a-proof-without-a-backend). The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
 
 Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, LLVM’s `split-file`, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)

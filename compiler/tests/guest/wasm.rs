@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+//! Exercise the Rust compiler inside a bare 32-bit Wasm instance.
+#![no_std]
+mod arena;
+
+use sigmal::{Compiler, ErrorKind, Target};
+
+const _: () = assert!(usize::BITS == 32);
+const CLAIM: &[u8] = include_bytes!("../../../book/src/examples/wide-offset-claim.sigmal");
+const PROOF: &[u8] = include_bytes!("../../../book/src/examples/wide-offset-proof.sigmal");
+const NATIVE: &[u8] = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/offset.cbor"));
+
+fn log(_: &[u8]) {}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn verify() -> u32 {
+    let mut compiler = Compiler::new();
+    compiler.add_unit("claim", CLAIM).unwrap();
+    let package = compiler.check(PROOF).unwrap().into_proof_package().unwrap();
+    assert!(package == NATIVE);
+    let reader = Compiler::new();
+    let wrong = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/wrong.sigmal"));
+    let error = reader.replay(NATIVE, wrong).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("proof claim differs"));
+    reader.replay(NATIVE, CLAIM).unwrap();
+
+    // The target determines the length argument's width.
+    compiler
+        .add_unit(
+            "checksumInputs",
+            include_bytes!("../../../book/src/examples/checksum-inputs.sigmal"),
+        )
+        .unwrap();
+    let sum = compiler
+        .check(include_bytes!("../../../book/src/examples/checksum.sigmal"))
+        .unwrap();
+    for (target, expected) in [
+        (
+            Target::Wasm32,
+            include_str!(concat!(env!("SIGMAL_FIXTURES"), "/wasm32.ll")),
+        ),
+        (
+            Target::X86_64,
+            include_str!(concat!(env!("SIGMAL_FIXTURES"), "/x86_64.ll")),
+        ),
+    ] {
+        let ir = sum.byte_fold_ir("sum", target).unwrap();
+        assert!(ir == expected);
+    }
+    compiler.add_unit("table", PROOF).unwrap();
+    let answer = compiler.check(b".table.offset 39 1").unwrap();
+    u32::try_from(answer.as_nat().unwrap()).unwrap()
+}

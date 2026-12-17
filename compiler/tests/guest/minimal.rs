@@ -2,14 +2,12 @@
 //! Boot the compiler front end without a C or C++ runtime.
 #![no_std]
 #![no_main]
+mod arena;
 mod input;
 
 use core::{
-    alloc::{GlobalAlloc, Layout},
     arch::{asm, global_asm},
-    cell::UnsafeCell,
     panic::PanicInfo,
-    ptr,
 };
 use sigmal::Compiler;
 
@@ -23,72 +21,6 @@ global_asm!(
     "ud2",
     options(att_syntax)
 );
-
-const SIZE: usize = 8 << 20;
-#[repr(align(4096))]
-struct Heap([u8; SIZE]);
-static mut HEAP: Heap = Heap([0; SIZE]);
-
-// Each list holds freed blocks of one power-of-two size.
-const CLASSES: usize = SIZE.ilog2() as usize + 1;
-struct State {
-    end: usize,
-    free: [*mut u8; CLASSES],
-}
-
-struct Arena(UnsafeCell<State>);
-// Only the boot CPU runs. Interrupts stay disabled and neither allocator
-// method makes an allocating call, so each has exclusive access to State.
-unsafe impl Sync for Arena {}
-#[global_allocator]
-static ARENA: Arena = Arena(UnsafeCell::new(State {
-    end: SIZE,
-    free: [ptr::null_mut(); CLASSES],
-}));
-
-// A freed block holds the next pointer in its first word.
-fn block_size(layout: Layout) -> usize {
-    layout
-        .size()
-        .max(layout.align())
-        .max(size_of::<*mut u8>())
-        .next_power_of_two()
-}
-
-unsafe impl GlobalAlloc for Arena {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() > align_of::<Heap>() {
-            log(b"unsupported alignment\n");
-            return ptr::null_mut();
-        }
-        let state = unsafe { &mut *self.0.get() };
-        let size = block_size(layout);
-        let Some(head) = state.free.get_mut(size.ilog2() as usize) else {
-            return ptr::null_mut();
-        };
-        let block = *head;
-        if !block.is_null() {
-            *head = unsafe { block.cast::<*mut u8>().read() };
-            return block;
-        }
-        // A later allocation in this class may need stronger alignment.
-        let align = size.min(align_of::<Heap>());
-        let Some(start) = state.end.checked_sub(size) else {
-            log(b"arena exhausted\n");
-            return ptr::null_mut();
-        };
-        state.end = start & !(align - 1);
-        unsafe { (&raw mut HEAP.0).cast::<u8>().add(state.end) }
-    }
-
-    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        let size = block_size(layout);
-        let state = unsafe { &mut *self.0.get() };
-        let head = &mut state.free[size.ilog2() as usize];
-        unsafe { block.cast::<*mut u8>().write(*head) };
-        *head = block;
-    }
-}
 
 fn log(bytes: &[u8]) {
     write(0xe9, bytes);
