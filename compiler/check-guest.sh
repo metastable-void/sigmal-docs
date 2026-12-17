@@ -126,6 +126,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=satwasm,path=$work/guest-sat.wasm" -device isa-debugcon,iobase=0x557,chardev=satwasm \
     -chardev "file,id=digestelf,path=$work/guest-digest.so" -device isa-debugcon,iobase=0x558,chardev=digestelf \
     -chardev "file,id=digestwasm,path=$work/guest-digest.wasm" -device isa-debugcon,iobase=0x559,chardev=digestwasm \
+    -chardev "file,id=lookupelf,path=$work/guest-index.so" -device isa-debugcon,iobase=0x55a,chardev=lookupelf \
+    -chardev "file,id=lookupwasm,path=$work/guest-index.wasm" -device isa-debugcon,iobase=0x55b,chardev=lookupwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -187,6 +189,7 @@ grep -Fxq 'Native word decoder passed both byte orders, bounds and alignment' "$
 grep -Fxq 'Native shifts and rotations passed at variable counts' "$work/log"
 grep -Fxq 'Native CRC-32 passed for eight digits and eight zeros' "$work/log"
 grep -Fxq 'Native CRC-32 matched at every split of nine digits' "$work/log"
+grep -Fxq 'Native checked lookup returned both words and the fallback' "$work/log"
 grep -Fxq 'Native byteDigest selected the loop and empty seed' "$work/log"
 grep -Fxq 'Native checksum returned 314 and empty input returned 0' "$work/log"
 check_ports "$work/guest-transfer.so" "$work/guest-transfer.wasm"

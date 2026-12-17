@@ -1,5 +1,4 @@
-Vec = .vector;
-&{ Fin; lookup; } = .bounded;
+&{ Vec; Fin; lookup; } = .std.core;
 &{ U32; eqWord; } = .machine;
 
 \ (flag : U32) (x : U32) (y : U32) -> U32 = {

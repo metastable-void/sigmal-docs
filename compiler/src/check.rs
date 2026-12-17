@@ -42,6 +42,7 @@ struct Checker<'a> {
     inputs: resolver::Inputs<'a>,
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
+    foundation: Option<Vec<(Symbol, Item)>>,
     coverage_library: Option<Item>,
     int: Option<Id>,
     rat: Option<(Id, Item)>,
@@ -69,6 +70,7 @@ impl<'a> Checker<'a> {
             inputs: resolver::Inputs::default(),
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
+            foundation: None,
             coverage_library: None,
             int: None,
             rat: None,
@@ -90,6 +92,53 @@ impl<'a> Checker<'a> {
         self.term(&body, &mut Env::default(), None, depth)
     }
 
+    // A request for a prelude name needs no collection or recursion code.
+    // The complete .std.core record reuses exactly these checked fields.
+    fn foundation(&mut self) -> Result<&[(Symbol, Item)]> {
+        if self.foundation.is_none() {
+            let (int, rat) = self.ensure_numbers()?;
+            let mut fields = Vec::new();
+            for (name, value) in [
+                ("Nat", NAT),
+                ("Int", int),
+                ("Rat", rat),
+                ("Unit", UNIT_TYPE),
+                ("Bool", BOOL),
+                ("Sym", SYM),
+                ("Text", TEXT),
+                ("ByteString", BYTE_STRING),
+                ("CString", C_STRING),
+            ] {
+                fields.push((name.into(), Item { value, ty: TYPE }));
+            }
+            fields.push((
+                "unit".into(),
+                Item {
+                    value: UNIT,
+                    ty: UNIT_TYPE,
+                },
+            ));
+            for (name, value) in [
+                ("TextSym", TEXT_SYM),
+                ("NatSym", NAT_SYM),
+                ("BytesSym", BYTES_SYM),
+            ] {
+                let ty = self.kernel.primitive_type(value)?;
+                fields.push((name.into(), Item { value, ty }));
+            }
+            let mut exports = Env::default();
+            for (name, item) in &fields {
+                bind_field(&mut exports, name, *item);
+            }
+            let prelude = parser::parse(include_str!("check/prelude.sigmal"))
+                .and_then(|source| self.term(&source, &mut exports, None, 0))
+                .map_err(numeral::profile_error)?;
+            fields.push(("prelude".into(), prelude));
+            self.foundation = Some(fields);
+        }
+        Ok(self.foundation.as_deref().unwrap())
+    }
+
     fn root(&mut self, key: Symbol, depth: usize) -> Result<Item> {
         if let Some(&v) = self.profile.get(&key) {
             return Ok(v);
@@ -97,47 +146,38 @@ impl<'a> Checker<'a> {
         let value = match &key {
             Symbol::Text(name) if name == "machine" => self.machine()?,
             Symbol::Text(name) if name == "std" => {
-                let (int, rat) = self.ensure_numbers()?;
-                let mut fields = Vec::new();
-                for (name, value) in [
-                    ("Nat", NAT),
-                    ("Int", int),
-                    ("Rat", rat),
-                    ("Unit", UNIT_TYPE),
-                    ("Bool", BOOL),
-                    ("Sym", SYM),
-                    ("Text", TEXT),
-                    ("ByteString", BYTE_STRING),
-                    ("CString", C_STRING),
-                ] {
-                    fields.push((name.into(), Item { value, ty: TYPE }));
-                }
-                fields.push((
-                    "unit".into(),
-                    Item {
-                        value: UNIT,
-                        ty: UNIT_TYPE,
-                    },
-                ));
-                for (name, value) in [
-                    ("TextSym", TEXT_SYM),
-                    ("NatSym", NAT_SYM),
-                    ("BytesSym", BYTES_SYM),
-                ] {
-                    let ty = self.kernel.primitive_type(value)?;
-                    fields.push((name.into(), Item { value, ty }));
-                }
-                let mut exports = Env::default();
-                for (name, item) in &fields {
-                    bind_field(&mut exports, name, *item);
-                }
-                let prelude = parser::parse(include_str!("check/prelude.sigmal"))
-                    .and_then(|source| self.term(&source, &mut exports, None, 0))
-                    .map_err(numeral::profile_error)?;
-                fields.push(("prelude".into(), prelude));
+                let mut fields = self.foundation()?.to_vec();
                 let (acc, rec) = self.accessibility().map_err(numeral::profile_error)?;
                 fields.push(("Acc".into(), acc));
                 fields.push(("wfRec".into(), rec));
+                // Check the collection declarations once so all consumers
+                // in this request see the same nominal families.
+                let mut exports = Env::default();
+                exports.names.insert(
+                    "Nat".into(),
+                    Item {
+                        value: NAT,
+                        ty: TYPE,
+                    },
+                );
+                let collections =
+                    parser::parse(include_str!("../../book/src/examples/vector-lookup.sigmal"))
+                        .and_then(|source| self.term(&source, &mut exports, None, 0))
+                        .map_err(numeral::profile_error)?;
+                for name in [
+                    "Result",
+                    "BoundsError",
+                    "Vec",
+                    "Fin",
+                    "lookup",
+                    "checkIndex",
+                ] {
+                    let key = Symbol::from(name);
+                    let field = self
+                        .field(collections, &key)
+                        .map_err(numeral::profile_error)?;
+                    fields.push((key, field));
+                }
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?
             }
@@ -360,6 +400,19 @@ impl<'a> Checker<'a> {
             }
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
             Form::Project(base, key) => {
+                if let Identity::Text(name) = &key.name
+                    && let Form::Project(root, core) = &base.kind
+                    && matches!(&core.name, Identity::Text(s) if s == "core")
+                    && let Form::Root(std) = &root.kind
+                    && matches!(&std.name, Identity::Text(s) if s == "std")
+                    && let Some((_, item)) = self
+                        .foundation()
+                        .map_err(|e| e.at(&std.span))?
+                        .iter()
+                        .find(|(k, _)| matches!(k, Symbol::Text(s) if s == name))
+                {
+                    return Ok(*item);
+                }
                 let obj = self.term(base, env, None, d)?;
                 let name = self.key(key, env, d)?;
                 self.field(obj, &name).map_err(|err| err.at(&key.span))

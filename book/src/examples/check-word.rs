@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn crc32Words(lo: u32, hi: u32) -> u32;
     fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
     fn byteDigest(data: *const u8, len: usize, factor: u32, seed: u32) -> u32;
+    fn readWordAt(index: u32, x: u32, y: u32, fallback: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
 }
 
@@ -169,7 +170,21 @@ fn joins() {
     }
 }
 
+fn lookups() {
+    for index in [0, 1, 2, 3, 1 << 31, u32::MAX] {
+        for (x, y, fallback) in [(17, 42, 99), (u32::MAX, 0, 1), (0, 1 << 31, u32::MAX)] {
+            let expected = [x, y].get(index as usize).copied().unwrap_or(fallback);
+            assert_eq!(unsafe { readWordAt(index, x, y, fallback) }, expected);
+            println!(
+                "(assert_return (invoke $index \"readWordAt\" (i32.const {index}) \
+                (i32.const {x}) (i32.const {y}) (i32.const {fallback})) (i32.const {expected}))"
+            );
+        }
+    }
+}
+
 fn main() {
+    lookups();
     joins();
     chunks();
     digests();

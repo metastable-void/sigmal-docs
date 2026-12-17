@@ -1,7 +1,5 @@
-Nat = .std.core.Nat;
+&{ Nat; Vec; Fin; lookup; } = .std.core;
 S = Nat.S;
-Vec = .vector;
-&{ Fin; lookup; } = .bounded;
 
 head = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> A = ^ xs {
     Cons(_, x, _) => x;
@@ -26,4 +24,60 @@ next = \ (A : $ { 0 }) (k : Nat) (x : A) (xs : Vec A k) (i : Fin k) ->
     Eq A (lookup A (S k) (Vec.Cons A k x xs) (Fin.Next k i))
          (lookup A k (tailOf A k (Vec.Cons A k x xs)) i) =
     Eq.Refl A (lookup A k xs i);
-&{ first = first; next = next; sameTail = sameTail; }
+
+&{ Result; BoundsError; checkIndex; } = .std.core;
+Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
+miss = \ (n : Nat) -> Index n = Result.Err (Fin n) BoundsError BoundsError.OutOfBounds;
+
+empty = \ (j : Nat) -> Eq (Index 0) (checkIndex 0 j) (miss 0) =
+    Eq.Refl (Index 0) (miss 0);
+zero = \ (n : Nat) -> Eq (Index (S n)) (checkIndex (S n) 0)
+    (Result.Ok (Fin (S n)) BoundsError (Fin.First n)) =
+    Eq.Refl (Index (S n)) (checkIndex (S n) 0);
+
+advance = \ (n : Nat) (r : Index n) -> Index (S n) = ^ r {
+    Ok(i) => Result.Ok (Fin (S n)) BoundsError (Fin.Next n i);
+    Err(e) => Result.Err (Fin (S n)) BoundsError e;
+};
+step = \ (n : Nat) (j : Nat) -> Eq (Index (S n)) (checkIndex (S n) (S j))
+    (advance n (checkIndex n j)) = Eq.Refl (Index (S n)) (checkIndex (S n) (S j));
+
+lift = \ (n : Nat) (x : Index n) (y : Index n) (p : Eq (Index n) x y) ->
+    Eq (Index (S n)) (advance n x) (advance n y) =
+    ^ p : (\ (z : Index n) (_ : Eq (Index n) x z) -> $ { 0 } =
+        Eq (Index (S n)) (advance n x) (advance n z)) {
+        Refl => Eq.Refl (Index (S n)) (advance n x);
+    };
+
+rank = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
+    First(_) => 0;
+    Next(k, j) => S (rank k j);
+};
+hit = \ (n : Nat) (i : Fin n) -> Index n = Result.Ok (Fin n) BoundsError i;
+inBounds = \ (n : Nat) (i : Fin n) ->
+    Eq (Index n) (checkIndex n (rank n i)) (hit n i) = ^ i {
+        First(k) => zero k;
+        Next(k, j) => lift k (checkIndex k (rank k j)) (hit k j) (inBounds k j);
+    };
+
+add = \ (extra : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => extra;
+    S(k) => S (add extra k);
+};
+outOfRange = \ (extra : Nat) (n : Nat) ->
+    Eq (Index n) (checkIndex n (add extra n)) (miss n) = ^ n {
+        Zero => empty extra;
+        S(k) => lift k (checkIndex k (add extra k)) (miss k) (outOfRange extra k);
+    };
+
+&{
+    first = first;
+    next = next;
+    sameTail = sameTail;
+    empty = empty;
+    zero = zero;
+    step = step;
+    rank = rank;
+    inBounds = inBounds;
+    outOfRange = outOfRange;
+}

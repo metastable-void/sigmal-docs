@@ -1,17 +1,46 @@
-Nat = .std.core.Nat;
+:: This profile source receives Nat in its checking scope.
 S = Nat.S;
-Vec = .vector;
+Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } = #@{} {
+    Ok(value : A);
+    Err(error : E);
+};
+BoundsError = #@{} { OutOfBounds; };
+
+Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #@{} {
+    Nil : Vec A 0;
+    Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
+};
 Fin = \ (n : Nat) -> $ { 0 } = #@{} {
     First : \ (k : Nat) -> Fin (S k);
     Next : \ (k : Nat) -> Fin k -> Fin (S k);
 };
+
 At = \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) -> $ { 0 } = Fin n -> A;
 lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) {
     Nil => \ (i : Fin 0) -> A = ^ i {};
     Cons(k, x, tail) => \ (i : Fin (S k)) -> A = ^ i {
-        First(j) => x;
-        Next(j, prev) => lookup A k tail prev;
+        First(_) => x;
+        Next(_, prev) => lookup A k tail prev;
     };
 };
 
-&{ Fin = Fin; lookup = lookup; }
+Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
+checkIndex = \ (n : Nat) -> Nat -> Index n = ^ n {
+    Zero => \ (_ : Nat) -> Index 0 = Result.Err (Fin 0) BoundsError BoundsError.OutOfBounds;
+    S(k) => \ (requested : Nat) -> Index (S k) = ^ requested {
+        Zero => Result.Ok (Fin (S k)) BoundsError (Fin.First k);
+        S(j) => ^ checkIndex k j {
+            Ok(i) => Result.Ok (Fin (S k)) BoundsError (Fin.Next k i);
+            Err(e) => Result.Err (Fin (S k)) BoundsError e;
+        };
+    };
+};
+
+&{
+    Result = Result;
+    BoundsError = BoundsError;
+    Vec = Vec;
+    Fin = Fin;
+    lookup = lookup;
+    checkIndex = checkIndex;
+}

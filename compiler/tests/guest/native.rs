@@ -204,6 +204,14 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn read_at(elf: &[u8]) {
+    type ReadAt = unsafe extern "C" fn(u32, u32, u32, u32) -> u32;
+    let read: ReadAt = unsafe { transmute(runtime::install(15, code(elf, b"readWordAt\0"))) };
+    for (index, expected) in [(0, 17), (1, 42), (2, 99), (u32::MAX, 99)] {
+        assert_eq!(unsafe { read(index, 17, 42, 99) }, expected);
+    }
+}
+
 pub unsafe fn digest(elf: &[u8]) {
     type Digest = unsafe extern "C" fn(*const u8, usize, u32, u32) -> u32;
     let digest: Digest = unsafe { transmute(runtime::install(14, code(elf, b"byteDigest\0"))) };

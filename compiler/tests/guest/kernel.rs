@@ -101,7 +101,6 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     }
     let units: &[(&str, &[u8])] = &[
         ("vector", example!("vector-family")),
-        ("bounded", example!("vector-lookup")),
         ("lookupWord", example!("vector-lookup-word")),
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
@@ -170,6 +169,22 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
     }
     compiler.check(example!("vector-lookup-proof")).unwrap();
+    let read_at = compiler.check(example!("vector-read-word")).unwrap();
+    if Target::X86_64.require_backend().is_ok() {
+        let image = read_at.link("readWordAt", 4, Target::X86_64).unwrap();
+        unsafe { native::read_at(&image) };
+        write(0x55a, &image);
+        write(
+            0xe9,
+            b"Native checked lookup returned both words and the fallback\n",
+        );
+    }
+    if Target::Wasm32.require_backend().is_ok() {
+        write(
+            0x55b,
+            &read_at.link("readWordAt", 4, Target::Wasm32).unwrap(),
+        );
+    }
     assert_eq!(
         compiler.check(b".lookupWord 0 17 42").unwrap().as_u32(),
         Some(17)

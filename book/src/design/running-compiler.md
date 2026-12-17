@@ -195,15 +195,16 @@ The distinction also matters when both children have type `P i -> T`. Opening th
 
 ## Looking up a vector element
 
+The prototype supplies `Vec`, `Fin`, `Result`, `BoundsError`, `lookup` and `checkIndex` as fields of `.std.core`. Select the names you need explicitly. Opening [the prelude](compile-units.md#which-names-a-prelude-version-exports) still introduces exactly thirteen names.
+
+The compiler checks the [library source](../examples/vector-lookup.sigmal) with the standard `Nat` in scope. Each compile unit in the request gets the same four nominal types. One producer can return a `Fin 2` and a second a `Vec Nat 2`. A third can use them together. Copying the declarations into a user unit creates fresh identities. The [structural vector example](../examples/vector-family.sigmal) also has a different type.
+
 A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
 
-For a nonempty vector, `First` selects the head. In the `Next(j, prev)` arm, the bound `S j` matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
+For a nonempty vector, `First` selects the head. In the `Next(_, prev)` arm, the constructor’s bound matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
 
 ```sh
-target/release/sigmalc check \
-    --unit vector=book/src/examples/vector-family.sigmal \
-    --unit bounded=book/src/examples/vector-lookup.sigmal \
-    < book/src/examples/vector-lookup-proof.sigmal
+target/release/sigmalc check < book/src/examples/vector-lookup-proof.sigmal
 ```
 
 This caller chooses a position at runtime. A zero flag selects `x`. Any other flag selects `y`.
@@ -213,13 +214,35 @@ This caller chooses a position at runtime. A zero flag selects `x`. Any other fl
 ```
 
 ```sh
-target/release/sigmalc ir lookupWord 3 \
-    --unit vector=book/src/examples/vector-family.sigmal \
-    --unit bounded=book/src/examples/vector-lookup.sigmal \
-    < book/src/examples/vector-lookup-word.sigmal
+target/release/sigmalc ir lookupWord 3 < book/src/examples/vector-lookup-word.sigmal
 ```
 
 The generated function compares the flag with zero and selects one word. The vector, position constructors and equality proofs all disappear. The Wasm and x86-64 tests call the function with flags `0`, `1` and `4294967295`.
+
+### Checking a position before lookup
+
+Use `checkIndex n requested` when the caller has a `Nat` and the vector has length `n`. On success, `Ok` carries a `Fin n` that you can pass to `lookup`. On failure, the result is `Err BoundsError.OutOfBounds`. You can inspect the error or supply a fallback.
+
+The [proof unit](../examples/vector-lookup-proof.sigmal) above checks three equations for arbitrary natural numbers. An empty vector has no valid position. Zero selects the first element of any nonempty vector. For a positive request at a positive bound, check the predecessor at the smaller bound. Apply `Fin.Next` to a successful position and propagate an error unchanged.
+
+Two induction proofs use those equations. For every `i : Fin n`, `inBounds` proves that checking its numeric position `rank n i` returns `Ok i`. For every natural number `extra`, `outOfRange` proves that checking `extra + n` at bound `n` gives the bounds error. Taking `extra = 0` covers the first invalid position.
+
+A check can also run out of resources. The prototype builds the recursive answers up to the supplied bound and represents a successful position as a chain of constructors. For example, checking `checkIndex 2048 2047` can exhaust the default term budget. A limit diagnostic leaves the computation unfinished. Only a completed `Err` reports an invalid position.
+
+The [word adapter](../examples/vector-read-word.sigmal) takes an unsigned index, two table entries and a fallback. It preserves 0 and 1 and sends every other index to the first invalid position, 2. This works because the table has exactly two elements and the error carries no index. For `readWordAt 1 17 42 99` the result is 42. Both `readWordAt 2 17 42 99` and `readWordAt 4294967295 17 42 99` return 99.
+
+```sigmal
+{{#include ../examples/vector-read-word.sigmal}}
+```
+
+```sh
+src=book/src/examples/vector-read-word.sigmal
+target/release/sigmalc ir readWordAt 4 < "$src"
+target/release/sigmalc wasm32 readWordAt 4 < "$src" > table.wasm
+target/release/sigmalc x86_64 readWordAt 4 < "$src" > libtable.so
+```
+
+The IR has two comparisons and two selections. All four parameters and the result are words. The compiler can eliminate the constructors because it knows the vector length and all three possible natural numbers. This example needs no runtime representation of an arbitrary `Nat` or vector.
 
 ## Checking several indices together
 
@@ -1603,7 +1626,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls fifteen x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls sixteen x86-64 functions it compiles during the run. It runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change.
 
@@ -1641,7 +1664,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 38 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 40 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 
@@ -1697,7 +1720,7 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
+| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the other library definitions. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8`, `U32` or `U64`. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on `U32` and `U64`. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can select `U8`, `U32`, `U64`, `Float32`, `Float64` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |

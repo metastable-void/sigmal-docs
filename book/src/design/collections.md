@@ -33,18 +33,18 @@ For example, let text keys carry natural numbers and numeric keys carry Booleans
 `Fin n` contains exactly the positions in a sequence of length `n`, counted from zero. The following definition illustrates its nominal declaration at the defining site. `First k` represents zero at bound `S k`. If `i : Fin k` represents a position, `Next k i` represents the next position at bound `S k`. Neither constructor produces `Fin 0`.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:4:7}}
+{{#include ../examples/vector-lookup.sigmal:13:16}}
 ```
 
 A total lookup on a pure vector returns a function that accepts an index at that vector’s length. `At` names the motive of the outer match.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:8:15}}
+{{#include ../examples/vector-lookup.sigmal:18:25}}
 ```
 
-In `Next`, the constructor’s bound `S j` matches `S k`, so `prev` fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/indexed-elimination.md#looking-up-an-element-at-a-finite-index)
+The `Next` arm can discard its first field. Matching the constructor’s bound against `S k` gives `prev : Fin k`, which fits the tail. The recursive call uses the function already supplied for `tail`. In kernel conversion, selecting the first position reduces to `x` even when the tail is unknown. The empty-vector branch checks because its index has no possible constructor. These equations leave the vector’s layout and lookup cost to the implementation. [Vector and index recursors](core/indexed-elimination.md#looking-up-an-element-at-a-finite-index)
 
-The [reference compiler](running-compiler.md#looking-up-a-vector-element) checks the two lookup equations and compiles a choice between two machine words. The [complete unit](../examples/vector-lookup.sigmal) defines `Fin` once so the proof and the caller use the same nominal type.
+The [reference compiler](running-compiler.md#looking-up-a-vector-element) checks the two lookup equations and compiles a choice between two machine words. The compiler checks [the definitions](../examples/vector-lookup.sigmal) once per request. The proof and the caller both use `.std.core.Fin` and `.std.core.Vec`.
 
 Consider a two-element table containing `17` and `42` in that order. Checking the natural number 2 against the bound fails. Deliberately taking the low bit of `2 : Int` instead supplies position zero and selects `17`. Taking the low bit of −1 supplies position one and selects `42`. The same `Fin 2` can select a position in any other two-element table. [Low-bit extraction](core/numbers.md#extracting-a-chosen-number-of-bits)
 
@@ -57,12 +57,16 @@ For a slice of bytes, `Fin n` establishes a position when the slice has `n` init
 A caller with `requested : Nat` can check it before indexing. In this example `checkIndex n requested` returns `Result (Fin n) BoundsError`. If `requested < n`, `Ok` carries the index whose numeric value is exactly `requested`. Otherwise it returns `Err`. The test works for an unknown input at execution time and for a closed input during pure evaluation.
 
 ```sigmal
-readAt = \ (n : Nat) (xs : Vec Nat n) (requested : Nat) -> Result Nat BoundsError =
-    ^ (checkIndex n requested) {
-        Ok(i) => Result.Ok Nat BoundsError (lookup Nat n xs i);
-        Err(e) => Result.Err Nat BoundsError e;
-    };
+{{#include ../examples/vector-read-word.sigmal:1:7}}
 ```
+
+The [reference implementation](running-compiler.md#checking-a-position-before-lookup) recurses on the bound. Every branch returns a function of the requested position. Here `S` names `Nat.S`.
+
+```sigmal
+{{#include ../examples/vector-lookup.sigmal:27:37}}
+```
+
+The [Sigmal proofs](../examples/vector-lookup-proof.sigmal) count the `Next` constructors in a position to recover its numeric value. Induction on the position shows that checking this number returns the original position. A second induction, on the bound, shows that a request at or beyond the end gives `Err BoundsError.OutOfBounds`. [Check both proofs](running-compiler.md#checking-a-position-before-lookup)
 
 For the two-element table above, requesting 1 returns `Ok 42`. Requesting 2 returns the bounds error. The error arm makes no call to `lookup`. A checked slice read tests its element bound before issuing a load. [Bounded-region reads](machine-and-memory.md#bounded-region-reads)
 

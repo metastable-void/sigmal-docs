@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use sigmal::{Compiler, ErrorKind};
 
-const LOOKUP: &str = include_str!("../../book/src/examples/vector-lookup.sigmal");
+const LOOKUP: &str = concat!(
+    "Nat = .std.core.Nat;\n",
+    include_str!("../../book/src/examples/vector-lookup.sigmal")
+);
 const PROOF: &str = include_str!("../../book/src/examples/vector-lookup-proof.sigmal");
 const WORD: &[u8] = include_bytes!("../../book/src/examples/vector-lookup-word.sigmal");
 const BINDINGS: &str = include_str!("../../book/src/examples/destructuring-bindings.sigmal");
@@ -13,7 +16,6 @@ fn compiler() -> Compiler {
         include_bytes!("../../book/src/examples/vector-family.sigmal"),
     )
     .unwrap();
-    c.add_unit("bounded", LOOKUP.as_bytes()).unwrap();
     c.add_unit("stack", STACK.as_bytes()).unwrap();
     c
 }
@@ -152,7 +154,7 @@ fn transport_preserves_the_prefix_and_all_later_dependencies() {
     reject(&src.replace("V.Cons N k p xs", "V.Cons N m p ys"));
 }
 
-const FIN_EQ: &str = r"N = .std.core.Nat; S = N.S; Fin = .bounded.Fin;
+const FIN_EQ: &str = r"N = .std.core.Nat; S = N.S; Fin = .std.core.Fin;
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };";
 
 #[test]
@@ -733,4 +735,128 @@ fn an_unknown_start_still_places_the_end_beyond_byte_255() {
             ErrorKind::Invalid
         );
     }
+}
+
+#[test]
+fn standard_indices_travel_between_units_and_keep_their_bound_and_brand() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "second",
+        br"&{ Fin; } = .std.core; Fin.Next 1 (Fin.First 0)",
+    )
+    .unwrap();
+    c.add_unit(
+        "table",
+        br"&{ Vec; Nat; } = .std.core;
+        Vec.Cons Nat 1 17 (Vec.Cons Nat 0 42 (Vec.Nil Nat))",
+    )
+    .unwrap();
+    c.add_unit(
+        "reader",
+        br"core = .std.core;
+        \ (i : core.Fin 2) -> core.Nat = core.lookup core.Nat 2 (.table) i",
+    )
+    .unwrap();
+    c.add_unit("copy", LOOKUP.as_bytes()).unwrap();
+    for (expr, n) in [
+        (".reader (.second)", 42),
+        (".reader (.std.core.Fin.First 1)", 17),
+        (
+            r#".reader (.std.core.@{ .std.core.TextSym "Fin" }.First 1)"#,
+            17,
+        ),
+    ] {
+        assert_eq!(c.check(expr.as_bytes()).unwrap().as_nat(), Some(n));
+    }
+    for expr in [
+        ".reader (.std.core.Fin.First 2)",
+        ".reader (.copy.Fin.First 1)",
+        ".copy.lookup (.std.core.Nat) 2 (.table) (.copy.Fin.First 1)",
+        "r : .std.core.Result (.std.core.Nat) (.std.core.BoundsError) =
+            .copy.Result.Ok (.std.core.Nat) (.std.core.BoundsError) 42;",
+        "e : .std.core.BoundsError = .copy.BoundsError.OutOfBounds;",
+        "f : .std.core.Fin 2 = 1;",
+        "Ok(i) = .std.core.checkIndex 2 1; i",
+    ] {
+        assert_eq!(
+            c.check(expr.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid,
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn check_index_distinguishes_positions_from_split_points() {
+    let mut c = Compiler::new();
+    c.add_unit("laws", PROOF.as_bytes()).unwrap();
+    for (bound, requested) in [
+        (0, 0),
+        (0, u128::MAX),
+        (1, 0),
+        (1, 1),
+        (2, 1),
+        (2, 2),
+        (2, u128::MAX),
+        (3, 2),
+        (256, 255),
+        (256, 256),
+    ] {
+        let src = format!(
+            "^ .std.core.checkIndex {bound} {requested} {{
+                Ok(i) => .laws.rank {bound} i;
+                Err(e) => ^ e {{ OutOfBounds => {bound}; }};
+            }}"
+        );
+        let got = c.check(src.as_bytes()).unwrap().as_nat();
+        assert_eq!(got, Some(requested.min(bound)), "{src}");
+    }
+    reject(&PROOF.replace("Fin.First n", "Fin.First (Nat.S n)"));
+    reject(&PROOF.replace("Fin.Next n i", "Fin.First n"));
+    reject(&PROOF.replace("(miss 0) =", "(miss 1) ="));
+    reject(&PROOF.replace("S (rank k j)", "rank k j"));
+    reject(&PROOF.replace("S (add extra k)", "add extra k"));
+}
+
+#[test]
+fn only_a_valid_index_selects_an_element_in_the_word_adapter() {
+    let src = include_str!("../../book/src/examples/vector-read-word.sigmal");
+    let c = Compiler::new();
+    let ir = c
+        .check(src.as_bytes())
+        .unwrap()
+        .llvm_ir("readWordAt", 4)
+        .unwrap();
+    assert!(!ir.contains("call ") && !ir.contains("load "), "{ir}");
+    for (index, expected) in [(0, 17), (1, 42), (2, 99), (u32::MAX, 99)] {
+        let call = format!("({{ {src} }}) {index} 17 42 99");
+        assert_eq!(c.check(call.as_bytes()).unwrap().as_u32(), Some(expected));
+    }
+    reject(&src.replace("checkIndex n requested", "checkIndex (Nat.S n) requested"));
+    reject(&src.replace("Err(_) => fallback;", ""));
+}
+
+#[test]
+fn prelude_projections_can_skip_loading_unrelated_definitions() {
+    let mut c = Compiler::new();
+    c.limits.steps = 10_000;
+    assert_eq!(
+        c.check(b"&{ Nat; } = .std.core.prelude; n : Nat = 42; n")
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+
+    let c = Compiler::new();
+    for src in [
+        "p = .std.core.prelude; c = .std.core; i : c.Int = p.Int.Nonnegative 0; i",
+        "c = .std.core; p = .std.core.prelude; i : p.Int = c.Int.Nonnegative 0; i",
+        r#"r = .std.@{ .std.core.TextSym "core" }; x : .std.core.Bool = r.Bool.True; x"#,
+    ] {
+        c.check(src.as_bytes()).unwrap();
+    }
+    let local = b"std = &{ core = &{ Nat = 17; }; }; std.core.Nat";
+    assert_eq!(c.check(local).unwrap().as_nat(), Some(17));
+    reject(".std.core.prelude.Fin");
+    reject(".std.core.@{ 42 }");
 }

@@ -1,0 +1,21 @@
+&{ Nat; Vec; lookup; checkIndex; Result; BoundsError; } = .std.core;
+
+readAt = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) (requested : Nat) -> Result A BoundsError =
+    ^ checkIndex n requested {
+        Ok(i) => Result.Ok A BoundsError (lookup A n xs i);
+        Err(e) => Result.Err A BoundsError e;
+    };
+
+&{ U32; eqWord; } = .machine;
+
+\ (index : U32) (x : U32) (y : U32) (fallback : U32) -> U32 = {
+    xs = Vec.Cons U32 1 x (Vec.Cons U32 0 y (Vec.Nil U32));
+    requested = ^ eqWord index 0 {
+        True => 0;
+        False => ^ eqWord index 1 { True => 1; False => 2; };
+    };
+    ^ readAt U32 2 xs requested {
+        Ok(value) => value;
+        Err(_) => fallback;
+    }
+}
