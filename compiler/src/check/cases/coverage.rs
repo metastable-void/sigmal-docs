@@ -29,6 +29,12 @@ struct Branch {
     rule: Rule,
 }
 
+#[derive(Clone, Copy)]
+struct Observers {
+    pred: Id,
+    distance: Id,
+}
+
 struct Solution {
     // A projection (possibly followed by predecessors) at the generic pack y.
     projection: Id,
@@ -73,9 +79,12 @@ impl Checker<'_> {
             Patterns::Match { arms, .. } => arms.iter().any(Option::is_none),
         };
         let indices = Indices::new(self.kernel, family, missing)?;
-        let pred = if indices.is_some() {
+        let observers = if indices.is_some() {
             let lib = self.coverage_library()?;
-            Some(self.field(lib, &"pred".into())?.value)
+            Some(Observers {
+                pred: self.field(lib, &"pred".into())?.value,
+                distance: self.field(lib, &"distance".into())?.value,
+            })
         } else {
             None
         };
@@ -94,11 +103,11 @@ impl Checker<'_> {
                 Patterns::Match { arms, .. } => arms[i].is_some(),
             };
             let mut rule = Rule::Plain;
-            if let (Some(indices), Some(pred)) = (&indices, pred)
+            if let (Some(indices), Some(observers)) = (&indices, observers)
                 && (!supplied || binding || refine)
             {
                 let pack = indices.branch(k, branch.constructor)?;
-                rule = indices.compare(k, pack, &branch.fields, !supplied || binding, pred)?;
+                rule = indices.compare(k, pack, &branch.fields, !supplied || binding, observers)?;
             }
             match (&rule, supplied) {
                 (Rule::Clash(_), false) => needs_proof = true,
@@ -144,54 +153,10 @@ fn exposed(k: &Kernel, id: Id) -> Option<(Id, bool)> {
     }
 }
 
-// Strip the common prefix. Stop at neutral terms, even if their syntax differs.
-fn peel(k: &mut Kernel, mut a: Id, mut b: Id) -> Result<(usize, Id, Id)> {
-    let mut depth = 0;
-    loop {
-        k.step(0)?;
-        if exposed(k, a) != Some((NAT, true)) || exposed(k, b) != Some((NAT, true)) {
-            return Ok((depth, a, b));
-        }
-        // Count the common prefix of two compact literals without
-        // allocating each intermediate Nat. The proof still applies pred
-        // once per successor on both observation paths.
-        if let (Node::Natural(x), Node::Natural(y)) = (k.get(a), k.get(b)) {
-            if x == y {
-                return Ok((depth, a, b));
-            }
-            let count = x
-                .min(y)
-                .as_u128()
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| Diagnostic::limit("checking step limit exceeded"))?;
-            let (x, y) = (x.clone(), y.clone());
-            k.spend(count)?;
-            let x = x.remove(k, count)?;
-            let y = y.remove(k, count)?;
-            return Ok((depth + count, k.natural(x)?, k.natural(y)?));
-        }
-        let mut pred = |id| match *k.get(id) {
-            Node::Next(p) => Ok(p),
-            Node::Natural(ref n) => k.predecessor(n.clone()),
-            _ => unreachable!(),
-        };
-        a = pred(a)?;
-        b = pred(b)?;
-        depth += 1;
-    }
-}
-
 fn mismatch(k: &Kernel, a: Id, b: Id) -> Option<bool> {
     let (i, left) = exposed(k, a)?;
     let (j, right) = exposed(k, b)?;
     (i == j && left != right).then_some(right)
-}
-
-fn predecessors(k: &mut Kernel, pred: Id, mut value: Id, depth: usize) -> Result<Id> {
-    for _ in 0..depth {
-        value = k.apply(pred, value, 0)?;
-    }
-    Ok(value)
 }
 
 // A direct comparison follows one projection on both endpoints of the
@@ -210,20 +175,33 @@ struct Comparison {
 }
 
 impl Comparison {
-    fn peel(&mut self, k: &mut Kernel, pred: Id) -> Result<()> {
-        if self.ty != NAT {
-            return Ok(());
+    fn peel(&mut self, k: &mut Kernel, observers: Observers) -> Result<()> {
+        while self.ty == NAT
+            && exposed(k, self.a) == Some((NAT, true))
+            && exposed(k, self.b) == Some((NAT, true))
+        {
+            // Both paths must use the same observation. At the larger
+            // endpoint the distance is zero, and at the smaller it is positive.
+            let observe =
+                if let (Node::Natural(x), Node::Natural(y)) = (k.get(self.a), k.get(self.b)) {
+                    if x == y {
+                        break;
+                    }
+                    let limit = if x > y { self.a } else { self.b };
+                    k.apply(observers.distance, limit, 0)?
+                } else {
+                    observers.pred
+                };
+            self.a = k.apply(observe, self.a, 0)?;
+            self.b = k.apply(observe, self.b, 0)?;
+            let direct = self.from == self.to;
+            self.from = k.apply(observe, self.from, 0)?;
+            self.to = if direct {
+                self.from
+            } else {
+                k.apply(observe, self.to, 0)?
+            };
         }
-        let (depth, a, b) = peel(k, self.a, self.b)?;
-        self.a = a;
-        self.b = b;
-        let direct = self.from == self.to;
-        self.from = predecessors(k, pred, self.from, depth)?;
-        self.to = if direct {
-            self.from
-        } else {
-            predecessors(k, pred, self.to, depth)?
-        };
         Ok(())
     }
 }
@@ -235,7 +213,7 @@ impl Indices {
         pack: Id,
         fields: &[(Id, Id)],
         required: bool,
-        pred: Id,
+        observers: Observers,
     ) -> Result<Rule> {
         let mut candidates = Vec::new();
         let mut fallbacks = Vec::new();
@@ -267,9 +245,7 @@ impl Indices {
             if !required
                 && matches!(
                     k.get(pair.b),
-                    Node::Natural(_)
-                        | Node::Constructor(BOOL, _)
-                        | Node::Literal(Literal::Bytes(_) | Literal::CString(_))
+                    Node::Natural(_) | Node::Constructor(BOOL, _) | Node::Literal(_)
                 )
             {
                 continue;
@@ -286,7 +262,7 @@ impl Indices {
             if !pair.select_type(k, self, pack, &mut fallbacks)? {
                 continue;
             }
-            pair.peel(k, pred)?;
+            pair.peel(k, observers)?;
             if pair.from != original && pair.from == pair.to && matches!(k.get(pair.b), Node::Var) {
                 candidates.push(pair);
             }
@@ -450,7 +426,7 @@ impl Coverage {
 // Neither the spelling of a user's constructors nor a local default picks
 // the equality or the discriminators used by coverage.
 impl Checker<'_> {
-    fn coverage_library(&mut self) -> Result<Item> {
+    pub(in crate::check) fn coverage_library(&mut self) -> Result<Item> {
         if let Some(lib) = self.coverage_library {
             return Ok(lib);
         }
@@ -460,6 +436,8 @@ impl Checker<'_> {
         }
         let source = parser::parse(include_str!("coverage.sigmal"))?;
         let lib = self.term(&source, &mut env, None, 0)?;
+        let distance = self.field(lib, &"distance".into())?;
+        self.kernel.distance_step = Some(self.kernel.checked_distance_step(distance.value)?);
         self.coverage_library = Some(lib);
         Ok(lib)
     }

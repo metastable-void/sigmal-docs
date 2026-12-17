@@ -156,6 +156,16 @@ impl Reduction {
                     // Recursion visits every predecessor. Reject an impossible
                     // budget before expanding a compact integer into frames.
                     if let Node::Natural(n) = k.get(value) {
+                        // The checked distance step decrements the previous answer
+                        // and leaves zero unchanged. Open limits still use the arms.
+                        if ty == NAT
+                            && Some(self.elim.arm(NAT_SUCCESSOR)?) == k.distance_step
+                            && let Node::Natural(limit) = k.get(self.elim.arm(NAT_ZERO)?)
+                        {
+                            let left = limit.clone().distance(k, &n.clone())?;
+                            self.values.push(k.natural(left)?);
+                            continue;
+                        }
                         let Some(n) = n.as_u128() else {
                             return Err(Diagnostic::limit("checking step limit exceeded"));
                         };

@@ -1,0 +1,15 @@
+&{ Text; } = .std.core.prelude;
+&{ U32; eqWord; } = .machine;
+
+\ (flag : U32) -> U32 = {
+    s : Text = ^ eqWord flag 0 {
+        True => "\u{10FFFF}";
+        False => "\0";
+    };
+    ^ s.scalars {
+        Nil => 0;
+        Cons(c, _) => ^ c {
+            Make(n, _) => ^ n { Zero => 42; S(_) => 255; };
+        };
+    }
+}

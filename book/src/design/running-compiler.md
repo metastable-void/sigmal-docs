@@ -241,6 +241,36 @@ Both functions contain the same two additions. The compiler knows the shape of t
 
 For a vector `v` already in scope, write `list.fromVec Nat _ v` to infer its length from its type. The test in `compiler/tests/lists.rs` converts a list of 4,096 natural numbers to a vector and back this way. Recomputing the length from the original list spends extra checking steps.
 
+## Reading the scalars of a text
+
+A text containing `😀` has one element in `scalars`. Matching on that element gives `0x1F600` and a proof that the number is a [Unicode scalar](core/kernel-literals.md#checking-a-scalar-number). The prototype exposes `Scalar`, `Holds` and `validScalar` through `.std.core`. The thirteen prelude names stay the same.
+
+```sigmal
+&{ Scalar; Holds; Text; List; TextSym; } = .std.core;
+ch = Scalar.Make 0x1F600 Holds.Yes;
+name : Text = &{ scalars = List.Cons Scalar ch (List.Nil Scalar); };
+row = &{ `😀` = 42; };
+row.@{ TextSym name }
+```
+
+This returns 42. Try replacing `0x1F600` with `0xD800`. The number now denotes a surrogate, so the error falls on `Holds.Yes`. At an unknown `n : Nat`, pass an argument of type `Holds (validScalar n)` to the constructor.
+
+The [proof unit](../examples/text-proof.sigmal) packs a list and recovers its elements by projection. It checks that a literal containing NUL followed by U+10FFFF agrees with the explicit constructors in both directions. It also distinguishes U+10FFFF from U+10FFFE when [checking a binding](#proving-a-lower-bound-from-an-open-expression).
+
+```sh
+cli=target/release/sigmalc
+"$cli" check < book/src/examples/text-proof.sigmal
+"$cli" ir chooseByte 1 < book/src/examples/text-choice.sigmal
+```
+
+The second command compiles this function.
+
+```sigmal
+{{#include ../examples/text-choice.sigmal}}
+```
+
+Each branch chooses a single scalar. A NUL has number zero, so it selects 42. U+10FFFF selects 255. An empty text would select 0. The generated function needs only a comparison and a choice between 255 and 42, just like the [byte string version](#reading-a-byte-string-as-a-vector).
+
 ## Reading a byte string as a vector
 
 The [packet reader](../examples/byte-packet.sigmal) selects the second byte of `b"\0\x2a\xff"`. It returns 42. The [conversion proof](../examples/byte-string-proof.sigmal) checks what happens when the caller prepends an octet to a string of unknown length.
@@ -302,7 +332,7 @@ The name `wire` belongs to this example. The prelude supplies the type and its c
 
 The prototype supplies `Vec`, `Fin`, `Result`, `BoundsError`, `lookup` and `checkIndex` alongside `List`, `Option` and `list` in `.std.core`. Select the names you need explicitly. Opening [the prelude](compile-units.md#which-names-a-prelude-version-exports) still introduces exactly thirteen names.
 
-The compiler first checks [`Fin`, `List`, `ByteString` and `CString`](../examples/sequence-types.sigmal) with the standard `Nat` in scope. It passes `Fin` to the [vector definitions](../examples/vector-lookup.sigmal), then passes `List` and that same `Vec` to the [list operations](../examples/list.sigmal). Every compile unit in a request shares these nominal types. One producer can return a `Fin 2` and a second a `Vec Nat 2`. A third can use them together. Copying the declarations into a user unit creates fresh identities. The [structural vector example](../examples/vector-family.sigmal) also has a different type.
+The compiler checks [`Fin`, `List` and the three string types](../examples/sequence-types.sigmal) with the standard `Nat`, `Bool` and the [distance function](#proving-a-lower-bound-from-an-open-expression) in scope. It passes `Fin` to the [vector definitions](../examples/vector-lookup.sigmal), then passes `List` and that same `Vec` to the [list operations](../examples/list.sigmal). Every compile unit in a request shares these nominal types. One producer can return a `Fin 2` and a second a `Vec Nat 2`. A third can use them together. Copying the declarations into a user unit creates fresh identities. The [structural vector example](../examples/vector-family.sigmal) also has a different type.
 
 A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
 
@@ -431,7 +461,7 @@ For any starting offset `n`, advancing 256 bytes ends beyond byte 255. The compi
 
 `end n` reduces to 256 successors of `n`. The proof `halves` checks that two advances of 128 give the same expression. In `read`, the constructor `Same` would require `255` and `end n` to agree. Applying the predecessor 255 times leaves zero on one side and `S n` on the other. Changing the first index to 256 makes `Same` possible at `n = 0`.
 
-The second binding, in `last`, uses two literals. The checker counts their common successors directly. It still constructs and checks the [transport through both projections](core/indexed-elimination.md#when-a-constructor-repeats-an-index) with 4,096 predecessors. The proof takes work proportional to that prefix, even with compact numerals. If a resource limit interrupts the proof, the checker reports an incomplete check. Supplying both arms avoids the proof of impossibility.
+The second binding, in `last`, compares 4,096 with 4,097. The checker applies the same function to both projections. Here `distance 4097 n` counts how many steps remain from `n` to 4,097, stopping at zero. It gives one for the first position and zero for the second. At `Same k` both observations give `distance 4097 k`. The [transport proof](core/indexed-elimination.md#when-a-constructor-repeats-an-index) therefore rules out that constructor. The compiler can subtract the two closed numbers directly, even when they exceed 128 bits. An open starting position still needs the predecessor argument above.
 
 ```sh
 target/release/sigmalc check --unit repeated=book/src/examples/repeated-index.sigmal \
@@ -1917,7 +1947,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 21 x86-64 functions it compiles during the run. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. For each enabled target, [the C string decoder](#reading-a-terminated-c-string) and [the byte vector reader](#reading-a-byte-string-as-a-vector) must produce identical linked code for `chooseByte`. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 21 x86-64 functions it compiles during the run. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, [the scalar reader](#reading-the-scalars-of-a-text), [the C string decoder](#reading-a-terminated-c-string) and [the byte vector reader](#reading-a-byte-string-as-a-vector) must produce identical linked code for `chooseByte`. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
@@ -2015,8 +2045,8 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the collection algorithms and recursion library. |
-| Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. A `ByteString` exposes its `octets` field and the `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
+| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the collection algorithms and recursion library. |
+| Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |

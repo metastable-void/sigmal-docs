@@ -1,0 +1,33 @@
+&{ Text; Scalar; Holds; List; Nat; TextSym; Sym; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+cons = List.Cons Scalar;
+nil = List.Nil Scalar;
+pack = \ (xs : List Scalar) -> Text = &{ scalars = xs; };
+number = \ (s : Scalar) -> Nat = ^ s { Make(n, _) => n; };
+
+:: Preserve both the number and the witness when rebuilding a scalar.
+copy = \ (s : Scalar) -> Scalar = ^ s { Make(n, h) => Scalar.Make n h; };
+same = \ (s : Scalar) -> Eq Scalar (copy s) s =
+    ^ s : (\ (c : Scalar) -> $ { 0 } = Eq Scalar (copy c) c) {
+        Make(n, h) => Eq.Refl Scalar (Scalar.Make n h);
+    };
+roundTrip = \ (xs : List Scalar) -> Eq (List Scalar) (pack xs).scalars xs =
+    Eq.Refl (List Scalar) xs;
+
+first = Scalar.Make 0 Holds.Yes;
+last = Scalar.Make 0x10FFFF Holds.Yes;
+pair = pack (cons first (cons last nil));
+literal = "\0\u{10FFFF}";
+forward : Eq Text literal pair = Eq.Refl Text pair;
+backward : Eq Text pair literal = Eq.Refl Text literal;
+empty : Eq Text "" (pack nil) = Eq.Refl Text "";
+key : Eq Sym (TextSym pair) (TextSym literal) = Eq.Refl Sym (TextSym literal);
+
+:: Only Last is possible at the higher of these two indices.
+Tag = \ (t : Text) -> $ { 0 } = #{
+    Previous : Tag "\u{10FFFE}";
+    Last : Tag "\u{10FFFF}";
+};
+read = \ (x : Tag "\u{10FFFF}") -> Nat = { Last() = x; number last };
+
+&{ read = read; same = same; roundTrip = roundTrip; key = key; number = number; }

@@ -195,6 +195,15 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         compiler.check(example!("byte-tag")).unwrap().as_nat(),
         Some(42)
     );
+    compiler.check(example!("text-proof")).unwrap();
+    assert_eq!(
+        compiler
+            .check(b"&{ Scalar; Holds; } = .std.core; Scalar.Make 0xD800 Holds.Yes")
+            .unwrap_err()
+            .kind,
+        sigmal::ErrorKind::Invalid
+    );
+    let text = compiler.check(example!("text-choice")).unwrap();
     compiler.check(example!("c-string-proof")).unwrap();
     let decoded = compiler.check(example!("c-string-choice")).unwrap();
     let choose = compiler.check(example!("byte-choice")).unwrap();
@@ -204,6 +213,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
         let image = decoded.link("chooseByte", 1, target).unwrap();
         assert_eq!(image, choose.link("chooseByte", 1, target).unwrap());
+        assert_eq!(image, text.link("chooseByte", 1, target).unwrap());
         if target == Target::X86_64 {
             unsafe { native::choose_byte(&image) };
             write(0x562, &image);
@@ -211,6 +221,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             write(0x563, &image);
         }
     }
+    write(0xe9, b"Text scalars checked and chooseByte matched\n");
     write(0xe9, b"Byte string proofs checked and chooseByte linked\n");
     write(
         0xe9,
@@ -280,7 +291,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(end.as_nat(), Some(42));
     write(
         0xe9,
-        b"Open and literal indices checked through 4096 predecessors\n",
+        b"Open and literal indices checked by predecessor and distance\n",
     );
     compiler.check(example!("write-suffix")).unwrap();
     write(0xe9, b"Short write proved the remaining suffix is [42]\n");

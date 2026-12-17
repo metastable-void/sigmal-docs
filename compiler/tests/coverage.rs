@@ -2,7 +2,10 @@
 use sigmal::{Compiler, ErrorKind};
 
 const LOOKUP: &str = concat!(
-    "Nat = .std.core.Nat; &{ Fin; } = {\n",
+    "&{ Nat; Bool; } = .std.core; &{ Fin; } = {\n",
+    "&{ distance; } = {\n",
+    include_str!("../src/check/cases/coverage.sigmal"),
+    "};\n",
     include_str!("../../book/src/examples/sequence-types.sigmal"),
     "};\n",
     include_str!("../../book/src/examples/vector-lookup.sigmal")
@@ -37,6 +40,7 @@ fn reject(source: &str) {
 #[test]
 fn both_lookup_equations_compute_for_open_elements() {
     compiler().check(PROOF.as_bytes()).unwrap();
+    compiler().check(LOOKUP.as_bytes()).unwrap();
     reject(&PROOF.replace("Fin.Next k i", "Fin.First k"));
     reject(&LOOKUP.replace("lookup A k tail prev", "lookup A (S k) xs prev"));
     reject(&LOOKUP.replace("Fin 0", "Fin 1"));
@@ -184,11 +188,9 @@ fn disagreement_is_proved_in_both_directions_and_in_a_fresh_scope() {
             .check(format!("{FIN_EQ} {body}").as_bytes())
             .unwrap();
     }
-    let e = compiler()
+    compiler()
         .check(format!(r"{FIN_EQ} \ (p : Eq N 100000000 100000001) -> N = ^ p {{}}").as_bytes())
-        .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Limit);
-    assert!(!e.span.is_empty());
+        .unwrap();
 }
 
 #[test]
@@ -762,9 +764,15 @@ fn large_literal_indices_still_need_a_proof() {
     let mut small = compiler();
     small.limits.steps = 50_000;
     let body = program(4096, 4097);
-    let error = small.check(body.as_bytes()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Limit);
-    assert!(!error.span.is_empty());
+    small.check(body.as_bytes()).unwrap();
+    small
+        .check(program(u128::MAX, u128::MAX - 1).as_bytes())
+        .unwrap();
+    let mut capped = compiler();
+    capped.limits.steps = 5_000;
+    let e = capped.check(body.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert!(!e.span.is_empty());
     small
         .check(body.replace("A => 42;", "A => 42; B => 43;").as_bytes())
         .unwrap();
@@ -790,27 +798,24 @@ fn two_paths_can_select_a_payload_using_different_tag_projections() {
 }
 
 #[test]
-fn huge_indices_are_charged_for_the_common_prefix_only() {
+fn distance_distinguishes_huge_indices_in_both_directions() {
     let big = 1u128 << 100;
     let c = compiler();
     let gap = |a: u128, b: u128| format!(r"{NESTED} \ (p : Eq N {a} {b}) -> N = ^ p {{}}");
-    assert_eq!(
-        c.check(gap(big, big + 1).as_bytes()).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    c.check(gap(big, big + 1).as_bytes()).unwrap();
+    c.check(gap(big + 1, big).as_bytes()).unwrap();
     reject(&gap(big, big));
     c.check(gap(u128::MAX, 7).as_bytes()).unwrap();
     let wide = "340282366920938463463374607431768211458";
     let proof = |a: &str, b: &str| format!(r"{NESTED} \ (p : Eq N {a} {b}) -> N = ^ p {{}}");
-    // Removing three shared successors takes the larger index back into u128.
+    // The distance to the wide limit from 3 fits exactly in u128.
     c.check(proof(wide, "3").as_bytes()).unwrap();
     c.check(proof("3", wide).as_bytes()).unwrap();
     reject(&proof(wide, wide));
     let next = format!("(N.S {wide})");
-    assert_eq!(
-        c.check(proof(wide, &next).as_bytes()).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    c.check(proof(wide, &next).as_bytes()).unwrap();
+    c.check(proof(&next, wide).as_bytes()).unwrap();
+    reject(&proof(&next, &next));
 }
 
 #[test]

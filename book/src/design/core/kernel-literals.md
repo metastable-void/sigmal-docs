@@ -499,6 +499,14 @@ ByteString = &@{} { octets : List (Fin 256); };
 
 These example names stand for checked declarations in a profile. `Holds` and `Scalar` here are local helper families. The two public carriers wrap their checked lists at distinct standard brands. For each scalar number `n`, the decoder checks `validScalar n`. On success, `Holds.Yes` supplies the witness for `Scalar.Make n`. The expansion uses this constructor even if a producer can prove validity some other way. For each byte, the decoder checks the number against the bound 256 and retains the resulting finite index. One invalid element rejects the whole payload, even after a valid prefix.
 
+The prototype exports `Scalar` and `Holds` from `.std.core`. As [public standard families](../compile-units.md#identity-of-standard-structs-and-enums), each has its own brand. The following declarations use the same fields as the local helpers above.
+
+```sigmal
+{{#include ../../examples/sequence-types.sigmal:25:27}}
+```
+
+The reference compiler keeps a text literal compact until a match, projection or comparison with a constructor needs the checked list. It decodes one scalar at a time and builds `Scalar.Make n Holds.Yes` for each. The [text example](../../examples/text-proof.sigmal) checks both directions of conversion and proves that rebuilding a scalar preserves its original witness.
+
 The reference compiler checks the [`ByteString` declaration](../../examples/sequence-types.sigmal) and keeps source literals compact. To expose the byte `b` at type `Fin 256`, start with `First (255 − b)` and apply `Next` exactly `b` times, raising the bound by one each time. For example, byte 1 gives `Next 255 (First 254)`. A match on `Wrap`, a projection of `octets` or a comparison with an explicit constructor can request this expansion. The [Sigmal example](../../examples/byte-string-proof.sigmal) checks both directions of conversion between literal and constructor spellings.
 
 The [symbol bootstrap example](symbols.md#keeping-invalid-payloads-out-of-keys) represents the same scalar values before these public carriers are available. For the resulting [text and byte keys](symbols.md#comparing-the-generated-text-and-byte-keys), the proof relates a successful read to a well-typed term with the same elements in the same order. A [separate conversion](symbols.md#converting-a-list-for-a-text-or-byte-key) checks how to build the private list from the public one given an encoder for each element. For text, the [scalar encoding proof](symbols.md#encoding-one-scalar) accounts for the gap between U+D7FF and U+E000. The [tree builder](symbols.md#building-the-scalar-tree) gives the reader’s term for each validated number. The [`BytesSym` definition](symbols.md#from-a-branded-byte-string-to-a-key) matches `Wrap` and selects `octets`. Applying the [byte encoder](symbols.md#encoding-one-byte) at each position gives the reader’s [exact key for the whole list](symbols.md#encoding-a-list-of-bytes).
@@ -529,6 +537,14 @@ validScalar = choose Bool.True afterLower 0xD800;
 Each threshold counts from the start of its own range. For 0xD800 the first branch passes zero to `afterLower`, which rejects it. For 0xE000 the first branch passes 0x800, so `upper` receives zero and accepts. At 0x110000 the offset into the upper range is exactly 0x102000 and the test rejects.
 
 The [Agda proof](../../examples/ScalarValidity.agda) checks the function at `Nat -> Bool` using the public brands of both types. At each split it proves that testing the remaining offset against a length gives the same answer as testing the original number against the end of the range. For every scalar the reader accepts, the function computes `Bool.True` on its number. For every number the reader rejects, it computes `Bool.False`.
+
+The [Rust prototype](../running-compiler.md#reading-the-scalars-of-a-text) checks a [Sigmal definition](../../examples/sequence-types.sigmal) with the same three boundaries. It uses absolute limits instead of offsets. Its helper `distance limit n` starts at `limit` and applies the predecessor once for each successor of `n`, leaving zero at zero. The [distance proof](../../examples/ScalarDistance.agda) shows by induction on `n` that the result is the larger of `limit − n` and zero. A positive result means `n` is below the limit.
+
+```sigmal
+{{#include ../../examples/sequence-types.sigmal:14:23}}
+```
+
+The kernel recognizes the successor arm of this checked helper by identity. For two known numbers it computes the remaining distance by saturating subtraction. A user function named `distance` follows its own definition. The offset and distance proofs both establish agreement with `validScalar` in the [literal reader](../../examples/SequenceLiterals.agda) for all naturals. The compiler tests compare the shortcut with ordinary recursion on small inputs and test wide subtraction across word boundaries.
 
 ### Checking the scalar witness
 

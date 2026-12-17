@@ -110,10 +110,10 @@ impl Checker<'_> {
             BOOL => "Bool",
             UNIT_TYPE => "Unit",
             SYM => "Sym",
-            TEXT => "Text",
+            _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.text) => "Text",
             BYTES => "Bytes",
-            _ if Some(ty) == self.kernel.bytes.as_ref().map(|b| b.byte_string) => "ByteString",
-            _ if Some(ty) == self.kernel.bytes.as_ref().map(|b| b.c_string) => "CString",
+            _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.byte_string) => "ByteString",
+            _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.c_string) => "CString",
             _ if Some(ty) == self.int => "Int",
             _ if Some(ty) == self.rat.map(|r| r.0) => "Rat",
             _ => {

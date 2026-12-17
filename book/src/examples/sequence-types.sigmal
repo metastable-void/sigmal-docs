@@ -1,4 +1,4 @@
-:: This profile source receives Nat in its checking scope.
+:: This profile source receives Nat, Bool and distance in its checking scope.
 S = Nat.S;
 Fin = \ (n : Nat) -> $ { 0 } = #@{} {
     First : \ (k : Nat) -> Fin (S k);
@@ -11,4 +11,28 @@ List = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
 ByteString = &@{} { octets : List (Fin 256); };
 CString = #@{} { End; More : Fin 255 -> CString -> CString; };
 
-&{ Fin = Fin; List = List; ByteString = ByteString; CString = CString; }
+validScalar = \ (n : Nat) -> Bool = ^ distance 0xD800 n {
+    S(_) => Bool.True;
+    Zero => ^ distance 0xE000 n {
+        S(_) => Bool.False;
+        Zero => ^ distance 0x110000 n {
+            S(_) => Bool.True;
+            Zero => Bool.False;
+        };
+    };
+};
+
+Holds = \ (b : Bool) -> $ { 0 } = #@{} { Yes : Holds Bool.True; };
+Scalar = #@{} { Make : \ (n : Nat) -> Holds (validScalar n) -> Scalar; };
+Text = &@{} { scalars : List Scalar; };
+
+&{
+    Fin = Fin;
+    List = List;
+    ByteString = ByteString;
+    CString = CString;
+    validScalar = validScalar;
+    Holds = Holds;
+    Scalar = Scalar;
+    Text = Text;
+}

@@ -2,15 +2,15 @@
 //! Terms and types share the same arena. Each parameter has a unique slot.
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
-mod bytes;
 mod children;
 mod family;
 mod nat;
-pub use bytes::ByteProfile;
+mod sequences;
 pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
 pub(crate) use nat::Nat;
+pub use sequences::SequenceProfile;
 
 use crate::{Diagnostic, Limits, Result, syntax::Literal};
 use alloc::boxed::Box;
@@ -232,22 +232,21 @@ pub const UNIT: Id = 5;
 pub const BOOL: Id = 7;
 pub const NAT: Id = 11;
 pub const SYM: Id = 12;
-pub const TEXT: Id = 13;
-pub const TEXT_SYM: Id = 14;
-pub const NAT_SYM: Id = 15;
-pub const BYTES_SYM: Id = 16;
-pub const U8: Id = 17;
-pub const BYTES: Id = 18;
-pub const MEMORY: Id = 19;
-pub const FOLD_BYTES: Id = 20;
-pub const FLOAT32: Id = 21;
-pub const FLOAT64: Id = 22;
-pub const U64: Id = 23;
-pub const U16: Id = 24;
-pub const I8: Id = 25;
-pub const I16: Id = 26;
-pub const I32: Id = 27;
-pub const I64: Id = 28;
+pub const TEXT_SYM: Id = 13;
+pub const NAT_SYM: Id = 14;
+pub const BYTES_SYM: Id = 15;
+pub const U8: Id = 16;
+pub const BYTES: Id = 17;
+pub const MEMORY: Id = 18;
+pub const FOLD_BYTES: Id = 19;
+pub const FLOAT32: Id = 20;
+pub const FLOAT64: Id = 21;
+pub const U64: Id = 22;
+pub const U16: Id = 23;
+pub const I8: Id = 24;
+pub const I16: Id = 25;
+pub const I32: Id = 26;
+pub const I64: Id = 27;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -270,7 +269,8 @@ pub struct Kernel {
     remaining: usize,
     // Only the closed, checked prelude definition can take this shortcut.
     pub(crate) gcd: Option<Id>,
-    pub(crate) bytes: Option<ByteProfile>,
+    pub(crate) distance_step: Option<Id>,
+    pub(crate) sequences: Option<SequenceProfile>,
 }
 
 impl Kernel {
@@ -281,7 +281,8 @@ impl Kernel {
             max_nodes: limits.nodes,
             remaining: limits.steps,
             gcd: None,
-            bytes: None,
+            distance_step: None,
+            sequences: None,
         };
         assert_eq!(k.put(Node::Atom)?, U32);
         assert_eq!(k.put(Node::Natural(Nat::Small(0)))?, ZERO);
@@ -319,22 +320,39 @@ impl Kernel {
         })))?;
         assert_eq!(nat, NAT);
         for id in [
-            SYM, TEXT, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES, FLOAT32,
-            FLOAT64, U64, U16, I8, I16, I32, I64,
+            SYM, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES, FLOAT32, FLOAT64,
+            U64, U16, I8, I16, I32, I64,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
         Ok(k)
     }
 
+    // Only the successor arm of the profile's checked distance function
+    // may use the shortcut. Its two lambda parameters are the limit and n.
+    pub fn checked_distance_step(&self, distance: Id) -> Result<Id> {
+        if let Node::Lam { var: limit, body } = *self.get(distance)
+            && let Node::Lam { var, body } = *self.get(body)
+            && let Node::Cases { subject, ref elim } = *self.get(body)
+            && subject == var
+            && elim.family == NAT
+            && elim.recursive
+            && elim.arm(NAT_ZERO)? == limit
+            && self.free[elim.arm(NAT_SUCCESSOR)?].is_empty()
+        {
+            return elim.arm(NAT_SUCCESSOR);
+        }
+        Err(Diagnostic::new(0..0, "invalid scalar distance function"))
+    }
+
     // Qualified constants need the same types even when no local names them.
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
             _ if word_type(value).is_some() => Ok(TYPE),
-            FLOAT32 | FLOAT64 | BYTES | SYM | TEXT => Ok(TYPE),
-            TEXT_SYM => self.arrows(&[TEXT], SYM),
+            FLOAT32 | FLOAT64 | BYTES | SYM => Ok(TYPE),
+            TEXT_SYM => self.arrows(&[self.sequence_profile()?.text], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
-            BYTES_SYM => self.arrows(&[self.byte_profile()?.byte_string], SYM),
+            BYTES_SYM => self.arrows(&[self.sequence_profile()?.byte_string], SYM),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -600,6 +618,7 @@ impl Kernel {
                 }
                 _ => self.put(Node::App(f, arg)),
             },
+            Node::Atom if f == TEXT_SYM => self.text_symbol(arg),
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
@@ -657,7 +676,7 @@ impl Kernel {
     // Expose one layer of a constructor value. Even a very large literal only
     // supplies one predecessor. A neutral successor already knows its arm.
     pub(crate) fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
-        let subject = self.expand_bytes(subject)?;
+        let subject = self.expand_string(subject)?;
         let (index, fields) = match *self.get(subject) {
             Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
             Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
@@ -753,7 +772,13 @@ impl Kernel {
         Ok(match *self.get(value) {
             Node::LocalSymbol => Some(Symbol::Local(value)),
             Node::App(head, arg) => match (head, self.get(arg)) {
-                (TEXT_SYM, Node::Literal(Literal::Text(s))) => Some(Symbol::Text(s.clone())),
+                (TEXT_SYM, Node::Literal(Literal::Text(s))) => {
+                    self.spend(s.len())?;
+                    let Node::Literal(Literal::Text(s)) = self.get(arg) else {
+                        unreachable!()
+                    };
+                    Some(Symbol::Text(s.clone()))
+                }
                 (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(n.clone())),
                 (BYTES_SYM, _) => self.byte_key(arg)?.map(Symbol::Bytes),
                 _ => None,

@@ -101,7 +101,7 @@ impl<'a> Checker<'a> {
     fn foundation(&mut self) -> Result<&[(Symbol, Item)]> {
         if self.foundation.is_none() {
             let (int, rat) = self.ensure_numbers()?;
-            let profile = self.byte_profile()?;
+            let profile = self.sequence_profile()?;
             let mut fields = Vec::new();
             for (name, value) in [
                 ("Nat", NAT),
@@ -110,7 +110,7 @@ impl<'a> Checker<'a> {
                 ("Unit", UNIT_TYPE),
                 ("Bool", BOOL),
                 ("Sym", SYM),
-                ("Text", TEXT),
+                ("Text", profile.text),
                 ("ByteString", profile.byte_string),
                 ("CString", profile.c_string),
             ] {
@@ -342,11 +342,7 @@ impl<'a> Checker<'a> {
             )),
             Form::Literal(literal) => Ok(Item {
                 value: self.kernel.put(Node::Literal(literal.clone()))?,
-                ty: match literal {
-                    Literal::Text(_) => TEXT,
-                    Literal::Bytes(_) => self.byte_profile()?.byte_string,
-                    Literal::CString(_) => self.byte_profile()?.c_string,
-                },
+                ty: self.sequence_profile()?.literal_type(literal),
             }),
             Form::Hole => Err(Diagnostic::new(
                 e.span.clone(),

@@ -1,7 +1,12 @@
 :: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 Empty = #{};
-pred = \ (i : Nat) -> Nat = ^ i { Zero => 0; S(n) => n; };
+:: Each step removes one from the distance to a limit, stopping at zero.
+pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(i) => i; };
+distance = \ (limit : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => limit;
+    S(i) => pred (distance limit i);
+};
 atNat = \ (z : $ { 0 }) (s : $ { 0 }) (i : Nat) -> $ { 0 } = ^ i { Zero => z; S(_) => s; };
 atBool = \ (f : $ { 0 }) (t : $ { 0 }) (i : Bool) -> $ { 0 } = ^ i { False => f; True => t; };
-&{ Eq = Eq; Refl = Eq.Refl; Empty = Empty; pred = pred; atNat = atNat; atBool = atBool; }
+&{ Eq = Eq; Refl = Eq.Refl; Empty = Empty; pred = pred; distance = distance; atNat = atNat; atBool = atBool; }

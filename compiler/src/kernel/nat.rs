@@ -118,6 +118,21 @@ impl Nat {
         Ok(Self::from_bytes(bytes))
     }
 
+    pub fn distance(&self, k: &mut Kernel, n: &Self) -> Result<Self> {
+        if let Self::Small(limit) = self {
+            return Ok(Self::Small(
+                limit.saturating_sub(n.as_u128().unwrap_or(u128::MAX)),
+            ));
+        }
+        let mut left = self.copy(k)?;
+        let right = n.copy(k)?;
+        if compare(&left, &right) != Ordering::Greater {
+            return Ok(Self::Small(0));
+        }
+        subtract(&mut left, &right);
+        Ok(Self::from_bytes(left))
+    }
+
     // The caller has established that the prefix fits.
     pub fn remove(&self, k: &mut Kernel, count: usize) -> Result<Self> {
         if let Self::Small(n) = self {
@@ -301,6 +316,10 @@ mod tests {
             assert_eq!(next, power(n));
             assert!(next > ones);
             assert_eq!(next.remove(&mut k, 1).unwrap(), ones);
+            assert_eq!(next.distance(&mut k, &ones).unwrap(), Nat::Small(1));
+            assert_eq!(ones.distance(&mut k, &next).unwrap(), Nat::Small(0));
+            assert_eq!(next.distance(&mut k, &next).unwrap(), Nat::Small(0));
+            assert_eq!(next.distance(&mut k, &Nat::Small(1)).unwrap(), ones);
         }
         let n = power(128)
             .successor(&mut k)

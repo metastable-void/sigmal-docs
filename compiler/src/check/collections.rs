@@ -3,30 +3,31 @@ use super::*;
 
 fn standard_scope() -> Env {
     let mut scope = Env::default();
-    scope.names.insert(
-        "Nat".into(),
-        Item {
-            value: NAT,
-            ty: TYPE,
-        },
-    );
+    for (name, value) in [("Nat", NAT), ("Bool", BOOL)] {
+        scope.names.insert(name.into(), Item { value, ty: TYPE });
+    }
     scope
 }
 
 impl Checker<'_> {
-    // Both string types use the same Fin as the collection algorithms.
-    pub(super) fn byte_profile(&mut self) -> Result<&ByteProfile> {
+    // Text and byte strings use the same List as the collection algorithms.
+    pub(super) fn sequence_profile(&mut self) -> Result<&SequenceProfile> {
         if self.sequences.is_none() {
             self.sequences = Some(self.check_sequences().map_err(numeral::profile_error)?);
         }
-        self.kernel.byte_profile()
+        self.kernel.sequence_profile()
     }
 
     fn check_sequences(&mut self) -> Result<Item> {
         let source = parser::parse(include_str!(
             "../../../book/src/examples/sequence-types.sigmal"
         ))?;
-        let types = self.term(&source, &mut standard_scope(), None, 0)?;
+        let mut scope = standard_scope();
+        let lib = self.coverage_library()?;
+        scope
+            .names
+            .insert("distance".into(), self.field(lib, &"distance".into())?);
+        let types = self.term(&source, &mut scope, None, 0)?;
         let string = self.field(types, &"ByteString".into())?;
         let wrap = self.field(string, &"Wrap".into())?;
         let fin = self.field(types, &"Fin".into())?;
@@ -51,7 +52,25 @@ impl Checker<'_> {
         };
         let nil = self.field(cells, &"Nil".into())?;
         let cons = self.field(cells, &"Cons".into())?;
-        self.kernel.bytes = Some(ByteProfile {
+        let text = self.field(types, &"Text".into())?;
+        let text_wrap = self.field(text, &"Wrap".into())?;
+        let scalar = self.field(types, &"Scalar".into())?;
+        let make = self.field(scalar, &"Make".into())?;
+        let holds = self.field(types, &"Holds".into())?;
+        let yes = self.field(holds, &"Yes".into())?;
+        let scalars = Item {
+            value: self.kernel.apply(list.value, scalar.value, 0)?,
+            ty: TYPE,
+        };
+        let text_nil = self.field(scalars, &"Nil".into())?;
+        let text_cons = self.field(scalars, &"Cons".into())?;
+        self.kernel.sequences = Some(SequenceProfile {
+            text: text.value,
+            text_wrap: text_wrap.value,
+            text_nil: text_nil.value,
+            text_cons: text_cons.value,
+            make: make.value,
+            yes: yes.value,
             byte_string: string.value,
             c_string: c.value,
             end: end.value,
@@ -88,6 +107,9 @@ impl Checker<'_> {
                 fields.push((field.name, item));
             }
         }
+        for key in ["Scalar", "Holds", "validScalar"].map(Symbol::from) {
+            fields.push((key.clone(), self.field(types, &key)?));
+        }
         let vector = exports.names[&Symbol::from("Vec")];
         let bytes = exports.names[&Symbol::from("bytes")];
         let length = self.field(bytes, &"length".into())?;
@@ -97,7 +119,7 @@ impl Checker<'_> {
         let nil = self.kernel.apply(nil.value, U8, 0)?;
         let cons = self.kernel.apply(cons.value, U8, 0)?;
         let family = self.kernel.apply(vector.value, U8, 0)?;
-        let string = self.kernel.byte_profile()?.byte_string;
+        let string = self.kernel.sequence_profile()?.byte_string;
         if !matches!(self.kernel.get(length.ty),
             Node::Pi { domain, result: NAT, .. } if *domain == string)
         {
@@ -166,5 +188,32 @@ impl ByteVector {
             value,
             ty: k.apply(self.family, n, 0)?,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_distance_agrees_with_ordinary_recursion() -> Result<()> {
+        let compiler = Compiler::new();
+        let mut k = Kernel::new(compiler.limits)?;
+        let mut checker = Checker::new(&compiler, &mut k);
+        let types = checker.coverage_library()?;
+        let distance = checker.field(types, &"distance".into())?.value;
+        for limit in [0, 1, 7, 0xd800, 0xe000, 0x110000] {
+            let start = k.natural(Nat::Small(limit))?;
+            let f = k.apply(distance, start, 0)?;
+            for n in 0..=10 {
+                let count = k.natural(Nat::Small(n))?;
+                let fast = k.apply(f, count, 0)?;
+                let step = k.distance_step.take();
+                let ordinary = k.apply(f, count, 0)?;
+                k.distance_step = step;
+                assert!(k.equal(fast, ordinary, 0)?, "limit {limit}, count {n}");
+            }
+        }
+        Ok(())
     }
 }

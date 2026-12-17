@@ -21,6 +21,9 @@ wire=book/src/examples/c-string.sigmal
 "$cli" ir chooseByte 1 --unit "wire=$wire" < book/src/examples/c-string-choice.sigmal > "$tmp/c-choice.ll"
 "$cli" ir chooseByte 1 < book/src/examples/byte-choice.sigmal > "$tmp/choice.ll"
 cmp "$tmp/c-choice.ll" "$tmp/choice.ll"
+"$cli" check < book/src/examples/text-proof.sigmal
+"$cli" ir chooseByte 1 < book/src/examples/text-choice.sigmal > "$tmp/text-choice.ll"
+cmp "$tmp/text-choice.ll" "$tmp/choice.ll"
 "$cli" check < book/src/examples/byte-string-proof.sigmal
 "$cli" check < book/src/examples/byte-tag.sigmal
 "$cli" ir answer 0 < book/src/examples/byte-packet.sigmal > "$tmp/packet-answer.ll"

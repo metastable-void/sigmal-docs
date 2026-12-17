@@ -518,11 +518,7 @@ fn candidate_type(
             k.apply_motive(motive, Item { value: subject, ty }, d)?
         }
         Node::LocalSymbol => SYM,
-        Node::Literal(ref l) => match l {
-            Literal::Bytes(_) => k.byte_profile()?.byte_string,
-            Literal::Text(_) => TEXT,
-            Literal::CString(_) => k.byte_profile()?.c_string,
-        },
+        Node::Literal(ref l) => k.sequence_profile()?.literal_type(l),
         Node::Sort(n) => {
             if candidate_type(k, env, n, local, d)? != Some(NAT) {
                 return Ok(None);

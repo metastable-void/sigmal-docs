@@ -16,6 +16,8 @@ The standard constructor has type `Text -> Sym`. Its result has the text constru
 
 For `count`, the bare key, the quoted key, and injection of `.std.core.TextSym "count"` all supply the same five scalars. A record type containing two of those spellings as field declarations fails the duplicate-key check. An implementation may intern keys, but a consumer importing a type from another unit must compare the underlying symbol values. A user comparison function can offer different text comparisons without affecting key identity.
 
+In the [reference compiler](../running-compiler.md#reading-the-scalars-of-a-text), a literal and a `Text.Wrap` value can supply the same key. The encoder reads each `Scalar.Make n h` by its number `n`. The constructor checks the witness `h`, but the encoder need not inspect it. A variable standing for an element, its number or the rest of the list can keep a key unresolved. Even a known prefix cannot select a field until the entire sequence is known.
+
 An escape changes how a key is written. For example, a producer's field named `` `\u{e9}` `` is available to a consumer as `r.é`. A field named `` `e\u{301}` `` is a second key. `TextSym ""` also has a quoted spelling, an opening backtick immediately followed by its closing backtick. [Empty name in a wildcard binding](../compile-units.md#bringing-record-fields-into-scope)
 
 ## Other symbol constructors
