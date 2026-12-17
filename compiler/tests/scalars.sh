@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # Shared by the hosted and freestanding compiler checks.
-check_sample() (
-    src=book/src/examples/sample-or.sigmal
-    signature='U32,U64,Float64->Float64'
-    "$cli" x86_64 sampleOr "$signature" < "$src" > "$work/sample.so"
-    "$cli" wasm32 sampleOr "$signature" < "$src" > "$work/sample.wasm"
-    elf=$work/sample.so
-    wasm=$work/sample.wasm
+scalar_pair() {
+    elf=$work/$1.so
+    wasm=$work/$1.wasm
+    "$cli" x86_64 "$1" "$2" < "$3" > "$elf"
+    "$cli" wasm32 "$1" "$2" < "$3" > "$wasm"
+    shift 3
     if [ "$#" -eq 2 ]; then
         cmp "$elf" "$1"
         cmp "$wasm" "$2"
@@ -14,6 +13,31 @@ check_sample() (
         wasm=$2
     fi
     wasm-validate "$wasm"
+}
+
+check_sat_add() (
+    scalar_pair satAdd64 'U64,U64->U64' book/src/examples/saturating-add64.sigmal "$@"
+    for triple in '40 2 42' '4294967295 1 4294967296' \
+        '9223372036854775807 1 9223372036854775808' \
+        '9223372036854775808 9223372036854775808 18446744073709551615' \
+        '18446744073709551615 1 18446744073709551615'; do
+        set -- $triple
+        actual=$(wasm-interp "$wasm" -r satAdd64 -a "i64:$1" -a "i64:$2")
+        test "$actual" = "satAdd64(i64:$1, i64:$2) => i64:$3"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -x c - -x none "$elf" -o "$work/test-sat" <<'EOF'
+#include <stdint.h>
+extern uint64_t satAdd64(uint64_t, uint64_t);
+int main(void) {
+    return satAdd64(40, 2) != 42 || satAdd64(UINT32_MAX, 1) != (UINT64_C(1) << 32) ||
+           satAdd64(INT64_MAX, 1) != (UINT64_C(1) << 63) || satAdd64(UINT64_MAX, 1) != UINT64_MAX;
+}
+EOF
+    "$work/test-sat"
+)
+
+check_sample() (
+    scalar_pair sampleOr 'U32,U64,Float64->Float64' book/src/examples/sample-or.sigmal "$@"
     for pair in 0:0.250000 1:1.000000 4294967295:1.000000; do
         flag=${pair%:*}
         expected=${pair#*:}
@@ -47,7 +71,27 @@ check_scalar_bits() (
         printf '%s\n' .machine.fromBits | "$cli" "$t-object" binary32_from_bits 'U32->Float32' > "$work/b32.o"
         printf '%s\n' .machine.toBits64 | "$cli" "$t-object" binary64_bits 'Float64->U64' > "$work/a64.o"
         printf '%s\n' .machine.fromBits64 | "$cli" "$t-object" binary64_from_bits 'U64->Float64' > "$work/b64.o"
-        "$cli" "$t" runScalars 0 --import-u32 checkScalars \
+        set --
+        for op in wrapAdd64 wrapSub64 wrapMul64 bitAnd64 bitOr64 bitXor64 shiftLeft64 shiftRight64 \
+            widenWord lowWord compare64; do
+            src=.machine.$op
+            signature='U64,U64->U64'
+            case $op in
+                widenWord) signature='U32->U64' ;;
+                lowWord) signature='U64->U32' ;;
+                compare64)
+                    signature='U64,U64->U32'
+                    src='&{ ... } = .machine; \ (a : U64) (b : U64) -> U32 =
+                        ^ ltWord64 a b {
+                            True => 0;
+                            False => ^ eqWord64 a b { True => 1; False => 2; };
+                        }'
+                    ;;
+            esac
+            printf '%s\n' "$src" | "$cli" "$t-object" "$op" "$signature" > "$work/$op.o"
+            set -- "$@" --object "$op=$work/$op.o"
+        done
+        "$cli" "$t" runScalars 0 --import-u32 checkScalars "$@" \
             --object "caller=$work/scalar-$t.o" \
             --object "get32=$work/a32.o" --object "set32=$work/b32.o" \
             --object "get64=$work/a64.o" --object "set64=$work/b64.o" \

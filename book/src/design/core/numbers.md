@@ -213,6 +213,8 @@ For signed and unsigned fixed-width integers, the library provides checked, wrap
 
 These policies apply after the operands have been checked. The [literal rules](source-literals.md) still require the argument to fit before negation can run. Ordinary `Int` negation, addition, subtraction, and multiplication give exact results for all inputs.
 
+The [64-bit counter](../running-compiler.md#saturating-a-64-bit-counter) implements unsigned saturating addition in Sigmal using wrapping addition and a comparison. The Rust test kernel compiles the function and checks it against Rust’s arithmetic in QEMU.
+
 The [byte-arithmetic fixture](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
 
 A carry out of one part of a multiword representation need not exceed the type’s range. At unsigned width 128, adding one to 2⁶⁴ − 1 yields the integer 2⁶⁴ under all three policies. An unsigned sum overflows at this width when its carry leaves bit 127. A [checked counter on wasm32](../llvm-lowering.md#incrementing-a-128-bit-counter-on-wasm32) exercises both cases through a pair of 64-bit fields.

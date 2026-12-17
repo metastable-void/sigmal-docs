@@ -264,7 +264,7 @@ impl Kernel {
             self.step(0)?;
             match self.get(id) {
                 Var | Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_)
-                | Word64(_) | Bitcast(_) | Float32(_) | Float64(_) | Builtin(_) => {}
+                | Word64(_) | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {

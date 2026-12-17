@@ -2,6 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # Run from the workspace root on x86-64 GNU/Linux.
 set -efu
+
+# The boot directory maps one GiB in 2 MiB pages. The runtime replaces
+# whole entries and reserves the top 32 MiB for mappings and headroom.
+ram_mib=${SIGMAL_GUEST_RAM_MIB-128}
+case $ram_mib in
+    ''|0*|*[!0123456789]*|?????*) ram_mib=0 ;;
+esac
+if [ "$ram_mib" -le 32 ] || [ "$ram_mib" -gt 1024 ] || [ "$((ram_mib % 2))" -ne 0 ]; then
+    echo 'SIGMAL_GUEST_RAM_MIB must be an even decimal integer from 34 through 1024 without leading zeros' >&2
+    exit 2
+fi
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-guest.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -20,7 +32,6 @@ host=x86_64-unknown-linux-gnu
 bare=x86_64-unknown-none
 
 # The heap ends where the 28 MiB mapping window begins. Leave 4 MiB above it.
-ram_mib=128
 map_start=$(((ram_mib - 32) * 1024 * 1024))
 printf 'const RAM: usize = %s << 20;\nconst MAP_START: usize = %s;\n' \
     "$ram_mib" "$map_start" > "$work/memory.rs"
@@ -103,6 +114,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=abswasm,path=$work/guest-abs.wasm" -device isa-debugcon,iobase=0x553,chardev=abswasm \
     -chardev "file,id=sampleelf,path=$work/guest-sample.so" -device isa-debugcon,iobase=0x554,chardev=sampleelf \
     -chardev "file,id=samplewasm,path=$work/guest-sample.wasm" -device isa-debugcon,iobase=0x555,chardev=samplewasm \
+    -chardev "file,id=satelf,path=$work/guest-sat.so" -device isa-debugcon,iobase=0x556,chardev=satelf \
+    -chardev "file,id=satwasm,path=$work/guest-sat.wasm" -device isa-debugcon,iobase=0x557,chardev=satwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -149,6 +162,8 @@ check_option "$work/guest-option.so" "$work/guest-option.wasm"
 grep -Fxq 'Native sampleOr preserved binary64 payloads from both arguments' "$work/log"
 . ./compiler/tests/scalars.sh
 check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
+grep -Fxq 'Native satAdd64 matched Rust for 64 pairs' "$work/log"
+check_sat_add "$work/guest-sat.so" "$work/guest-sat.wasm"
 grep -Fxq 'Native absBits cleared signs and preserved NaN payloads' "$work/log"
 src=book/src/examples/float-literals.sigmal
 "$cli" wasm32 absBits 1 < "$src" > "$work/abs.wasm"
@@ -193,5 +208,6 @@ EOF
 LD_LIBRARY_PATH=$work "$work/observe"
 echo 'Guest Wasm and ELF match the static CLI. answer(), addTwo(40) and readPacket(298) return 42. The three-byte checksum is 314.'
 image=$target_dir/$bare/release/sigmal-kernel
+if [ "$ram_mib" != 128 ]; then image=$image-${ram_mib}M; fi
 mv "$work/kernel" "$image"
 printf 'Verified kernel image at %s\n' "$image"

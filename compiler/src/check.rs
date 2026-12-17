@@ -149,8 +149,6 @@ impl<'a> Checker<'a> {
 
     fn machine(&mut self) -> Result<Item> {
         let k = &mut self.kernel;
-        let arithmetic = k.arrows(&[U32, U32], U32)?;
-        let comparison = k.arrows(&[U32, U32], BOOL)?;
         let mut fields = Vec::new();
         for (name, value) in [
             ("Bytes", BYTES),
@@ -161,41 +159,48 @@ impl<'a> Checker<'a> {
             ("U8", U8),
             ("Float32", FLOAT32),
             ("Float64", FLOAT64),
-            ("widen", WIDEN),
-            ("lowByte", LOW_BYTE),
         ] {
             let ty = k.primitive_type(value)?;
             fields.push((name.into(), Item { value, ty }));
         }
-        for (name, source) in [
-            ("toBits", FLOAT32),
-            ("fromBits", U32),
-            ("toBits64", FLOAT64),
-            ("fromBits64", U64),
+        for (name, source, dest) in [
+            ("widen", U8, U32),
+            ("lowByte", U32, U8),
+            ("widenWord", U32, U64),
+            ("lowWord", U64, U32),
+            ("toBits", FLOAT32, U32),
+            ("fromBits", U32, FLOAT32),
+            ("toBits64", FLOAT64, U64),
+            ("fromBits64", U64, FLOAT64),
         ] {
-            let value = k.put(Node::Bitcast(source))?;
-            let ty = k.arrows(&[source], bit_peer(source))?;
+            let value = k.put(Node::Cast(source, dest))?;
+            let ty = k.arrows(&[source], dest)?;
             fields.push((name.into(), Item { value, ty }));
         }
-        for (name, op) in [
-            ("wrapAdd", Op::Add),
-            ("wrapSub", Op::Sub),
-            ("wrapMul", Op::Mul),
-            ("bitAnd", Op::And),
-            ("bitOr", Op::Or),
-            ("bitXor", Op::Xor),
-            ("shiftLeft", Op::Shl),
-            ("shiftRight", Op::Shr),
-            ("eqWord", Op::Eq),
-            ("ltWord", Op::Lt),
-        ] {
-            let value = self.kernel.put(Node::Builtin(op))?;
-            let ty = if op.result() == BOOL {
-                comparison
-            } else {
-                arithmetic
-            };
-            fields.push((name.into(), Item { value, ty }));
+        for (input, suffix) in [(U32, ""), (U64, "64")] {
+            let arithmetic = k.arrows(&[input, input], input)?;
+            let comparison = k.arrows(&[input, input], BOOL)?;
+            for (name, kind) in [
+                ("wrapAdd", Op::Add),
+                ("wrapSub", Op::Sub),
+                ("wrapMul", Op::Mul),
+                ("bitAnd", Op::And),
+                ("bitOr", Op::Or),
+                ("bitXor", Op::Xor),
+                ("shiftLeft", Op::Shl),
+                ("shiftRight", Op::Shr),
+                ("eqWord", Op::Eq),
+                ("ltWord", Op::Lt),
+            ] {
+                let op = WordOp { kind, input };
+                let value = k.put(Node::Builtin(op))?;
+                let ty = if op.result() == BOOL {
+                    comparison
+                } else {
+                    arithmetic
+                };
+                fields.push((Symbol::Text(format!("{name}{suffix}")), Item { value, ty }));
+            }
         }
         self.record(fields)
     }

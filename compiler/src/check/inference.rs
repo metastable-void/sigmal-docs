@@ -484,11 +484,11 @@ fn candidate_type(
         Node::Byte(_) => U8,
         Node::Word(_) => U32,
         Node::Word64(_) => U64,
-        Node::Bitcast(source) => k.arrows(&[source], bit_peer(source))?,
+        Node::Cast(source, dest) => k.arrows(&[source], dest)?,
         Node::Float32(_) => FLOAT32,
         Node::Float64(_) => FLOAT64,
         Node::U32 | Node::Atom => k.primitive_type(term)?,
-        Node::Builtin(op) => k.arrows(&[U32, U32], op.result())?,
+        Node::Builtin(op) => k.arrows(&[op.input, op.input], op.result())?,
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {
             Literal::Bytes(_) => BYTE_STRING,

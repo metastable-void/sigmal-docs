@@ -48,16 +48,33 @@ pub enum Op {
     Lt,
 }
 
-impl Op {
-    pub fn result(self) -> Id {
-        match self {
-            Op::Eq | Op::Lt => BOOL,
-            Op::Add | Op::Sub | Op::Mul | Op::And | Op::Or | Op::Xor | Op::Shl | Op::Shr => U32,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WordOp {
+    pub kind: Op,
+    // Comparisons return Bool, so their result cannot tell us the operand width.
+    pub input: Id,
+}
+
+impl WordOp {
+    pub fn bits(self) -> u32 {
+        match self.input {
+            U32 => 32,
+            U64 => 64,
+            _ => unreachable!("invalid word type"),
         }
     }
 
-    fn eval(self, a: u32, b: u32) -> Node {
-        Node::Word(match self {
+    pub fn result(self) -> Id {
+        match self.kind {
+            Op::Eq | Op::Lt => BOOL,
+            _ => self.input,
+        }
+    }
+
+    // Zero extension preserves unsigned order. For arithmetic, truncating
+    // the low 32 bits after a 64-bit wrap gives the same result as a u32 wrap.
+    fn eval(self, a: u64, b: u64) -> Node {
+        let value = match self.kind {
             Op::Eq => return Node::Constructor(BOOL, bool_index(a == b)),
             Op::Lt => return Node::Constructor(BOOL, bool_index(a < b)),
             Op::Add => a.wrapping_add(b),
@@ -66,9 +83,14 @@ impl Op {
             Op::And => a & b,
             Op::Or => a | b,
             Op::Xor => a ^ b,
-            Op::Shl => a.wrapping_shl(b),
-            Op::Shr => a.wrapping_shr(b),
-        })
+            Op::Shl => a << (b as u32 & (self.bits() - 1)),
+            Op::Shr => a >> (b as u32 & (self.bits() - 1)),
+        };
+        match self.input {
+            U32 => Node::Word(value as u32),
+            U64 => Node::Word64(value),
+            _ => unreachable!("invalid word type"),
+        }
     }
 }
 
@@ -131,8 +153,8 @@ pub enum Node {
     Byte(u8),
     Word(u32),
     Word64(u64),
-    // A same-width bit view, identified by its source type.
-    Bitcast(Id),
+    // Source and destination are fixed scalar types.
+    Cast(Id, Id),
     Float32(u32),
     Float64(u64),
     Family(Box<FamilyDef>),
@@ -145,8 +167,8 @@ pub enum Node {
     Pi { var: Id, domain: Id, result: Id },
     Lam { var: Id, body: Id },
     App(Id, Id),
-    Builtin(Op),
-    Binary(Op, Id, Id),
+    Builtin(WordOp),
+    Binary(WordOp, Id, Id),
     Row(Vec<Field>),
     Record(Vec<(Symbol, Id)>),
     Projection(Id, Symbol),
@@ -167,24 +189,12 @@ pub const TEXT_SYM: Id = 16;
 pub const NAT_SYM: Id = 17;
 pub const BYTES_SYM: Id = 18;
 pub const U8: Id = 19;
-pub const WIDEN: Id = 20;
-pub const BYTES: Id = 21;
-pub const MEMORY: Id = 22;
-pub const FOLD_BYTES: Id = 23;
-pub const LOW_BYTE: Id = 24;
-pub const FLOAT32: Id = 25;
-pub const FLOAT64: Id = 26;
-pub const U64: Id = 27;
-
-pub fn bit_peer(source: Id) -> Id {
-    match source {
-        U32 => FLOAT32,
-        FLOAT32 => U32,
-        U64 => FLOAT64,
-        FLOAT64 => U64,
-        _ => unreachable!("bit view of a non-scalar"),
-    }
-}
+pub const BYTES: Id = 20;
+pub const MEMORY: Id = 21;
+pub const FOLD_BYTES: Id = 22;
+pub const FLOAT32: Id = 23;
+pub const FLOAT64: Id = 24;
+pub const U64: Id = 25;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -262,11 +272,9 @@ impl Kernel {
             NAT_SYM,
             BYTES_SYM,
             U8,
-            WIDEN,
             BYTES,
             MEMORY,
             FOLD_BYTES,
-            LOW_BYTE,
             FLOAT32,
             FLOAT64,
             U64,
@@ -285,8 +293,6 @@ impl Kernel {
             TEXT_SYM => self.arrows(&[TEXT], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
             BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
-            WIDEN => self.arrows(&[U8], U32),
-            LOW_BYTE => self.arrows(&[U32], U8),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -334,7 +340,7 @@ impl Kernel {
         match node {
             Var => slots.push(self.terms.len()),
             Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_) | Word64(_)
-            | Bitcast(_) | Float32(_) | Float64(_) | Builtin(_) => {}
+            | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
             Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
@@ -509,17 +515,16 @@ impl Kernel {
     }
 
     fn apply_head(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
-        match (f, self.get(arg)) {
-            (LOW_BYTE, Node::Word(n)) => return self.put(Node::Byte(*n as u8)),
-            (WIDEN, Node::Byte(n)) => return self.put(Node::Word(u32::from(*n))),
-            _ => {}
-        }
         match *self.get(f) {
-            Node::Bitcast(source) => match (source, self.get(arg)) {
-                (FLOAT32, Node::Float32(n)) => self.put(Node::Word(*n)),
-                (U32, Node::Word(n)) => self.put(Node::Float32(*n)),
-                (FLOAT64, Node::Float64(n)) => self.put(Node::Word64(*n)),
-                (U64, Node::Word64(n)) => self.put(Node::Float64(*n)),
+            Node::Cast(source, dest) => match (source, dest, self.get(arg)) {
+                (U8, U32, Node::Byte(n)) => self.put(Node::Word(u32::from(*n))),
+                (U32, U8, Node::Word(n)) => self.put(Node::Byte(*n as u8)),
+                (U32, U64, Node::Word(n)) => self.put(Node::Word64(u64::from(*n))),
+                (U64, U32, Node::Word64(n)) => self.put(Node::Word(*n as u32)),
+                (FLOAT32, U32, Node::Float32(n)) => self.put(Node::Word(*n)),
+                (U32, FLOAT32, Node::Word(n)) => self.put(Node::Float32(*n)),
+                (FLOAT64, U64, Node::Float64(n)) => self.put(Node::Word64(*n)),
+                (U64, FLOAT64, Node::Word64(n)) => self.put(Node::Float64(*n)),
                 _ => self.put(Node::App(f, arg)),
             },
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
@@ -567,9 +572,10 @@ impl Kernel {
         Ok(term)
     }
 
-    fn binary(&mut self, op: Op, a: Id, b: Id) -> Result<Id> {
-        match (self.get(a), self.get(b)) {
-            (Node::Word(x), Node::Word(y)) => self.put(op.eval(*x, *y)),
+    fn binary(&mut self, op: WordOp, a: Id, b: Id) -> Result<Id> {
+        match (op.input, self.get(a), self.get(b)) {
+            (U32, Node::Word(x), Node::Word(y)) => self.put(op.eval(u64::from(*x), u64::from(*y))),
+            (U64, Node::Word64(x), Node::Word64(y)) => self.put(op.eval(*x, *y)),
             _ => self.put(Node::Binary(op, a, b)),
         }
     }
@@ -1145,7 +1151,7 @@ impl Kernel {
             | Node::Byte(_)
             | Node::Word(_)
             | Node::Word64(_)
-            | Node::Bitcast(_)
+            | Node::Cast(..)
             | Node::Float32(_)
             | Node::Float64(_)
             | Node::U32
@@ -1413,7 +1419,7 @@ impl Kernel {
             (Byte(x), Byte(y)) => x == y,
             (Word(x), Word(y)) | (Float32(x), Float32(y)) => x == y,
             (Word64(x), Word64(y)) | (Float64(x), Float64(y)) => x == y,
-            (Bitcast(x), Bitcast(y)) => x == y,
+            (Cast(x, u), Cast(y, v)) => x == y && u == v,
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) => self.equal(x, y, d)?,
             (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,
@@ -1433,18 +1439,27 @@ impl Kernel {
 mod tests {
     use super::*;
 
+    const ADD: WordOp = WordOp {
+        kind: Op::Add,
+        input: U32,
+    };
+    const SUB: WordOp = WordOp {
+        kind: Op::Sub,
+        input: U32,
+    };
+
     #[test]
     fn shared_word_comparisons_visit_each_pair_once_and_keep_operand_order() -> Result<()> {
         let mut k = Kernel::new(Limits::default())?;
         let x = k.put(Node::Var)?;
         let one = k.put(Node::Word(1))?;
-        let mut a = k.binary(Op::Sub, x, one)?;
-        let mut b = k.binary(Op::Sub, x, one)?;
-        let mut c = k.binary(Op::Sub, one, x)?;
+        let mut a = k.binary(SUB, x, one)?;
+        let mut b = k.binary(SUB, x, one)?;
+        let mut c = k.binary(SUB, one, x)?;
         for _ in 0..10_000 {
-            a = k.binary(Op::Add, a, a)?;
-            b = k.binary(Op::Add, b, b)?;
-            c = k.binary(Op::Add, c, c)?;
+            a = k.binary(ADD, a, a)?;
+            b = k.binary(ADD, b, b)?;
+            c = k.binary(ADD, c, c)?;
         }
         k.remaining = 20_003;
         assert!(k.equal(a, b, 0)?);
@@ -1453,8 +1468,8 @@ mod tests {
         assert_eq!(k.equal(a, b, 0).unwrap_err().kind, crate::ErrorKind::Limit);
         k.remaining = 60_000;
         assert!(!k.equal(a, c, 0)?);
-        let left = k.binary(Op::Add, a, a)?;
-        let right = k.binary(Op::Add, b, c)?;
+        let left = k.binary(ADD, a, a)?;
+        let right = k.binary(ADD, b, c)?;
         assert!(!k.equal(left, right, 0)?);
         Ok(())
     }
@@ -1464,15 +1479,15 @@ mod tests {
         let mut k = Kernel::new(Limits::default())?;
         let x = k.put(Node::Var)?;
         let y = k.put(Node::Var)?;
-        let left = k.binary(Op::Sub, x, y)?;
-        let right = k.binary(Op::Sub, y, y)?;
+        let left = k.binary(SUB, x, y)?;
+        let right = k.binary(SUB, y, y)?;
         let f = k.put(Node::Lam { var: x, body: left })?;
         let g = k.put(Node::Lam {
             var: y,
             body: right,
         })?;
         assert!(!k.equal(f, g, 0)?);
-        let bound = k.binary(Op::Sub, x, x)?;
+        let bound = k.binary(SUB, x, x)?;
         let h = k.put(Node::Lam {
             var: x,
             body: bound,
@@ -1490,7 +1505,7 @@ mod tests {
             let mut term = x;
             for _ in 0..18 {
                 let applied = k.apply(f, term, 0)?;
-                term = k.binary(Op::Add, applied, applied)?;
+                term = k.binary(ADD, applied, applied)?;
             }
             Ok(term)
         };
@@ -1628,9 +1643,9 @@ mod tests {
         let mut term = x;
         let count = 10_000;
         for _ in 0..count {
-            term = k.binary(Op::Add, term, one)?;
+            term = k.binary(ADD, term, one)?;
         }
-        let both = k.binary(Op::Add, term, term)?;
+        let both = k.binary(ADD, term, term)?;
         let before = k.terms.len();
         let visits = 2 * count + 3; // Parent, two visits per add, x and a memo hit.
         k.remaining = visits;
@@ -1651,12 +1666,12 @@ mod tests {
         let mut k = Kernel::new(Limits::default())?;
         let x = k.put(Node::Var)?;
         let y = k.put(Node::Var)?;
-        let sum = k.binary(Op::Add, x, y)?;
-        let difference = k.binary(Op::Sub, x, sum)?;
+        let sum = k.binary(ADD, x, y)?;
+        let difference = k.binary(SUB, x, sum)?;
         let seven = k.put(Node::Word(7))?;
         let map = BTreeMap::from([(x, seven), (sum, x)]);
         let open = k.rewrite(difference, &map, 0)?;
-        assert!(matches!(k.get(open), Node::Binary(Op::Sub, a, b) if *a == seven && *b == x));
+        assert!(matches!(k.get(open), Node::Binary(SUB, a, b) if *a == seven && *b == x));
         let two = k.put(Node::Word(2))?;
         let closed = k.replace(open, x, two, 0)?;
         assert!(matches!(k.get(closed), Node::Word(5)));
@@ -1736,7 +1751,7 @@ mod tests {
         let mut k = Kernel::new(Limits::default())?;
         let x = k.put(Node::Var)?;
         let y = k.put(Node::Var)?;
-        let sum = k.binary(Op::Add, x, y)?;
+        let sum = k.binary(ADD, x, y)?;
         let arrow = k.put(Node::Pi {
             var: y,
             domain: NAT,
@@ -1881,7 +1896,7 @@ mod tests {
         let mut k = Kernel::new(Limits::default())?;
         let x = k.put(Node::Var)?;
         let field = k.put(Node::Var)?;
-        let body = k.binary(Op::Add, x, field)?;
+        let body = k.binary(ADD, x, field)?;
         let branch = k.put(Node::Lam { var: field, body })?;
         let base = k.put(Node::Word(40))?;
         let mut map = BTreeMap::from([(x, base)]);

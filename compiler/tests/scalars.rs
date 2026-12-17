@@ -204,3 +204,95 @@ fn a_separate_lambda_checks_its_own_annotation() {
         );
     }
 }
+
+#[test]
+fn word64_folds_to_the_unsigned_result_after_substitution() {
+    let src = include_str!("../../book/src/examples/saturating-add64.sigmal");
+    for (a, b) in [
+        (0u64, 1u64),
+        (1, 63),
+        (1 << 63, 63),
+        (1 << 63, 64),
+        (u64::MAX, 65),
+        (1 << 63, 1 << 63),
+        (0x0123_4567_89ab_cdef, u64::MAX),
+    ] {
+        let prefix = format!(
+            r"&{{ ... }} = .machine;
+            apply = \ (f : U64 -> U64) -> U64 = f {b};"
+        );
+        for (op, expected) in [
+            ("wrapAdd64", a.wrapping_add(b)),
+            ("wrapSub64", a.wrapping_sub(b)),
+            ("wrapMul64", a.wrapping_mul(b)),
+            ("bitAnd64", a & b),
+            ("bitOr64", a | b),
+            ("bitXor64", a ^ b),
+            ("shiftLeft64", a.wrapping_shl(b as u32)),
+            ("shiftRight64", a.wrapping_shr(b as u32)),
+        ] {
+            let call = format!("{prefix} apply ({op} {a})");
+            assert_eq!(check(&call).as_u64(), Some(expected), "{call}");
+        }
+        let call = format!("({{ {src} }}) {a} {b}");
+        assert_eq!(check(&call).as_u64(), Some(a.saturating_add(b)));
+        for (op, expected) in [("eqWord64", a == b), ("ltWord64", a < b)] {
+            let call = format!("{prefix} x : U32 = ^ {op} {a} {b} {{ True => 1; False => 0; }}; x");
+            assert_eq!(check(&call).as_u32(), Some(expected.into()), "{call}");
+        }
+    }
+}
+
+#[test]
+fn word_operations_keep_their_width_through_choices_and_conversions() {
+    let src = r"&{ ... } = .machine;
+        \ (n : U32) (a : U64) (b : U64) -> U32 = {
+            x = ^ eqWord n 0 { True => a; False => b; };
+            op = ^ ltWord64 (widenWord (lowWord x)) x {
+                True => shiftRight64;
+                False => shiftLeft64;
+            };
+            lowWord (op a b)
+        }";
+    let ir = Export::new("shift", 3)
+        .with_scalars(&[U32, U64, U64], U32)
+        .unwrap()
+        .llvm_ir(&check(src))
+        .unwrap();
+    for instruction in [
+        "trunc i64",
+        "zext i32",
+        "icmp ult i64",
+        "and i64 %arg2, 63",
+        "lshr i64",
+        "shl i64",
+    ] {
+        assert!(ir.contains(instruction), "{ir}");
+    }
+    for (n, a, b, result) in [
+        (0, 1u64 << 63, 127, 1),
+        (1, 1, 65, 2),
+        (0, u32::MAX as u64, 64, u32::MAX),
+    ] {
+        assert_eq!(
+            check(&format!("({{ {src} }}) {n} {a} {b}")).as_u32(),
+            Some(result)
+        );
+    }
+    for bad in [
+        "wrapAdd64 (lowWord 1) 0",
+        "shiftLeft64 1 (lowByte 1)",
+        "ltWord64 0 (fromBits64 0)",
+        "widenWord (widenWord 0)",
+        "lowWord (wrapMul 1 2)",
+        "eqWord (widenWord 0) 0",
+        "f : U32 -> U64 = wrapSub64 1; f",
+    ] {
+        let src = format!("&{{ ... }} = .machine; {bad}");
+        assert_eq!(
+            Compiler::new().check(src.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid,
+            "{bad}"
+        );
+    }
+}

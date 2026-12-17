@@ -1,0 +1,8 @@
+&{ U64; wrapAdd64; ltWord64; } = .machine;
+\ (count : U64) (increment : U64) -> U64 = {
+    sum = wrapAdd64 count increment;
+    ^ ltWord64 sum count {
+        True => 0xffff_ffff_ffff_ffff;
+        False => sum;
+    }
+}

@@ -5,6 +5,18 @@ extern float binary32_from_bits(uint32_t);
 extern uint64_t binary64_bits(double);
 extern double binary64_from_bits(uint64_t);
 
+extern uint64_t wrapAdd64(uint64_t, uint64_t);
+extern uint64_t wrapSub64(uint64_t, uint64_t);
+extern uint64_t wrapMul64(uint64_t, uint64_t);
+extern uint64_t bitAnd64(uint64_t, uint64_t);
+extern uint64_t bitOr64(uint64_t, uint64_t);
+extern uint64_t bitXor64(uint64_t, uint64_t);
+extern uint64_t shiftLeft64(uint64_t, uint64_t);
+extern uint64_t shiftRight64(uint64_t, uint64_t);
+extern uint32_t compare64(uint64_t, uint64_t);
+extern uint64_t widenWord(uint32_t);
+extern uint32_t lowWord(uint64_t);
+
 uint32_t checkScalars(void) {
     _Static_assert(sizeof(float) == 4 && sizeof(double) == 8, "unexpected float format");
     const uint32_t small[] = {
@@ -29,6 +41,24 @@ uint32_t checkScalars(void) {
         if (word != large[i]) return 3;
         __builtin_memcpy(&input, &large[i], sizeof input);
         if (binary64_bits(input) != large[i]) return 4;
+    }
+    const uint64_t words[] = {
+        0, 1, 31, 32, 63, 64, 65, UINT32_MAX, UINT64_C(1) << 32,
+        INT64_MAX, UINT64_C(1) << 63, 0xabcdeffedcba0123ULL, UINT64_MAX
+    };
+    for (unsigned i = 0; i < sizeof words / sizeof *words; ++i) {
+        uint64_t a = words[i];
+        if (lowWord(a) != (uint32_t)a || widenWord((uint32_t)a) != (uint32_t)a) return 5;
+        for (unsigned j = 0; j < sizeof words / sizeof *words; ++j) {
+            uint64_t b = words[j];
+            if (wrapAdd64(a, b) != a + b || wrapSub64(a, b) != a - b ||
+                wrapMul64(a, b) != a * b) return 6;
+            if (bitAnd64(a, b) != (a & b) || bitOr64(a, b) != (a | b) ||
+                bitXor64(a, b) != (a ^ b)) return 7;
+            if (shiftLeft64(a, b) != (a << (b & 63)) ||
+                shiftRight64(a, b) != (a >> (b & 63))) return 8;
+            if (compare64(a, b) != (a < b ? 0u : a == b ? 1u : 2u)) return 9;
+        }
     }
     return 42;
 }

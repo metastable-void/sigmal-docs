@@ -3,8 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
-        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op,
-        U8, U32, U64, WIDEN, bit_peer, bool_index,
+        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U32,
+        U64, WordOp, bool_index,
     },
 };
 use alloc::{
@@ -161,7 +161,7 @@ fn emit_value(
         Visit,
         Alias(Id, Scope),
         Cast(&'static str, Id, &'static str),
-        Binary(Op, Id, Id),
+        Binary(WordOp, Id, Id),
         Select(Id, Slot, Slot),
     }
     use Task::*;
@@ -213,37 +213,30 @@ fn emit_value(
                 // ABI boundary needs an LLVM bitcast.
                 Node::Float32(n) if ty == FLOAT32 => n.to_string(),
                 Node::Float64(n) if ty == FLOAT64 => n.to_string(),
-                Node::App(f, x) if matches!(k.get(f), Node::Bitcast(source) if bit_peer(*source) == ty) =>
-                {
-                    stack.extend([
-                        (slot, ty, Alias(x, None)),
-                        ((scope, x), bit_peer(ty), Visit),
-                    ]);
+                Node::App(f, x) if matches!(k.get(f), Node::Cast(_, dest) if *dest == ty) => {
+                    let Node::Cast(source, _) = *k.get(f) else {
+                        unreachable!()
+                    };
+                    let task = match (source, ty) {
+                        (U8, U32) => Cast("zext i8", x, "i32"),
+                        (U32, U8) => Cast("trunc i32", x, "i8"),
+                        (U32, U64) => Cast("zext i32", x, "i64"),
+                        (U64, U32) => Cast("trunc i64", x, "i32"),
+                        // Both views of a float already share an integer register.
+                        _ => Alias(x, None),
+                    };
+                    stack.extend([(slot, ty, task), ((scope, x), source, Visit)]);
                     continue;
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(false) => {
                     "false".into()
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(true) => "true".into(),
-                Node::App(WIDEN, x) if ty == U32 => {
-                    stack.extend([
-                        (slot, ty, Cast("zext i8", x, "i32")),
-                        ((scope, x), U8, Visit),
-                    ]);
-                    continue;
-                }
-                Node::App(LOW_BYTE, x) if ty == U8 => {
-                    stack.extend([
-                        (slot, ty, Cast("trunc i32", x, "i8")),
-                        ((scope, x), U32, Visit),
-                    ]);
-                    continue;
-                }
                 Node::Binary(op, a, b) if ty == op.result() => {
                     stack.extend([
                         (slot, ty, Binary(op, a, b)),
-                        ((scope, b), U32, Visit),
-                        ((scope, a), U32, Visit),
+                        ((scope, b), op.input, Visit),
+                        ((scope, a), op.input, Visit),
                     ]);
                     continue;
                 }
@@ -312,14 +305,20 @@ fn emit_value(
                 let left = read((scope, a))?;
                 let mut right = read((scope, b))?;
                 let masked;
-                if matches!(op, Op::Shl | Op::Shr) {
+                let bits = op.bits();
+                if matches!(op.kind, Op::Shl | Op::Shr) {
                     // LLVM shifts by the word width or more produce poison.
                     masked = register();
-                    writeln!(ir, "  {masked} = and i32 {right}, 31").unwrap();
+                    writeln!(ir, "  {masked} = and i{bits} {right}, {}", bits - 1).unwrap();
                     right = &masked;
                 }
                 let reg = register();
-                writeln!(ir, "  {reg} = {} i32 {left}, {right}", instruction(op)).unwrap();
+                writeln!(
+                    ir,
+                    "  {reg} = {} i{bits} {left}, {right}",
+                    instruction(op.kind)
+                )
+                .unwrap();
                 reg
             }
             Select(subject, yes, no) => {
@@ -450,8 +449,7 @@ impl Choice {
                 | Node::Float32(_)
                 | Node::Float64(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
-                Node::App(WIDEN | LOW_BYTE, x) => work.push(x),
-                Node::App(f, x) if matches!(k.get(f), Node::Bitcast(_)) => work.push(x),
+                Node::App(f, x) if matches!(k.get(f), Node::Cast(..)) => work.push(x),
                 _ => return Ok(Some(id)),
             }
         }
