@@ -151,7 +151,7 @@ unsafe fn run(
         object_count,
     } = request;
     const BYTES_IR: i32 = 5;
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     const BYTES_OBJECT: i32 = 6;
     const BYTES_LINK: i32 = 7;
     if !matches!(operation, 0..=BYTES_LINK) || (operation >= 2 && !matches!(target, 0 | 1)) {
@@ -175,6 +175,24 @@ unsafe fn run(
     }
     if operation == 0 && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
+    }
+    let target = if target == 0 {
+        sigmal::Target::Wasm32
+    } else {
+        sigmal::Target::X86_64
+    };
+    if operation >= 2 && operation != BYTES_IR {
+        // Another Rust dependency can enable a backend on sigmal without
+        // requesting that backend on the C interface.
+        match target {
+            sigmal::Target::Wasm32 if !cfg!(feature = "llvm-wasm") => {
+                return Err(invalid("wasm32 backend unavailable"));
+            }
+            sigmal::Target::X86_64 if !cfg!(feature = "llvm-x86") => {
+                return Err(invalid("x86_64 backend unavailable"));
+            }
+            _ => {}
+        }
     }
     let provider = match resolver {
         None => None,
@@ -250,14 +268,9 @@ unsafe fn run(
         None
     };
 
-    let target = if target == 0 {
-        sigmal::Target::Wasm32
-    } else {
-        sigmal::Target::X86_64
-    };
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut inputs = Vec::new();
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut provide = options.and_then(|opts| {
         let read_object = opts.read_object?;
         Some(
@@ -268,7 +281,7 @@ unsafe fn run(
             },
         )
     });
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let link = match options {
         None => sigmal::LinkOptions::default(),
         Some(opts) => sigmal::LinkOptions {
@@ -279,7 +292,7 @@ unsafe fn run(
             output_bytes: opts.output_bytes,
         },
     };
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if matches!(operation, 3 | 4) {
         for object in unsafe { table(objects, object_count)? } {
             let key = unsafe { text(object.key)? };
@@ -296,13 +309,8 @@ unsafe fn run(
             return unsafe { link.link_objects(target, binding.name, &inputs) }.map_err(diag);
         }
     }
-    #[cfg(not(feature = "llvm"))]
-    {
-        let _ = (objects, options);
-        if operation == 4 {
-            return Err(invalid("this output requires the llvm feature"));
-        }
-    }
+    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
+    let _ = (objects, options);
 
     let mut compiler = sigmal::Compiler::new();
     let source = unsafe { read(source) }.map_err(invalid)?;
@@ -339,11 +347,11 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(not(feature = "llvm"))]
+    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
     {
-        Err(invalid("this output requires the llvm feature"))
+        Err(invalid("backend unavailable"))
     }
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     {
         if operation == BYTES_OBJECT {
             binding

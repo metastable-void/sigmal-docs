@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U32, U64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U32, U64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
 fn scalar(name: &str) -> Result<Scalar, &'static str> {
     match name {
@@ -25,7 +25,7 @@ fn scalar(name: &str) -> Result<Scalar, &'static str> {
     }
 }
 
-#[cfg(feature = "llvm")]
+#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 fn read_object(
     path: &str,
     offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult,
@@ -99,18 +99,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err(USAGE.into()),
     };
-    let mut compiler = sigmal::Compiler::new();
+    let target = if command.starts_with("wasm32") {
+        sigmal::Target::Wasm32
+    } else {
+        sigmal::Target::X86_64
+    };
+    let mut units = Vec::new();
     let mut binding = sigmal::Export::new(export, arity);
     let mut operations = Vec::new();
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut objects = Vec::new();
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut output_limit = None;
     while pos < args.len() {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
-        #[cfg(feature = "llvm")]
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
         if option == "--max-link-bytes" {
             if !matches!(command.as_str(), "wasm32" | "x86_64")
                 || output_limit.is_some()
@@ -167,8 +172,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err("expected nonempty key and path in --unit KEY=PATH".into());
         }
         match option.as_str() {
-            "--unit" => compiler.add_unit(key, &std::fs::read(path)?)?,
-            #[cfg(feature = "llvm")]
+            "--unit" => units.push((key, path)),
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
             "--object" if !bytes_abi && matches!(command.as_str(), "wasm32" | "x86_64") => {
                 objects.push((key, path));
             }
@@ -182,20 +187,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Some(binding.with_operations(&operations)?)
     };
+    if matches!(
+        command.as_str(),
+        "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object"
+    ) {
+        target.require_backend()?;
+    }
+    let mut compiler = sigmal::Compiler::new();
+    for (key, path) in units {
+        compiler.add_unit(key, &std::fs::read(path)?)?;
+    }
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
     let checked = compiler.check(&source)?;
     let Some(entry) = entry else {
         return Ok(());
     };
-    let target = if command.starts_with("wasm32") {
-        sigmal::Target::Wasm32
-    } else {
-        sigmal::Target::X86_64
-    };
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut paths = objects.iter();
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut load = |key: &str, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
         // Occurrences, including repeated keys, follow command-line order.
         let (_, path) = paths
@@ -204,7 +214,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or(sigmal::ProviderError::Failed)?;
         read_object(path, offer)
     };
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let link = sigmal::LinkOptions {
         provider: Some(&mut load),
         output_bytes: output_limit.unwrap_or(usize::MAX),
@@ -212,16 +222,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let bytes = match command.as_str() {
         "wasm32-ir" | "x86_64-ir" => binding.byte_fold_ir(&checked, target)?.into_bytes(),
-        #[cfg(feature = "llvm")]
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
         "wasm32-object" | "x86_64-object" if bytes_abi => {
             binding.byte_fold_object(&checked, target)?
         }
-        #[cfg(feature = "llvm")]
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
         "wasm32" | "x86_64" if bytes_abi => {
             link.link_byte_fold(binding, &checked, target)?.into_vec()
         }
         "ir" => entry.llvm_ir(&checked)?.into_bytes(),
-        #[cfg(feature = "llvm")]
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
         "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
             if command.ends_with("-object") {
                 entry.object(&checked, target)?
@@ -234,9 +244,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 unsafe { link.link(&entry, &checked, target, &inputs)? }.into_vec()
             }
         }
-        #[cfg(not(feature = "llvm"))]
-        _ => return Err("this output requires the llvm feature".into()),
-        #[cfg(feature = "llvm")]
         _ => unreachable!(),
     };
     io::stdout().lock().write_all(&bytes)?;

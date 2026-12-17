@@ -8,7 +8,9 @@ publish = false
 
 [features]
 default = []
-llvm = []
+llvm = ["llvm-wasm", "llvm-x86"]
+llvm-wasm = []
+llvm-x86 = []
 cli = []
 
 [[bin]]

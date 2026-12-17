@@ -3,6 +3,14 @@
 # Run from the workspace root on x86-64 GNU/Linux.
 set -efu
 
+selected=${SIGMAL_GUEST_TARGET-both}
+case $selected in
+    both) backend=llvm ;;
+    wasm32) backend=llvm-wasm; omitted=x86_64 ;;
+    x86_64) backend=llvm-x86; omitted=wasm32 ;;
+    *) echo 'SIGMAL_GUEST_TARGET must be both, wasm32 or x86_64' >&2; exit 2 ;;
+esac
+
 # The boot directory maps one GiB in 2 MiB pages. The runtime replaces
 # whole entries and reserves the top 32 MiB for mappings and headroom.
 ram_mib=${SIGMAL_GUEST_RAM_MIB-128}
@@ -40,9 +48,9 @@ printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the ma
 
 # Build the static CLI separately so the two hosts can compare results.
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
-    cargo build --locked --offline --release --target "$host" -p sigmal --features cli,llvm --bin sigmalc
+    cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
 cli=$target_dir/$host/release/sigmalc
-cargo build --locked --offline --release --target "$bare" --workspace --features llvm --lib
+cargo build --locked --offline --release --target "$bare" --workspace --features "$backend" --lib
 WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
     -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
     --extern "sigmal=$target_dir/$bare/release/libsigmal.rlib" \
@@ -127,6 +135,46 @@ grep -Fxq 'Open and literal indices checked through 4096 predecessors' "$work/lo
 grep -Fxq 'Entry proofs checked and repeated-index reader returned 42' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
+save_kernel() {
+    image=$target_dir/$bare/release/sigmal-kernel
+    if [ "$selected" != both ]; then image=$image-$selected; fi
+    if [ "$ram_mib" != 128 ]; then image=$image-${ram_mib}M; fi
+    mv "$work/kernel" "$image"
+    printf 'Verified kernel image at %s\n' "$image"
+}
+
+if [ "$selected" != both ]; then
+    case $selected in
+        wasm32)
+            grep -Fxq 'Rust and C linked Wasm and rejected x86_64' "$work/log"
+            test ! -s "$work/libadd.so"
+            test "$(wasm-interp "$work/add.wasm" -r addTwo -a i32:40)" = 'addTwo(i32:40) => i32:42'
+            test "$(wasm-interp "$work/answer.wasm" -r answer)" = 'answer() => i32:42'
+            add=add.wasm; answer=answer.wasm ;;
+        x86_64)
+            grep -Fxq 'Rust and C linked ELF and rejected wasm32' "$work/log"
+            grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
+            test ! -s "$work/add.wasm"
+            add=libadd.so; answer=libanswer.so ;;
+    esac
+    for command in "$omitted" "$omitted-object"; do
+        if "$cli" "$command" answer 0 --unit x="$work/missing" < /dev/null > "$work/unexpected" 2> "$work/error"; then
+            exit 1
+        fi
+        test ! -s "$work/unexpected"
+        grep -Fq "$omitted backend unavailable" "$work/error"
+    done
+    "$cli" "$selected" addTwo 1 < book/src/examples/add-two.sigmal > "$work/reference"
+    cmp "$work/reference" "$work/$add"
+    "$cli" "$selected-object" other 0 < book/src/examples/answer.sigmal > "$work/provider.o"
+    "$cli" "$selected" answer 0 --import-u32 other --object "provider=$work/provider.o" \
+        < book/src/examples/return-word.sigmal > "$work/reference"
+    cmp "$work/reference" "$work/$answer"
+    echo "Guest $selected results match the static CLI."
+    save_kernel
+    exit 0
+fi
+
 grep -Fxq 'Two handled requests compiled to addTwo on both targets' "$work/log"
 grep -Fxq 'Rust and C agree on Wasm and ELF' "$work/log"
 grep -Fxq 'Native addTwo(40) returned 42 in the guest' "$work/log"
@@ -208,7 +256,4 @@ int main(void) {
 EOF
 LD_LIBRARY_PATH=$work "$work/observe"
 echo 'Guest Wasm and ELF match the static CLI. answer(), addTwo(40) and readPacket(298) return 42. The three-byte checksum is 314.'
-image=$target_dir/$bare/release/sigmal-kernel
-if [ "$ram_mib" != 128 ]; then image=$image-${ram_mib}M; fi
-mv "$work/kernel" "$image"
-printf 'Verified kernel image at %s\n' "$image"
+save_kernel

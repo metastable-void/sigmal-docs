@@ -10,7 +10,9 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 default = []
-llvm = ["sigmal/llvm"]
+llvm = ["llvm-wasm", "llvm-x86"]
+llvm-wasm = ["sigmal/llvm-wasm"]
+llvm-x86 = ["sigmal/llvm-x86"]
 
 [dependencies]
 sigmal = { path = "..", default-features = false }

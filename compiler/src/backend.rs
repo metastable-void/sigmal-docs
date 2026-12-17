@@ -217,6 +217,7 @@ impl LinkOptions<'_> {
         inputs: &[LinkInput<'_>],
         byte_fold: bool,
     ) -> crate::Result<Artifact> {
+        target.require_backend()?;
         validate_export(export, 0)?;
         if inputs.is_empty() {
             return Err(Diagnostic::unsupported("missing entry object in link plan"));
@@ -388,6 +389,9 @@ mod tests {
     fn link_in_place_after_refusing_the_first_output_buffer() {
         let unit = Compiler::new().check(b"x : .machine.U32 = 42; x").unwrap();
         for target in [Target::Wasm32, Target::X86_64] {
+            if target.require_backend().is_err() {
+                continue;
+            }
             let object = unit.object("answer", 0, target).unwrap();
             let input = ObjectBuffer {
                 data: object.as_ptr(),

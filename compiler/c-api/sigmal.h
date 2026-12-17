@@ -54,7 +54,10 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Empty callback ranges always have a null pointer and zero length.
    SIGMAL_CHECK ignores export_name and arity. All operations except
    SIGMAL_CHECK and SIGMAL_IR use target. The compiler validates the operation, target and
-   export request before checking source. Duplicate or reserved unit
+   export request before checking source. Object and link requests for a
+   backend omitted at build time return SIGMAL_REQUEST_FAILED before any
+   source or object provider runs. Both targets support SIGMAL_BYTES_IR
+   even without a backend. Duplicate or reserved unit
    keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */
 sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size_t count,

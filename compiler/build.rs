@@ -39,9 +39,20 @@ const HOOKS: &[(&str, &str, &[&str])] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_LLVM").is_none() {
+    let mut supported = Vec::new();
+    let mut drivers = Vec::new();
+    if cfg!(feature = "llvm-wasm") {
+        supported.push("WebAssembly");
+        drivers.push("Wasm");
+    }
+    if cfg!(feature = "llvm-x86") {
+        supported.push("X86");
+        drivers.push("ELF");
+    }
+    if supported.is_empty() {
         return;
     }
+    drivers.push("Common");
     for variable in ["LLVM_CONFIG", "LLD_PREFIX", "CXX", "LIBRARY_PATH"] {
         println!("cargo:rerun-if-env-changed={variable}");
     }
@@ -82,10 +93,8 @@ fn main() {
 
     let cxx = env::var_os("CXX").unwrap_or_else(|| "c++".into());
     // The registration functions in llvm-c/Target.h have signature void(void).
-    // Keep the registrations for the two architectures the adapter accepts.
     let targets = config_value(&config, "--targets-built");
-    let supported = ["X86", "WebAssembly"];
-    for arch in supported {
+    for &arch in &supported {
         assert!(
             targets.split_whitespace().any(|t| t == arch),
             "LLVM lacks {arch}"
@@ -109,6 +118,9 @@ fn main() {
     }
 
     let mut compile = Command::new(&cxx);
+    for arch in &supported {
+        compile.arg(format!("-DSIGMAL_{}", arch.to_ascii_uppercase()));
+    }
     if config_value(&config, "--has-rtti") == "NO" {
         compile.arg("-fno-rtti");
     }
@@ -121,7 +133,7 @@ fn main() {
         .arg(out.join("adapter.o")));
 
     // Redirect the listed references in the copies bundled by this crate.
-    for driver in ["Wasm", "ELF", "Common"] {
+    for &driver in &drivers {
         let archive = format!("liblld{driver}.a");
         let input = lld.join("lib").join(&archive);
         println!("cargo:rerun-if-changed={}", input.display());
@@ -171,17 +183,15 @@ fn main() {
     // need no LLVM installation.
     let libdir = PathBuf::from(config_value(&config, "--libdir"));
     // An unrelated archive can supply a C++ template before libstdc++
-    // and pull in its entire target. Ask for the two targets, LLVM's LTO
-    // implementation and the option parser used by the LLD drivers.
+    // and pull in its entire target. Request only the selected targets,
+    // LLVM's LTO implementation and the drivers' option parser.
     let libraries = |what: &str| {
-        stdout(Command::new(&config).args([
-            "--link-static",
-            what,
-            "x86",
-            "webassembly",
-            "lto",
-            "option",
-        ]))
+        stdout(
+            Command::new(&config)
+                .args(["--link-static", what])
+                .args(supported.iter().map(|arch| arch.to_ascii_lowercase()))
+                .args(["lto", "option"]),
+        )
     };
     let components = libraries("--libnames");
     let system = libraries("--system-libs");
@@ -196,10 +206,10 @@ fn main() {
         "combined.o",
         "adapter.o",
         "-Wl,--force-group-allocation,-Bstatic,--start-group",
-        "liblldWasm.a",
-        "liblldELF.a",
-        "liblldCommon.a",
     ]);
+    for driver in &drivers {
+        link.arg(format!("liblld{driver}.a"));
+    }
     let mut add = |name: &str| {
         let mut path = libdir.join(name);
         if !path.is_file() {
@@ -256,11 +266,7 @@ fn main() {
         .filter_map(|f| f.strip_prefix("LLVMInitialize")?.strip_suffix("TargetInfo"))
         .collect();
     registered.sort_unstable();
-    assert_eq!(
-        registered,
-        ["WebAssembly", "X86"],
-        "unexpected embedded LLVM targets"
-    );
+    assert_eq!(registered, supported, "unexpected embedded LLVM targets");
 
     let symbols = stdout(Command::new(bin.join("llvm-nm")).current_dir(&out).args([
         "--extern-only",

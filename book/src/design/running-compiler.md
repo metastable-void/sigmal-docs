@@ -703,7 +703,7 @@ let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
 assert_eq!(unit.as_nat(), Some(1));
 ```
 
-The returned `Checked` value also offers `as_u8`, `as_u32`, `as_u64`, [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With the `llvm` feature, `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
+The returned `Checked` value also offers `as_u8`, `as_u32`, `as_u64`, [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With [an embedded backend](#choosing-an-output-target), `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
 
@@ -772,13 +772,15 @@ Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/
 
 ## Building the embedded backends
 
-The optional backend builds on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with X86 and WebAssembly enabled, and matching LLD headers and static archives. Install the static archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
+The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with the selected targets enabled, and matching LLD headers and static archives. To build both, install the archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. For one backend, omit the other target from that command. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
 
 For a dynamically linked glibc host, also install the [math archives](#building-the-compiler-for-glibc) before running the build below.
 
 Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
 
-LLD normally registers every target in its LLVM build. Sigmal accepts only wasm32 and x86-64 objects, so the private copies of LLD redirect the other registration calls to an empty function. The build also limits the archive search to the two targets, link-time optimization, the option parser and their dependencies. Even one shared C++ function can bring in a whole backend. In one musl build, the linker pulled in SPIR-V to get a `std::string` destructor. The build now checks that the bundled backend contains exactly the X86 and WebAssembly target registrations.
+LLD normally registers every target in its LLVM build. Sigmal redirects registration calls for omitted targets to an empty function in its private copy of LLD. It also limits the archive search to the selected targets, link-time optimization, the option parser and their dependencies. Even one shared C++ function can bring in a whole backend. In one musl build, the linker pulled in SPIR-V to get a `std::string` destructor. The build now checks that the embedded LLVM target registrations match the selection.
+
+The following command builds both backends.
 
 ```sh
 cargo build --locked --offline --release --workspace --all-features
@@ -791,6 +793,31 @@ wasm-interp add.wasm -r addTwo -a i32:40
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
 Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+
+### Choosing an output target
+
+An x86-64 host can produce bare Wasm without embedding an x86 code generator. Choose the feature on `sigmal` for Rust or `sigmal-c-api` for C. The CLI uses the targets enabled on `sigmal`.
+
+| Cargo feature | Output | LLD archives |
+| --- | --- | --- |
+| `llvm-wasm` | wasm32 objects and modules | `liblldWasm.a`, `liblldCommon.a` |
+| `llvm-x86` | x86-64 ELF objects and shared libraries | `liblldELF.a`, `liblldCommon.a` |
+| `llvm` | Both | All three |
+
+For example, build the CLI and C archive for Wasm output in a separate directory.
+
+```sh
+cargo build --locked --offline --release --workspace --features cli,llvm-wasm \
+    --target-dir target/wasm-output
+target/wasm-output/release/sigmalc wasm32 answer 0 < book/src/examples/answer.sigmal > answer.wasm
+wasm-interp answer.wasm -r answer
+```
+
+The result is `42`. Cargo combines feature requests for the same crate. To keep the image small, check that no other dependency selects `llvm` or the second backend. The C interface accepts only the targets enabled on `sigmal-c-api`.
+
+Rust callers can use `sigmal::Target::Wasm32.require_backend()?` before requesting any input. An omitted target gives `ErrorKind::Unsupported` on object emission or linking. A saved-object link fails before calling its object provider. The C interface reports `SIGMAL_REQUEST_FAILED` before consulting either provider. The CLI checks availability before reading source or object files.
+
+With neither backend, the compiler can still check proofs and produce LLVM IR. For example, `wasm32-ir` and `x86_64-ir` use the requested pointer width for byte folds regardless of the embedded targets.
 
 ### Building the compiler for glibc
 
@@ -1587,6 +1614,19 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
 The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 36 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+
+### Booting with one output target
+
+Set `SIGMAL_GUEST_TARGET` to select the output format. The guest CPU is x86-64 in both runs.
+
+```sh
+SIGMAL_GUEST_TARGET=wasm32 SIGMAL_GUEST_RAM_MIB=80 sh compiler/check-guest.sh
+SIGMAL_GUEST_TARGET=x86_64 SIGMAL_GUEST_RAM_MIB=92 sh compiler/check-guest.sh
+```
+
+The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `addTwo` and `answer` bytes with the CLI output. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` itself.
+
+The two commands save `sigmal-kernel-wasm32-80M` and `sigmal-kernel-x86_64-92M` in the bare target’s release directory. These RAM sizes worked for the test builds. The required memory depends on the LLVM and runtime archives. Leave `SIGMAL_GUEST_TARGET` unset to run the full comparison of both targets.
 
 ### Booting the verified image again
 

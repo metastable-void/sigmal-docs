@@ -68,14 +68,18 @@ extern "C" bool sigmal_emit_object(bool wasm, const char *ir, size_t length,
   std::lock_guard<std::mutex> guard(backendMutex);
   static bool initialized = false;
   if (!initialized) {
+#ifdef SIGMAL_WEBASSEMBLY
     LLVMInitializeWebAssemblyTargetInfo();
     LLVMInitializeWebAssemblyTarget();
     LLVMInitializeWebAssemblyTargetMC();
     LLVMInitializeWebAssemblyAsmPrinter();
+#endif
+#ifdef SIGMAL_X86
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86Target();
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmPrinter();
+#endif
     initialized = true;
   }
 
@@ -364,8 +368,17 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   } else {
     args.append({"-shared", "--no-undefined", "--no-dependent-libraries"});
   }
-  const lld::DriverDef driver = wasm ? lld::DriverDef{lld::Wasm, lld::wasm::link}
-                                     : lld::DriverDef{lld::Gnu, lld::elf::link};
+  lld::DriverDef driver{};
+#ifdef SIGMAL_WEBASSEMBLY
+  if (wasm)
+    driver = {lld::Wasm, lld::wasm::link};
+#endif
+#ifdef SIGMAL_X86
+  if (!wasm)
+    driver = {lld::Gnu, lld::elf::link};
+#endif
+  if (!driver.d)
+    return dest.error("linker driver unavailable");
   std::string diagnostic;
   llvm::raw_null_ostream out;
   llvm::raw_string_ostream errors(diagnostic);

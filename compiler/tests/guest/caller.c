@@ -12,6 +12,10 @@ static void receive(void *ctx, sigmal_status status, sigmal_bytes output,
                     sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
     struct comparison *test = ctx;
     test->calls++;
+    if (status == SIGMAL_REQUEST_FAILED) {
+        test->equal = !output.ptr && !output.len && message.len && !unit.len;
+        return;
+    }
     if (status == SIGMAL_PROVIDER_FAILED) {
         test->equal = !output.ptr && !output.len && message.len && start < end;
         return;
@@ -53,6 +57,36 @@ static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t of
         memset(slot, 0, sizeof slot);
     }
     return SIGMAL_OK;
+}
+
+static sigmal_status count_reads(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+                                 sigmal_offer offer, void *sink) {
+    (void)kind;
+    (void)key;
+    (void)offset;
+    (void)offer;
+    (void)sink;
+    ++*(int *)ctx;
+    return SIGMAL_INPUT_MISSING;
+}
+
+int check_missing_target(int32_t target) {
+    static const uint8_t src[] = ".missing";
+    int reads = 0;
+    sigmal_resolver resolver = {{0}, count_reads, &reads};
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){src, sizeof src - 1};
+    request.export_name = (sigmal_bytes){(const uint8_t *)"addTwo", 6};
+    request.target = target;
+    const int ops[] = {SIGMAL_OBJECT, SIGMAL_LINK, SIGMAL_BYTES_OBJECT, SIGMAL_BYTES_LINK};
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; ++i) {
+        struct comparison test = {0};
+        request.operation = ops[i];
+        sigmal_status status = sigmal_build_resolved(&request, &resolver, NULL, 0, receive, &test);
+        if (status != SIGMAL_REQUEST_FAILED || test.calls != 1 || !test.equal || reads)
+            return 0;
+    }
+    return 1;
 }
 
 int check_c(const uint8_t *source, size_t size, int32_t target, const uint8_t *expected, size_t len) {

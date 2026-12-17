@@ -8,9 +8,9 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::ops::Range;
 use kernel::{Item, Kernel};
 
-#[cfg(feature = "llvm")]
+#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 mod backend;
-#[cfg(feature = "llvm")]
+#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 pub use backend::{LinkInput, LinkOptions, ObjectProvider, link_objects};
 
 mod check;
@@ -26,6 +26,22 @@ pub use emit::validate_export;
 pub enum Target {
     Wasm32,
     X86_64,
+}
+
+impl Target {
+    /// Check that this build can emit and link objects for this target.
+    /// Source checking and IR generation work without either backend.
+    pub fn require_backend(self) -> Result<()> {
+        match self {
+            Self::Wasm32 if !cfg!(feature = "llvm-wasm") => Err(Diagnostic::unsupported(
+                "wasm32 backend unavailable (enable llvm-wasm or llvm)",
+            )),
+            Self::X86_64 if !cfg!(feature = "llvm-x86") => Err(Diagnostic::unsupported(
+                "x86_64 backend unavailable (enable llvm-x86 or llvm)",
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -330,20 +346,21 @@ impl<'a> Export<'a> {
         emit::byte_fold_ir(unit, self.name, self.arity, target)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn byte_fold_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
         backend::object(&self.byte_fold_ir(unit, target)?, target).map_err(backend_error)
     }
 
     /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn link_byte_fold(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         self.link_byte_fold_artifact(unit, target)
             .map(Artifact::into_vec)
     }
 
     /// Keep the fold in the buffer LLD wrote.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn link_byte_fold_artifact(self, unit: &Checked, target: Target) -> Result<Artifact> {
         LinkOptions::default().link_byte_fold(self, unit, target)
     }
@@ -436,14 +453,14 @@ impl<'a> Export<'a> {
         self.with_calls(&[])?.llvm_ir(unit)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         self.with_calls(&[])?.object(unit, target)
     }
 
     /// # Safety
     /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub unsafe fn link(
         self,
         unit: &Checked,
@@ -469,8 +486,9 @@ impl BoundExport<'_> {
         emit::llvm_ir(unit, self)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
         backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
     }
 
@@ -478,7 +496,7 @@ impl BoundExport<'_> {
     ///
     /// # Safety
     /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub unsafe fn link(
         &self,
         unit: &Checked,
@@ -492,7 +510,7 @@ impl BoundExport<'_> {
     ///
     /// # Safety
     /// As for [`link_objects`], all supplemental objects must come from trusted toolchains.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub unsafe fn link_artifact(
         &self,
         unit: &Checked,
@@ -569,13 +587,13 @@ impl Checked {
         Export::new(export, 0).byte_fold_ir(self, target)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn byte_fold_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
         Export::new(export, 0).byte_fold_object(self, target)
     }
 
     /// Link a self-contained fold. Wasm callers own bytes 32768 through 65535.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn link_byte_fold(&self, export: &str, target: Target) -> Result<Vec<u8>> {
         Export::new(export, 0).link_byte_fold(self, target)
     }
@@ -585,19 +603,19 @@ impl Checked {
         Export::new(export, arity).llvm_ir(self)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(&self, export: &str, arity: usize, target: Target) -> Result<Vec<u8>> {
         Export::new(export, arity).object(self, target)
     }
 
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn link(&self, export: &str, arity: usize, target: Target) -> Result<Vec<u8>> {
         self.link_artifact(export, arity, target)
             .map(Artifact::into_vec)
     }
 
     /// Link a self-contained entry and keep the buffer LLD wrote.
-    #[cfg(feature = "llvm")]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn link_artifact(&self, export: &str, arity: usize, target: Target) -> Result<Artifact> {
         let entry = Export::new(export, arity).with_calls(&[])?;
         // The only object is produced by our own backend.
@@ -605,7 +623,7 @@ impl Checked {
     }
 }
 
-#[cfg(feature = "llvm")]
+#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 fn backend_error(message: String) -> Diagnostic {
     Diagnostic {
         kind: ErrorKind::Backend,

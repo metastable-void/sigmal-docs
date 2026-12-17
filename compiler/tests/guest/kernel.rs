@@ -31,6 +31,7 @@ unsafe extern "C" {
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
     fn check_object_failure(target: i32, source: *const Bytes) -> i32;
     fn check_handle_failure() -> i32;
+    fn check_missing_target(target: i32) -> i32;
     fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
     -> i32;
@@ -156,14 +157,18 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         .unwrap()
         .as_u32()
         .unwrap();
-    let image = join.link("joinBlock", 2, Target::X86_64).unwrap();
-    unsafe { native::join(&image, value) };
-    write(0x550, &image);
-    write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
-    write(
-        0xe9,
-        b"Block hash agreed with the vector proof and 256 byte steps\n",
-    );
+    if Target::X86_64.require_backend().is_ok() {
+        let image = join.link("joinBlock", 2, Target::X86_64).unwrap();
+        unsafe { native::join(&image, value) };
+        write(0x550, &image);
+        write(
+            0xe9,
+            b"Block hash agreed with the vector proof and 256 byte steps\n",
+        );
+    }
+    if Target::Wasm32.require_backend().is_ok() {
+        write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
+    }
     compiler.check(example!("vector-lookup-proof")).unwrap();
     assert_eq!(
         compiler.check(b".lookupWord 0 17 42").unwrap().as_u32(),
@@ -777,13 +782,19 @@ pub extern "C" fn main() -> i32 {
         Some(1)
     );
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
+        let tag = i32::from(target == Target::X86_64);
+        if target.require_backend().is_err() {
+            let err = stacked.link("addTwo", 1, target).unwrap_err();
+            assert_eq!(err.kind, sigmal::ErrorKind::Unsupported);
+            assert_eq!(unsafe { check_missing_target(tag) }, 1);
+            continue;
+        }
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, handled.link("addTwo", 1, target).unwrap());
         assert!(!bytes.is_empty());
-        let tag = i32::from(target == Target::X86_64);
         let ok = unsafe {
             check_c(
                 source.as_ptr(),
@@ -829,6 +840,14 @@ pub extern "C" fn main() -> i32 {
         checksum(&compiler, target, tag);
         option(&compiler, target);
         division(&compiler, target);
+    }
+    if Target::X86_64.require_backend().is_err() {
+        write(0xe9, b"Rust and C linked Wasm and rejected x86_64\n");
+        return 0;
+    }
+    if Target::Wasm32.require_backend().is_err() {
+        write(0xe9, b"Rust and C linked ELF and rejected wasm32\n");
+        return 0;
     }
     write(
         0xe9,
