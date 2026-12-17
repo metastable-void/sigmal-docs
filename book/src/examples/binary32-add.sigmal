@@ -1,0 +1,74 @@
+&{ Float32; U32; fromBits; toBits; wrapAdd; wrapSub; bitAnd; bitOr;
+   bitXor; shiftLeft; shiftRight; ltWord; eqWord; } = .machine;
+Bool = .std.core.Bool;
+sign : U32 = 0x8000_0000;
+infinity : U32 = 0x7f80_0000;
+nan : U32 = 0x7fc0_0000;
+
+pick = \ (test : Bool) (yes : U32) (no : U32) -> U32 =
+    ^ test { True => yes; False => no; };
+min = \ (x : U32) (y : U32) -> U32 = pick (ltWord x y) x y;
+magnitude = \ (x : U32) -> U32 = bitAnd x 0x7fff_ffff;
+
+:: Subnormals share the smallest normal's exponent and have no hidden bit.
+exponent = \ (x : U32) -> U32 = shiftRight (magnitude x) 23;
+scale = \ (e : U32) -> U32 = pick (eqWord e 0) 1 e;
+significand = \ (x : U32) (e : U32) -> U32 = {
+    hidden = pick (eqWord e 0) 0 0x0080_0000;
+    shiftLeft (bitOr hidden (bitAnd x 0x007f_ffff)) 3
+};
+
+:: Retain a sticky low bit if the right shift lost any ones.
+jam = \ (x : U32) (distance : U32) -> U32 = {
+    count = min distance 31;
+    high = shiftRight x count;
+    bitOr high (pick (eqWord (shiftLeft high count) x) 0 1)
+};
+
+:: Shift the leading one toward bit 26 without passing it.
+grow = \ (x : U32) (n : U32) (step : U32) -> U32 =
+    pick (ltWord (shiftLeft x n) (shiftRight 0x0800_0000 step)) (wrapAdd n step) n;
+pack = \ (raw : U32) (e : U32) -> U32 = {
+    carry = pick (ltWord raw 0x0800_0000) 0 1;
+    x = jam raw carry;
+    room = wrapSub (wrapAdd e carry) 1;
+    a = grow x 0 16;
+    b = grow x a 8;
+    c = grow x b 4;
+    d = grow x c 2;
+    count = min room (grow x d 1);
+    m = shiftLeft x count;
+
+    :: Three extra bits put the midpoint at four. Only an odd tie rounds up.
+    odd = bitAnd (shiftRight m 3) 1;
+    rounded = shiftRight (wrapAdd m (wrapAdd 3 odd)) 3;
+    :: The hidden bit and any rounding carry add directly into the exponent.
+    min infinity (wrapAdd (shiftLeft (wrapSub room count) 23) rounded)
+};
+
+finite = \ (a : U32) (b : U32) -> U32 = {
+    ea = exponent a;
+    eb = exponent b;
+    x = significand a ea;
+    y = jam (significand b eb) (wrapSub (scale ea) (scale eb));
+    same = eqWord (bitAnd (bitXor a b) sign) 0;
+    raw = pick same (wrapAdd x y) (wrapSub x y);
+    pick (eqWord raw 0) (bitAnd (bitAnd a b) sign)
+        (bitOr (bitAnd a sign) (pack raw (scale ea)))
+};
+
+addBits = \ (left : U32) (right : U32) -> U32 = {
+    swap = ltWord (magnitude left) (magnitude right);
+    a = pick swap right left;
+    b = pick swap left right;
+    ^ ltWord (magnitude a) infinity {
+        True => finite a b;
+        False => pick (eqWord (magnitude a) infinity)
+            (pick (eqWord b (bitXor a sign)) nan a) nan;
+    }
+};
+
+plus = \ (x : Float32) (y : Float32) -> Float32 =
+    fromBits (addBits (toBits x) (toBits y));
+ops : .Add 0 Float32 = &{ add = plus; };
+ops

@@ -142,6 +142,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=countwasm,path=$work/guest-countdown.wasm" -device isa-debugcon,iobase=0x567,chardev=countwasm \
     -chardev "file,id=boundelf,path=$work/guest-bounded.so" -device isa-debugcon,iobase=0x568,chardev=boundelf \
     -chardev "file,id=boundwasm,path=$work/guest-bounded.wasm" -device isa-debugcon,iobase=0x569,chardev=boundwasm \
+    -chardev "file,id=f32elf,path=$work/guest-binary32.so" -device isa-debugcon,iobase=0x56a,chardev=f32elf \
+    -chardev "file,id=f32wasm,path=$work/guest-binary32.wasm" -device isa-debugcon,iobase=0x56b,chardev=f32wasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -175,6 +177,7 @@ save_kernel() {
 }
 
 if [ "$selected" != wasm32 ]; then
+    grep -Fxq 'Native binary32 addition matched the Rust reference' "$work/log"
     grep -Fxq 'Both countdowns matched callback counts for 256 inputs' "$work/log"
     grep -Fxq 'Native satAddI8 matched Rust for all 65536 pairs' "$work/log"
     grep -Fxq 'Native addPair folded every byte pair at three starting sums' "$work/log"
@@ -182,6 +185,7 @@ if [ "$selected" != wasm32 ]; then
     grep -Fxq 'Native cStringStatus checked all 65536 byte pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    test "$(wasm-interp "$work/guest-binary32.wasm" -r add_binary32 -a i32:8388608 -a i32:2155872255)" = 'add_binary32(i32:8388608, i32:2155872255) => i32:1'
     test "$(wasm-interp "$work/guest-terminated.wasm" -r cStringStatus -a i32:65536 -a i32:0)" = 'cStringStatus(i32:65536, i32:0) => i32:0'
     test "$(wasm-interp "$work/guest-choice.wasm" -r chooseByte -a i32:0)" = 'chooseByte(i32:0) => i32:255'
     test "$(wasm-interp "$work/guest-choice.wasm" -r chooseByte -a i32:1)" = 'chooseByte(i32:1) => i32:42'
@@ -259,6 +263,7 @@ check_option "$work/guest-option.so" "$work/guest-option.wasm"
 grep -Fxq 'Rust and C linked streamed objects at the exact byte limit' "$work/log"
 grep -Fxq 'Native sampleOr preserved binary64 payloads from both arguments' "$work/log"
 . ./compiler/tests/scalars.sh
+check_binary32 "$work/guest-binary32.so" "$work/guest-binary32.wasm"
 check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
 grep -Fxq 'Native satAdd64 matched Rust for 64 pairs' "$work/log"
 check_sat_add "$work/guest-sat.so" "$work/guest-sat.wasm"

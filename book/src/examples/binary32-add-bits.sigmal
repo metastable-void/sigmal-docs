@@ -1,0 +1,14 @@
+&{ U32; fromBits; toBits; } = .machine;
++ = .binary32.add;
+add = \ (left : U32) (right : U32) -> U32 =
+    toBits (+ (fromBits left) (fromBits right));
+
+Eq = \ (x : U32) (y : U32) -> $ { 0 } = #{ Refl : Eq x x; };
+
+even : Eq (add 0x3f80_0000 0x3380_0000) 0x3f80_0000 = Eq.Refl 0x3f80_0000;
+odd : Eq (add 0x3f80_0001 0x3380_0000) 0x3f80_0002 = Eq.Refl 0x3f80_0002;
+tiny : Eq (add 0x0080_0000 0x807f_ffff) 1 = Eq.Refl 1;
+overflow : Eq (add 0x7f7f_ffff 0x7300_0000) 0x7f80_0000 = Eq.Refl 0x7f80_0000;
+negative : Eq (add 0x8000_0000 0x8000_0000) 0x8000_0000 = Eq.Refl 0x8000_0000;
+quiet : Eq (add 0xffc1_2345 0x3f80_0000) 0x7fc0_0000 = Eq.Refl 0x7fc0_0000;
+add

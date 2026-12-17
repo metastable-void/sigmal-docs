@@ -806,6 +806,34 @@ The proofs disappear during checking. The exported function takes and returns a 
 
 Rust callers can read a closed result with `Checked::as_f32_bits()` or `Checked::as_f64_bits()`. Each returns `None` for a different type. At binary64, `3e-324` gives `Some(1)`, the smallest positive subnormal, and `1e-324` gives `Some(0)`. A literal that rounds to infinity, such as `1e309`, fails at its source span. The [rounding tests](core/decimal-rounding.md#rounding-at-the-limits-of-a-format) cover both formats.
 
+### Adding binary32 values in Sigmal
+
+The [binary32 dictionary](../examples/binary32-add.sigmal) adds 1 and 2⁻²⁴ to get `1`, even if the caller has set the processor to round upward. The exact sum lies halfway between `1` and its successor. The [dictionary rounds ties to even](core/numbers.md#a-pure-addition-dictionary-for-binary32), and `1` has the even significand. It computes the result with integer operations, leaving the caller’s floating-point settings and flags intact.
+
+The unit returns a value of [`Add 0 Float32`](../examples/add-dictionary.sigmal). A caller can bind `+ = .binary32.add;` or register the value as a [local default](#selecting-a-local-addition-function). Here `Add` and `binary32` are resolver keys supplied by the caller. The [entry function](../examples/binary32-add-bits.sigmal) takes and returns words so that the caller can inspect every bit, including the sign of zero and the NaN payload.
+
+```sigmal
+{{#include ../examples/binary32-add-bits.sigmal}}
+```
+
+```sh
+examples=book/src/examples
+target/release/sigmalc ir add_binary32 2 \
+    --unit Add="$examples/add-dictionary.sigmal" \
+    --unit binary32="$examples/binary32-add.sigmal" \
+    < "$examples/binary32-add-bits.sigmal"
+```
+
+The checker reduces six closed calls to verify the [table of results](core/numbers.md#a-pure-addition-dictionary-for-binary32). Only the two word arguments remain in the generated function. No kernel rule for addition is needed.
+
+For finite inputs, the function orders the operands by magnitude. It reserves three low bits, shifts the smaller significand into alignment and sets the low bit if the shift discards any ones. This sticky bit distinguishes a midpoint from a value just beyond it.
+
+The function adds the magnitudes when the signs agree and subtracts them when they differ. A carry needs one more right shift, again preserving a sticky bit. Subtraction may need a left shift. If alignment lost any bits, the exponents differed by at least four, so the smaller magnitude was less than one eighth of the larger. At most one left shift is then needed. When cancellation requires a longer shift, the alignment was exact.
+
+After normalization the three low bits encode a midpoint as `100`. Adding `3` before dropping them rounds down at that midpoint. Adding `4` rounds up. The function uses `3` plus the low bit of the retained significand, so a tie always leaves an even result. At the smallest normal exponent it stops shifting left, which lets a subnormal result keep its exact magnitude.
+
+The [Rust reference](../examples/check-binary32-add.rs) aligns signed significands in a wider integer when both can affect the rounded result. The [kernel](#booting-a-rust-kernel-in-qemu) runs it against the native function. The host checks both linked images with the same reference, including every pair of exponent fields and all four sign combinations. For each exponent pair the test samples the significands. It also checks specific boundary cases in both argument orders. The [handwritten LLVM example](llvm-lowering.md#adding-binary32-with-a-specified-nan-result) shows which assumptions an implementation using `fadd` would need.
+
 ### Passing a floating-point value across a call
 
 Suppose a caller has an optional sensor reading encoded as a 64-bit word. When the reading is present, [`sampleOr`](../examples/sample-or.sigmal) interprets all 64 bits as a binary64 value. When the flag is zero, it returns the caller’s fallback unchanged. This keeps negative zero and individual NaN payloads intact on either path.
@@ -1189,7 +1217,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs seven versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [binary32 addition test](#adding-binary32-values-in-sigmal) uses the Rust `wasm32-unknown-unknown` target to build its caller. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs seven versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ### Choosing an output target
 
@@ -2171,7 +2199,7 @@ Both sources produce the same LLVM IR. The host and guest compare the linked Was
 
 ## Booting a Rust kernel in QEMU
 
-The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` target, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
+The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
 
 ```sh
 sh compiler/check-guest.sh
@@ -2201,11 +2229,11 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 23 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 24 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
-The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change.
+The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change. The kernel also checks the [binary32 addition dictionary](#adding-binary32-values-in-sigmal) against an integer reference on the guest CPU.
 
 Rust and C each compile [`sampleOr`](#passing-a-floating-point-value-across-a-call) inside the kernel and compare the resulting bytes. Rust gives the guest’s C caller a pointer to the generated native function. C passes a `double` and checks the returned `double` bit for bit, including signed zeros and signaling and quiet NaNs. This lets the test exercise the native floating-point calling convention while Rust uses only integers and pointers across the C boundary.
 
@@ -2243,7 +2271,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 54 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 56 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 

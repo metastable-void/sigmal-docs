@@ -190,3 +190,45 @@ fn conversion_compares_bits_and_the_abi_keeps_the_word_view_explicit() {
     assert_eq!(float.as_f32_bits(), Some(42));
     assert!(float.llvm_ir("notAWord", 0).is_err());
 }
+
+#[test]
+fn binary32_dictionary_reduces_closed_calls_and_emits_integer_arithmetic() {
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "Add",
+            include_bytes!("../../book/src/examples/add-dictionary.sigmal"),
+        )
+        .unwrap();
+    compiler
+        .add_unit(
+            "binary32",
+            include_bytes!("../../book/src/examples/binary32-add.sigmal"),
+        )
+        .unwrap();
+    let entry = include_bytes!("../../book/src/examples/binary32-add-bits.sigmal");
+    let ir = compiler
+        .check(entry)
+        .unwrap()
+        .llvm_ir("add_binary32", 2)
+        .unwrap();
+    assert!(ir.contains("lshr i32"));
+    assert!(!ir.contains("float") && !ir.contains("call "));
+
+    let call = br"F = .machine.Float32;
+        + = \ (ops : .Add 0 F) -> F -> F -> F = ops.add;
+        _ (.Add 0 F) = .binary32;
+        + _ 1 5.9604644775390625e-8";
+    assert_eq!(
+        compiler.check(call).unwrap().as_f32_bits(),
+        Some(0x3f80_0000)
+    );
+
+    let wrong = br"U32 = .machine.U32;
+        Eq = \ (x : U32) (y : U32) -> $ { 0 } = #{ Refl : Eq x x; };
+        bits = .machine.toBits (.binary32.add 1 5.9604644775390625e-8);
+        even : Eq bits 0x3f80_0001 = Eq.Refl 0x3f80_0001;";
+    let error = compiler.check(wrong).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(&wrong[error.span], b"Eq.Refl 0x3f80_0001");
+}

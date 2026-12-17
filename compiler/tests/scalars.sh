@@ -6,6 +6,10 @@ scalar_pair() {
     "$cli" x86_64 "$1" "$2" < "$3" > "$elf"
     "$cli" wasm32 "$1" "$2" < "$3" > "$wasm"
     shift 3
+    check_scalar_images "$@"
+}
+
+check_scalar_images() {
     if [ "$#" -eq 2 ]; then
         cmp "$elf" "$1"
         cmp "$wasm" "$2"
@@ -14,6 +18,41 @@ scalar_pair() {
     fi
     wasm-validate "$wasm"
 }
+
+check_binary32() (
+    examples=book/src/examples
+    elf=$work/binary32.so
+    wasm=$work/binary32.wasm
+    build_sum() {
+        "$cli" "$1" add_binary32 2 --unit "Add=$examples/add-dictionary.sigmal" \
+            --unit "binary32=$examples/binary32-add.sigmal" < "$examples/binary32-add-bits.sigmal"
+    }
+    build_sum x86_64 > "$elf"
+    build_sum wasm32 > "$wasm"
+    check_scalar_images "$@"
+
+    # Run the same integer reference against both linked images.
+    set -- --edition=2021 -Copt-level=2 "$examples/check-binary32-add.rs"
+    rustc "$@" -C "link-arg=$elf" -o "$work/check-binary32"
+    "$work/check-binary32"
+    rustc "$@" --target wasm32-unknown-unknown --crate-type=cdylib -Cpanic=abort \
+        -C link-arg=--allow-undefined -o "$work/binary32-caller.wasm"
+    {
+        for input in "$wasm" "$work/binary32-caller.wasm"; do
+            printf '(module binary "'
+            od -A n -v -t x1 "$input" | awk '{for(i=1;i<=NF;i++) printf "\\%s", $i}'
+            printf '")\n'
+            if [ "$input" = "$wasm" ]; then printf '(register "env")\n'; fi
+        done
+        printf '(assert_return (invoke "check_addition") (i32.const 0))\n'
+    } > "$work/binary32.wast"
+    cd "$work"
+    wast2json binary32.wast -o binary32.json
+    cmp "$wasm" binary32.0.wasm
+    cmp binary32-caller.wasm binary32.1.wasm
+    spectest-interp binary32.json
+    echo 'Binary32 addition matched the Rust reference on x86-64 and Wasm.'
+)
 
 check_add_pair() (
     scalar_pair addPair 'U16,U8,U8->U16' book/src/examples/add-pair.sigmal "$@"

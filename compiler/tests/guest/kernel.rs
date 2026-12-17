@@ -102,6 +102,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         };
     }
     let units: &[(&str, &[u8])] = &[
+        ("Add", example!("add-dictionary")),
+        ("binary32", example!("binary32-add")),
         ("numbers", example!("nat-profile")),
         ("flags", example!("bool-unit-profile")),
         ("vector", example!("vector-family")),
@@ -261,6 +263,21 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(position.as_nat(), Some(2047));
     drop(position);
     write(0xe9, b"Verified position 2047 at bound 2048\n");
+    let sum = compiler.check(example!("binary32-add-bits")).unwrap();
+    for target in [Target::Wasm32, Target::X86_64] {
+        if target.require_backend().is_err() {
+            continue;
+        }
+        let image = sum.link("add_binary32", 2, target).unwrap();
+        if target == Target::X86_64 {
+            unsafe { native::binary32(&image) };
+            write(0xe9, b"Native binary32 addition matched the Rust reference\n");
+            write(0x56a, &image);
+        } else {
+            write(0x56b, &image);
+        }
+    }
+    drop(sum);
     let pick = compiler.check(example!("list-choice")).unwrap();
     let lookup = compiler.check(b".lookupWord").unwrap();
     for target in [Target::Wasm32, Target::X86_64] {

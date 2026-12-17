@@ -124,7 +124,7 @@ A library can supply an `Add` record for binary32 whose result bits are determin
 | `80000000` | `80000000` | `80000000` | Both arguments are negative zero. |
 | `FFC12345` | `3F800000` | `7FC00000` | The dictionary specifies the NaN result of arithmetic. |
 
-The last row leaves the input’s bits observable. Importing that same input through a checked interface or passing it through an identity function preserves `FFC12345`. The dictionary specifies what a call computes. Its existence gives the kernel no new reduction rule and commits no other dictionary to the same NaN policy. [Floating-point conversion](kernel-literals.md#floating-point-conversion) · [Testing this addition through LLVM](../llvm-lowering.md#adding-binary32-with-a-specified-nan-result)
+The last row leaves the input’s bits observable. Importing that same input through a checked interface or passing it through an identity function preserves `FFC12345`. The dictionary specifies what a call computes. Its existence gives the kernel no new reduction rule and commits no other dictionary to the same NaN policy. [Floating-point conversion](kernel-literals.md#floating-point-conversion) · [Running the Sigmal dictionary](../running-compiler.md#adding-binary32-values-in-sigmal) · [Testing this addition through LLVM](../llvm-lowering.md#adding-binary32-with-a-specified-nan-result)
 
 ## Integer conversions
 

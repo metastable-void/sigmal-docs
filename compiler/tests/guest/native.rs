@@ -75,6 +75,18 @@ pub unsafe fn sample_or(elf: &[u8]) -> *const u8 {
     unsafe { runtime::install(12, code(elf, b"sampleOr\0")) }
 }
 
+#[path = "../../../book/src/examples/check-binary32-add.rs"]
+mod binary32_reference;
+
+pub unsafe fn binary32(elf: &[u8]) {
+    type Add = unsafe extern "C" fn(u32, u32) -> u32;
+    let add: Add = unsafe { transmute(runtime::install(23, code(elf, b"add_binary32\0"))) };
+    assert_eq!(
+        binary32_reference::check_pairs(|a, b| unsafe { add(a, b) }),
+        0
+    );
+}
+
 pub unsafe fn add_pair(elf: &[u8]) {
     type Add = unsafe extern "C" fn(u16, u8, u8) -> u16;
     let add: Add = unsafe { transmute(runtime::install(17, code(elf, b"addPair\0"))) };

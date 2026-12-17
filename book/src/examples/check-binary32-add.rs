@@ -6,10 +6,6 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     core::arch::wasm32::unreachable()
 }
 
-unsafe extern "C" {
-    fn add_binary32(left: u32, right: u32) -> u32;
-}
-
 const SIGN: u32 = 1 << 31;
 const INF: u32 = 0x7f80_0000;
 const NAN: u32 = 0x7fc0_0000;
@@ -96,9 +92,8 @@ fn reference(left: u32, right: u32) -> u32 {
     }
 }
 
-// Both targets run the same ABI calls on the returned bits.
-#[no_mangle]
-pub extern "C" fn check_addition() -> u32 {
+// A hosted caller links the export. The kernel supplies its address at run time.
+pub fn check_pairs(add: impl Fn(u32, u32) -> u32) -> u32 {
     let cases = [
         (0, SIGN, 0),
         (SIGN, SIGN, SIGN),
@@ -118,10 +113,7 @@ pub extern "C" fn check_addition() -> u32 {
         (0xffc1_2345, 0x3f80_0000, NAN),
     ];
     for (i, (a, b, expected)) in cases.into_iter().enumerate() {
-        if reference(a, b) != expected
-            || unsafe { add_binary32(a, b) } != expected
-            || unsafe { add_binary32(b, a) } != expected
-        {
+        if reference(a, b) != expected || add(a, b) != expected || add(b, a) != expected {
             return i as u32 + 1;
         }
     }
@@ -138,7 +130,7 @@ pub extern "C" fn check_addition() -> u32 {
                 for sb in [0, SIGN] {
                     let x = a | sa;
                     let y = b | sb;
-                    if unsafe { add_binary32(x, y) } != reference(x, y) {
+                    if add(x, y) != reference(x, y) {
                         return 0x10000 + (ea << 8) + eb;
                     }
                 }
@@ -148,7 +140,16 @@ pub extern "C" fn check_addition() -> u32 {
     0
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "none"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn check_addition() -> u32 {
+    unsafe extern "C" {
+        fn add_binary32(left: u32, right: u32) -> u32;
+    }
+    check_pairs(|a, b| unsafe { add_binary32(a, b) })
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "none")))]
 fn main() {
     assert_eq!(check_addition(), 0);
 }

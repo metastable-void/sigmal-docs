@@ -261,6 +261,7 @@ EOF
     LD_LIBRARY_PATH=$work "$work/probe" "$@"
 done
 . ./compiler/tests/scalars.sh
+check_binary32
 check_sample
 check_add_pair
 check_sat_add8
