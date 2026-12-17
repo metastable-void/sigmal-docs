@@ -1,0 +1,9 @@
+&{ U32; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+first = \ (x : U32) (y : U32) -> U32 = x;
+curried = \ (x : U32) -> U32 -> U32 = \ (y : U32) -> U32 = x;
+T = U32 -> U32 -> U32;
+proof : Eq T first curried = Eq.Refl T first;
+
+curried 42 7

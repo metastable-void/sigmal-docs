@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use alloc::rc::Rc;
 
-// A multi-parameter lambda shares each inner annotation with the corresponding
-// product in its result type. Stop before a separately written lambda.
-pub(super) fn body_of(mut e: &Expr) -> &Expr {
-    while let Form::Lambda(_, _, result, body) = &e.kind {
-        if let Form::Lambda(_, dom, cod, _) = &body.kind
-            && !matches!(&result.kind, Form::Pi(_, a, b) if Rc::ptr_eq(dom,a) && Rc::ptr_eq(cod,b))
-        {
-            return body;
-        }
-        e = body;
+pub(super) fn body_of(e: &Expr) -> &Expr {
+    match &e.kind {
+        Form::Lambda(_, _, body) => body,
+        _ => e,
     }
-    e
 }
 
 #[derive(Clone)]
@@ -96,17 +88,16 @@ impl Checker<'_> {
     pub(super) fn lambda(
         &mut self,
         mut name: Option<&str>,
-        mut expr: &Expr,
+        expr: &Expr,
         env: &Env,
         depth: usize,
     ) -> Result<Item> {
-        let body = body_of(expr);
+        let Form::Lambda(parameters, annotation, body) = &expr.kind else {
+            unreachable!()
+        };
         let mut scope = env.clone();
-        let mut binders = Vec::new();
-        let (result, level) = loop {
-            let Form::Lambda(param, domain, annotation, inner) = &expr.kind else {
-                unreachable!()
-            };
+        let mut binders = Vec::with_capacity(parameters.len());
+        for (param, domain) in parameters {
             let (ty, _) = self.type_of(domain, &mut scope, depth)?;
             let var = scope.fresh_binder(self.kernel, ty)?;
             if let Some(key) = param {
@@ -116,11 +107,8 @@ impl Checker<'_> {
                 scope.names.insert(key.clone(), Item { value: var, ty });
             }
             binders.push((var, ty));
-            if core::ptr::eq(body, inner.as_ref()) {
-                break self.type_of(annotation, &mut scope, depth)?;
-            }
-            expr = inner;
-        };
+        }
+        let (result, level) = self.type_of(annotation, &mut scope, depth)?;
         let ty = self.kernel.products(&binders, result)?;
         // A defining match owns the name in its arms even if this version
         // cannot yet elaborate a recursive call with its particular header.

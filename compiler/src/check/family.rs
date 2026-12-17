@@ -77,17 +77,17 @@ impl Checker<'_> {
         let mut binders = Vec::new();
         let mut names = Vec::new();
         let mut sort = expected.unwrap_or(TYPE);
-        while let Form::Lambda(param, domain, result, body) = &e.kind {
-            let (ty, _) = self.type_of(domain, &mut scope, depth)?;
-            let var = scope.fresh_binder(self.kernel, ty)?;
-            if let Some(key) = param {
-                scope.names.insert(key.clone(), Item { value: var, ty });
+        if let Form::Lambda(parameters, result, body) = &e.kind {
+            for (param, domain) in parameters {
+                let (ty, _) = self.type_of(domain, &mut scope, depth)?;
+                let var = scope.fresh_binder(self.kernel, ty)?;
+                if let Some(key) = param {
+                    scope.names.insert(key.clone(), Item { value: var, ty });
+                }
+                names.push(param.as_deref());
+                binders.push((var, ty));
             }
-            names.push(param.as_deref());
-            binders.push((var, ty));
-            if matches!(body.kind, Form::Enum(..)) {
-                sort = self.type_of(result, &mut scope, depth)?.0;
-            }
+            sort = self.type_of(result, &mut scope, depth)?.0;
             e = body;
         }
         let Form::Enum(identity, signatures) = &e.kind else {

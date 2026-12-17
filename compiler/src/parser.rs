@@ -9,6 +9,7 @@ use crate::{
 };
 
 const MAX_DEPTH: usize = 64;
+const MAX_PARAMETERS: usize = 64;
 
 pub(crate) fn parse(source: &str) -> Result<Expr, Diagnostic> {
     parse_unit(source, Origin::Profile)
@@ -429,7 +430,7 @@ impl Parser {
             self.require(":", "expected ':' in parameter")?;
             let domain = self.expression(Context::EXPRESSION)?;
             self.require(")", "expected ')' after parameter type")?;
-            if parameters.len() == MAX_DEPTH - 1 {
+            if parameters.len() == MAX_PARAMETERS {
                 return Err(depth_error(start..self.previous_end()));
             }
             parameters.push(Parameter {
@@ -465,10 +466,7 @@ impl Parser {
             None
         };
         self.require("->", "expected '->' after parameters")?;
-        let result = self.expression(context.annotation())?;
-        let result_end = result.expr.span.end;
-        let mut result_depth = result.depth;
-        let mut result = result.share();
+        let mut result = self.expression(context.annotation())?;
         let mut body = if context.lambda_body && self.eat("=") {
             Some(self.expression(context)?)
         } else {
@@ -486,40 +484,40 @@ impl Parser {
                 depth,
             )?);
         }
+        if let Some(inner) = body {
+            let mut depth = result.depth.max(inner.depth);
+            let params = parameters
+                .into_iter()
+                .map(|p| {
+                    depth = depth.max(p.domain.depth);
+                    (p.name, p.domain.expr)
+                })
+                .collect();
+            return Parsed::new(
+                start..inner.expr.span.end,
+                Form::Lambda(params, result.share(), inner.share()),
+                depth,
+            );
+        }
         while let Some(Parameter {
             start: parameter_start,
             name,
             domain,
         }) = parameters.pop()
         {
-            let first = parameters.is_empty();
-            let binder_start = if first { start } else { parameter_start };
-            let domain_depth = domain.depth;
-            let domain = domain.share();
-            if let Some(inner) = body.take() {
-                let span = binder_start..inner.expr.span.end;
-                let depth = domain_depth.max(result_depth).max(inner.depth);
-                body = Some(Parsed::new(
-                    span,
-                    Form::Lambda(name.clone(), domain.clone(), result.clone(), inner.share()),
-                    depth,
-                )?);
-                if first {
-                    break;
-                }
-            }
-            let product = Parsed::new(
-                binder_start..result_end,
-                Form::Pi(name, domain, result),
-                domain_depth.max(result_depth),
+            let binder_start = if parameters.is_empty() {
+                start
+            } else {
+                parameter_start
+            };
+            let depth = domain.depth.max(result.depth);
+            result = Parsed::new(
+                binder_start..result.expr.span.end,
+                Form::Pi(name, domain.share(), result.share()),
+                depth,
             )?;
-            if first {
-                return Ok(product);
-            }
-            result_depth = product.depth;
-            result = product.share();
         }
-        Ok(body.expect("a lambda has at least one parameter and a body"))
+        Ok(result)
     }
 
     fn operand(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
@@ -824,18 +822,17 @@ mod tests {
         assert_eq!(name, "f");
         assert!(matches!(&annotation.kind, Form::Pi(Some(name), _, codomain)
             if name == "A" && matches!(&codomain.kind, Form::Pi(None, _, _))));
-        let Form::Lambda(_, _, result, body) = &function.kind else {
+        let Form::Lambda(parameters, result, body) = &function.kind else {
             panic!("{function:?}")
         };
-        let Form::Pi(Some(name), domain, codomain) = &result.kind else {
-            panic!("{result:?}")
+        let [(Some(a), _), (Some(x), domain)] = parameters.as_slice() else {
+            panic!("{parameters:?}")
         };
-        assert_eq!(name, "x");
-        let Form::Lambda(_, inner_domain, inner_result, _) = &body.kind else {
-            panic!("{body:?}")
-        };
-        assert!(Rc::ptr_eq(domain, inner_domain));
-        assert!(Rc::ptr_eq(codomain, inner_result));
+        assert_eq!(a, "A");
+        assert_eq!(x, "x");
+        assert!(matches!(&domain.kind, Form::Var(key) if key == a));
+        assert!(matches!(&result.kind, Form::Var(key) if key == a));
+        assert!(matches!(&body.kind, Form::Var(key) if key == x));
     }
 
     #[test]
@@ -954,8 +951,8 @@ mod tests {
         };
         assert!(matches!(&annotation.kind, Form::Match(scrutinee, None, _)
             if matches!(&scrutinee.kind, Form::Apply(_, lambda)
-                if matches!(&lambda.kind, Form::Lambda(None, _, _, body)
-                    if matches!(&body.kind, Form::Block(_, Some(_)))))));
+                if matches!(&lambda.kind, Form::Lambda(params, _, body)
+                    if matches!(params.as_slice(), [(None, _)]) && matches!(&body.kind, Form::Block(_, Some(_)))))));
         assert!(matches!(&init.kind, Form::Number(text) if text == "17"));
     }
 

@@ -166,6 +166,8 @@ The [kernel](kernel.md#checking-raw-input) checks the domain in the enclosing sc
 
 In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` and `e` with both binders in scope. The outer lambda returns a function of type `(Pi y B C)`. The inner lambda uses those same resolved annotations for its parameter and result. An occurrence of `y` in `C` refers to the parameter of the product in one use and the corresponding parameter of the lambda in the other. Each [local symbol introduction](symbols.md#identity-of-a-local-symbol) in an annotation keeps its origin across both uses.
 
+The [compiler example](../running-compiler.md#checking-two-spellings-of-the-same-function) uses `Eq.Refl` to check that a two-parameter lambda and two explicitly nested lambdas give the same function. With separate lambdas the checker must also check the inner function against the outer result annotation.
+
 For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
 
 This unit uses two nominal record types and returns `7 : Nat`.

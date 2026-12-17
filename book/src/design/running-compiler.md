@@ -31,6 +31,22 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/default-add.sigmal
 
 This version produces the same LLVM IR as the [original](../examples/add-two.sigmal). The exported function takes one word and performs two additions. The compiler has already selected the implementation by the time it emits the function. [Lexical defaults](core/lexical-defaults.md#resolving-argument-holes)
 
+## Checking two spellings of the same function
+
+The [grouped parameter example](../examples/grouped-lambda.sigmal) writes `first` with two parameters. `curried` takes one parameter and returns a function that takes the second. The proof compares the functions themselves.
+
+```sigmal
+{{#include ../examples/grouped-lambda.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir answer 0 < book/src/examples/grouped-lambda.sigmal
+```
+
+The compiler checks the proof and emits a function that returns 42. Change the inner body of `curried` to `y` and the proof fails. Giving just the inner lambda a different result type also fails, even if the outer annotation still matches the original.
+
+The parser keeps the parameters after one backslash together. The checker reads their types from left to right, so later parameters can depend on earlier ones. It then [builds nested products and lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A group can fill all 64 slots in a [scalar export](#passing-a-floating-point-value-across-a-call). Separately written lambdas, arrow chains and applications still count toward the nesting limits.
+
 ## Checking an identity proof
 
 The [identity example](../examples/closed-identity.sigmal) defines its own natural numbers, equality family and proof.
@@ -1476,7 +1492,7 @@ These limits describe this implementation. The [language specification](index.md
 | Area | Current support |
 | --- | --- |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
-| Functions | Typed parameters, partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
+| Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |

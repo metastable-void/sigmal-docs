@@ -55,7 +55,9 @@ pub(crate) enum Form {
     Sort(Rc<Expr>),
     Apply(Rc<Expr>, Rc<Expr>),
     Project(Rc<Expr>, Key),
-    Lambda(Option<String>, Rc<Expr>, Rc<Expr>, Rc<Expr>),
+    // One written group shares a result annotation. The checker builds
+    // the nested products and lambdas after checking its parameters.
+    Lambda(Vec<(Option<String>, Expr)>, Rc<Expr>, Rc<Expr>),
     // Only the final lambda of a definition can carry this body.
     Decrease(String, Rc<Expr>, Rc<Expr>),
     Pi(Option<String>, Rc<Expr>, Rc<Expr>),
