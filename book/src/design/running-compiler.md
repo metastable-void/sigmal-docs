@@ -2315,6 +2315,17 @@ For the 96 MiB build, use `-m 96M` and `-kernel target/x86_64-unknown-none/relea
 
 The kernel signals success with the value `42`. QEMU’s debug exit device returns twice that value plus one, so the expected process exit status is `85`. This command shows the guest checks only. Use `sh compiler/check-guest.sh` to collect and run the guest’s output files on the host as well.
 
+To try a smaller machine, build and boot a kernel with both backends and 92 MiB of guest RAM. The second command boots that image again on QEMU’s `microvm` machine. The kernel writes to the debug console even with the serial port disabled. Both boots should print the same guest log.
+
+```sh
+SIGMAL_GUEST_TARGET=both SIGMAL_GUEST_RAM_MIB=92 sh compiler/check-guest.sh
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 92M -smp 1 \
+    -machine microvm,acpi=off,pic=off,pit=off,rtc=off,isa-serial=off,pcie=off \
+    -nodefaults -nic none -display none -no-reboot \
+    -kernel target/x86_64-unknown-none/release/sigmal-kernel-92M \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio
+```
+
 ### What the kernel supplies
 
 The build script supplies the same RAM size to QEMU and the guest. It reserves a 28 MiB window for anonymous mappings and leaves 4 MiB above it. The heap grows from the end of the image up to the window. The linker rejects an image that leaves no room for the heap. The test reports the image size, peak heap and mapping use, and stack use for the actual run.
