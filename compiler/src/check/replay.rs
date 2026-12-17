@@ -13,8 +13,14 @@ use wire::Item::{self as Term, Array, Bytes, Text, Uint};
 
 // A package can only select a role. The checker owns its declaration.
 impl wire::ProfileFamily {
-    fn head(self) -> Id {
-        match self {
+    // A nominal type already carries its original brand.
+    fn loaded(self, k: &Kernel) -> Option<Id> {
+        Some(match self {
+            Self::Int => k.int?,
+            Self::Rat => k.rat?.0,
+            Self::Text => k.sequences.as_ref()?.text,
+            Self::ByteString => k.sequences.as_ref()?.byte_string,
+            Self::CString => k.sequences.as_ref()?.c_string,
             Self::Nat => NAT,
             Self::Bool => BOOL,
             Self::Unit => UNIT_TYPE,
@@ -28,7 +34,7 @@ impl wire::ProfileFamily {
             Self::I64 => I64,
             Self::Float32 => FLOAT32,
             Self::Float64 => FLOAT64,
-        }
+        })
     }
 }
 
@@ -160,12 +166,21 @@ impl<'a, 'b> Replay<'a, 'b> {
     fn judgment(&mut self, package: &wire::Contents<'_>) -> Result<Item> {
         for family in package.families {
             if let Some(role) = package.profile_family(family).map_err(|_| invalid())? {
-                let item = match role.head() {
-                    value @ (NAT | BOOL | UNIT_TYPE) => {
-                        let ty = self.checker.kernel.family(value)?.head_type;
-                        Item { value, ty }
+                use wire::ProfileFamily::*;
+                match role {
+                    Int | Rat => {
+                        self.checker.ensure_numbers()?;
                     }
-                    id => self.scalar_type(id)?,
+                    Text | ByteString | CString => {
+                        self.checker.sequence_profile()?;
+                    }
+                    _ => {}
+                }
+                let value = role.loaded(self.checker.kernel).ok_or_else(invalid)?;
+                let item = if word_type(value).is_some() || matches!(value, FLOAT32 | FLOAT64) {
+                    self.scalar_type(value)?
+                } else {
+                    Item { value, ty: TYPE }
                 };
                 self.families.push(item);
             } else {
@@ -390,10 +405,11 @@ impl<'a, 'b> Replay<'a, 'b> {
             }
             [Uint(10), Uint(n)] => self.families.get(*n as usize).copied().ok_or_else(invalid),
             [Uint(11), Uint(n), name] => {
-                let head = self.families.get(*n as usize).ok_or_else(invalid)?.value;
+                let family = self.families.get(*n as usize).ok_or_else(invalid)?.value;
                 let k = &mut *self.checker.kernel;
+                let (head, hidden) = k.spine(family)?;
                 let index = k.family(head)?.index(&key(name)?)?;
-                k.constructor(head, index, &[])
+                k.constructor(head, index, &hidden)
             }
             [Uint(12), args @ ..] => self.eliminate(args, d),
             [Uint(13), _] => Err(Diagnostic::unsupported(
@@ -493,7 +509,7 @@ impl<'a, 'b> Replay<'a, 'b> {
                     let [i, Uint(q)] = list(p)? else {
                         return Err(invalid());
                     };
-                    let (rat, proof) = self.checker.rat.ok_or_else(invalid)?;
+                    let (rat, proof) = self.checker.kernel.rat.ok_or_else(invalid)?;
                     (i, Some((rat, proof, Nat::Small((*q).into()))))
                 };
                 let [Uint(sign), n] = list(integer)? else {

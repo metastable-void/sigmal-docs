@@ -576,7 +576,8 @@ The experimental format keeps the version 1 terms and adds a choice in the famil
 package-v2 = ["sigmal-proof", 2, "first", [* import],
               [* (family / profile-family)], [* definition],
               claim: term, evidence: term]
-profile-family = ["profile", "Nat" / "Bool" / "Unit" / scalar]
+profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" /
+                            "Text" / "ByteString" / "CString" / scalar]
 scalar = "U8" / "U16" / "U32" / "U64" /
          "I8" / "I16" / "I32" / "I64" / "Float32" / "Float64"
 ```
@@ -590,11 +591,24 @@ For example, the compiler writes the following package for `42`. The claim `[10,
 
 Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
 
+Five more experimental roles identify the [literal types](core/kernel-literals.md#replaying-a-payload). The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
+
+| Role | Public constructor keys |
+| --- | --- |
+| `Int` | `Nonnegative`, `NegativeStep` |
+| `Rat` | `Make` |
+| `Text`, `ByteString` | `Wrap` |
+| `CString` | `End`, `More` |
+
+For example, the constructor reference for `Int.NegativeStep` has type `Nat -> Int`. The producer supplies only the natural argument. To check a match, the reader recovers the hidden arguments from the profile and checks the written parameters, indices and branches against the resulting family. The package cannot insert another brand into the parameter list.
+
+The writer can use [form 19](#a-compact-literal-in-a-package) for a closed value. For example, `0.500` gives `[19, [2], [[0, 1], 2]]`. A denominator larger than 2⁶⁴ − 1 requires the ordinary constructor application. For `1e-40` the writer passes 10⁴⁰ as a `Nat` to `Rat.Make`. It also keeps the application when the proof of lowest terms is a variable. Replacing that variable with the standard witness could change the checked value.
+
 A scalar slot names a type. The package can use it as a parameter, field or result type and supply [closed literals](#reading-words-and-floating-point-bits) of that type. The representation is private. The scope checker rejects constructor references and eliminators on a scalar slot, including a match with no branches. A private constructor still gives the type inhabitants.
 
 Version 2 can import either version. Version 1 can import only version 1. The [linker](#importing-another-package) checks each edge, including repeated visits to a digest. It checks a family reference against the version of the package that contains it before assigning the joined positions. The result keeps the root version. Neither version carries evidence for arbitrary local symbol sites.
 
-The writer uses version 2 only if the reduced judgment needs a standard family slot. Existing version 1 proofs retain their bytes and digests. The [Agda translator](../examples/proof-package.rs) still accepts only version 1.
+The writer uses version 2 only if the reduced judgment needs a standard family slot. The reader can still check existing version 1 proofs with their original bytes and digests. The [Agda translator](../examples/proof-package.rs) still accepts only version 1.
 
 ### A lambda as the proof
 

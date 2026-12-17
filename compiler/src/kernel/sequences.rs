@@ -5,6 +5,7 @@ use super::*;
 // arena. The three literal carriers have distinct standard brands.
 #[derive(Clone, Debug)]
 pub struct SequenceProfile {
+    pub types: Item,
     pub text: Id,
     pub text_wrap: Id,
     pub text_nil: Id,

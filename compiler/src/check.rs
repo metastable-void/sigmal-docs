@@ -78,11 +78,8 @@ struct Checker<'a> {
     recursion: Vec<functions::Recursion>,
     foundation: Option<Vec<(Symbol, Item)>>,
     core: Option<Item>,
-    sequences: Option<Item>,
     byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
-    int: Option<Id>,
-    rat: Option<(Id, Item)>,
 }
 
 // Check domains in order, but keep the arguments together until we need
@@ -169,11 +166,8 @@ impl<'a> Checker<'a> {
             recursion: Vec::new(),
             foundation: None,
             core: None,
-            sequences: None,
             byte_vector: None,
             coverage_library: None,
-            int: None,
-            rat: None,
         }
     }
 

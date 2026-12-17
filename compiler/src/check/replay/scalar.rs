@@ -55,7 +55,9 @@ fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
             constructors: vec![("Pack".into(), pack)],
         })))?;
         for role in wire::ProfileFamily::ALL {
-            let id = role.head();
+            let Some(id) = role.loaded(checker.kernel) else {
+                continue;
+            };
             if width(id) == Some(n) {
                 let item = checker.field(exports, &role.name().into())?;
                 checker.check_base_family(expected, &source, role.name(), item)?;
@@ -107,7 +109,7 @@ impl Replay<'_, '_> {
             ([Uint(3), Uint(n), Uint(signed)], payload) => {
                 let word = wire::ProfileFamily::ALL
                     .into_iter()
-                    .filter_map(|r| word_type(r.head()))
+                    .filter_map(|r| word_type(r.loaded(self.checker.kernel)?))
                     .find(|w| u64::from(w.bits) == *n && u64::from(w.signed) == *signed)
                     .ok_or_else(invalid)?;
                 let bits = if word.signed {

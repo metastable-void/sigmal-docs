@@ -224,6 +224,40 @@ fn each_import_checks_the_declaring_version_even_after_placement() {
 }
 
 #[test]
+fn imported_definitions_keep_the_same_literal_types_as_the_claim() {
+    for (role, src, other) in [
+        ("Int", ".std.core.Int.NegativeStep 0", "Rat"),
+        ("Rat", "1e-40", "Int"),
+        ("Text", r#""é""#, "ByteString"),
+        ("ByteString", r#"b"A\0""#, "CString"),
+        ("CString", r#"c"A""#, "ByteString"),
+    ] {
+        let proof = Compiler::new()
+            .check(src.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
+        let mut child = decode(&proof).unwrap();
+        let ty = edit(&mut child, &[6]).clone();
+        let body = edit(&mut child, &[7]).clone();
+        *edit(&mut child, &[5]) = a![a![ty, body]];
+        let child = bytes(&child);
+        let via = |name| {
+            pin(
+                profile_package(name, family(0), a![Uint(16), Uint(1), Uint(0)]),
+                &[LIBRARY, &child],
+            )
+        };
+        let claim = format!(".std.core.{role}");
+        let read = replay(&via(role), claim.as_bytes(), &[LIBRARY, &child]).unwrap();
+        assert_eq!(read.into_proof_package().unwrap(), proof);
+        let err = replay(&via(other), claim.as_bytes(), &[LIBRARY, &child]).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(err.message.contains("wrong type"));
+    }
+}
+
+#[test]
 fn both_scalar_replays_share_the_import_snapshot() {
     let value = a![
         Uint(19),

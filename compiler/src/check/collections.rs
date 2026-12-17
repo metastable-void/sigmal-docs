@@ -43,13 +43,13 @@ impl Checker<'_> {
 
     // Text and byte strings use the same List as the collection algorithms.
     pub(super) fn sequence_profile(&mut self) -> Result<&SequenceProfile> {
-        if self.sequences.is_none() {
-            self.sequences = Some(self.check_sequences().map_err(numeral::profile_error)?);
+        if self.kernel.sequences.is_none() {
+            self.check_sequences().map_err(numeral::profile_error)?;
         }
         self.kernel.sequence_profile()
     }
 
-    fn check_sequences(&mut self) -> Result<Item> {
+    fn check_sequences(&mut self) -> Result<()> {
         let source = parser::parse(include_str!(
             "../../../book/src/examples/sequence-types.sigmal"
         ))?;
@@ -96,6 +96,7 @@ impl Checker<'_> {
         let text_nil = self.field(scalars, &"Nil".into())?;
         let text_cons = self.field(scalars, &"Cons".into())?;
         self.kernel.sequences = Some(SequenceProfile {
+            types,
             text: text.value,
             text_wrap: text_wrap.value,
             text_nil: text_nil.value,
@@ -113,11 +114,11 @@ impl Checker<'_> {
             next: next.value,
             cache: Default::default(),
         });
-        Ok(types)
+        Ok(())
     }
 
     pub(super) fn collections(&mut self, fields: &mut Vec<(Symbol, Item)>) -> Result<()> {
-        let types = self.sequences.expect("prelude loaded");
+        let types = self.kernel.sequence_profile()?.types;
         let mut exports = standard_scope();
         for key in ["Fin", "List", "ByteString"].map(Symbol::from) {
             bind_field(&mut exports, &key, self.field(types, &key)?);

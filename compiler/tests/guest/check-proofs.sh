@@ -93,6 +93,19 @@ sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.si
     < "$examples/binary32-product-proof.sigmal"
 echo 'Checked the binary32 midpoints and the separately rounded complex product.'
 
+# The recipient checks the computed bytes without the producer's encoder.
+encoder=$examples/c-string.sigmal
+label=$examples/label-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "wire=$encoder" < "$examples/label-proof.sigmal" > "$work/label"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "wire=$encoder" < "$examples/label-proof.sigmal" > "$work/host"
+    cmp "$work/label" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$label" "$kernel" < "$work/label"
+sed 's/\\xff\\0/\\xff/' "$label" > "$work/no-zero"
+reject 'proof claim differs' replay "$work/no-zero" "$kernel" < "$work/label"
+echo 'Replayed text, a C string and its encoded bytes. Rejected a missing terminator.'
+
 # Check the rational arithmetic here and replay only the two signed fractions.
 (
     host=${2-}
@@ -106,7 +119,7 @@ echo 'Checked the binary32 midpoints and the separately rounded complex product.
         cmp "$work/fifths" "$work/host"
     fi
     sh compiler/run-guest.sh replay "$claim" "$kernel" < "$work/fifths"
-    sed 's/negative = Bool.True/negative = Bool.False/' "$claim" > "$work/conjugate"
+    sed 's/Int\.NegativeStep 1/Int.Nonnegative 2/' "$claim" > "$work/conjugate"
     reject 'proof claim differs' replay "$work/conjugate" "$kernel" < "$work/fifths"
 )
 echo 'Replayed 1/5 - 2i/5 and rejected the opposite imaginary sign.'

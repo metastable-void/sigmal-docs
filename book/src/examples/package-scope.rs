@@ -223,12 +223,14 @@ pub(crate) struct Contents<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProfileFamily {
-    Nat, Bool, Unit, U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
+    Nat, Bool, Unit, Int, Rat, Text, ByteString, CString,
+    U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
 }
 
 impl ProfileFamily {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 18] = [
         Self::Nat, Self::Bool, Self::Unit,
+        Self::Int, Self::Rat, Self::Text, Self::ByteString, Self::CString,
         Self::U8, Self::U16, Self::U32, Self::U64,
         Self::I8, Self::I16, Self::I32, Self::I64,
         Self::Float32, Self::Float64,
@@ -237,6 +239,8 @@ impl ProfileFamily {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit",
+            Self::Int => "Int", Self::Rat => "Rat", Self::Text => "Text",
+            Self::ByteString => "ByteString", Self::CString => "CString",
             Self::U8 => "U8", Self::U16 => "U16", Self::U32 => "U32", Self::U64 => "U64",
             Self::I8 => "I8", Self::I16 => "I16", Self::I32 => "I32", Self::I64 => "I64",
             Self::Float32 => "Float32", Self::Float64 => "Float64",
@@ -246,6 +250,8 @@ impl ProfileFamily {
     fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Nat => &["S", "Zero"], Self::Bool => &["False", "True"], Self::Unit => &["unit"],
+            Self::Int => &["NegativeStep", "Nonnegative"], Self::Rat => &["Make"],
+            Self::Text | Self::ByteString => &["Wrap"], Self::CString => &["End", "More"],
             _ => &[], // Private representation. Only type references are public.
         }
     }

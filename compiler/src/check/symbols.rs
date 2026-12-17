@@ -76,7 +76,7 @@ impl Checker<'_> {
         for (key, item) in [("number", p.number), ("text", p.text), ("bytes", p.bytes)] {
             scope.names.insert(key.into(), item);
         }
-        let sequences = self.sequences.expect("checked string profile");
+        let sequences = self.kernel.sequence_profile()?.types;
         for key in ["List", "Scalar", "Fin"].map(Symbol::from) {
             bind_field(&mut scope, &key, self.field(sequences, &key)?);
         }

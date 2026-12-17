@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Turn a checked result into a closed judgment. Only the reader can
 //! establish that the bytes preserve the type and the value.
+mod literals;
 use super::*;
 use alloc::vec;
 
@@ -123,6 +124,7 @@ impl Writer<'_> {
             return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
         }
         match self.k.get(id).clone() {
+            Node::Literal(literal) => self.string(literal),
             Node::Word(ty, bits) => {
                 let w = word_type(ty).ok_or_else(unavailable)?;
                 let payload = if !w.signed {
@@ -215,8 +217,24 @@ impl Writer<'_> {
                     return Ok(numeral);
                 }
                 let (head, args) = self.k.spine(id)?;
-                let mut t = self.term(head, None, d)?;
-                for arg in self.arguments(head, &args, d)? {
+                if matches!(self.k.get(head), Node::Family(_))
+                    && let Some(ty) = self.literal_type(head, &args)
+                {
+                    return Ok(Array(vec![Uint(10), Uint(self.family(ty, d)?)]));
+                }
+                let (mut t, hidden) = if let Node::Constructor(owner, index) = *self.k.get(head) {
+                    let (ty, hidden) = self.public_family(owner, &args)?;
+                    let name = self.k.family(owner)?.constructors[index].0.clone();
+                    if hidden > 0
+                        && let Some(t) = self.compact(id, ty, &name, &args[hidden..], d)?
+                    {
+                        return Ok(t);
+                    }
+                    (self.constructor(ty, name, d)?, hidden)
+                } else {
+                    (self.term(head, None, d)?, 0)
+                };
+                for arg in self.arguments(head, &args, hidden, d)? {
                     t = Array(vec![Uint(5), t, arg]);
                 }
                 Ok(t)
@@ -268,6 +286,45 @@ impl Writer<'_> {
                 "proof export needs a checked profile expansion",
             )),
         }
+    }
+
+    fn profile(&self, id: Id) -> Option<wire::ProfileFamily> {
+        wire::ProfileFamily::ALL
+            .into_iter()
+            .find(|role| role.loaded(self.k) == Some(id))
+    }
+
+    // Substituting into a constructor result can rebuild the application.
+    // Match its declaration and every hidden argument, then reuse one slot.
+    fn literal_type(&self, head: Id, args: &[Id]) -> Option<Id> {
+        use wire::ProfileFamily::*;
+        [Int, Rat, Text, ByteString, CString]
+            .into_iter()
+            .filter_map(|role| role.loaded(self.k))
+            .find(|&ty| {
+                let mut f = ty;
+                for &arg in args.iter().rev() {
+                    let Node::App(g, x) = *self.k.get(f) else {
+                        return false;
+                    };
+                    if x != arg {
+                        return false;
+                    }
+                    f = g;
+                }
+                f == head
+            })
+    }
+
+    fn public_family(&self, head: Id, args: &[Id]) -> Result<(Id, usize)> {
+        let n = self.k.family(head)?.parameters;
+        if n > 0
+            && let Some(prefix) = args.get(..n)
+            && let Some(ty) = self.literal_type(head, prefix)
+        {
+            return Ok((ty, n));
+        }
+        Ok((head, 0))
     }
 
     // Form 18 names two constructors. Compare family slots and keys in
@@ -330,10 +387,10 @@ impl Writer<'_> {
             .ok_or_else(unavailable)
     }
 
-    fn arguments(&mut self, head: Id, args: &[Id], d: usize) -> Result<Vec<Term>> {
+    fn arguments(&mut self, head: Id, args: &[Id], hidden: usize, d: usize) -> Result<Vec<Term>> {
         let mut ty = self.inferred(head, d)?;
         let mut out = Vec::new();
-        for &arg in args {
+        for (i, &arg) in args.iter().enumerate() {
             let Node::Pi {
                 var,
                 domain,
@@ -342,7 +399,9 @@ impl Writer<'_> {
             else {
                 return Err(unavailable());
             };
-            out.push(self.term(arg, Some(domain), d)?);
+            if i >= hidden {
+                out.push(self.term(arg, Some(domain), d)?);
+            }
             ty = self.k.replace(result, var, arg, d)?;
         }
         Ok(out)
@@ -360,10 +419,7 @@ impl Writer<'_> {
                 "proof export needs a closed family declaration",
             ));
         }
-        if let Some(role) = wire::ProfileFamily::ALL
-            .into_iter()
-            .find(|role| role.head() == id)
-        {
+        if let Some(role) = self.profile(id) {
             self.version = 2;
             let slot = self.families.len() as u64;
             self.families.push(Array(vec![
@@ -445,10 +501,11 @@ impl Writer<'_> {
 
     fn elimination(&mut self, subject: Id, elim: Eliminator, d: usize) -> Result<Term> {
         let (head, args) = self.k.spine(elim.family)?;
-        let slot = self.family(head, d)?;
+        let (ty, hidden) = self.public_family(head, &args)?;
+        let slot = self.family(ty, d)?;
         let parameters = self.k.family(head)?.parameters;
-        let mut params = self.arguments(head, &args, d)?;
-        let indices = params.split_off(parameters);
+        let mut params = self.arguments(head, &args, hidden, d)?;
+        let indices = params.split_off(parameters - hidden);
         let fixed = &args[..parameters];
         let (motive, level) = self.motive(head, fixed, elim.motive, d)?;
         let mut branches = Vec::new();

@@ -316,6 +316,10 @@ pub struct Kernel {
     remaining: usize,
     // Only the closed, checked definition from the numeric profile can take this shortcut.
     pub(crate) gcd: Option<Item>,
+    // Source checking and proof replay in this arena must use the same
+    // nominal literal types, including the witness for reduced fractions.
+    pub(crate) int: Option<Id>,
+    pub(crate) rat: Option<(Id, Item)>,
     pub(crate) distance_step: Option<Id>,
     bits: Option<bits::BitProfile>,
     pub(crate) symbols: Option<Box<SymbolProfile>>,
@@ -330,6 +334,8 @@ impl Kernel {
             max_nodes: limits.nodes,
             remaining: limits.steps,
             gcd: None,
+            int: None,
+            rat: None,
             distance_step: None,
             bits: None,
             symbols: None,

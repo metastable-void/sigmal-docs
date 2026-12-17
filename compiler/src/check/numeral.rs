@@ -9,17 +9,16 @@ impl Checker<'_> {
     // The bootstrap checker shares only the arena and its resource budget.
     // It has a private resolver and no access to the caller's lexical scope.
     pub(super) fn ensure_numbers(&mut self) -> Result<(Id, Id)> {
-        if let (Some(int), Some((rat, _))) = (self.int, self.rat) {
+        if let (Some(int), Some((rat, _))) = (self.kernel.int, self.kernel.rat) {
             return Ok((int, rat));
         }
-        if self.int.is_some() {
+        if self.kernel.int.is_some() {
             return Err(Diagnostic::new(0..0, "cycle in the numeric profile"));
         }
         let private = Compiler::new();
         let mut loader = Checker::new(&private, self.kernel);
         let (int, rat, proof) = loader.check_numbers().map_err(profile_error)?;
-        self.int = Some(int);
-        self.rat = Some((rat, proof));
+        self.kernel.rat = Some((rat, proof));
         Ok((int, rat))
     }
 
@@ -36,7 +35,7 @@ impl Checker<'_> {
         env.names.insert("Nat".into(), nat);
         let signed = parser::parse("#@{} { Nonnegative(n : Nat); NegativeStep(n : Nat); }")?;
         let int = self.term(&signed, &mut env, Some(TYPE), 0)?;
-        self.int = Some(int.value);
+        self.kernel.int = Some(int.value);
 
         let naturals = self.record(alloc::vec![("Nat".into(), nat)])?;
         self.profile.insert("naturals".into(), naturals);
@@ -69,7 +68,7 @@ impl Checker<'_> {
             });
         }
         let word = word_type(ty);
-        let rational = match (self.int, self.rat) {
+        let rational = match (self.kernel.int, self.kernel.rat) {
             _ if ty == NAT || word.is_some() => None,
             (Some(int), _) if self.kernel.equal(int, ty, 0)? => None,
             (_, Some((rat, proof))) if self.kernel.equal(rat, ty, 0)? => Some((rat, proof)),
@@ -105,6 +104,7 @@ impl Checker<'_> {
     ) -> Result<Item> {
         let int = Item {
             value: self
+                .kernel
                 .int
                 .ok_or_else(|| Diagnostic::new(0..0, "missing signed integer type"))?,
             ty: TYPE,

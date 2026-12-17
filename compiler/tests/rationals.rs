@@ -122,9 +122,9 @@ fn division_exports_the_signed_components_without_importing_the_math_library_on_
     let reader = Compiler::new();
     reader.replay(&bytes, CLAIM.as_bytes()).unwrap();
     for claim in [
-        CLAIM.replace("magnitude = 1", "magnitude = 2"),
-        CLAIM.replace("negative = Bool.True", "negative = Bool.False"),
-        CLAIM.replace("denominator = 5", "denominator = 10"),
+        CLAIM.replace("0.2", "0.4"),
+        CLAIM.replace("Int.NegativeStep 1", "Int.Nonnegative 2"),
+        CLAIM.replace(") 5 ", ") 3 "),
     ] {
         assert_eq!(
             reader.replay(&bytes, claim.as_bytes()).unwrap_err().kind,

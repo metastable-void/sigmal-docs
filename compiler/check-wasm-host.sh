@@ -18,6 +18,7 @@ claim=$examples/wide-offset-claim.sigmal
 "$cli" prove --unit "claim=$claim" < "$examples/wide-offset-proof.sigmal" > "$work/offset.cbor"
 sed 's/_0002;/_0003;/' "$claim" > "$work/wrong.sigmal"
 "$cli" prove < "$examples/page-advance-proof.sigmal" > "$work/page.cbor"
+"$cli" prove --unit "wire=$examples/c-string.sigmal" < "$examples/label-proof.sigmal" > "$work/label.cbor"
 for format in wasm32 x86_64; do
     width=i32
     if [ "$format" = x86_64 ]; then width=i64; fi

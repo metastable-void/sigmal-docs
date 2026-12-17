@@ -1,0 +1,6 @@
+&{ Text; CString; ByteString; } = .std.core.prelude;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Label = &{ name : Text; message : CString; bytes : ByteString; };
+s = c"\u{e9}\xFF";
+label : Label = &{ name = "\u{e9}"; message = s; bytes = .wire.encode s; };
+Eq.Refl Label label

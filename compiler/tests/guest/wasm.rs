@@ -36,6 +36,18 @@ pub extern "C" fn verify() -> u32 {
     assert!(compiler.check(page).unwrap().into_proof_package().unwrap() == native);
     reader.replay(native, claim).unwrap();
 
+    compiler
+        .add_unit(
+            "wire",
+            include_bytes!("../../../book/src/examples/c-string.sigmal"),
+        )
+        .unwrap();
+    let label = include_bytes!("../../../book/src/examples/label-proof.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/label-claim.sigmal");
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/label.cbor"));
+    assert!(compiler.check(label).unwrap().into_proof_package().unwrap() == native);
+    reader.replay(native, claim).unwrap();
+
     // The target determines the length argument's width.
     compiler
         .add_unit(

@@ -1,4 +1,4 @@
-&{ Nat; Int; Rat; Bool; Result; Unit; unit; } = .std.core;
+&{ Int; Rat; Bool; Result; Unit; unit; } = .std.core;
 &{ Complex; multiply; } = .complexArithmetic;
 &{ add; sub; mul; reciprocal; } = .rationalOps;
 C = Complex 0 Rat;
@@ -42,19 +42,10 @@ minusTwoThirds = Rat.Make (Int.NegativeStep 1) 3 witness;
 signed : Eq (Result Rat Unit) (reciprocal minusTwoThirds) (Result.Ok Rat Unit (-1.5)) =
     Eq.Refl (Result Rat Unit) (Result.Ok Rat Unit (-1.5));
 
-:: Expose the sign, magnitude and denominator of each component.
-Part = &{ negative : Bool; magnitude : Nat; denominator : Nat; };
-Answer = #{ ZeroDivisor; Pair : Part -> Part -> Answer; };
-part = \ (r : Rat) -> Part = {
-    Make(p, d, _) = r;
-    ^ p {
-        Nonnegative(n) => &{ negative = Bool.False; magnitude = n; denominator = d; };
-        NegativeStep(n) => &{ negative = Bool.True; magnitude = Nat.S n; denominator = d; };
-    }
-};
+Answer = #{ ZeroDivisor; Pair : Rat -> Rat -> Answer; };
 answer = ^ q {
     Err(_) => Answer.ZeroDivisor;
-    Ok(v) => Answer.Pair (part v.re) (part v.im);
+    Ok(v) => Answer.Pair v.re v.im;
 };
 checked : .claim = &{ result = answer; exact = Eq.Refl Answer answer; };
 checked

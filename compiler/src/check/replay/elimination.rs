@@ -16,12 +16,14 @@ impl Replay<'_, '_> {
             return Err(invalid());
         };
         let mut instance = *self.families.get(*n as usize).ok_or_else(invalid)?;
-        let head = instance.value;
+        // A profile slot can already supply a brand and record payload.
+        // The package supplies only the remaining public parameters.
+        let (head, mut values) = self.checker.kernel.spine(instance.value)?;
+        let fixed = self.checker.kernel.family(head)?.parameters;
         let parameters = list(params)?;
-        if parameters.len() != self.checker.kernel.family(head)?.parameters {
+        if values.len() + parameters.len() != fixed {
             return Err(Diagnostic::new(0..0, "wrong number of family parameters"));
         }
-        let mut values = Vec::new();
         for t in parameters.iter().chain(list(indices)?) {
             let arg = self.term(t, d)?;
             instance = self.checker.apply_checked(instance, arg)?;
@@ -49,7 +51,7 @@ impl Replay<'_, '_> {
             };
             let k = &mut *self.checker.kernel;
             let index = k.family(head)?.index(&key(name)?)?;
-            let ctor = k.constructor(head, index, &values[..parameters.len()])?;
+            let ctor = k.constructor(head, index, &values[..fixed])?;
             let (ty, uses_children) = branch_type(k, ctor, index, motive.value)?;
             recursive |= uses_children;
             let slot = arms.get_mut(index).ok_or_else(invalid)?;

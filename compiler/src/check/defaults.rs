@@ -104,8 +104,8 @@ impl Checker<'_> {
             BYTES => "Bytes",
             _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.byte_string) => "ByteString",
             _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.c_string) => "CString",
-            _ if Some(ty) == self.int => "Int",
-            _ if Some(ty) == self.rat.map(|r| r.0) => "Rat",
+            _ if Some(ty) == self.kernel.int => "Int",
+            _ if Some(ty) == self.kernel.rat.map(|r| r.0) => "Rat",
             _ => {
                 if let Some(word) = word_type(ty) {
                     word.name

@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. When a proof needs a family slot for `Nat`, `Bool`, `Unit` or a machine scalar, the writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family). Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. When a proof needs a family slot for a standard number or string type, `Bool`, `Unit` or a machine scalar, the writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family). Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
 
 ### Checking predecessor without a recursive call
 
@@ -219,7 +219,7 @@ Success produces no output. The checker validates the [package encoding and scop
 
 In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. The package uses its own declaration positions and profile.
 
-The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. It can expand literals of type `Nat`, `Int`, `Rat`, `Text`, `ByteString`, `CString` and [all ten machine scalar types](checked-interfaces.md#reading-words-and-floating-point-bits). Opaque definitions and local symbol sites remain unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. It can expand literals of type `Nat`, `Int`, `Rat`, `Text`, `ByteString`, `CString` and [all ten machine scalar types](checked-interfaces.md#reading-words-and-floating-point-bits). Opaque definitions and local symbol sites remain unsupported. A reference to a [standard literal type](checked-interfaces.md#referring-to-a-standard-family) covers that type and its public constructors. Some open terms still require separate declarations. For example, a function that returns the `scalars` field of a `Text` needs the standard `List` and `Scalar` types in its signature. The writer cannot yet export that signature. A resource limit leaves the verdict open. Neither case yields evidence.
 
 ### Supplying a proof import
 
@@ -703,6 +703,24 @@ wire=book/src/examples/c-string.sigmal
 The [second caller](../examples/c-string-choice.sigmal) chooses between two inputs at runtime. A zero flag selects `b"\xff\0"`. The caller decodes the string, encodes it again and returns its first byte, 255. Any other flag selects `b"A\0B\0"`. The extra bytes make `replay` fail, so the caller returns 42. The two inputs are known, and the compiler emits the same comparison and selection as the [byte vector example](#reading-a-byte-string-as-a-vector).
 
 The name `wire` belongs to this example. The prelude supplies the type and its constructors. For a buffer whose contents arrive at runtime, see [checking the terminator in a borrowed slice](#checking-the-terminator-in-a-borrowed-slice).
+
+### Checking an encoded label
+
+The [producer](../examples/label-proof.sigmal) puts three values in a record. Its name is the single scalar `é`. Its C string starts with the UTF-8 encoding of that scalar and ends with a raw `FF` byte followed by the terminator. The third field contains the bytes computed by the [encoder](../examples/c-string.sigmal).
+
+```sigmal
+{{#include ../examples/label-proof.sigmal}}
+```
+
+The [consumer](../examples/label-claim.sigmal) spells out the expected bytes, including the trailing zero. It needs only the standard prelude and its own equation. Run the following commands with the [small kernel](#booting-the-compiler-without-a-c-runtime).
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove --unit "wire=$ex/c-string.sigmal" < "$ex/label-proof.sigmal" |
+    sh compiler/run-guest.sh replay "$ex/label-claim.sigmal"
+```
+
+The package contains the reduced result. It establishes the equation for this input. The [general round trip](#reading-a-terminated-c-string) is a separate proof. Remove `\0` from the byte string in the claim and the record no longer matches. Replacing `é` with `e\u{301}` also fails because the two scalar sequences differ.
 
 ## Looking up a vector element
 
@@ -1589,7 +1607,7 @@ claim=$ex/complex-division-claim.sigmal
 
 The [source proof](../examples/complex-division-proof.sigmal) multiplies the quotient by the divisor to recover 1. It also checks the two other quotients in the [examples](core/numbers.md#exact-division-with-rational-components), a negative reciprocal and division by zero. In `(-0.4)` the local binding `- = sub 0;` subtracts the exact decimal from zero.
 
-The package carries the first quotient and a proof that it matches the [requested pair](../examples/complex-division-claim.sigmal). Each component gives a sign, a natural magnitude and a positive denominator. This representation lets a fresh checker verify the two fractions without importing the arithmetic units or the local brand of `Complex`. Replay checks that result. Run `prove` again to check the calculations that produced it. Both [QEMU kernels](#checking-a-proof-across-boots) reject a request for the opposite imaginary sign.
+The package carries the first quotient and a proof that it matches the [requested pair](../examples/complex-division-claim.sigmal). Both components have type `Rat`. The [profile slot](checked-interfaces.md#referring-to-a-standard-family) lets the consumer check the fractions without importing the arithmetic units or the local brand of `Complex`. The claim writes the real part as `0.2` and constructs the imaginary part with numerator `Int.NegativeStep 1` and denominator `5`. Replay checks that result. Run `prove` again to check the calculations that produced it. Both [QEMU kernels](#checking-a-proof-across-boots) reject a request for the opposite imaginary sign.
 
 After [building the small kernel](#booting-the-compiler-without-a-c-runtime), keep the same shell variables and unit arguments to check the proof in QEMU. A second boot can verify it with just the claim and the package.
 
@@ -3319,7 +3337,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays the [page advance proof](#advancing-one-page-from-any-starting-offset). Its bytes must match the CLI’s even though the two compilers use different pointer widths.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays the [page advance proof](#advancing-one-page-from-any-starting-offset) and the [encoded label](#checking-an-encoded-label). Both packages must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 

@@ -3,7 +3,7 @@ use super::*;
 
 const SOURCE: &[u8] = include_bytes!("../../../book/src/examples/closed-identity.sigmal");
 
-fn round_trip(source: &str, claim: &str) -> Vec<u8> {
+pub(super) fn round_trip(source: &str, claim: &str) -> Vec<u8> {
     let bytes = Compiler::new()
         .check(source.as_bytes())
         .unwrap()
@@ -294,7 +294,7 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
         (&[1][..], Uint(3), "package header"),
         (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
         (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
-        (&[4, 0, 1][..], Text("Int".into()), "unknown profile"),
+        (&[4, 0, 1][..], Text("Integer".into()), "unknown profile"),
         (
             &[4, 0][..],
             a![Text("profile".into()), Text("Nat".into()), a![]],
