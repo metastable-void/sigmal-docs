@@ -5,7 +5,7 @@ use super::*;
 // single-field records here: the path to a child still needs every key.
 pub enum Children {
     Leaf(Item),
-    Function(Id, Box<Children>),
+    Function(Id, Id, Box<Children>),
     Record(Vec<(Symbol, Children)>),
 }
 
@@ -64,7 +64,11 @@ impl Kernel {
         }
         let d = depth + 1;
         let tree = match *self.get(ty) {
-            Node::Pi { var, result, .. } => {
+            Node::Pi {
+                var,
+                domain,
+                result,
+            } => {
                 let arg = self.put(Node::Var)?;
                 let child = self.apply(value, arg, d)?;
                 let mut inner = map.clone();
@@ -72,7 +76,7 @@ impl Kernel {
                 let Some(body) = self.field_children(binder, result, child, &inner, d)? else {
                     return Ok(None);
                 };
-                Children::Function(arg, Box::new(body))
+                Children::Function(arg, self.rewrite(domain, map, d)?, Box::new(body))
             }
             Node::Row(ref fields) => {
                 let mut inner = map.clone();
@@ -201,7 +205,7 @@ impl Reduction {
                             .map(|(_, child)| Task::Visit(child)),
                     );
                 }
-                Task::Visit(Children::Function(var, body)) => {
+                Task::Visit(Children::Function(var, _, body)) => {
                     self.work
                         .push(Task::Finish(Build::Lambda(var), start..start + 1));
                     self.work.push(Task::Visit(*body));

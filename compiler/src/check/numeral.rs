@@ -94,15 +94,31 @@ impl Checker<'_> {
         if ty == NAT {
             return Ok(natural);
         }
+        self.signed(natural, false, rational.map(|(rat, proof)| (rat, proof, d)))
+    }
+
+    pub(super) fn signed(
+        &mut self,
+        natural: Item,
+        negative: bool,
+        rational: Option<(Id, Item, Nat)>,
+    ) -> Result<Item> {
         let int = Item {
             value: self
                 .int
                 .ok_or_else(|| Diagnostic::new(0..0, "missing signed integer type"))?,
             ty: TYPE,
         };
-        let positive = self.field(int, &"Nonnegative".into())?;
-        let numerator = self.apply_number(positive, natural)?;
-        let Some((rat, proof)) = rational else {
+        let constructor = self.field(
+            int,
+            &Symbol::from(if negative {
+                "NegativeStep"
+            } else {
+                "Nonnegative"
+            }),
+        )?;
+        let numerator = self.apply_checked(constructor, natural)?;
+        let Some((rat, proof, d)) = rational else {
             return Ok(numerator);
         };
         let make = self.field(
@@ -116,25 +132,22 @@ impl Checker<'_> {
             value: self.kernel.natural(d)?,
             ty: NAT,
         };
-        let f = self.apply_number(make, numerator)?;
-        let f = self.apply_number(f, denominator)?;
-        self.apply_number(f, proof)
+        let f = self.apply_checked(make, numerator)?;
+        let f = self.apply_checked(f, denominator)?;
+        self.apply_checked(f, proof)
     }
 
-    fn apply_number(&mut self, f: Item, arg: Item) -> Result<Item> {
+    pub(super) fn apply_checked(&mut self, f: Item, arg: Item) -> Result<Item> {
         let Node::Pi {
             var,
             domain,
             result,
         } = *self.kernel.get(f.ty)
         else {
-            return Err(Diagnostic::new(0..0, "invalid numeral constructor"));
+            return Err(Diagnostic::new(0..0, "expected a function"));
         };
         if !self.kernel.equal(domain, arg.ty, 0)? {
-            return Err(Diagnostic::new(
-                0..0,
-                "invalid numeral constructor argument",
-            ));
+            return Err(Diagnostic::new(0..0, "argument type mismatch"));
         }
         Ok(Item {
             value: self.kernel.apply(f.value, arg.value, 0)?,

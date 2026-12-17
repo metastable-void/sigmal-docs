@@ -50,7 +50,7 @@ impl Recursion {
         let mut selectors = BTreeMap::new();
         for step in path.into_iter().rev() {
             match (tree, k.get(step)) {
-                (Children::Function(var, result), Node::App(_, arg)) => {
+                (Children::Function(var, _, result), Node::App(_, arg)) => {
                     let arg = *arg;
                     selectors.insert(*var, arg);
                     value = k.apply(value, arg, 0)?;

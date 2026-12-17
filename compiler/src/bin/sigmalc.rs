@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
 fn scalar(name: &str) -> Result<Scalar, &'static str> {
     match name {
@@ -61,14 +61,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let command = args.first().ok_or(USAGE)?;
+    let checking = matches!(command.as_str(), "check" | "replay");
     let bytes_arity = args.get(2).and_then(|arg| match arg.as_str() {
         "bytes" => Some("0"),
         spec => spec.strip_prefix("bytes/"),
     });
-    let bytes_abi = bytes_arity.is_some() && command != "check";
+    let bytes_abi = bytes_arity.is_some() && !checking;
     let mut signature = None;
     let (export, arity, mut pos) = match command.as_str() {
         "check" => ("", 0, 1),
+        "replay" if args.len() >= 2 => ("", 0, 2),
         "wasm32-ir" | "x86_64-ir" | "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object"
             if bytes_abi =>
         {
@@ -141,7 +143,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if signature.is_some() && !matches!(option.as_str(), "--unit" | "--object") {
             return Err("a scalar signature cannot have operation bindings".into());
         }
-        if !bytes_abi && command != "check" {
+        if !bytes_abi && !checking {
             let operation = match option.as_str() {
                 "--load-u8" => Some((value.as_str(), Operation::LoadU8)),
                 "--fold-u8" => Some((value.as_str(), Operation::FoldU8)),
@@ -166,11 +168,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         }
-        if option == "--import-u32"
-            && !bytes_abi
-            && command != "check"
-            && binding.import_u32.is_none()
-        {
+        if option == "--import-u32" && !bytes_abi && !checking && binding.import_u32.is_none() {
             binding.import_u32 = Some(value);
             binding.validate()?;
             continue;
@@ -188,7 +186,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(USAGE.into()),
         }
     }
-    let entry = if command == "check" {
+    let entry = if checking {
         None
     } else if let Some((types, result)) = signature {
         Some(binding.with_scalars(&types, result)?)
@@ -207,6 +205,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
+    if command == "replay" {
+        compiler.replay(&source, &std::fs::read(&args[1])?)?;
+        return Ok(());
+    }
     let checked = compiler.check(&source)?;
     let Some(entry) = entry else {
         return Ok(());

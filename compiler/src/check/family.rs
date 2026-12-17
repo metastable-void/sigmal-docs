@@ -2,13 +2,33 @@
 use super::*;
 use alloc::boxed::Box;
 
-struct Header {
-    binders: Vec<(Id, Id)>,
-    self_var: Id,
-    level: Id,
+pub(super) struct Header {
+    pub(super) binders: Vec<(Id, Id)>,
+    pub(super) self_var: Id,
+    pub(super) level: Id,
 }
 
 impl Header {
+    pub(super) fn finish(
+        &self,
+        k: &mut Kernel,
+        head_type: Id,
+        prefix: usize,
+        mut constructors: Vec<(Symbol, Id)>,
+    ) -> Result<Id> {
+        for (_, signature) in &mut constructors {
+            *signature = k.products(&self.binders[..prefix], *signature)?;
+        }
+        constructors.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        k.put(Node::Family(Box::new(FamilyDef {
+            expansion: None,
+            head_type,
+            self_var: self.self_var,
+            parameters: prefix,
+            constructors,
+        })))
+    }
+
     // All constructor results and all recursive occurrences take part in
     // computing the same longest prefix of unchanged arguments.
     fn occurrence(&self, k: &mut Kernel, ty: Id, prefix: &mut usize) -> Result<()> {
@@ -55,7 +75,7 @@ impl Header {
         }
     }
 
-    fn inspect(&self, k: &mut Kernel, mut sig: Id, prefix: &mut usize) -> Result<()> {
+    pub(super) fn inspect(&self, k: &mut Kernel, mut sig: Id, prefix: &mut usize) -> Result<()> {
         while let Node::Pi { domain, result, .. } = *k.get(sig) {
             self.positive(k, domain, prefix, 0)?;
             sig = result;
@@ -204,19 +224,7 @@ impl Checker<'_> {
                 *signature = sig;
             }
         }
-        for (_, signature) in &mut constructors {
-            *signature = self
-                .kernel
-                .products(&header.binders[..prefix], *signature)?;
-        }
-        constructors.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let value = self.kernel.put(Node::Family(Box::new(FamilyDef {
-            expansion: None,
-            head_type,
-            self_var,
-            parameters: prefix,
-            constructors,
-        })))?;
+        let value = header.finish(self.kernel, head_type, prefix, constructors)?;
         let value = match brand {
             Some(key) => self.kernel.apply(value, key, 0)?,
             None => value,

@@ -452,6 +452,17 @@ int main(void) {
     sigmal_bytes empty = { 0, 0 }, bad = { 0, 1 };
     sigmal_unit units[] = {{ B("test"), B("42") }};
     result r = {0};
+    sigmal_bytes package = { proof_package, sizeof proof_package };
+    sigmal_bytes claim = { expected_claim, sizeof expected_claim };
+    sigmal_unit claims[] = {{ B("claim"), claim }};
+    assert(sigmal_replay(package, B(".claim"), claims, 1, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && r.status == SIGMAL_OK && !r.output_len);
+    assert(sigmal_replay(package, B("$ { 0 }"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 2 && r.start == 0 && r.end == package.len);
+    assert(sigmal_replay(bad, claim, NULL, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_replay(package, claim, NULL, 0, NULL, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 3);
+    r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
         "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");
     assert(sigmal_compile(counter, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);

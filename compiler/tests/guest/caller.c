@@ -26,7 +26,17 @@ static void receive(void *ctx, sigmal_status status, sigmal_bytes output,
         return;
     }
     test->equal = status == SIGMAL_OK && output.len == test->expected.len &&
-                  !memcmp(output.ptr, test->expected.ptr, output.len);
+                  (!output.len || !memcmp(output.ptr, test->expected.ptr, output.len));
+}
+
+int check_replay(sigmal_bytes package, sigmal_bytes claim) {
+    struct comparison test = {0};
+    int status = sigmal_replay(package, claim, NULL, 0, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 1 || !test.equal)
+        return 0;
+    sigmal_bytes wrong = {(const uint8_t *)"$ { 0 }", 7};
+    status = sigmal_replay(package, wrong, NULL, 0, receive, &test);
+    return status == SIGMAL_REJECTED && test.calls == 2 && !test.equal;
 }
 
 struct store {

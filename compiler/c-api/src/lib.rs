@@ -138,6 +138,49 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
     }
 }
 
+unsafe fn with_units(units: *const Unit, unit_count: usize) -> Result<sigmal::Compiler, Failure> {
+    let mut compiler = sigmal::Compiler::new();
+    for unit in unsafe { table(units, unit_count)? } {
+        let name = unsafe { text(unit.name)? };
+        compiler
+            .add_unit(name, unsafe { read(unit.source) }.map_err(invalid)?)
+            .map_err(|d| match d.kind {
+                sigmal::ErrorKind::Invalid => (5, d.message.into(), d.unit, 0, 0),
+                _ => diag(d),
+            })?;
+    }
+    Ok(compiler)
+}
+
+/// Check a closed proof against an independent source type.
+///
+/// # Safety
+/// All borrowed ranges, unit entries and the receiver must satisfy sigmal.h.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_replay(
+    package: Bytes,
+    expected: Bytes,
+    units: *const Unit,
+    count: usize,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    let Some(receiver) = receiver else { return 5 };
+    unsafe {
+        respond(receiver, ctx, || {
+            let compiler = with_units(units, count)?;
+            compiler
+                .replay(
+                    read(package).map_err(invalid)?,
+                    read(expected).map_err(invalid)?,
+                )
+                .map_err(diag)?;
+            receiver(ctx, 0, bytes(&[]), bytes(&[]), bytes(&[]), 0, 0);
+            Ok(())
+        })
+    }
+}
+
 unsafe fn run(
     request: Request,
     bindings: Option<(Bindings, usize)>,
@@ -318,17 +361,8 @@ unsafe fn run(
     #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
     let _ = (objects, options);
 
-    let mut compiler = sigmal::Compiler::new();
     let source = unsafe { read(source) }.map_err(invalid)?;
-    for unit in unsafe { table(units, unit_count)? } {
-        let name = unsafe { text(unit.name)? };
-        compiler
-            .add_unit(name, unsafe { read(unit.source) }.map_err(invalid)?)
-            .map_err(|d| match d.kind {
-                sigmal::ErrorKind::Invalid => (5, d.message.into(), d.unit, 0, 0),
-                _ => diag(d),
-            })?;
-    }
+    let compiler = unsafe { with_units(units, unit_count)? };
     let checked = match provider {
         None => compiler.check(source),
         Some((entry, lookup, ctx)) => compiler.check_with(source, entry, |query, offer| unsafe {
@@ -527,6 +561,14 @@ unsafe fn execute(
         }
         build(unsafe { *request })
     };
+    unsafe { respond(receiver, ctx, request) }
+}
+
+unsafe fn respond(
+    receiver: Receiver,
+    ctx: *mut c_void,
+    request: impl FnOnce() -> Result<(), Failure>,
+) -> i32 {
     #[cfg(target_os = "none")]
     let result = request();
     #[cfg(not(target_os = "none"))]

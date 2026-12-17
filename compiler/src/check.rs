@@ -10,6 +10,7 @@ mod functions;
 mod inference;
 mod nominal;
 mod numeral;
+pub(crate) mod replay;
 mod resolver;
 mod symbols;
 

@@ -198,6 +198,13 @@ impl Compiler {
         check::check(self, source, None, |_, _| Err(ProviderError::Missing))
     }
 
+    /// Replay a closed version 1 proof package against a caller-supplied
+    /// Sigmal type. Success returns the checked evidence. The unit table
+    /// resolves references in the requested type only.
+    pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
+        check::replay::check_package(self, package, expected_type)
+    }
+
     /// Check against one caller-supplied snapshot. Leave the unit table empty.
     /// Name the entry to detect references back to it. IDs occupy 1..=4096 bytes.
     /// The provider lends chunks in order, returning Ok only for a complete

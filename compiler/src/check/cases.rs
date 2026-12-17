@@ -82,6 +82,12 @@ impl Checker<'_> {
         depth: usize,
     ) -> Result<Id> {
         let motive = self.term(source, env, None, depth)?;
+        self.motive_level(family, motive)
+            .map_err(|e| e.at(&source.span))?;
+        Ok(motive.value)
+    }
+
+    pub(super) fn motive_level(&mut self, family: &Instance, motive: Item) -> Result<Id> {
         let mut ty = motive.ty;
         let mut family_ty = self.kernel.family(family.head)?.head_type;
         let mut instance = family.head;
@@ -93,14 +99,14 @@ impl Checker<'_> {
                 result,
             } = *self.kernel.get(family_ty)
             else {
-                return Err(Diagnostic::new(source.span.clone(), "wrong family arity"));
+                return Err(Diagnostic::new(0..0, "wrong family arity"));
             };
             let arg = if i < family.parameters {
                 arg
             } else {
                 let slot = self.kernel.put(Node::Var)?;
                 locals.push(slot);
-                ty = self.motive_argument(ty, domain, slot, source)?;
+                ty = self.motive_argument(ty, domain, slot)?;
                 slot
             };
             family_ty = self.kernel.replace(result, var, arg, 0)?;
@@ -108,25 +114,22 @@ impl Checker<'_> {
         }
         let subject = self.kernel.put(Node::Var)?;
         locals.push(subject);
-        ty = self.motive_argument(ty, instance, subject, source)?;
+        ty = self.motive_argument(ty, instance, subject)?;
         let Node::Sort(level) = *self.kernel.get(ty) else {
-            return Err(Diagnostic::new(
-                source.span.clone(),
-                "match motive must return a type",
-            ));
+            return Err(Diagnostic::new(0..0, "match motive must return a type"));
         };
         for local in locals {
             if self.kernel.mentions(level, local)? {
                 return Err(Diagnostic::new(
-                    source.span.clone(),
+                    0..0,
                     "motive universe varies with the subject or its indices",
                 ));
             }
         }
-        Ok(motive.value)
+        Ok(level)
     }
 
-    fn motive_argument(&mut self, ty: Id, expected: Id, arg: Id, at: &Expr) -> Result<Id> {
+    fn motive_argument(&mut self, ty: Id, expected: Id, arg: Id) -> Result<Id> {
         if let Node::Pi {
             domain,
             var,
@@ -136,10 +139,7 @@ impl Checker<'_> {
         {
             return self.kernel.replace(result, var, arg, 0);
         }
-        Err(Diagnostic::new(
-            at.span.clone(),
-            "motive has the wrong domain",
-        ))
+        Err(Diagnostic::new(0..0, "motive has the wrong domain"))
     }
 
     pub(super) fn finish_match(

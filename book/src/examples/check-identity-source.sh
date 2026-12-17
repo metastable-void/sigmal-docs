@@ -24,8 +24,12 @@ cmp with-doc.term plain.term
 rustc --edition=2021 -Dwarnings --test "$examples/proof-package.rs" -o check-package
 ./check-package
 rustc --edition=2021 -Dwarnings "$examples/proof-package.rs" -o proof-package
+./proof-package --binary > identity.cbor
+cmp identity.cbor "$examples/closed-identity.cbor"
 ./proof-package --agda > package.term
 # A client package that imports the library by digest links to the same term.
+./proof-package --linked --binary > linked.cbor
+cmp identity.cbor linked.cbor
 ./proof-package --linked --agda > linked.term
 cmp package.term linked.term
 

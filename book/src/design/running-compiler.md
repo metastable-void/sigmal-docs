@@ -92,6 +92,27 @@ In the [dependent match on Unit](../examples/unit-elimination.sigmal), the resul
 
 A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
+## Replaying a proof from bytes
+
+A caller can ask for a proof of a specific type without knowing how the producer proved it. For example, the [request](../examples/identity-claim.sigmal) says that zero equals zero. It never mentions `identity`.
+
+```sigmal
+{{#include ../examples/identity-claim.sigmal}}
+```
+
+Pass the request as a Sigmal compile unit and the [195-byte package](../examples/closed-identity.cbor) on standard input.
+
+```sh
+target/release/sigmalc replay book/src/examples/identity-claim.sigmal \
+    < book/src/examples/closed-identity.cbor
+```
+
+Success produces no output. The checker validates the [package encoding and scopes](checked-interfaces.md#a-portable-proof-package), checks each family and definition, then checks the evidence against the package’s own claim. Finally it compares that claim with the requested type. Here `identity Unary Unary.Zero` reduces to `Unary.Zero`. Change the last endpoint in the request to `(Unary.Next Unary.Zero)` and the same package fails the final comparison.
+
+In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. Package terms refer only to declarations in the package and the selected profile.
+
+The prototype accepts closed version 1 packages for `first`. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. Machine literals, imports, opaque definitions and local symbol sites still need additional support. The checker reports these as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+
 ## Converting copies of standard types
 
 The compiler checks [the natural numbers](../examples/nat-profile.sigmal) and [the Boolean and unit types](../examples/bool-unit-profile.sigmal) from embedded Sigmal source. If you supply the same sources as two new units, each `#@{}` introduces a fresh brand. The [client](../examples/base-profile-client.sigmal) converts one value of each type by matching on its constructors.
@@ -1963,6 +1984,8 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
+The kernel embeds the [proof package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail.
+
 The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
 
 The kernel checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
@@ -2065,6 +2088,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
+| Proofs | [Replay a closed package](#replaying-a-proof-from-bytes) against a caller-supplied type, including a proof with a computed universe level. |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
@@ -2088,4 +2112,4 @@ The evaluator [visits recursive children on an explicit stack](#combining-hashes
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. To [distinguish two byte strings](core/indexed-elimination.md#comparing-indices-through-a-record-field), the checker can follow a record field inside a constructor payload. It can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. [Long successor prefixes](#proving-a-lower-bound-from-an-open-expression) consume steps and nodes. The checker can handle thousands of predecessors without a nested call for each one. For `Nat`, the [induction proof](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor) covers a term and any fixed positive number of successors of that same term. The prototype still needs help with strict subterms of other inductive types and with comparisons that require transporting a field to a different type.
 
-Local symbols keep their identity across calls and imports within one request. The compiler does not yet exchange checked interfaces across revisions. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on one index. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

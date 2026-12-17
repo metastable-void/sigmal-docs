@@ -31,6 +31,7 @@ unsafe extern "C" {
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
     fn check_object_failure(target: i32, source: *const Bytes) -> i32;
     fn check_handle_failure() -> i32;
+    fn check_replay(package: Bytes, claim: Bytes) -> i32;
     fn check_missing_target(target: i32) -> i32;
     fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
@@ -149,6 +150,23 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         );
     }
     write(0xe9, b"Verified standard brands and explicit conversions\n");
+    let package = include_bytes!("../../../book/src/examples/closed-identity.cbor");
+    let claim = example!("identity-claim");
+    assert_eq!(package.len(), 195);
+    compiler.replay(package, claim).unwrap();
+    assert_eq!(
+        compiler.replay(package, b"$ { 0 }").unwrap_err().kind,
+        sigmal::ErrorKind::Invalid
+    );
+    let range = |b: &[u8]| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    };
+    assert_eq!(unsafe { check_replay(range(package), range(claim)) }, 1);
+    write(
+        0xe9,
+        b"Rust and C replayed 195 proof bytes and rejected a different claim\n",
+    );
     compiler.check(example!("refined-defaults-proof")).unwrap();
     let result = compiler.check(b".append 4 2").unwrap();
     assert_eq!(result.as_u32(), Some(42));

@@ -89,7 +89,7 @@ impl Nat {
         }
     }
 
-    fn from_bytes(bytes: Vec<u8>) -> Self {
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
         debug_assert_ne!(bytes.last(), Some(&0));
         if bytes.len() <= 16 {
             let mut small = [0; 16];

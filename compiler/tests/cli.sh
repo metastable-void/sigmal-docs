@@ -6,6 +6,18 @@ cli=${1:?usage: cli.sh PATH_TO_SIGMALC}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
+pack=book/src/examples/closed-identity.cbor
+claim=book/src/examples/identity-claim.sigmal
+"$cli" replay "$claim" < "$pack" > "$tmp/out" 2> "$tmp/err"
+test ! -s "$tmp/out"
+test ! -s "$tmp/err"
+printf '.claim\n' > "$tmp/request"
+"$cli" replay "$tmp/request" --unit "claim=$claim" < "$pack"
+sed 's/^Same Unary Unary.Zero Unary.Zero$/Same Unary Unary.Zero (Unary.Next Unary.Zero)/' "$claim" > "$tmp/wrong"
+if "$cli" replay "$tmp/wrong" < "$pack" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq '<proof>:0..195: proof claim differs from the requested type' "$tmp/err"
+
 "$cli" check --unit id=book/src/examples/level-identity.sigmal \
     --unit api=book/src/examples/level-api.sigmal \
     < book/src/examples/level-client.sigmal > "$tmp/out" 2> "$tmp/err"

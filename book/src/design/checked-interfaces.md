@@ -546,7 +546,9 @@ Version 1 stores a resolved declaration before the [parameter split](core/kernel
 
 For example, `Same A x y` has three header binders. In the encoded result `Same A x x` of `Refl`, the arguments have variable numbers 2, 1, 1. Only `A` and `x` are uniform. Removing the binder for `y` changes the numbers to 1, 0, 0. Using the old numbers in the checked constructor would change which variables they denote.
 
-The 195-byte package for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. The [Rust fixture](../examples/proof-package.rs) encodes and decodes the package. Agda reconstructs its missing lambda annotations and checks that the declarations and core term equal those read from [Sigmal source](core/kernel.md#reading-the-proof-from-sigmal-source). The test repeats the comparison with both endpoints set to the successor of zero.
+The [195-byte package](../examples/closed-identity.cbor) for the [closed identity unit](../examples/closed-identity.sigmal) declares `Unary` and `Same`, defines `identity` with its body, and gives the claim `Same Unary (identity Unary Zero) Zero` with evidence `Refl Unary Zero`. The [Rust fixture](../examples/proof-package.rs) encodes and decodes the package. Agda reconstructs its missing lambda annotations and checks that the declarations and core term equal those read from [Sigmal source](core/kernel.md#reading-the-proof-from-sigmal-source). The test repeats the comparison with both endpoints set to the successor of zero.
+
+The [reference compiler](running-compiler.md#replaying-a-proof-from-bytes) checks these bytes against an independent request for `Same Unary Unary.Zero Unary.Zero`. The request and the package define `Unary` and `Same` separately. Their structural declarations agree, and the producer’s application reduces to the requested endpoint. Run the Rust fixture with `--binary` to reproduce the package.
 
 Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derived-symbol-identity) when the reader prints a term for Agda. For example, U+0000 followed by the digit `1` must remain distinct from U+0001. In Agda, `"\01"` denotes the latter. The fixture prints the two scalars as `"\x0\x31"` and checks the characters Agda reads back. These escapes belong to the fixture’s Agda output. [Sigmal source escapes](core/source-literals.md#escapes-and-line-endings)
 
@@ -1141,7 +1143,7 @@ The following package claims that the universe at level two has type `U 3`. The 
  [20, [6, [2, 1], [2, 0], [19, [0], 2]]]]
 ```
 
-The [Rust reader](../examples/proof-package.rs) checks scope before the checker introduces any profile bindings. In place of the literal, variable 0 would name `X` and variable 1 would be out of scope. The [identity script](../examples/check-identity-source.sh) passes the claim and the level expression to Agda.
+The [compiler’s replay tests](running-compiler.md#replaying-a-proof-from-bytes) check this package against `$ { 3 }`. The [Rust reader](../examples/proof-package.rs) checks scope before the checker introduces any profile bindings. In place of the literal, variable 0 would name `X` and variable 1 would be out of scope. The [identity script](../examples/check-identity-source.sh) passes the claim and the level expression to Agda.
 
 The proof checks the same level in two contexts. Under any checked assignment of `Nat, Z, S`, the level expression has the assigned type `Nat` and converts to `S (S Z)`. In the empty context, `U 2` has the claimed type.
 

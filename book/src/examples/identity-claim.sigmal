@@ -1,0 +1,5 @@
+Unary = #{ Zero; Next : Unary -> Unary; };
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+Same Unary Unary.Zero Unary.Zero

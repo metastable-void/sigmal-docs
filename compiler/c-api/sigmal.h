@@ -65,6 +65,14 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
+/* Replay a closed version 1 proof package against a Sigmal type supplied
+   as source. Only the expected type can use the unit table. Follow the
+   borrowing and receiver rules of sigmal_compile. Success has empty output.
+   Proof diagnostics name <proof> and span the package. */
+sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,
+                            const sigmal_unit *units, size_t count,
+                            sigmal_receiver receiver, void *ctx);
+
 /* For build requests. Zero-initialize the request. Each key names one
    required object. A null contents pointer means missing unless sigmal_link_into
    supplies an object provider. A non-null pointer to a zero-length range means

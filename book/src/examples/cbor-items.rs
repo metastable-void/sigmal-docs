@@ -1,6 +1,6 @@
 // Deterministic CBOR items shared by the proof, layout and binding fixtures.
-#[derive(Debug, PartialEq)]
-enum Item {
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum Item {
     Uint(u64),
     Bytes(Vec<u8>),
     Text(String),
@@ -14,7 +14,7 @@ use Item::{Array, Bytes, Text, Uint};
 impl Drop for Item {
     fn drop(&mut self) {
         let Array(children) = self else { return };
-        let mut pending = std::mem::take(children);
+        let mut pending = core::mem::take(children);
         while let Some(mut child) = pending.pop() {
             if let Array(items) = &mut child {
                 pending.append(items);
@@ -50,7 +50,9 @@ impl Clone for Item {
 
 type Checked<T> = Result<T, String>;
 const DEPTH_LIMIT: usize = 4096;
+const DEPTH_EXHAUSTED: &str = "array nesting limit, check incomplete";
 
+#[allow(dead_code)]
 fn encode(item: &Item, out: &mut Vec<u8>) {
     // Deterministic CBOR: the shortest head and a definite length.
     fn head(major: u8, n: u64, out: &mut Vec<u8>) {
@@ -119,7 +121,7 @@ fn decode(mut input: &[u8]) -> Checked<Item> {
                 // Every child needs at least one byte. Never reserve from an unchecked count.
                 let len = usize::try_from(n).ok().filter(|&n| n <= input.len()).ok_or("truncated input")?;
                 if arrays.len() == DEPTH_LIMIT {
-                    return Err("array nesting limit, check incomplete".into());
+                    return Err(DEPTH_EXHAUSTED.into());
                 }
                 if len != 0 {
                     arrays.push((len, Vec::new()));

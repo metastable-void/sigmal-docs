@@ -22,12 +22,16 @@ work=$(cd "$work" && pwd)
 fixture=book/src/examples/closed-identity.sigmal
 sed 's/) Unary\.Zero =$/) (Unary.Next Unary.Zero) =/' "$fixture" > "$work/invalid.sigmal"
 grep -Fqx 'proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =' "$work/invalid.sigmal"
-{
-    printf "static const unsigned char identity_source[] = {\n"
-    od -A n -v -t u1 "$fixture" | awk '{ for (i = 1; i <= NF; i++) printf "%s,", $i; print "" }'
-    printf "};\nstatic const unsigned char invalid_identity_source[] = {\n"
-    od -A n -v -t u1 "$work/invalid.sigmal" | awk '{ for (i = 1; i <= NF; i++) printf "%s,", $i; print "" }'
+write_fixture() {
+    printf "static const unsigned char %s[] = {\n" "$1"
+    od -A n -v -t u1 "$2" | awk '{ for (i = 1; i <= NF; i++) printf "%s,", $i; print "" }'
     printf "};\n"
+}
+{
+    write_fixture identity_source "$fixture"
+    write_fixture invalid_identity_source "$work/invalid.sigmal"
+    write_fixture proof_package book/src/examples/closed-identity.cbor
+    write_fixture expected_claim book/src/examples/identity-claim.sigmal
 } > "$work/identity-fixture.h"
 cc=${CC:-cc}
 case $(uname -s) in
