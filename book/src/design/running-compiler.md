@@ -3513,7 +3513,14 @@ The host supplies the files at boot. The guest reads each dependency’s key fir
 
 Each source unit, including the claim, can occupy up to 4,096 bytes. Each proof package can occupy up to 1 MiB. The guest still needs room to decode the package and check its terms. The [boot test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/check-proofs.sh) checks a package larger than 4,096 bytes. It also supplies an oversized dependency that a closed proof never reads.
 
-These commands default to the small kernel. To use the [larger kernel](#booting-a-rust-kernel-in-qemu), supply its image path after `check`, `prove` or `replay EXPECTED.sigmal` and set `SIGMAL_GUEST_RAM_MIB` to the size used when building it.
+These commands default to the small kernel. To use the [larger kernel](#booting-a-rust-kernel-in-qemu), supply its image path after `check`, `prove` or `replay EXPECTED.sigmal` and set `SIGMAL_GUEST_RAM_MIB` to the size used when building it. For example, check the [label claim](#checking-an-encoded-label) with the default LLVM build.
+
+```sh
+image=target/x86_64-unknown-none/release/sigmal-kernel
+SIGMAL_GUEST_RAM_MIB=128 sh compiler/run-guest.sh check "$image" < book/src/examples/label-claim.sigmal
+```
+
+On a direct boot, supplying the image path alone leaves QEMU at 16 MiB. If QEMU exits with status 0 and the kernel produced neither a reply nor a log, the runner reports how much memory it requested.
 
 ### Choosing an export at boot
 

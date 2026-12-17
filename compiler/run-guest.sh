@@ -165,6 +165,10 @@ esac
 if [ "$status" -ne 85 ] || [ ! -s "$work/output" ]; then
     if [ -s "$work/log" ]; then cat "$work/log" >&2; fi
     echo "guest compilation failed (QEMU status $status)" >&2
+    if [ "${SIGMAL_GUEST_BOOT-pvh}" = pvh ] && [ "$status" -eq 0 ] &&
+        [ ! -s "$work/log" ] && [ ! -s "$work/output" ]; then
+        echo "No reply from the kernel. Check that SIGMAL_GUEST_RAM_MIB matches the image. QEMU started with $ram MiB." >&2
+    fi
     exit 1
 fi
 case $format in
