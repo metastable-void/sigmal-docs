@@ -1173,6 +1173,24 @@ target/release/sigmalc check < book/src/examples/function-children.sigmal
 
 The compiler also checks a call on `(g 3).take 4` when `g` returns a record whose `take` field selects a child. Projection and application each follow one step in the constructor’s declared field type. Both arguments reach the recursive result.
 
+### Summing a shared tree
+
+Each `Fork` in [this example](../examples/shared-tree.sigmal) stores the same child twice. At depth 30 the tree has 31 distinct nodes and 2³⁰ paths to a leaf. The sum counts the leaf once per path.
+
+```sigmal
+{{#include ../examples/shared-tree.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir sumTree 1 < book/src/examples/shared-tree.sigmal
+```
+
+The generated function has 30 additions. Each addition doubles the previous result. With input `3` it returns `3221225472`. With input `4` it wraps to zero. The [small kernel](#booting-the-compiler-without-a-c-runtime) emits the IR in 16 MiB. The [larger kernel](#booting-a-rust-kernel-in-qemu) links both targets and the host calls each version with both inputs.
+
+During one fold, the evaluator remembers completed answers when it has several children to visit. A second reference to the same stored child can reuse an answer if the family, parameters and indices agree. This includes two projections from a [record of children](core/kernel-inductives.md#recursive-children-inside-nested-fields). A separate fold has its own motive and arms and starts with no saved answers.
+
+Change the `Fork` arm to `Fork(l, _) => sum l;`. The function now returns its input. The evaluator skips the unused recursive answer for the right field. The checker still checks every arm and rejects a recursive call on the parent, even inside a discarded binding. The [tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/children.rs) also cover a fold that describes a foreign call at every leaf. Sharing the description for two pairs of leaves still produces four calls.
+
 ### Resuming a match after a reply
 
 A request carries a function that chooses the rest of the batch. A reply of `0` ends the batch. Any positive reply continues with the remaining requests. The counter includes the request that received the reply.
@@ -2856,7 +2874,7 @@ The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-
 
 `Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. A substitution for variables can skip a subtree with no free variables. When the emitter replaces an entire expression, the checker must still look for that expression inside the subtree. Each visit costs a step even when the checker can reuse a result. Testing additional substitution keys to skip a closed subtree costs one step per additional key. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 
-The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It computes each child’s answer even when a branch ignores that answer. A large input can therefore exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
+The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It can [reuse a shared child’s answer](#summing-a-shared-tree) and skip an entire answer whose binder is absent from the checked arm. If a single field contributes a record of answers and the arm reads only one of them, the evaluator still builds the whole record. A large input can still exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
 
 When embedding the checker, account for temporary allocations as well as the returned bytes. For example, [proof export](#exporting-a-proof-from-source) checks the encoded package while the original checked value is still live. An allocator that reuses freed blocks can reclaim temporary space during the request. An arena that ignores individual frees must hold every allocation until the caller resets it. Keep the arena live as long as any result or borrowed buffer still uses it.
 

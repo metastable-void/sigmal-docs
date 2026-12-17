@@ -193,6 +193,8 @@ enum Build {
 
 enum Task {
     Visit(Children),
+    Unused(Id),
+    Save(Item),
     Finish(Build, core::ops::Range<usize>),
 }
 
@@ -203,6 +205,9 @@ pub(super) struct Reduction {
     elim: Box<Eliminator>,
     work: Vec<Task>,
     values: Vec<Id>,
+    // A single reduction fixes the arms and motive. Start caching only
+    // after a fork, so a linear fold needs no table of past answers.
+    shared: Option<BTreeMap<Id, (Id, Id)>>,
 }
 
 impl Reduction {
@@ -215,6 +220,7 @@ impl Reduction {
             elim,
             work: alloc::vec![Task::Visit(Children::Leaf(root))],
             values: Vec::new(),
+            shared: None,
         }
     }
 
@@ -230,13 +236,63 @@ impl Reduction {
         (!self.work.is_empty() || !self.values.is_empty()).then_some(self)
     }
 
+    // A checked arm takes the constructor fields, then one answer per
+    // recursive field. A neutral function might use every remaining input.
+    fn schedule_children(
+        &mut self,
+        k: &mut Kernel,
+        branch: Id,
+        arity: usize,
+        children: Vec<(Id, Children)>,
+    ) -> Result<usize> {
+        if children.is_empty() {
+            return Ok(0);
+        }
+        k.spend(arity)?;
+        let mut next = k.lambda(branch);
+        for _ in 0..arity {
+            next = next.and_then(|(_, body)| k.lambda(body));
+        }
+        let first = self.work.len();
+        let mut visits = 0;
+        for (_, child) in children {
+            if let Some((var, body)) = next {
+                next = k.lambda(body);
+                if !k.mentions(body, var)? {
+                    self.work.push(Task::Unused(var));
+                    continue;
+                }
+            }
+            visits += 1;
+            self.work.push(Task::Visit(child));
+        }
+        if visits > 1 {
+            self.shared.get_or_insert_default();
+        }
+        self.work[first..].reverse();
+        Ok(visits)
+    }
+
     pub(super) fn advance(&mut self, k: &mut Kernel, depth: usize) -> Result<Evaluation> {
         let mismatch = || Diagnostic::new(0..0, "wrong number of recursive answers");
         while let Some(task) = self.work.pop() {
             k.step(depth)?;
             let start = self.values.len();
             match task {
-                Task::Visit(Children::Leaf(Item { value, ty })) => {
+                Task::Visit(Children::Leaf(item @ Item { value, ty })) => {
+                    if let Some(shared) = &self.shared {
+                        // Two fields can instantiate Tree A independently.
+                        // Require the same family, parameters and indices.
+                        if let Some(&(previous, result)) = shared.get(&value)
+                            && (previous == ty || k.spine(previous)? == k.spine(ty)?)
+                        {
+                            self.values.push(result);
+                            continue;
+                        }
+                        // Save only after the whole visit, including a suspended
+                        // substitution, has delivered its result.
+                        self.work.push(Task::Save(item));
+                    }
                     if let Some(result) = k.bit_fold(&self.elim, value)? {
                         self.values.push(result);
                         continue;
@@ -245,12 +301,13 @@ impl Reduction {
                         self.values.push(result);
                         continue;
                     }
-                    // Recursion visits every predecessor. Reject an impossible
-                    // budget before expanding a compact integer into frames.
+                    // A fold that needs the previous answer visits every predecessor.
+                    // A checked arm may also ignore its recursive argument.
                     let count = match *k.get(value) {
                         Node::Position { index, .. } => index,
                         _ => value,
                     };
+                    let mut limit = None;
                     if let Node::Natural(n) = k.get(count) {
                         // The checked distance step decrements the previous answer
                         // and leaves zero unchanged. Open limits still use the arms.
@@ -262,14 +319,11 @@ impl Reduction {
                             self.values.push(k.natural(left)?);
                             continue;
                         }
-                        let Some(n) = n.as_u128() else {
-                            return Err(Diagnostic::limit("checking step limit exceeded"));
-                        };
+                        let n = n.as_u128().unwrap_or(u128::MAX);
                         if n > k.remaining as u128 {
-                            return Err(Diagnostic::limit("checking step limit exceeded"));
-                        }
-                        if n.saturating_sub(1) > (k.max_nodes - k.terms.len()) as u128 {
-                            return Err(Diagnostic::limit("term limit exceeded"));
+                            limit = Some("checking step limit exceeded");
+                        } else if n.saturating_sub(1) > (k.max_nodes - k.terms.len()) as u128 {
+                            limit = Some("term limit exceeded");
                         }
                     }
                     let Some((index, fields)) = k.select_arm(value, depth)? else {
@@ -283,15 +337,23 @@ impl Reduction {
                     };
                     let branch = self.elim.arm(index)?;
                     let children = k.children(ty, index, &fields, depth + 1)?;
+                    let arity = fields.len();
                     self.values.extend(fields);
                     let args = start..self.values.len() + children.len();
                     self.work.push(Task::Finish(Build::Arm(branch), args));
-                    self.work.extend(
-                        children
-                            .into_iter()
-                            .rev()
-                            .map(|(_, child)| Task::Visit(child)),
-                    );
+                    let visits = self.schedule_children(k, branch, arity, children)?;
+                    if visits > 0
+                        && let Some(message) = limit
+                    {
+                        return Err(Diagnostic::limit(message));
+                    }
+                }
+                // Keep the argument position. The binder is absent from its
+                // body, so binding it to itself has no effect.
+                Task::Unused(var) => self.values.push(var),
+                Task::Save(Item { value, ty }) => {
+                    let result = *self.values.last().ok_or_else(mismatch)?;
+                    self.shared.as_mut().unwrap().insert(value, (ty, result));
                 }
                 Task::Visit(Children::Function(var, _, body)) => {
                     self.work
@@ -302,6 +364,7 @@ impl Reduction {
                     // A single contributing field supplies its answer directly.
                     let (keys, children): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
                     if keys.len() > 1 {
+                        self.shared.get_or_insert_default();
                         let args = start..start + keys.len();
                         self.work.push(Task::Finish(Build::Record(keys), args));
                     }

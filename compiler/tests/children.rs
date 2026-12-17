@@ -16,6 +16,92 @@ fn reject(src: &str) {
     assert!(e.span.start < e.span.end && e.span.end <= src.len(), "{e}");
 }
 
+const SHARED: &str = include_str!("../../book/src/examples/shared-tree.sigmal");
+
+#[test]
+fn a_shared_tree_contributes_twice_per_level() {
+    let ir = check(SHARED).llvm_ir("sumTree", 1).unwrap();
+    assert_eq!(ir.matches("add i32").count(), 30);
+    for input in [0u32, 1, 3, 4, u32::MAX] {
+        let applied = format!("{{ {SHARED} }} {input}");
+        assert_eq!(check(&applied).as_u32(), Some(input << 30));
+    }
+    let body = SHARED.replace("grow x 30", "Tree.Fork U32 (grow x 20) (grow 7 18)");
+    assert_eq!(
+        check(&format!("{{ {body} }} 5")).as_u32(),
+        Some((5 << 20) + (7 << 18))
+    );
+}
+
+#[test]
+fn two_projections_at_the_same_child_index_share_their_result() {
+    let indexed = r"N = .std.core.Nat;
+        &{ U32; wrapAdd; } = .machine;
+        T = \ (i : N) -> $ { 0 } = #{
+            Leaf : U32 -> T 0;
+            Pair : \ (k : N) -> &{ left : T k; right : T k; } -> T (N.S k);
+        };
+        repeat = \ (x : U32) (i : N) -> T i = ^ i {
+            Zero => T.Leaf x;
+            S(k) => { c = repeat x k; T.Pair k (&{ left = c; right = c; }) };
+        };
+        total = \ (i : N) (t : T i) -> U32 = ^ t {
+            Leaf(x) => x;
+            Pair(k, p) => wrapAdd (total k p.left) (total k p.right);
+        };
+        \ (x : U32) -> U32 = total 30 (repeat x 30)";
+    assert_eq!(
+        check(indexed).llvm_ir("sumTree", 1).unwrap(),
+        check(SHARED).llvm_ir("sumTree", 1).unwrap()
+    );
+    reject(&indexed.replace("total k p.right", "total (N.S k) p.right"));
+}
+
+#[test]
+fn sharing_an_action_still_runs_every_requested_call() {
+    let program = r"U32 = .machine.U32;
+        Tree = #{ Tip; Pair(a : Tree)(b : Tree); };
+        Ports = \ (R : $ { 0 }) -> $ { 0 } = &{ take : (U32 -> R) -> R; };
+        walk = \ (R : $ { 0 }) (io : Ports R) (t : Tree) -> (U32 -> R) -> R = ^ t {
+            Tip => io.take;
+            Pair(a, b) => \ (done : U32 -> R) -> R =
+                walk R io a \ (_ : U32) -> R = walk R io b done;
+        };
+        pair = Tree.Pair Tree.Tip Tree.Tip;
+        \ (R : $ { 0 }) (done : U32 -> R) (io : Ports R) -> R = walk R io (Tree.Pair pair pair) done";
+    let ir = sigmal::Export::new("walk", 0)
+        .with_calls(&[("take", 0)])
+        .unwrap()
+        .llvm_ir(&check(program))
+        .unwrap();
+    assert_eq!(ir.matches("call i32 @take()").count(), 4);
+}
+
+#[test]
+fn an_unused_answer_between_live_ones_keeps_its_place() {
+    let src = r"N = .std.core.Nat;
+        count = \ (n : N) -> N = ^ n { Zero => 0; S(k) => N.S (count k); };
+        T = #{ Tip(n : N); Fork(a : T)(f : N -> T)(b : T)(p : &{ t : T; }); };
+        read = \ (t : T) -> N -> N = ^ t {
+            Tip(n) => \ (x : N) -> N = count n;
+            Fork(a, f, b, p) => \ (x : N) -> N = ^ x {
+                Zero => read a x;
+                S(i) => read b i;
+            };
+        };
+        huge = T.Tip 0x1_0000_0000_0000_0000;
+        skip = \ (_ : N) -> T = huge;
+        result = read (T.Fork (T.Tip 7) skip (T.Tip 42) (&{ t = huge; }));";
+    assert_eq!(check(&format!("{src} result 0")).as_nat(), Some(7));
+    assert_eq!(check(&format!("{src} result 1")).as_nat(), Some(42));
+    for call in ["read (f x) x", "read p.t x"] {
+        let live = src.replace("read a x", call);
+        let err = Compiler::new().check(live.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Limit, "{err}");
+    }
+    reject(&src.replace("read b i", "read t i"));
+}
+
 #[test]
 fn nested_children_keep_their_positions_through_a_long_fold() {
     let src = r"N = .std.core.Nat;

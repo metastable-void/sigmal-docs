@@ -218,6 +218,22 @@ fn eliminator_checks_all_arms_before_selecting_one() {
 }
 
 #[test]
+fn a_replayed_step_can_receive_its_function_after_the_fold() {
+    // The step is still a variable when the eliminator sees the constructor.
+    let step = pi(family(0), pi(family(0), family(0)));
+    let mut body = fold(8);
+    *edit(&mut body, &[5, 1, 1]) = var(0);
+    let apply = |result| {
+        let f = lam(family(0), lam(family(0), result));
+        changed(&[6, 1, 2], app(lam(step.clone(), body.clone()), f))
+    };
+    Compiler::new()
+        .replay(&bytes(&apply(var(0))), CLAIM)
+        .unwrap();
+    reject(&apply(var(1)), CLAIM, ErrorKind::Invalid, "wrong type");
+}
+
+#[test]
 fn validation_precedes_typing_and_checks_unused_terms() {
     let mut p = changed(&[5, 0, 1, 1], universe(1));
     *edit(&mut p, &[7]) = a![Uint(19), a![Uint(2)], a![a![Uint(0), Uint(2)], Uint(4)]];

@@ -1916,6 +1916,41 @@ mod tests {
     }
 
     #[test]
+    fn a_compact_predecessor_does_not_require_traversing_the_whole_number() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let subject = k.natural(Nat::Small(u128::MAX))?;
+        let field = k.put(Node::Var)?;
+        let answer = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam {
+            var: field,
+            body: NAT,
+        })?;
+        for body in [field, answer] {
+            let step = k.lambdas(&[(field, NAT), (answer, NAT)], body)?;
+            let mut arms = alloc::vec![ZERO; 2];
+            arms[NAT_SUCCESSOR] = step;
+            let result = k.cases(
+                subject,
+                Box::new(Eliminator {
+                    family: NAT,
+                    motive,
+                    arms,
+                    recursive: true,
+                }),
+                0,
+            );
+            if body == field {
+                assert!(
+                    matches!(k.get(result?), Node::Natural(Nat::Small(n)) if *n == u128::MAX - 1)
+                );
+            } else {
+                assert!(result.unwrap_err().message.contains("step limit"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn repeated_arms_reuse_the_comparison_before_unfolding_gcd() -> Result<()> {
         let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
         let gcd = k.gcd.unwrap();

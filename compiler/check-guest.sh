@@ -194,6 +194,12 @@ for format in wasm32 x86_64; do
         < book/src/examples/counted-add.sigmal > "$work/units.$format"
     cmp "$work/reference" "$work/units.$format"
 
+    # Each level uses a single checked subtree twice.
+    tree=book/src/examples/shared-tree.sigmal
+    sh compiler/run-guest.sh "$format" sumTree 1 "$work/kernel" < "$tree" > "$work/tree.$format"
+    "$cli" "$format" sumTree 1 < "$tree" > "$work/reference"
+    cmp "$work/reference" "$work/tree.$format"
+
     # Match the built-in Rust and C examples using only boot inputs.
     case $format in
         wasm32) ext=wasm; port=wasm ;;
@@ -255,11 +261,17 @@ for format in wasm32 x86_64; do
     grep -Fq 'other' "$work/rejected"
     if [ "$format" = wasm32 ]; then
         test "$(wasm-interp "$work/linked.wasm32" -r bootAnswer)" = 'bootAnswer() => i32:42'
+        test "$(wasm-interp "$work/tree.wasm32" -r sumTree -a i32:3)" = 'sumTree(i32:3) => i32:3221225472'
+        test "$(wasm-interp "$work/tree.wasm32" -r sumTree -a i32:4)" = 'sumTree(i32:4) => i32:0'
     else
-        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/linked.x86_64" -o "$work/call" <<'EOF'
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none \
+            "$work/linked.x86_64" "$work/tree.x86_64" -o "$work/call" <<'EOF'
 #include <stdint.h>
 extern uint32_t bootAnswer(void);
-int main(void) { return bootAnswer() != 42; }
+extern uint32_t sumTree(uint32_t);
+int main(void) {
+    return bootAnswer() != 42 || sumTree(3) != UINT32_C(3221225472) || sumTree(4) != 0;
+}
 EOF
         "$work/call"
     fi

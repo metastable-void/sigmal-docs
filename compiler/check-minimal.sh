@@ -36,6 +36,8 @@ sh compiler/run-guest.sh ir --unit naturals=book/src/examples/naturals.sigmal \
     --unit gcd=book/src/examples/bounded-euclid.sigmal \
     < book/src/examples/counted-add.sigmal > "$image.units.ll"
 cmp "$image.ll" "$image.units.ll"
+sh compiler/run-guest.sh ir sumTree 1 < book/src/examples/shared-tree.sigmal > "$image.tree.ll"
+test "$(grep -c ' = add i32 ' "$image.tree.ll")" -eq 30
 sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll"
 grep -Fq 'add i32 2, %arg0' "$image.ll"
 sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal > "$image.partial.ll"
