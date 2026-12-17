@@ -50,6 +50,11 @@ fn main() {
     let target = env::var("TARGET").unwrap();
     let bare = target == "x86_64-unknown-none";
     let musl = target == "x86_64-unknown-linux-musl";
+    let dynamic_gnu = target == "x86_64-unknown-linux-gnu"
+        && !env::var("CARGO_CFG_TARGET_FEATURE")
+            .unwrap_or_default()
+            .split(',')
+            .any(|f| f == "crt-static");
     assert!(
         host.starts_with("x86_64-unknown-linux-") && (host == target || musl || bare),
         "build the LLVM backend on x86-64 Linux for the host, x86_64-unknown-linux-musl or x86_64-unknown-none"
@@ -221,8 +226,15 @@ fn main() {
             }
         }
     }
+    if dynamic_gnu {
+        add("libquadmath.a");
+    }
     add("libgcc_eh.a");
     add("libgcc.a");
+    if dynamic_gnu {
+        println!("cargo:rerun-if-env-changed=SIGMAL_MUSL_LIBC");
+        add_gnu_math(&mut link, &bin, &out);
+    }
     run(link.arg("-Wl,--end-group"));
 
     // Keep the backend's C++ symbols private even when the caller uses LLVM.
@@ -283,8 +295,45 @@ fn main() {
                 unwind.parent().unwrap().display()
             );
         }
-        println!("cargo:rustc-link-lib=m");
+        if !dynamic_gnu {
+            println!("cargo:rustc-link-lib=m");
+        }
     }
+}
+
+// A static glibc libm can refer to private CPU dispatch data that the
+// dynamic loader does not export. Extract only math and fenv objects from
+// the x86-64 musl archive. Do not let it resolve libc or startup symbols.
+fn add_gnu_math(link: &mut Command, bin: &Path, out: &Path) {
+    let archive = env::var_os("SIGMAL_MUSL_LIBC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/lib/x86_64-linux-musl/libc.a"));
+    let archive = archive.canonicalize().unwrap_or_else(|err| {
+        panic!(
+            "{}: {err}. Install x86-64 musl-dev or set SIGMAL_MUSL_LIBC to its libc.a",
+            archive.display()
+        )
+    });
+    println!("cargo:rerun-if-changed={}", archive.display());
+    let members: Vec<_> = "
+        acos asin atan atan2 ceil cos cosh erf exp expm1 fabs fenv floor ilogb
+        log log10 log1p log2 log2f logb logl modf nextafter pow rint round
+        scalbn sin sinh sqrt tan tanh
+        exp_data log_data log2_data log2f_data pow_data
+        __cos __expo2 __rem_pio2 __rem_pio2_large __sin __tan
+        __math_divzero __math_divzerof __math_invalid __math_invalidf
+        __math_oflow __math_uflow __math_xflow"
+        .split_whitespace()
+        .map(|name| format!("{name}.lo"))
+        .collect();
+    run(Command::new(bin.join("llvm-ar"))
+        .current_dir(out)
+        .arg("x")
+        .arg(archive)
+        .args(&members));
+    // LLVM can fold binary128 logarithms. On x86-64 GNU, logq and
+    // logf128 share the binary128 ABI. Keep both names private below.
+    link.args(&members).arg("-Wl,-u,logq,--defsym=logf128=logq");
 }
 
 fn config_value(config: &OsStr, option: &str) -> String {

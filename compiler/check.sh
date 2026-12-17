@@ -61,6 +61,24 @@ check_c() {
     )
 }
 
+check_gnu_math() (
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "$tools/llvm-ar" p "$bin/libsigmal_c_api.a" backend.o > "$work/backend.o"
+    "$tools/llvm-nm" --format=posix "$work/backend.o" > "$work/symbols"
+    set --
+    for name in log logl logf128 sin cos pow sqrt feclearexcept fetestexcept; do
+        if ! grep -q "^$name t " "$work/symbols"; then
+            echo "expected a private definition of $name in backend.o" >&2
+            exit 1
+        fi
+        set -- "$@" "--globalize-symbol=$name"
+    done
+    "$tools/llvm-objcopy" "$@" "$work/backend.o" "$work/math.o"
+    "$cc" -std=c11 -O2 -fno-builtin -Wall -Wextra -Werror -static-libgcc \
+        -Wl,--gc-sections compiler/tests/gnu-math.c "$work/math.o" -o "$work/math"
+    "$work/math"
+)
+
 check_musl() {
     linkage=$1
     shift
@@ -123,10 +141,16 @@ if [ "$musl" = yes ]; then
     done
     echo 'Static and dynamic musl dependency and output checks passed.'
 else
+    LC_ALL=C readelf -dW "$cli" > "$work/dependencies"
+    if grep -Fq '[libc.so.6]' "$work/dependencies"; then
+        host_libs="-ldl -lpthread"
+        check_gnu_math
+    fi
     check_c -DTEST_LLVM -static-libgcc
     for image in "$cli" "$work/client"; do
-        readelf -d "$image" > "$work/dependencies"
-        if grep NEEDED "$work/dependencies" | grep -Ev '\[(libc\.so\.6|libm\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]'; then
+        LC_ALL=C readelf -dW "$image" > "$work/dependencies"
+        awk '/\(NEEDED\)/ {print $NF}' "$work/dependencies" > "$work/libs"
+        if grep -Ev '^\[(libc\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]$' "$work/libs"; then
             echo "unbundled backend dependency in $image" >&2
             exit 1
         fi

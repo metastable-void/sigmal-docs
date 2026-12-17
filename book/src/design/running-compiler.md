@@ -774,6 +774,8 @@ Compile the example with `target/release/sigmalc ir seven 0 < book/src/examples/
 
 The optional backend builds on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with X86 and WebAssembly enabled, and matching LLD headers and static archives. Install the static archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
 
+For a dynamically linked glibc host, also install the [math archives](#building-the-compiler-for-glibc) before running the build below.
+
 Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
 
 LLD normally registers every target in its LLVM build. Sigmal accepts only wasm32 and x86-64 objects, so the private copies of LLD redirect the other registration calls to an empty function. The build also limits the archive search to the two targets, link-time optimization, the option parser and their dependencies. Even one shared C++ function can bring in a whole backend. In one musl build, the linker pulled in SPIR-V to get a `std::string` destructor. The build now checks that the bundled backend contains exactly the X86 and WebAssembly target registrations.
@@ -792,7 +794,24 @@ Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C
 
 ### Building the compiler for glibc
 
-The dynamic GNU/Linux build still loads glibc’s separate math library and the ELF loader alongside `libc.so.6`. For a compiler with no shared dependencies on x86-64 GNU/Linux, build the host tools and archives with the static C runtime. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
+The dynamic x86-64 GNU/Linux build with LLVM needs two additional archives at build time.
+
+- Install the x86-64 musl development archive. The build looks for `/usr/lib/x86_64-linux-musl/libc.a`. Set `SIGMAL_MUSL_LIBC` to the path of the archive if it lives elsewhere. The build selects individual math and floating-point environment objects by their `.lo` names, as in musl 1.2.5. Startup, allocation and other C runtime calls still use glibc.
+- Make GCC’s `libquadmath.a` available to the C++ driver. When LLVM evaluates a binary128 logarithm, the backend calls `logq` so the input and result stay in binary128.
+
+The CLI and C test client load `libc.so.6` and glibc’s ELF loader `ld-linux-x86-64.so.2`. The math functions stay private to the backend, so a C caller can supply its own math library. Try the [C example](../examples/compile-wasm.c) without `-lm` after the release build above.
+
+```sh
+cc -std=c11 -Icompiler/c-api book/src/examples/compile-wasm.c \
+    target/release/libsigmal_c_api.a -static-libgcc -ldl -lpthread -o compile-wasm
+readelf -dW compile-wasm | grep NEEDED
+./compile-wasm > answer.wasm
+wasm-interp answer.wasm -r answer
+```
+
+The call returns `42`. The `--llvm` check also tests both extended and binary128 logarithms on inputs that round to one at lower precision.
+
+For a compiler with no shared dependencies, build the host tools and archives with the static C runtime. This build and the [Rust kernel](#booting-a-rust-kernel-in-qemu) use the static GNU math library and skip both extra archives. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
 
 ```sh
 RUSTFLAGS="-Ctarget-feature=+crt-static -Crelocation-model=static" \
