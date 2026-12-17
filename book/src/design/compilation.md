@@ -179,6 +179,21 @@ Supply A from database rows and B from files in a different working directory. G
 
 For snapshot C change the body of `impl` to `0`. Now the same call must return zero. If the provider changes a required entry while materializing a pinned snapshot, the build must obtain the pinned contents or report the unavailable input. It may retry with a newly identified snapshot. It cannot label a mixture of revisions as the original snapshot. The [checksum export](ffi.md#exporting-a-checksum) exercises the same comparison with an explicit memory grant.
 
+#### Checking the same program from SQLite, files and a boot image
+
+The [C caller](../examples/compile-sqlite.c) keeps the entry, `impl` and `word` in an in-memory SQLite database. The source of `word` is `.machine.U32`. Each request saves the current revision before reading the entry. After the resolver selects the ID `impl`, the fixture switches the live revision from A to C. The pending read still uses A. The next request sees C.
+
+A second run removes the bytes for A’s `impl` between selection and reading. Its binding still exists. The provider reports `SIGMAL_PROVIDER_FAILED` and the receiver gets no artifact. Restoring those bytes and requesting A again reproduces the first image.
+
+Run the following commands from the repository root on x86-64 Linux. The test uses a C compiler, SQLite 3 headers and library, and WABT with named function invocation. Only the test caller links SQLite. See [Building the embedded backends](running-compiler.md#building-the-embedded-backends) for the compiler’s own requirements.
+
+```sh
+cargo build --locked --offline --release --workspace --all-features
+sh compiler/tests/snapshot.sh
+```
+
+The script builds B with the CLI in a separate directory. It sets `LLD_VERSION` and `LLD_REPRODUCE` in that process and checks that no archive appears. For each target it compares all bytes from A, B and the retry, then runs A, B and C. The observed results for input 17 were 17, 17 and 0 on both targets. After [building the compiler kernel](running-compiler.md#booting-a-rust-kernel-in-qemu) with both backends, run `sh compiler/tests/snapshot.sh --guest` to compare A with both images compiled in QEMU.
+
 ### One snapshot from resolution through linking
 
 A build can read a compile unit long before the linker requests a foreign object. Once the request selects a snapshot, each stage uses that snapshot for its inputs. Consider this entry unit.
@@ -226,6 +241,8 @@ A hosted adapter tested this case with one GNU thin archive held in memory. It r
 ### Native linker output
 
 The first native artifact covered by reproducible mode is an x86-64 ELF shared library. Compare the entire `.so` as the linker writes it, including ELF headers, section contents and ordering, padding, and any emitted build ID, debug information, or timestamps. For the [checksum export](ffi.md#exporting-a-checksum), the acceptance test compares the two files byte for byte and calls each library from the same C program.
+
+For the [static greeting programs](running-compiler.md#running-one-program-on-linux-and-qemu), the compiler guest and static CLI produced identical ELF bytes for each startup adapter. In a separate comparison, two distributions of LLD 20.1.8 put different linker names in `.comment`. The complete images differed even though the machine instructions agreed. Pin the linker build and startup object along with the source.
 
 Packaging and signing are separate steps with their own inputs. Reproducibility guarantees for their outputs, for native executables, and for other targets such as PE and EFI remain open.
 

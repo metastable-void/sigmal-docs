@@ -1481,7 +1481,7 @@ assert_eq!(result.as_nat(), Some(42));
 
 The two keys above share a row because the host chose the same ID for them. A host can also keep [text and byte keys with identical contents](compile-units.md#dots-and-embedded-zeros-in-resolver-keys) distinct. The compiler supplies the text keys `std` and `machine` itself. A storage ID of `std` still names a caller-supplied unit. IDs are nonempty UTF-8 strings of at most 4,096 bytes. Give the entry its own ID if a root key can refer back to it. That lets the checker report a cycle before trying to read the entry again. Use `None` for an anonymous entry.
 
-In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`, an optional [operation table](#passing-ram-and-callbacks-to-a-function), a receiver and its context. Set `unit_count` to zero. Use a zero-length entry ID for an anonymous entry. The [C tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) exercise each query.
+In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`, an optional [operation table](#passing-ram-and-callbacks-to-a-function), a receiver and its context. Set `unit_count` to zero. Use a zero-length entry ID for an anonymous entry. The [C tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) exercise each query. The [SQLite example](compilation.md#checking-the-same-program-from-sqlite-files-and-a-boot-image) shows how a resolver keeps the selected revision when the live source changes between queries.
 
 | Rust query | C tag | Key bytes in C |
 | --- | --- | --- |
