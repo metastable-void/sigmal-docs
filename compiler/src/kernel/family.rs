@@ -106,45 +106,6 @@ impl Kernel {
         Ok(result)
     }
 
-    pub fn fits(&mut self, mut level: Id, mut bound: Id, depth: usize) -> Result<bool> {
-        loop {
-            self.step(depth)?;
-            if level == bound {
-                return Ok(true);
-            }
-            // Two successor levels compare exactly as their predecessors.
-            // Peel them together before comparing the remaining terms.
-            if let (Node::Next { prev: a, .. }, Node::Next { prev: b, .. }) =
-                (self.get(level), self.get(bound))
-            {
-                (level, bound) = (*a, *b);
-                continue;
-            }
-            if self.equal(level, bound, depth)? {
-                return Ok(true);
-            }
-            let d = depth + 1;
-            match (self.get(level), self.get(bound)) {
-                (Node::Natural(Nat::Small(0)), _) => return Ok(true),
-                (Node::Natural(x), Node::Natural(y)) => return Ok(x <= y),
-                (Node::Max(a, b), _) => {
-                    let (a, b) = (*a, *b);
-                    return Ok(self.fits(a, bound, d)? && self.fits(b, bound, d)?);
-                }
-                (_, Node::Max(a, b)) => {
-                    let (a, b) = (*a, *b);
-                    return Ok(self.fits(level, a, d)? || self.fits(level, b, d)?);
-                }
-                (Node::Natural(n), Node::Next { prev: b, .. }) => {
-                    bound = *b;
-                    level = self.predecessor(n.clone())?;
-                }
-                (_, Node::Next { prev: b, .. }) => bound = *b,
-                _ => return Ok(false),
-            }
-        }
-    }
-
     pub fn family(&self, head: Id) -> Result<&FamilyDef> {
         match self.get(head) {
             Node::Family(def) => Ok(def),
@@ -282,13 +243,18 @@ impl Kernel {
                 Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => {
                     work.push(*t)
                 }
-                Bound(x, t) | Lam { var: x, body: t } => {
+                Lam { var: x, body: t } => {
                     if *x != var {
                         work.push(*t);
                     }
                 }
                 Max(l, r) | App(l, r) | Binary(_, l, r) => work.extend([*l, *r]),
-                Pi {
+                Bound {
+                    var: x,
+                    domain,
+                    result,
+                }
+                | Pi {
                     var: x,
                     domain,
                     result,
@@ -320,29 +286,5 @@ impl Kernel {
             }
         }
         Ok(false)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storage_bounds_for_open_levels() -> Result<()> {
-        let mut k = Kernel::new(Limits::default())?;
-        let u = k.put(Node::Var)?;
-        let v = k.put(Node::Var)?;
-        let one = k.next(ZERO)?;
-        let two = k.next(one)?;
-        let successor = k.next(u)?;
-        let both = k.max(u, v)?;
-        assert!(k.fits(u, both, 0)? && k.fits(v, both, 0)?);
-        assert!(!k.fits(both, u, 0)?);
-        assert!(k.fits(one, successor, 0)?);
-        assert!(!k.fits(two, successor, 0)?);
-        assert_eq!(k.max(u, successor)?, successor);
-        assert_eq!(k.max(successor, u)?, successor);
-        assert_eq!(k.max(one, successor)?, successor);
-        Ok(())
     }
 }

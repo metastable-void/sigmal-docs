@@ -117,7 +117,7 @@ impl Checker<'_> {
         }
         let (mut result, mut level) = self.type_of(e, &mut scope, d)?;
         for (var, domain, a) in binders.into_iter().rev() {
-            let bound = self.kernel.bound(var, level)?;
+            let bound = self.kernel.bound(var, domain, level)?;
             level = self.kernel.max(a, bound)?;
             result = self.kernel.put(Node::Pi {
                 var,

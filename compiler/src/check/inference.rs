@@ -871,7 +871,7 @@ pub(super) fn candidate_type(
             let row = row.clone();
             let mut levels = Vec::new();
             let base = local.len();
-            for field in row {
+            for field in &row {
                 let Some(sort) = candidate_type(k, env, field.ty, local, d)? else {
                     return Ok(None);
                 };
@@ -882,14 +882,10 @@ pub(super) fn candidate_type(
                     value: field.var,
                     ty: field.ty,
                 });
-                levels.push((field.var, level));
+                levels.push(level);
             }
             local.truncate(base);
-            let mut level = ZERO;
-            for (var, field) in levels.into_iter().rev() {
-                let bound = k.bound(var, level)?;
-                level = k.max(field, bound)?;
-            }
+            let level = k.record_level(&row, &levels)?;
             k.put(Node::Sort(level))?
         }
         Node::Projection(obj, ref key) => {
@@ -965,7 +961,7 @@ pub(super) fn candidate_type(
                 return Ok(None);
             };
             let (a, b) = (*a, *b);
-            let bound = k.bound(var, b)?;
+            let bound = k.bound(var, domain, b)?;
             let level = k.max(a, bound)?;
             k.put(Node::Sort(level))?
         }

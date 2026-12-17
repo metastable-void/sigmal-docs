@@ -77,7 +77,7 @@ impl Checker<'_> {
                 ));
             }
         }
-        if !finite(k, level, 0)? {
+        if !k.finite_level(level)? {
             return Err(Diagnostic::new(
                 clause.span.clone(),
                 "the result of wfRec requires a finite universe level",
@@ -113,16 +113,4 @@ impl Checker<'_> {
         )?;
         Ok(Item { value, ty: result })
     }
-}
-
-// A bound over a variable can exceed every finite level. A maximum or
-// successor of finite levels is still a valid level argument to wfRec.
-fn finite(k: &mut Kernel, level: Id, depth: usize) -> Result<bool> {
-    k.step(depth)?;
-    Ok(match *k.get(level) {
-        Node::Bound(..) => false,
-        Node::Next { base, .. } => finite(k, base, depth + 1)?,
-        Node::Max(a, b) => finite(k, a, depth + 1)? && finite(k, b, depth + 1)?,
-        _ => true,
-    })
 }

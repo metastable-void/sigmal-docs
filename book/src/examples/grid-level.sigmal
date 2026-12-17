@@ -1,0 +1,16 @@
+Nat = .std.core.Nat;
+&{ U32; wrapAdd; } = .machine;
+forward = \ (level : Nat -> Nat -> Nat)
+    (p : &@ Grid {
+        row : Nat; column : Nat;
+        Cell : $ { level row column }; item : Cell;
+    }) -> &@ Grid {
+        column : Nat; row : Nat;
+        Cell : $ { level row column }; item : Cell;
+    } = p;
+
+byRow = \ (row : Nat) (_ : Nat) -> Nat = row;
+\ (x : U32) -> U32 = {
+    packet = forward byRow (&{ row = 0; column = 1; Cell = U32; item = x; });
+    wrapAdd 2 packet.item
+}

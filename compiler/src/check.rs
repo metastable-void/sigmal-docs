@@ -541,13 +541,9 @@ impl<'a> Checker<'a> {
                     let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
                     bind_field(&mut scope, &name, Item { value: var, ty });
                     row.push(Field { name, var, ty });
-                    levels.push((var, level));
+                    levels.push(level);
                 }
-                let mut level = ZERO;
-                for (var, l) in levels.into_iter().rev() {
-                    let bound = self.kernel.bound(var, level)?;
-                    level = self.kernel.max(l, bound)?;
-                }
+                let level = self.kernel.record_level(&row, &levels)?;
                 let payload = self.kernel.put(Node::Row(row))?;
                 let ty = self.kernel.put(Node::Sort(level))?;
                 let value = match brand {

@@ -331,7 +331,7 @@ impl<'a, 'b> Replay<'a, 'b> {
                 let item = if *tag == 3 {
                     let (result, b) = self.ty(body, d)?;
                     let k = &mut *self.checker.kernel;
-                    let bound = k.bound(var, b)?;
+                    let bound = k.bound(var, domain, b)?;
                     let level = k.max(a, bound)?;
                     Item {
                         value: k.put(Node::Pi {
@@ -435,15 +435,11 @@ impl<'a, 'b> Replay<'a, 'b> {
                 var,
                 ty,
             });
-            levels.push((var, level));
+            levels.push(level);
         }
         self.locals.truncate(start);
         let k = &mut *self.checker.kernel;
-        let mut level = ZERO;
-        for (var, l) in levels.into_iter().rev() {
-            let bound = k.bound(var, level)?;
-            level = k.max(l, bound)?;
-        }
+        let level = k.record_level(&fields, &levels)?;
         Ok(Item {
             value: k.put(Node::Row(fields))?,
             ty: k.put(Node::Sort(level))?,

@@ -327,6 +327,25 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
 }
 
 #[test]
+fn replay_checks_each_field_at_its_own_selector_arguments() {
+    let src = include_str!("../../../book/src/examples/grid-level.sigmal");
+    let (_, rest) = src.split_once("forward = ").unwrap();
+    let (signature, _) = rest.split_once(" = p;").unwrap();
+    // The structural version needs no local symbol table.
+    let claim = format!(
+        "Nat = .std.core.Nat; {}",
+        signature.replace("&@ Grid ", "&")
+    );
+    let proof = round_trip(&format!("{claim} = p"), &claim);
+    let wrong = claim.replacen("level row column", "level column row", 1);
+    let e = Compiler::new()
+        .replay(&proof, wrong.as_bytes())
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid);
+    assert!(e.message.contains("requested type"));
+}
+
+#[test]
 fn replay_recomputes_the_offset_from_the_proved_function() {
     let claim = include_str!("../../../book/src/examples/wide-offset-claim.sigmal");
     let src = include_bytes!("../../../book/src/examples/wide-offset-proof.sigmal");

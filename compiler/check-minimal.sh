@@ -71,6 +71,8 @@ sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll
 grep -Fq 'add i32 2, %arg0' "$image.ll"
 sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal > "$image.partial.ll"
 cmp "$image.ll" "$image.partial.ll"
+sh compiler/run-guest.sh ir < book/src/examples/grid-level.sigmal > "$image.grid.ll"
+cmp "$image.ll" "$image.grid.ll"
 printf '%4096s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.ll"
 grep -Fq 'add i32 7, %arg0' "$image.ll"
 reject_boot() {

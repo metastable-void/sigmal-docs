@@ -233,9 +233,9 @@ impl Checker<'_> {
         // A changing accumulator may itself be a type. Close the universe
         // of the entire product just as for an explicit function result.
         let mut level = f.level;
-        for (&(var, _), &domain) in trailing.iter().zip(&levels[arity..]).rev() {
-            let bound = self.kernel.bound(var, level)?;
-            level = self.kernel.max(domain, bound)?;
+        for (&(var, domain), &a) in trailing.iter().zip(&levels[arity..]).rev() {
+            let bound = self.kernel.bound(var, domain, level)?;
+            level = self.kernel.max(a, bound)?;
         }
         let result = self.kernel.products(trailing, f.result)?;
         let varying = &f.binders[fixed..arity];

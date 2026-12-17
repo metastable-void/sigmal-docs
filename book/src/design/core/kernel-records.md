@@ -124,6 +124,8 @@ Reusing a right-hand position could change the level. Define `gap row column` as
 
 Compare the [record types](#structural-comparison) themselves by their keys. Exchanging the declarations of `row` and `column` preserves the record. Changing the carrier to `$ { f column row }` can preserve its universe bound while changing the field type. With `f = λ i j. i`, `row = 0`, and `column = 1`, the original declaration accepts `Cell = Nat` and `cell = 7`. The changed one requires `Cell : $ { 1 }` and rejects that initializer. The [Agda fixture](../../examples/UniverseBounds.agda) checks the original package.
 
+The [Rust grid example](../running-compiler.md#exchanging-fields-in-a-branded-record) repeats this check with a branded record. Its wrapper carries the inferred universe of the payload, so exchanging the fields tests both the field types and the bound.
+
 #### Comparing the same bounds after an import
 
 Let `i` and `j` be independent natural-number selectors. Suppose the producer knows only the type of an outer function `f : Nat -> Nat -> Nat`. Consider three possible levels for the type of a field, each closed over both selectors.

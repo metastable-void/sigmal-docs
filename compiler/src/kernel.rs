@@ -5,6 +5,7 @@
 mod bits;
 mod children;
 mod family;
+mod levels;
 mod nat;
 mod sequences;
 mod symbols;
@@ -216,7 +217,7 @@ pub enum Node {
     // and length of the same chain for substitution.
     Next { prev: Id, base: Id, len: usize },
     Max(Id, Id),
-    Bound(Id, Id),
+    Bound { var: Id, domain: Id, result: Id },
     Pi { var: Id, domain: Id, result: Id },
     Lam { var: Id, body: Id },
     App(Id, Id),
@@ -470,12 +471,17 @@ impl Kernel {
             | Float64(_)
             | Builtin(_) => {}
             Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
-            Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
+            Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
                 add(*l, None)?;
                 add(*r, None)?;
             }
-            Pi {
+            Bound {
+                var,
+                domain,
+                result,
+            }
+            | Pi {
                 var,
                 domain,
                 result,
@@ -632,26 +638,6 @@ impl Kernel {
     pub fn predecessor(&mut self, n: Nat) -> Result<Id> {
         let previous = n.remove(self, 1)?;
         self.natural(previous)
-    }
-
-    pub fn max(&mut self, a: Id, b: Id) -> Result<Id> {
-        if a == b || b == ZERO {
-            Ok(a)
-        } else if a == ZERO || self.fits(a, b, 0)? {
-            Ok(b)
-        } else if self.fits(b, a, 0)? {
-            Ok(a)
-        } else {
-            self.put(Node::Max(a, b))
-        }
-    }
-
-    pub fn bound(&mut self, var: Id, level: Id) -> Result<Id> {
-        if !self.mentions(level, var)? {
-            Ok(level)
-        } else {
-            self.put(Node::Bound(var, level))
-        }
     }
 
     // Keep partially applied profile functions intact until their inputs are known.
@@ -1232,12 +1218,12 @@ impl Kernel {
                         }
                         term
                     }
-                    Node::Pi { domain, .. } => {
+                    Node::Pi { domain, .. } | Node::Bound { domain, .. } => {
                         pending.push(Pending::Domain(term));
                         term = domain;
                         continue;
                     }
-                    Node::Lam { var, body } | Node::Bound(var, body) => {
+                    Node::Lam { var, body } => {
                         for &key in map.keys().rev() {
                             if affected {
                                 break;
@@ -1343,18 +1329,16 @@ impl Kernel {
                     }
                     Pending::Save(parent) => parent,
                     Pending::Binder(parent, var) => {
-                        value = if matches!(self.get(parent), Node::Lam { .. }) {
-                            self.put(Node::Lam { var, body: value })?
-                        } else {
-                            self.bound(var, value)?
-                        };
+                        value = self.put(Node::Lam { var, body: value })?;
                         parent
                     }
                     Pending::Domain(parent) => {
                         // Only the result is under the binder. Keep the cache
                         // so both occurrences of T in (x : T) -> G T x can
                         // reuse the rewritten domain.
-                        let Node::Pi { var, result, .. } = *self.get(parent) else {
+                        let (Node::Pi { var, result, .. } | Node::Bound { var, result, .. }) =
+                            *self.get(parent)
+                        else {
                             unreachable!()
                         };
                         if let Some((fresh, inner)) = self.rename_binder(var, &map)? {
@@ -1368,21 +1352,32 @@ impl Kernel {
                         break;
                     }
                     Pending::Product(parent, fresh, domain) => {
-                        if fresh.is_none()
-                            && matches!(*self.get(parent),
-                            Node::Pi { domain: old, result, .. } if old == domain && result == value)
-                        {
+                        let (Node::Pi {
+                            var,
+                            domain: old,
+                            result,
+                        }
+                        | Node::Bound {
+                            var,
+                            domain: old,
+                            result,
+                        }) = *self.get(parent)
+                        else {
+                            unreachable!()
+                        };
+                        if fresh.is_none() && old == domain && result == value {
                             value = parent;
                         } else {
-                            let Node::Pi { var, .. } = *self.get(parent) else {
-                                unreachable!()
-                            };
                             let var = fresh.unwrap_or(var);
-                            value = self.put(Node::Pi {
-                                var,
-                                domain,
-                                result: value,
-                            })?;
+                            value = if matches!(self.get(parent), Node::Bound { .. }) {
+                                self.bound(var, domain, value)?
+                            } else {
+                                self.put(Node::Pi {
+                                    var,
+                                    domain,
+                                    result: value,
+                                })?
+                            };
                         }
                         parent
                     }
@@ -1538,7 +1533,7 @@ impl Kernel {
             | Node::Row(..)
             | Node::Lam { .. }
             | Node::Record(..)
-            | Node::Bound(..)
+            | Node::Bound { .. }
             | Node::App(..)
             | Node::Max(..)
             | Node::Projection(..)
@@ -1651,7 +1646,27 @@ impl Kernel {
                         let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
                         pending.push(Task::Terms(u, v, level));
                     }
+                    (Node::Bound { result: u, .. }, Node::Bound { result: v, .. })
+                        if matches!(self.get(*u), Node::Bound { .. })
+                            || matches!(self.get(*v), Node::Bound { .. }) =>
+                    {
+                        if !self.equal_bounds(a, b, d)? {
+                            return Ok(false);
+                        }
+                    }
                     (
+                        Node::Bound {
+                            var: x,
+                            domain: s,
+                            result: u,
+                        },
+                        Node::Bound {
+                            var: y,
+                            domain: t,
+                            result: v,
+                        },
+                    )
+                    | (
                         Node::Pi {
                             var: x,
                             domain: s,
@@ -1668,7 +1683,12 @@ impl Kernel {
                         pending.push(Task::Terms(u, v, level));
                         pending.push(domains);
                     }
-                    (Node::App(u, x), Node::App(v, y)) | (Node::Max(u, x), Node::Max(v, y)) => {
+                    (Node::Max(..), Node::Max(..)) => {
+                        if !self.fits(a, b, d)? || !self.fits(b, a, d)? {
+                            return Ok(false);
+                        }
+                    }
+                    (Node::App(u, x), Node::App(v, y)) => {
                         pending.push(Task::Terms(*x, *y, level));
                         pending.push(Task::Terms(*u, *v, level));
                     }
@@ -1806,6 +1826,7 @@ impl Kernel {
         Ok(match (self.get(a).clone(), self.get(b).clone()) {
             (Lam { .. }, Lam { .. })
             | (Pi { .. }, Pi { .. })
+            | (Bound { .. }, Bound { .. })
             | (Row(..), Row(..))
             | (Record(..), Record(..))
             | (App(..), App(..))
@@ -1833,7 +1854,6 @@ impl Kernel {
             (Cast(x, u), Cast(y, v)) => x == y && u == v,
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) => self.equal(x, y, d)?,
-            (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,
             _ => false,
         })
     }
@@ -2632,9 +2652,9 @@ mod tests {
         assert!(k.mentions(result, y)?);
 
         let level = k.max(x, y)?;
-        let bound = k.bound(y, level)?;
+        let bound = k.bound(y, NAT, level)?;
         let changed = k.replace(bound, x, ZERO, 0)?;
-        let expected = k.bound(y, y)?;
+        let expected = k.bound(y, NAT, y)?;
         assert!(k.equal(changed, expected, 0)?);
         Ok(())
     }
@@ -2652,11 +2672,11 @@ mod tests {
         assert!(matches!(k.get(call), Node::App(f, ZERO) if *f == y));
 
         let level = k.max(x, y)?;
-        let bound = k.bound(y, level)?;
+        let bound = k.bound(y, NAT, level)?;
         let open = k.replace(bound, x, y, 0)?;
         assert!(k.mentions(open, y)?);
         let closed = k.replace(open, y, ZERO, 0)?;
-        let expected = k.bound(y, y)?;
+        let expected = k.bound(y, NAT, y)?;
         assert!(k.equal(closed, expected, 0)?);
         Ok(())
     }

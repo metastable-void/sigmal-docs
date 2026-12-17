@@ -538,6 +538,24 @@ Both the length and the constructors disappear during checking. Only the two add
 
 The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
 
+### Exchanging fields in a branded record
+
+In this [grid](../examples/grid-level.sigmal), the type of each cell lives at a universe level computed from its row and column. The function `forward` returns its input. The result type lists `column` first, but both types ask for `level row column`.
+
+```sigmal
+{{#include ../examples/grid-level.sigmal}}
+```
+
+The checker must compare the two types before it knows which function the caller will pass as `level`. It compares the fields by key and checks that the two wrappers have the same brand and universe. The universe includes a [bound over both coordinates](core/kernel-records.md#comparing-joint-bounds). Each coordinate on one side must have a distinct partner of the same type on the other side. The checker can pair the two rows and the two columns without trying any coordinate values.
+
+Now change just the result type to use `level column row`. The universe bound still agrees, since both coordinates range over all natural numbers. The type of `Cell` can differ at a particular coordinate. With `byRow` at row 0 and column 1, the input accepts `U32` at level 0. The changed result would require a type at level 1. The checker rejects the body `p`.
+
+```sh
+target/release/sigmalc ir addTwo 1 < book/src/examples/grid-level.sigmal
+```
+
+The original program leaves one addition in the IR. The [small QEMU kernel](#booting-the-compiler-without-a-c-runtime) compares it with the IR for a partially applied addition. The [kernel with LLVM and LLD](#booting-a-rust-kernel-in-qemu) also builds a standalone executable that [returns 42 on a fresh boot](#booting-an-executable-built-by-the-guest).
+
 ### Checking a shared function type
 
 Start with `Nat`. Replace the current type `T` with `T -> T` at each step. After two steps the type is `(Nat -> Nat) -> (Nat -> Nat)`. Writing it out would double the number of occurrences of `Nat` at every step.
@@ -3353,7 +3371,7 @@ qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
 test "$status" -eq 85
 ```
 
-The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with `.machine.wrapAdd 3` as the entire source. The same adapter then receives 43 and QEMU returns 87. The test also compares both executable images byte for byte with the static CLI’s output.
+The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with the [grid example](#exchanging-fields-in-a-branded-record) and gets 42 again. With `.machine.wrapAdd 3` as the entire source, the same adapter receives 43 and QEMU returns 87. The test compares all three executable images byte for byte with the static CLI’s output.
 
 ### Booting with one output target
 
@@ -3416,7 +3434,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. |
+| Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. [Later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer with either an inferred or [explicit motive](#proving-the-order-of-a-reversed-fold). The resulting function type must live in a fixed universe. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |

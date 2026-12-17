@@ -203,6 +203,10 @@ for format in wasm32 x86_64; do
     sh compiler/run-guest.sh "$format" "$work/kernel" < book/src/examples/left-branch.sigmal > "$work/left.$format"
     cmp "$work/reference" "$work/left.$format"
 
+    sh compiler/run-guest.sh "$format" "$work/kernel" < book/src/examples/grid-level.sigmal > "$work/grid.$format"
+    printf '.machine.wrapAdd 2\n' | "$cli" "$format" apply 1 > "$work/reference"
+    cmp "$work/reference" "$work/grid.$format"
+
     # Each level uses a single checked subtree twice.
     tree=book/src/examples/shared-tree.sigmal
     sh compiler/run-guest.sh "$format" sumTree 1 "$work/kernel" < "$tree" > "$work/tree.$format"
@@ -393,9 +397,9 @@ else
     # changes between boots. The same startup code calls it with 40.
     "$cc" -c "$guest/program.S" -o "$work/start.o"
     printf '.machine.wrapAdd 3\n' > "$work/plus3"
-    for answer in 42 43; do
-        program=book/src/examples/add-two.sigmal
-        if [ "$answer" = 43 ]; then program=$work/plus3; fi
+    for program in book/src/examples/add-two.sigmal book/src/examples/grid-level.sigmal "$work/plus3"; do
+        answer=42
+        if [ "$program" = "$work/plus3" ]; then answer=43; fi
         sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
             < "$program" > "$work/program"
         "$cli" x86_64-exe addTwo 1 --object "entry=$work/start.o" < "$program" > "$work/ref"
@@ -417,7 +421,7 @@ else
         < "$program" > "$work/bad" 2> "$work/rejected"; then exit 1; fi
     test ! -s "$work/bad"
     grep -Fq 'static executable cannot use an interpreter' "$work/rejected"
-    echo 'Booted two ELF executables built in the guest. Sigmal returned 42 and 43.'
+    echo 'Booted three ELF executables built in the guest. The original and grid programs returned 42 and the control returned 43.'
     check_record_exports x86_64 "$work/kernel"
     check_sample_calls x86_64 "$work/kernel"
     grep -Fxq 'Native logSample preserved both replies across typed callbacks' "$work/log"

@@ -335,6 +335,98 @@ fn a_wrapper_preserves_the_payload_and_result_universes() {
 }
 
 #[test]
+fn reordering_fields_preserves_the_level_of_a_branded_payload() {
+    check(
+        r"Nat = .std.core.Nat;
+        \ (u : Nat) (v : Nat) (A : $ { u }) (B : $ { v })
+          (x : &@ Pair { left : A; right : B; }) -> &@ Pair { right : B; left : A; } = x",
+    );
+    check(
+        r"Nat = .std.core.Nat;
+        \ (f : Nat -> Nat) (g : Nat -> Nat)
+          (x : &@ Pair { i : Nat; A : $ { f i }; B : $ { g i }; }) ->
+               &@ Pair { i : Nat; B : $ { g i }; A : $ { f i }; } = x",
+    );
+
+    let src = include_str!("../../book/src/examples/grid-level.sigmal");
+    let (producer, client) = src.split_once("byRow =").unwrap();
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit("pass", format!("{producer}forward").as_bytes())
+        .unwrap();
+    let imported = format!(
+        "Nat = .std.core.Nat; &{{ U32; wrapAdd; }} = .machine; forward = .pass; byRow ={client}"
+    );
+    let direct = check(".machine.wrapAdd 2").llvm_ir("f", 1).unwrap();
+    for src in [src, &imported] {
+        let f = compiler.check(src.as_bytes()).unwrap();
+        assert_eq!(f.llvm_ir("f", 1).unwrap(), direct);
+        for (arg, expected) in [(40, 42), (u32::MAX, 1)] {
+            let call = format!("({{ {src} }}) {arg}");
+            assert_eq!(
+                compiler.check(call.as_bytes()).unwrap().as_u32(),
+                Some(expected)
+            );
+        }
+    }
+    // A pairing of the level binders never permutes the arguments in a field type.
+    reject(&src.replacen("level row column", "level column row", 1));
+    reject(&src.replacen("level row column", "level row row", 1));
+    reject(&src.replacen("&@ Grid", "&@ Other", 1));
+    reject(&src.replace("row = 0", "row = 1"));
+    reject(&src.replace("column = 1", "column = 1; other = 0"));
+}
+
+#[test]
+fn the_carrier_and_element_of_a_wide_table_do_not_need_every_permutation() {
+    // The two body levels differ by one successor. Even 7! unsuccessful
+    // comparisons would use up the default checking budget.
+    let args: Vec<_> = (0..30).map(|i| format!("i{i}")).collect();
+    let domain = "Nat -> ".repeat(args.len());
+    let row = |keys: &[String]| {
+        let fields = keys
+            .iter()
+            .map(|s| format!("{s} : Nat; "))
+            .collect::<String>();
+        format!(
+            "&@ Table {{ {fields} T : $ {{ f {} }}; item : T; }}",
+            args.join(" ")
+        )
+    };
+    let mut reversed = args.clone();
+    reversed.reverse();
+    let src = format!(
+        r"Nat = .std.core.Nat; \ (f : {domain}Nat) (x : {}) -> {} = x",
+        row(&args),
+        row(&reversed)
+    );
+    // An intermediate copy of the whole telescope per selector also
+    // exhausted the 8 MiB test heap. Keep room for both rows and the call.
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 8_192;
+    compiler.limits.steps = 100_000;
+    compiler.check(src.as_bytes()).unwrap();
+    let wrong = src.replacen("f i0 i1", "f i1 i0", 1);
+    let error = compiler.check(wrong.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid, "{error}");
+}
+
+#[test]
+fn specializing_a_domain_can_make_two_selectors_independent() {
+    let src = r"Nat = .std.core.Nat;
+        pass = \ (D : Nat -> $ { 0 }) (f : \ (i : Nat) -> D i -> Nat)
+            (x : &@ Grid { z : Nat; a : D z; Cell : $ { f z a }; }) ->
+                 &@ Grid { z : Nat; a : D z; Cell : $ { f z a }; } = x;
+        \ (f : Nat -> Nat -> Nat)
+            (x : &@ Grid { z : Nat; a : Nat; Cell : $ { f z a }; }) ->
+                 &@ Grid { z : Nat; a : Nat; Cell : $ { f z a }; } =
+            pass (\ (_ : Nat) -> $ { 0 } = Nat) f x";
+    check(src);
+    check(&src.replace(" z", " b").replace(" a", " y"));
+    reject(&src.replacen("f z a", "f z z", 1));
+}
+
+#[test]
 fn a_header_parameter_survives_even_when_no_field_uses_it() {
     let src = r"&{ Nat; Bool; } = .std.core.prelude;
         f = \ (A : $ { 0 }) -> $ { 0 } = #@{} { K; };
