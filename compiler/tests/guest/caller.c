@@ -158,7 +158,7 @@ static int expect(const sigmal_request *request, sigmal_status status, sigmal_by
 #define TEXT(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 
 int check_checksum(int32_t target, const sigmal_bytes *cases) {
-    enum { SOURCE, INPUTS, IMAGE, UPDATE, UPDATED_IMAGE };
+    enum { SOURCE, INPUTS, IMAGE, UPDATE, UPDATED_IMAGE, DIGEST, DIGEST_IMAGE };
     sigmal_unit input = {TEXT("checksumInputs"), cases[INPUTS]};
     sigmal_request request = {0};
     request.source = cases[SOURCE];
@@ -175,7 +175,13 @@ int check_checksum(int32_t target, const sigmal_bytes *cases) {
     request.unit_count = 0;
     request.export_name = TEXT("crcUpdate");
     request.arity = 1;
-    return expect(&request, SIGMAL_OK, cases[UPDATED_IMAGE]);
+    if (!expect(&request, SIGMAL_OK, cases[UPDATED_IMAGE]))
+        return 0;
+
+    request.source = cases[DIGEST];
+    request.export_name = TEXT("byteDigest");
+    request.arity = 2;
+    return expect(&request, SIGMAL_OK, cases[DIGEST_IMAGE]);
 }
 
 static int same_view(const sigmal_artifact *artifact, sigmal_bytes expected) {

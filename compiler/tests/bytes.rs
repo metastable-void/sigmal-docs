@@ -183,7 +183,14 @@ fn byte_folds_check_every_word_parameter_and_the_result() {
     let source = include_str!("../../book/src/examples/crc32-update.sigmal");
     let update = c.check(source.as_bytes()).unwrap();
     let export = Export::new("crcUpdate", 1);
+    let selected = source.replace(
+        "foldBytes step previous input",
+        "^ eqWord previous 0 { True => foldBytes step 0 input; False => foldBytes step previous input; }",
+    );
+    let selected = c.check(selected.as_bytes()).unwrap();
     for target in [Target::Wasm32, Target::X86_64] {
+        let branches = export.byte_fold_ir(&selected, target).unwrap();
+        assert_eq!(branches.matches("ret i32 ").count(), 2);
         let ir = export.byte_fold_ir(&update, target).unwrap();
         assert!(ir.contains("i32 %arg0)"));
         assert!(ir.contains("%acc = phi i32 [ %arg0, %entry ]"));
@@ -204,11 +211,14 @@ fn byte_folds_check_every_word_parameter_and_the_result() {
         assert!(update.byte_fold_ir("crcUpdate", target).is_err());
     }
     for src in [
-        source.replace("(input : Bytes) (previous : U32)", "(previous : U32) (input : Bytes)"),
-        source.replace("previous : U32", "previous : U8").replace("step previous", "step (widen previous)"),
+        source.replace(
+            "(input : Bytes) (previous : U32)",
+            "(previous : U32) (input : Bytes)",
+        ),
+        source
+            .replace("previous : U32", "previous : U8")
+            .replace("step previous", "step (widen previous)"),
         source.replace("M U32 = foldBytes step previous input", "U32 = previous"),
-        source.replace("foldBytes step previous input",
-            "^ eqWord previous 0 { True => foldBytes step 0 input; False => foldBytes step previous input; }"),
     ] {
         let unit = c.check(src.as_bytes()).unwrap();
         assert_eq!(
@@ -242,4 +252,92 @@ fn slice_and_count_leave_room_for_62_words() {
         );
     }
     assert!(Export::new("wide", 63).validate_byte_fold().is_err());
+}
+
+#[test]
+fn a_choice_of_actions_branches_before_reading_the_slice() {
+    let source = include_str!("../../book/src/examples/byte-digest.sigmal");
+    let c = Compiler::new();
+    let unit = c.check(source.as_bytes()).unwrap();
+    let export = Export::new("byteDigest", 2);
+    for (target, width) in [(Target::Wasm32, "i32"), (Target::X86_64, "i64")] {
+        let ir = export.byte_fold_ir(&unit, target).unwrap();
+        let (entry, rest) = ir.split_once("  br i1 ").unwrap();
+        assert!(entry.contains("icmp eq i32 %arg0, 0"));
+        assert!(!entry.contains("load "));
+        assert_eq!(rest.matches("load i8").count(), 2);
+        assert_eq!(rest.matches("ret i32 ").count(), 2);
+        assert_eq!(rest.matches(&format!("icmp ult {width} ")).count(), 2);
+        assert_eq!(rest.matches(", %len\n").count(), 2);
+        assert!(rest.contains("phi i32 [ 0,"));
+        assert!(rest.contains("phi i32 [ %arg1,"));
+        assert!(rest.contains("xor i32") && rest.contains("mul i32"));
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+        if target.require_backend().is_ok() {
+            assert!(!export.link_byte_fold(&unit, target).unwrap().is_empty());
+        }
+    }
+    // A pure word is not a read action, even in an arm the caller never uses.
+    let bad = source.replace("foldBytes update seed input", "seed");
+    assert_eq!(
+        c.check(bad.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn a_selected_partial_fold_gets_the_original_input() {
+    let source = br"&{ ... } = .machine;
+        add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+        \ (input : Bytes) (n : U32) -> M U32 = {
+            zero = eqWord n 0;
+            f = ^ zero {
+                True => foldBytes add 7;
+                False => ^ zero {
+                    True => foldBytes add 777;
+                    False => ^ eqWord n 1 { True => foldBytes add 10; False => foldBytes add 13; };
+                };
+            };
+            borrowed = ^ zero { True => &{ buf = input; }; False => &{ buf = input; }; };
+            f borrowed.buf
+        }";
+    let unit = Compiler::new().check(source).unwrap();
+    let export = Export::new("sum", 1);
+    for target in [Target::Wasm32, Target::X86_64] {
+        let ir = export.byte_fold_ir(&unit, target).unwrap();
+        assert_eq!(ir.matches("ret i32 ").count(), 3);
+        for seed in [7, 10, 13] {
+            assert!(ir.contains(&format!("phi i32 [ {seed},")));
+        }
+        assert!(!ir.contains("777"));
+        #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+        if target.require_backend().is_ok() {
+            export.byte_fold_object(&unit, target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn expanding_shared_choices_of_folds_consumes_the_emission_budget() {
+    let mut source = String::from(
+        r"&{ ... } = .machine;
+        add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+        \ (input : Bytes) (mask : U32) -> M U32 = {
+            a0 = foldBytes add 0 input;
+            a1 = foldBytes add 1 input;",
+    );
+    for i in 2..=20 {
+        source.push_str(&format!(
+            "a{i} = ^ eqWord (bitAnd mask {}) 0 {{ True => a{}; False => a{}; }};",
+            1 << i,
+            i - 1,
+            i - 2
+        ));
+    }
+    source.push_str("a20 }");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let error = Export::new("expanding", 1)
+        .byte_fold_ir(&unit, Target::Wasm32)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
 }

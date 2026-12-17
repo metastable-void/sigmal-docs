@@ -500,7 +500,7 @@ fn instruction(op: Op) -> &'static str {
     }
 }
 
-// Run a single borrowed read action. The checker never dereferences a pointer.
+// Each path runs one borrowed read action. The checker never dereferences a pointer.
 pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     let mut k = unit.kernel.clone();
     let Node::Pi {
@@ -527,17 +527,6 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
             "expected M U32 after the slice and requested words",
         ));
     }
-    let (head, args) = k.spine(action)?;
-    let (FOLD_BYTES, &[step, seed, source]) = (head, args.as_slice()) else {
-        return Err(Diagnostic::unsupported(
-            "expected a single machine byte fold",
-        ));
-    };
-    if source != input {
-        return Err(Diagnostic::unsupported(
-            "the fold must read the borrowed input",
-        ));
-    }
     let size = count_type(target);
     let mut params = String::new();
     for i in 0..arity {
@@ -545,9 +534,23 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
     }
     let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
     let mut body = Body::new(&mut ir, names);
-    let result = body.fold(&mut k, step, seed, ByteRange::Slice(target))?;
-    writeln!(ir, "  ret i32 {result}\n}}").unwrap();
+    body.emit(
+        &mut k,
+        action,
+        Exit::Slice { input, target },
+        &BTreeMap::new(),
+        false,
+    )?;
+    ir.push_str("}\n");
     Ok(ir)
+}
+
+// The result of a program with operations passes through its continuation.
+// A slice export finishes by folding the original borrow.
+#[derive(Clone, Copy)]
+enum Exit {
+    Scalar { done: Id, ty: Scalar },
+    Slice { input: Id, target: Target },
 }
 
 // A slice comes with its target-sized length. An operation uses a base
@@ -592,14 +595,24 @@ impl<'a> Body<'a> {
     }
 
     fn fold(&mut self, k: &mut Kernel, step: Id, seed: Id, range: ByteRange) -> Result<String> {
-        let (tag, size, base, address, index) = match range {
-            ByteRange::Slice(target) => (
-                String::new(),
-                count_type(target),
-                "%data".into(),
-                String::new(),
-                "%i".into(),
-            ),
+        let (tag, size, base, address, index, length) = match range {
+            ByteRange::Slice(target) => {
+                // Each branch owns a loop, but all use the same ABI inputs.
+                let tag = if self.block == "entry" {
+                    String::new()
+                } else {
+                    format!(".{}", self.block)
+                };
+                let index = format!("%i{tag}");
+                (
+                    tag,
+                    count_type(target),
+                    "%data".into(),
+                    String::new(),
+                    index,
+                    "%len".into(),
+                )
+            }
             ByteRange::Ram {
                 index: n,
                 pointer,
@@ -618,6 +631,7 @@ impl<'a> Body<'a> {
                     format!("%ptr{pointer}"),
                     format!("  %off{n} = add i64 %start{n}, %i{n}\n"),
                     format!("%off{n}"),
+                    format!("%len{n}"),
                 )
             }
         };
@@ -641,7 +655,7 @@ impl<'a> Body<'a> {
 test{tag}:
   %i{tag} = phi {size} [ 0, %{from} ], [ %next{tag}, %loop{tag} ]
   {result} = phi i32 [ {seed}, %{from} ], [ {next}, %loop{tag} ]
-  %more{tag} = icmp ult {size} %i{tag}, %len{tag}
+  %more{tag} = icmp ult {size} %i{tag}, {length}
   br i1 %more{tag}, label %loop{tag}, label %done{tag}
 loop{tag}:
 {address}  %p{tag} = getelementptr i8, ptr {base}, {size} {index}

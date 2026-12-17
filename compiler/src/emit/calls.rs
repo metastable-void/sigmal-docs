@@ -143,10 +143,12 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     body.emit(
         &mut k,
         action,
-        done,
+        Exit::Scalar {
+            done,
+            ty: bound.result,
+        },
         &imports,
         !calls.is_empty(),
-        bound.result,
     )?;
     ir.push_str("}\n");
     // Keep the table requirement with its entry, even if the optimizer
@@ -337,14 +339,13 @@ impl Body<'_> {
         self.resume(k, cont, reply).map(Some)
     }
 
-    fn emit(
+    pub(super) fn emit(
         &mut self,
         k: &mut Kernel,
         entry: Id,
-        done: Id,
+        exit: Exit,
         imports: &Imports<'_>,
-        budget_output: bool,
-        result_type: Scalar,
+        mut budget_output: bool,
     ) -> Result<()> {
         let mut path = Vec::new();
         let mut work = vec![(None, entry)];
@@ -354,38 +355,59 @@ impl Body<'_> {
                 self.label(format!("b{block}"));
             }
             loop {
-                // Distinct continuations can duplicate the rest of the
-                // computation. Charge for expansion as well as kernel work.
+                // Distinct continuations and selected folds can duplicate
+                // code. Charge for expansion as well as kernel work.
                 if budget_output {
                     k.spend(self.ir.len() - charged)?;
                     charged = self.ir.len();
                 }
                 k.step(0)?;
                 let (head, args) = k.spine(action)?;
-                if head == done {
-                    let [result] = args[..] else {
-                        return Err(Diagnostic::unsupported("expected one scalar result"));
-                    };
-                    let value = self.scalar(k, result, result_type.ty())?;
-                    let abi = result_type.abi();
-                    if let Some(width) = result_type.bit_width() {
-                        // Scalar signatures are pure and have a single exit.
-                        writeln!(self.ir, "  %result = bitcast {width} {value} to {abi}").unwrap();
-                        writeln!(self.ir, "  ret {abi} %result").unwrap();
-                    } else {
-                        writeln!(self.ir, "  ret {abi} {value}").unwrap();
+                let receiver = match exit {
+                    Exit::Slice { input, target } if head == FOLD_BYTES => {
+                        let [step, seed, source] = args[..] else {
+                            return Err(Diagnostic::unsupported("expected a complete byte fold"));
+                        };
+                        if source == input {
+                            let result = self.fold(k, step, seed, ByteRange::Slice(target))?;
+                            writeln!(self.ir, "  ret i32 {result}").unwrap();
+                            break;
+                        }
+                        // A selected record or function can return the slice.
+                        // Every path must still resolve to the original borrow.
+                        source
                     }
-                    break;
-                }
-                if let Some(op) = request(imports, head, args)? {
-                    let continuation = op.continuation;
-                    let reply = self.issue(k, op)?;
-                    action = self.resume(k, continuation, reply)?;
-                    continue;
-                }
-                // A choice can select a computation, operation or continuation.
-                // Carry any surrounding applications into each arm.
-                let choice = Choice::find(k, action)?;
+                    Exit::Scalar {
+                        done,
+                        ty: result_type,
+                    } if head == done => {
+                        let [result] = args[..] else {
+                            return Err(Diagnostic::unsupported("expected one scalar result"));
+                        };
+                        let value = self.scalar(k, result, result_type.ty())?;
+                        let abi = result_type.abi();
+                        if let Some(width) = result_type.bit_width() {
+                            // Scalar signatures are pure and have a single exit.
+                            writeln!(self.ir, "  %result = bitcast {width} {value} to {abi}")
+                                .unwrap();
+                            writeln!(self.ir, "  ret {abi} %result").unwrap();
+                        } else {
+                            writeln!(self.ir, "  ret {abi} {value}").unwrap();
+                        }
+                        break;
+                    }
+                    _ => {
+                        if let Some(op) = request(imports, head, args)? {
+                            let continuation = op.continuation;
+                            let reply = self.issue(k, op)?;
+                            action = self.resume(k, continuation, reply)?;
+                            continue;
+                        }
+                        action
+                    }
+                };
+                // Carry surrounding applications into each arm.
+                let choice = Choice::find(k, receiver)?;
                 let test = choice.subject;
                 if choice.yes == choice.no {
                     action = choice.reduce(k, action, true)?;
@@ -398,10 +420,13 @@ impl Body<'_> {
                 let condition = self.scalar(k, test, BOOL)?;
                 let yes = choice.reduce(k, action, true)?;
                 let no = choice.reduce(k, action, false)?;
-                if let Some(joined) = self.shared(k, imports, &condition, yes, no)? {
+                if !imports.is_empty()
+                    && let Some(joined) = self.shared(k, imports, &condition, yes, no)?
+                {
                     action = joined;
                     continue;
                 }
+                budget_output = true;
                 let n = path.len();
                 writeln!(
                     self.ir,

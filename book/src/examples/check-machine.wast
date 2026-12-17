@@ -61,6 +61,11 @@
   (import "update" "memory" (memory 1 1))
   (data (i32.const 65524) "123456789\00\80\ff"))
 
+;; byteDigest has its own memory. Every nonempty suffix ends at 65535.
+(module
+  (import "digest" "memory" (memory 1 1))
+  (data (i32.const 65529) "\00\80\ff\01\02\03\04"))
+
 ;; Put the last byte of the test buffer at the end of linear memory.
 (module $patcher
   (import "patch" "patchDelta" (func $patch (param i32 i32 i32 i32 i32) (result i32)))

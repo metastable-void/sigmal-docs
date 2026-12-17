@@ -1408,7 +1408,7 @@ The [Rust caller](../examples/check-word.rs) checks 960 combinations of length, 
 
 ## Folding a borrowed byte slice
 
-Use `bytes` for a single fold over a borrowed slice. Use [`--fold-u8`](#folding-a-range-before-and-after-a-store) when a program chooses a range or combines folds with stores and calls.
+Use `bytes` to fold over a borrowed slice once per call. Use [`--fold-u8`](#folding-a-range-before-and-after-a-store) when a program chooses a range or combines folds with stores and calls.
 
 The [checksum](ffi.md#exporting-a-checksum) adds the bytes of a caller’s buffer modulo 2³². Its only dependency is an ordinary [compile unit](../examples/checksum-inputs.sigmal) that selects six names from `.machine` and packages `foldBytes` as `bytes.foldLeft`.
 
@@ -1427,7 +1427,7 @@ target/release/sigmalc x86_64 checksum bytes --unit "$inputs" < "$src" > libchec
 
 The word `bytes` selects the calling convention. A native caller passes a `const uint8_t *` and a `size_t`. Wasm takes an offset and count as two `i32` values. The [one-page memory contract](compilation.md#a-memory-contract-for-the-checksum-fixture) gives the caller the upper 32 KiB. Keep every byte in the slice readable and unchanged until the call returns. A zero count permits a null native pointer or the Wasm end offset `65536`.
 
-When you request this export, the compiler applies the checked function to a symbolic slice. The result must describe one call to the machine profile’s `foldBytes` on that slice. The checksum starts at zero. A [fold with extra word arguments](#passing-words-to-a-byte-fold) can compute its seed from them. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. It can also [select the function](#choosing-a-function-while-reading-bytes) that receives the byte. Checking the program reads no caller memory.
+When you request this export, the compiler applies the checked function to a symbolic slice. Every path must reduce to one call to the machine profile’s `foldBytes` on that slice. A [runtime choice](#choosing-a-fold-before-reading-the-slice) can select the call. The checksum starts at zero. A [fold with extra word arguments](#passing-words-to-a-byte-fold) can compute its seed from them. The partial application `bytes.foldLeft step 0` works too. The step takes a `U32` accumulator and a `U8` byte. Its body must reduce to arithmetic, comparisons, scalar selections and byte widening. For instance, a runtime match can select a byte to widen. It can also [select the function](#choosing-a-function-while-reading-bytes) that receives the byte. Checking the program reads no caller memory.
 
 The generated loop tests the unsigned index before each read. It visits bytes in increasing order and returns the seed immediately on empty input. This adapter is for ordinary shared storage. It does not provide volatile device reads, validate the caller’s grant or retain a pointer after return.
 
@@ -1485,7 +1485,33 @@ The [test driver](../examples/check-word.rs) compares both targets with an indep
 
 The words can determine both the seed and the step. The generated function computes the seed before testing the length. The step can use any of the words on each iteration. In the [62-word example](../examples/fold-arguments.sigmal), the last word selects the operation and supplies a multiplier. The intervening 60 words go unused but retain their argument positions. With first word `42` and last word `2`, the seed is `40` and each step doubles the accumulator and adds a byte. The bytes `00 80 FF` give `80`, `288` and finally `831`.
 
-The adapter still requires a single fold on the original slice. It can select a step at runtime. It cannot yet choose between two memory actions or run another action after the fold.
+### Choosing a fold before reading the slice
+
+A packet reader can select its checksum from a header before it reads the payload. In [this example](../examples/byte-digest.sigmal), a zero factor requests the XOR of the bytes, starting at zero. Any other factor starts with the caller’s seed. For each byte, multiply the accumulator by the factor and add the byte, wrapping at 32 bits.
+
+```sigmal
+{{#include ../examples/byte-digest.sigmal}}
+```
+
+For the three bytes `80 FF 01` in hexadecimal and a seed of `42`, the following calls exercise both branches.
+
+| Factor | Calculation | Result | Result on empty input |
+| ---: | --- | ---: | ---: |
+| 0 | XOR the three bytes | 126 | 0 |
+| 1 | Add the three bytes to 42 | 426 | 42 |
+| 256 | Shift in one byte at a time | `0x2a80_ff01` | 42 |
+
+```sh
+src=book/src/examples/byte-digest.sigmal
+target/release/sigmalc wasm32 byteDigest bytes/2 < "$src" > digest.wasm
+target/release/sigmalc x86_64 byteDigest bytes/2 < "$src" > libdigest.so
+```
+
+The two words after the pointer and length are `factor` and `seed`. In Rust, use `Export::new("byteDigest", 2)`. In C, use `SIGMAL_BYTES_LINK` with `arity = 2`.
+
+The compiler branches before entering a loop. A selected function can take the slice after the match, and a selected record can carry the slice in a field. On every path the compiler must trace the read back to the original borrow. Nested choices can duplicate loops, so the compiler charges the generated code against the remaining work budget. To [run a second operation after a fold](#folding-a-range-before-and-after-a-store), use an operation record.
+
+The [Rust caller](../examples/check-word.rs) tests 192 combinations of input, factor and seed on native code before and after LLVM optimization. It sends the same cases to the [Wasm test](../examples/check-machine.wast). Every nonempty slice ends at the last byte of the page. Empty slices use a null pointer on x86-64 and offset `65536` in Wasm.
 
 ## Choosing a function while reading bytes
 
@@ -1577,7 +1603,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls fourteen x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls fifteen x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change.
 
@@ -1597,6 +1623,8 @@ For the [eight-byte CRC-32](#computing-crc-32-over-eight-bytes), the kernel call
 
 The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice and a starting checksum. Rust and C compile it for both targets. The kernel splits `123456789` at each of the ten possible positions and checks that the result is always `0xcbf4_3926`.
 
+The kernel also runs [`byteDigest`](#choosing-a-fold-before-reading-the-slice) with factors 0, 1 and 256. It checks all six results in the table, including the empty slice in each mode. The Rust and C interfaces must produce identical bytes for each target.
+
 Each of these functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. For each target the kernel compiles the [wide natural example](#using-a-natural-larger-than-a-machine-word) as the provider and compares its object bytes with those of [the direct definition](../examples/answer.sigmal). Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
@@ -1613,7 +1641,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 36 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 38 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 

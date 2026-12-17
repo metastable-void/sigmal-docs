@@ -340,7 +340,7 @@ impl<'a> Export<'a> {
     }
 
     /// Export Bytes followed by exactly `arity` words. The result must describe
-    /// one fold on the supplied slice with a U32 accumulator.
+    /// one fold on the supplied slice with a U32 accumulator on every path.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_byte_fold()?;
         emit::byte_fold_ir(unit, self.name, self.arity, target)

@@ -204,6 +204,22 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn digest(elf: &[u8]) {
+    type Digest = unsafe extern "C" fn(*const u8, usize, u32, u32) -> u32;
+    let digest: Digest = unsafe { transmute(runtime::install(14, code(elf, b"byteDigest\0"))) };
+    let data = [0x80, 0xff, 1];
+    for (factor, expected) in [(0, 126), (1, 426), (256, 0x2a80_ff01)] {
+        assert_eq!(
+            unsafe { digest(data.as_ptr(), data.len(), factor, 42) },
+            expected
+        );
+        assert_eq!(
+            unsafe { digest(core::ptr::null(), 0, factor, 42) },
+            if factor == 0 { 0 } else { 42 }
+        );
+    }
+}
+
 pub unsafe fn join(elf: &[u8], checked: u32) {
     type Join = unsafe extern "C" fn(u32, u32) -> u32;
     let join: Join = unsafe { transmute(runtime::install(10, code(elf, b"joinBlock\0"))) };

@@ -1,0 +1,10 @@
+&{ Bytes; M; U8; U32; foldBytes; eqWord; bitXor; wrapAdd; wrapMul; widen; } = .machine;
+parity = \ (s : U32) (b : U8) -> U32 = bitXor s (widen b);
+\ (input : Bytes) (factor : U32) (seed : U32) -> M U32 = {
+    update = \ (s : U32) (b : U8) -> U32 =
+        wrapAdd (wrapMul s factor) (widen b);
+    ^ eqWord factor 0 {
+        True => foldBytes parity 0 input;
+        False => foldBytes update seed input;
+    }
+}

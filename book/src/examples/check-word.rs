@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn joinBlock(left: u32, right: u32) -> u32;
     fn crc32Words(lo: u32, hi: u32) -> u32;
     fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
+    fn byteDigest(data: *const u8, len: usize, factor: u32, seed: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
 }
 
@@ -67,6 +68,38 @@ fn chunks() {
             for split in 0..=end {
                 let prefix = call(0, split, seed);
                 assert_eq!(call(split, end, prefix), whole);
+            }
+        }
+    }
+}
+
+// Use every suffix, including an empty slice just past the last Wasm byte.
+fn digests() {
+    let bytes = [0u8, 128, 255, 1, 2, 3, 4];
+    for start in 0..=bytes.len() {
+        let data = &bytes[start..];
+        let ptr = if data.is_empty() {
+            core::ptr::null()
+        } else {
+            data.as_ptr()
+        };
+        let offset = 65536 - data.len();
+        for factor in [0, 1, 2, 256, 257, u32::MAX] {
+            for seed in [0u32, 42, 0x8000_0000, u32::MAX] {
+                let expected = if factor == 0 {
+                    data.iter().fold(0, |s, &b| s ^ u32::from(b))
+                } else {
+                    data.iter().fold(seed, |s, &b| {
+                        s.wrapping_mul(factor).wrapping_add(u32::from(b))
+                    })
+                };
+                let actual = unsafe { byteDigest(ptr, data.len(), factor, seed) };
+                assert_eq!(actual, expected, "{start} {factor} {seed}");
+                println!(
+                    "(assert_return (invoke $digest \"byteDigest\" (i32.const {offset}) \
+                    (i32.const {}) (i32.const {factor}) (i32.const {seed})) (i32.const {expected}))",
+                    data.len()
+                );
             }
         }
     }
@@ -139,6 +172,7 @@ fn joins() {
 fn main() {
     joins();
     chunks();
+    digests();
     patches();
     // The decoder in check-machine.wast uses the same nine bytes.
     #[repr(align(4))]

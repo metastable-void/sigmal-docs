@@ -34,8 +34,9 @@ enum {
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
-/* Export one fold taking Bytes followed by arity U32 arguments (0 to 62)
-   and returning M U32. Leave import_u32 and objects empty. Native callers
+/* Export a function taking Bytes followed by arity U32 arguments (0 to 62)
+   and returning M U32. Each path folds the supplied slice once.
+   Leave import_u32 and objects empty. Native callers
    pass a const uint8_t *, size_t and then arity uint32_t values. Wasm takes
    an i32 offset and count followed by arity i32 values. The result is a
    uint32_t or i32. Keep the input readable and unchanged until return.

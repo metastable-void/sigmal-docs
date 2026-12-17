@@ -13,11 +13,12 @@ check_machine() (
             crc) "$cli" "$1" crc32Words 2 < "$examples/crc32.sigmal" ;;
             patch) "$cli" "$1" patchDelta 3 --fold-u8 scan --store-u8 store < "$examples/fold-patch.sigmal" ;;
             update) "$cli" "$1" crcUpdate bytes/1 < "$examples/crc32-update.sigmal" ;;
+            digest) "$cli" "$1" byteDigest bytes/2 < "$examples/byte-digest.sigmal" ;;
             shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc update patch join; do
+    for module in ram device reader shifts crc update patch join digest; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -85,13 +86,15 @@ EOF
     }
     word_cases -C "link-arg=$work/${prefix}reader.so" -C "link-arg=$work/${prefix}shifts.so" \
         -C "link-arg=$work/${prefix}crc.so" -C "link-arg=$work/${prefix}update.so" \
-        -C "link-arg=$work/${prefix}patch.so" -C "link-arg=$work/${prefix}join.so" > "$work/cases.wast"
+        -C "link-arg=$work/${prefix}patch.so" -C "link-arg=$work/${prefix}join.so" \
+        -C "link-arg=$work/${prefix}digest.so" > "$work/cases.wast"
     machine_entry ir reader > "$work/word.ll"
     machine_entry ir shifts >> "$work/word.ll"
     machine_entry ir crc >> "$work/word.ll"
     machine_entry ir patch >> "$work/word.ll"
     machine_entry ir join >> "$work/word.ll"
     machine_entry x86_64-ir update >> "$work/word.ll"
+    machine_entry x86_64-ir digest >> "$work/word.ll"
     "$tools/opt" -passes='default<O3>' -verify-each "$work/word.ll" -o "$work/word.bc"
     "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/word.bc" -o "$work/word.o"
     word_cases -C "link-arg=$work/word.o" > "$work/optimized.wast"
@@ -99,9 +102,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc update patch join; do
+        for module in ram device visit reader shifts crc update patch join digest; do
             case $module in
-                ram|device|reader|shifts|crc|update|patch|join) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update|patch|join|digest) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -121,6 +124,7 @@ EOF
     cmp "${prefix}update.wasm" machine.6.wasm
     cmp "${prefix}patch.wasm" machine.7.wasm
     cmp "${prefix}join.wasm" machine.8.wasm
+    cmp "${prefix}digest.wasm" machine.9.wasm
     spectest-interp machine.json
     echo 'Byte views, folds across stores, callbacks, word decoding, shifts, block hashes and CRC-32 passed on x86-64 and Wasm.'
 )

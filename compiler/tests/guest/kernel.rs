@@ -550,7 +550,35 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
         },
         &incremental,
     );
-    let cases = [source.as_slice(), inputs, &image, update, &incremental].map(|b| Bytes {
+    let digest = include_bytes!("../../../book/src/examples/byte-digest.sigmal");
+    let selected = Export::new("byteDigest", 2)
+        .link_byte_fold(&compiler.check(digest).unwrap(), target)
+        .unwrap();
+    if target == Target::X86_64 {
+        unsafe { native::digest(&selected) };
+        write(
+            0xe9,
+            b"Native byteDigest selected the loop and empty seed\n",
+        );
+    }
+    write(
+        if target == Target::Wasm32 {
+            0x559
+        } else {
+            0x558
+        },
+        &selected,
+    );
+    let cases = [
+        source.as_slice(),
+        inputs,
+        &image,
+        update,
+        &incremental,
+        digest,
+        &selected,
+    ]
+    .map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
     });
