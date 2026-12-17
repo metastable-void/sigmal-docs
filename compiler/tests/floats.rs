@@ -232,3 +232,62 @@ fn binary32_dictionary_reduces_closed_calls_and_emits_integer_arithmetic() {
     assert_eq!(error.kind, ErrorKind::Invalid);
     assert_eq!(&wrong[error.span], b"Eq.Refl 0x3f80_0001");
 }
+
+#[test]
+fn binary32_products_round_before_the_real_subtraction() {
+    use sigmal::{Export, RecordExports, Scalar::*};
+
+    let mut c = Compiler::new();
+    for (name, source) in [
+        (
+            "Add",
+            include_str!("../../book/src/examples/add-dictionary.sigmal"),
+        ),
+        (
+            "complexArithmetic",
+            include_str!("../../book/src/examples/complex-arithmetic.sigmal"),
+        ),
+        (
+            "binary32",
+            include_str!("../../book/src/examples/binary32-add.sigmal"),
+        ),
+        (
+            "times",
+            include_str!("../../book/src/examples/binary32-multiply.sigmal"),
+        ),
+        (
+            "products",
+            include_str!("../../book/src/examples/complex-float32.sigmal"),
+        ),
+    ] {
+        c.add_unit(name, source.as_bytes()).unwrap();
+    }
+    let proof = include_str!("../../book/src/examples/binary32-product-proof.sigmal");
+    c.check(proof.as_bytes()).unwrap();
+    for wrong in [
+        proof.replace("0x4000_0000_0000_0000", "0x4000_0000_a880_0000"),
+        proof.replace("0x7fc0_0000", "0xffc0_0000"),
+        proof.replace("3 0x3f00_0000", "1 0x3f00_0000"),
+    ] {
+        assert_eq!(
+            c.check(wrong.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+
+    let unit = c.check(b".products").unwrap();
+    let exports = RecordExports::new(vec![
+        Export::new("mul_binary32", 2)
+            .with_scalars(&[U32; 2], U32)
+            .unwrap(),
+        Export::new("product_bits", 4)
+            .with_scalars(&[U32; 4], U64)
+            .unwrap(),
+    ])
+    .unwrap();
+    let ir = exports.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("mul i64"));
+    for op in ["float", "double", "call "] {
+        assert!(!ir.contains(op), "{op}");
+    }
+}

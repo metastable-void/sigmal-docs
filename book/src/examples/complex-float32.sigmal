@@ -1,0 +1,17 @@
+&{ U32; U64; widenWord; shiftLeft64; bitOr64; toBits; fromBits; bitXor; Float32; } = .machine;
+&{ Complex; multiply; } = .complexArithmetic;
++ = .binary32.add;
+* = .times;
+- = \ (a : Float32) (b : Float32) -> Float32 =
+    + a (fromBits (bitXor (toBits b) 0x8000_0000));
+product = multiply 0 Float32 + - *;
+C = Complex 0 Float32;
+pair = \ (a : U32) (b : U32) -> C = &{ re = fromBits a; im = fromBits b; };
+mul = \ (a : U32) (b : U32) -> U32 = toBits (* (fromBits a) (fromBits b));
+
+:: Return the real bits in the low word and the imaginary bits in the high word.
+packed = \ (a : U32) (b : U32) (c : U32) (d : U32) -> U64 = {
+    z = product (pair a b) (pair c d);
+    bitOr64 (widenWord (toBits z.re)) (shiftLeft64 (widenWord (toBits z.im)) 32)
+};
+&{ mul_binary32 = mul; product_bits = packed; }

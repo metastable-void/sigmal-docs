@@ -1,0 +1,60 @@
+&{ Float32; U64; fromBits; toBits; widenWord; lowWord; wrapAdd64; wrapSub64;
+   wrapMul64; bitXor64; bitOr64; bitAnd64; shiftLeft64; shiftRight64;
+   eqWord64; ltWord64; } = .machine;
+Bool = .std.core.Bool;
+sign : U64 = 0x8000_0000;
+infinity : U64 = 0x7f80_0000;
+nan : U64 = 0x7fc0_0000;
+pick = \ (test : Bool) (a : U64) (b : U64) -> U64 =
+    ^ test { True => a; False => b; };
+min = \ (x : U64) (y : U64) -> U64 = pick (ltWord64 x y) x y;
+scale = \ (x : U64) -> U64 = pick (eqWord64 x 0) 1 x;
+mantissa = \ (x : U64) (e : U64) -> U64 =
+    bitOr64 (bitAnd64 x 0x007f_ffff) (pick (eqWord64 e 0) 0 0x0080_0000);
+
+:: Bring the leading one of the exact product to bit 47.
+grow = \ (p : U64) (n : U64) (step : U64) -> U64 =
+    pick (ltWord64 (shiftLeft64 p n) (shiftRight64 0x1_0000_0000_0000 step))
+        (wrapAdd64 n step) n;
+
+finite = \ (a : U64) (b : U64) -> U64 = {
+    ea = shiftRight64 a 23;
+    eb = shiftRight64 b 23;
+    p = wrapMul64 (mantissa a ea) (mantissa b eb);
+    i = grow p 0 32;
+    j = grow p i 16;
+    k = grow p j 8;
+    l = grow p k 4;
+    m = grow p l 2;
+    n = grow p m 1;
+    x = shiftLeft64 p n;
+
+    :: Store the exponent minus one. Below the normal range, discard
+    :: more bits before the single rounding step, down to signed zero.
+    s = wrapAdd64 (scale ea) (scale eb);
+    base = wrapAdd64 127 n;
+    tiny = ltWord64 s base;
+    exponent = pick tiny 0 (wrapSub64 s base);
+    extra = pick tiny (min 25 (wrapSub64 base s)) 0;
+    shift = wrapAdd64 24 extra;
+    half = shiftLeft64 1 (wrapSub64 shift 1);
+    odd = bitAnd64 (shiftRight64 x shift) 1;
+    rounded = shiftRight64 (wrapAdd64 x (wrapAdd64 (wrapSub64 half 1) odd)) shift;
+    min infinity (wrapAdd64 (shiftLeft64 exponent 23) rounded)
+};
+
+multiply = \ (x : U64) (y : U64) -> U64 = {
+    s = bitAnd64 (bitXor64 x y) sign;
+    a = bitAnd64 x 0x7fff_ffff;
+    b = bitAnd64 y 0x7fff_ffff;
+    lo = min a b;
+    hi = pick (ltWord64 a b) b a;
+    ^ ltWord64 hi infinity {
+        True => bitOr64 s (pick (eqWord64 lo 0) 0 (finite a b));
+        False => pick (eqWord64 hi infinity)
+            (pick (eqWord64 lo 0) nan (bitOr64 s infinity)) nan;
+    }
+};
+
+\ (x : Float32) (y : Float32) -> Float32 =
+    fromBits (lowWord (multiply (widenWord (toBits x)) (widenWord (toBits y))))

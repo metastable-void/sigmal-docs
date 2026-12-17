@@ -62,7 +62,7 @@ The [two-byte codec](book/src/design/option-wire.md#running-the-reference-compil
 
 The [checked buffer size example](book/src/design/running-compiler.md#choosing-an-overflow-policy) uses `.std.low.u64.checked` to catch overflow in both the payload size and the sum with the header. The same library supplies wrapping and saturating operations for signed and unsigned machine integers.
 
-Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words. The [exact division example](book/src/design/running-compiler.md#dividing-complex-numbers-exactly) checks that `1 / (1 + 2i)` equals `1/5 − 2i/5` and uses that result to [generate a function for x86-64 and Wasm](book/src/design/running-compiler.md#using-an-exact-quotient-in-machine-code).
+Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words. The [binary32 example](book/src/design/running-compiler.md#multiplying-complex-binary32-values) uses that same generic function with floating-point operations written in Sigmal. The [exact division example](book/src/design/running-compiler.md#dividing-complex-numbers-exactly) checks that `1 / (1 + 2i)` equals `1/5 − 2i/5` and uses that result to [generate a function for x86-64 and Wasm](book/src/design/running-compiler.md#using-an-exact-quotient-in-machine-code).
 
 ## Working on the specification
 

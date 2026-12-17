@@ -56,7 +56,7 @@ For example, `z : Complex 0 Rat = &{ re = 0.5; im = 0.25; };` stores one half an
 | `Rat`, exact arithmetic | (½, ¼) and (2, 4) | (0, 5⁄2) |
 | `Float32`, binary32 arithmetic rounded to nearest, ties to even at each operation | (1 + 2⁻²³, 1) and (1 − 2⁻²³, 1) | (+0, 2) |
 
-The [Sigmal proof](../../examples/complex-division-proof.sigmal) checks the first two rows with the same `multiply` function. [Run the proof](../running-compiler.md#dividing-complex-numbers-exactly) to check both products and the division examples below.
+The [Sigmal proof](../../examples/complex-division-proof.sigmal) checks the first two rows with the same `multiply` function. [Run the proof](../running-compiler.md#dividing-complex-numbers-exactly) to check both products and the division examples below. A [second Sigmal example](../running-compiler.md#multiplying-complex-binary32-values) checks the third row.
 
 Here `Float32` names the profile’s binary32 carrier. In the last row the exact first product is 1 − 2⁻⁴⁶. It rounds to 1 before the subtraction. Fusing that first product with the subtraction of 1 would give −2⁻⁴⁶ and change the real component. The compiler must preserve the selected operations, including their rounding and exceptional results. A library can offer a separate complex multiplication function if it needs fused arithmetic or special handling of infinities. [Laws and optimization](../typeclasses.md#laws-and-optimization)
 
@@ -137,6 +137,20 @@ A library can supply an `Add` record for binary32 whose result bits are determin
 | `FFC12345` | `3F800000` | `7FC00000` | The dictionary specifies the NaN result of arithmetic. |
 
 The last row leaves the input’s bits observable. Importing that same input through a checked interface or passing it through an identity function preserves `FFC12345`. The dictionary specifies what a call computes. Its existence gives the kernel no new reduction rule and commits no other dictionary to the same NaN policy. [Floating-point conversion](kernel-literals.md#floating-point-conversion) · [Running the Sigmal dictionary](../running-compiler.md#adding-binary32-values-in-sigmal) · [Testing this addition through LLVM](../llvm-lowering.md#adding-binary32-with-a-specified-nan-result)
+
+## Multiplying binary32 values in Sigmal
+
+The [multiplication example](../../examples/binary32-multiply.sigmal) takes two `Float32` values and implements one rounding to nearest, ties to even. The sign of a product, including a zero or an infinity, is the exclusive OR of the operand signs. A NaN operand or zero times infinity gives `7FC00000`. As with [addition](#a-pure-addition-dictionary-for-binary32), the caller chooses this policy by passing the function.
+
+For a finite, nonzero magnitude, let *e* be the exponent field with zero replaced by one. Let *m* be the fraction with the leading bit restored for a normal number. The magnitude is *m* × 2<sup>*e* − 150</sup>. If *s* is the sum of the two adjusted exponents, the exact product is *p* × 2<sup>*s* − 300</sup>, where *p* is the product of the two significands. Each has at most 24 bits, so *p* fits in 48 bits.
+
+The function shifts *p* left by *n* places to put its leading one at bit 47, numbering from zero. It tries shifts of 32, 16, 8, 4, 2 and 1, accepting each shift that leaves the product below 2⁴⁸. Call the result *x*. For a normal result, discarding 24 bits from *x* leaves the 24-bit significand and gives a biased exponent of *s* − 126 − *n*.
+
+When that exponent would be below one, discard one more bit for every missing exponent step. This aligns the product with the subnormal unit 2⁻¹⁴⁹ before rounding. A shift of 49 or more must round to zero because *x* is strictly below 2⁴⁸. The implementation caps the count at 49.
+
+For a right shift of *k* places, add 2<sup>*k* − 1</sup> − 1 plus the low bit of the retained part, then shift. At a midpoint the addition carries into the retained part exactly when it was odd. The sum fits in 49 bits. Adding the rounded significand to the exponent field, initially one exponent step lower for normal results, accounts for the leading bit and any rounding carry. The same addition promotes a subnormal to the smallest normal when needed. The magnitude saturates at the infinity encoding.
+
+The [complex product](../running-compiler.md#multiplying-complex-binary32-values) uses this operation four times. Each product rounds before the final addition or subtraction.
 
 ## Integer conversions
 

@@ -239,8 +239,37 @@ check_binary32() (
     build_sum wasm32 > "$wasm"
     check_scalar_images "$@"
 
-    # Run the same integer reference against both linked images.
-    set -- --edition=2021 -Copt-level=2 "$examples/check-binary32-add.rs"
+    run_binary32_caller check_addition "$examples/check-binary32-add.rs"
+    echo 'Binary32 addition matched the Rust reference on x86-64 and Wasm.'
+)
+
+check_binary32_products() (
+    kernel=${1-}
+    ex=book/src/examples
+    elf=$work/products.so
+    wasm=$work/products.wasm
+    set -- --export 'product_bits=U32,U32,U32,U32->U64' \
+        --unit "Add=$ex/add-dictionary.sigmal" --unit "complexArithmetic=$ex/complex-arithmetic.sigmal" \
+        --unit "binary32=$ex/binary32-add.sigmal" --unit "times=$ex/binary32-multiply.sigmal"
+    for target in x86_64 wasm32; do
+        case $target in x86_64) image=$elf ;; wasm32) image=$wasm ;; esac
+        "$cli" "$target" --export mul_binary32=2 "$@" < "$ex/complex-float32.sigmal" > "$image"
+        if [ -n "$kernel" ]; then
+            sh compiler/run-guest.sh "$target" --export mul_binary32=2 "$kernel" "$@" \
+                < "$ex/complex-float32.sigmal" > "$work/products.guest"
+            cmp "$image" "$work/products.guest"
+        fi
+    done
+    wasm-validate "$wasm"
+    run_binary32_caller check_products "$ex/check-binary32-products.rs"
+    echo 'Scalar and complex binary32 products matched Rust on x86-64 and Wasm.'
+)
+
+# Link the caller against the native library, then register the Wasm image
+# under the module name that rustc uses for the caller's imports.
+run_binary32_caller() (
+    check=$1
+    set -- --edition=2021 -Copt-level=2 "$2"
     rustc "$@" -C "link-arg=$elf" -o "$work/check-binary32"
     "$work/check-binary32"
     rustc "$@" --target wasm32-unknown-unknown --crate-type=cdylib -Cpanic=abort \
@@ -250,14 +279,13 @@ check_binary32() (
             wasm_module "$input"
             if [ "$input" = "$wasm" ]; then printf '(register "env")\n'; fi
         done
-        printf '(assert_return (invoke "check_addition") (i32.const 0))\n'
+        printf '(assert_return (invoke "%s") (i32.const 0))\n' "$check"
     } > "$work/binary32.wast"
     cd "$work" || exit 1
     wast2json binary32.wast -o binary32.json
     cmp "$wasm" binary32.0.wasm
     cmp binary32-caller.wasm binary32.1.wasm
     spectest-interp binary32.json
-    echo 'Binary32 addition matched the Rust reference on x86-64 and Wasm.'
 )
 
 check_add_pair() (

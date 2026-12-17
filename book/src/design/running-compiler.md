@@ -1086,6 +1086,46 @@ After normalization the three low bits encode a midpoint as `100`. Adding `3` be
 
 The [Rust reference](../examples/check-binary32-add.rs) aligns signed significands in a wider integer when both can affect the rounded result. The [kernel](#booting-a-rust-kernel-in-qemu) runs it against the native function. The host checks both linked images with the same reference, including every pair of exponent fields and all four sign combinations. For each exponent pair the test samples the significands. It also checks specific boundary cases in both argument orders. The [handwritten LLVM example](llvm-lowering.md#adding-binary32-with-a-specified-nan-result) shows which assumptions an implementation using `fadd` would need.
 
+### Multiplying complex binary32 values
+
+Multiply `(1 + 2⁻²³) + i` by `(1 − 2⁻²³) + i`. The exact product of the two real inputs is 1 − 2⁻⁴⁶. It rounds to 1 before the subtraction, so the real result is positive zero. Fusing that subtraction with the first multiplication would give −2⁻⁴⁶. The imaginary result is 2.
+
+The [source unit](../examples/complex-float32.sigmal) passes [software addition](#adding-binary32-values-in-sigmal), subtraction and [software multiplication](core/numbers.md#multiplying-binary32-values-in-sigmal) to the same [generic function](#compiling-a-complex-product) used for integers. Subtraction flips the second sign bit and calls the addition dictionary. The two exports accept binary32 bit patterns. `product_bits` returns the real bits in the low word and the imaginary bits in the high word.
+
+```sigmal
+{{#include ../examples/complex-float32.sigmal}}
+```
+
+Run these commands together after [building the small kernel](#booting-the-compiler-without-a-c-runtime). The first boot checks the [rounding proofs](../examples/binary32-product-proof.sigmal). The second emits LLVM IR for both exports. All the arithmetic uses integer instructions.
+
+```sh
+ex=book/src/examples
+set -- --unit "Add=$ex/add-dictionary.sigmal" --unit "complexArithmetic=$ex/complex-arithmetic.sigmal" \
+    --unit "binary32=$ex/binary32-add.sigmal" --unit "times=$ex/binary32-multiply.sigmal"
+src=$ex/complex-float32.sigmal
+sh compiler/run-guest.sh check "$@" --unit "products=$src" < "$ex/binary32-product-proof.sigmal"
+set -- --export mul_binary32=2 --export 'product_bits=U32,U32,U32,U32->U64' "$@"
+sh compiler/run-guest.sh ir "$@" < "$src" > products.ll
+```
+
+With the [LLVM and LLD kernel](#booting-a-rust-kernel-in-qemu), keep the same arguments and compile to Wasm. The packed answer is `0x4000000000000000`, or `4611686018427387904` in decimal.
+
+```sh
+sh compiler/run-guest.sh wasm32 "$@" < "$src" > products.wasm
+wasm-interp products.wasm -r product_bits -a i32:0x3f800001 -a i32:0x3f800000 \
+    -a i32:0x3f7ffffe -a i32:0x3f800000
+```
+
+The [Rust caller](../examples/check-binary32-products.rs) checks the x86-64 and Wasm results against separate `f32` operations. It samples both significands at every pair of exponent fields and tries all four sign combinations. It also checks midpoints near zero, overflow, infinities, NaNs and 4,096 sampled complex inputs. Both backends must give the same result bits as the caller after applying the example’s NaN policy. The native test also multiplies every positive subnormal by six factors, including ½, the next representable number above ½ and both neighbors of 1.
+
+A caller that already has two `Float32` arguments can use the [multiplier](../examples/binary32-multiply.sigmal) directly. It needs no extra compile units. This call returns −10.5.
+
+```sh
+sh compiler/run-guest.sh wasm32 multiply 'Float32,Float32->Float32' \
+    < book/src/examples/binary32-multiply.sigmal > multiply.wasm
+wasm-interp multiply.wasm -r multiply -a f32:1.5 -a f32:-7
+```
+
 ### Passing a floating-point value across a call
 
 Suppose a caller has an optional sensor reading encoded as a 64-bit word. When the reading is present, [`sampleOr`](../examples/sample-or.sigmal) interprets all 64 bits as a binary64 value. When the flag is zero, it returns the caller’s fallback unchanged. This keeps negative zero and individual NaN payloads intact on either path.
@@ -1807,7 +1847,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [binary32 addition test](#adding-binary32-values-in-sigmal) uses the Rust `wasm32-unknown-unknown` target to build its caller. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs nine versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [binary32 addition](#adding-binary32-values-in-sigmal) and [multiplication](#multiplying-complex-binary32-values) tests use the Rust `wasm32-unknown-unknown` target to build their callers. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs nine versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The [integer complex product test](#compiling-a-complex-product) runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ### Choosing an output target
 
@@ -2474,6 +2514,8 @@ set -- --unit "countdown=$examples/saturating-countdown.sigmal" \
 The [claim](../examples/saturating-countdown-claim.sigmal) specifies both counts for every reset value. Try replacing `k 0` with `ops.mix 0 0 k` in the verifier’s copy of the countdown. The extra subtraction leaves the answer unchanged, but replay fails because the run from 67 now makes 46 subtractions.
 
 The checker applies the countdown to the counting handler before it knows the starting value. At that point it cannot tell whether the second subtraction will use `ops.mix m 1 k` or `ops.mix m 2 k`. Expanding both paths at every step would exhaust the term budget. The checker can keep a pending substitution inside each arm of an undecided Boolean match. Once it knows the starting value, it can follow the selected path.
+
+Sometimes the test has already computed a value that one arm returns. For example, the [binary32 multiplier](#multiplying-complex-binary32-values) repeatedly tests a shift count and either keeps it or increases it. The checker reuses that count when it rewrites both arms in the same scope. A chain of 24 such decisions emits 24 LLVM `select` instructions.
 
 This changes when the checker computes an expression. The rules for comparing two expressions stay the same. For example, when `m` is unknown, the test `eqWord m 1` alone does not make `m` convertible to `1` in the true arm. A proof about two open matches can still require the checker to compare both pairs of arms.
 

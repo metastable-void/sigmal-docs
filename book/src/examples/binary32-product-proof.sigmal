@@ -1,0 +1,15 @@
+&{ U32; U64; } = .machine;
+&{ mul_binary32; product_bits; } = .products;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+:: Midpoints near zero and at the transition to the smallest normal.
+tiny : Eq U32 (mul_binary32 1 0x3f00_0000) 0 = Eq.Refl U32 0;
+up : Eq U32 (mul_binary32 3 0x3f00_0000) 2 = Eq.Refl U32 2;
+normal : Eq U32 (mul_binary32 0x0080_0000 0x3f7f_ffff) 0x0080_0000 = Eq.Refl U32 0x0080_0000;
+invalid : Eq U32 (mul_binary32 0 0xff80_0000) 0x7fc0_0000 = Eq.Refl U32 0x7fc0_0000;
+
+:: (1 + 2^-23 + i) times (1 - 2^-23 + i). Round both products before subtracting.
+one : U32 = 0x3f80_0000;
+bits = product_bits 0x3f80_0001 one 0x3f7f_fffe one;
+answer : Eq U64 bits 0x4000_0000_0000_0000 = Eq.Refl U64 bits;
+answer

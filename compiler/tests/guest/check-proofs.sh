@@ -74,6 +74,13 @@ sed 's/_0002;/_0003;/' "$offset" > "$work/wrong-offset"
 reject 'proof claim differs' replay "$work/wrong-offset" "$kernel" < "$work/offset"
 echo 'Replayed a three-byte stride above 2^128 and rejected the next offset.'
 
+# Check the rounding equations in the guest, including both components.
+sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.sigmal" \
+    --unit "binary32=$examples/binary32-add.sigmal" --unit "times=$examples/binary32-multiply.sigmal" \
+    --unit "complexArithmetic=$examples/complex-arithmetic.sigmal" --unit "products=$examples/complex-float32.sigmal" \
+    < "$examples/binary32-product-proof.sigmal"
+echo 'Checked the binary32 midpoints and the separately rounded complex product.'
+
 # Check the rational arithmetic here and replay only the two signed fractions.
 (
     host=${2-}
