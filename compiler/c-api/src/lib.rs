@@ -197,22 +197,88 @@ pub unsafe extern "C" fn sigmal_replay_with(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
+    unsafe {
+        replay(
+            package,
+            expected,
+            ClaimInputs::Table(units, count),
+            read_package,
+            provider_ctx,
+            receiver,
+            ctx,
+        )
+    }
+}
+
+/// Resolve the requested type on demand before checking the proof.
+///
+/// # Safety
+/// Follow the resolver, package reader and receiver contracts in sigmal.h.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_replay_resolved(
+    package: Bytes,
+    expected: Bytes,
+    resolver: *const Resolver,
+    read_package: Option<ReadPackage>,
+    provider_ctx: *mut c_void,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    unsafe {
+        replay(
+            package,
+            expected,
+            ClaimInputs::Resolver(resolver),
+            read_package,
+            provider_ctx,
+            receiver,
+            ctx,
+        )
+    }
+}
+
+enum ClaimInputs {
+    Table(*const Unit, usize),
+    Resolver(*const Resolver),
+}
+
+unsafe fn replay(
+    package: Bytes,
+    expected: Bytes,
+    inputs: ClaimInputs,
+    read_package: Option<ReadPackage>,
+    provider_ctx: *mut c_void,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
     let Some(receiver) = receiver else { return 5 };
     unsafe {
         respond(receiver, ctx, || {
-            let compiler = with_units(units, count)?;
-            compiler
-                .replay_with(
-                    read(package).map_err(invalid)?,
-                    read(expected).map_err(invalid)?,
-                    |digest, append| {
-                        let read_package = read_package.ok_or(sigmal::ProviderError::Missing)?;
-                        resolver::supply(append, |offer, sink| {
-                            read_package(provider_ctx, bytes(digest), offer, sink)
-                        })
-                    },
-                )
-                .map_err(diag)?;
+            let package = read(package).map_err(invalid)?;
+            let expected = read(expected).map_err(invalid)?;
+            let imports =
+                |digest: &[u8; 32], append: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+                    let read_package = read_package.ok_or(sigmal::ProviderError::Missing)?;
+                    resolver::supply(append, |offer, sink| {
+                        read_package(provider_ctx, bytes(digest), offer, sink)
+                    })
+                };
+            match inputs {
+                ClaimInputs::Table(units, count) => {
+                    with_units(units, count)?.replay_with(package, expected, imports)
+                }
+                ClaimInputs::Resolver(ptr) => {
+                    let (entry, lookup, source_ctx) = resolver::source(ptr)?;
+                    sigmal::Compiler::new().replay_resolved(
+                        package,
+                        expected,
+                        entry,
+                        |query, offer| resolver::fetch(lookup, source_ctx, query, offer),
+                        imports,
+                    )
+                }
+            }
+            .map_err(diag)?;
             receiver(ctx, 0, bytes(&[]), bytes(&[]), bytes(&[]), 0, 0);
             Ok(())
         })
@@ -287,15 +353,10 @@ unsafe fn run(
     let provider = match resolver {
         None => None,
         Some(ptr) => {
-            if ptr.is_null() || !ptr.is_aligned() || unit_count != 0 || operation == 4 {
+            if unit_count != 0 || operation == 4 {
                 return Err(invalid("invalid resolver request"));
             }
-            let r = unsafe { &*ptr };
-            let entry = unsafe { text(r.entry_id)? };
-            let lookup = r
-                .lookup
-                .ok_or_else(|| invalid("missing resolver callback"))?;
-            Some(((!entry.is_empty()).then_some(entry), lookup, r.ctx))
+            Some(unsafe { resolver::source(ptr)? })
         }
     };
     let mut binding = sigmal::Export::new("", arity);

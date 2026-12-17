@@ -220,7 +220,37 @@ impl Compiler {
         expected_type: &[u8],
         mut provider: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
-        check::replay::check_package(self, package, expected_type, &mut provider)
+        check::replay::check_package(
+            self,
+            package,
+            expected_type,
+            None,
+            |_, _| Err(ProviderError::Missing),
+            &mut provider,
+        )
+    }
+
+    /// Resolve the requested type from a source snapshot and replay the
+    /// proof with its own digest-pinned imports. The source resolver follows
+    /// [Self::check_with] and the package reader follows [Self::replay_with].
+    /// Offered unit IDs, source bytes and package bytes share one byte limit.
+    pub fn replay_resolved(
+        &self,
+        package: &[u8],
+        expected_type: &[u8],
+        entry_id: Option<&str>,
+        resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        mut imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
+        self.require_empty_table()?;
+        check::replay::check_package(
+            self,
+            package,
+            expected_type,
+            entry_id,
+            resolve,
+            &mut imports,
+        )
     }
 
     /// Check against one caller-supplied snapshot. Leave the unit table empty.
@@ -233,12 +263,17 @@ impl Compiler {
         entry_id: Option<&str>,
         provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
+        self.require_empty_table()?;
+        check::check(self, source, entry_id, provider)
+    }
+
+    fn require_empty_table(&self) -> Result<()> {
         if !self.units.is_empty() {
             return Err(Diagnostic::unsupported(
                 "choose a unit table or a resolver callback",
             ));
         }
-        check::check(self, source, entry_id, provider)
+        Ok(())
     }
 }
 

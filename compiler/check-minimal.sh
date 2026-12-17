@@ -28,6 +28,8 @@ grep -Fxq 'Vector proof replayed' "$image.log"
 grep -Fq 'add i32 %arg0, %arg1' "$image.log"
 grep -Fxq 'Payload sum is 42' "$image.log"
 
+SIGMAL_GUEST_RAM_MIB=16 sh compiler/tests/guest/check-proofs.sh "$image"
+
 # The host can supply another program without rebuilding this image.
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"

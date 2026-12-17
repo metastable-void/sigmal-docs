@@ -10,6 +10,13 @@ A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-w
 printf '.machine.wrapAdd 7\n' | sh compiler/run-guest.sh ir
 ```
 
+The same image can [export a proof and check it on a fresh boot](book/src/design/running-compiler.md#checking-a-proof-across-boots). The second guest gets a claim chosen by the caller.
+
+```sh
+sh compiler/run-guest.sh prove < book/src/examples/closed-identity.sigmal |
+    sh compiler/run-guest.sh replay book/src/examples/identity-claim.sigmal
+```
+
 The [three-unit example](book/src/design/running-compiler.md#supplying-compile-units-at-boot) passes two dependencies with `--unit`. The kernel resolves them on demand through the same Rust interface a host can use with its own storage. Both kernels accept the CLI’s [scalar signatures, callbacks and byte folds](book/src/design/running-compiler.md#choosing-an-export-at-boot).
 
 A [second kernel](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles, links and runs Sigmal code without a filesystem. You can [compile a function in one boot and link it into another program in the next](book/src/design/running-compiler.md#linking-objects-across-boots).

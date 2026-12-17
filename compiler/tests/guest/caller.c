@@ -48,6 +48,14 @@ int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes clai
     return status == SIGMAL_OK && test.calls == 2 && test.equal;
 }
 
+static sigmal_status read_claim(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+                                sigmal_offer offer, void *sink) {
+    if (offset || key.len != 5 || memcmp(key.ptr, "claim", 5)) return SIGMAL_INPUT_MISSING;
+    if (kind == SIGMAL_LOOKUP_TEXT) return offer(sink, key);
+    if (kind == SIGMAL_LOOKUP_READ) return offer(sink, *(const sigmal_bytes *)ctx);
+    return SIGMAL_INPUT_MISSING;
+}
+
 int check_replay(sigmal_bytes package, sigmal_bytes claim, sigmal_bytes client, sigmal_bytes library) {
     struct comparison test = {0};
     int status = sigmal_replay(package, claim, NULL, 0, receive, &test);
@@ -60,8 +68,13 @@ int check_replay(sigmal_bytes package, sigmal_bytes claim, sigmal_bytes client, 
     status = sigmal_replay_with(client, claim, NULL, 0, read_library, &library, receive, &test);
     if (status != SIGMAL_OK || test.calls != 3 || !test.equal)
         return 0;
-    status = sigmal_replay_with(client, claim, NULL, 0, read_library, &package, receive, &test);
-    return status == SIGMAL_PROVIDER_FAILED && test.calls == 4 && test.equal;
+    sigmal_bytes request = {(const uint8_t *)".claim", 6};
+    sigmal_resolver resolver = {{0}, read_claim, &claim};
+    status = sigmal_replay_resolved(client, request, &resolver, read_library, &library, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 4 || !test.equal)
+        return 0;
+    status = sigmal_replay_resolved(client, request, &resolver, read_library, &package, receive, &test);
+    return status == SIGMAL_PROVIDER_FAILED && test.calls == 5 && test.equal;
 }
 
 struct store {

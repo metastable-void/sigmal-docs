@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::{Kernel, resolver};
-use crate::{Diagnostic, ErrorKind, Limits, PackageProvider, ProviderError};
+use crate::{Diagnostic, ErrorKind, PackageProvider, ProviderError};
 use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 
 include!("../../../../book/src/examples/cbor-items.rs");
@@ -33,7 +33,8 @@ pub(super) fn parse(
     bytes: &[u8],
     provider: &mut PackageProvider<'_>,
     kernel: &mut Kernel,
-    limits: Limits,
+    source_bytes: usize,
+    remaining: &mut usize,
 ) -> crate::Result<Joined> {
     kernel.spend(bytes.len())?;
     let input = decode(bytes).map_err(LinkError::from)?;
@@ -47,11 +48,10 @@ pub(super) fn parse(
             import_terms: Vec::new(),
         });
     }
-    let mut remaining = limits.resolver_bytes;
     join(bytes, input, |hash| {
         let chunked = resolver::collect(
-            &mut remaining,
-            limits.source_bytes,
+            remaining,
+            source_bytes,
             false,
             |offer| provider(hash, offer),
             |status| {

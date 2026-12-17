@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use sigmal::ProviderError;
+use sigmal::{Lookup, ProviderError};
 use std::collections::BTreeMap;
 include!("../../../book/src/examples/package-digest.rs");
 
@@ -78,6 +78,86 @@ fn digest_matches_the_book_and_chunk_boundaries_do_not_matter() {
         panic!("closed proof requested an import")
     })
     .unwrap();
+}
+
+#[test]
+fn claim_resolution_and_proof_imports_share_the_input_budget() {
+    let mut compiler = Compiler::new();
+    let exact = b"row".len() + CLAIM.len() + LIBRARY.len();
+    for limit in [exact, exact - 1, exact] {
+        compiler.limits.resolver_bytes = limit;
+        let mut reads = 0;
+        let mut imports = 0;
+        let result = compiler.replay_resolved(
+            CLIENT,
+            b"_ = .claim; .claim",
+            Some("request"),
+            |key, offer| match key {
+                Lookup::Text("claim") => offer(b"row"),
+                Lookup::Read("row") => {
+                    reads += 1;
+                    for chunk in CLAIM.chunks(5) {
+                        offer(chunk)?;
+                    }
+                    Ok(())
+                }
+                _ => panic!("unexpected unit query {key:?}"),
+            },
+            |hash, offer| {
+                assert_eq!(hash, &DIGEST);
+                imports += 1;
+                offer(LIBRARY)
+            },
+        );
+        assert_eq!((reads, imports), (1, 1));
+        if limit == exact {
+            result.unwrap();
+        } else {
+            let err = result.unwrap_err();
+            assert_eq!(err.kind, ErrorKind::Limit);
+            assert_eq!(err.unit.as_deref(), Some("<proof>"));
+        }
+    }
+}
+
+#[test]
+fn an_invalid_claim_stops_before_any_package_lookup() {
+    let mut c = Compiler::new();
+    for (src, kind, unit) in [
+        ("0", ErrorKind::Invalid, "request"),
+        (".absent", ErrorKind::InputMissing, "request"),
+        (".bad", ErrorKind::Invalid, "broken"),
+        (".self", ErrorKind::DependencyCycle, "request"),
+    ] {
+        let err = c
+            .replay_resolved(
+                CLIENT,
+                src.as_bytes(),
+                Some("request"),
+                |key, offer| match key {
+                    Lookup::Text("bad") => offer(b"broken"),
+                    Lookup::Read("broken") => offer(b"="),
+                    Lookup::Text("self") => offer(b"request"),
+                    Lookup::Text("absent") => Err(ProviderError::Missing),
+                    _ => panic!("unexpected unit query {key:?}"),
+                },
+                |_, _| panic!("invalid claim requested an import"),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind, kind);
+        assert_eq!(err.unit.as_deref(), Some(unit));
+    }
+    c.add_unit("claim", CLAIM).unwrap();
+    let err = c
+        .replay_resolved(
+            CLIENT,
+            b".claim",
+            None,
+            |_, _| panic!("cannot mix two snapshots"),
+            |_, _| panic!("cannot mix two snapshots"),
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
 }
 
 #[test]

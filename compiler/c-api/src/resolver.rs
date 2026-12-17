@@ -12,6 +12,21 @@ pub struct Resolver {
     pub ctx: *mut c_void,
 }
 
+type Source<'a> = (Option<&'a str>, Provider, *mut c_void);
+
+// The descriptor and its entry ID remain readable through the request.
+pub(super) unsafe fn source<'a>(ptr: *const Resolver) -> Result<Source<'a>, super::Failure> {
+    if ptr.is_null() || !ptr.is_aligned() {
+        return Err(super::invalid("invalid resolver request"));
+    }
+    let r = unsafe { &*ptr };
+    let entry = unsafe { super::text(r.entry_id)? };
+    let lookup = r
+        .lookup
+        .ok_or_else(|| super::invalid("missing resolver callback"))?;
+    Ok(((!entry.is_empty()).then_some(entry), lookup, r.ctx))
+}
+
 struct Sink<'a> {
     append: &'a mut dyn FnMut(&[u8]) -> ProviderResult,
     invalid: bool,

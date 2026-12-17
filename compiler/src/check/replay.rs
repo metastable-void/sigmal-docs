@@ -14,6 +14,8 @@ pub(crate) fn check_package(
     compiler: &Compiler,
     bytes: &[u8],
     expected: &[u8],
+    entry_id: Option<&str>,
+    mut resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     provider: &mut crate::PackageProvider<'_>,
 ) -> Result<Checked> {
     if bytes.len() > compiler.limits.source_bytes {
@@ -21,12 +23,14 @@ pub(crate) fn check_package(
     }
     let mut kernel = Kernel::new(compiler.limits)?;
     let mut checker = Checker::new(compiler, &mut kernel);
-    let wanted = checker.entry(expected, None)?;
+    checker.inputs.provider = Some(&mut resolve);
+    let wanted = checker.entry(expected, entry_id)?;
+    checker.inputs.provider = None;
     if !matches!(checker.kernel.get(wanted.ty), Node::Sort(_)) {
-        return Err(Diagnostic::new(
-            0..expected.len(),
-            "the requested claim must be a type",
-        ));
+        return Err(Diagnostic {
+            unit: entry_id.map(Into::into),
+            ..Diagnostic::new(0..expected.len(), "the requested claim must be a type")
+        });
     }
     let mut reader = Replay::new(&mut checker);
     let result = reader
@@ -105,7 +109,8 @@ impl<'a, 'b> Replay<'a, 'b> {
             bytes,
             provider,
             self.checker.kernel,
-            self.checker.compiler.limits,
+            self.checker.compiler.limits.source_bytes,
+            &mut self.checker.inputs.remaining,
         )?;
         let package = data.scoped().map_err(|e| Diagnostic::new(0..0, e))?;
         for family in package.families {

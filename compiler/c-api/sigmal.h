@@ -181,6 +181,15 @@ sigmal_status sigmal_build_resolved(const sigmal_request *request,
                                     const sigmal_binding *bindings, size_t count,
                                     sigmal_receiver receiver, void *ctx);
 
+/* Resolve the requested type with a required source resolver under the
+   sigmal_build_resolved lifetime and lookup rules. The entry ID names the
+   request. Follow sigmal_replay_with for the independent package reader and
+   the receiver. Bytes offered by both providers share one input budget. */
+sigmal_status sigmal_replay_resolved(sigmal_bytes package, sigmal_bytes expected,
+                                     const sigmal_resolver *resolver,
+                                     sigmal_read_package read_package, void *provider_ctx,
+                                     sigmal_receiver receiver, void *ctx);
+
 /* Keep the older sigmal_build entry points for a combined result callback.
    sigmal_build_into separates error reporting from artifact delivery. */
 typedef struct sigmal_artifact sigmal_artifact;

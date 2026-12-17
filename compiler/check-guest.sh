@@ -61,11 +61,11 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_replay -u sigmal_replay_with -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
+ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_replay -u sigmal_replay_with -u sigmal_replay_resolved -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
     -u sigmal_link_into -u sigmal_build_into -u sigmal_build_scalars_into -u sigmal_artifact_view -u sigmal_artifact_release \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
-    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_replay --keep-global-symbol=sigmal_replay_with --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
+    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_replay --keep-global-symbol=sigmal_replay_with --keep-global-symbol=sigmal_replay_resolved --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
     --keep-global-symbol=sigmal_build_operations --keep-global-symbol=sigmal_build_resolved \
     --keep-global-symbol=sigmal_link_into --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_build_scalars_into --keep-global-symbol=sigmal_artifact_view \
     --keep-global-symbol=sigmal_artifact_release \
@@ -181,6 +181,7 @@ grep -Fxq 'Entry proofs checked and repeated-index reader returned 42' "$work/lo
 grep -Fxq 'Successor proof checked and independent indices kept Same reachable' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
+SIGMAL_GUEST_RAM_MIB=$ram_mib sh "$guest/check-proofs.sh" "$work/kernel" "$cli"
 # Supply the same source after the kernel has been built. The guest reads
 # its bytes from fw_cfg and sends the linked image over a separate port.
 boot_source=book/src/examples/inspected-field.sigmal

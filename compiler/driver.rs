@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Export options shared by sigmalc and the freestanding test kernels.
+//! Command options shared by sigmalc and the freestanding test kernels.
 //! The host supplies ordered object inputs and keeps its own storage handles.
 extern crate alloc;
 
 use self::alloc::{boxed::Box, vec::Vec};
 use core::error::Error;
 use sigmal::{BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, Scalar, Target};
+
+pub fn digest(text: &str) -> Result<[u8; 32], &'static str> {
+    let error = "expected 64 hex digits for a proof package digest";
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(error);
+    }
+    let mut hash = [0; 32];
+    for (i, b) in hash.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| error)?;
+    }
+    Ok(hash)
+}
 
 fn scalar(name: &str) -> Result<Scalar, &'static str> {
     match name {

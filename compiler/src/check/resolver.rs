@@ -17,7 +17,7 @@ pub(super) struct Inputs<'a> {
     named_entry: bool,
     selected: BTreeMap<Symbol, Rc<str>>,
     completed: BTreeMap<Rc<str>, Item>,
-    remaining: usize,
+    pub(super) remaining: usize,
 }
 
 fn missing(key: &Symbol) -> Diagnostic {

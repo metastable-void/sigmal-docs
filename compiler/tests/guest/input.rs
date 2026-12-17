@@ -11,7 +11,7 @@ use crate::{exit, write};
 use core::arch::asm;
 #[path = "../../driver.rs"]
 mod driver;
-use driver::{Build, Format};
+use driver::{Build, Format, digest};
 use sigmal::{Compiler, Lookup, ProviderError, ProviderResult};
 
 // The only CPU runs with interrupts disabled throughout each transfer.
@@ -34,6 +34,24 @@ fn fail(message: &str) -> ! {
 
 const LIMIT: usize = 4096;
 
+enum Request {
+    Check,
+    Prove,
+    Replay,
+    Emit(Format),
+}
+
+impl Request {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "check" => Self::Check,
+            "prove" => Self::Prove,
+            "replay" => Self::Replay,
+            _ => Self::Emit(Format::parse(name)?),
+        })
+    }
+}
+
 struct Item {
     selector: u16,
     skip: usize,
@@ -46,6 +64,22 @@ impl Item {
         select(self.selector);
         read(dst);
         dst
+    }
+
+    // A binary proof can be larger than its source. Check its size before
+    // allocating or reading any payload bytes from the device.
+    fn package(&self, limit: usize) -> Vec<u8> {
+        if self.size > limit {
+            fail("package byte limit exceeded");
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.size)
+            .unwrap_or_else(|_| fail("cannot allocate boot proof"));
+        bytes.resize(self.size, 0);
+        select(self.selector);
+        read(&mut bytes);
+        bytes
     }
 
     // Only read the key now. An unused dependency can have any payload.
@@ -122,6 +156,8 @@ pub fn run() -> bool {
     // Finish reading the directory before selecting any individual item.
     let mut request = None;
     let mut settings = None;
+    let mut proof = None;
+    let mut packages = Vec::new();
     let mut units = Vec::new();
     let mut objects = BTreeMap::new();
     for _ in 0..entries {
@@ -138,15 +174,24 @@ pub fn run() -> bool {
         };
         match name {
             b"binding" => {
-                settings = Some(item);
+                if settings.replace(item).is_some() {
+                    fail("duplicate boot binding");
+                }
+            }
+            b"proof" => {
+                if proof.replace(item).is_some() {
+                    fail("duplicate boot proof");
+                }
             }
             _ => {
-                if let Some(format) = core::str::from_utf8(name).ok().and_then(Format::parse) {
-                    if request.replace((item, format)).is_some() {
+                if let Some(command) = core::str::from_utf8(name).ok().and_then(Request::parse) {
+                    if request.replace((item, command)).is_some() {
                         fail("multiple boot entries");
                     }
                 } else if name.starts_with(b"unit/") {
                     units.push(item);
+                } else if name.starts_with(b"package/") {
+                    packages.push(item);
                 } else if let Some(slot) = name.strip_prefix(b"object/") {
                     // The firmware directory need not follow link order.
                     let slot = core::str::from_utf8(slot)
@@ -160,25 +205,41 @@ pub fn run() -> bool {
             }
         }
     }
-    let Some((entry, format)) = request else {
+    let Some((entry, command)) = request else {
+        if settings.is_some()
+            || proof.is_some()
+            || !packages.is_empty()
+            || !objects.is_empty()
+            || !units.is_empty()
+        {
+            fail("missing boot entry");
+        }
         return false;
     };
+    if !matches!(command, Request::Replay) && (proof.is_some() || !packages.is_empty()) {
+        fail("unexpected proof input");
+    }
+    // Reject unavailable targets and invalid bindings before reading the source.
     let mut args = [0; LIMIT];
-    let build = match settings {
-        Some(item) => binding(
-            format,
-            item.load(&mut args, "boot binding exceeds 4096 bytes"),
-            !objects.is_empty(),
-        ),
-        None => Build::parse(
-            format,
-            "apply",
-            "1",
-            &[],
-            !objects.is_empty(),
-            "invalid boot export binding",
-        )
-        .unwrap_or_else(|error| fail(&error.to_string())),
+    let build = match command {
+        Request::Emit(format) => Some(match settings {
+            Some(item) => binding(
+                format,
+                item.load(&mut args, "boot binding exceeds 4096 bytes"),
+                !objects.is_empty(),
+            ),
+            None => Build::parse(
+                format,
+                "apply",
+                "1",
+                &[],
+                !objects.is_empty(),
+                "invalid boot export binding",
+            )
+            .unwrap_or_else(|error| fail(&error.to_string())),
+        }),
+        _ if settings.is_some() || !objects.is_empty() => fail("unexpected export input"),
+        _ => None,
     };
     let mut index = BTreeMap::new();
     for item in units {
@@ -192,27 +253,55 @@ pub fn run() -> bool {
     }
     let mut root = [0; LIMIT];
     let source = entry.load(&mut root, "boot source exceeds 4096 bytes");
-    let result = Compiler::new()
-        .check_with(source, None, |query, offer| match query {
-            Lookup::Text(key) if index.contains_key(key) => offer(key.as_bytes()),
-            Lookup::Read(id) => {
-                let item = &index[id];
-                if item.size > LIMIT {
-                    write(0xe9, id.as_bytes());
-                    fail(": boot source exceeds 4096 bytes");
-                }
-                item.send(offer)
+    let compiler = Compiler::new();
+    let resolve = |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| match query {
+        Lookup::Text(key) if index.contains_key(key) => offer(key.as_bytes()),
+        Lookup::Read(id) => {
+            let item = &index[id];
+            if item.size > LIMIT {
+                write(0xe9, id.as_bytes());
+                fail(": boot source exceeds 4096 bytes");
             }
-            _ => Err(ProviderError::Missing),
-        })
-        .and_then(|unit| {
-            let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
-            // The boot host selects trusted toolchain outputs for the link.
-            unsafe { build.emit(&unit, &inputs, |item, offer| item.send(offer)) }
-        });
-    match result {
-        Ok(bytes) => write(0x580, &bytes),
-        Err(error) => fail(&error.to_string()),
+            item.send(offer)
+        }
+        _ => Err(ProviderError::Missing),
+    };
+    if matches!(command, Request::Replay) {
+        let proof = proof.unwrap_or_else(|| fail("missing boot proof"));
+        let bytes = proof.package(compiler.limits.source_bytes);
+        let mut imports = BTreeMap::new();
+        for package in packages {
+            let (key, item) = package.named();
+            let hash = digest(&key).unwrap_or_else(|error| fail(error));
+            if imports.insert(hash, item).is_some() {
+                fail("duplicate proof package digest");
+            }
+        }
+        compiler
+            .replay_resolved(&bytes, source, None, resolve, |hash, offer| {
+                imports.get(hash).ok_or(ProviderError::Missing)?.send(offer)
+            })
+            .unwrap_or_else(|error| fail(&error.to_string()));
+        write(0x580, b"ok");
+        return true;
+    }
+
+    let unit = compiler
+        .check_with(source, None, resolve)
+        .unwrap_or_else(|error| fail(&error.to_string()));
+    if let Some(build) = build {
+        let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
+        // The boot host selects trusted toolchain outputs for the link.
+        let bytes = unsafe { build.emit(&unit, &inputs, |item, offer| item.send(offer)) }
+            .unwrap_or_else(|error| fail(&error.to_string()));
+        write(0x580, &bytes);
+    } else if matches!(command, Request::Prove) {
+        let proof = unit
+            .into_proof_package()
+            .unwrap_or_else(|error| fail(&error.to_string()));
+        write(0x580, &proof);
+    } else {
+        write(0x580, b"ok");
     }
     true
 }

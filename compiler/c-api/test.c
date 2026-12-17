@@ -496,6 +496,27 @@ int main(void) {
     assert(r.called == 3 && r.start == 0 && r.end == client.len);
     assert(sigmal_replay_with(client, claim, NULL, 0, provide_package, &reads, NULL, &r) == SIGMAL_REQUEST_FAILED);
     assert(reads == 1 && r.called == 3);
+    struct row wanted = { SIGMAL_LOOKUP_TEXT, B("claim"), claim, 0, SIGMAL_OK, 0 };
+    sigmal_resolver request = { B("root"), lookup, &wanted };
+    assert(sigmal_replay_resolved(client, B(".claim"), &request, provide_package, &reads,
+                                  receive, &r) == SIGMAL_OK);
+    assert(r.called == 4 && !r.output_len && wanted.reads == 1 && reads == 2);
+    assert(sigmal_replay_resolved(package, B(".claim"), &request, NULL, NULL,
+                                  receive, &r) == SIGMAL_OK);
+    wanted.source = B("=");
+    assert(sigmal_replay_resolved(client, B(".claim"), &request, provide_package, &reads,
+                                  receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 6 && r.named_unit && wanted.reads == 3 && reads == 2);
+    assert(sigmal_replay_resolved(client, claim, NULL, provide_package, &reads,
+                                  receive, &r) == SIGMAL_REQUEST_FAILED);
+    request.lookup = NULL;
+    assert(sigmal_replay_resolved(client, claim, &request, provide_package, &reads,
+                                  receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 8 && reads == 2);
+    request = (sigmal_resolver){ B("test"), lookup, &wanted };
+    assert(sigmal_replay_resolved(client, B("0"), &request, provide_package, &reads,
+                                  receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 9 && r.named_unit && r.start == 0 && r.end == 1 && reads == 2);
     r = (result){0};
     sigmal_request proof = {0};
     proof.operation = SIGMAL_PROVE;

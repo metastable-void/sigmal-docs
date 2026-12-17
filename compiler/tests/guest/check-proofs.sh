@@ -1,0 +1,83 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+# Each request boots the same image with fresh compiler state.
+set -eu
+kernel=${1:?kernel path required}
+examples=book/src/examples
+work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-proof.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+reject() {
+    message=$1
+    shift
+    if sh compiler/run-guest.sh "$@" > "$work/out" 2> "$work/err"; then
+        echo "unexpected success for $*" >&2
+        exit 1
+    fi
+    test ! -s "$work/out"
+    grep -Fq "$message" "$work/err" || { cat "$work/err" >&2; exit 1; }
+}
+
+claim=$examples/identity-claim.sigmal
+theorem=$examples/closed-identity.sigmal
+printf '.claim' > "$work/request"
+printf '.theorem' > "$work/entry"
+sh compiler/run-guest.sh check "$kernel" < /dev/null > "$work/out"
+test ! -s "$work/out"
+sh compiler/run-guest.sh check "$kernel" --unit "theorem=$theorem" < "$work/entry" > "$work/out"
+test ! -s "$work/out"
+reject 'missing compile unit' check "$kernel" < "$work/entry"
+reject 'missing compile unit' prove "$kernel" < "$work/entry"
+sh compiler/run-guest.sh prove "$kernel" --unit "theorem=$theorem" < "$work/entry" > "$work/proof"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$theorem" > "$work/host"
+    cmp "$work/proof" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$claim" "$kernel" < "$work/proof" > "$work/out"
+test ! -s "$work/out"
+printf '$ { 0 }' > "$work/wrong"
+reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
+reject 'truncated input' replay "$claim" "$kernel" < /dev/null
+
+# The same signature can describe a different function. Replay must
+# resolve the caller's copy before comparing the two claims.
+copy=$examples/captured-list.sigmal
+law=$examples/captured-list-law-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "copy=$copy" < "$examples/captured-list-law.sigmal" > "$work/law"
+sh compiler/run-guest.sh replay "$law" "$kernel" --unit "copy=$copy" < "$work/law"
+sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$work/drop"
+reject 'proof claim differs' replay "$law" "$kernel" --unit "copy=$work/drop" < "$work/law"
+
+# A digest selects a proof dependency. Only the claim uses source names.
+digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
+client=$examples/identity-client.cbor
+library=$digest=$examples/identity-library.cbor
+sh compiler/run-guest.sh replay "$work/request" "$kernel" --unit "claim=$claim" \
+    --package "$library" < "$client" > "$work/out"
+test ! -s "$work/out"
+reject 'missing proof import' replay "$claim" "$kernel" --unit "$library" < "$client"
+reject 'digest differs' replay "$claim" "$kernel" --package "$digest=$work/proof" < "$client"
+reject 'duplicate proof package digest' replay "$claim" "$kernel" \
+    --package "$library" --package "$library" < "$client"
+reject 'expected 64 hex digits' replay "$claim" "$kernel" --package "ab=$claim" < "$client"
+
+# One field name appears in both the claim and the evidence. The binary
+# package is larger than the source buffer, even though both units fit.
+key=$(printf 'k%03000d' 0)
+printf 'V = #{ Off; On; }; &{ %s = V.On; }' "$key" | \
+    sh compiler/run-guest.sh prove "$kernel" > "$work/large"
+test "$(wc -c < "$work/large")" -gt 4096
+printf 'V = #{ Off; On; }; &{ %s : V; }' "$key" > "$work/claim"
+sh compiler/run-guest.sh replay "$work/claim" "$kernel" < "$work/large"
+printf '%4097s' '.claim' > "$work/oversize"
+reject 'boot source exceeds 4096 bytes' replay "$work/oversize" "$kernel" < "$work/proof"
+# A closed proof never requests this import. The same bytes fail as a
+# required import and as a root, before the checker decodes that package.
+dd if=/dev/zero bs=1024 count=1024 > "$work/oversize" 2>/dev/null
+printf 'x' >> "$work/oversize"
+sh compiler/run-guest.sh replay "$claim" "$kernel" --package "$digest=$work/oversize" < "$work/proof"
+reject 'resolver input byte limit exceeded' replay "$claim" "$kernel" \
+    --package "$digest=$work/oversize" < "$client"
+reject 'package byte limit exceeded' replay "$claim" "$kernel" < "$work/oversize"
+echo 'Checked source, exported evidence and replayed closed and imported proofs across boots.'

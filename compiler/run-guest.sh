@@ -1,10 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-# Boot an entry on stdin with optional source units and trusted objects.
+# Supply a source unit or a binary proof package on stdin.
 set -eu
 
 usage() {
-    echo 'usage: sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
+    echo 'usage: sh compiler/run-guest.sh check|prove [kernel] [--unit KEY=PATH]...
+       sh compiler/run-guest.sh replay EXPECTED.sigmal [kernel] [--unit KEY=PATH]... [--package SHA256=PATH]...
+       sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
         [--object KEY=PATH]... [--max-link-bytes N]
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
@@ -14,7 +16,11 @@ Only supply relocatable objects from trusted toolchains on final links.' >&2
 
 root=${CARGO_TARGET_DIR:-target}
 bare=x86_64-unknown-none/release
+checking=no
 case ${1-} in
+    check|prove|replay) checking=yes
+        ram=16
+        image=$root/minimal/$bare/sigmal-kernel ;;
     ir|wasm32-ir|x86_64-ir)
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
@@ -31,17 +37,24 @@ shift
 symbol=apply
 arity=1
 import=
-# A lone positional argument still selects a previously built kernel.
-case ${1-} in
-    --*|'') ;;
-    *) case ${2-} in
+if [ "$format" = replay ]; then
+    case ${1-} in --*|'') usage ;; esac
+    claim=$1
+    shift
+elif [ "$checking" = no ]; then
+    # A lone positional argument still selects a previously built kernel.
+    case ${1-} in
         --*|'') ;;
-        *) symbol=$1; arity=$2; shift 2 ;;
-    esac ;;
-esac
+        *) case ${2-} in
+            --*|'') ;;
+            *) symbol=$1; arity=$2; shift 2 ;;
+        esac ;;
+    esac
+fi
 case ${1-} in
     --*|'') ;;
-    *) image=$1; shift ;;
+    *) image=$1; shift
+       if [ "$checking" = yes ]; then ram=${SIGMAL_GUEST_RAM_MIB-16}; fi ;;
 esac
 case $image in /*) ;; *) image=$PWD/$image ;; esac
 if [ ! -r "$image" ]; then
@@ -69,11 +82,14 @@ while [ "$left" -gt 0 ]; do
     shift 2
     left=$((left - 2))
     case $option in
+        --package) [ "$format" = replay ] || usage; kind=package ;;
         --import-u32)
+            [ "$checking" = no ] || usage
             [ -z "$import" ] && [ -n "$value" ] || usage
             import=$value
             continue ;;
         --call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes)
+            [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
         --unit) kind=unit ;;
@@ -98,12 +114,21 @@ while [ "$left" -gt 0 ]; do
     set -- "$@" -fw_cfg "name=opt/sigmal/$kind/$slot,file=input$slot"
 done
 
-printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"
-cat "$work/options" >> "$work/binding"
-copy_source > "$work/source"
-if [ ! -s "$work/source" ]; then
-    echo 'empty boot source' >&2
-    exit 1
+if [ "$format" = replay ]; then
+    copy_source < "$claim" > "$work/source"
+    cat > "$work/proof"
+    set -- "$@" -fw_cfg name=opt/sigmal/proof,file=proof
+else
+    copy_source > "$work/source"
+fi
+if [ "$checking" = no ]; then
+    printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"
+    cat "$work/options" >> "$work/binding"
+    set -- "$@" -fw_cfg name=opt/sigmal/binding,file=binding
+    if [ ! -s "$work/source" ]; then
+        echo 'empty boot source' >&2
+        exit 1
+    fi
 fi
 status=0
 (
@@ -111,7 +136,6 @@ status=0
     CDPATH='' cd "$work" || exit 1
     timeout 60 qemu-system-x86_64 -accel tcg -cpu qemu64 -m "${ram}M" -smp 1 \
         -nodefaults -nic none -display none -no-reboot -kernel "$image" \
-        -fw_cfg name=opt/sigmal/binding,file=binding \
         -fw_cfg "name=opt/sigmal/$format,file=source" "$@" \
         -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:log \
         -chardev file,id=result,path=output -device isa-debugcon,iobase=0x580,chardev=result
@@ -121,4 +145,12 @@ if [ "$status" -ne 85 ] || [ ! -s "$work/output" ]; then
     echo "guest compilation failed (QEMU status $status)" >&2
     exit 1
 fi
-cat "$work/output"
+case $format in
+    check|replay)
+        # The built-in tests also exit 85. Require an explicit reply.
+        if ! printf 'ok' | cmp -s - "$work/output"; then
+            echo 'missing guest acknowledgment' >&2
+            exit 1
+        fi ;;
+    *) cat "$work/output" ;;
+esac
