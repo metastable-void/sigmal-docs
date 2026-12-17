@@ -189,6 +189,10 @@ for format in wasm32 x86_64; do
     sh compiler/run-guest.sh "$format" "$work/kernel" < "$boot_source" > "$work/apply.$format"
     "$cli" "$format" apply 1 < "$boot_source" > "$work/reference"
     cmp "$work/reference" "$work/apply.$format"
+    sh compiler/run-guest.sh "$format" "$work/kernel" --unit gcd=book/src/examples/bounded-euclid.sigmal \
+        --unit naturals=book/src/examples/naturals.sigmal \
+        < book/src/examples/counted-add.sigmal > "$work/units.$format"
+    cmp "$work/reference" "$work/units.$format"
 done
 if [ "$selected" != x86_64 ]; then
     result=$(wasm-interp "$work/apply.wasm32" -r apply -a i32:40)
@@ -201,7 +205,7 @@ if printf '42\n' | sh compiler/run-guest.sh "$format" "$work/kernel" > "$work/ba
 fi
 test ! -s "$work/bad"
 grep -Fq 'export expects more parameters' "$work/rejected"
-echo 'Boot source matched the static CLI and an invalid export produced no bytes.'
+echo 'Single and multi-unit boot sources matched the static CLI and an invalid export produced no bytes.'
 
 save_kernel() {
     image=$target_dir/$bare/release/sigmal-kernel

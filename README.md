@@ -10,6 +10,8 @@ A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-w
 printf '.machine.wrapAdd 7\n' | sh compiler/run-guest.sh ir
 ```
 
+The [three-unit example](book/src/design/running-compiler.md#supplying-compile-units-at-boot) passes two dependencies with `--unit`. The kernel resolves them on demand through the same Rust interface a host can use with its own storage.
+
 A [second kernel](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles, links and runs Sigmal code without a filesystem. One example [sums a byte range before and after a write](book/src/design/running-compiler.md#folding-a-range-before-and-after-a-store) to show how a store through one pointer affects reads through another. Another [computes a CRC-32 across buffers](book/src/design/running-compiler.md#updating-a-crc-32-across-buffers) by [folding over borrowed bytes](book/src/design/running-compiler.md#folding-a-borrowed-byte-slice). A [word decoder](book/src/design/running-compiler.md#reading-a-word-in-either-byte-order) reads either byte order and reports errors to Rust.
 
 On x86-64 Linux, the static CLI has no shared dependencies. The dynamic CLI uses [musl libc](book/src/design/running-compiler.md#building-the-compiler-for-musl) or [glibc and its ELF loader](book/src/design/running-compiler.md#building-the-compiler-for-glibc). Use the [Cargo features](book/src/design/running-compiler.md#choosing-an-output-target) `llvm-wasm` or `llvm-x86` to embed one code generator and its linker. `llvm` includes both.

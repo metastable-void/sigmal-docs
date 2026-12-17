@@ -32,20 +32,39 @@ grep -Fxq 'Payload sum is 42' "$image.log"
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"
 grep -Fq 'add i32 1, %arg0' "$image.ll"
+sh compiler/run-guest.sh ir --unit naturals=book/src/examples/naturals.sigmal \
+    --unit gcd=book/src/examples/bounded-euclid.sigmal \
+    < book/src/examples/counted-add.sigmal > "$image.units.ll"
+cmp "$image.ll" "$image.units.ll"
 sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll"
 grep -Fq 'add i32 2, %arg0' "$image.ll"
 sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal > "$image.partial.ll"
 cmp "$image.ll" "$image.partial.ll"
 printf '%4096s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.ll"
 grep -Fq 'add i32 7, %arg0' "$image.ll"
-if printf '%4097s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.bad" 2> "$image.error"; then
-    exit 1
-fi
-test ! -s "$image.bad"
-grep -Fq 'boot source exceeds 4096 bytes' "$image.error"
-if printf 'missing' | sh compiler/run-guest.sh ir > "$image.bad" 2> "$image.error"; then
-    exit 1
-fi
-test ! -s "$image.bad"
-grep -Fq 'unbound name "missing"' "$image.error"
-echo 'Boot source compiled at the size limit. Oversized and invalid input returned no IR.'
+reject_boot() {
+    expected=$1
+    shift
+    if sh compiler/run-guest.sh ir "$@" > "$image.bad" 2> "$image.error"; then
+        exit 1
+    fi
+    test ! -s "$image.bad"
+    grep -Fq "$expected" "$image.error" || { cat "$image.error" >&2; exit 1; }
+}
+
+printf '%4096s' '.machine.wrapAdd 7' > "$image.unit"
+printf '%4097s' '.machine.wrapAdd 7' > "$image.big"
+# An empty unit is valid. The resolver must leave the oversized one unread.
+printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | sh compiler/run-guest.sh ir --unit empty=/dev/null \
+    --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
+cmp "$image.ll" "$image.units.ll"
+reject_boot 'boot source exceeds 4096 bytes' < "$image.big"
+printf '.big' | reject_boot 'big: boot source exceeds 4096 bytes' --unit "big=$image.big"
+printf 'missing' | reject_boot 'unbound name "missing"'
+printf '.b' > "$image.unit"
+printf '.a' | reject_boot 'a:1..2: missing compile unit "b"' --unit "a=$image.unit"
+printf '.a' > "$image.other"
+printf '.a' | reject_boot 'dependency cycle: a -> b -> a' --unit "a=$image.unit" --unit "b=$image.other"
+printf '.a' | reject_boot 'duplicate resolver key' --unit "a=$image.unit" --unit "a=$image.other"
+printf '.a' | reject_boot 'reserved resolver key' --unit "std=$image.unit"
+echo 'Boot units resolved on demand. Invalid requests and cycles returned no IR.'
