@@ -801,6 +801,8 @@ fn check_index_distinguishes_positions_from_split_points() {
         (3, 2),
         (256, 255),
         (256, 256),
+        (2048, 2047),
+        (2048, 2048),
     ] {
         let src = format!(
             "^ .std.core.checkIndex {bound} {requested} {{
@@ -811,6 +813,15 @@ fn check_index_distinguishes_positions_from_split_points() {
         let got = c.check(src.as_bytes()).unwrap().as_nat();
         assert_eq!(got, Some(requested.min(bound)), "{src}");
     }
+    for (requested, valid) in [(4095, 1), (4096, 0)] {
+        let src = format!("^ .std.core.checkIndex 4096 {requested} {{ Ok(_) => 1; Err(_) => 0; }}");
+        assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(valid));
+    }
+    c.limits.nodes = 32_768;
+    assert_eq!(
+        c.check(b".std.core.checkIndex 2048 2047").unwrap_err().kind,
+        ErrorKind::Limit
+    );
     reject(&PROOF.replace("Fin.First n", "Fin.First (Nat.S n)"));
     reject(&PROOF.replace("Fin.Next n i", "Fin.First n"));
     reject(&PROOF.replace("(miss 0) =", "(miss 1) ="));

@@ -398,6 +398,23 @@ impl Kernel {
             || matches!(self.get(key), Node::Var) && self.free[term].binary_search(&key).is_err()
     }
 
+    // A variable substitution cannot change a closed subtree. The emitter
+    // can also replace whole expressions, even inside a closed term.
+    fn can_skip_substitution(&mut self, term: Id, map: &Substitution) -> Result<bool> {
+        let Some((&first, _)) = map.first_key_value() else {
+            return Ok(true);
+        };
+        if term < first {
+            return Ok(true);
+        }
+        if !self.free[term].is_empty() {
+            return Ok(false);
+        }
+        // The visit already paid for the first key.
+        self.spend(map.len() - 1)?;
+        Ok(map.keys().all(|&key| self.unaffected(term, key)))
+    }
+
     // A dependent field can hold a large subtree independent of its siblings.
     // Drop their substitutions before descending into the next row or arrow.
     // Emission can replace a whole expression, so keep non-variable keys.
@@ -820,9 +837,7 @@ impl Kernel {
                 v
             } else if let Some(v) = self.cached(term, &map, memo)? {
                 v
-            } else if self.gcd == Some(term)
-                || map.first_key_value().is_none_or(|(&min, _)| term < min)
-            {
+            } else if self.gcd == Some(term) || self.can_skip_substitution(term, &map)? {
                 term
             } else {
                 match *self.get(term) {
@@ -1632,6 +1647,50 @@ mod tests {
         k.remaining = 20_000;
         let e = k.replace(renamed, y, yes, 0).unwrap_err();
         assert_eq!(e.message, "checking step limit exceeded");
+        Ok(())
+    }
+
+    #[test]
+    fn substitution_skips_a_closed_operand_and_charges_for_extra_keys() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let one = k.natural(Nat::Small(1))?;
+        let mut chain = one;
+        for _ in 0..4096 {
+            chain = k.put(Node::Record(alloc::vec![("child".into(), chain)]))?;
+        }
+        let pair = k.put(Node::Record(alloc::vec![
+            ("first".into(), chain),
+            ("second".into(), x)
+        ]))?;
+        let before = k.terms.len();
+        let result = k.replace(pair, x, one, 0)?;
+        assert_eq!(k.project(result, &"first".into())?, chain);
+        assert_eq!(k.project(result, &"second".into())?, one);
+        assert_eq!(k.terms.len(), before + 1);
+
+        let map = BTreeMap::from([(x, one), (y, one)]);
+        k.remaining = 2;
+        assert_eq!(k.rewrite(chain, &map, 0)?, chain);
+        assert_eq!(k.remaining, 0);
+        k.remaining = 1;
+        assert_eq!(
+            k.rewrite(chain, &map, 0).unwrap_err().kind,
+            crate::ErrorKind::Limit
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_record_can_contain_a_whole_expression_to_replace() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let seven = k.natural(Nat::Small(7))?;
+        let record = k.put(Node::Record(alloc::vec![("value".into(), seven)]))?;
+        let map = BTreeMap::from([(x, ZERO), (seven, ZERO)]);
+        let result = k.rewrite(record, &map, 0)?;
+        assert_eq!(k.project(result, &"value".into())?, ZERO);
         Ok(())
     }
 

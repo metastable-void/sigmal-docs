@@ -27,12 +27,17 @@ lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) 
 Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
 checkIndex = \ (n : Nat) -> Nat -> Index n = ^ n {
     Zero => \ (_ : Nat) -> Index 0 = Result.Err (Fin 0) BoundsError BoundsError.OutOfBounds;
-    S(k) => \ (requested : Nat) -> Index (S k) = ^ requested {
-        Zero => Result.Ok (Fin (S k)) BoundsError (Fin.First k);
-        S(j) => ^ checkIndex k j {
-            Ok(i) => Result.Ok (Fin (S k)) BoundsError (Fin.Next k i);
-            Err(e) => Result.Err (Fin (S k)) BoundsError e;
-        };
+    S(k) => {
+        Here = Fin (S k);
+        ok = Result.Ok Here BoundsError;
+        err = Result.Err Here BoundsError;
+        \ (requested : Nat) -> Result Here BoundsError = ^ requested {
+            Zero => ok (Fin.First k);
+            S(j) => ^ checkIndex k j {
+                Ok(i) => ok (Fin.Next k i);
+                Err(e) => err e;
+            };
+        }
     };
 };
 

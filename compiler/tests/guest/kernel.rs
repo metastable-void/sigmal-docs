@@ -102,6 +102,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     let units: &[(&str, &[u8])] = &[
         ("vector", example!("vector-family")),
         ("lookupWord", example!("vector-lookup-word")),
+        ("laws", example!("vector-lookup-proof")),
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
         ("transfer", example!("port-transfer")),
@@ -168,7 +169,12 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     if Target::Wasm32.require_backend().is_ok() {
         write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
     }
-    compiler.check(example!("vector-lookup-proof")).unwrap();
+    let position = compiler
+        .check(b"^ .std.core.checkIndex 2048 2047 { Ok(i) => .laws.rank 2048 i; Err(_) => 0; }")
+        .unwrap();
+    assert_eq!(position.as_nat(), Some(2047));
+    drop(position);
+    write(0xe9, b"Verified position 2047 at bound 2048\n");
     let read_at = compiler.check(example!("vector-read-word")).unwrap();
     if Target::X86_64.require_backend().is_ok() {
         let image = read_at.link("readWordAt", 4, Target::X86_64).unwrap();

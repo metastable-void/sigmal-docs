@@ -227,7 +227,24 @@ The [proof unit](../examples/vector-lookup-proof.sigmal) above checks three equa
 
 Two induction proofs use those equations. For every `i : Fin n`, `inBounds` proves that checking its numeric position `rank n i` returns `Ok i`. For every natural number `extra`, `outOfRange` proves that checking `extra + n` at bound `n` gives the bounds error. Taking `extra = 0` covers the first invalid position.
 
-A check can also run out of resources. The prototype builds the recursive answers up to the supplied bound and represents a successful position as a chain of constructors. For example, checking `checkIndex 2048 2047` can exhaust the default term budget. A limit diagnostic leaves the computation unfinished. Only a completed `Err` reports an invalid position.
+You can check a particular result by asking the compiler to accept a proof by reflexivity. This example recovers the last position in a vector of length 2,048. It needs only the bound, so you can run it without constructing a vector.
+
+```sh
+target/release/sigmalc check --unit laws=book/src/examples/vector-lookup-proof.sigmal <<'SIGMAL'
+&{ Nat; checkIndex; } = .std.core;
+Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+position = ^ checkIndex 2048 2047 {
+    Ok(i) => .laws.rank 2048 i;
+    Err(_) => 0;
+};
+proof : Eq position 2047 = Eq.Refl 2047;
+proof
+SIGMAL
+```
+
+The command succeeds silently. Change the request to `2046` and the proof fails because the position differs. Request `2048` and the proof fails because the error arm returns zero.
+
+The prototype builds recursive answers up to the bound. At each step the two result constructors share the same `Fin` type. The checker can reuse that type once it has substituted the bound. With the default limits it can distinguish `Ok` from `Err` at bound 4,096 for requests 4,095 and 4,096. Computing the rank of the successful position also requires walking its chain of constructors. That extra work can exhaust the term budget. A limit diagnostic leaves the check unfinished. Only a completed `Err` reports an invalid position.
 
 The [word adapter](../examples/vector-read-word.sigmal) takes an unsigned index, two table entries and a fallback. It preserves 0 and 1 and sends every other index to the first invalid position, 2. This works because the table has exactly two elements and the error carries no index. For `readWordAt 1 17 42 99` the result is 42. Both `readWordAt 2 17 42 99` and `readWordAt 4294967295 17 42 99` return 99.
 
@@ -1616,7 +1633,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
+The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps, [proves equality of two trees](#comparing-shared-records-by-key) of the same depth and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request.
 
@@ -1727,7 +1744,7 @@ These limits describe this implementation. The [language specification](index.md
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
-`Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. Each visit still costs a step, even when it can reuse a result. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
+`Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. A substitution for variables can skip a subtree with no free variables. When the emitter replaces an entire expression, the checker must still look for that expression inside the subtree. Each visit costs a step even when the checker can reuse a result. Testing additional substitution keys to skip a closed subtree costs one step per additional key. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 
 The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It computes each child’s answer even when a branch ignores that answer. A large input can therefore exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
 

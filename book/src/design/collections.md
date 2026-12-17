@@ -63,7 +63,7 @@ A caller with `requested : Nat` can check it before indexing. In this example `c
 The [reference implementation](running-compiler.md#checking-a-position-before-lookup) recurses on the bound. Every branch returns a function of the requested position. Here `S` names `Nat.S`.
 
 ```sigmal
-{{#include ../examples/vector-lookup.sigmal:27:37}}
+{{#include ../examples/vector-lookup.sigmal:27:42}}
 ```
 
 The [Sigmal proofs](../examples/vector-lookup-proof.sigmal) count the `Next` constructors in a position to recover its numeric value. Induction on the position shows that checking this number returns the original position. A second induction, on the bound, shows that a request at or beyond the end gives `Err BoundsError.OutOfBounds`. [Check both proofs](running-compiler.md#checking-a-position-before-lookup)
