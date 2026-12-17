@@ -167,6 +167,11 @@ fn qualified_operations_can_fill_an_inferred_parameter() {
         (compare, ".machine.ltWord"),
         ("U8 -> U32", ".machine.widen"),
         (".std.core.Nat -> .std.core.Sym", ".std.core.NatSym"),
+        (".std.core.Text -> .std.core.Sym", ".std.core.TextSym"),
+        (
+            ".std.core.ByteString -> .std.core.Sym",
+            ".std.core.BytesSym",
+        ),
     ] {
         check(ty, value).unwrap();
     }

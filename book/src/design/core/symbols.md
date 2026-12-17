@@ -1,6 +1,6 @@
 # Symbols and static keys
 
-`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry. The versioned profile must identify this carrier before a library declaration uses a `Sym` as its brand. The prelude re-exports that carrier. Checking the carrier itself remains a [bootstrap question](index.md#the-primitive-signature-of-the-first-profile). [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
+`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry. The versioned profile must identify this carrier before a library declaration uses a `Sym` as its brand. The prelude re-exports that carrier. The [Rust prototype](#how-the-rust-compiler-builds-symbols) checks the carrier in a context with an abstract site type. The [full profile](index.md#the-primitive-signature-of-the-first-profile) still needs a joint check from the empty context. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
 
 In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. A [generic selector](index.md#generic-projection-keys) must justify the requested field in its signature and body. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
 
@@ -108,6 +108,20 @@ The [reader](../../examples/FirstLabels.agda) works on constructor forms after n
 The same sequence can supply text or bytes. Write `C 256 E` for the sequence whose only count is 256. Reading it as text gives U+0100. Reading it as bytes fails because an octet can hold at most 255. For every finite sequence, the proof checks that reading its constructor term gives the same result as validating the counts directly. Conversely, re-encoding an accepted text or byte sequence recovers the entire constructor term, including the positions of its references.
 
 These two families illustrate one possible dependency order. The proof uses the [model above](#a-natural-number-inside-a-symbol) for the public text constructor.
+
+### How the Rust compiler builds symbols
+
+Suppose a unit declares `k = @{};` before it opens the prelude. To type `k`, the compiler needs `Sym`. It checks the following [definitions](../../examples/symbol-profile.sigmal) in a private scope with one input, `Site : $ { 0 }`. The labels are closed text keys.
+
+```sigmal
+{{#include ../../examples/symbol-profile.sigmal}}
+```
+
+For each introduction the checker adds a fresh parameter `a : Site`. The value of `k` is `Key.L a`. Forwarding `k` through another unit preserves `a`. A second introduction gets a separate parameter `b`, so `Key.L b` cannot select a field named by `k`. The checker has no proof that `a` and `b` differ inside the theory. An empty match on an assumed equality between those two keys therefore fails coverage.
+
+Once the public carriers are available, the checker loads [three functions](../../examples/symbol-adapters.sigmal) into the prelude. `NatSym` counts successors, `TextSym` reads the number of each validated scalar and `BytesSym` counts the steps in each `Fin 256`. A literal can take a shortcut to the same constructor term. The [compiler examples](../running-compiler.md#checking-string-and-symbol-values) use these terms as indices.
+
+The private `Codes` type can represent a sequence containing 256. That count is valid in a text key and invalid in a byte key. Only the public adapters and site introductions are available to source programs. The key reader also checks the scalar or octet range before accepting a concrete key. The [Agda experiment](#keeping-invalid-payloads-out-of-keys) puts the bounds in the payload types.
 
 ### Checking a symbol family before linking
 

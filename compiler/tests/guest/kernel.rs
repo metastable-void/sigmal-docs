@@ -203,6 +203,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             .kind,
         sigmal::ErrorKind::Invalid
     );
+    compiler.check(example!("symbol-proof")).unwrap();
+    let keyed = compiler.check(example!("symbol-choice")).unwrap();
     let text = compiler.check(example!("text-choice")).unwrap();
     compiler.check(example!("c-string-proof")).unwrap();
     let decoded = compiler.check(example!("c-string-choice")).unwrap();
@@ -214,6 +216,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         let image = decoded.link("chooseByte", 1, target).unwrap();
         assert_eq!(image, choose.link("chooseByte", 1, target).unwrap());
         assert_eq!(image, text.link("chooseByte", 1, target).unwrap());
+        assert_eq!(image, keyed.link("chooseByte", 1, target).unwrap());
         if target == Target::X86_64 {
             unsafe { native::choose_byte(&image) };
             write(0x562, &image);
@@ -221,6 +224,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             write(0x563, &image);
         }
     }
+    write(0xe9, b"Symbol indices checked and chooseByte matched\n");
     write(0xe9, b"Text scalars checked and chooseByte matched\n");
     write(0xe9, b"Byte string proofs checked and chooseByte linked\n");
     write(

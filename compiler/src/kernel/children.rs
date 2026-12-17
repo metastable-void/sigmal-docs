@@ -153,6 +153,10 @@ impl Reduction {
             let start = self.values.len();
             match task {
                 Task::Visit(Children::Leaf(Item { value, ty })) => {
+                    if let Some(result) = k.convert_count(&self.elim, value)? {
+                        self.values.push(result);
+                        continue;
+                    }
                     // Recursion visits every predecessor. Reject an impossible
                     // budget before expanding a compact integer into frames.
                     if let Node::Natural(n) = k.get(value) {

@@ -842,6 +842,15 @@ EOF
 
 Replace `\u{e9}` with `e\u{301}` and the proof fails. Those two scalars differ from the single scalar in `key`. The compiler also keeps the symbol constructors distinct. For example, `TextSym "A"`, `NatSym 65` and `BytesSym b"A"` give three keys. [Symbol identity](core/symbols.md#text-derived-symbol-identity)
 
+The compiler checks the [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) from embedded Sigmal source. In the [proof example](../examples/symbol-proof.sigmal), `NatSym n` and `TextSym s` have different constructor tags even while `n` and `s` are unknown. An empty match on their assumed equality checks. Replace `TextSym s` with `NatSym 0` and the checker requires a `Refl` arm because `n` could be zero.
+
+The [selection example](../examples/symbol-choice.sigmal) gives each constructor of `Tag` a different symbol index. A value at `Tag (TextSym "A")` can only be a `Letter`. The generated `chooseByte` tests the flag and selects 255 for zero or 42 otherwise. No symbol comparison runs in the generated code.
+
+```sh
+target/release/sigmalc check < book/src/examples/symbol-proof.sigmal
+target/release/sigmalc ir chooseByte 1 < book/src/examples/symbol-choice.sigmal
+```
+
 Two more examples use symbols in types. The [single-key example](core/kernel-records.md#keeping-an-unknown-key-in-a-type) returns 17 after checking the key of the supplied number. The [pointwise proof](compile-units.md#when-two-symbol-constructors-agree-pointwise) uses an equality witness to move a value between two types that depend on a symbol.
 
 ```sh
@@ -1947,7 +1956,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 21 x86-64 functions it compiles during the run. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, [the scalar reader](#reading-the-scalars-of-a-text), [the C string decoder](#reading-a-terminated-c-string) and [the byte vector reader](#reading-a-byte-string-as-a-vector) must produce identical linked code for `chooseByte`. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 21 x86-64 functions it compiles during the run. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 

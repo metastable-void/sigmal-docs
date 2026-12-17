@@ -1,0 +1,15 @@
+&{ ... } = .std.core.prelude;
+Eq = \ (x : Sym) (y : Sym) -> $ { 0 } = #{ Refl : Eq x x; };
+
+local = @{};
+asText : Eq (TextSym "A") (TextSym "\u{41}") = Eq.Refl (TextSym "A");
+asNumber : Eq (NatSym 0x41) (NatSym 65) = Eq.Refl (NatSym 65);
+asBytes : Eq (BytesSym b"\x41") (BytesSym b"A") = Eq.Refl (BytesSym b"A");
+
+tags = \ (n : Nat) (s : Text) (p : Eq (NatSym n) (TextSym s)) -> Nat = ^ p {};
+scalars = \ (p : Eq (TextSym "é") (TextSym "e\u{301}")) -> Nat = ^ p {};
+trailing = \ (p : Eq (BytesSym b"A") (BytesSym b"A\0")) -> Nat = ^ p {};
+site = \ (p : Eq local (NatSym 0)) -> Nat = ^ p {};
+large = \ (p : Eq (NatSym 340282366920938463463374607431768211456)
+                  (NatSym 340282366920938463463374607431768211457)) -> Nat = ^ p {};
+asNumber

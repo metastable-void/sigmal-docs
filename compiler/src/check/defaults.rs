@@ -109,7 +109,7 @@ impl Checker<'_> {
             FLOAT64 => "Float64",
             BOOL => "Bool",
             UNIT_TYPE => "Unit",
-            SYM => "Sym",
+            _ if self.kernel.is_symbol_type(ty) => "Sym",
             _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.text) => "Text",
             BYTES => "Bytes",
             _ if Some(ty) == self.kernel.sequences.as_ref().map(|b| b.byte_string) => "ByteString",

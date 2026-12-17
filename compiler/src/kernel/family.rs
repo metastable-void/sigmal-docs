@@ -56,7 +56,7 @@ impl Kernel {
         let key = self.put(Node::Var)?;
         let payload = self.put(Node::Var)?;
         let value = self.put(Node::Var)?;
-        let parameters = [(key, SYM), (payload, sort)];
+        let parameters = [(key, self.key_profile()?.sym), (payload, sort)];
         let head_type = self.products(&parameters, sort)?;
         let result = self.specialize(self_var, &[key, payload], 0)?;
         let wrap = self.put(Node::Pi {
@@ -263,8 +263,8 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Atom | LocalSymbol | Literal(_) | Natural(_) | Word(..) | Cast(..)
-                | Float32(_) | Float64(_) | Builtin(_) => {}
+                Var | Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..)
+                | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
                 Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {

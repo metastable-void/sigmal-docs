@@ -1,0 +1,10 @@
+:: Only the abstract site type is in scope. All labels are bootstrap text keys.
+Count = #{ Z; S(k : Count); };
+Codes = #{ E; C(n : Count)(tail : Codes); };
+Key = #{ T(xs : Codes); N(n : Count); B(xs : Codes); L(site : Site); };
+
+&{
+    Count = Count;
+    Codes = Codes;
+    Sym = Key;
+}

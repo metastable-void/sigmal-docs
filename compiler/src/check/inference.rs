@@ -517,7 +517,17 @@ fn candidate_type(
             }
             k.apply_motive(motive, Item { value: subject, ty }, d)?
         }
-        Node::LocalSymbol => SYM,
+        Node::Lam { .. } => {
+            let Some(ops) = k.symbols.as_ref().and_then(|p| p.adapters) else {
+                return Ok(None);
+            };
+            return Ok([ops.text, ops.number, ops.bytes]
+                .into_iter()
+                .find(|op| op.value == term)
+                .map(|op| op.ty));
+        }
+        Node::Parameter(ty) => ty,
+        Node::Count(_) => k.key_profile()?.count,
         Node::Literal(ref l) => k.sequence_profile()?.literal_type(l),
         Node::Sort(n) => {
             if candidate_type(k, env, n, local, d)? != Some(NAT) {

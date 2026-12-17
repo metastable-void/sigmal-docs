@@ -176,6 +176,19 @@ struct Comparison {
 
 impl Comparison {
     fn peel(&mut self, k: &mut Kernel, observers: Observers) -> Result<()> {
+        // Recover public naturals before comparing two private counts.
+        // This keeps even a large numeric key out of the unary walk.
+        if let Some(keys) = &k.symbols
+            && self.ty == keys.count
+            && let Some(adapters) = keys.adapters
+            && k.count_value(self.a).is_some()
+            && k.count_value(self.b).is_some()
+        {
+            (self.from, self.to) = self.observe(k, adapters.raise)?;
+            self.a = k.apply(adapters.raise, self.a, 0)?;
+            self.b = k.apply(adapters.raise, self.b, 0)?;
+            self.ty = NAT;
+        }
         while self.ty == NAT
             && exposed(k, self.a) == Some((NAT, true))
             && exposed(k, self.b) == Some((NAT, true))

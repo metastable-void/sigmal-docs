@@ -615,7 +615,7 @@ Both definitions check when `selected` is a transparent alias of `original`. Now
 
 The [checker fixture](../examples/PreludeReplay.agda) replays both bodies after projecting the candidate’s checked field. A constant function of the right type fails even the `byKey` check at an unknown input. A provider with a proof that two functions return equal keys at every input can offer that proof to clients. The proof does not change kernel conversion.
 
-The result depends on what the checker can unfold. In the [combined fixture](#checking-the-prelude-against-the-defining-families), the original `NatSym` is a checked lambda. In `\ (n : Nat) -> Sym = original n`, applying that lambda to `n` exposes its body under the new binder. The resulting function converts to the original by ordinary reduction. All thirteen exports agree, including the function itself. This check uses no η rule.
+The result depends on what the checker can unfold. In the [combined fixture](#checking-the-prelude-against-the-defining-families) and the [Rust compiler](core/symbols.md#how-the-rust-compiler-builds-symbols), the original `NatSym` is a checked lambda. In `\ (n : Nat) -> Sym = original n`, applying that lambda to `n` exposes its body under the new binder. The resulting function converts to the original by ordinary reduction. All thirteen exports agree, including the function itself. This check uses no η rule.
 
 #### When two symbol constructors agree pointwise
 

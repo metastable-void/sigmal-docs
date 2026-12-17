@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn constructor_head(k: &mut Kernel, value: Id) -> Result<bool> {
     if matches!(
         k.get(value),
-        Node::Natural(_) | Node::Next(_) | Node::Literal(_)
+        Node::Natural(_) | Node::Next(_) | Node::Count(_) | Node::Literal(_)
     ) {
         return Ok(true);
     }

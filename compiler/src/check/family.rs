@@ -114,11 +114,12 @@ impl Checker<'_> {
                 }
             }
             let var = self.kernel.put(Node::Var)?;
-            binders.insert(0, (var, SYM));
+            let sym = self.kernel.key_profile()?.sym;
+            binders.insert(0, (var, sym));
             names.insert(0, None);
             let ty = self.kernel.put(Node::Pi {
                 var,
-                domain: SYM,
+                domain: sym,
                 result: public_type,
             })?;
             (Some(key), ty, self.kernel.apply(self_var, var, 0)?)

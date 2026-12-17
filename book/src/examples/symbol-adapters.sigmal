@@ -1,0 +1,31 @@
+:: These definitions share the private constructors and the checked public types.
+lower = \ (n : Nat) -> Count = ^ n {
+    Zero => Count.Z;
+    S(k) => Count.S (lower k);
+};
+raise = \ (n : Count) -> Nat = ^ n {
+    Z => 0;
+    S(k) => Nat.S (raise k);
+};
+
+code = \ (s : Scalar) -> Count = ^ s { Make(n, _) => lower n; };
+octet = \ (k : Nat) (i : Fin k) -> Count = ^ i {
+    First(_) => Count.Z;
+    Next(j, p) => Count.S (octet j p);
+};
+scalars = \ (xs : List Scalar) -> Codes = ^ xs {
+    Nil => Codes.E;
+    Cons(s, tail) => Codes.C (code s) (scalars tail);
+};
+octets = \ (xs : List (Fin 256)) -> Codes = ^ xs {
+    Nil => Codes.E;
+    Cons(i, tail) => Codes.C (octet 256 i) (octets tail);
+};
+
+&{
+    NatSym = \ (n : Nat) -> Sym = number (lower n);
+    TextSym = \ (s : Text) -> Sym = text (scalars s.scalars);
+    BytesSym = \ (s : ByteString) -> Sym = bytes (octets s.octets);
+    lower = lower;
+    raise = raise;
+}

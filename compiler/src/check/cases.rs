@@ -41,6 +41,9 @@ struct Branches<'a> {
 impl Checker<'_> {
     pub(super) fn instance(&mut self, input: Item) -> Result<Instance> {
         let (head, args) = self.kernel.spine(input.ty)?;
+        if self.kernel.is_symbol_type(head) {
+            return Err(Diagnostic::new(0..0, "symbol constructors are private"));
+        }
         let parameters = self.kernel.family(head)?.parameters;
         Ok(Instance {
             input,

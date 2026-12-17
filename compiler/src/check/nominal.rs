@@ -6,23 +6,22 @@ impl Checker<'_> {
         if let Some(id) = site.slot.get() {
             return Ok(*id);
         }
-        let id = self.kernel.put(Node::LocalSymbol)?;
+        let keys = self.symbol_profile()?;
+        let (site_type, local) = (keys.site, keys.local);
+        let id = self.kernel.put(Node::Parameter(site_type))?;
         self.inputs
             .sites
             .insert(id, (site.origin.clone(), site.offset));
-        Ok(*site.slot.get_or_init(|| id))
+        let value = self.kernel.apply(local, id, 0)?;
+        Ok(*site.slot.get_or_init(|| value))
     }
 
     pub(super) fn identity(&mut self, key: &Identity, env: &mut Env, depth: usize) -> Result<Id> {
+        let sym = self.symbol_profile()?.sym;
         match key {
             Identity::Local(site) => self.local_symbol(site),
-            Identity::Text(name) => {
-                let text = self
-                    .kernel
-                    .put(Node::Literal(Literal::Text(name.clone())))?;
-                self.kernel.apply(TEXT_SYM, text, 0)
-            }
-            Identity::Computed(expr) => Ok(self.term(expr, env, Some(SYM), depth)?.value),
+            Identity::Text(name) => self.kernel.text_key(name),
+            Identity::Computed(expr) => Ok(self.term(expr, env, Some(sym), depth)?.value),
         }
     }
 
@@ -87,14 +86,12 @@ impl Checker<'_> {
         let Node::Family(family) = self.kernel.get(head) else {
             return Ok(None);
         };
-        let Node::Pi {
-            domain: SYM,
-            result,
-            ..
-        } = *self.kernel.get(family.head_type)
-        else {
+        let Node::Pi { domain, result, .. } = *self.kernel.get(family.head_type) else {
             return Ok(None);
         };
+        if !self.kernel.is_symbol_type(domain) {
+            return Ok(None);
+        }
         let Node::Pi { domain: sort, .. } = *self.kernel.get(result) else {
             return Ok(None);
         };

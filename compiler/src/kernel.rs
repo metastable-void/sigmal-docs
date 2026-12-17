@@ -6,11 +6,13 @@ mod children;
 mod family;
 mod nat;
 mod sequences;
+mod symbols;
 pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
 pub(crate) use nat::Nat;
 pub use sequences::SequenceProfile;
+pub use symbols::{KeyAdapters, SymbolProfile};
 
 use crate::{Diagnostic, Limits, Result, syntax::Literal};
 use alloc::boxed::Box;
@@ -198,7 +200,10 @@ pub enum Node {
     Var,
     // Opaque constants compare by their arena slot, which survives substitution.
     Atom,
-    LocalSymbol,
+    // A rigid variable in the profile context, typed by its declaration.
+    Parameter(Id),
+    // Positive private counts use the same magnitude as public naturals.
+    Count(Nat),
     Literal(Literal),
     Natural(Nat),
     // The type identifies the carrier. Unused high bits are always zero.
@@ -231,22 +236,18 @@ pub const UNIT_TYPE: Id = 4;
 pub const UNIT: Id = 5;
 pub const BOOL: Id = 7;
 pub const NAT: Id = 11;
-pub const SYM: Id = 12;
-pub const TEXT_SYM: Id = 13;
-pub const NAT_SYM: Id = 14;
-pub const BYTES_SYM: Id = 15;
-pub const U8: Id = 16;
-pub const BYTES: Id = 17;
-pub const MEMORY: Id = 18;
-pub const FOLD_BYTES: Id = 19;
-pub const FLOAT32: Id = 20;
-pub const FLOAT64: Id = 21;
-pub const U64: Id = 22;
-pub const U16: Id = 23;
-pub const I8: Id = 24;
-pub const I16: Id = 25;
-pub const I32: Id = 26;
-pub const I64: Id = 27;
+pub const U8: Id = 12;
+pub const BYTES: Id = 13;
+pub const MEMORY: Id = 14;
+pub const FOLD_BYTES: Id = 15;
+pub const FLOAT32: Id = 16;
+pub const FLOAT64: Id = 17;
+pub const U64: Id = 18;
+pub const U16: Id = 19;
+pub const I8: Id = 20;
+pub const I16: Id = 21;
+pub const I32: Id = 22;
+pub const I64: Id = 23;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -270,6 +271,7 @@ pub struct Kernel {
     // Only the closed, checked prelude definition can take this shortcut.
     pub(crate) gcd: Option<Id>,
     pub(crate) distance_step: Option<Id>,
+    pub(crate) symbols: Option<Box<SymbolProfile>>,
     pub(crate) sequences: Option<SequenceProfile>,
 }
 
@@ -282,6 +284,7 @@ impl Kernel {
             remaining: limits.steps,
             gcd: None,
             distance_step: None,
+            symbols: None,
             sequences: None,
         };
         assert_eq!(k.put(Node::Atom)?, U32);
@@ -320,8 +323,7 @@ impl Kernel {
         })))?;
         assert_eq!(nat, NAT);
         for id in [
-            SYM, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES, FLOAT32, FLOAT64,
-            U64, U16, I8, I16, I32, I64,
+            U8, BYTES, MEMORY, FOLD_BYTES, FLOAT32, FLOAT64, U64, U16, I8, I16, I32, I64,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -349,10 +351,7 @@ impl Kernel {
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
             _ if word_type(value).is_some() => Ok(TYPE),
-            FLOAT32 | FLOAT64 | BYTES | SYM => Ok(TYPE),
-            TEXT_SYM => self.arrows(&[self.sequence_profile()?.text], SYM),
-            NAT_SYM => self.arrows(&[NAT], SYM),
-            BYTES_SYM => self.arrows(&[self.sequence_profile()?.byte_string], SYM),
+            FLOAT32 | FLOAT64 | BYTES => Ok(TYPE),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -399,8 +398,8 @@ impl Kernel {
         };
         match node {
             Var => slots.push(self.terms.len()),
-            Atom | LocalSymbol | Literal(_) | Natural(_) | Word(..) | Cast(..) | Float32(_)
-            | Float64(_) | Builtin(_) => {}
+            Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..) | Cast(..)
+            | Float32(_) | Float64(_) | Builtin(_) => {}
             Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
@@ -505,7 +504,7 @@ impl Kernel {
         );
         debug_assert!(!matches!(node, Node::Constructor(NAT, NAT_ZERO)));
         debug_assert!(!matches!(node, Node::Next(x) if matches!(self.get(x), Node::Natural(_))));
-        if let Node::Natural(Nat::Large(n)) = &node {
+        if let Node::Natural(Nat::Large(n)) | Node::Count(Nat::Large(n)) = &node {
             self.spend(n.bytes().len())?;
         }
         if self.terms.len() >= self.max_nodes {
@@ -589,6 +588,11 @@ impl Kernel {
 
     fn prepare_application(&mut self, f: Id, arg: Id, depth: usize) -> Result<Evaluation> {
         self.step(depth)?;
+        if matches!(self.get(arg), Node::Literal(_))
+            && let Some(value) = self.literal_symbol(f, arg)?
+        {
+            return Ok(Evaluation::Value(value));
+        }
         if let Some((var, body)) = self.lambda(f) {
             if body < var {
                 return Ok(Evaluation::Value(body));
@@ -618,7 +622,19 @@ impl Kernel {
                 }
                 _ => self.put(Node::App(f, arg)),
             },
-            Node::Atom if f == TEXT_SYM => self.text_symbol(arg),
+            Node::Constructor(owner, index)
+                if self
+                    .symbols
+                    .as_ref()
+                    .is_some_and(|p| owner == p.count && index == p.successor) =>
+            {
+                if let Some(n) = self.count_value(arg) {
+                    let next = n.successor(self)?;
+                    self.put(Node::Count(next))
+                } else {
+                    self.put(Node::App(f, arg))
+                }
+            }
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
@@ -681,6 +697,13 @@ impl Kernel {
             Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
             Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
             Node::Next(x) => (NAT_SUCCESSOR, alloc::vec![x]),
+            Node::Count(ref n) => {
+                let previous = n.clone().remove(self, 1)?;
+                (
+                    self.key_profile()?.successor,
+                    alloc::vec![self.count(previous)?],
+                )
+            }
             _ => {
                 let (head, mut args) = self.spine(subject)?;
                 let Node::Constructor(owner, index) = *self.get(head) else {
@@ -765,26 +788,6 @@ impl Kernel {
                 self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 2)
             }
         }
-    }
-
-    /// The caller has checked the expression at Sym and reduced it.
-    pub fn symbol(&mut self, value: Id) -> Result<Option<Symbol>> {
-        Ok(match *self.get(value) {
-            Node::LocalSymbol => Some(Symbol::Local(value)),
-            Node::App(head, arg) => match (head, self.get(arg)) {
-                (TEXT_SYM, Node::Literal(Literal::Text(s))) => {
-                    self.spend(s.len())?;
-                    let Node::Literal(Literal::Text(s)) = self.get(arg) else {
-                        unreachable!()
-                    };
-                    Some(Symbol::Text(s.clone()))
-                }
-                (NAT_SYM, Node::Natural(n)) => Some(Symbol::Nat(n.clone())),
-                (BYTES_SYM, _) => self.byte_key(arg)?.map(Symbol::Bytes),
-                _ => None,
-            },
-            _ => None,
-        })
     }
 
     pub fn project(&mut self, obj: Id, key: &Symbol) -> Result<Id> {
@@ -1243,7 +1246,8 @@ impl Kernel {
         let v = match *self.get(id) {
             Node::Var
             | Node::Atom
-            | Node::LocalSymbol
+            | Node::Parameter(_)
+            | Node::Count(_)
             | Node::Literal(_)
             | Node::Natural(_)
             | Node::Word(..)
@@ -1504,7 +1508,7 @@ impl Kernel {
             | (Cases { .. }, Cases { .. }) => {
                 unreachable!("handled by the comparison stack")
             }
-            (Natural(x), Natural(y)) => {
+            (Natural(x), Natural(y)) | (Count(x), Count(y)) => {
                 if let (Nat::Large(a), Nat::Large(b)) = (&x, &y) {
                     self.spend(a.bytes().len().min(b.bytes().len()))?;
                 }

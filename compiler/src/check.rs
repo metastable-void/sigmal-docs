@@ -10,6 +10,7 @@ mod inference;
 mod nominal;
 mod numeral;
 mod resolver;
+mod symbols;
 
 use crate::{
     Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*,
@@ -101,6 +102,7 @@ impl<'a> Checker<'a> {
     fn foundation(&mut self) -> Result<&[(Symbol, Item)]> {
         if self.foundation.is_none() {
             let (int, rat) = self.ensure_numbers()?;
+            let sym = self.symbol_profile()?.sym;
             let profile = self.sequence_profile()?;
             let mut fields = Vec::new();
             for (name, value) in [
@@ -109,7 +111,7 @@ impl<'a> Checker<'a> {
                 ("Rat", rat),
                 ("Unit", UNIT_TYPE),
                 ("Bool", BOOL),
-                ("Sym", SYM),
+                ("Sym", sym),
                 ("Text", profile.text),
                 ("ByteString", profile.byte_string),
                 ("CString", profile.c_string),
@@ -123,14 +125,8 @@ impl<'a> Checker<'a> {
                     ty: UNIT_TYPE,
                 },
             ));
-            for (name, value) in [
-                ("TextSym", TEXT_SYM),
-                ("NatSym", NAT_SYM),
-                ("BytesSym", BYTES_SYM),
-            ] {
-                let ty = self.kernel.primitive_type(value)?;
-                fields.push((name.into(), Item { value, ty }));
-            }
+            self.symbol_adapters(&mut fields)
+                .map_err(numeral::profile_error)?;
             let mut exports = Env::default();
             for (name, item) in &fields {
                 bind_field(&mut exports, name, *item);
@@ -334,7 +330,7 @@ impl<'a> Checker<'a> {
         match &e.kind {
             Form::Local(site) if binding.is_some() => Ok(Item {
                 value: self.local_symbol(site)?,
-                ty: SYM,
+                ty: self.kernel.key_profile()?.sym,
             }),
             Form::Local(_) => Err(Diagnostic::new(
                 e.span.clone(),
@@ -489,6 +485,9 @@ impl<'a> Checker<'a> {
 
     fn field(&mut self, obj: Item, key: &Symbol) -> Result<Item> {
         let (head, args) = self.kernel.spine(obj.value)?;
+        if self.kernel.is_symbol_type(head) {
+            return Err(Diagnostic::new(0..0, "symbol constructors are private"));
+        }
         if let Node::Family(def) = self.kernel.get(head) {
             let index = def.index(key)?;
             return self.kernel.constructor(head, index, &args);
@@ -706,7 +705,7 @@ impl<'a> Checker<'a> {
                 // use it, but keep it out of substitutions into the row
                 // until its declared type has also been checked.
                 match self.term(expr, &mut partial, None, d) {
-                    Ok(item) if item.ty == SYM => {
+                    Ok(item) if self.kernel.is_symbol_type(item.ty) => {
                         bind_field(&mut partial, &name, item);
                         symbols.insert(field.var, item);
                         blocked = true;

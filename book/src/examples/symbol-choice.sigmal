@@ -1,0 +1,17 @@
+&{ ... } = .std.core.prelude;
+&{ U32; eqWord; } = .machine;
+
+local = @{};
+Tag = \ (k : Sym) -> $ { 0 } = #{
+    Letter : U32 -> Tag (TextSym "A");
+    Number : U32 -> Tag (NatSym 65);
+    Octet : U32 -> Tag (BytesSym b"A");
+    Here : U32 -> Tag local;
+};
+letter = \ (t : Tag (TextSym "A")) -> U32 = ^ t { Letter(x) => x; };
+octet = \ (t : Tag (BytesSym b"A")) -> U32 = ^ t { Octet(x) => x; };
+
+\ (flag : U32) -> U32 = ^ eqWord flag 0 {
+    True => letter (Tag.Letter 255);
+    False => octet (Tag.Octet 42);
+}
