@@ -24,13 +24,14 @@ impl Checker<'_> {
                     self.register(&mut scope, base, item, span)?;
                 }
                 Binding::Define(name, ann, expr) => {
+                    let symbol = self.binder(name, &mut scope, d)?;
                     let ty = ann
                         .as_ref()
                         .map(|a| self.type_of(a, &mut scope, d).map(|(t, _)| t))
                         .transpose()?;
-                    let item = self.named_term(expr, &mut scope, ty, d, name.as_deref())?;
-                    if let Some(key) = name {
-                        define(&mut scope, &mut defined, key, item, &expr.span)?;
+                    let item = self.named_term(expr, &mut scope, ty, d, symbol.as_ref())?;
+                    if let (Some(key), Some(name)) = (symbol, name) {
+                        define(&mut scope, &mut defined, &key, item, &name.span)?;
                     }
                 }
                 Binding::Destructure(key, names, expr) => {
@@ -40,8 +41,15 @@ impl Checker<'_> {
                     let def = self.kernel.family(family.head)?;
                     let index = def.index(&name).map_err(|err| err.at(&key.span))?;
                     let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
-                    let pattern =
-                        coverage.bind(self.kernel, index, names, &mut scope, &mut defined, expr)?;
+                    let names = self.pattern_names(names, &mut scope, d)?;
+                    let pattern = coverage.bind(
+                        self.kernel,
+                        index,
+                        &names,
+                        &mut scope,
+                        &mut defined,
+                        expr,
+                    )?;
                     self.key_refinements = self.refine_arm(&family, &pattern, &mut scope)?;
                     pending.push((family, coverage, pattern));
                 }
@@ -52,7 +60,14 @@ impl Checker<'_> {
                     if let Some(keys) = keys {
                         for (key, target) in keys {
                             let name = self.key(key, &mut scope, d)?;
-                            selections.push((name, &key.span, target));
+                            let local = match target {
+                                Target::Discard => None,
+                                Target::Named(key) => {
+                                    Some((self.key(key, &mut scope, d)?, &key.span))
+                                }
+                                Target::Same => Some((text_binding(&name, &key.span)?, &key.span)),
+                            };
+                            selections.push((name, &key.span, local));
                         }
                     }
                     let Node::Row(row) = self.kernel.get(obj.ty) else {
@@ -62,10 +77,14 @@ impl Checker<'_> {
                         ));
                     };
                     if keys.is_none() {
-                        selections.extend(
-                            row.iter()
-                                .map(|f| (f.name.clone(), &expr.span, &Target::Same)),
-                        );
+                        for field in row {
+                            let name = text_binding(&field.name, &expr.span)?;
+                            selections.push((
+                                field.name.clone(),
+                                &expr.span,
+                                Some((name, &expr.span)),
+                            ));
+                        }
                     }
                     // Resolve every selector before introducing the first name.
                     // A discard checks membership without projecting a value.
@@ -78,21 +97,9 @@ impl Checker<'_> {
                         }
                     }
                     for (key, span, target) in selections {
-                        let (name, at) = match target {
-                            Target::Discard => continue,
-                            Target::Named(name, at) => (name, at),
-                            Target::Same => {
-                                let Symbol::Text(name) = &key else {
-                                    return Err(Diagnostic::new(
-                                        span.clone(),
-                                        "nontext field needs an explicit local name",
-                                    ));
-                                };
-                                (name, span)
-                            }
-                        };
+                        let Some((name, at)) = target else { continue };
                         let field = self.field(obj, &key).map_err(|err| err.at(span))?;
-                        define(&mut scope, &mut defined, name, field, at)?;
+                        define(&mut scope, &mut defined, &name, field, at)?;
                     }
                 }
             }
@@ -115,5 +122,15 @@ impl Checker<'_> {
             )?;
         }
         Ok(tail)
+    }
+}
+
+fn text_binding(key: &Symbol, span: &core::ops::Range<usize>) -> Result<Symbol> {
+    match key {
+        Symbol::Text(_) => Ok(key.clone()),
+        _ => Err(Diagnostic::new(
+            span.clone(),
+            "nontext field needs an explicit local name",
+        )),
     }
 }

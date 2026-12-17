@@ -284,3 +284,233 @@ fn static_keys_disappear_before_lowering() {
         check(direct).llvm_ir("selectWord", 3).unwrap()
     );
 }
+
+#[test]
+fn injected_names_are_lexical_and_do_not_reinterpret_their_spelling() {
+    for (source, expected) in [
+        (
+            r#"@{ TextSym "->" } = 3; id = \ (n : Nat) -> Nat = n; id @{ TextSym "->" }"#,
+            3,
+        ),
+        (r#"@{ TextSym "_" } = 7; _ = 9; `_`"#, 7),
+        (r#"`` = 5; @{ TextSym "" }"#, 5),
+        (r#"é = 3; é = 5; @{ TextSym "\u{e9}" }"#, 3),
+        (r#"@{ TextSym "a\\n" } = 11; `a\\n`"#, 11),
+        (r#"k = TextSym "x"; x = 40; { @{ k } = x; @{ k } }"#, 40),
+        (
+            r#"k = TextSym "outer"; { @{ TextSym "k" } = TextSym "inner"; @{ k } = 5; inner }"#,
+            5,
+        ),
+        (
+            r#"k = TextSym "x"; x = 42; { TextSym = 0; @{ .std.core.TextSym "x" } }"#,
+            42,
+        ),
+        (
+            r#"f = \ (k : Sym) -> Sym = TextSym "x"; @{ f (NatSym 1) } = 17; x"#,
+            17,
+        ),
+        (r#"@{ { n = 1; TextSym "x" } } : Nat = 9; `x`"#, 9),
+    ] {
+        assert_eq!(check(source).as_nat(), Some(expected), "{source}");
+    }
+    for source in [
+        r#"x = 1; @{ TextSym "x" } = 2; x"#,
+        r#"@{ TextSym "x" } = 2; `x` = 1; x"#,
+        r#"@{ Nat } = 7; 0"#,
+        r#"@{ "x" } = 7; 0"#,
+        r#"@{ TextSym "x" } = 0; @{ TextSym "y" }"#,
+        r#"\ (k : Sym) -> Nat = { @{ k } = 1; 2 }"#,
+        r#"\ (k : Sym) -> Nat = @{ k }"#,
+        r#"@{ missing } = 3; missing = TextSym "x"; x"#,
+    ] {
+        reject(source);
+    }
+}
+
+#[test]
+fn lexical_keys_keep_their_symbol_kind_across_scopes_and_units() {
+    let header = r#"k = @{}; other = @{};
+        @{ k } = 1; @{ other } = 2; @{ NatSym 65 } = 3;
+        @{ BytesSym b"A" } = 4; A = 5; @{ BytesSym b"A\0" } = 6;"#;
+    for (key, value) in [
+        ("k", 1),
+        ("other", 2),
+        ("NatSym 0x41", 3),
+        (r#"BytesSym b"\x41""#, 4),
+        (r#"TextSym "A""#, 5),
+        (r#"BytesSym b"\x41\x00""#, 6),
+    ] {
+        assert_eq!(
+            check(&format!("{header} @{{ {key} }}")).as_nat(),
+            Some(value)
+        );
+    }
+    reject(&format!("{header} @{{ NatSym 0x41 }} = 0; 0"));
+    reject(&format!("{header} alias = k; @{{ alias }} = 0; 0"));
+    let mut c = Compiler::new();
+    c.add_unit("k", b"key = @{}; key").unwrap();
+    c.add_unit("j", b"key = @{}; key").unwrap();
+    assert_eq!(
+        c.check(b"@{ .k } = 5; @{ .j } = 7; @{ .k }")
+            .unwrap()
+            .as_nat(),
+        Some(5)
+    );
+    assert_eq!(
+        c.check(b"@{ .k } = 5; @{ .j }").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn injected_parameters_and_pattern_binders_use_the_surrounding_scope() {
+    let identity = r#"k = TextSym "A"; x = TextSym "item";
+        id : \ (@{ k } : $ { 0 }) -> A -> A =
+            \ (A : $ { 0 }) (@{ x } : @{ k }) -> A = item;
+        id _ 42"#;
+    assert_eq!(check(identity).as_nat(), Some(42));
+    let header = r#"key = TextSym "value";
+        @{ TextSym "Box" } = #{ Pack(@{ TextSym "A" } : $ { 0 })(x : A); };"#;
+    reject(header); // Storing a type requires a larger universe.
+    let header = header.replace("\"Box\" } =", "\"Box\" } : $ { 1 } =");
+    check(&format!(
+        "{header} Pack(T, @{{ key }}) = Box.Pack Nat 7; p : T = value; 42"
+    ));
+    let pattern = r#"k = TextSym "second"; Pair = #{ Pair(a : Nat)(b : Nat); };
+        t = Pair.Pair 11 42; "#;
+    for body in [
+        "{ Pair(k, @{ k }) = t; second }",
+        "^ t { Pair(k, @{ k }) => second; }",
+        "{ &{ a = k; b = @{ k }; } = &{ a = 11; b = 42; }; second }",
+    ] {
+        assert_eq!(check(&format!("{pattern}{body}")).as_nat(), Some(42));
+    }
+    for bad in [
+        "^ t { Pair(second, @{ k }) => 1; }",
+        "Pair(second, @{ k }) = t; 1",
+        "&{ a = second; b = @{ k }; } = &{ a = 1; b = 2; }; 1",
+    ] {
+        reject(&format!("{pattern}{bad}"));
+    }
+}
+
+#[test]
+fn record_fields_bind_explicit_keys_but_only_text_has_shorthand() {
+    let source = r#"k = @{}; @{ k } = 0;
+        r = &{ @{ k } = 42; copy = @{ k }; };
+        &{ @{ k } = @{ NatSym 0 }; } = r;"#;
+    assert_eq!(check(&format!("{source} r.copy")).as_nat(), Some(42));
+    assert_eq!(
+        check(&format!("{source} @{{ NatSym 0 }}")).as_nat(),
+        Some(42)
+    );
+    assert_eq!(check(&format!("{source} @{{ k }}")).as_nat(), Some(0));
+    reject(&format!("{source} &{{ ... }} = r; 0"));
+    reject(&format!("{source} &{{ @{{ k }}; }} = r; 0"));
+    let dependent = r#"k = BytesSym b"t"; T = &{ @{ k } : $ { 0 }; x : @{ k }; };
+        r : T = &{ x = 42; @{ k } = Nat; }; r.x"#;
+    assert_eq!(check(dependent).as_nat(), Some(42));
+}
+
+#[test]
+fn injected_heads_obey_the_same_recursion_checks_as_bare_names() {
+    let src = include_str!("../../book/src/examples/injected-name.sigmal");
+    let check_ir = |s: &str| {
+        Compiler::new()
+            .check(s.as_bytes())
+            .unwrap()
+            .llvm_ir("addTwo", 1)
+            .unwrap()
+    };
+    let ir = check_ir(include_str!("../../book/src/examples/add-two.sigmal"));
+    for key in [
+        "step",
+        r#"TextSym "advance""#,
+        r#".std.core.TextSym "advance""#,
+    ] {
+        assert_eq!(
+            check_ir(&src.replace("@{ step }", &format!("@{{ {key} }}"))),
+            ir
+        );
+    }
+    for bad in [
+        "@{ step } x n",
+        "advance x n",
+        "@{ step } 1 prev",
+        "@{ step } x",
+        "{ alias = @{ step }; alias x prev }",
+    ] {
+        let bad = src.replace("@{ step } x prev", bad);
+        assert!(Compiler::new().check(bad.as_bytes()).is_err(), "{bad}");
+    }
+    let shadow = r#"key = TextSym "f";
+        f = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(@{ key }) => f; }; f 8"#;
+    assert_eq!(check(shadow).as_nat(), Some(7));
+    let indirect = r#"k = @{}; @{ k } = \ (n : Nat) -> Nat =
+        ^ @{ TextSym "n" } { Zero => 0; S(i) => Nat.S (@{ k } i); }; @{ k } 7"#;
+    assert_eq!(check(indirect).as_nat(), Some(7));
+}
+
+#[test]
+fn deferred_fields_distinguish_a_missing_name_from_a_wrong_type() {
+    let header = r#"earlier = Nat;
+        r : &{ A : $ { 0 }; earlier : Nat; x : A; } =
+            &{ earlier = 3; x = 7; A = "#;
+    for name in ["earlier", r#"@{ TextSym "earlier" }"#] {
+        let src = format!("{PRELUDE} {header}{name}; }}; r.x");
+        let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
+        assert_eq!(&src[e.span], name);
+    }
+    let src = r#"k = @{}; @{ k } = TextSym "outer";
+        T = &{ A : $ { 0 }; @{ k } : A; inner : Nat; };
+        r : T = &{ @{ k } = TextSym "inner"; @{ @{ k } } = 7; A = Sym; };
+        r.inner"#;
+    assert_eq!(check(src).as_nat(), Some(7));
+    reject(&src.replace("inner : Nat", "outer : Nat"));
+}
+
+#[test]
+fn injected_names_can_use_index_evidence_only_in_its_scope() {
+    let source = format!(
+        r#"{EQUALITY}
+        sizeKey = TextSym "size";
+        get = \ (key : Sym) (p : Eq Sym sizeKey key) -> Nat =
+            ^ p {{ Refl => {{ @{{ key }} = 42; @{{ sizeKey }} }}; }};
+        get sizeKey (Eq.Refl Sym sizeKey)"#
+    );
+    assert_eq!(check(&source).as_nat(), Some(42));
+    reject(&source.replace("Eq Sym sizeKey key", "Eq Sym key key"));
+    reject(&source.replace("@{ key } = 42", "size = 7; @{ key } = 42"));
+    // Once n is known to be an index it cannot occur in the constructor
+    // signature, even when T ignores it and an outer n has the same type.
+    let source = r#"family = TextSym "One"; n = 42;
+        T = \ (_ : Nat) -> $ { 0 } = Nat;
+        @{ family } = \ (@{ TextSym "n" } : Nat) -> $ { 0 } = #{
+            Mk : T 1 -> @{ family } 1;
+        }; One.Mk"#;
+    check(source);
+    reject(&source.replace("T 1", r#"T @{ TextSym "n" }"#));
+}
+
+#[test]
+fn decrease_callback_and_an_inferred_recursive_call_can_use_injected_names() {
+    let src = include_str!("../../book/src/examples/decrease-two.sigmal");
+    let injected = src.replace("down", r#"@{ .std.core.TextSym "again" }"#);
+    let ir = |source: &str| {
+        Compiler::new()
+            .check(source.as_bytes())
+            .unwrap()
+            .llvm_ir("addTwo", 1)
+            .unwrap()
+    };
+    assert_eq!(ir(src), ir(&injected));
+    let source = r#"key = TextSym "loop";
+        id = \ (T : $ { 0 }) (x : T) -> T = x;
+        loop = \ (A : $ { 0 }) (x : A) (n : Nat) -> A = ^ n {
+            Zero => x;
+            S(prev) => id _ (@{ key } _ x prev);
+        }; loop Nat 42 3"#;
+    assert_eq!(check(source).as_nat(), Some(42));
+    reject(&source.replace("_ x prev", "_ x n"));
+}

@@ -36,6 +36,37 @@ impl Checker<'_> {
         })
     }
 
+    pub(super) fn lexical(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Item> {
+        let name = self.key(key, env, depth)?;
+        env.names
+            .get(&name)
+            .copied()
+            .ok_or_else(|| Diagnostic::new(key.span.clone(), format!("unbound name {name}")))
+    }
+
+    pub(super) fn binder(
+        &mut self,
+        name: &Option<Key>,
+        env: &mut Env,
+        depth: usize,
+    ) -> Result<Option<Symbol>> {
+        name.as_ref()
+            .map(|key| self.key(key, env, depth))
+            .transpose()
+    }
+
+    pub(super) fn pattern_names(
+        &mut self,
+        names: &[Option<Key>],
+        env: &mut Env,
+        depth: usize,
+    ) -> Result<Vec<Option<Symbol>>> {
+        names
+            .iter()
+            .map(|name| self.binder(name, env, depth))
+            .collect()
+    }
+
     pub(super) fn resolved_symbol(&self, value: Id) -> Option<Symbol> {
         self.kernel
             .symbol(value)

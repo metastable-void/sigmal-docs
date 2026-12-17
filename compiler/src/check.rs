@@ -18,7 +18,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
 #[derive(Clone, Default)]
 struct Env {
-    names: BTreeMap<String, Item>,
+    names: BTreeMap<Symbol, Item>,
     defaults: Vec<defaults::Registration>,
     lookup_indices: Vec<(Id, Id)>,
     transported: BTreeMap<Id, Item>,
@@ -305,35 +305,43 @@ impl<'a> Checker<'a> {
         self.named_term(e, env, expected, depth, None)
     }
 
+    fn source_step(&mut self, depth: usize) -> Result<()> {
+        if depth >= 32 {
+            return Err(Diagnostic::limit("source checking depth limit exceeded"));
+        }
+        self.kernel.step(depth)
+    }
+
     fn named_term(
         &mut self,
         e: &Expr,
         env: &mut Env,
         expected: Option<Id>,
         depth: usize,
-        name: Option<&str>,
+        name: Option<&Symbol>,
     ) -> Result<Item> {
         // A root lookup continues the current traversal, even across units.
-        if depth >= 32 {
-            return Err(Diagnostic::limit("source checking depth limit exceeded"));
-        }
-        self.kernel.step(depth)?;
+        self.source_step(depth)?;
         let item = if matches!(functions::body_of(e).kind, Form::Enum(..)) {
             self.inductive(name, e, env, expected, depth + 1)
         } else {
             self.infer(e, env, expected, depth + 1, name)
         }
         .map_err(|err| err.at(&e.span))?;
-        if let Some(ty) = expected {
-            if !self.kernel.equal(item.ty, ty, 0)? {
-                return Err(Diagnostic::new(
-                    e.span.clone(),
-                    "expression does not have the expected type",
-                ));
-            }
-            return Ok(Item { ty, ..item });
+        match expected {
+            Some(ty) => self.expect_type(e, item, ty),
+            None => Ok(item),
         }
-        Ok(item)
+    }
+
+    fn expect_type(&mut self, e: &Expr, item: Item, ty: Id) -> Result<Item> {
+        if !self.kernel.equal(item.ty, ty, 0)? {
+            return Err(Diagnostic::new(
+                e.span.clone(),
+                "expression does not have the expected type",
+            ));
+        }
+        Ok(Item { ty, ..item })
     }
 
     fn infer(
@@ -342,14 +350,8 @@ impl<'a> Checker<'a> {
         env: &mut Env,
         expected: Option<Id>,
         d: usize,
-        binding: Option<&str>,
+        binding: Option<&Symbol>,
     ) -> Result<Item> {
-        if !self.recursion.is_empty()
-            && matches!(e.kind, Form::Apply(..) | Form::Var(_))
-            && let Some(answer) = self.recursive_call(e, env, expected, d)?
-        {
-            return Ok(answer);
-        }
         match &e.kind {
             Form::Local(site) if binding.is_some() => Ok(Item {
                 value: self.local_symbol(site)?,
@@ -371,10 +373,11 @@ impl<'a> Checker<'a> {
                 e.span.clone(),
                 "'_' needs an argument position",
             )),
-            Form::Var(name) => {
-                let item = env.names.get(name).copied().ok_or_else(|| {
-                    Diagnostic::new(e.span.clone(), format!("unbound name {name:?}"))
-                })?;
+            Form::Var(key) => {
+                let item = self.lexical(key, env, d)?;
+                if let Some(index) = self.recursive_marker(item) {
+                    return self.recursive_call(index, e, env, expected, d);
+                }
                 self.local_at(env, item, expected)
             }
             Form::Root(key) => {
@@ -396,9 +399,10 @@ impl<'a> Checker<'a> {
                 let (domain, a) = self.type_of(dom, env, d)?;
                 let mut scope = env.clone();
                 let var = scope.fresh_binder(self.kernel, domain)?;
-                if let Some(k) = name {
+                if let Some(key) = name {
+                    let name = self.key(key, &mut scope, d)?;
                     scope.names.insert(
-                        k.clone(),
+                        name,
                         Item {
                             value: var,
                             ty: domain,
@@ -417,7 +421,7 @@ impl<'a> Checker<'a> {
                     ty: self.kernel.put(Node::Sort(level))?,
                 })
             }
-            Form::Apply(..) if inference::has_hole(e) => {
+            Form::Apply(..) if !self.recursion.is_empty() || inference::has_hole(e) => {
                 self.inferred_call(e, env, expected, d, None)
             }
             Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
@@ -675,8 +679,15 @@ impl<'a> Checker<'a> {
                 }
             }
             if ready && !defer {
-                match self.term(expr, &mut partial, Some(expected), d) {
-                    Ok(item) => {
+                // A name may depend on a deferred field. Once it resolves,
+                // a mismatch is final, even if the name was computed.
+                let lookup = blocked && matches!(expr.kind, Form::Var(_));
+                match self.term(expr, &mut partial, (!lookup).then_some(expected), d) {
+                    Ok(mut item) => {
+                        if lookup {
+                            let found = self.local_at(&partial, item, Some(expected))?;
+                            item = self.expect_type(expr, found, expected)?;
+                        }
                         unavailable.remove(&field.var);
                         known.insert(field.var, item.value);
                         bind_field(&mut partial, &name, item);
@@ -685,8 +696,10 @@ impl<'a> Checker<'a> {
                     }
                     Err(e)
                         if !blocked
-                            || e.kind == crate::ErrorKind::Limit
-                            || matches!(&expr.kind, Form::Var(key) if partial.names.contains_key(key)) =>
+                            || matches!(
+                                e.kind,
+                                crate::ErrorKind::Limit | crate::ErrorKind::ProviderFailed
+                            ) =>
                     {
                         return Err(e);
                     }
@@ -703,7 +716,7 @@ impl<'a> Checker<'a> {
                         _ => {}
                     }
                 }
-            } else if last_label.is_some_and(|last| i < last) && matches!(name, Symbol::Text(_)) {
+            } else if last_label.is_some_and(|last| i < last) {
                 // The expression synthesizes its own type. Let later labels
                 // use it, but keep it out of substitutions into the row
                 // until its declared type has also been checked.
@@ -721,9 +734,7 @@ impl<'a> Checker<'a> {
             blocked = true;
             // A deferred field shadows any outer binding of the same name,
             // including in later computed labels.
-            if let Symbol::Text(text) = &name {
-                partial.names.remove(text);
-            }
+            partial.names.remove(&name);
         }
         for (slot, value) in hints {
             unavailable.remove(&slot);
@@ -785,9 +796,7 @@ impl<'a> Checker<'a> {
 }
 
 fn bind_field(scope: &mut Env, key: &Symbol, item: Item) {
-    if let Symbol::Text(name) = key {
-        scope.names.insert(name.clone(), item);
-    }
+    scope.names.insert(key.clone(), item);
 }
 
 fn scope_contains(row: &[Field], name: &Symbol) -> bool {
@@ -796,17 +805,17 @@ fn scope_contains(row: &[Field], name: &Symbol) -> bool {
 
 fn define(
     env: &mut Env,
-    defined: &mut alloc::collections::BTreeSet<String>,
-    key: &str,
+    defined: &mut alloc::collections::BTreeSet<Symbol>,
+    key: &Symbol,
     item: Item,
     at: &core::ops::Range<usize>,
 ) -> Result<()> {
-    if !defined.insert(key.into()) {
+    if !defined.insert(key.clone()) {
         return Err(Diagnostic::new(
             at.clone(),
-            format!("duplicate definition {key:?}"),
+            format!("duplicate definition {key}"),
         ));
     }
-    env.names.insert(key.into(), item);
+    env.names.insert(key.clone(), item);
     Ok(())
 }

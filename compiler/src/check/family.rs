@@ -67,7 +67,7 @@ impl Header {
 impl Checker<'_> {
     pub(super) fn inductive(
         &mut self,
-        name: Option<&str>,
+        name: Option<&Symbol>,
         mut e: &Expr,
         env: &Env,
         expected: Option<Id>,
@@ -81,10 +81,11 @@ impl Checker<'_> {
             for (param, domain) in parameters {
                 let (ty, _) = self.type_of(domain, &mut scope, depth)?;
                 let var = scope.fresh_binder(self.kernel, ty)?;
-                if let Some(key) = param {
+                let name = self.binder(param, &mut scope, depth)?;
+                if let Some(key) = &name {
                     scope.names.insert(key.clone(), Item { value: var, ty });
                 }
-                names.push(param.as_deref());
+                names.push(name);
                 binders.push((var, ty));
             }
             sort = self.type_of(result, &mut scope, depth)?.0;
@@ -144,10 +145,10 @@ impl Checker<'_> {
         // The self binder is outside the header parameters. A parameter
         // with the same name shadows it throughout the signatures.
         if let Some(key) = name
-            && !names.contains(&Some(key))
+            && !names.iter().flatten().any(|param| param == key)
         {
             scope.names.insert(
-                key.into(),
+                key.clone(),
                 Item {
                     value: public_self,
                     ty: public_type,
@@ -178,7 +179,7 @@ impl Checker<'_> {
                         "family level depends on an index",
                     ));
                 }
-                if let Some(key) = names[i]
+                if let Some(key) = &names[i]
                     && scope.names.get(key).is_some_and(|entry| entry.value == var)
                 {
                     scope.names.remove(key);
@@ -244,8 +245,8 @@ impl Checker<'_> {
                 ));
             }
             let var = scope.fresh_binder(self.kernel, ty)?;
-            if let Some(name) = name {
-                scope.names.insert(name.clone(), Item { value: var, ty });
+            if let Some(key) = self.binder(name, &mut scope, depth)? {
+                scope.names.insert(key, Item { value: var, ty });
             }
             fields.push((var, ty));
             expr = result;

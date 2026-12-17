@@ -350,9 +350,9 @@ impl Coverage {
         &self,
         k: &mut Kernel,
         index: usize,
-        names: &[Option<String>],
+        names: &[Option<Symbol>],
         scope: &mut Env,
-        defined: &mut BTreeSet<String>,
+        defined: &mut BTreeSet<Symbol>,
         at: &Expr,
     ) -> Result<Pattern> {
         let branch = &self.arms[index];

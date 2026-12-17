@@ -129,8 +129,11 @@ impl Checker<'_> {
                 } else {
                     env.names
                         .iter()
-                        .find(|(_, item)| item.value == ty)
-                        .map_or("the required type", |(key, _)| key.as_str())
+                        .find_map(|(key, item)| match key {
+                            Symbol::Text(name) if item.value == ty => Some(name.as_str()),
+                            _ => None,
+                        })
+                        .unwrap_or("the required type")
                 }
             }
         };

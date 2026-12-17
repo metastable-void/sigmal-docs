@@ -75,7 +75,7 @@ impl Checker<'_> {
                     self.register(&mut local, base, item, span)?;
                 }
                 let start = call.pending.len();
-                let item = call.collect(self, tail, &mut local, d + 1, None)?;
+                let item = call.collect(self, tail, &mut local, d + 1, None, None)?;
                 // Only deferred record expressions need the named bindings.
                 if !call.pending[start..]
                     .iter()
@@ -88,9 +88,7 @@ impl Checker<'_> {
                 group.insert(field.var, item);
             }
             // Until a deferred value checks, it shadows the outer binding.
-            if let Symbol::Text(name) = &field.name {
-                scope.names.remove(name);
-            }
+            scope.names.remove(&field.name);
         }
         let mut equations = Vec::new();
         for field in ordered {
@@ -145,7 +143,7 @@ impl Checker<'_> {
         recursive_head: Option<Item>,
     ) -> Result<Item> {
         let mut call = Call::default();
-        let item = call.collect(self, expr, env, d, recursive_head)?;
+        let item = call.collect(self, expr, env, d, expected, recursive_head)?;
         let equation = expected.map(|want| (item.ty, want));
         call.solve(self, env, equation.as_slice(), d)?;
         Ok(Item {
@@ -162,6 +160,7 @@ impl<'a> Call<'a> {
         expr: &'a Expr,
         env: &mut Env,
         d: usize,
+        expected: Option<Id>,
         recursive_head: Option<Item>,
     ) -> Result<Item> {
         let mut head = expr;
@@ -170,9 +169,21 @@ impl<'a> Call<'a> {
             args.push(x.as_ref());
             head = f;
         }
-        let mut f = match recursive_head {
-            Some(marker) => marker,
-            None => c.term(head, env, None, d + args.len() - 1)?,
+        // Resolve an injected call head once. Only a reference to the actual
+        // recursive binding can stand for the answer on a smaller argument.
+        let mut f = if let Some(marker) = recursive_head {
+            marker
+        } else if !c.recursion.is_empty()
+            && let Form::Var(key) = &head.kind
+        {
+            c.source_step(d + args.len() - 1)?;
+            let item = c.lexical(key, env, d + args.len())?;
+            if let Some(index) = c.recursive_marker(item) {
+                return c.recursive_call(index, expr, env, expected, d);
+            }
+            item
+        } else {
+            c.term(head, env, None, d + args.len() - 1)?
         };
         for (i, x) in args.into_iter().enumerate().rev() {
             let Node::Pi {
@@ -187,8 +198,8 @@ impl<'a> Call<'a> {
                 Form::Hole => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d + i)?),
                 Form::Number(_) | Form::Record(_) => None,
-                Form::Apply(..) if has_hole(x) && c.recursive_head(x, env).is_none() => {
-                    Some(self.collect(c, x, env, d + i + 1, None)?)
+                Form::Apply(..) if has_hole(x) => {
+                    Some(self.collect(c, x, env, d + i + 1, None, None)?)
                 }
                 _ => Some(c.term(x, env, None, d + i)?),
             };

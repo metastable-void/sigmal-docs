@@ -280,7 +280,13 @@ fn resource_failures_are_distinct_from_bad_source() {
     assert_eq!(c.check(&[0xff]).unwrap_err().span, 0..1);
     assert_eq!(c.check(b"1e-9999999").unwrap_err().kind, ErrorKind::Limit);
     assert_eq!(
-        c.check(b"@{ .std.core.TextSym \"key\" } = 3; 42")
+        c.check(b"@{ .std.core.TextSym \"key\" } = 3; key")
+            .unwrap()
+            .as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        c.check(br"F = \ (k : .std.core.Sym) -> $ { 0 } = #@ @{ k } { A; }; F")
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported

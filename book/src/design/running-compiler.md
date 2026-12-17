@@ -31,6 +31,33 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/default-add.sigmal
 
 This version produces the same LLVM IR as the [original](../examples/add-two.sigmal). The exported function takes one word and performs two additions. The compiler has already selected the implementation by the time it emits the function. [Lexical defaults](core/lexical-defaults.md#resolving-argument-holes)
 
+## Computing a local name
+
+The [next example](../examples/injected-name.sigmal) defines `advance` by computing its name. The binding `step` holds a symbol. Writing `@{ step }` puts that symbol in a name position.
+
+```sigmal
+{{#include ../examples/injected-name.sigmal}}
+```
+
+The checker resolves both occurrences of `@{ step }` to the text key `advance`. The last line calls the same function by its bare name. Writing `` `advance` `` there works too. An additional definition named `advance` in this scope would repeat the binding.
+
+```sh
+target/release/sigmalc ir addTwo 1 < book/src/examples/injected-name.sigmal
+```
+
+The two successor steps unfold during checking. The resulting LLVM IR has the same two additions as the [first example](../examples/add-two.sigmal). Change `prev` to `n` in the recursive call and the checker rejects it. The call must use a [structurally smaller argument](#recursing-through-fields-and-functions) whichever spelling names the function.
+
+The prototype also accepts an explicit lexical name for each [nontext symbol kind](core/symbols.md#other-symbol-constructors). For example, the following block returns 42. The symbol with a numeric payload and the one with a one-byte payload name separate bindings.
+
+```sigmal
+&{ NatSym; BytesSym; } = .std.core.prelude;
+@{ NatSym 65 } = 42;
+@{ BytesSym b"A" } = 7;
+@{ NatSym 0x41 }
+```
+
+This is a proposed extension for explicit names. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
+
 ## Checking two spellings of the same function
 
 The [grouped parameter example](../examples/grouped-lambda.sigmal) writes `first` with two parameters. `curried` takes one parameter and returns a function that takes the second. The proof compares the functions themselves.
@@ -714,6 +741,8 @@ r.copy
 EOF
 ```
 
+Replace `r.copy` with `{ &{ k; inner = @{ k }; } = r; outer }`. This also returns `7`. The checker resolves the [selection](core/syntax.md#destructuring-bindings) and its local names before it binds either field. The outer `k` therefore supplies the name `outer` for the value of `r.inner`. The same rule applies to the names in a constructor pattern.
+
 The [quoted keys](../examples/quoted-keys.sigmal) unit distinguishes CRLF from LF inside a name. In the [selected record](core/kernel-records.md#forming-a-record-type-after-refining-its-key) unit, matching on the selector tells the checker which key to use. The two calls read `7` from the text field `size` and `11` from the numeric field `0`.
 
 ```sh
@@ -749,7 +778,7 @@ let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
 assert_eq!(unit.as_nat(), Some(1));
 ```
 
-The returned `Checked` value also offers `as_u8`, `as_u32`, `as_u64`, [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With [an embedded backend](#choosing-an-output-target), `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
+The returned `Checked` value also offers `as_u8`, `as_u16`, `as_u32`, `as_u64`, the corresponding [signed accessors](#adding-signed-bytes), [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With [an embedded backend](#choosing-an-output-target), `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
 
@@ -838,7 +867,7 @@ wasm-interp add.wasm -r addTwo -a i32:40
 
 The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
-Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs all five versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
+Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs seven versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The complex product test runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
 ### Choosing an output target
 
@@ -1794,7 +1823,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 46 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 46 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 
@@ -1849,7 +1878,7 @@ These limits describe this implementation. The [language specification](index.md
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
-| Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
+| Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the other library definitions. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |

@@ -899,6 +899,11 @@ pub extern "C" fn main() -> i32 {
             "../../../book/src/examples/read-packet.sigmal"
         ))
         .unwrap();
+    let injected = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/injected-name.sigmal"
+        ))
+        .unwrap();
     let floats = compiler
         .check(include_bytes!(
             "../../../book/src/examples/float-literals.sigmal"
@@ -921,6 +926,7 @@ pub extern "C" fn main() -> i32 {
         }
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, handled.link("addTwo", 1, target).unwrap());

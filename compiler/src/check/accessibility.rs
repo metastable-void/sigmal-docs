@@ -48,6 +48,7 @@ impl Checker<'_> {
         let Form::Decrease(name, source, body) = &clause.kind else {
             unreachable!()
         };
+        let name = self.key(name, env, depth)?;
         let proof = self.term(source, env, None, depth)?;
         let std = self.root("std".into(), depth)?;
         let core = self.field(std, &"core".into())?;
@@ -91,7 +92,7 @@ impl Checker<'_> {
         let callback = k.products(&[(y, domain), (edge, evidence)], smaller)?;
         let down = env.fresh_binder(k, callback)?;
         env.names.insert(
-            name.clone(),
+            name,
             Item {
                 value: down,
                 ty: callback,

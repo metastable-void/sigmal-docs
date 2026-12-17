@@ -10,7 +10,7 @@ pub(super) fn body_of(e: &Expr) -> &Expr {
 
 #[derive(Clone)]
 pub(super) struct Definition {
-    pub name: String,
+    pub name: Symbol,
     pub marker: Item,
     pub binders: Vec<(Id, Id)>,
     pub result: Id,
@@ -87,7 +87,7 @@ impl Recursion {
 impl Checker<'_> {
     pub(super) fn lambda(
         &mut self,
-        mut name: Option<&str>,
+        mut name: Option<&Symbol>,
         expr: &Expr,
         env: &Env,
         depth: usize,
@@ -100,11 +100,11 @@ impl Checker<'_> {
         for (param, domain) in parameters {
             let (ty, _) = self.type_of(domain, &mut scope, depth)?;
             let var = scope.fresh_binder(self.kernel, ty)?;
-            if let Some(key) = param {
-                if name == Some(key) {
+            if let Some(key) = self.binder(param, &mut scope, depth)? {
+                if name == Some(&key) {
                     name = None;
                 }
-                scope.names.insert(key.clone(), Item { value: var, ty });
+                scope.names.insert(key, Item { value: var, ty });
             }
             binders.push((var, ty));
         }
@@ -125,7 +125,7 @@ impl Checker<'_> {
             && matches!(body.kind, Form::Match(..))
         {
             let definition = Definition {
-                name: name.into(),
+                name: name.clone(),
                 marker: Item {
                     value: self.kernel.put(Node::Var)?,
                     ty,
@@ -149,14 +149,7 @@ impl Checker<'_> {
         Ok(Item { value, ty })
     }
 
-    pub(super) fn recursive_head(&self, mut head: &Expr, env: &Env) -> Option<usize> {
-        while let Form::Apply(f, _) = &head.kind {
-            head = f;
-        }
-        let Form::Var(name) = &head.kind else {
-            return None;
-        };
-        let item = env.names.get(name)?;
+    pub(super) fn recursive_marker(&self, item: Item) -> Option<usize> {
         self.recursion
             .iter()
             .rposition(|c| c.definition.marker.value == item.value)
@@ -166,14 +159,12 @@ impl Checker<'_> {
     // recursor. Extra arguments apply to that answer in the ordinary way.
     pub(super) fn recursive_call(
         &mut self,
+        index: usize,
         expr: &Expr,
         env: &mut Env,
         expected: Option<Id>,
         depth: usize,
-    ) -> Result<Option<Item>> {
-        let Some(index) = self.recursive_head(expr, env) else {
-            return Ok(None);
-        };
+    ) -> Result<Item> {
         let call = &mut self.recursion[index];
         call.called = true;
         let mut head = expr;
@@ -230,10 +221,10 @@ impl Checker<'_> {
                     "recursive result has the wrong type",
                 ));
             }
-            return Ok(Some(Item {
+            return Ok(Item {
                 value: self.kernel.specialize(answer.value, extra, 0)?,
                 ty: checked.ty,
-            }));
+            });
         }
         Err(Diagnostic::new(
             args[prefix.len() - 1].span.clone(),

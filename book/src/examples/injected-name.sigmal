@@ -1,0 +1,9 @@
+&{ Nat; TextSym; } = .std.core.prelude;
+&{ U32; wrapAdd; } = .machine;
+
+step = TextSym "advance";
+@{ step } = \ (x : U32) (n : Nat) -> U32 = ^ n {
+    Zero => x;
+    S(prev) => wrapAdd 1 (@{ step } x prev);
+};
+\ (x : U32) -> U32 = advance x 2

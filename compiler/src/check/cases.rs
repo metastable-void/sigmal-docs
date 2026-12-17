@@ -388,6 +388,7 @@ impl Checker<'_> {
         for (index, arm) in ordered.iter().enumerate() {
             let Some(arm) = arm else { continue };
             let mut scope = env.clone();
+            let names = self.pattern_names(&arm.binders, &mut scope, depth)?;
             if let Some(f) = definition {
                 scope.names.insert(f.name.clone(), f.marker);
             }
@@ -395,7 +396,7 @@ impl Checker<'_> {
             let pattern = coverage.bind(
                 self.kernel,
                 index,
-                &arm.binders,
+                &names,
                 &mut scope,
                 &mut defined,
                 &arm.body,

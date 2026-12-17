@@ -122,7 +122,7 @@ id = \ (n : Nat) -> Nat = n;
 id `->`
 ```
 
-The first line expands to `@{ .std.core.TextSym "->" } = 3;` and the call to `id @{ .std.core.TextSym "->" }`. The bare `->` in the function definition introduces the result type.
+The first line expands to `@{ .std.core.TextSym "->" } = 3;` and the call to `id @{ .std.core.TextSym "->" }`. The bare `->` in the function definition introduces the result type. The [compiler example](../running-compiler.md#computing-a-local-name) uses a computed name for both a definition and a recursive call.
 
 The following compile unit returns `7`. The field key contains five scalars. The double quote and the two colons are part of its name.
 

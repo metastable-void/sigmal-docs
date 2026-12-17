@@ -48,7 +48,7 @@ pub(crate) enum Literal {
 pub(crate) enum Form {
     Literal(Literal),
     Local(Site),
-    Var(String),
+    Var(Key),
     Hole,
     Root(Key),
     Number(String),
@@ -57,10 +57,10 @@ pub(crate) enum Form {
     Project(Rc<Expr>, Key),
     // One written group shares a result annotation. The checker builds
     // the nested products and lambdas after checking its parameters.
-    Lambda(Vec<(Option<String>, Expr)>, Rc<Expr>, Rc<Expr>),
+    Lambda(Vec<(Option<Key>, Expr)>, Rc<Expr>, Rc<Expr>),
     // Only the final lambda of a definition can carry this body.
-    Decrease(String, Rc<Expr>, Rc<Expr>),
-    Pi(Option<String>, Rc<Expr>, Rc<Expr>),
+    Decrease(Key, Rc<Expr>, Rc<Expr>),
+    Pi(Option<Key>, Rc<Expr>, Rc<Expr>),
     Block(Vec<Binding>, Option<Rc<Expr>>),
     Record(Vec<(Key, Expr)>),
     Row(Option<Identity>, Vec<(Key, Expr)>),
@@ -72,21 +72,21 @@ pub(crate) enum Form {
 #[derive(Debug, Clone)]
 pub(crate) struct Arm {
     pub key: Key,
-    pub binders: Vec<Option<String>>,
+    pub binders: Vec<Option<Key>>,
     pub body: Expr,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Target {
     Same,
-    Named(String, Range<usize>),
+    Named(Key),
     Discard,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Binding {
-    Define(Option<String>, Option<Expr>, Expr),
+    Define(Option<Key>, Option<Expr>, Expr),
     Register(Range<usize>, Expr, Expr),
     Open(Option<Vec<(Key, Target)>>, Expr),
-    Destructure(Key, Vec<Option<String>>, Expr),
+    Destructure(Key, Vec<Option<Key>>, Expr),
 }

@@ -486,7 +486,15 @@ int main(void) {
     assert(r.has_ir);
     assert(sigmal_compile(B(".machine.wrapAdd _ 2"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.start == 17 && r.end == 18);
-    assert(sigmal_compile(B("@{ .std.core.TextSym \"key\" } = 3; 42"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
+    r.has_ir = 0;
+    assert(sigmal_compile(B("@{ .std.core.TextSym \"key\" } : .machine.U32 = 42; key"),
+                          units, 1, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
+    assert(r.has_ir);
+    assert(sigmal_compile(B("key = 1; @{ .std.core.TextSym \"key\" } = 2; key"),
+                          units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.start == 9 && r.end == 9 + sizeof("@{ .std.core.TextSym \"key\" }") - 1);
+    assert(sigmal_compile(B("F = \\ (k : .std.core.Sym) -> $ { 0 } = #@ @{ k } { A; }; F"),
+                          units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
     units[0].source = B("\xef\xbb\xbfU = #{ Z; };\r\n\xe2\x80\x83U.Bad");
     assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.named_unit && r.start == 22 && r.end == 25);
