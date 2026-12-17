@@ -265,6 +265,7 @@ check_binary32
 check_byte_arithmetic x86_64
 check_byte_arithmetic wasm32
 check_word_arithmetic
+check_conversions
 check_sample
 check_add_pair
 check_sat_add8

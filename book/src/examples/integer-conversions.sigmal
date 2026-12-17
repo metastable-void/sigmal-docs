@@ -1,0 +1,249 @@
+:: The profile supplies .std.core and truncated subtraction on naturals.
+&{ Bool; Result; Nat; Int; } = core;
+&{ ... } = .machine;
+
+RangeError = #@{} { Below; Above; };
+Out = \ (D : $ { 0 }) -> $ { 0 } = Result D RangeError;
+below = \ (D : $ { 0 }) -> Out D = Result.Err D RangeError RangeError.Below;
+above = \ (D : $ { 0 }) -> Out D = Result.Err D RangeError RangeError.Above;
+ok = \ (D : $ { 0 }) -> D -> Out D = Result.Ok D RangeError;
+
+:: Move one high bit at a time between the two halves of a 128-bit register.
+:: After 64 rotations, each half contains the other's original value.
+half = 0x8000_0000_0000_0000;
+full = 0x1_0000_0000_0000_0000;
+Pair = &{ n : Nat; w : U64; };
+rotate = \ (p : Pair) -> Pair = {
+    gap = distance half p.n;
+    rest = ^ gap { Zero => distance half (distance full p.n); S(_) => p.n; };
+    twice = distance full (distance (distance full rest) rest);
+    shifted = shiftLeft64 p.w 1;
+    &{
+        n = ^ ltWord64 p.w 0x8000_0000_0000_0000 { True => twice; False => Nat.S twice; };
+        w = ^ gap { Zero => wrapAdd64 shifted 1; S(_) => shifted; };
+    }
+};
+swap = \ (p : Pair) (k : Nat) -> Pair = ^ k {
+    Zero => p;
+    S(i) => rotate (swap p i);
+};
+:: A zero input needs no work. On an open input the step count stays neutral.
+fromWord = \ (w : U64) -> Nat = {
+    steps = ^ eqWord64 w 0 { True => 0; False => 64; };
+    (swap (&{ n = 0; w = w; }) steps).n
+};
+toWord = \ (n : Nat) -> Out U64 = ^ distance full n {
+    Zero => above U64;
+    S(_) => {
+        steps = ^ n { Zero => 0; S(_) => 64; };
+        ok U64 (swap (&{ n = n; w = 0; }) steps).w
+    };
+};
+
+:: The bit pattern of −(n + 1) is the complement of n.
+flip = bitXor64 0xffff_ffff_ffff_ffff;
+negative = \ (x : U64) -> Bool = ltI64 (fromBitsI64 x) 0;
+Word = \ (T : $ { 0 }) -> $ { 0 } = &{
+    signed : Bool;
+    max : U64;
+    extend : T -> U64;
+    take : U64 -> T;
+};
+word = \ (T : $ { 0 }) (signed : Bool) (max : U64)
+         (extend : T -> U64) (take : U64 -> T) -> Word T =
+    &{ signed = signed; max = max; extend = extend; take = take; };
+id = \ (T : $ { 0 }) (x : T) -> T = x;
+U8w = word U8 Bool.False 0xff
+    (\ (x : U8) -> U64 = widenWord (widen x))
+    (\ (x : U64) -> U8 = lowByte (lowWord x));
+I8w = word I8 Bool.True 0x7f
+    (\ (x : I8) -> U64 = toBitsI64 (widenI32 (widenI8 x)))
+    (\ (x : U64) -> I8 = fromBitsI8 (lowByte (lowWord x)));
+U16w = word U16 Bool.False 0xffff
+    (\ (x : U16) -> U64 = widenWord (widen16 x))
+    (\ (x : U64) -> U16 = low16 (lowWord x));
+I16w = word I16 Bool.True 0x7fff
+    (\ (x : I16) -> U64 = toBitsI64 (widenI32 (widenI16 x)))
+    (\ (x : U64) -> I16 = fromBitsI16 (low16 (lowWord x)));
+U32w = word U32 Bool.False 0xffff_ffff widenWord lowWord;
+I32w = word I32 Bool.True 0x7fff_ffff
+    (\ (x : I32) -> U64 = toBitsI64 (widenI32 x))
+    (\ (x : U64) -> I32 = fromBitsI32 (lowWord x));
+U64w = word U64 Bool.False 0xffff_ffff_ffff_ffff (id U64) (id U64);
+I64w = word I64 Bool.True 0x7fff_ffff_ffff_ffff toBitsI64 fromBitsI64;
+
+positive = \ (D : $ { 0 }) (d : Word D) (n : U64) -> Out D = ^ ltWord64 d.max n {
+    True => above D;
+    False => ok D (d.take n);
+};
+negativeStep = \ (D : $ { 0 }) (d : Word D) (n : U64) -> Out D = ^ d.signed {
+    False => below D;
+    True => ^ ltWord64 d.max n {
+        True => below D;
+        False => ok D (d.take (flip n));
+    };
+};
+exact = \ (S : $ { 0 }) (D : $ { 0 }) (s : Word S) (d : Word D) (x : S) -> D =
+    d.take (s.extend x);
+checked = \ (S : $ { 0 }) (D : $ { 0 }) (s : Word S) (d : Word D) (x : S) -> Out D = {
+    bits = s.extend x;
+    ^ s.signed {
+        False => positive D d bits;
+        True => ^ negative bits {
+            True => negativeStep D d (flip bits);
+            False => positive D d bits;
+        };
+    }
+};
+
+asInt = \ (S : $ { 0 }) (s : Word S) (x : S) -> Int = {
+    bits = s.extend x;
+    ^ s.signed {
+        False => Int.Nonnegative (fromWord bits);
+        True => ^ negative bits {
+            True => Int.NegativeStep (fromWord (flip bits));
+            False => Int.Nonnegative (fromWord bits);
+        };
+    }
+};
+asNat = \ (S : $ { 0 }) (s : Word S) (x : S) -> Nat = fromWord (s.extend x);
+intNat = \ (x : Int) -> Out Nat = ^ x {
+    Nonnegative(n) => ok Nat n;
+    NegativeStep(_) => below Nat;
+};
+signedNat = \ (S : $ { 0 }) (s : Word S) (x : S) -> Out Nat = intNat (asInt S s x);
+natWord = \ (D : $ { 0 }) (d : Word D) (n : Nat) -> Out D = ^ toWord n {
+    Err(_) => above D;
+    Ok(w) => positive D d w;
+};
+intWord = \ (D : $ { 0 }) (d : Word D) (x : Int) -> Out D = ^ x {
+    Nonnegative(n) => natWord D d n;
+    NegativeStep(n) => ^ toWord n {
+        Err(_) => below D;
+        Ok(w) => negativeStep D d w;
+    };
+};
+
+&{
+    RangeError = RangeError;
+    u8 = &{
+        u8 = id U8;
+        i8 = checked U8 I8 U8w I8w;
+        u16 = exact U8 U16 U8w U16w;
+        i16 = exact U8 I16 U8w I16w;
+        u32 = exact U8 U32 U8w U32w;
+        i32 = exact U8 I32 U8w I32w;
+        u64 = exact U8 U64 U8w U64w;
+        i64 = exact U8 I64 U8w I64w;
+        nat = asNat U8 U8w;
+        int = asInt U8 U8w;
+    };
+    i8 = &{
+        u8 = checked I8 U8 I8w U8w;
+        i8 = id I8;
+        u16 = checked I8 U16 I8w U16w;
+        i16 = exact I8 I16 I8w I16w;
+        u32 = checked I8 U32 I8w U32w;
+        i32 = exact I8 I32 I8w I32w;
+        u64 = checked I8 U64 I8w U64w;
+        i64 = exact I8 I64 I8w I64w;
+        nat = signedNat I8 I8w;
+        int = asInt I8 I8w;
+    };
+    u16 = &{
+        u8 = checked U16 U8 U16w U8w;
+        i8 = checked U16 I8 U16w I8w;
+        u16 = id U16;
+        i16 = checked U16 I16 U16w I16w;
+        u32 = exact U16 U32 U16w U32w;
+        i32 = exact U16 I32 U16w I32w;
+        u64 = exact U16 U64 U16w U64w;
+        i64 = exact U16 I64 U16w I64w;
+        nat = asNat U16 U16w;
+        int = asInt U16 U16w;
+    };
+    i16 = &{
+        u8 = checked I16 U8 I16w U8w;
+        i8 = checked I16 I8 I16w I8w;
+        u16 = checked I16 U16 I16w U16w;
+        i16 = id I16;
+        u32 = checked I16 U32 I16w U32w;
+        i32 = exact I16 I32 I16w I32w;
+        u64 = checked I16 U64 I16w U64w;
+        i64 = exact I16 I64 I16w I64w;
+        nat = signedNat I16 I16w;
+        int = asInt I16 I16w;
+    };
+    u32 = &{
+        u8 = checked U32 U8 U32w U8w;
+        i8 = checked U32 I8 U32w I8w;
+        u16 = checked U32 U16 U32w U16w;
+        i16 = checked U32 I16 U32w I16w;
+        u32 = id U32;
+        i32 = checked U32 I32 U32w I32w;
+        u64 = exact U32 U64 U32w U64w;
+        i64 = exact U32 I64 U32w I64w;
+        nat = asNat U32 U32w;
+        int = asInt U32 U32w;
+    };
+    i32 = &{
+        u8 = checked I32 U8 I32w U8w;
+        i8 = checked I32 I8 I32w I8w;
+        u16 = checked I32 U16 I32w U16w;
+        i16 = checked I32 I16 I32w I16w;
+        u32 = checked I32 U32 I32w U32w;
+        i32 = id I32;
+        u64 = checked I32 U64 I32w U64w;
+        i64 = exact I32 I64 I32w I64w;
+        nat = signedNat I32 I32w;
+        int = asInt I32 I32w;
+    };
+    u64 = &{
+        u8 = checked U64 U8 U64w U8w;
+        i8 = checked U64 I8 U64w I8w;
+        u16 = checked U64 U16 U64w U16w;
+        i16 = checked U64 I16 U64w I16w;
+        u32 = checked U64 U32 U64w U32w;
+        i32 = checked U64 I32 U64w I32w;
+        u64 = id U64;
+        i64 = checked U64 I64 U64w I64w;
+        nat = asNat U64 U64w;
+        int = asInt U64 U64w;
+    };
+    i64 = &{
+        u8 = checked I64 U8 I64w U8w;
+        i8 = checked I64 I8 I64w I8w;
+        u16 = checked I64 U16 I64w U16w;
+        i16 = checked I64 I16 I64w I16w;
+        u32 = checked I64 U32 I64w U32w;
+        i32 = checked I64 I32 I64w I32w;
+        u64 = checked I64 U64 I64w U64w;
+        i64 = id I64;
+        nat = signedNat I64 I64w;
+        int = asInt I64 I64w;
+    };
+    nat = &{
+        u8 = natWord U8 U8w;
+        i8 = natWord I8 I8w;
+        u16 = natWord U16 U16w;
+        i16 = natWord I16 I16w;
+        u32 = natWord U32 U32w;
+        i32 = natWord I32 I32w;
+        u64 = natWord U64 U64w;
+        i64 = natWord I64 I64w;
+        nat = id Nat;
+        int = Int.Nonnegative;
+    };
+    int = &{
+        u8 = intWord U8 U8w;
+        i8 = intWord I8 I8w;
+        u16 = intWord U16 U16w;
+        i16 = intWord I16 I16w;
+        u32 = intWord U32 U32w;
+        i32 = intWord I32 I32w;
+        u64 = intWord U64 U64w;
+        i64 = intWord I64 I64w;
+        nat = intNat;
+        int = id Int;
+    };
+}

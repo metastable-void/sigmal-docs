@@ -148,11 +148,14 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=signedops1,path=$work/guest-ops-signed.wasm" -device isa-debugcon,iobase=0x56d,chardev=signedops1 \
     -chardev "file,id=unsignedops0,path=$work/guest-ops-unsigned.so" -device isa-debugcon,iobase=0x56e,chardev=unsignedops0 \
     -chardev "file,id=unsignedops1,path=$work/guest-ops-unsigned.wasm" -device isa-debugcon,iobase=0x56f,chardev=unsignedops1 \
+    -chardev "file,id=convertelf,path=$work/guest-convert.so" -device isa-debugcon,iobase=0x570,chardev=convertelf \
+    -chardev "file,id=convertwasm,path=$work/guest-convert.wasm" -device isa-debugcon,iobase=0x571,chardev=convertwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
 grep -Fxq 'Verified standard brands and explicit conversions' "$work/log"
+grep -Fxq 'Checked integer conversion limits and round trips' "$work/log"
 grep -Fxq 'Checked 64-bit product limits and buffer sizes' "$work/log"
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'Vector reversal proved and linked digits matched' "$work/log"
@@ -184,6 +187,9 @@ save_kernel() {
 
 . ./compiler/tests/scalars.sh
 if [ "$selected" != wasm32 ]; then
+    grep -Fxq 'Native checkedByte distinguished 256 bytes and both range errors' "$work/log"
+    "$cli" x86_64 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.so"
+    cmp "$work/checked.so" "$work/guest-convert.so"
     check_byte_arithmetic x86_64 guest-
     grep -Fxq 'All 393728 byte arithmetic cases matched Rust' "$work/log"
     grep -Fxq 'Native binary32 addition matched the Rust reference' "$work/log"
@@ -194,6 +200,13 @@ if [ "$selected" != wasm32 ]; then
     grep -Fxq 'Native cStringStatus checked all 65536 byte pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    "$cli" wasm32 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.wasm"
+    cmp "$work/checked.wasm" "$work/guest-convert.wasm"
+    for pair in 18446744073709551615:256 0:0 255:255 256:257 4294967296:257; do
+        value=${pair%:*}
+        result=$(wasm-interp "$work/guest-convert.wasm" -r checkedByte -a "i64:$value")
+        test "$result" = "checkedByte(i64:$value) => i32:${pair#*:}"
+    done
     check_byte_arithmetic wasm32 guest-
     test "$(wasm-interp "$work/guest-binary32.wasm" -r add_binary32 -a i32:8388608 -a i32:2155872255)" = 'add_binary32(i32:8388608, i32:2155872255) => i32:1'
     test "$(wasm-interp "$work/guest-terminated.wasm" -r cStringStatus -a i32:65536 -a i32:0)" = 'cStringStatus(i32:65536, i32:0) => i32:0'

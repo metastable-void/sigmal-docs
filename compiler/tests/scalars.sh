@@ -94,6 +94,52 @@ check_word_arithmetic() (
     echo 'Checked, wrapping and saturating operations matched Rust at 16, 32 and 64 bits.'
 )
 
+# The test ABI returns the converted value for part 0 and the status for part 1.
+check_conversions() (
+    words='U8 I8 U16 I16 U32 I32 U64 I64'
+    for target in x86_64 wasm32; do
+        set -- --edition=2021 -Copt-level=2 book/src/examples/check-conversions.rs
+        for s in $words; do
+            src=$(printf '%s' "$s" | tr 'IU' 'iu')
+            for d in $words; do
+                dst=$(printf '%s' "$d" | tr 'IU' 'iu')
+                name=convert_${src}_$dst
+                obj=$work/$name.$target.o
+                case $s$d in
+                    I*U*) max_width=0 ;;
+                    U*I*) max_width=$((${d#?} - 1)) ;;
+                    *) max_width=${d#?} ;;
+                esac
+                call=".std.low.convert.$src.$dst x"
+                if [ "${s#?}" -le "$max_width" ]; then
+                    body="^ status { True => 0; False => $call; }"
+                else
+                    body="^ $call {
+                        Ok(y) => ^ status { True => 0; False => y; };
+                        Err(e) => ^ status {
+                            True => ^ e { Below => 1; Above => 2; };
+                            False => 0;
+                        };
+                    }"
+                fi
+                printf '%s\n' "&{ ... } = .machine; \\ (part : U32) (x : $s) -> $d = {
+                    status = eqWord part 1; $body
+                }" | "$cli" "$target-object" "$name" "U32,$s->$d" > "$obj"
+                set -- "$@" -C "link-arg=$obj"
+            done
+        done
+        if [ "$target" = x86_64 ]; then
+            rustc "$@" -o "$work/check-conversions"
+            "$work/check-conversions"
+        else
+            rustc "$@" --target wasm32-unknown-unknown --crate-type=cdylib -Cpanic=abort \
+                -o "$work/check-conversions.wasm"
+            test "$(wasm-interp "$work/check-conversions.wasm" -r check_conversions)" = 'check_conversions() => i32:0'
+        fi
+        echo "All 64 word conversions matched Rust on $target."
+    done
+)
+
 check_binary32() (
     examples=book/src/examples
     elf=$work/binary32.so

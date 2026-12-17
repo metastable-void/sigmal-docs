@@ -1,0 +1,13 @@
+&{ I8; } = .machine;
+&{ Int; Result; } = .std.core;
+&{ convert; i8; } = .std.low;
+E = convert.RangeError;
+Sum = Result I8 E;
+\ (left : I8) (right : Int) -> &{ original : Int; sum : Sum; } =
+    &{
+        original = convert.i8.int left;
+        sum = ^ convert.int.i8 right {
+            Ok(b) => Result.Ok I8 E (i8.saturating.add left b);
+            Err(e) => Result.Err I8 E e;
+        };
+    }

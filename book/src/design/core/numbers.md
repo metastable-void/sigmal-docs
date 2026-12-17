@@ -167,6 +167,12 @@ A generic caller can take `convert : S -> Result D E` explicitly. For a pair wit
 
 The [Agda fixture](../../examples/WordCarriers.agda) proves the success criterion, uniqueness of the destination word, and the intermediate-step rule for signed and unsigned words at arbitrary positive widths. It also proves that every natural payload fitting one bit width fits another exactly when the first width is at most the second. A signed word uses one fewer bit for the payload of each sign tag. Even at signed width one, its negative tag rules out direct conversion to any unsigned type. For unsigned-to-signed widening, the fixture keeps every source bit, zero-extends as needed, and adds a clear sign bit. This preserves the integer even when the source’s high bit is set.
 
+The [reference implementation](../../examples/integer-conversions.sigmal) sign-extends a signed word to 64 bits. If it represents −(`n` + 1), complementing the extended bits gives `n`. A signed destination can hold this negative value exactly when `n` is at most its positive maximum. This test covers the minimum signed value without negating it. For an unsigned word the library fills any extra bits with zeros. The high bit of a `U64` always has weight 2⁶³.
+
+To convert between `Nat` and `U64`, the library starts with the input on one side of a pair and zero on the other. It first rejects any natural at or above 2⁶⁴. Both sides now fit in 64 bits. Each step shifts both sides left and copies each outgoing high bit into the low bit of the other side. After 64 steps the two values have traded places. Zero needs no steps.
+
+On the `Nat` side, `distance a b` computes `max(a − b, 0)`. After removing the high bit, the remainder `r` is below 2⁶³. That makes `2⁶⁴ − ((2⁶⁴ − r) − r)` exactly `2r` even with truncated subtraction. The [checker](../running-compiler.md#converting-between-integer-types) uses the existing natural recursor for this calculation.
+
 ## Extracting a chosen number of bits
 
 For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
@@ -246,26 +252,17 @@ For example, at width 64, `(2^32 − 1) × (2^32 + 1)` gives the largest `U64`. 
 This compile unit returns a function that widens its first operand exactly and checks whether the second fits in a signed byte. The result record retains the widened operand even when the conversion fails.
 
 ```sigmal
-&{ ... } = .integerInputs;
-Sum = Result I8 RangeError;
-\ (left : I8) (right : Int) -> &{ original : Int; sum : Sum; } =
-    &{
-        original = widen left;
-        sum = ^ (narrow right) {
-            Ok(b) => Result.Ok I8 RangeError (saturating.add left b);
-            Err(e) => Result.Err I8 RangeError e;
-        };
-    }
+{{#include ../../examples/narrow-add.sigmal}}
 ```
 
-Here `.integerInputs` supplies `I8`, `Int`, `Result`, a range error type `RangeError`, `widen : I8 -> Int`, `narrow : Int -> Result I8 RangeError`, and a [dictionary](../typeclasses.md#addition) whose `add : I8 -> I8 -> I8` saturates. The resolver chooses these fixture names.
+The [reference library](../running-compiler.md#converting-between-integer-types) supplies `convert.i8.int : I8 -> Int` and `convert.int.i8 : Int -> Result I8 E`. The [saturating dictionary](../running-compiler.md#selecting-the-operations) supplies `add : I8 -> I8 -> I8`. The [client proof](../../examples/narrow-add-proof.sigmal) checks both fields of the result in each row.
 
 | `left : I8` | `right : Int` | `original : Int` | `sum` |
 | ---: | ---: | ---: | --- |
 | 120 | 20 | 120 | `Ok 127` |
 | −120 | −20 | −120 | `Ok` carrying −128 |
-| −1 | 128 | −1 | The range error from `narrow` |
-| 1 | −129 | 1 | The range error from `narrow` |
+| −1 | 128 | −1 | `Err Above` |
+| 1 | −129 | 1 | `Err Below` |
 
 The exact sum of −1 and 128 is 127, but the third call still fails. The `Ok` arm needs both operands at `I8` before it can call the selected addition.
 

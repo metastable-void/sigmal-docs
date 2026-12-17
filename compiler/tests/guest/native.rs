@@ -115,6 +115,19 @@ pub unsafe fn add_pair(elf: &[u8]) {
     }
 }
 
+pub unsafe fn checked_byte(elf: &[u8]) {
+    type Convert = unsafe extern "C" fn(i64) -> u16;
+    let convert: Convert = unsafe { transmute(runtime::install(26, code(elf, b"checkedByte\0"))) };
+    for x in -1..=256 {
+        let expected = u8::try_from(x)
+            .map(u16::from)
+            .unwrap_or(if x < 0 { 256 } else { 257 });
+        assert_eq!(unsafe { convert(x) }, expected);
+    }
+    assert_eq!(unsafe { convert(i64::MIN) }, 256);
+    assert_eq!(unsafe { convert(i64::MAX) }, 257);
+}
+
 pub unsafe fn sat_add_i8(elf: &[u8]) {
     type Add = unsafe extern "C" fn(i8, i8) -> i8;
     let add: Add = unsafe { transmute(runtime::install(18, code(elf, b"satAddI8\0"))) };

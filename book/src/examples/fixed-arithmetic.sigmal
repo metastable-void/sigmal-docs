@@ -63,6 +63,7 @@ build = \ (T : $ { 0 }) (zero : T) (min : T) (max : T) (half : T) (mask : T)
 };
 
 &{
+    convert = convert;
     Overflow = Overflow;
     Operations = Operations;
     Policies = Policies;

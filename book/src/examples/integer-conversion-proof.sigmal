@@ -1,0 +1,30 @@
+&{ ... } = .machine;
+&{ Nat; Int; Result; } = .std.core;
+c = .std.low.convert;
+E = c.RangeError;
+Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; };
+
+:: The same eight bits can mean 255 or −1.
+wide : Eq I16 (c.u8.i16 255) 255 = Eq.Refl I16 255;
+bad = Result.Err U16 E E.Below;
+negative : Eq (Result U16 E) (c.i8.u16 (fromBitsI8 255)) bad = Eq.Refl _ bad;
+high = Result.Err I8 E E.Above;
+tooHigh : Eq (Result I8 E) (c.u8.i8 128) high = Eq.Refl _ high;
+
+min = fromBitsI64 0x8000_0000_0000_0000;
+index = 0x7fff_ffff_ffff_ffff;
+least = Int.NegativeStep index;
+extend : Eq Int (c.i64.int min) least = Eq.Refl Int least;
+back = Result.Ok I64 E min;
+roundTrip : Eq (Result I64 E) (c.int.i64 least) back = Eq.Refl _ back;
+low = Result.Err I64 E E.Below;
+past : Eq (Result I64 E) (c.int.i64 (Int.NegativeStep (Nat.S index))) low = Eq.Refl _ low;
+
+max = 0xffff_ffff_ffff_ffff;
+allBits : Eq Nat (c.u64.nat 0xffff_ffff_ffff_ffff) max = Eq.Refl Nat max;
+fits = Result.Ok U64 E 0xffff_ffff_ffff_ffff;
+last : Eq (Result U64 E) (c.nat.u64 max) fits = Eq.Refl _ fits;
+large = Result.Err U64 E E.Above;
+next : Eq (Result U64 E) (c.nat.u64 (Nat.S max)) large = Eq.Refl _ large;
+huge : Eq (Result U64 E) (c.nat.u64 1e60) large = Eq.Refl _ large;
+&{ wide = wide; negative = negative; roundTrip = roundTrip; last = last; huge = huge; }

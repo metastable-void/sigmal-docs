@@ -1,0 +1,15 @@
+&{ I8; fromBitsI8; } = .machine;
+&{ Int; Result; } = .std.core;
+E = .std.low.convert.RangeError;
+Answer = &{ original : Int; sum : Result I8 E; };
+Eq = \ (x : Answer) (y : Answer) -> $ { 0 } = #{ Refl : Eq x x; };
+neg = Int.NegativeStep;
+pos : Answer = &{ original = 120; sum = Result.Ok I8 E 127; };
+negSum : Answer = &{ original = neg 119; sum = Result.Ok I8 E (fromBitsI8 128); };
+high : Answer = &{ original = neg 0; sum = Result.Err I8 E E.Above; };
+low : Answer = &{ original = 1; sum = Result.Err I8 E E.Below; };
+a : Eq (.add 120 20) pos = Eq.Refl pos;
+b : Eq (.add (fromBitsI8 136) (neg 19)) negSum = Eq.Refl negSum;
+c : Eq (.add (fromBitsI8 255) 128) high = Eq.Refl high;
+d : Eq (.add 1 (neg 128)) low = Eq.Refl low;
+&{ a = a; b = b; c = c; d = d; }

@@ -175,6 +175,15 @@ impl<'a> Checker<'a> {
                 let core = self.standard_core()?;
                 let mut env = Env::default();
                 env.names.insert("core".into(), core);
+                let lib = self.coverage_library()?;
+                env.names
+                    .insert("distance".into(), self.field(lib, &"distance".into())?);
+                let convert = parser::parse(include_str!(
+                    "../../book/src/examples/integer-conversions.sigmal"
+                ))
+                .and_then(|source| self.term(&source, &mut env, None, 0))
+                .map_err(numeral::profile_error)?;
+                env.names.insert("convert".into(), convert);
                 let low = parser::parse(include_str!(
                     "../../book/src/examples/fixed-arithmetic.sigmal"
                 ))

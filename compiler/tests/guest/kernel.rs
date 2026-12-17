@@ -304,6 +304,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     drop(sum);
+    compiler
+        .check(example!("integer-conversion-proof"))
+        .unwrap();
+    write(0xe9, b"Checked integer conversion limits and round trips\n");
     compiler.check(example!("fixed-arithmetic-proof")).unwrap();
     for (source, expected) in [
         (".size 3 8", 40),
@@ -671,6 +675,29 @@ fn add_pair(compiler: &Compiler, target: Target) {
         write(0x55e, artifact.as_bytes());
     } else {
         write(0x55f, artifact.as_bytes());
+    }
+}
+
+fn checked_byte(compiler: &Compiler, target: Target) {
+    let artifact = link_scalar(
+        compiler,
+        target,
+        include_bytes!("../../../book/src/examples/checked-byte.sigmal"),
+        "checkedByte",
+        &[Scalar::I64],
+        Scalar::U16,
+    );
+    let image = artifact.as_bytes();
+    if target == Target::X86_64 {
+        // This trusted leaf maps one signed 64-bit input to a byte or a U16 status.
+        unsafe { native::checked_byte(image) };
+        write(
+            0xe9,
+            b"Native checkedByte distinguished 256 bytes and both range errors\n",
+        );
+        write(0x570, image);
+    } else {
+        write(0x571, image);
     }
 }
 
@@ -1282,6 +1309,7 @@ pub extern "C" fn main() -> i32 {
         }
         scalar(&compiler, target, tag);
         add_pair(&compiler, target);
+        checked_byte(&compiler, target);
         sat_add8(&compiler, target);
         sat_add_i8(&compiler, target);
         sat_add(&compiler, target);
