@@ -7,7 +7,7 @@ use self::alloc::{boxed::Box, vec::Vec};
 use core::error::Error;
 use sigmal::{
     BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, RecordExports, Scalar,
-    Target,
+    Startup, Target,
 };
 
 pub fn digest(text: &str) -> Result<[u8; 32], &'static str> {
@@ -74,6 +74,7 @@ enum Binding<'a> {
 pub struct Build<'a> {
     format: Format,
     binding: Binding<'a>,
+    startup: Option<Startup>,
     output_bytes: usize,
 }
 
@@ -167,9 +168,7 @@ impl<'a> Build<'a> {
         usage: &'static str,
     ) -> Result<Self, Box<dyn Error>> {
         let executable = matches!(format, Format::Executable);
-        if executable && !has_objects {
-            return Err("x86_64-exe requires a startup object defining _start".into());
-        }
+        let mut startup = None;
         let mut limit = None;
         let mut import = None;
         let mut operations = Vec::new();
@@ -186,7 +185,18 @@ impl<'a> Build<'a> {
             return Err(usage.into());
         }
         for &(option, value) in options {
-            if option == "--max-link-bytes" {
+            if option == "--startup" {
+                if startup.is_some() || !executable || has_objects || slice || !fields.is_empty() {
+                    return Err(
+                        "use one --startup on an x86_64-exe function without --object".into(),
+                    );
+                }
+                startup = Some(match value {
+                    "linux" => Startup::Linux,
+                    "qemu-pvh" => Startup::QemuPvh,
+                    _ => return Err("expected --startup linux or --startup qemu-pvh".into()),
+                });
+            } else if option == "--max-link-bytes" {
                 if limit.is_some() || !matches!(format, Format::Link(_) | Format::Executable) {
                     return Err("expected one --max-link-bytes N on a link request".into());
                 }
@@ -208,6 +218,9 @@ impl<'a> Build<'a> {
             } else {
                 operations.push((option, value));
             }
+        }
+        if executable && startup.is_none() && !has_objects {
+            return Err("x86_64-exe requires --startup or an object defining _start".into());
         }
         let binding = if !fields.is_empty() {
             Binding::Record(RecordExports::new(fields)?)
@@ -236,6 +249,9 @@ impl<'a> Build<'a> {
             for (option, value) in operations {
                 export = bind(export, option, value)?;
             }
+            if let Some(adapter) = startup {
+                adapter.validate(&export)?;
+            }
             Binding::Function(export)
         };
         match format {
@@ -246,6 +262,7 @@ impl<'a> Build<'a> {
         Ok(Self {
             format,
             binding,
+            startup,
             output_bytes: limit.unwrap_or(usize::MAX),
         })
     }
@@ -302,7 +319,12 @@ impl<'a> Build<'a> {
                 })
                 .collect();
             // The caller vouches for each input in this plan.
-            let image = if matches!(self.format, Format::Executable) {
+            let image = if let Some(startup) = self.startup {
+                let Function(f) = &self.binding else {
+                    unreachable!("startup requires a single function")
+                };
+                link.link_program(startup, f, unit)?
+            } else if matches!(self.format, Format::Executable) {
                 use sigmal::ExecutableExports;
                 let exports = match &self.binding {
                     Record(r) => ExecutableExports::Record(r),
@@ -321,7 +343,7 @@ impl<'a> Build<'a> {
         }
         #[cfg(not(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86")))]
         {
-            let _ = (objects, read, self.output_bytes);
+            let _ = (objects, read, self.startup, self.output_bytes);
             unreachable!("require_backend rejected all native formats")
         }
     }

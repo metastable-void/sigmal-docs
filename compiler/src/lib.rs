@@ -44,6 +44,44 @@ impl Target {
     }
 }
 
+/// Built-in startup code for a static x86-64 executable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Startup {
+    /// Exit with the result and write bytes to file descriptor 1.
+    Linux,
+    /// Boot via PVH and use QEMU's debug exit and debug console devices.
+    QemuPvh,
+}
+
+impl Startup {
+    /// Both adapters call `uint32_t run(void)`. The only optional operation
+    /// writes the low byte of a word and returns a word indicating success.
+    pub fn validate(self, entry: &BoundExport<'_>) -> Result<()> {
+        if entry.export.name != "run"
+            || entry.export.import_u32.is_some()
+            || !entry.parameters.is_empty()
+            || entry.pointers != 0
+            || entry.result != Scalar::U32
+        {
+            return Err(Diagnostic::unsupported(
+                "built-in startup requires run with no arguments or pointers and a U32 result",
+            ));
+        }
+        for (&name, binding) in &entry.imports {
+            if !matches!((name, binding),
+                ("emitByte", Binding::Call {
+                    parameters, result: Scalar::U32, callback: None
+                }) if parameters == &[Scalar::U32]
+            ) {
+                return Err(Diagnostic::unsupported(
+                    "built-in startup only supplies the linked call emitByte : U32 -> U32",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Invalid,

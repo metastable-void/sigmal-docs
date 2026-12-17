@@ -2,7 +2,7 @@
 
 use crate::{
     Artifact, BoundExport, Checked, Diagnostic, ErrorKind, Export, ProviderError, ProviderResult,
-    RecordExports, Target, backend_error, validate_exports,
+    RecordExports, Startup, Target, backend_error, validate_exports,
 };
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, slice};
@@ -164,6 +164,38 @@ impl LinkOptions<'_> {
         inputs: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
         unsafe { self.finish(target, exports, inputs, LinkMode::Library) }
+    }
+
+    /// Link a checked `run` export to one of the built-in x86-64 startup
+    /// objects. The startup and entry objects are both supplied from memory.
+    /// The object provider is never called. The output byte limit applies.
+    pub fn link_program(
+        self,
+        startup: Startup,
+        entry: &BoundExport<'_>,
+        unit: &Checked,
+    ) -> crate::Result<Artifact> {
+        Target::X86_64.require_backend()?;
+        startup.validate(entry)?;
+        #[cfg(feature = "llvm-x86")]
+        {
+            let bytes: &[u8] = match startup {
+                Startup::Linux => include_bytes!(concat!(env!("OUT_DIR"), "/linux.o")),
+                Startup::QemuPvh => include_bytes!(concat!(env!("OUT_DIR"), "/qemu-pvh.o")),
+            };
+            let input = LinkInput {
+                key: "startup.o",
+                bytes: Some(bytes),
+            };
+            // The only external object comes from our build. The ABI check
+            // above covers both the entry and the optional byte writer.
+            unsafe { self.link_executable(ExecutableExports::Function(entry), unit, &[input]) }
+        }
+        #[cfg(not(feature = "llvm-x86"))]
+        {
+            let _ = unit;
+            unreachable!("require_backend rejected x86-64")
+        }
     }
 
     /// Link a static x86-64 ELF executable. The first input defines the

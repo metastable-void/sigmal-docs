@@ -230,6 +230,15 @@ for bad in 'U8,U8->U32' 'U32,U8->U8' 'U8,U32->U8' 2; do
     test -s "$tmp/err"
 done
 
+greeting=book/src/examples/greeting.sigmal
+proof=book/src/examples/greeting-proof.sigmal
+"$cli" prove --unit "greeting=$greeting" < "$proof" > "$tmp/greeting"
+test -s "$tmp/greeting"
+sed 's/False => done 1/False => done 42/' "$greeting" > "$tmp/ignore-error"
+if "$cli" check --unit "greeting=$tmp/ignore-error" < "$proof" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'expression does not have the expected type' "$tmp/err"
+
 log=book/src/examples/log-sample.sigmal
 set -- ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
     --call 'lastSample=I8->Float64'

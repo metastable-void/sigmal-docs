@@ -354,10 +354,18 @@ unsafe fn run(
     let checking = matches!(operation, 0 | PROVE);
     let target_required = matches!(operation, 2..=BYTES_LINK);
     let executable = target == 2 && matches!(operation, 3 | 4 | BYTES_LINK);
+    let startup = match (operation, target) {
+        (3, 3) => Some(sigmal::Startup::Linux),
+        (3, 4) => Some(sigmal::Startup::QemuPvh),
+        _ => None,
+    };
     if !matches!(operation, 0..=PROVE)
-        || (target_required && !matches!(target, 0 | 1) && !executable)
+        || (target_required && !matches!(target, 0 | 1) && !executable && startup.is_none())
     {
         return Err(invalid("invalid operation or target"));
+    }
+    if startup.is_some() && object_count != 0 {
+        return Err(invalid("built-in startup takes no additional objects"));
     }
     if executable && object_count == 0 {
         return Err(invalid(
@@ -529,6 +537,16 @@ unsafe fn run(
         None
     };
 
+    if let Some(adapter) = startup {
+        adapter
+            .validate(
+                entry
+                    .as_ref()
+                    .ok_or_else(|| invalid("built-in startup requires a single function"))?,
+            )
+            .map_err(diag)?;
+    }
+
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut inputs = Vec::new();
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -594,6 +612,16 @@ unsafe fn run(
         return checked
             .into_proof_package()
             .map(Artifact::from)
+            .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if let Some(startup) = startup {
+        return link
+            .link_program(
+                startup,
+                entry.as_ref().ok_or_else(|| invalid("missing entry"))?,
+                &checked,
+            )
             .map_err(diag);
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

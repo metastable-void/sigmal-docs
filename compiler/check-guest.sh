@@ -74,7 +74,7 @@ do
 done > "$work/globals"
 ld -r --force-group-allocation "$@" -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbols="$work/globals" "$work/rust.o" "$work/private.o"
-"$cc" -c "$guest/boot.S" -o "$work/boot.o"
+"$cc" -c compiler/native/boot.S -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
     -c "$guest/caller.c" -o "$work/caller.o"
 "$cc" -static -no-pie -s -Wl,--gc-sections -o "$work/kernel" \
@@ -337,7 +337,36 @@ save_kernel() {
 }
 
 . ./compiler/tests/scalars.sh
-if [ "$selected" != wasm32 ]; then
+if [ "$selected" = wasm32 ]; then
+    if printf '.missing' | sh compiler/run-guest.sh x86_64-exe run 0 "$work/kernel" \
+        --startup linux > "$work/bad" 2> "$work/rejected"; then exit 1; fi
+    test ! -s "$work/bad"
+    grep -Fq 'x86_64 backend unavailable' "$work/rejected"
+else
+    # This build sends no startup object, only the program and its binding.
+    for adapter in linux qemu-pvh; do
+        set -- --startup "$adapter" --call-u32 emitByte/1
+        sh compiler/run-guest.sh x86_64-exe run 0 "$work/kernel" "$@" \
+            < book/src/examples/greeting.sigmal > "$work/$adapter"
+        "$cli" x86_64-exe run 0 "$@" < book/src/examples/greeting.sigmal > "$work/ref"
+        cmp "$work/$adapter" "$work/ref"
+    done
+    chmod +x "$work/linux"
+    status=0
+    timeout 10 "$work/linux" > "$work/message" || status=$?
+    test "$status" -eq 42
+    printf 'OK\n' | cmp - "$work/message"
+    status=0
+    (
+        CDPATH='' cd "$work" || exit 1
+        timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+            -nodefaults -nic none -display none -no-reboot -kernel qemu-pvh \
+            -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:console
+    ) || status=$?
+    test "$status" -eq 85
+    cmp "$work/message" "$work/console"
+    echo 'Built from source alone in the guest. Linux and QEMU both printed OK and returned 42.'
+
     # Boot the output as a kernel in its own right. Only the Sigmal function
     # changes between boots. The same startup code calls it with 40.
     "$cc" -c "$guest/program.S" -o "$work/start.o"

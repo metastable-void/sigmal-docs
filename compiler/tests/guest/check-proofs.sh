@@ -61,6 +61,18 @@ sh compiler/run-guest.sh replay "$law" "$kernel" --unit "copy=$copy" < "$work/la
 sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$work/drop"
 reject 'proof claim differs' replay "$law" "$kernel" --unit "copy=$work/drop" < "$work/law"
 
+# Count attempted writes even when the handler refuses the next byte.
+greeting=$examples/greeting.sigmal
+writes=$examples/greeting-proof.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "greeting=$greeting" < "$writes" > "$work/writes"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "greeting=$greeting" < "$writes" > "$work/host"
+    cmp "$work/writes" "$work/host"
+fi
+sed 's/False => done 1/False => done 42/' "$greeting" > "$work/ignore-error"
+reject 'expression does not have the expected type' prove "$kernel" \
+    --unit "greeting=$work/ignore-error" < "$writes"
+
 # Recheck both trace laws against the verifier's copy of the logger.
 logger=$examples/log-sample.sigmal
 laws=$examples/log-sample-claim.sigmal

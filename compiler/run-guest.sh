@@ -12,6 +12,7 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object
         --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
+For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
 }
@@ -91,7 +92,7 @@ while [ "$left" -gt 0 ]; do
             [ -z "$import" ] && [ -n "$value" ] || usage
             import=$value
             continue ;;
-        --export|--call|--callback|--call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes)
+        --export|--call|--callback|--call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes|--startup)
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;

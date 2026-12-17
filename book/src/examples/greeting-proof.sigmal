@@ -1,0 +1,20 @@
+&{ U32; eqWord; wrapSub; } = .machine;
+Trace = #{ Try : U32 -> Trace -> Trace; Done : U32 -> Trace; };
+Writer = U32 -> Trace;
+done = \ (status : U32) (_ : U32) -> Trace = Trace.Done status;
+run = .greeting Writer done (&{
+    emitByte = \ (byte : U32) (resume : U32 -> Writer) (left : U32) -> Trace =
+        Trace.Try byte (^ eqWord left 0 {
+            True => resume 0 0;
+            False => resume 1 (wrapSub left 1);
+        });
+});
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+Try = Trace.Try;
+Done = Trace.Done;
+none : Eq (run 0) (Try 79 (Done 1)) = Eq.Refl (run 0);
+one : Eq (run 1) (Try 79 (Try 75 (Done 1))) = Eq.Refl (run 1);
+two : Eq (run 2) (Try 79 (Try 75 (Try 10 (Done 1)))) = Eq.Refl (run 2);
+all : Eq (run 3) (Try 79 (Try 75 (Try 10 (Done 42)))) = Eq.Refl (run 3);
+&{ none = none; one = one; two = two; all = all; }

@@ -171,7 +171,9 @@ The binding author still has to check the calling convention, argument types and
 
 For an [x86-64 executable](running-compiler.md#linking-a-static-executable), the adapter requires one strong `_start` definition in executable code. A label just past the end of that code fails. After linking, the adapter checks the ELF type and machine, verifies that the entry address points into the file-backed part of an executable load segment and rejects `PT_INTERP` and `PT_DYNAMIC`.
 
-The last check matters even when the driver receives `-static` and `--no-dynamic-linker`. In the compiler test, a relocatable input containing an allocated `.interp` section caused LLD to emit an interpreter request. The adapter rejects the resulting image before the caller sees any bytes. A subsequent link using the original startup object still succeeds.
+A host can supply its own startup object or [select a built-in one](running-compiler.md#running-one-program-on-linux-and-qemu). For built-in startup the library checks the exported function and its optional byte writer against the adapter’s ABI. The linker takes both objects from memory. The object provider receives no calls, and the complete image must still fit the caller’s byte limit.
+
+The segment check matters even when the driver receives `-static` and `--no-dynamic-linker`. In the compiler test, a relocatable input containing an allocated `.interp` section caused LLD to emit an interpreter request. The adapter rejects the resulting image before the caller sees any bytes. A subsequent link using the original startup object still succeeds.
 
 ### When the provider cannot finish a lookup
 

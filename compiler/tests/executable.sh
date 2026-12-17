@@ -19,7 +19,7 @@ run_image() {
     fi
     chmod +x "$work/process"
     status=0
-    timeout 10 "$work/process" || status=$?
+    timeout 10 "$work/process" > "$work/out" || status=$?
     test "$status" -eq 42
 }
 
@@ -33,6 +33,50 @@ reject_link() {
     test ! -s "$work/rejected"
     grep -Fq "$message" "$work/diagnostic" || { cat "$work/diagnostic" >&2; exit 1; }
 }
+
+# With a built-in startup object, the only input is the checked source.
+greeting=$examples/greeting.sigmal
+PATH=/nonexistent "$cli" x86_64-exe run 0 --startup linux --call-u32 emitByte/1 \
+    < "$greeting" > "$work/process"
+run_image
+printf 'OK\n' | cmp - "$work/out"
+size=$(wc -c < "$work/process")
+"$cli" x86_64-exe run '->U32' --call 'emitByte=U32->U32' --startup linux --max-link-bytes "$size" \
+    < "$greeting" > "$work/repeat"
+cmp "$work/process" "$work/repeat"
+status=0
+# Close stdout after timeout has set up its own file descriptors.
+timeout 10 sh -c 'exec "$1" >&-' test "$work/process" || status=$?
+test "$status" -eq 1
+"$cli" x86_64-exe run 0 --startup linux < "$examples/answer.sigmal" > "$work/process"
+run_image
+test ! -s "$work/out"
+echo 'Built-in Linux startup printed OK, reported a closed stdout and ran a pure entry.'
+
+reject_startup() {
+    message=$1
+    shift
+    if "$cli" "$@" --unit "unused=$work/absent" < "$greeting" > "$work/bad" 2> "$work/err"; then
+        echo "unexpected startup for $*" >&2
+        exit 1
+    fi
+    test ! -s "$work/bad"
+    grep -Fq "$message" "$work/err" || { cat "$work/err" >&2; exit 1; }
+}
+reject_startup 'expected --startup' x86_64-exe run 0 --startup unknown
+reject_startup 'one --startup' x86_64 run 0 --startup linux
+reject_startup 'one --startup' x86_64-exe run 0 --startup linux --startup qemu-pvh
+reject_startup 'one --startup' x86_64-exe run 0 --startup linux --object "entry=$entry"
+reject_startup 'one --startup' x86_64-exe --export run=0 --startup linux
+reject_startup 'one --startup' x86_64-exe run bytes --startup linux
+reject_startup 'requires run' x86_64-exe other 0 --startup linux
+reject_startup 'requires run' x86_64-exe run 1 --startup qemu-pvh
+reject_startup 'requires run' x86_64-exe run '->I32' --startup linux
+reject_startup 'requires run' x86_64-exe run 0 --startup qemu-pvh --callback-u32 emitByte/1
+reject_startup 'requires run' x86_64-exe run 0 --startup linux --import-u32 emitByte
+reject_startup 'only supplies' x86_64-exe run 0 --startup linux --call-u32 emitByte/2
+reject_startup 'only supplies' x86_64-exe run 0 --startup qemu-pvh --call 'emitByte=I32->U32'
+reject_startup 'only supplies' x86_64-exe run 0 --startup linux --call-u32 other/1
 
 PATH=/nonexistent "$cli" x86_64-exe addTwo 1 --object "entry=$entry" < "$source" > "$work/process"
 run_image

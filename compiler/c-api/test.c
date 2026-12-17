@@ -521,6 +521,61 @@ static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer
     return row->status;
 }
 
+static void test_startup(int32_t target) {
+    sigmal_request req = {0};
+    req.source = (sigmal_bytes){greeting_source, sizeof greeting_source};
+    req.export_name = B("run");
+    req.operation = SIGMAL_LINK;
+    req.target = target;
+    sigmal_binding writer = {B("emitByte"), SIGMAL_CALL_U32, 1};
+    sigmal_link_options opts = {0};
+    opts.bindings = &writer;
+    opts.binding_count = 1;
+    opts.output_bytes = SIZE_MAX;
+    struct row unused = {0};
+    opts.ctx = &unused;
+    opts.read_object = read_object;
+
+    sigmal_artifact *image = NULL;
+    struct observed obs = {0};
+    sigmal_delivery output = {&image, NULL, report, &obs};
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_OK);
+    assert(image && !unused.reads && !obs.errors);
+    obs.expected.ptr = sigmal_artifact_view(image, &obs.expected.len);
+    assert(obs.expected.len >= 64 && !memcmp(obs.expected.ptr, "\177ELF\2\1", 6));
+    assert(obs.expected.ptr[16] == 2 && obs.expected.ptr[17] == 0);
+    output.out = NULL;
+    output.accept = accept_artifact;
+    opts.output_bytes = obs.expected.len;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_OK);
+    opts.output_bytes--;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+
+    /* Check the ABI before attempting to resolve the source. */
+    opts.output_bytes = SIZE_MAX;
+    req.source = B(".missing");
+    writer.kind = SIGMAL_CALLBACK_U32;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+    writer.kind = SIGMAL_CALL_U32;
+    writer.arity = 0;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+    writer.arity = 1;
+    sigmal_object extra = {B("unused"), NULL};
+    req.object_count = 1;
+    req.objects = &extra;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+    assert(!unused.reads && obs.offers == 1 && obs.errors == 4);
+    sigmal_artifact_release(image);
+
+    result r = {0};
+    assert(sigmal_compile(B(".machine.wrapAdd 40 2"), NULL, 0, SIGMAL_LINK,
+                          B("run"), 0, target, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && r.output_len >= 64);
+    assert(sigmal_compile(B(".missing"), NULL, 0, SIGMAL_OBJECT,
+                          B("run"), 0, target, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 2 && !r.output_len);
+}
+
 static void test_executable(void) {
     sigmal_request req = {0};
     req.source = B(".machine.wrapAdd 2");
@@ -656,6 +711,8 @@ int main(void) {
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
     test_executable();
+    test_startup(SIGMAL_X86_64_LINUX);
+    test_startup(SIGMAL_X86_64_QEMU_PVH);
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
         test_streamed_link(target);
         test_exports(SIGMAL_OBJECT, target);

@@ -49,6 +49,12 @@ enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 enum { SIGMAL_PROVE = 8 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
+/* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
+   result U32, no objects and no import_u32. An optional linked operation
+   emitByte(U32) writes the low byte and returns U32. Linux returns 1 on
+   a one-byte write to stdout and 0 otherwise. QEMU PVH uses debugcon
+   at 0xe9 and returns 1. The result of run goes to exit or port 0xf4. */
+enum { SIGMAL_X86_64_LINUX = 3, SIGMAL_X86_64_QEMU_PVH = 4 };
 /* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
    Supply trusted objects defining one strong _start in executable code.
    The linker adds no startup code, loader or libraries. The caller supplies

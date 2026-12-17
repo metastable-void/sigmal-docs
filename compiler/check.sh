@@ -53,6 +53,7 @@ cli=$bin/sigmalc
 if [ "$llvm" = yes ]; then
     "$cc" -c book/src/examples/linux-entry.S -o "$work/linux-entry.o"
     write_fixture linux_entry "$work/linux-entry.o" >> "$work/identity-fixture.h"
+    write_fixture greeting_source book/src/examples/greeting.sigmal >> "$work/identity-fixture.h"
     printf '%s\n' '.section .interp,"a",@progbits' '.asciz "/unwanted"' |
         "$cc" -c -x assembler - -o "$work/interp.o"
     write_fixture interpreter_request "$work/interp.o" >> "$work/identity-fixture.h"

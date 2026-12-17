@@ -92,6 +92,18 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
 
     let cxx = env::var_os("CXX").unwrap_or_else(|| "c++".into());
+    if cfg!(feature = "llvm-x86") {
+        // Assemble once. The compiler can link either object from memory.
+        println!("cargo:rerun-if-changed=native/boot.S");
+        for name in ["linux", "qemu-pvh"] {
+            println!("cargo:rerun-if-changed=native/{name}.S");
+            run(Command::new(&cxx)
+                .args(["-c", "-g0", "-x", "assembler-with-cpp"])
+                .arg(format!("native/{name}.S"))
+                .arg("-o")
+                .arg(out.join(format!("{name}.o"))));
+        }
+    }
     // The registration functions in llvm-c/Target.h have signature void(void).
     let targets = config_value(&config, "--targets-built");
     for &arch in &supported {

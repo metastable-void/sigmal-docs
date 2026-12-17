@@ -1,0 +1,16 @@
+&{ U32; eqWord; } = .machine;
+
+Output = \ (R : $ { 0 }) -> $ { 0 } = &{
+    emitByte : U32 -> (U32 -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U32 -> R) (io : Output R) -> R = {
+    send = \ (byte : U32) (next : U32 -> R) -> R =
+        io.emitByte byte \ (written : U32) -> R = ^ eqWord written 1 {
+            True => next written;
+            False => done 1;
+        };
+    send 0x4f \ (_ : U32) -> R =
+        send 0x4b \ (_ : U32) -> R =
+            send 10 \ (_ : U32) -> R = done 42
+}
