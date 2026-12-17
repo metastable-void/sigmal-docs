@@ -128,6 +128,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=digestwasm,path=$work/guest-digest.wasm" -device isa-debugcon,iobase=0x559,chardev=digestwasm \
     -chardev "file,id=lookupelf,path=$work/guest-index.so" -device isa-debugcon,iobase=0x55a,chardev=lookupelf \
     -chardev "file,id=lookupwasm,path=$work/guest-index.wasm" -device isa-debugcon,iobase=0x55b,chardev=lookupwasm \
+    -chardev "file,id=byteelf,path=$work/guest-byte.so" -device isa-debugcon,iobase=0x55c,chardev=byteelf \
+    -chardev "file,id=bytewasm,path=$work/guest-byte.wasm" -device isa-debugcon,iobase=0x55d,chardev=bytewasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -147,6 +149,13 @@ save_kernel() {
     mv "$work/kernel" "$image"
     printf 'Verified kernel image at %s\n' "$image"
 }
+
+if [ "$selected" != wasm32 ]; then
+    grep -Fxq 'Native satAdd8 matched Rust for all 65536 pairs' "$work/log"
+fi
+if [ "$selected" != x86_64 ]; then
+    test "$(wasm-interp "$work/guest-byte.wasm" -r satAdd8 -a i32:128 -a i32:128)" = 'satAdd8(i32:128, i32:128) => i32:255'
+fi
 
 if [ "$selected" != both ]; then
     case $selected in
@@ -220,6 +229,7 @@ grep -Fxq 'Native sampleOr preserved binary64 payloads from both arguments' "$wo
 check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
 grep -Fxq 'Native satAdd64 matched Rust for 64 pairs' "$work/log"
 check_sat_add "$work/guest-sat.so" "$work/guest-sat.wasm"
+check_sat_add8 "$work/guest-byte.so" "$work/guest-byte.wasm"
 grep -Fxq 'Native absBits cleared signs and preserved NaN payloads' "$work/log"
 src=book/src/examples/float-literals.sigmal
 "$cli" wasm32 absBits 1 < "$src" > "$work/abs.wasm"

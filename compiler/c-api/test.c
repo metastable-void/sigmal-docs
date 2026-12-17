@@ -320,6 +320,22 @@ static void test_scalars(int32_t operation, int32_t target) {
         assert(obs.offers == 2 && row.reads == 4 && obs.errors == 9);
     }
     sigmal_artifact_release(slot);
+
+    request.source = B(".machine.lowByte");
+    output = (sigmal_delivery){&slot, NULL, report, &obs};
+    tags[0] = SIGMAL_U32;
+    tags[1] = SIGMAL_U8;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+    assert(slot);
+    sigmal_artifact_release(slot);
+    tags[0] = SIGMAL_U8;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot);
+    request.source = B(".machine.widen");
+    tags[1] = SIGMAL_U32;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+    assert(slot);
+    sigmal_artifact_release(slot);
 }
 
 #ifdef TEST_LLVM

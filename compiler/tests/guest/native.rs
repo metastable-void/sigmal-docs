@@ -75,6 +75,16 @@ pub unsafe fn sample_or(elf: &[u8]) -> *const u8 {
     unsafe { runtime::install(12, code(elf, b"sampleOr\0")) }
 }
 
+pub unsafe fn sat_add8(elf: &[u8]) {
+    type Add = unsafe extern "C" fn(u8, u8) -> u8;
+    let add: Add = unsafe { transmute(runtime::install(16, code(elf, b"satAdd8\0"))) };
+    for a in 0..=u8::MAX {
+        for b in 0..=u8::MAX {
+            assert_eq!(unsafe { add(a, b) }, a.saturating_add(b));
+        }
+    }
+}
+
 pub unsafe fn sat_add(elf: &[u8]) {
     type Add = unsafe extern "C" fn(u64, u64) -> u64;
     let add: Add = unsafe { transmute(runtime::install(13, code(elf, b"satAdd64\0"))) };

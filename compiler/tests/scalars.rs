@@ -10,6 +10,67 @@ fn check(source: &str) -> Checked {
 }
 
 #[test]
+fn byte_exports_extend_only_at_the_abi_boundary() {
+    let src = include_str!("../../book/src/examples/saturating-add8.sigmal");
+    let unit = check(src);
+    let add = Export::new("satAdd8", 2);
+    let ir = add
+        .with_scalars(&[U8, U8], U8)
+        .unwrap()
+        .llvm_ir(&unit)
+        .unwrap();
+    assert!(ir.starts_with("define zeroext i8 @satAdd8(i8 zeroext %arg0, i8 zeroext %arg1)"));
+    assert!(ir.contains("ret i8 "));
+    for (params, result) in [([U32, U8], U8), ([U8, U32], U8), ([U8, U8], U32)] {
+        let wrong = add.with_scalars(&params, result).unwrap();
+        assert_eq!(
+            wrong.llvm_ir(&unit).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+    assert_eq!(
+        unit.llvm_ir("satAdd8", 2).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    for (x, y) in [(0u8, 0), (42, 127), (128, 127), (128, 128), (255, 255)] {
+        let folded = check(&format!("({{ {src} }}) {x} {y}"));
+        assert_eq!(folded.as_u8(), Some(x.saturating_add(y)));
+        let ir = Export::new("folded", 0)
+            .with_scalars(&[], U8)
+            .unwrap()
+            .llvm_ir(&folded)
+            .unwrap();
+        assert!(ir.contains(&format!("ret i8 {}", x.saturating_add(y))));
+    }
+    let out_of_range = format!("({{ {src} }}) 0 256");
+    assert_eq!(
+        Compiler::new()
+            .check(out_of_range.as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn mixed_scalar_slots_preserve_the_byte_width() {
+    let src = r"&{ ... } = .machine;
+        \ (x : U8) (y : Float32) (z : U8) -> U32 =
+            ^ eqWord (toBits y) 0 { True => widen x; False => widen z; }";
+    let entry = Export::new("mixed", 3)
+        .with_scalars(&[U8, Float32, U8], U32)
+        .unwrap();
+    let ir = entry.llvm_ir(&check(src)).unwrap();
+    assert!(ir.contains("define i32 @mixed(i8 zeroext %arg0, float %arg1, i8 zeroext %arg2)"));
+    assert!(ir.contains("bitcast float %arg1 to i32"));
+    assert!(ir.contains("ret i32 "));
+    let truncate = Export::new("truncate", 1).with_scalars(&[U32], U8).unwrap();
+    let ir = truncate.llvm_ir(&check(".machine.lowByte")).unwrap();
+    assert!(ir.contains("define zeroext i8 @truncate(i32 %arg0)"));
+    assert!(ir.contains("trunc i32 %arg0 to i8"));
+}
+
+#[test]
 fn word64_checks_exact_range_after_decimal_scaling() {
     for literal in [
         "0xffff_ffff_ffff_ffff",

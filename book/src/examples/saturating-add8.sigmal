@@ -1,0 +1,8 @@
+&{ U8; widen; lowByte; wrapAdd; ltWord; } = .machine;
+\ (x : U8) (y : U8) -> U8 = {
+    sum = wrapAdd (widen x) (widen y);
+    ^ ltWord sum 256 {
+        True => lowByte sum;
+        False => 255;
+    }
+}

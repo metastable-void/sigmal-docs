@@ -115,7 +115,13 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         }
         ir.push_str(") nobuiltin\n");
     }
-    write!(ir, "define {} @{}(", bound.result.abi(), export.name).unwrap();
+    // LLVM puts the ABI attribute before a result type and after a parameter
+    // type. The byte stays i8 inside the function, including at ret.
+    ir.push_str("define ");
+    if bound.result == Scalar::U8 {
+        ir.push_str("zeroext ");
+    }
+    write!(ir, "{} @{}(", bound.result.abi(), export.name).unwrap();
     for i in 0..bound.pointers {
         if i > 0 {
             ir.push_str(", ");
@@ -126,7 +132,11 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         if i > 0 || bound.pointers > 0 {
             ir.push_str(", ");
         }
-        write!(ir, "{} %arg{i}", param.abi()).unwrap();
+        ir.push_str(param.abi());
+        if *param == Scalar::U8 {
+            ir.push_str(" zeroext");
+        }
+        write!(ir, " %arg{i}").unwrap();
     }
     ir.push_str(") {\n");
     let mut body = Body::new(&mut ir, inputs);

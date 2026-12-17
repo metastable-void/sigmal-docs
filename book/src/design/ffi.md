@@ -78,6 +78,8 @@ For example, an import taking `int8_t` and returning `int` has the same Wasm fun
 
 A struct containing just one `int8_t` field and having the same size as that field also travels in one `i32`. Its upper 24 bits are unspecified. A function returning that field as C `int` must therefore produce −128 for `0x12345680` and 127 for `0xFFFFFF7F`. [WebAssembly Basic C ABI, aggregate classification](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#classification-of-aggregate-types)
 
+The [reference compiler](running-compiler.md#passing-bytes-across-a-call) supports `U8` parameters and results for pure scalar exports. Its C client calls the same byte function on x86-64 and wasm32.
+
 The [C and Wasm fixture](../examples/wasm-narrow-scalars.txt) checks both directions of the extension rule. A C caller sends four arguments to a hand-written Wasm function that compares all 32 bits of each. The host then checks the words returned by four C exports and passes two structs with nonzero upper bits to a fifth. To replay, split the fixture with `split-file wasm-narrow-scalars.txt inputs` and run these commands in `inputs`.
 
 ```sh

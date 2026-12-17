@@ -493,6 +493,7 @@ The result is 0.25. Change the first argument to `i32:1` and the second to `i64:
 
 | Signature name | C type on x86-64 System V | Wasm type | C request tag |
 | --- | --- | --- | --- |
+| [`U8`](#passing-bytes-across-a-call) | `uint8_t` | `i32` with zero extension | `SIGMAL_U8` |
 | `U32` | `uint32_t` | `i32` | `SIGMAL_U32` |
 | `U64` | `uint64_t` | `i64` | `SIGMAL_U64` |
 | `Float32` | `float` | `f32` | `SIGMAL_FLOAT32` |
@@ -1287,6 +1288,39 @@ When an entry takes a callback, the compiler directs LLD to [export a growable f
 
 The compiler records the entry name in a `sigmal.callbacks` [custom section](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Target/WebAssembly/WebAssemblyAsmPrinter.cpp#L385-L400) of the Wasm object. Keep each entry in its original object with this section intact. Combining multiple entries into a single relocatable object can concatenate their names and lose the table export. Supply the other objects separately at link time. The linker exports the table only when the section in the first object names the selected entry. This works even if optimization removes every callback call. A callback used only inside a dependency leaves the table private. The final module may still contain the section and the dependency’s name. Check the module’s exports to see which tables a caller can use.
 
+## Passing bytes across a call
+
+Suppose a pixel channel holds an unsigned byte. Brightening it by 2 should take 40 to 42 and 254 to 255. The [Sigmal function](../examples/saturating-add8.sigmal) widens both operands to `U32` before adding them. The largest sum is 510, so the addition is exact. Only a sum below 256 goes through `lowByte`.
+
+```sigmal
+{{#include ../examples/saturating-add8.sigmal}}
+```
+
+The C declaration is `uint8_t satAdd8(uint8_t, uint8_t)`. Request a byte in all three slots. In Rust use `.with_scalars(&[Scalar::U8, Scalar::U8], Scalar::U8)`. In C pass three `SIGMAL_U8` tags.
+
+The `ir` command works with the basic CLI. To run the example on Wasm, [build the CLI with the Wasm backend](#building-the-embedded-backends).
+
+```sh
+cli=target/release/sigmalc
+src=book/src/examples/saturating-add8.sigmal
+"$cli" ir satAdd8 'U8,U8->U8' < "$src"
+"$cli" wasm32 satAdd8 'U8,U8->U8' < "$src" > sat.wasm
+wasm-interp sat.wasm -r satAdd8 -a i32:128 -a i32:128
+```
+
+The result is `i32:255`. The [Wasm C ABI](ffi.md#narrow-integers-in-wasm32-c-calls) carries each byte in an `i32`. The caller must clear the high 24 bits of each argument. The callee does the same for the result. In the LLVM IR, look for `define zeroext i8 @satAdd8(i8 zeroext %arg0, i8 zeroext %arg1)`. The [extension attributes](https://llvm.org/docs/LangRef.html#parameter-attributes) belong to the call boundary. Inside the function the return instruction uses `ret i8`.
+
+For a host that can send any 32-bit word, expose a `U32` parameter and decide how to handle values above 255. For example, this adapter clamps the input. Calling it with 256 returns 255. Taking the low byte of 256 directly would give zero.
+
+```sigmal
+&{ U8; U32; ltWord; lowByte; } = .machine;
+\ (x : U32) -> U8 = ^ ltWord x 256 { True => lowByte x; False => 255; }
+```
+
+Use `'U32->U8'` for this adapter. Both `'U32->U8'` and `'U8->U8'` give a Wasm function with one `i32` argument and one `i32` result. The Sigmal compiler checks the declared types and rejects the second signature for this source.
+
+The [C client](../examples/scalar-client.c) calls the separately compiled `satAdd8` on all 65,536 input pairs on both targets. The [guest kernel](#booting-a-rust-kernel-in-qemu) also calls the native export on every pair.
+
 ## Saturating a 64-bit counter
 
 Suppose a byte counter must stay at its maximum once it fills up. The prototype provides wrapping addition and an unsigned comparison. Those two operations suffice to define [saturating addition](../examples/saturating-add64.sigmal) in Sigmal.
@@ -1643,13 +1677,13 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls sixteen x86-64 functions it compiles during the run. It runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls seventeen x86-64 functions it compiles during the run. It runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
 The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change.
 
 Rust and C each compile [`sampleOr`](#passing-a-floating-point-value-across-a-call) inside the kernel and compare the resulting bytes. Rust gives the guest’s C caller a pointer to the generated native function. C passes a `double` and checks the returned `double` bit for bit, including signed zeros and signaling and quiet NaNs. This lets the test exercise the native floating-point calling convention while Rust uses only integers and pointers across the C boundary.
 
-The kernel calls [`satAdd64`](#saturating-a-64-bit-counter) on 64 pairs of words. It compares each result with Rust’s `u64::saturating_add`, including sums that cross the 32-bit boundary and sums that overflow 64 bits.
+The kernel compares [`satAdd8`](#passing-bytes-across-a-call) with Rust’s `u8::saturating_add` on all 65,536 byte pairs. It calls [`satAdd64`](#saturating-a-64-bit-counter) on 64 pairs of words. It compares each result with Rust’s `u64::saturating_add`, including sums that cross the 32-bit boundary and sums that overflow 64 bits.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
@@ -1681,7 +1715,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 40 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 42 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 

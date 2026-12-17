@@ -369,6 +369,24 @@ fn transfer(compiler: &Compiler, target: Target, tag: i32) {
     write(port, &image);
 }
 
+fn sat_add8(compiler: &Compiler, target: Target) {
+    let source = include_bytes!("../../../book/src/examples/saturating-add8.sigmal");
+    let unit = compiler.check(source).unwrap();
+    let binding = Export::new("satAdd8", 2)
+        .with_scalars(&[Scalar::U8, Scalar::U8], Scalar::U8)
+        .unwrap();
+    // The only object comes from the embedded compiler.
+    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    if target == Target::X86_64 {
+        // This trusted leaf takes two bytes and returns one byte.
+        unsafe { native::sat_add8(&image) };
+        write(0xe9, b"Native satAdd8 matched Rust for all 65536 pairs\n");
+        write(0x55c, &image);
+    } else {
+        write(0x55d, &image);
+    }
+}
+
 fn sat_add(compiler: &Compiler, target: Target) {
     let source = include_bytes!("../../../book/src/examples/saturating-add64.sigmal");
     let unit = compiler.check(source).unwrap();
@@ -882,6 +900,7 @@ pub extern "C" fn main() -> i32 {
             write(0x553, &abs);
         }
         scalar(&compiler, target, tag);
+        sat_add8(&compiler, target);
         sat_add(&compiler, target);
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);

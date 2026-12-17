@@ -15,6 +15,26 @@ scalar_pair() {
     wasm-validate "$wasm"
 }
 
+check_sat_add8() (
+    scalar_pair satAdd8 'U8,U8->U8' book/src/examples/saturating-add8.sigmal "$@"
+    for triple in '0 0 0' '40 2 42' '127 1 128' '128 127 255' '128 128 255' '255 255 255'; do
+        set -- $triple
+        actual=$(wasm-interp "$wasm" -r satAdd8 -a "i32:$1" -a "i32:$2")
+        test "$actual" = "satAdd8(i32:$1, i32:$2) => i32:$3"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -x c - -x none "$elf" -o "$work/test-sat8" <<'EOF'
+#include <stdint.h>
+extern uint8_t satAdd8(uint8_t, uint8_t);
+int main(void) {
+    for (unsigned a = 0; a <= UINT8_MAX; ++a)
+        for (unsigned b = 0; b <= UINT8_MAX; ++b)
+            if (satAdd8(a, b) != (a + b > UINT8_MAX ? UINT8_MAX : a + b)) return 1;
+    return 0;
+}
+EOF
+    "$work/test-sat8"
+)
+
 check_sat_add() (
     scalar_pair satAdd64 'U64,U64->U64' book/src/examples/saturating-add64.sigmal "$@"
     for triple in '40 2 42' '4294967295 1 4294967296' \
@@ -71,7 +91,8 @@ check_scalar_bits() (
         printf '%s\n' .machine.fromBits | "$cli" "$t-object" binary32_from_bits 'U32->Float32' > "$work/b32.o"
         printf '%s\n' .machine.toBits64 | "$cli" "$t-object" binary64_bits 'Float64->U64' > "$work/a64.o"
         printf '%s\n' .machine.fromBits64 | "$cli" "$t-object" binary64_from_bits 'U64->Float64' > "$work/b64.o"
-        set --
+        "$cli" "$t-object" satAdd8 'U8,U8->U8' < book/src/examples/saturating-add8.sigmal > "$work/sat8.o"
+        set -- --object "sat8=$work/sat8.o"
         for op in wrapAdd64 wrapSub64 wrapMul64 bitAnd64 bitOr64 bitXor64 shiftLeft64 shiftRight64 \
             widenWord lowWord compare64; do
             src=.machine.$op

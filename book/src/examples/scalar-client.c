@@ -5,6 +5,7 @@ extern float binary32_from_bits(uint32_t);
 extern uint64_t binary64_bits(double);
 extern double binary64_from_bits(uint64_t);
 
+extern uint8_t satAdd8(uint8_t, uint8_t);
 extern uint64_t wrapAdd64(uint64_t, uint64_t);
 extern uint64_t wrapSub64(uint64_t, uint64_t);
 extern uint64_t wrapMul64(uint64_t, uint64_t);
@@ -58,6 +59,12 @@ uint32_t checkScalars(void) {
             if (shiftLeft64(a, b) != (a << (b & 63)) ||
                 shiftRight64(a, b) != (a >> (b & 63))) return 8;
             if (compare64(a, b) != (a < b ? 0u : a == b ? 1u : 2u)) return 9;
+        }
+    }
+    for (unsigned a = 0; a <= UINT8_MAX; ++a) {
+        for (unsigned b = 0; b <= UINT8_MAX; ++b) {
+            unsigned sum = a + b;
+            if (satAdd8(a, b) != (sum > UINT8_MAX ? UINT8_MAX : sum)) return 10;
         }
     }
     return 42;

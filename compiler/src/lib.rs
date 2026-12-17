@@ -289,6 +289,8 @@ pub enum Scalar {
     U64,
     Float32,
     Float64,
+    /// C `uint8_t`. A Wasm caller must supply a zero-extended `i32`.
+    U8,
 }
 
 /// Host binding for an exported function of `arity` machine words.

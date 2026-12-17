@@ -16,6 +16,15 @@ test ! -s "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
 test ! -s "$tmp/err"
 
+byte=book/src/examples/saturating-add8.sigmal
+"$cli" ir satAdd8 'U8,U8->U8' < "$byte" > "$tmp/out"
+grep -Fq 'define zeroext i8 @satAdd8(i8 zeroext %arg0, i8 zeroext %arg1)' "$tmp/out"
+for bad in 'U8,U8->U32' 'U32,U8->U8' 'U8,U32->U8' 2; do
+    if "$cli" ir satAdd8 "$bad" < "$byte" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+
 sample=book/src/examples/sample-or.sigmal
 "$cli" ir sampleOr 'U32,U64,Float64->Float64' < "$sample" > "$tmp/out"
 grep -Fq 'define double @sampleOr(i32 %arg0, i64 %arg1, double %arg2)' "$tmp/out"
