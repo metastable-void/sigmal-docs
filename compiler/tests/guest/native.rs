@@ -71,6 +71,10 @@ pub unsafe fn check(add: &[u8], packet: &[u8]) {
     }
 }
 
+pub unsafe fn sample_or(elf: &[u8]) -> *const u8 {
+    unsafe { runtime::install(12, code(elf, b"sampleOr\0")) }
+}
+
 pub unsafe fn abs_bits(elf: &[u8]) {
     type Unary = unsafe extern "C" fn(u32) -> u32;
     let abs: Unary = unsafe { transmute(runtime::install(11, code(elf, b"absBits\0"))) };

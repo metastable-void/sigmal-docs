@@ -170,7 +170,9 @@ The native caller passed at optimization levels zero and two on x86-64. For base
 
 An interface can promise to return the bits of a binary32 or binary64 value, or to construct a value with supplied bits. The [closed literal rules](core/kernel-literals.md#floating-point-conversion) distinguish signed zeros and individual NaN payloads. Where a caller can observe those bits, lowering must preserve them across the call. A same-width LLVM `bitcast` implements both directions. Numeric conversion or arithmetic could change the result. [LLVM bitcast](https://llvm.org/docs/LangRef.html#bitcast-to-instruction)
 
-The [prototype’s binary32 example](running-compiler.md#rounding-a-literal-to-a-floating-point-format) passes the bits through a word interface. It keeps the value in an LLVM `i32` even when a Boolean chooses between two `Float32` values. In that representation `toBits` and `fromBits` need no instructions.
+The [prototype’s binary32 example](running-compiler.md#rounding-a-literal-to-a-floating-point-format) passes the bits through a word interface. It keeps the value in an LLVM `i32` even when a Boolean chooses between two `Float32` values. In that representation `toBits` and `fromBits` need no instructions. The same rule applies to `toBits64` and `fromBits64` with `i64`.
+
+When a [scalar export](running-compiler.md#passing-a-floating-point-value-across-a-call) takes a `Float64`, the compiler emits `bitcast double %arg to i64` on entry. A `Float64` result uses the reverse bitcast on return. A binary32 argument or result uses `float` and `i32`. The [C client](../examples/scalar-client.c) tests each direction against the expected bits on both targets.
 
 The four fixture exports are `binary32_bits`, `binary32_from_bits`, `binary64_bits`, and `binary64_from_bits`. On x86-64 System V, the Rust caller links against a separately compiled LLVM object and checks each direction against integer bit patterns. Its cases include positive and negative zero, a subnormal, infinities, signed and signaling NaNs, and two quiet NaNs differing only in their payload. The caller compares the integer bits of each float result.
 

@@ -1,0 +1,6 @@
+&{ U32; U64; Float64; eqWord; fromBits64; } = .machine;
+\ (present : U32) (bits : U64) (fallback : Float64) -> Float64 =
+    ^ eqWord present 0 {
+        True => fallback;
+        False => fromBits64 bits;
+    }

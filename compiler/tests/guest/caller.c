@@ -151,6 +151,43 @@ static int same_view(const sigmal_artifact *artifact, sigmal_bytes expected) {
            !memcmp(ptr, expected.ptr, len);
 }
 
+int check_scalar(int32_t target, const sigmal_bytes *cases, const uint8_t *entry) {
+    sigmal_request request = {0};
+    request.source = cases[0];
+    request.operation = SIGMAL_LINK;
+    request.target = target;
+    request.export_name = TEXT("sampleOr");
+    request.arity = 3;
+    const uint8_t tags[] = { SIGMAL_U32, SIGMAL_U64, SIGMAL_FLOAT64, SIGMAL_FLOAT64 };
+    sigmal_artifact *artifact = NULL;
+    struct comparison test = {0};
+    sigmal_delivery output = {&artifact, NULL, receive, &test};
+    sigmal_status status = sigmal_build_scalars_into(&request, NULL,
+        (sigmal_bytes){tags, sizeof tags}, output);
+    int ok = status == SIGMAL_OK && !test.calls && same_view(artifact, cases[1]);
+    sigmal_artifact_release(artifact);
+    if (!ok || target == SIGMAL_WASM32) return ok && !entry;
+    if (!entry) return 0;
+
+    /* Only the C side uses the native double calling convention. */
+    double (*sample)(uint32_t, uint64_t, double) = (double (*)(uint32_t, uint64_t, double))entry;
+    const uint64_t patterns[] = {0, 1, 0x8000000000000000ULL, 0x7ff0000000000000ULL,
+                                 0xfff0000000001234ULL, 0x7ff8000000005678ULL};
+    const size_t count = sizeof patterns / sizeof *patterns;
+    for (size_t i = 0; i < count; ++i) {
+        double fallback;
+        memcpy(&fallback, &patterns[i], sizeof fallback);
+        uint64_t supplied = patterns[count - 1 - i];
+        for (uint32_t present = 0; present <= 1; ++present) {
+            double value = sample(present, supplied, fallback);
+            uint64_t bits;
+            memcpy(&bits, &value, sizeof bits);
+            if (bits != (present ? supplied : patterns[i])) return 0;
+        }
+    }
+    return 1;
+}
+
 struct offer_check {
     struct link_check error;
     sigmal_bytes image;

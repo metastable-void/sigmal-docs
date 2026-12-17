@@ -258,12 +258,63 @@ static void test_delivery_selection(void) {
     sigmal_artifact_release(slot);
 }
 
+static void test_scalars(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.operation = operation;
+    request.target = target;
+    request.source = B(".read");
+    request.export_name = B("word");
+    request.arity = 1;
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("read"), B(".machine.toBits64"), 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    struct observed obs = {0};
+    sigmal_artifact *slot = NULL;
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    uint8_t tags[] = {SIGMAL_FLOAT64, SIGMAL_U64};
+    sigmal_bytes signature = {tags, sizeof tags};
+
+    const sigmal_bytes invalid[] = {{NULL, 0}, {NULL, 2}, {tags, 1}, B("\003\377"), B("\200\001")};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        slot = (sigmal_artifact *)&row;
+        assert(sigmal_build_scalars_into(&request, &resolver, invalid[i], output) == SIGMAL_REQUEST_FAILED);
+        assert(!slot && !row.reads);
+    }
+    request.arity = SIZE_MAX;
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_REQUEST_FAILED);
+    request.arity = 1;
+    request.import_u32 = B("getWord");
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_REQUEST_FAILED);
+    request.import_u32 = (sigmal_bytes){0};
+    request.operation = SIGMAL_CHECK;
+    sigmal_delivery diagnostics = {NULL, NULL, report, &obs};
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, diagnostics) == SIGMAL_REQUEST_FAILED);
+    assert(!row.reads && obs.errors == 8);
+
+    request.operation = operation;
+    tags[1] = SIGMAL_FLOAT64;
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && row.reads == 1 && obs.errors == 9);
+    tags[1] = SIGMAL_U64;
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_OK);
+    assert(slot && row.reads == 2 && obs.errors == 9);
+    obs.expected.ptr = sigmal_artifact_view(slot, &obs.expected.len);
+    assert(obs.expected.ptr && obs.expected.len);
+    output.out = NULL;
+    output.accept = accept_artifact;
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_OK);
+    assert(obs.offers == 1 && row.reads == 3 && obs.errors == 9);
+    sigmal_artifact_release(slot);
+}
+
 int main(void) {
+    test_scalars(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery_selection();
     test_delivery(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+        test_scalars(SIGMAL_OBJECT, target);
+        test_scalars(SIGMAL_LINK, target);
         test_delivery(SIGMAL_OBJECT, target);
         test_delivery(SIGMAL_LINK, target);
         test_delivery(SIGMAL_BYTES_OBJECT, target);

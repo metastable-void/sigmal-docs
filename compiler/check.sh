@@ -221,6 +221,9 @@ EOF
     if [ "$body" = 7 ]; then set -- ignore; else set --; fi
     LD_LIBRARY_PATH=$work "$work/probe" "$@"
 done
+. ./compiler/tests/scalars.sh
+check_sample
+check_scalar_bits
 . ./compiler/tests/packet.sh
 check_packet
 src=book/src/examples/compare-words.sigmal

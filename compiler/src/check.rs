@@ -157,15 +157,24 @@ impl<'a> Checker<'a> {
             ("M", MEMORY),
             ("foldBytes", FOLD_BYTES),
             ("U32", U32),
+            ("U64", U64),
             ("U8", U8),
             ("Float32", FLOAT32),
             ("Float64", FLOAT64),
-            ("toBits", TO_BITS),
-            ("fromBits", FROM_BITS),
             ("widen", WIDEN),
             ("lowByte", LOW_BYTE),
         ] {
             let ty = k.primitive_type(value)?;
+            fields.push((name.into(), Item { value, ty }));
+        }
+        for (name, source) in [
+            ("toBits", FLOAT32),
+            ("fromBits", U32),
+            ("toBits64", FLOAT64),
+            ("fromBits64", U64),
+        ] {
+            let value = k.put(Node::Bitcast(source))?;
+            let ty = k.arrows(&[source], bit_peer(source))?;
             fields.push((name.into(), Item { value, ty }));
         }
         for (name, op) in [

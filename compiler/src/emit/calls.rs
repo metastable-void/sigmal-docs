@@ -16,7 +16,8 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
     let mut imports = Imports::new();
-    let (inputs, args) = word_inputs(&mut k, export.arity)?;
+    let parameters = bound.parameters.iter().copied();
+    let (inputs, args) = scalar_inputs(&mut k, parameters.clone())?;
 
     let action = if !calls.is_empty() {
         let mut fields = Vec::new();
@@ -70,11 +71,14 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         k.specialize(body, &args, 0)?
     } else {
         let result = export.import_u32.map(|_| k.put(Node::Var)).transpose()?;
-        let Item { value, ty } = apply_words(&mut k, unit.result, result.into_iter().chain(args))?;
-        if ty != U32 {
-            return Err(Diagnostic::unsupported(
-                "the requested export must return U32 after exactly the requested arguments",
-            ));
+        let first = result.into_iter().map(|x| (x, Scalar::U32));
+        let args = first.chain(args.into_iter().zip(parameters));
+        let Item { value, ty } = apply_scalars(&mut k, unit.result, args)?;
+        if ty != bound.result.ty() {
+            return Err(Diagnostic::unsupported(format!(
+                "the requested export must return {:?} after exactly the requested arguments",
+                bound.result
+            )));
         }
         // The original nullary binding is one request whose continuation
         // returns the value of the checked entry, even if it ignores x.
@@ -111,21 +115,39 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         }
         ir.push_str(") nobuiltin\n");
     }
-    write!(ir, "define i32 @{}(", export.name).unwrap();
+    write!(ir, "define {} @{}(", bound.result.abi(), export.name).unwrap();
     for i in 0..bound.pointers {
         if i > 0 {
             ir.push_str(", ");
         }
         write!(ir, "ptr %ptr{i}").unwrap();
     }
-    for i in 0..export.arity {
+    for (i, param) in bound.parameters.iter().enumerate() {
         if i > 0 || bound.pointers > 0 {
             ir.push_str(", ");
         }
-        write!(ir, "i32 %arg{i}").unwrap();
+        write!(ir, "{} %arg{i}", param.abi()).unwrap();
     }
     ir.push_str(") {\n");
-    Body::new(&mut ir, inputs).emit(&mut k, action, done, &imports, !calls.is_empty())?;
+    let mut body = Body::new(&mut ir, inputs);
+    for (i, param) in bound.parameters.iter().enumerate() {
+        if let Some(width) = param.bit_width() {
+            writeln!(
+                body.ir,
+                "  %bits{i} = bitcast {} %arg{i} to {width}",
+                param.abi()
+            )
+            .unwrap();
+        }
+    }
+    body.emit(
+        &mut k,
+        action,
+        done,
+        &imports,
+        !calls.is_empty(),
+        bound.result,
+    )?;
     ir.push_str("}\n");
     // Keep the table requirement with its entry, even if the optimizer
     // eliminates every call. A private table used by a dependency does
@@ -322,6 +344,7 @@ impl Body<'_> {
         done: Id,
         imports: &Imports<'_>,
         budget_output: bool,
+        result_type: Scalar,
     ) -> Result<()> {
         let mut path = Vec::new();
         let mut work = vec![(None, entry)];
@@ -341,10 +364,17 @@ impl Body<'_> {
                 let (head, args) = k.spine(action)?;
                 if head == done {
                     let [result] = args[..] else {
-                        return Err(Diagnostic::unsupported("expected one U32 result"));
+                        return Err(Diagnostic::unsupported("expected one scalar result"));
                     };
-                    let value = self.scalar(k, result, U32)?;
-                    writeln!(self.ir, "  ret i32 {value}").unwrap();
+                    let value = self.scalar(k, result, result_type.ty())?;
+                    let abi = result_type.abi();
+                    if let Some(width) = result_type.bit_width() {
+                        // Scalar signatures are pure and have a single exit.
+                        writeln!(self.ir, "  %result = bitcast {width} {value} to {abi}").unwrap();
+                        writeln!(self.ir, "  ret {abi} %result").unwrap();
+                    } else {
+                        writeln!(self.ir, "  ret {abi} {value}").unwrap();
+                    }
                     break;
                 }
                 if let Some(op) = request(imports, head, args)? {

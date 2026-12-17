@@ -16,6 +16,24 @@ test ! -s "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
 test ! -s "$tmp/err"
 
+sample=book/src/examples/sample-or.sigmal
+"$cli" ir sampleOr 'U32,U64,Float64->Float64' < "$sample" > "$tmp/out"
+grep -Fq 'define double @sampleOr(i32 %arg0, i64 %arg1, double %arg2)' "$tmp/out"
+for bad in 'U32,U64,Float64->U64' 'U32,Float64,U64->Float64' 'U32,,Float64->U64' \
+           'U64->' 'U64->U64->U64' 'Nat->U64' '->Float64'; do
+    if "$cli" ir sampleOr "$bad" < "$sample" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+for option in --import-u32 --call-u32; do
+    if "$cli" ir sampleOr 'U32,U64,Float64->Float64' "$option" getWord \
+            < "$sample" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    grep -q 'scalar signature' "$tmp/err"
+done
+printf '%s\n' 'x : .machine.U64 = 18446744073709551615; x' | \
+    "$cli" ir top '->U64' > "$tmp/out"
+grep -Fq 'ret i64 18446744073709551615' "$tmp/out"
+
 if printf '%s\n' 'unknown' | "$cli" check > "$tmp/out" 2> "$tmp/err"; then
     exit 1
 fi

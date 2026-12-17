@@ -265,6 +265,16 @@ struct Binding {
     first: usize,
 }
 
+/// A scalar type shared by the x86-64 and Wasm export adapters.
+/// Integer and floating-point slots of equal width have different ABIs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scalar {
+    U32,
+    U64,
+    Float32,
+    Float64,
+}
+
 /// Host binding for an exported function of `arity` machine words.
 /// If present, call the named nullary function once and pass its U32 result
 /// to the checked continuation before the ordinary exported arguments.
@@ -344,6 +354,24 @@ impl<'a> Export<'a> {
         unsafe { backend::link(target, self.name, &[input], true) }
     }
 
+    /// Declare every argument and the result of a pure scalar entry.
+    /// Emission checks the exact types against the checked source.
+    pub fn with_scalars(self, parameters: &[Scalar], result: Scalar) -> Result<BoundExport<'a>> {
+        self.validate()?;
+        if self.import_u32.is_some() || parameters.len() != self.arity {
+            return Err(Diagnostic::unsupported(
+                "a pure scalar export needs one type per argument and no import",
+            ));
+        }
+        Ok(BoundExport {
+            export: self,
+            imports: BTreeMap::new(),
+            pointers: 0,
+            parameters: parameters.to_vec(),
+            result,
+        })
+    }
+
     /// Supply the complete set of word operations for a continuation-based
     /// entry. Each pair gives a symbol and its number of U32 arguments.
     /// An empty slice keeps the ordinary pure or single-import adapter.
@@ -405,6 +433,8 @@ impl<'a> Export<'a> {
             export: self,
             imports,
             pointers,
+            parameters: alloc::vec![Scalar::U32; self.arity],
+            result: Scalar::U32,
         })
     }
 
@@ -436,6 +466,8 @@ pub struct BoundExport<'a> {
     export: Export<'a>,
     imports: BTreeMap<&'a str, Binding>,
     pointers: usize,
+    parameters: Vec<Scalar>,
+    result: Scalar,
 }
 
 impl BoundExport<'_> {
@@ -501,6 +533,13 @@ impl Checked {
     pub fn as_u32(&self) -> Option<u32> {
         match self.kernel.get(self.result.value) {
             kernel::Node::Word(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub fn as_u64(&self) -> Option<u64> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Word64(n) => Some(*n),
             _ => None,
         }
     }

@@ -10,7 +10,9 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
-use sigmal::{Compiler, Export, LinkInput, Lookup, Operation, ProviderError, Target, link_objects};
+use sigmal::{
+    Compiler, Export, LinkInput, Lookup, Operation, ProviderError, Scalar, Target, link_objects,
+};
 
 #[repr(C)]
 struct Bytes {
@@ -22,6 +24,7 @@ unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
     fn check_machine(target: i32, cases: *const Bytes) -> i32;
+    fn check_scalar(target: i32, cases: *const Bytes, entry: *const u8) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
@@ -337,6 +340,36 @@ fn transfer(compiler: &Compiler, target: Target, tag: i32) {
     });
     assert_eq!(unsafe { check_transfer(tag, cases.as_ptr()) }, 1);
     write(port, &image);
+}
+
+fn scalar(compiler: &Compiler, target: Target, tag: i32) {
+    use Scalar::*;
+    let source = include_bytes!("../../../book/src/examples/sample-or.sigmal");
+    let unit = compiler.check(source).unwrap();
+    let binding = Export::new("sampleOr", 3)
+        .with_scalars(&[U32, U64, Float64], Float64)
+        .unwrap();
+    // The only object comes from the embedded compiler.
+    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    let entry = match target {
+        Target::Wasm32 => ptr::null(),
+        // This trusted leaf takes two integers and a double and returns a double.
+        Target::X86_64 => unsafe { native::sample_or(&image) },
+    };
+    let cases = [source.as_slice(), &image].map(|data| Bytes {
+        ptr: data.as_ptr(),
+        len: data.len(),
+    });
+    // The GNU C caller handles the floating-point argument and result.
+    assert_eq!(unsafe { check_scalar(tag, cases.as_ptr(), entry) }, 1);
+    write(
+        if target == Target::Wasm32 {
+            0x555
+        } else {
+            0x554
+        },
+        &image,
+    );
 }
 
 fn external(compiler: &Compiler, target: Target, tag: i32) {
@@ -731,6 +764,7 @@ pub extern "C" fn main() -> i32 {
         } else {
             write(0x553, &abs);
         }
+        scalar(&compiler, target, tag);
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);
         machine(&compiler, target, tag);
@@ -766,6 +800,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Wide naturals produced identical provider objects on both targets\n",
+    );
+    write(
+        0xe9,
+        b"Native sampleOr preserved binary64 payloads from both arguments\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

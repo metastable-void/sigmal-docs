@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! A requested ABI determines how many curried arguments to expose.
 use crate::{
-    Checked, Diagnostic, Result, Target,
+    Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
-        BOOL, BYTES, FLOAT32, FOLD_BYTES, FROM_BITS, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op,
-        TO_BITS, U8, U32, WIDEN, bool_index,
+        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op,
+        U8, U32, U64, WIDEN, bit_peer, bool_index,
     },
 };
 use alloc::{
@@ -39,29 +39,75 @@ pub use calls::llvm_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
 
-fn word_inputs(k: &mut Kernel, arity: usize) -> Result<(Inputs, Vec<Id>)> {
+impl Scalar {
+    fn ty(self) -> Id {
+        match self {
+            Self::U32 => U32,
+            Self::U64 => U64,
+            Self::Float32 => FLOAT32,
+            Self::Float64 => FLOAT64,
+        }
+    }
+
+    fn abi(self) -> &'static str {
+        match self {
+            Self::U32 => "i32",
+            Self::U64 => "i64",
+            Self::Float32 => "float",
+            Self::Float64 => "double",
+        }
+    }
+
+    fn bit_width(self) -> Option<&'static str> {
+        match self {
+            Self::Float32 => Some("i32"),
+            Self::Float64 => Some("i64"),
+            _ => None,
+        }
+    }
+}
+
+fn scalar_inputs(
+    k: &mut Kernel,
+    parameters: impl Iterator<Item = Scalar>,
+) -> Result<(Inputs, Vec<Id>)> {
     let mut inputs = BTreeMap::new();
     let mut args = Vec::new();
-    for i in 0..arity {
+    for (i, param) in parameters.enumerate() {
         let id = k.put(Node::Var)?;
-        inputs.insert(id, (U32, format!("%arg{i}")));
+        let prefix = if param.bit_width().is_some() {
+            "bits"
+        } else {
+            "arg"
+        };
+        inputs.insert(id, (param.ty(), format!("%{prefix}{i}")));
         args.push(id);
     }
     Ok((inputs, args))
 }
 
-fn apply_words(k: &mut Kernel, mut item: Item, args: impl IntoIterator<Item = Id>) -> Result<Item> {
-    for x in args {
+fn apply_scalars(
+    k: &mut Kernel,
+    mut item: Item,
+    args: impl Iterator<Item = (Id, Scalar)>,
+) -> Result<Item> {
+    for (i, (x, param)) in args.enumerate() {
         let Node::Pi {
             var,
-            domain: U32,
+            domain,
             result,
         } = *k.get(item.ty)
         else {
             return Err(Diagnostic::unsupported(
-                "export expects a function with the requested U32 parameters",
+                "export expects more parameters than the source provides",
             ));
         };
+        if domain != param.ty() {
+            return Err(Diagnostic::unsupported(format!(
+                "export parameter {} must have type {param:?}",
+                i + 1
+            )));
+        }
         item.ty = k.replace(result, var, x, 0)?;
         item.value = k.apply(item.value, x, 0)?;
     }
@@ -161,15 +207,18 @@ fn emit_value(
                     name.clone()
                 }
                 Node::Word(n) if ty == U32 => n.to_string(),
+                Node::Word64(n) if ty == U64 => n.to_string(),
                 Node::Byte(n) if ty == U8 => n.to_string(),
-                // Keep binary32 in an i32 through selects and both bit views.
+                // The body keeps floats in integer registers. Only the
+                // ABI boundary needs an LLVM bitcast.
                 Node::Float32(n) if ty == FLOAT32 => n.to_string(),
-                Node::App(TO_BITS, x) if ty == U32 => {
-                    stack.extend([(slot, ty, Alias(x, None)), ((scope, x), FLOAT32, Visit)]);
-                    continue;
-                }
-                Node::App(FROM_BITS, x) if ty == FLOAT32 => {
-                    stack.extend([(slot, ty, Alias(x, None)), ((scope, x), U32, Visit)]);
+                Node::Float64(n) if ty == FLOAT64 => n.to_string(),
+                Node::App(f, x) if matches!(k.get(f), Node::Bitcast(source) if bit_peer(*source) == ty) =>
+                {
+                    stack.extend([
+                        (slot, ty, Alias(x, None)),
+                        ((scope, x), bit_peer(ty), Visit),
+                    ]);
                     continue;
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(false) => {
@@ -279,6 +328,7 @@ fn emit_value(
                     BOOL => "i1",
                     U8 => "i8",
                     U32 | FLOAT32 => "i32",
+                    U64 | FLOAT64 => "i64",
                     _ => unreachable!(),
                 };
                 let reg = register();
@@ -393,9 +443,15 @@ impl Choice {
             }
             k.step(0)?;
             match *k.get(id) {
-                Node::Var | Node::Word(_) | Node::Byte(_) | Node::Float32(_) => {}
+                Node::Var
+                | Node::Word(_)
+                | Node::Word64(_)
+                | Node::Byte(_)
+                | Node::Float32(_)
+                | Node::Float64(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
-                Node::App(WIDEN | LOW_BYTE | FROM_BITS | TO_BITS, x) => work.push(x),
+                Node::App(WIDEN | LOW_BYTE, x) => work.push(x),
+                Node::App(f, x) if matches!(k.get(f), Node::Bitcast(_)) => work.push(x),
                 _ => return Ok(Some(id)),
             }
         }
@@ -464,8 +520,10 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
         ty: k.replace(result, var, input, 0)?,
         value: k.apply(unit.result.value, input, 0)?,
     };
-    let (names, words) = word_inputs(&mut k, arity)?;
-    let Item { ty, value: action } = apply_words(&mut k, applied, words)?;
+    let parameters = core::iter::repeat_n(Scalar::U32, arity);
+    let (names, words) = scalar_inputs(&mut k, parameters.clone())?;
+    let Item { ty, value: action } =
+        apply_scalars(&mut k, applied, words.into_iter().zip(parameters))?;
     if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
         return Err(Diagnostic::unsupported(
             "expected M U32 after the slice and requested words",

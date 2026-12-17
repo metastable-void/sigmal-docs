@@ -10,7 +10,7 @@ use resolver::Resolver;
 
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
-use sigmal::{Artifact, Operation};
+use sigmal::{Artifact, Operation, Scalar};
 #[cfg(not(target_os = "none"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -47,6 +47,7 @@ pub struct Binding {
 enum Bindings {
     Words(*const WordImport),
     Operations(*const Binding),
+    Scalars(*const u8),
 }
 
 #[repr(C)]
@@ -121,6 +122,16 @@ fn diag(d: sigmal::Diagnostic) -> Failure {
     )
 }
 
+fn scalar(tag: u8) -> Result<Scalar, Failure> {
+    match tag {
+        0 => Ok(Scalar::U32),
+        1 => Ok(Scalar::U64),
+        2 => Ok(Scalar::Float32),
+        3 => Ok(Scalar::Float64),
+        _ => Err(invalid("unknown scalar type")),
+    }
+}
+
 unsafe fn run(
     request: Request,
     bindings: Option<(Bindings, usize)>,
@@ -148,7 +159,7 @@ unsafe fn run(
     if let Some((_, count)) = bindings
         && (count == 0 || !matches!(operation, 1..=3) || import_u32.len != 0)
     {
-        return Err(invalid("invalid request for an operation table"));
+        return Err(invalid("invalid request for a binding table"));
     }
     if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
         return Err(invalid(
@@ -188,8 +199,23 @@ unsafe fn run(
             binding.validate_byte_fold().map_err(diag)?;
         }
         let mut operations = Vec::new();
+        let mut signature = None;
         match bindings {
             None => {}
+            Some((Bindings::Scalars(ptr), n)) => {
+                if arity > 64 || n != arity + 1 {
+                    return Err(invalid(
+                        "expected one scalar type per argument and a result",
+                    ));
+                }
+                let tags = unsafe { table(ptr, n)? };
+                let params = tags[..arity]
+                    .iter()
+                    .copied()
+                    .map(scalar)
+                    .collect::<Result<Vec<_>, _>>()?;
+                signature = Some((params, scalar(tags[arity])?));
+            }
             Some((Bindings::Words(ptr), n)) => {
                 for entry in unsafe { table(ptr, n)? } {
                     operations.push((
@@ -212,7 +238,13 @@ unsafe fn run(
                 }
             }
         }
-        Some(binding.with_operations(&operations).map_err(diag)?)
+        Some(
+            match signature {
+                Some((params, result)) => binding.with_scalars(&params, result),
+                None => binding.with_operations(&operations),
+            }
+            .map_err(diag)?,
+        )
     } else {
         None
     };

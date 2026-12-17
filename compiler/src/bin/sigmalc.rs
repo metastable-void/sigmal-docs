@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::Operation;
+use sigmal::{Operation, Scalar};
 use std::io::{self, Read, Write};
 
 // The Rust standard library can introduce unwind references after the
@@ -13,7 +13,17 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U32, U64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+
+fn scalar(name: &str) -> Result<Scalar, &'static str> {
+    match name {
+        "U32" => Ok(Scalar::U32),
+        "U64" => Ok(Scalar::U64),
+        "Float32" => Ok(Scalar::Float32),
+        "Float64" => Ok(Scalar::Float64),
+        _ => Err("expected U32, U64, Float32 or Float64 in scalar signature"),
+    }
+}
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +37,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         spec => spec.strip_prefix("bytes/"),
     });
     let bytes_abi = bytes_arity.is_some() && command != "check";
+    let mut signature = None;
     let (export, arity, mut pos) = match command.as_str() {
         "check" => ("", 0, 1),
         "wasm32-ir" | "x86_64-ir" | "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object"
@@ -45,11 +56,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         "ir" | "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
             let name = args.get(1).ok_or(USAGE)?;
-            let arity = args
-                .get(2)
-                .ok_or(USAGE)?
-                .parse::<usize>()
-                .map_err(|_| "invalid arity")?;
+            let spec = args.get(2).ok_or(USAGE)?;
+            let arity = if let Some((params, result)) = spec.split_once("->") {
+                let mut types = Vec::new();
+                if !params.is_empty() {
+                    for parameter in params.split(',') {
+                        types.push(scalar(parameter)?);
+                        if types.len() > 64 {
+                            return Err("export arity exceeds 64".into());
+                        }
+                    }
+                }
+                let count = types.len();
+                signature = Some((types, scalar(result)?));
+                count
+            } else {
+                spec.parse::<usize>().map_err(|_| "invalid arity")?
+            };
             sigmal::validate_export(name, arity)?;
             (name.as_str(), arity, 3)
         }
@@ -64,6 +87,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
+        if signature.is_some() && !matches!(option.as_str(), "--unit" | "--object") {
+            return Err("a scalar signature cannot have operation bindings".into());
+        }
         if !bytes_abi && command != "check" {
             let operation = match option.as_str() {
                 "--load-u8" => Some((value.as_str(), Operation::LoadU8)),
@@ -114,6 +140,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let entry = if command == "check" {
         None
+    } else if let Some((types, result)) = signature {
+        Some(binding.with_scalars(&types, result)?)
     } else {
         Some(binding.with_operations(&operations)?)
     };

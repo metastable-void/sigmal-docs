@@ -43,6 +43,32 @@ pub unsafe extern "C" fn sigmal_build_into(
     count: usize,
     delivery: Delivery,
 ) -> i32 {
+    let table = (count != 0).then_some((Bindings::Operations(bindings), count));
+    unsafe { build_into(request, resolver, table, delivery) }
+}
+
+/// Build a pure entry with explicit scalar argument and result types.
+///
+/// # Safety
+/// Follow the requirements of [`sigmal_build_into`]. The signature bytes
+/// must remain readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_scalars_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    signature: Bytes,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Scalars(signature.ptr), signature.len));
+    unsafe { build_into(request, resolver, table, delivery) }
+}
+
+unsafe fn build_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    table: Option<(Bindings, usize)>,
+    delivery: Delivery,
+) -> i32 {
     let Delivery {
         out,
         accept,
@@ -65,7 +91,6 @@ pub unsafe extern "C" fn sigmal_build_into(
             _ => return Err(invalid("select exactly one artifact destination")),
         };
         let inputs = (!resolver.is_null()).then_some(resolver);
-        let table = (count != 0).then_some((Bindings::Operations(bindings), count));
         let output = unsafe { run(request, table, inputs)? };
         if let Some(mut handle) = owner {
             *handle = output;

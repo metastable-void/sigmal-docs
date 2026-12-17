@@ -107,6 +107,7 @@ impl Checker<'_> {
             NAT => "Nat",
             U8 => "U8",
             U32 => "U32",
+            U64 => "U64",
             FLOAT32 => "Float32",
             FLOAT64 => "Float64",
             BOOL => "Bool",

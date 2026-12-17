@@ -184,6 +184,18 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 const sigmal_binding *bindings, size_t count,
                                 sigmal_delivery delivery);
 
+/* For a pure scalar entry, pass arity + 1 bytes. Each byte is one tag
+   below, in argument order followed by the result. Use SIGMAL_IR,
+   SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty. The resolver,
+   inputs, object trust and delivery follow the sigmal_build_into rules.
+   Native C slots use uint32_t, uint64_t, float and double respectively.
+   The corresponding Wasm slots are i32, i64, f32 and f64. */
+enum { SIGMAL_U32, SIGMAL_U64, SIGMAL_FLOAT32, SIGMAL_FLOAT64 };
+sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
+                                       const sigmal_resolver *resolver,
+                                       sigmal_bytes signature,
+                                       sigmal_delivery delivery);
+
 /* Supply a live handle and a writable length. The view remains immutable at
    the same address across requests until release. A null handle or empty
    artifact returns NULL and writes length zero.

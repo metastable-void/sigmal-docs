@@ -130,6 +130,9 @@ pub enum Node {
     U32,
     Byte(u8),
     Word(u32),
+    Word64(u64),
+    // A same-width bit view, identified by its source type.
+    Bitcast(Id),
     Float32(u32),
     Float64(u64),
     Family(Box<FamilyDef>),
@@ -171,8 +174,18 @@ pub const FOLD_BYTES: Id = 23;
 pub const LOW_BYTE: Id = 24;
 pub const FLOAT32: Id = 25;
 pub const FLOAT64: Id = 26;
-pub const TO_BITS: Id = 27;
-pub const FROM_BITS: Id = 28;
+pub const U64: Id = 27;
+
+pub fn bit_peer(source: Id) -> Id {
+    match source {
+        U32 => FLOAT32,
+        FLOAT32 => U32,
+        U64 => FLOAT64,
+        FLOAT64 => U64,
+        _ => unreachable!("bit view of a non-scalar"),
+    }
+}
+
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
 const NAT_ZERO: usize = 1;
@@ -256,8 +269,7 @@ impl Kernel {
             LOW_BYTE,
             FLOAT32,
             FLOAT64,
-            TO_BITS,
-            FROM_BITS,
+            U64,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -267,14 +279,14 @@ impl Kernel {
     // Qualified constants need the same types even when no local names them.
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
-            U32 | U8 | FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | BYTE_STRING | C_STRING => Ok(TYPE),
+            U32 | U8 | U64 | FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | BYTE_STRING | C_STRING => {
+                Ok(TYPE)
+            }
             TEXT_SYM => self.arrows(&[TEXT], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
             BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
             WIDEN => self.arrows(&[U8], U32),
             LOW_BYTE => self.arrows(&[U32], U8),
-            TO_BITS => self.arrows(&[FLOAT32], U32),
-            FROM_BITS => self.arrows(&[U32], FLOAT32),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -321,8 +333,8 @@ impl Kernel {
         };
         match node {
             Var => slots.push(self.terms.len()),
-            Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_) | Float32(_)
-            | Float64(_) | Builtin(_) => {}
+            Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_) | Word64(_)
+            | Bitcast(_) | Float32(_) | Float64(_) | Builtin(_) => {}
             Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
@@ -500,11 +512,16 @@ impl Kernel {
         match (f, self.get(arg)) {
             (LOW_BYTE, Node::Word(n)) => return self.put(Node::Byte(*n as u8)),
             (WIDEN, Node::Byte(n)) => return self.put(Node::Word(u32::from(*n))),
-            (TO_BITS, Node::Float32(n)) => return self.put(Node::Word(*n)),
-            (FROM_BITS, Node::Word(n)) => return self.put(Node::Float32(*n)),
             _ => {}
         }
         match *self.get(f) {
+            Node::Bitcast(source) => match (source, self.get(arg)) {
+                (FLOAT32, Node::Float32(n)) => self.put(Node::Word(*n)),
+                (U32, Node::Word(n)) => self.put(Node::Float32(*n)),
+                (FLOAT64, Node::Float64(n)) => self.put(Node::Word64(*n)),
+                (U64, Node::Word64(n)) => self.put(Node::Float64(*n)),
+                _ => self.put(Node::App(f, arg)),
+            },
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
@@ -1127,6 +1144,8 @@ impl Kernel {
             | Node::Natural(_)
             | Node::Byte(_)
             | Node::Word(_)
+            | Node::Word64(_)
+            | Node::Bitcast(_)
             | Node::Float32(_)
             | Node::Float64(_)
             | Node::U32
@@ -1393,7 +1412,8 @@ impl Kernel {
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (Byte(x), Byte(y)) => x == y,
             (Word(x), Word(y)) | (Float32(x), Float32(y)) => x == y,
-            (Float64(x), Float64(y)) => x == y,
+            (Word64(x), Word64(y)) | (Float64(x), Float64(y)) => x == y,
+            (Bitcast(x), Bitcast(y)) => x == y,
             (Builtin(x), Builtin(y)) => x == y,
             (Sort(x), Sort(y)) => self.equal(x, y, d)?,
             (Bound(x, s), Bound(y, t)) => self.equal_under(x, s, y, t, d)?,

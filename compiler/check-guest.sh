@@ -43,12 +43,12 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
 ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
-    -u sigmal_build_into -u sigmal_artifact_view -u sigmal_artifact_release \
+    -u sigmal_build_into -u sigmal_build_scalars_into -u sigmal_artifact_view -u sigmal_artifact_release \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
     --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
     --keep-global-symbol=sigmal_build_operations --keep-global-symbol=sigmal_build_resolved \
-    --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_artifact_view \
+    --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_build_scalars_into --keep-global-symbol=sigmal_artifact_view \
     --keep-global-symbol=sigmal_artifact_release \
     "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
@@ -101,6 +101,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=joinwasm,path=$work/guest-join.wasm" -device isa-debugcon,iobase=0x551,chardev=joinwasm \
     -chardev "file,id=abself,path=$work/guest-abs.so" -device isa-debugcon,iobase=0x552,chardev=abself \
     -chardev "file,id=abswasm,path=$work/guest-abs.wasm" -device isa-debugcon,iobase=0x553,chardev=abswasm \
+    -chardev "file,id=sampleelf,path=$work/guest-sample.so" -device isa-debugcon,iobase=0x554,chardev=sampleelf \
+    -chardev "file,id=samplewasm,path=$work/guest-sample.wasm" -device isa-debugcon,iobase=0x555,chardev=samplewasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -144,6 +146,9 @@ grep -Fxq 'Rust and C compiled checksum for Wasm and ELF' "$work/log"
 sh book/src/examples/check-checksum.sh --compiler "$cli" "$work/checksum.wasm" "$work/libchecksum.so"
 grep -Fxq 'Checked the Option proof and linked the two-byte codec' "$work/log"
 check_option "$work/guest-option.so" "$work/guest-option.wasm"
+grep -Fxq 'Native sampleOr preserved binary64 payloads from both arguments' "$work/log"
+. ./compiler/tests/scalars.sh
+check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
 grep -Fxq 'Native absBits cleared signs and preserved NaN payloads' "$work/log"
 src=book/src/examples/float-literals.sigmal
 "$cli" wasm32 absBits 1 < "$src" > "$work/abs.wasm"

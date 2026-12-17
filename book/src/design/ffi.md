@@ -259,6 +259,8 @@ The [binding reader](../examples/binding-description.rs) uses the same [4,096-ar
 
 ### Checking a scalar export before emission
 
+The [reference compiler](running-compiler.md#passing-a-floating-point-value-across-a-call) checks a requested scalar signature against the entry value. For example, `U64` and `Float64` occupy the same number of bits, but Wasm uses `i64` for one and `f64` for the other. A caller can request a bit-preserving conversion explicitly. The signature alone cannot insert one.
+
 Suppose a bare wasm32 build requests a function with Sigmal type `U32 -> U32`. Both words cross the boundary as `i32` with unsigned interpretation. The producer below receives the checked `U32` and equality family `Eq` from `.exportInputs`. The build selects a field from the returned record and supplies any static arguments. [Producer source](../examples/scalar-exports.sigmal)
 
 ```sigmal
