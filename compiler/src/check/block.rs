@@ -92,7 +92,7 @@ impl Checker<'_> {
                     let names = self.pattern_names(names, scope, d)?;
                     let pattern =
                         coverage.bind(self.kernel, index, &names, scope, &mut defined, expr)?;
-                    self.refine_arm(&family, &pattern, scope)?;
+                    self.refine_arm(&family, &pattern, scope, &mut [])?;
                     pending.push((family, coverage, pattern));
                 }
                 Binding::Open(keys, expr) => {

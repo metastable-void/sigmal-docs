@@ -1,0 +1,26 @@
+Size = #{ Zero; More : Size -> Size; };
+Vec = \ (A : $ { 0 }) (n : Size) -> $ { 0 } = #{
+    Nil : Vec A Size.Zero;
+    Cons : \ (k : Size) -> A -> Vec A k -> Vec A (Size.More k);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+&{ U32; ltWord; wrapAdd; } = .machine;
+zero = Size.Zero;
+one = Size.More zero;
+two = Size.More one;
+nil = Vec.Nil U32;
+
+width = \ (n : Size) (words : Vec U32 n) -> Size = ^ words {
+    Nil => zero;
+    Cons(_, tag, _) => ^ ltWord tag 2 { True => one; False => two; };
+};
+
+\ (a : U32) (b : U32) -> U32 = {
+    header = Vec.Cons U32 zero 2 nil;
+    payload = Vec.Cons U32 one a (Vec.Cons U32 zero b nil);
+    packet = .carry U32 width one one header payload (Eq.Refl Size one);
+    Cons(_, x, tail) = packet.second;
+    Cons(_, y, _) = tail;
+    wrapAdd x y
+}

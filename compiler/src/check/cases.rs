@@ -3,6 +3,7 @@ mod coverage;
 mod transport;
 
 pub(super) use coverage::{Coverage, Patterns};
+pub(super) use transport::specialize_type;
 
 use super::functions::{Definition, Hypothesis, Recursion};
 use super::*;
@@ -255,10 +256,12 @@ impl Checker<'_> {
         family: &Instance,
         pattern: &Pattern,
         scope: &mut Env,
+        extra: &mut [transport::Argument],
     ) -> Result<()> {
         if family.args.len() == family.parameters {
             return Ok(());
         }
+        let mut indices = BTreeMap::new();
         let mut keys = scope.key_refinements.clone();
         let (_, args) = self.kernel.spine(pattern.constructor.ty)?;
         let mut conflicts = BTreeSet::new();
@@ -267,7 +270,7 @@ impl Checker<'_> {
                 continue;
             }
             if !self.kernel.mentions(value, var)? {
-                scope.lookup_indices.push((var, value));
+                indices.entry(var).or_insert(value);
             }
             let Some(key) = self.resolved_symbol(scope, value)? else {
                 continue;
@@ -280,7 +283,7 @@ impl Checker<'_> {
             }
         }
         scope.key_refinements = keys;
-        Ok(())
+        self.transport_arm(extra, scope, indices)
     }
 
     pub(super) fn cases(
@@ -483,8 +486,7 @@ impl Checker<'_> {
                 Some(m) => Some(self.kernel.apply_motive(m, pattern.constructor, 0)?),
                 None => expected,
             };
-            self.transport_arm(family, &mut extra, &mut scope, &pattern)?;
-            self.refine_arm(family, &pattern, &mut scope)?;
+            self.refine_arm(family, &pattern, &mut scope, &mut extra)?;
             let mut answers = Vec::new();
             if let Some(f) = definition
                 && fixed.is_some()

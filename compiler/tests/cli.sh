@@ -47,6 +47,22 @@ sed 's/-> Vec A (f n)$/-> Vec A (f m)/' "$length" > "$tmp/unchanged"
 if "$cli" replay "$tmp/unchanged" < "$tmp/length" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 
+lengths=book/src/examples/dependent-lengths-claim.sigmal
+"$cli" prove < book/src/examples/dependent-lengths.sigmal > "$tmp/pair"
+"$cli" replay "$lengths" < "$tmp/pair"
+sed 's/width n first/width m xs/' "$lengths" > "$tmp/old-length"
+if "$cli" replay "$tmp/old-length" < "$tmp/pair" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+
+carry=book/src/examples/dependent-lengths.sigmal
+payload=book/src/examples/dependent-lengths-client.sigmal
+"$cli" ir sum 2 --unit "carry=$carry" < "$payload" > "$tmp/sum"
+printf '.machine.wrapAdd\n' | "$cli" ir sum 2 > "$tmp/plain"
+cmp "$tmp/sum" "$tmp/plain"
+sed 's/zero 2 nil/zero 1 nil/' "$payload" > "$tmp/short-header"
+if "$cli" check --unit "carry=$carry" < "$tmp/short-header" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'does not have the expected type' "$tmp/err"
+
 copy=book/src/examples/captured-list.sigmal
 "$cli" prove < "$copy" > "$tmp/copy"
 "$cli" replay book/src/examples/captured-list-claim.sigmal < "$tmp/copy"

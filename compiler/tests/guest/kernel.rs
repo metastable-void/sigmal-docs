@@ -109,6 +109,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("numbers", example!("nat-profile")),
         ("flags", example!("bool-unit-profile")),
         ("vector", example!("vector-family")),
+        ("carry", example!("dependent-lengths")),
+        ("packetSum", example!("dependent-lengths-client")),
         ("lookupWord", example!("vector-lookup-word")),
         ("laws", example!("vector-lookup-proof")),
         ("entries", example!("indexed-entry")),
@@ -169,6 +171,23 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Three vector readers matched their proofs and compiled to 42\n",
     );
+    {
+        let sum = compiler.check(b".packetSum").unwrap();
+        let direct = compiler.check(b".machine.wrapAdd").unwrap();
+        assert_eq!(
+            compiler.check(b".packetSum 17 25").unwrap().as_u32(),
+            Some(42)
+        );
+        for target in [Target::Wasm32, Target::X86_64] {
+            if target.require_backend().is_ok() {
+                assert_eq!(
+                    sum.object("sum", 2, target).unwrap(),
+                    direct.object("sum", 2, target).unwrap()
+                );
+            }
+        }
+    }
+    write(0xe9, b"Two payload words compiled to direct addition\n");
     let package = include_bytes!("../../../book/src/examples/closed-identity.cbor");
     let claim = example!("identity-claim");
     assert_eq!(package.len(), 195);
@@ -195,8 +214,16 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             example!("computed-length").as_slice(),
             example!("computed-length-claim").as_slice(),
         ),
+        (
+            example!("dependent-lengths").as_slice(),
+            example!("dependent-lengths-claim").as_slice(),
+        ),
     ] {
-        let generated = compiler.check(source).unwrap().into_proof_package().unwrap();
+        let generated = compiler
+            .check(source)
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
         compiler.replay(&generated, request).unwrap();
         assert_eq!(
             unsafe { check_producer(range(source), range(&generated), range(request)) },
@@ -205,7 +232,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     }
     write(
         0xe9,
-        b"Rust and C produced and replayed identity, list, predecessor and computed length proofs\n",
+        b"Rust and C replayed identity, list, predecessor and both vector length proofs\n",
     );
     let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
     let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
@@ -312,7 +339,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         let image = sum.link("add_binary32", 2, target).unwrap();
         if target == Target::X86_64 {
             unsafe { native::binary32(&image) };
-            write(0xe9, b"Native binary32 addition matched the Rust reference\n");
+            write(
+                0xe9,
+                b"Native binary32 addition matched the Rust reference\n",
+            );
             write(0x56a, &image);
         } else {
             write(0x56b, &image);
@@ -322,9 +352,15 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     let packet = compiler.check(example!("inspected-default")).unwrap();
     assert_eq!(packet.as_nat(), Some(42));
     drop(packet);
-    write(0xe9, b"Dependent fields agreed after selecting a Boolean default\n");
+    write(
+        0xe9,
+        b"Dependent fields agreed after selecting a Boolean default\n",
+    );
     compiler.check(example!("low-bits-proof")).unwrap();
-    write(0xe9, b"Checked arbitrary-width residues and the byte adapter\n");
+    write(
+        0xe9,
+        b"Checked arbitrary-width residues and the byte adapter\n",
+    );
     compiler
         .check(example!("integer-conversion-proof"))
         .unwrap();
@@ -452,8 +488,13 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     bounded
         .add_unit("counts", example!("countdown-proof"))
         .unwrap();
-    bounded.check(example!("saturating-countdown-proof")).unwrap();
-    write(0xe9, b"Both countdowns proved call counts for every reset value\n");
+    bounded
+        .check(example!("saturating-countdown-proof"))
+        .unwrap();
+    write(
+        0xe9,
+        b"Both countdowns proved call counts for every reset value\n",
+    );
     compiler.check(example!("machine-proof")).unwrap();
     compiler.check(example!("fold-patch-proof")).unwrap();
     compiler.check(example!("word-proof")).unwrap();
@@ -1246,7 +1287,9 @@ pub extern "C" fn main() -> i32 {
         )
         .unwrap();
     let copied = compiler
-        .check(include_bytes!("../../../book/src/examples/captured-list-client.sigmal"))
+        .check(include_bytes!(
+            "../../../book/src/examples/captured-list-client.sigmal"
+        ))
         .unwrap();
     let listed = compiler
         .check(include_bytes!(
@@ -1254,7 +1297,9 @@ pub extern "C" fn main() -> i32 {
         ))
         .unwrap();
     let tree_edit = compiler
-        .check(include_bytes!("../../../book/src/examples/tree-change.sigmal"))
+        .check(include_bytes!(
+            "../../../book/src/examples/tree-change.sigmal"
+        ))
         .unwrap();
     let injected = compiler
         .check(include_bytes!(
@@ -1285,12 +1330,16 @@ pub extern "C" fn main() -> i32 {
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, listed.link("addTwo", 1, target).unwrap());
         let bits = compiler
-            .check(include_bytes!("../../../book/src/examples/low-bits-add.sigmal"))
+            .check(include_bytes!(
+                "../../../book/src/examples/low-bits-add.sigmal"
+            ))
             .unwrap();
         assert_eq!(bytes, bits.link("addTwo", 1, target).unwrap());
         drop(bits);
         let step = compiler
-            .check(include_bytes!("../../../book/src/examples/inspected-field.sigmal"))
+            .check(include_bytes!(
+                "../../../book/src/examples/inspected-field.sigmal"
+            ))
             .unwrap();
         assert_eq!(bytes, step.link("addTwo", 1, target).unwrap());
         drop(step);

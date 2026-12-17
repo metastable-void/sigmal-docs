@@ -31,6 +31,7 @@ struct ArmSlot {
     value: Id,
     original_ty: Id,
     indices: Rc<BTreeMap<Id, Id>>,
+    earlier: Vec<usize>,
     checked: OnceCell<Item>,
 }
 
@@ -38,7 +39,7 @@ struct ArmSlot {
 struct Env {
     names: BTreeMap<Symbol, Item>,
     defaults: Vec<defaults::Registration>,
-    lookup_indices: Vec<(Id, Id)>,
+    lookup_indices: Vec<Rc<BTreeMap<Id, Id>>>,
     key_refinements: BTreeMap<Id, Symbol>,
     transported: BTreeMap<Id, Rc<ArmSlot>>,
     binders: Vec<Binder>,

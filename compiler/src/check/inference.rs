@@ -140,7 +140,18 @@ impl Checker<'_> {
                     let value = call.delay(self.kernel, tail, ty, None, depth)?;
                     Item { value, ty }
                 } else {
-                    self.term(tail, &mut local, None, depth)?
+                    let item = self.term(tail, &mut local, None, depth)?;
+                    if matches!(tail.kind, Form::Var(_))
+                        && local.transported.contains_key(&item.value)
+                    {
+                        // A later initializer determines whether this name
+                        // needs its original value or the arm's binder.
+                        let ty = call.field_domain(self.kernel, want, unavailable)?;
+                        let value = call.delay(self.kernel, tail, ty, Some(item), depth)?;
+                        Item { value, ty }
+                    } else {
+                        item
+                    }
                 }
             };
             if local.binders.len() > scope.binders.len() && call.pending.len() > start {
@@ -165,12 +176,7 @@ impl Checker<'_> {
                 let want = self.kernel.rewrite(field.ty, &values, 0)?;
                 let (head, _) = self.kernel.spine(want)?;
                 if matches!(self.kernel.get(head), Node::Family(_) | Node::Row(_)) {
-                    for &var in self.kernel.free_variables(want)? {
-                        if let Some(&slot) = unavailable.get(&var) {
-                            call.slots.insert(var, slot);
-                        }
-                    }
-                    let ty = self.kernel.rewrite(want, &call.slots, 0)?;
+                    let ty = call.field_domain(self.kernel, want, unavailable)?;
                     call.declared.insert(item.ty);
                     let value = call.delay(self.kernel, expr, ty, Some(item), d)?;
                     item = Item { value, ty };
@@ -248,6 +254,20 @@ impl Checker<'_> {
 }
 
 impl<'a> Call<'a> {
+    fn field_domain(
+        &mut self,
+        k: &mut Kernel,
+        want: Id,
+        unavailable: &BTreeMap<Id, Id>,
+    ) -> Result<Id> {
+        for &var in k.free_variables(want)? {
+            if let Some(&slot) = unavailable.get(&var) {
+                self.slots.insert(var, slot);
+            }
+        }
+        k.rewrite(want, &self.slots, 0)
+    }
+
     fn delay(
         &mut self,
         k: &mut Kernel,

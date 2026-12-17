@@ -15,8 +15,8 @@ impl Checker<'_> {
     // substitutions affect lookup only. The selected value must still
     // check in the original context without any implicit coercion.
     fn lookup_type(&mut self, env: &Env, mut ty: Id) -> Result<Id> {
-        for &(var, value) in &env.lookup_indices {
-            ty = self.kernel.replace(ty, var, value, 0)?;
+        for indices in &env.lookup_indices {
+            ty = cases::specialize_type(self.kernel, ty, indices)?;
         }
         Ok(ty)
     }

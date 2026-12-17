@@ -1,0 +1,10 @@
+Size = #{ Zero; More : Size -> Size; };
+Vec = \ (A : $ { 0 }) (n : Size) -> $ { 0 } = #{
+    Nil : Vec A Size.Zero;
+    Cons : \ (k : Size) -> A -> Vec A k -> Vec A (Size.More k);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+\ (A : $ { 0 }) (width : \ (i : Size) -> Vec A i -> Size)
+  (n : Size) (m : Size) (xs : Vec A m) (ys : Vec A (width m xs))
+  (p : Eq Size n m) -> &{ first : Vec A n; second : Vec A (width n first); }

@@ -613,36 +613,124 @@ fn a_computed_length_exports_the_same_proof_with_or_without_a_motive() {
 }
 
 #[test]
-fn changing_an_index_cannot_retype_a_captured_argument() {
-    let source = r"Vec = .std.core.Vec;
+fn carrying_dependent_vectors_matches_the_explicit_proof() {
+    let source = include_str!("../../book/src/examples/dependent-lengths.sigmal");
+    let claim = include_bytes!("../../book/src/examples/dependent-lengths-claim.sigmal");
+    let package = |body: &str| {
+        let s = source.replace("^ p { Refl => &{ first = xs; second = ys; }; }", body);
+        assert_ne!(source, s);
+        Compiler::new()
+            .check(s.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let written = package(
+        r"{
+        Pair = &{ first : Vec A n; second : Vec A (width n first); };
+        P = \ (i : Size) (_ : Eq Size n i) -> $ { 0 } =
+            \ (v : Vec A i) -> Vec A (width i v) -> Pair;
+        receive = ^ p : P {
+            Refl => \ (v : Vec A n) (w : Vec A (width n v)) -> Pair =
+                &{ first = v; second = w; };
+        };
+        receive xs ys
+    }",
+    );
+    let c = Compiler::new();
+    let inferred = c
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(inferred, written);
+    c.replay(&inferred, claim).unwrap();
+    let reversed = package("^ p { Refl => &{ second = ys; first = xs; }; }");
+    assert_eq!(reversed, written);
+    let default = package(
+        r"{
+        id = \ (T : $ { 0 }) (z : T) -> T = z;
+        _ (Vec A (width m xs)) = ys;
+        ^ p { Refl => &{ first = xs; second = id (Vec A (width n first)) _; }; }
+    }",
+    );
+    assert_eq!(default, written);
+    let wrong = source.replace("second = ys;", "second = xs;");
+    let err = c.check(wrong.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert_eq!(&wrong[err.span], "xs");
+}
+
+#[test]
+fn dependent_vector_fields_can_be_supplied_in_any_order() {
+    let claim = include_str!("../../book/src/examples/dependent-lengths-claim.sigmal")
+        .replace("(p : Eq", "(zs : Vec A (width (width m xs) ys)) (p : Eq")
+        .replace(
+            "second : Vec A (width n first);",
+            "second : Vec A (width n first); third : Vec A (width (width n first) second);",
+        );
+    let check = |fields: &str| {
+        let source = format!("{claim} = ^ p {{ Refl => &{{ {fields} }}; }}");
+        Compiler::new().check(source.as_bytes())
+    };
+    let forward = check("first = xs; second = ys; third = zs;")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new().replay(&forward, claim.as_bytes()).unwrap();
+    for fields in [
+        "first = xs; third = zs; second = ys;",
+        "second = ys; first = xs; third = zs;",
+        "second = ys; third = zs; first = xs;",
+        "third = zs; first = xs; second = ys;",
+        "third = zs; second = ys; first = xs;",
+    ] {
+        let proof = check(fields).unwrap().into_proof_package().unwrap();
+        assert_eq!(proof, forward, "{fields}");
+    }
+    let err = check("third = ys; second = ys; first = xs;").unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn a_dependency_erased_by_one_arm_still_belongs_in_the_motive() {
+    let header = r"Vec = .std.core.Vec;
         Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
         P = \ (k : Nat) -> $ { 0 } = Vec Nat k -> Nat;
         measure = \ (k : Nat) -> Vec Nat k -> Nat = ^ k : P {
             Zero => \ (_ : Vec Nat 0) -> Nat = 0;
             S(j) => \ (_ : Vec Nat (S j)) -> Nat = j;
-        };
-        \ (n : Nat) (xs : Vec Nat n) (ys : Vec Nat (measure n xs)) (p : Eq Nat 0 n)
-          -> Vec Nat 0 = ^ p { Refl => ys; }";
-    // measure 0 ignores its argument, but measure i xs in the general
-    // motive would require xs : Vec Nat i for an arbitrary i.
-    assert!(reject(source).contains("expected type"));
-    check(&source.replace(
-        "-> Vec Nat 0 = ^ p { Refl => ys; }",
-        "-> Vec Nat (measure n xs) = ys",
-    ));
-    check(&source.replace("measure n xs", "n"));
-    let both = source.replace(
-        "^ p { Refl => ys; }",
-        r"{
-            Both = \ (i : Nat) (_ : Eq Nat 0 i) -> $ { 0 } =
-                \ (v : Vec Nat i) -> Vec Nat (measure i v) -> Vec Nat 0;
-            (^ p : Both {
-                Refl => \ (_ : Vec Nat 0) (w : Vec Nat 0) -> Vec Nat 0 = w;
-            }) xs ys
-        }",
-    );
-    check(&both);
-    assert!(reject(&both.replace("measure i v", "measure i xs")).contains("expected type"));
+        };";
+    // measure 0 ignores its argument. At a general i the motive still
+    // needs the first vector before it can give the second its type.
+    let ty = r"\ (n : Nat) (xs : Vec Nat n) (ys : Vec Nat (measure n xs))
+                 (p : Eq Nat 0 n) -> Vec Nat 0";
+    let written = r"{
+        Both = \ (i : Nat) (_ : Eq Nat 0 i) -> $ { 0 } =
+            \ (v : Vec Nat i) -> Vec Nat (measure i v) -> Vec Nat 0;
+        (^ p : Both {
+            Refl => \ (_ : Vec Nat 0) (w : Vec Nat 0) -> Vec Nat 0 = w;
+        }) xs ys
+    }";
+    for body in ["^ p { Refl => ys; }", "{ xs = 0; ^ p { Refl => ys; } }"] {
+        let program = format!(
+            r"{header}
+            Read = {ty};
+            read = {ty} = {body};
+            written = {ty} = {written};
+            proof : Eq Read read written = Eq.Refl Read read;
+            proof"
+        );
+        check(&program);
+    }
+    let stale = written.replace("measure i v", "measure i xs");
+    assert!(reject(&format!("{header} {ty} = {stale}")).contains("expected type"));
+    // A dependent record is outside the inferred family arguments.
+    let hidden = ty
+        .replace("(xs : Vec Nat n)", "(xs : &{ data : Vec Nat n; })")
+        .replace("measure n xs", "measure n xs.data");
+    let wrong = format!("{header} {hidden} = ^ p {{ Refl => ys; }}");
+    assert!(reject(&wrong).contains("expected type"));
 }
 
 #[test]
