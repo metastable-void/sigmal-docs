@@ -270,10 +270,20 @@ fn both_equations_must_hold_for_one_field() {
         \ (n : Nat) (r : Reading2 {indices}) -> Nat = {{ Stored(_, _, x) = r; x }}"
         )
     };
-    for pair in ["2 5", "5 2", "4096 4097", "257 256", "0 (S n)", "(S n) 0"] {
+    for pair in [
+        "2 5",
+        "5 2",
+        "4096 4097",
+        "257 256",
+        "0 (S n)",
+        "(S n) 0",
+        "n (S n)",
+        "(S (S n)) n",
+        "(S n) (S (S n))",
+    ] {
         compiler().check(check(pair).as_bytes()).unwrap();
     }
-    for pair in ["0 0", "n n", "n (S n)", "(S n) 1", "1 (S 0)"] {
+    for pair in ["0 0", "n n", "(S n) (S n)", "(S n) 1", "1 (S 0)"] {
         reject(&check(pair));
     }
     let shift = |pair| check(pair).replace("Reading2 k k", "Reading2 k (S k)");
@@ -289,6 +299,88 @@ fn both_equations_must_hold_for_one_field() {
         .replace("(k : Nat)", "(k : Bool)");
     compiler().check(boolean.as_bytes()).unwrap();
     reject(&boolean.replace("Bool.False", "Bool.True"));
+}
+
+#[test]
+fn a_successor_clash_uses_conversion_and_both_orientations() {
+    let prefix = r"N = .std.core.Nat; S = N.S;
+        Equal = \ (x : N) (y : N) -> $ { 0 } = #@{} { Refl : Equal x x; };
+        id = \ (x : N) -> N = x;
+        Eq = 0; pred = 1; advance = 2; Empty = 3; noLater = 4;";
+    let program = |pair| {
+        format!(
+            r"{prefix}
+        \ (n : N) (m : N) (f : N -> N) (e : Equal {pair}) -> N = ^ e {{}}"
+        )
+    };
+    for pair in [
+        "n (S n)",
+        "(S n) n",
+        "n (S (S n))",
+        "(S (S n)) (S n)",
+        "(f n) (S (f (id n)))",
+        "(S (f n)) (f n)",
+    ] {
+        compiler().check(program(pair).as_bytes()).unwrap();
+    }
+    for pair in [
+        "n (S m)",
+        "(S m) n",
+        "n n",
+        "(f n) (S (f m))",
+        "(f n) (f (S n))",
+    ] {
+        let err = compiler().check(program(pair).as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(err.message.contains("missing match arm"), "{pair}: {err}");
+    }
+    let selected = program("n (S n)").replace("^ e {}", "{ Refl() = e; 0 }");
+    assert!(
+        compiler()
+            .check(selected.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("impossible")
+    );
+    reject(&program("n (S n)").replace("^ e {}", "^ e { Refl => {}; }"));
+}
+
+#[test]
+fn an_equality_field_still_requires_an_arm() {
+    let src = include_str!("../../book/src/examples/no-next.sigmal");
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&src.replace("Reading.Payload n n x", "Reading.Payload n n (S x)"));
+    reject(&src.replacen("Step(e) => ^ (noNext n e) {};", "", 1));
+    reject(&src.replace("(e : Eq Nat n (S n))", "(m : Nat) (e : Eq Nat n (S m))"));
+}
+
+#[test]
+fn one_match_can_exclude_several_successor_distances() {
+    let src = r"N = .std.core.Nat; S = N.S;
+R = \ (i : N) (j : N) -> $ { 0 } = #@{} {
+    A : \ (k : N) -> R k k;
+    B : \ (k : N) -> R k k;
+    C : \ (k : N) -> R k (S k);
+    D : \ (k : N) -> R (S k) k;
+    Store : \ (x : N) (y : N) (v : N) -> R x y;
+};
+M = \ (i : N) (j : N) (_ : R i j) -> $ { 0 } = N;
+read = \ (n : N) (r : R (S n) (S (S (S n)))) -> N = ^ r : M {
+    Store(_, _, v) => v;
+};
+read 40 (R.Store 41 43 42)";
+    assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&src.replace("R k (S k)", "R k (S (S k))"));
+}
+
+#[test]
+fn a_repeated_neutral_is_not_an_independent_index() {
+    let mut c = compiler();
+    c.add_unit("repeated", REPEATED.as_bytes()).unwrap();
+    let src = b".repeated.readNext 41 (.repeated.Reading2.Stored 41 42 42)";
+    assert_eq!(c.check(src).unwrap().as_nat(), Some(42));
+    reject(&REPEATED.replace("(r : Reading2 n (S n))", "(m : Nat) (r : Reading2 n (S m))"));
+    reject(&REPEATED.replace("Reading2 k k", "Reading2 k (S k)"));
 }
 
 #[test]

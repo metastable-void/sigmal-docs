@@ -135,27 +135,40 @@ The same argument works when the repeated expression is still waiting for a tag.
 
 ### When a number would equal its own successor
 
-The constructor comparison stops on `n` and `S n` while `n` is unknown. A programmer can prove `noNext : (n : Nat) -> Eq Nat n (S n) -> Empty` by induction on `n`. The motive is `λ n. Eq Nat n (S n) -> Empty`.
+Comparing constructor heads alone stops on `n` and `S n` while `n` is unknown. Induction on `n` proves `noNext : (n : Nat) -> Eq Nat n (S n) -> Empty`. The motive is `λ n. Eq Nat n (S n) -> Empty`.
 
 - At zero, an argument `e : Eq Nat 0 (S 0)` lets us transport `unit` in the family that gives `Unit` at zero and `Empty` at a successor. Defining this family by Nat elimination uses the constant motive `λ _. U 0` at level 1, since `U 0 : U 1`. The transported value has type `Empty`.
 - At `S k`, the argument has type `Eq Nat (S k) (S (S k))`. Applying congruence of `pred` to it gives `Eq Nat k (S k)`, exactly the argument the induction hypothesis needs.
 
-A constructor can carry the equality as a field. Assume `Nat`, its successor `S`, `Eq`, and the proof `noNext` above are in scope.
+The [reference compiler](../running-compiler.md#checking-several-indices-together) uses this proof when it compares result indices. For example, `Refl` cannot construct a value of `Eq Nat n (S n)`. The same argument rules out `Same k` at `Reading2 n (S n)`. Let `i` and `j` project the two indices from a pair `p`. The omitted branch receives evidence that the pair `(n, S n)` equals `(k, k)`. Transport `noNext n` along that evidence in the family
+
+```text
+P p = Eq Nat (i p) (j p) -> Empty
+```
+
+At the constructor pair the result accepts `Eq.Refl Nat k`, giving `Empty`. For a single index, one observation can instead be the constructor’s fixed result index. In either case the checker verifies the proof’s type at the requested indices and checks that the two observations agree at the constructor.
+
+The compiler checks the proof in `compiler/src/check/cases/coverage/later.sigmal`. Its zero case transports `0` from `Nat`. Any inhabited type serves there. The same proof handles a longer chain. Suppose removing common successors leaves `t` on one side and `S (S (S t))` on the other. The compiler supplies `advance x = S (S x)` and checks the induction for `Eq Nat n (S (advance n)) -> Empty`. The induction step works because `advance (S k)` and `S (advance k)` reduce to the same term. The [Agda fixture](../../examples/NaturalCoverage.agda) proves this equation for an arbitrary number of steps and checks that the reader returns the stored value.
+
+The two occurrences of `t` must agree by conversion. This works for `f n` and `S (f n)` even if `f` is unknown. For `f n` and `f (S n)`, a constant `f` makes the indices equal.
+
+### When a constructor carries the equality as a field
+
+The [complete example](../../examples/no-next.sigmal) defines `noNext` with an empty match. The compiler constructs the induction proof for the missing `Refl` arm.
 
 ```sigmal
-Reading = \ (n : Nat) (m : Nat) -> $ { 0 } = #{
-    Payload : Nat -> Reading n m;
-    Step : Eq Nat n (S m) -> Reading n m;
-};
-readSame = \ (n : Nat) (w : Reading n n) -> Nat = ^ w {
-    Payload(x) => x;
-    Step(e) => ^ (noNext n e) {};
-};
+{{#include ../../examples/no-next.sigmal:1:14}}
 ```
 
 Both `n` and `m` are uniform parameters of `Reading`. Matching on `w` alone cannot exclude `Step` by its result indices. Inside that arm, `noNext n e` has type `Empty`. The inner match therefore has no arms and checks at the expected type `Nat`.
 
-For every `w : Reading n n`, rebuilding `Reading.Payload n n (readSame n w)` gives a value provably equal to `w`. In the `Payload` arm the equality holds by reflexivity. In the `Step` arm the same contradiction supplies the equality proof. [Checked fixture](../../examples/NaturalCoverage.agda)
+For every `w : Reading n n`, rebuilding `Reading.Payload n n (readSame n w)` gives a value provably equal to `w`. The explicit motive states this equality for each constructor. In the `Payload` arm it holds by reflexivity. In the `Step` arm the same contradiction supplies the equality proof.
+
+```sigmal
+{{#include ../../examples/no-next.sigmal:15:}}
+```
+
+Run `target/release/sigmalc check < book/src/examples/no-next.sigmal` to check the proof and evaluate the reader on a payload of `42`. Changing the last `x` in the reflexivity proof to `(S x)` makes that arm fail. [Agda proof](../../examples/NaturalCoverage.agda)
 
 Keeping the parameters independent changes what can be proved. For any `m`, `Reading.Step (S m) m (Eq.Refl Nat (S m))` is a value of `Reading (S m) m`. A generic reader for `Reading n m` cannot apply `noNext n` to its field `e : Eq Nat n (S m)`. [Empty elimination](#equality-and-empty-elimination)
 

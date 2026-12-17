@@ -129,7 +129,7 @@ impl Comparison {
         k: &mut Kernel,
         y: Id,
         work: &mut Vec<Self>,
-    ) -> Result<Option<Clash>> {
+    ) -> Result<Option<Heads>> {
         if !small_family(k, self.ty)? {
             return Ok(None);
         }
@@ -148,7 +148,7 @@ impl Comparison {
             let no = k.put(Node::Constructor(BOOL, bool_index(false)))?;
             let test = view.observer(k, key, BOOL, yes, no)?;
             let (from, to) = self.observe(k, test)?;
-            return Ok(Some(Clash {
+            return Ok(Some(Heads {
                 from,
                 to,
                 carrier: BOOL,

@@ -1,0 +1,22 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Empty = #{};
+noNext = \ (n : Nat) (e : Eq Nat n (S n)) -> Empty = ^ e {};
+
+Reading = \ (n : Nat) (m : Nat) -> $ { 0 } = #{
+    Payload : Nat -> Reading n m;
+    Step : Eq Nat n (S m) -> Reading n m;
+};
+readSame = \ (n : Nat) (w : Reading n n) -> Nat = ^ w {
+    Payload(x) => x;
+    Step(e) => ^ (noNext n e) {};
+};
+roundTrip = \ (n : Nat) (w : Reading n n) ->
+    Eq (Reading n n) (Reading.Payload n n (readSame n w)) w =
+    ^ w : (\ (r : Reading n n) -> $ { 0 } =
+        Eq (Reading n n) (Reading.Payload n n (readSame n r)) r) {
+        Payload(x) => Eq.Refl (Reading n n) (Reading.Payload n n x);
+        Step(e) => ^ (noNext n e) {};
+    };
+readSame 41 (Reading.Payload 41 41 42)

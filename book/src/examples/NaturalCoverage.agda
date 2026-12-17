@@ -73,10 +73,23 @@ findsClash = refl
 stuck : search (s (hole zero)) (s z) ≡ none
 stuck = refl
 
--- The constructor search stops here. Induction on the shared input supplies a proof.
+-- In the compiler d is fixed, so both sides of commute compute to
+-- the same successor chain. Here d can also be a variable.
+advance : N → N → N
+advance zero n = n
+advance (succ d) n = succ (advance d n)
+
+commute : ∀ d n → advance d (succ n) ≡ succ (advance d n)
+commute zero n = refl
+commute (succ d) n = succEq (commute d n)
+
+noLater : ∀ d n → n ≡ succ (advance d n) → Empty
+noLater d zero e = transport classify e unit
+noLater d (succ k) e =
+  noLater d k (transport (λ x → k ≡ x) (commute d k) (peel e))
+
 noNext : (n : N) → n ≡ succ n → Empty
-noNext zero e = transport classify e unit
-noNext (succ k) e = noNext k (peel e)
+noNext = noLater zero
 
 fromEmpty : {A : Set} → Empty → A
 fromEmpty ()
@@ -113,18 +126,26 @@ module RepeatedIndex where
   eliminate P diagonal at-stored (same k) = diagonal k
   eliminate P diagonal at-stored (stored i j v) = at-stored i j v
 
-  read-apart : ∀ {left right} → Clash left right → (env : N → N) →
-               Reading₂ (value env left) (value env right) → N
-  read-apart {left} {right} clash env w = eliminate motive diagonal at-stored w refl refl
+  read-separated : ∀ x y → (x ≡ y → Empty) → Reading₂ x y → N
+  read-separated x y apart w = eliminate motive diagonal at-stored w refl refl
     where
       motive : (i j : N) → Reading₂ i j → Set
-      motive i j _ = i ≡ value env left → j ≡ value env right → N
+      motive i j _ = i ≡ x → j ≡ y → N
 
       diagonal : ∀ k → motive k k (same k)
-      diagonal k a b = fromEmpty (replay clash env (connect-at a b))
+      diagonal k a b = fromEmpty (apart (connect-at a b))
 
       at-stored : ∀ i j v → motive i j (stored i j v)
       at-stored i j v _ _ = v
+
+  read-later : ∀ d n v → read-separated n (succ (advance d n)) (noLater d n)
+                           (stored n (succ (advance d n)) v) ≡ v
+  read-later d n v = refl
+
+  read-apart : ∀ {left right} → Clash left right → (env : N → N) →
+               Reading₂ (value env left) (value env right) → N
+  read-apart {left} {right} clash env =
+    read-separated (value env left) (value env right) (replay clash env)
 
   read-concrete : ∀ n → read-apart {right = s (hole 0)} zeroSucc (λ _ → n) (stored 0 (succ n) 42) ≡ 42
   read-concrete n = refl

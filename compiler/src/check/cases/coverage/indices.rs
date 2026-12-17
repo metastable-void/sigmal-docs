@@ -12,7 +12,7 @@ pub(super) struct Indices {
 }
 
 impl Indices {
-    pub fn new(k: &mut Kernel, family: &Instance) -> Result<Option<Self>> {
+    pub fn new(k: &mut Kernel, family: &Instance, missing: bool) -> Result<Option<Self>> {
         let (parameters, actual) = family.args.split_at(family.parameters);
         let mut any = false;
         for &arg in actual {
@@ -21,7 +21,7 @@ impl Indices {
                 break;
             }
         }
-        if !any {
+        if actual.is_empty() || (!any && !missing) {
             return Ok(None);
         }
 
@@ -82,7 +82,7 @@ impl Indices {
             };
             let ty = k.rewrite(field.ty, &projections, 0)?;
             projections.insert(field.var, value);
-            if constructor_head(k, actual[i as usize])? {
+            if (missing && ty == NAT) || constructor_head(k, actual[i as usize])? {
                 columns.push(Item { value, ty });
             }
         }

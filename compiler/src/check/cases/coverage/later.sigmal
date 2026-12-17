@@ -1,0 +1,16 @@
+:: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+S = Nat.S;
+Z = \ (i : Nat) -> $ { 0 } = ^ i { Zero => Nat; S(_) => Empty; };
+zero = \ (y : Nat) (e : Eq Nat 0 y) -> Z y =
+    ^ e : (\ (z : Nat) (_ : Eq Nat 0 z) -> $ { 0 } = Z z) { Refl => 0; };
+step = \ (x : Nat) (y : Nat) (e : Eq Nat (S x) y) -> Eq Nat x (pred y) =
+    ^ e : (\ (z : Nat) (_ : Eq Nat (S x) z) -> $ { 0 } = Eq Nat x (pred z)) {
+        Refl => Eq.Refl Nat x;
+    };
+
+noLater = \ (n : Nat) -> Eq Nat n (S (advance n)) -> Empty = ^ n {
+    Zero => zero (S (advance 0));
+    S(k) => \ (e : Eq Nat (S k) (S (advance (S k)))) -> Empty =
+        noLater k (step k (S (advance (S k))) e);
+};
+noLater

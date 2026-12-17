@@ -219,6 +219,22 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Entry proofs checked and repeated-index reader returned 42\n",
     );
+    let next = compiler
+        .check(b".repeated.readNext 41 (.repeated.Reading2.Stored 41 42 42)")
+        .unwrap();
+    assert_eq!(next.as_nat(), Some(42));
+    let independent = compiler.check(
+        br"N = .std.core.Nat;
+           \ (n : N) (m : N) (r : .repeated.Reading2 n (N.S m)) -> N =
+               ^ r { Stored(_, _, x) => x; }",
+    );
+    let err = independent.unwrap_err();
+    assert_eq!(err.kind, sigmal::ErrorKind::Invalid);
+    assert!(err.message.contains("Same"));
+    write(
+        0xe9,
+        b"Successor proof checked and independent indices kept Same reachable\n",
+    );
     let end = compiler.check(example!("page-end")).unwrap();
     assert_eq!(end.as_nat(), Some(42));
     write(

@@ -144,6 +144,7 @@ grep -Fxq 'Bounded vector lookup proved and both positions checked' "$work/log"
 grep -Fxq 'Typed stack proofs and addTwo checked' "$work/log"
 grep -Fxq 'Open and literal indices checked through 4096 predecessors' "$work/log"
 grep -Fxq 'Entry proofs checked and repeated-index reader returned 42' "$work/log"
+grep -Fxq 'Successor proof checked and independent indices kept Same reachable' "$work/log"
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
 save_kernel() {

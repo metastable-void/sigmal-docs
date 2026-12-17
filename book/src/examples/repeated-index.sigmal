@@ -8,4 +8,8 @@ Reading2 = \ (i : Nat) (j : Nat) -> $ { 0 } = #{
 read = \ (m : Nat) (w : Reading2 0 (S m)) -> Nat = ^ w {
     Stored(_, _, value) => value;
 };
-&{ Reading2 = Reading2; read = read; }
+readNext = \ (n : Nat) (r : Reading2 n (S n)) -> Nat = {
+    Stored(_, _, x) = r;
+    x
+};
+&{ Reading2 = Reading2; read = read; readNext = readNext; }

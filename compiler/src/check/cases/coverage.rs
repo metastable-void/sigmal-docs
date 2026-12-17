@@ -2,10 +2,12 @@
 //! Coverage at exposed constructor indices. The kernel still receives
 //! every arm. Only ordinary equality and empty elimination justify a gap.
 mod indices;
+mod later;
 mod views;
 use super::*;
 use alloc::{boxed::Box, vec};
 use indices::Indices;
+use later::Later;
 use views::{constructor_head, small_family};
 
 pub(in crate::check) enum Patterns<'a> {
@@ -33,11 +35,16 @@ struct Solution {
     value: Id,
 }
 
-struct Clash {
+struct Heads {
     from: Id,
     to: Id,
     carrier: Id,
     high: bool,
+}
+
+enum Clash {
+    Heads(Heads),
+    Later(Later),
 }
 
 enum Rule {
@@ -61,8 +68,11 @@ impl Checker<'_> {
                 ..
             }
         );
-        let k = &mut self.kernel;
-        let indices = Indices::new(k, family)?;
+        let missing = match patterns {
+            Patterns::Binding(_) => true,
+            Patterns::Match { arms, .. } => arms.iter().any(Option::is_none),
+        };
+        let indices = Indices::new(self.kernel, family, missing)?;
         let pred = if indices.is_some() {
             let lib = self.coverage_library()?;
             Some(self.field(lib, &"pred".into())?.value)
@@ -233,6 +243,11 @@ impl Indices {
         let mut work = Vec::new();
         for &Item { value, ty } in self.columns.iter().rev() {
             let a = k.replace(value, self.y, self.target.value, 0)?;
+            // A neutral Nat can rule out a constructor, but must not
+            // change which fields bind at a refined type in supplied arms.
+            if ty == NAT && exposed(k, a).is_none() && !required {
+                continue;
+            }
             let b = k.replace(value, self.y, pack, 0)?;
             work.push(Comparison {
                 ty,
@@ -253,7 +268,10 @@ impl Indices {
             }
             // Save the dependent projection before a Boolean observation
             // replaces its carrier with one particular branch.
-            if pair.from == pair.to && matches!(k.get(pair.b), Node::Var) {
+            if pair.from == pair.to
+                && matches!(k.get(pair.b), Node::Var)
+                && (pair.depth != 0 || pair.ty != NAT || exposed(k, pair.a).is_some())
+            {
                 candidates.push(pair);
             }
             let original = pair.from;
@@ -276,18 +294,24 @@ impl Indices {
             if matches!(ty, NAT | BOOL)
                 && let Some(high) = mismatch(k, a, b)
             {
-                return Ok(Rule::Clash(Clash {
+                return Ok(Rule::Clash(Clash::Heads(Heads {
                     from,
                     to,
                     carrier: ty,
                     high,
-                }));
+                })));
+            }
+            if required
+                && ty == NAT
+                && let Some(later) = Later::find(&pair, k)?
+            {
+                return Ok(Rule::Clash(Clash::Later(later)));
             }
             if constructor_head(k, b)? {
                 if !matches!(ty, NAT | BOOL)
                     && let Some(clash) = pair.descend(k, self.y, &mut work)?
                 {
-                    return Ok(Rule::Clash(clash));
+                    return Ok(Rule::Clash(Clash::Heads(clash)));
                 }
                 continue;
             }
@@ -442,15 +466,23 @@ impl Checker<'_> {
         let empty = self.field(lib, &"Empty".into())?.value;
         let at_nat = self.field(lib, &"atNat".into())?.value;
         let at_bool = self.field(lib, &"atBool".into())?.value;
+        let mut proofs = BTreeMap::new();
+        for branch in &coverage.arms {
+            if let Rule::Clash(Clash::Later(Later { distance, .. })) = branch.rule
+                && let alloc::collections::btree_map::Entry::Vacant(slot) = proofs.entry(distance)
+            {
+                slot.insert(self.no_later(lib, distance)?);
+            }
+        }
         let k = &mut self.kernel;
         let Item {
             value: a,
             ty: carrier,
         } = indices.target;
-        let eq = k.specialize(eq, &[carrier, a], 0)?;
-        let refl = k.specialize(refl, &[carrier, a], 0)?;
+        let at_pack = k.specialize(eq, &[carrier, a], 0)?;
+        let reflexive = k.specialize(refl, &[carrier, a], 0)?;
         let x = k.put(Node::Var)?;
-        let evidence = k.apply(eq, indices.generic, 0)?;
+        let evidence = k.apply(at_pack, indices.generic, 0)?;
         let at_indices = match motive {
             Some(m) => {
                 let mut f = m;
@@ -471,7 +503,7 @@ impl Checker<'_> {
         let mut bodies = bodies.into_iter();
         for branch in &coverage.arms {
             let b = indices.branch(k, branch.constructor)?;
-            let equality = k.apply(eq, b, 0)?;
+            let equality = k.apply(at_pack, b, 0)?;
             let e = k.put(Node::Var)?;
             let proof = Evidence {
                 indices,
@@ -482,12 +514,28 @@ impl Checker<'_> {
             let mut body = match &branch.rule {
                 Rule::Plain => bodies.next().unwrap().1,
                 Rule::Clash(clash) => {
-                    let choose = if clash.carrier == NAT {
-                        at_nat
-                    } else {
-                        at_bool
+                    let absurd = match clash {
+                        Clash::Heads(heads) => {
+                            let choose = if heads.carrier == NAT {
+                                at_nat
+                            } else {
+                                at_bool
+                            };
+                            proof.contradict(k, heads, choose, empty)?
+                        }
+                        Clash::Later(later) => {
+                            let eq_nat = k.apply(eq, NAT, 0)?;
+                            let refl_nat = k.apply(refl, NAT, 0)?;
+                            later.prove(
+                                k,
+                                &proof,
+                                proofs[&later.distance],
+                                eq_nat,
+                                refl_nat,
+                                empty,
+                            )?
+                        }
                     };
-                    let absurd = proof.contradict(k, clash, choose, empty)?;
                     let target = match motive {
                         Some(m) => k.apply_motive(m, branch.constructor, 0)?,
                         None => ty,
@@ -516,7 +564,7 @@ impl Checker<'_> {
         let function_type = k.apply_motive(family_motive, family.input, 0)?;
         let function =
             self.finish_match(family, Some(family_motive), function_type, arms, false)?;
-        let value = self.kernel.apply(function.value, refl, 0)?;
+        let value = self.kernel.apply(function.value, reflexive, 0)?;
         Ok(Item { value, ty })
     }
 }
@@ -531,8 +579,8 @@ struct Evidence<'a> {
 }
 
 impl Evidence<'_> {
-    fn contradict(&self, k: &mut Kernel, clash: &Clash, choose: Id, empty: Id) -> Result<Id> {
-        let &Clash { from, to, high, .. } = clash;
+    fn contradict(&self, k: &mut Kernel, clash: &Heads, choose: Id, empty: Id) -> Result<Id> {
+        let &Heads { from, to, high, .. } = clash;
         let types = if high {
             [UNIT_TYPE, empty]
         } else {
