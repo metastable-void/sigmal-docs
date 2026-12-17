@@ -22,6 +22,8 @@ When checking a call, the checker reduces its type constraints using the same ru
 
 For example, suppose `first` takes `(n : Nat)` followed by `(xs : Vec Nat (S n))`. Given `four : Vec Nat 4`, the call `first _ four` equates the length `S n` with `4`. Since `4` is `S 3` and successor is injective, the call elaborates to `first 3 four`, even with `_ (Nat) = 2;` in scope.
 
+The argument can also determine an expression whose value is still unknown. Suppose `v : Vec A (list.length A xs)`. Comparing this type with `Vec A n` gives the solution `n = list.length A xs` even if `xs` depends on a runtime choice. A checked match inside that expression already has a motive. Applying it to the scrutinee’s indices and the scrutinee gives the result type without having to select an arm. A candidate must still [type check in the scope of the hole](lexical-defaults.md#solving-a-type-hole-under-a-function-binder). [List example](../running-compiler.md#inferring-a-length-chosen-at-runtime)
+
 Now suppose `pairs` takes `(n : Nat)` followed by `(xs : Vec Nat (double n))`, and `six : Vec Nat 6`. Let `double` recurse on its input, with `double 0` reducing to `0` and `double (S k)` reducing to `S (S (double k))`. In `pairs _ six`, reduction of `double n` needs to know the constructor of `n`. If nothing else determines `n` and there is no `Nat` default, the checker reports the unresolved argument. Both `pairs 3 six` and `pairs _ six` with `_ (Nat) = 3;` pass because `double 3` reduces to `6`. With `_ (Nat) = 2;` the latter call fails because `double 2` reduces to `4`.
 
 ### Functions over finite universe levels

@@ -1,5 +1,5 @@
 &{ Byte; WriteError; } = .io;
-List = \ (A : $ { 0 }) -> $ { 0 } = #{ Nil; Cons(x : A)(xs : List A); };
+List = .std.core.List;
 ByteList = List Byte;
 Tail = \ (ys : ByteList) (xs : ByteList) -> $ { 0 } = #{
     First : \ (b : Byte) (bs : ByteList) -> Tail bs (List.Cons Byte b bs);

@@ -141,6 +141,9 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         0xe9,
         b"Proved equality of reordered records at 4096 levels\n",
     );
+    compiler.check(example!("list-proof")).unwrap();
+    compiler.check(example!("keyed-list")).unwrap();
+    write(0xe9, b"List and vector round trips and fold order proved\n");
     compiler.check(example!("deep-vector")).unwrap();
     write(
         0xe9,
@@ -175,6 +178,17 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(position.as_nat(), Some(2047));
     drop(position);
     write(0xe9, b"Verified position 2047 at bound 2048\n");
+    let pick = compiler.check(example!("list-choice")).unwrap();
+    let lookup = compiler.check(b".lookupWord").unwrap();
+    for target in [Target::Wasm32, Target::X86_64] {
+        if target.require_backend().is_ok() {
+            assert_eq!(
+                pick.link("lookupWord", 3, target).unwrap(),
+                lookup.link("lookupWord", 3, target).unwrap()
+            );
+        }
+    }
+    write(0xe9, b"Runtime list selection matched vector lookup\n");
     let read_at = compiler.check(example!("vector-read-word")).unwrap();
     if Target::X86_64.require_backend().is_ok() {
         let image = read_at.link("readWordAt", 4, Target::X86_64).unwrap();
@@ -915,6 +929,11 @@ pub extern "C" fn main() -> i32 {
             "../../../book/src/examples/read-packet.sigmal"
         ))
         .unwrap();
+    let listed = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/list-add-two.sigmal"
+        ))
+        .unwrap();
     let injected = compiler
         .check(include_bytes!(
             "../../../book/src/examples/injected-name.sigmal"
@@ -942,6 +961,7 @@ pub extern "C" fn main() -> i32 {
         }
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, listed.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());

@@ -1,3 +1,5 @@
+&{ Sym; List; Option; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 Entry = \ (P : Sym -> $ { 0 }) -> $ { 0 } = &{ key : Sym; value : P key; };
 KeyTest = \ (j : Sym) (k : Sym) -> Option (Eq Sym j k);
 

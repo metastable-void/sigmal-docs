@@ -4,7 +4,7 @@ This example connects a pure parser, a proof about its result, and a function a 
 
 ## The compile unit
 
-The resolver supplies seven fields at `.wireInputs`. They are the standard `U8`, `Unit`, `unit`, `Option`, `Result`, and inductive identity family `Eq`, plus a checked function `sameByte : U8 -> U8 -> Bool` that compares unsigned byte values exactly. The comparison’s body is available for conversion. The unit returns two functions and a theorem about them. [Sigmal source](../examples/option-codec.sigmal)
+The resolver supplies seven fields at `.wireInputs`. They are the standard `U8`, `Unit`, `unit`, `Option` and `Result`, a local identity family `Eq`, and a checked function `sameByte : U8 -> U8 -> Bool` that compares unsigned byte values exactly. The comparison’s body is available for conversion. The unit returns two functions and a theorem about them. [Sigmal source](../examples/option-codec.sigmal)
 
 ```sigmal
 {{#include ../examples/option-codec.sigmal}}
@@ -47,7 +47,7 @@ The [reference compiler test](#running-the-reference-compiler) runs the same cal
 
 Run `sh compiler/check.sh --llvm` with the [embedded backend prerequisites](running-compiler.md#building-the-embedded-backends) and a Clang build that targets wasm32. Set `CLANG` to select the executable. The test uses the same [producer](../examples/option-codec.sigmal) and [C caller](../examples/check-option-wire.c) as the independent fixture below.
 
-The [resolver unit](../examples/option-inputs.sigmal) defines `Option`, `Result` and `Eq` with distinct nominal identities. It supplies the byte comparison by widening each operand and comparing two unsigned words. The [consumer](../examples/option-words.sigmal) specifies the expected signature of the codec and converts its results to words for the foreign callers.
+The [resolver unit](../examples/option-inputs.sigmal) re-exports `Option` and `Result` from `.std.core` and defines its own nominal `Eq`. It compares bytes by widening each operand and comparing two unsigned words. The [consumer](../examples/option-words.sigmal) can pass a value of `.std.core.Option U8` straight to the encoder. It specifies the expected signature of the codec and converts its results to words for the foreign callers.
 
 ```sigmal
 {{#include ../examples/option-words.sigmal}}

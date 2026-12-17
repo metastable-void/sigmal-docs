@@ -134,7 +134,7 @@ For the [checksum entry](ffi.md#exporting-a-checksum), the handler reads the len
 
 Suppose a writer accepts the first two bytes of `[17, 0, 42]`. Its next request should offer `[42]`. A finite write description can make that choice even if the handler decides how many bytes to accept at each step.
 
-The [Sigmal example](../examples/short-writes.sigmal) defines its own list and takes the byte and error types from `.io`. On empty input the plan issues no request. For a nonempty offer `xs`, a sequential handler resumes the description once it has a terminal reply.
+The [Sigmal example](../examples/short-writes.sigmal) takes `List` from `.std.core` and the byte and error types from `.io`. On empty input the plan issues no request. For a nonempty offer `xs`, a sequential handler resumes the description once it has a terminal reply.
 
 | Reply | What the handler reports | What the continuation does |
 | --- | --- | --- |

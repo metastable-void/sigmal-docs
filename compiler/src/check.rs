@@ -160,23 +160,25 @@ impl<'a> Checker<'a> {
                         ty: TYPE,
                     },
                 );
-                let collections =
-                    parser::parse(include_str!("../../book/src/examples/vector-lookup.sigmal"))
+                for source in [
+                    include_str!("../../book/src/examples/vector-lookup.sigmal"),
+                    include_str!("../../book/src/examples/list.sigmal"),
+                ] {
+                    let collection = parser::parse(source)
                         .and_then(|source| self.term(&source, &mut exports, None, 0))
                         .map_err(numeral::profile_error)?;
-                for name in [
-                    "Result",
-                    "BoundsError",
-                    "Vec",
-                    "Fin",
-                    "lookup",
-                    "checkIndex",
-                ] {
-                    let key = Symbol::from(name);
-                    let field = self
-                        .field(collections, &key)
-                        .map_err(numeral::profile_error)?;
-                    fields.push((key, field));
+                    let Node::Row(row) = self.kernel.get(collection.ty).clone() else {
+                        return Err(Diagnostic::new(0..0, "expected collection exports"));
+                    };
+                    // Import the checked Vec into the list definitions so
+                    // conversions preserve the family's original brand.
+                    for field in row {
+                        let item = self
+                            .field(collection, &field.name)
+                            .map_err(numeral::profile_error)?;
+                        bind_field(&mut exports, &field.name, item);
+                        fields.push((field.name, item));
+                    }
                 }
                 let core = self.record(fields)?;
                 self.record(alloc::vec![("core".into(), core)])?

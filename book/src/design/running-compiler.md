@@ -220,11 +220,32 @@ For a [dependent record](core/kernel-records.md#comparing-declarations-through-a
 
 The distinction also matters when both children have type `P i -> T`. Opening the field replaces `i` in `P i` with a projection. If `T` is a whole tree that uses only `P`, the checker leaves it intact. Rebuilding that tree separately for each child would double the work at each level.
 
+## Converting between lists and vectors
+
+Suppose a caller supplies a list and a function expects exactly two words. The [list library](collections.md#converting-a-list-to-a-vector) returns a vector indexed by the length of the input. Here the checker can see both elements, so the annotation `Vec U32 2` checks. Removing either element makes it fail.
+
+```sigmal
+{{#include ../examples/list-add-two.sigmal}}
+```
+
+The last line converts the pair back to a list and adds both words to the seed. Run the [proofs](../examples/list-proof.sigmal) and compare the generated code with the direct addition example.
+
+```sh
+cli=target/release/sigmalc
+"$cli" check < book/src/examples/list-proof.sigmal
+"$cli" ir addTwo 1 < book/src/examples/list-add-two.sigmal
+"$cli" ir addTwo 1 < book/src/examples/add-two.sigmal
+```
+
+Both functions contain the same two additions. The compiler knows the shape of this particular list before it generates code. The example makes no assumption about how a runtime stores an arbitrary list.
+
+For a vector `v` already in scope, write `list.fromVec Nat _ v` to infer its length from its type. The test in `compiler/tests/lists.rs` converts a list of 4,096 natural numbers to a vector and back this way. Recomputing the length from the original list spends extra checking steps.
+
 ## Looking up a vector element
 
-The prototype supplies `Vec`, `Fin`, `Result`, `BoundsError`, `lookup` and `checkIndex` as fields of `.std.core`. Select the names you need explicitly. Opening [the prelude](compile-units.md#which-names-a-prelude-version-exports) still introduces exactly thirteen names.
+The prototype supplies `Vec`, `Fin`, `Result`, `BoundsError`, `lookup` and `checkIndex` alongside `List`, `Option` and `list` in `.std.core`. Select the names you need explicitly. Opening [the prelude](compile-units.md#which-names-a-prelude-version-exports) still introduces exactly thirteen names.
 
-The compiler checks the [library source](../examples/vector-lookup.sigmal) with the standard `Nat` in scope. Each compile unit in the request gets the same four nominal types. One producer can return a `Fin 2` and a second a `Vec Nat 2`. A third can use them together. Copying the declarations into a user unit creates fresh identities. The [structural vector example](../examples/vector-family.sigmal) also has a different type.
+The compiler checks the [vector definitions](../examples/vector-lookup.sigmal) with the standard `Nat` in scope, then passes that same `Vec` to the [list definitions](../examples/list.sigmal). Every compile unit in a request shares these nominal types. One producer can return a `Fin 2` and a second a `Vec Nat 2`. A third can use them together. Copying the declarations into a user unit creates fresh identities. The [structural vector example](../examples/vector-family.sigmal) also has a different type.
 
 A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
 
@@ -245,6 +266,22 @@ target/release/sigmalc ir lookupWord 3 < book/src/examples/vector-lookup-word.si
 ```
 
 The generated function compares the flag with zero and selects one word. The vector, position constructors and equality proofs all disappear. The Wasm and x86-64 tests call the function with flags `0`, `1` and `4294967295`.
+
+### Inferring a length chosen at runtime
+
+The same word selection can start with a list. A zero flag builds a one-element list. Any other flag builds an empty list. The caller converts it to a vector and back, then asks for the first element or supplies a fallback.
+
+```sigmal
+{{#include ../examples/list-choice.sigmal}}
+```
+
+The checker knows `v : Vec U32 (list.length U32 xs)` before it knows the flag. It can therefore use `list.length U32 xs` for the `_` in `list.fromVec`. The [inference rule](core/type-system.md#inferring-dependent-arguments) keeps the length expression intact. Writing `1` in place of `_` fails because the input might be empty.
+
+```sh
+target/release/sigmalc ir lookupWord 3 < book/src/examples/list-choice.sigmal
+```
+
+The generated code still has one comparison and one selection. The [QEMU test](#booting-a-rust-kernel-in-qemu) checks that this version and the vector lookup produce identical linked bytes for each enabled target.
 
 ### Checking a position before lookup
 
@@ -1793,7 +1830,7 @@ The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-
 
 It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes of four implementations of `addTwo`. The other three use [map and fold](#checking-lengths-and-universe-levels), a [pure handler for two requests](#interpreting-two-requests) and a [typed stack](#a-stack-whose-type-records-each-element). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes with versions using [map and fold](#checking-lengths-and-universe-levels), a [list converted to a vector and back](#converting-between-lists-and-vectors), a [pure handler for two requests](#interpreting-two-requests), a [computed name](#computing-a-local-name) and a [typed stack](#a-stack-whose-type-records-each-element). The guest also checks both conversion proofs, the fold law and the [symbol search](collections.md#searching-a-list-by-a-symbol-value). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 

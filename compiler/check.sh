@@ -288,6 +288,11 @@ for flag in 0 1 4294967295; do
     test "$result" = "lookupWord(i32:$flag, i32:17, i32:42) => i32:$expected"
 done
 "$cli" x86_64 lookupWord 3 < "$src" > "$work/liblookup.so"
+src=book/src/examples/list-choice.sigmal
+"$cli" wasm32 lookupWord 3 < "$src" > "$work/list.wasm"
+"$cli" x86_64 lookupWord 3 < "$src" > "$work/list.so"
+cmp "$work/list.wasm" "$work/lookup.wasm"
+cmp "$work/list.so" "$work/liblookup.so"
 
 set -- --unit Add=book/src/examples/add-dictionary.sigmal --unit complex=book/src/examples/complex-arithmetic.sigmal
 src=book/src/examples/complex-real.sigmal
@@ -313,7 +318,7 @@ for pair in 4:42 0:2 4294967295:4294967288; do
 done
 "$cli" x86_64 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/libdigits.so"
 
-for src in book/src/examples/add-two.sigmal book/src/examples/default-add.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/injected-name.sigmal book/src/examples/rational-add.sigmal book/src/examples/stack-add-two.sigmal; do
+for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigmal book/src/examples/default-add.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/injected-name.sigmal book/src/examples/rational-add.sigmal book/src/examples/stack-add-two.sigmal; do
     set --
     if [ "$src" = book/src/examples/stack-add-two.sigmal ]; then
         set -- --unit stack=book/src/examples/typed-stack.sigmal

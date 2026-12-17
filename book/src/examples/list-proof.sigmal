@@ -1,0 +1,50 @@
+&{ Nat; List; Vec; list; } = .std.core;
+&{ length; toVec; fromVec; } = list;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+cong = \ (A : $ { 0 }) (B : $ { 0 }) (f : A -> B)
+    (x : A) (y : A) (e : Eq A x y) -> Eq B (f x) (f y) =
+    ^ e : (\ (z : A) (_ : Eq A x z) -> $ { 0 } = Eq B (f x) (f z)) {
+        Refl => Eq.Refl B (f x);
+    };
+
+back = \ (A : $ { 0 }) (xs : List A) -> List A =
+    fromVec A _ (toVec A xs);
+listRoundTrip = \ (A : $ { 0 }) (xs : List A) -> Eq (List A) (back A xs) xs = ^ xs {
+    Nil => Eq.Refl (List A) (List.Nil A);
+    Cons(x, tail) => cong (List A) (List A) (List.Cons A x)
+        (back A tail) tail (listRoundTrip A tail);
+};
+
+Bundle = \ (A : $ { 0 }) -> $ { 0 } = &{ n : Nat; items : Vec A n; };
+bundle = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Bundle A =
+    &{ n = n; items = xs; };
+prepend = \ (A : $ { 0 }) (x : A) (b : Bundle A) -> Bundle A =
+    bundle A (Nat.S b.n) (Vec.Cons A b.n x b.items);
+again = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Bundle A = {
+    ys = fromVec A n xs;
+    bundle A (length A ys) (toVec A ys)
+};
+vecRoundTrip = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) ->
+    Eq (Bundle A) (again A n xs) (bundle A n xs) = ^ xs {
+    Nil => Eq.Refl (Bundle A) (bundle A 0 (Vec.Nil A));
+    Cons(k, x, tail) => cong (Bundle A) (Bundle A) (prepend A x)
+        (again A k tail) (bundle A k tail) (vecRoundTrip A k tail);
+};
+
+foldVec = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (n : Nat) (xs : Vec A n) -> B -> B = ^ xs {
+    Nil => \ (seed : B) -> B = seed;
+    Cons(k, x, tail) => \ (seed : B) -> B =
+        foldVec A B step k tail (step seed x);
+};
+foldLaw = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (xs : List A) (seed : B) -> $ { 0 } =
+    Eq B (foldVec A B step (length A xs) (toVec A xs) seed)
+        (list.foldLeft A B step seed xs);
+sameFold = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (xs : List A) -> \ (seed : B) -> foldLaw A B step xs seed = ^ xs {
+    Nil => \ (seed : B) -> foldLaw A B step (List.Nil A) seed = Eq.Refl B seed;
+    Cons(x, tail) => \ (seed : B) -> foldLaw A B step (List.Cons A x tail) seed =
+        sameFold A B step tail (step seed x);
+};
+&{ listRoundTrip = listRoundTrip; vecRoundTrip = vecRoundTrip; sameFold = sameFold; }

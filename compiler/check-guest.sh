@@ -139,6 +139,8 @@ cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
+grep -Fxq 'List and vector round trips and fold order proved' "$work/log"
+grep -Fxq 'Runtime list selection matched vector lookup' "$work/log"
 grep -Fxq 'Verified position 2047 at bound 2048' "$work/log"
 grep -Fxq 'Bounded vector lookup proved and both positions checked' "$work/log"
 grep -Fxq 'Typed stack proofs and addTwo checked' "$work/log"

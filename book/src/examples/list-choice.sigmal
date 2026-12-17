@@ -1,0 +1,15 @@
+&{ List; list; } = .std.core;
+&{ U32; eqWord; } = .machine;
+
+\ (flag : U32) (x : U32) (fallback : U32) -> U32 = {
+    xs = ^ eqWord flag 0 {
+        True => List.Cons U32 x (List.Nil U32);
+        False => List.Nil U32;
+    };
+    v = list.toVec U32 xs;
+    copy = list.fromVec U32 _ v;
+    ^ list.head U32 copy {
+        Some(value) => value;
+        None => fallback;
+    }
+}

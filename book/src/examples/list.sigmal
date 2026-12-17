@@ -1,0 +1,47 @@
+:: This profile source receives the standard Nat and Vec in scope.
+List = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
+    Nil;
+    Cons(x : A)(xs : List A);
+};
+Option = \ (A : $ { 0 }) -> $ { 0 } = #@{} { None; Some(x : A); };
+
+head = \ (A : $ { 0 }) (xs : List A) -> Option A = ^ xs {
+    Nil => Option.None A;
+    Cons(x, _) => Option.Some A x;
+};
+
+:: Keep the tail and its length together as each element is prepended.
+Packed = \ (A : $ { 0 }) -> $ { 0 } = &@{} { n : Nat; items : Vec A n; };
+pack = \ (A : $ { 0 }) (xs : List A) -> Packed A = ^ xs {
+    Nil => &{ n = 0; items = Vec.Nil A; };
+    Cons(x, tail) => {
+        rest = pack A tail;
+        &{ n = Nat.S rest.n; items = Vec.Cons A rest.n x rest.items; }
+    };
+};
+length = \ (A : $ { 0 }) (xs : List A) -> Nat = (pack A xs).n;
+toVec = \ (A : $ { 0 }) (xs : List A) -> Vec A (length A xs) = (pack A xs).items;
+fromVec = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> List A = ^ xs {
+    Nil => List.Nil A;
+    Cons(k, x, tail) => List.Cons A x (fromVec A k tail);
+};
+
+foldFrom = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (xs : List A) -> B -> B = ^ xs {
+    Nil => \ (acc : B) -> B = acc;
+    Cons(x, tail) => \ (acc : B) -> B = foldFrom A B step tail (step acc x);
+};
+foldLeft = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (seed : B) (xs : List A) -> B = foldFrom A B step xs seed;
+
+&{
+    List = List;
+    Option = Option;
+    list = &{
+        head = head;
+        length = length;
+        toVec = toVec;
+        fromVec = fromVec;
+        foldLeft = foldLeft;
+    };
+}

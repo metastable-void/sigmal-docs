@@ -498,6 +498,27 @@ fn candidate_type(
         Node::Float64(_) => FLOAT64,
         Node::Atom => k.primitive_type(term)?,
         Node::Builtin(op) => k.arrows(&[op.input, op.input], op.result())?,
+        Node::Binary(op, left, right) => {
+            if candidate_type(k, env, left, local, d)? != Some(op.input)
+                || (right != left && candidate_type(k, env, right, local, d)? != Some(op.input))
+            {
+                return Ok(None);
+            }
+            op.result()
+        }
+        // A checked match can supply an index before its subject reduces.
+        // Apply its motive to the original indices and subject. No arm
+        // needs to be selected to determine the result type.
+        Node::Cases { subject, ref elim } => {
+            let (family, motive) = (elim.family, elim.motive);
+            let Some(ty) = candidate_type(k, env, subject, local, d)? else {
+                return Ok(None);
+            };
+            if !k.equal(ty, family, 0)? {
+                return Ok(None);
+            }
+            k.apply_motive(motive, Item { value: subject, ty }, d)?
+        }
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {
             Literal::Bytes(_) => BYTE_STRING,

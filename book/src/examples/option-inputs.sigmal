@@ -1,10 +1,6 @@
 &{ U8; widen; eqWord; } = .machine;
 &{ Unit; unit; Bool; } = .std.core.prelude;
-Option = \ (A : $ { 0 }) -> $ { 0 } = #@{} { None; Some(x : A); };
-Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } = #@{} {
-    Ok(x : A);
-    Err(error : E);
-};
+&{ Option; Result; } = .std.core;
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #@{} {
     Refl : Eq A x x;
 };

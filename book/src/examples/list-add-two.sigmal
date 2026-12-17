@@ -1,0 +1,8 @@
+&{ List; Vec; list; } = .std.core;
+&{ U32; wrapAdd; } = .machine;
+cons = List.Cons U32;
+ones = cons 1 (cons 1 (List.Nil U32));
+pair : Vec U32 2 = list.toVec U32 ones;
+step = \ (acc : U32) (x : U32) -> U32 = wrapAdd x acc;
+\ (seed : U32) -> U32 =
+    list.foldLeft U32 U32 step seed (list.fromVec U32 2 pair)

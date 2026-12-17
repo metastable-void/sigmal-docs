@@ -16,15 +16,39 @@ Sigmal provides finite sequences as library types. Choose the type by what the c
 
 The inductive types support pattern matching and proof by induction. Their constructors specify the order of elements and leave the physical layout to the implementation. [Definition of `Vec` and its recursor](core/type-system.md#inductive-families-and-elimination)
 
+## Converting a list to a vector
+
+Use `List A` when the length can vary and `Vec A n` when the caller needs a particular length. In the reference compiler, `.std.core` supplies both types, `Option`, and a record named `list`. The [list definitions](../examples/list.sigmal) take element types in `$ { 0 }`.
+
+```sigmal
+{{#include ../examples/list.sigmal:2:11}}
+```
+
+For instance, `list.head Nat (List.Nil Nat)` returns `Option.None Nat`. A caller with a nonempty vector can instead [select the first element](#indexing-a-vector-with-a-bounded-natural) using its length.
+
+`list.toVec A xs` has type `Vec A (list.length A xs)` even when the caller knows nothing about `xs`. The recursive helper `pack` computes the length and the vector together. In the `Cons` arm, `rest.n` is exactly the length that `Vec.Cons` requires for `rest.items`. The helper and its result type stay private.
+
+```sigmal
+{{#include ../examples/list.sigmal:14:27}}
+```
+
+The [round-trip proofs](../examples/list-proof.sigmal) show that both conversions preserve the elements in order. In `back`, the checker infers the [length of the intermediate vector](running-compiler.md#inferring-a-length-chosen-at-runtime) from the result type of `toVec`. The proof for a list applies `List.Cons A x` to both sides of the induction hypothesis for the tail.
+
+```sigmal
+{{#include ../examples/list-proof.sigmal:10:16}}
+```
+
+For a vector `xs : Vec A n`, converting to a list and back gives a vector whose length is `list.length A (list.fromVec A n xs)`. With `xs` still unknown, that expression need not reduce to `n`. The proof packages each vector with its length and proves equality of the two packages. It can then prepend the same element to both, with the right length on each side. [Running the proofs](running-compiler.md#converting-between-lists-and-vectors)
+
 ## Searching a list by a symbol value
 
-A caller can search a finite list for a key it receives at runtime. Each row has two fixed fields, `key : Sym` and `value : P key`, where the caller chooses the family `P`. Given a key `k`, the result has type `Option (P k)`. A constant family gives the usual association list with one value type for all keys. The following example assumes the ordinary `Sym`, `Eq`, `Option`, and `List` bindings. [Source fixture](../examples/keyed-list.sigmal)
+A caller can search a finite list for a key it receives at runtime. Each row has two fixed fields, `key : Sym` and `value : P key`, where the caller chooses the family `P`. Given a key `k`, the result has type `Option (P k)`. A constant family gives the usual association list with one value type for all keys. The [example](../examples/keyed-list.sigmal) takes `Sym`, `List` and `Option` from `.std.core` and defines the equality family it needs.
 
 ```sigmal
 {{#include ../examples/keyed-list.sigmal}}
 ```
 
-The comparison supplies evidence that the stored key equals the requested one. In the successful arm, `atKey` uses that evidence to turn `row.value : P row.key` into a value of `P k`. On a miss, the recursive call searches the tail. Every record projection in the function has a fixed field name. The caller can supply an unknown `k` and an unknown list. [Static record keys](core/index.md#generic-projection-keys) · [Comparison dictionaries with evidence](typeclasses.md#using-a-comparison-result-as-evidence)
+The comparison supplies evidence that the stored key equals the requested one. It can also decline to recognize a pair of keys by returning `None`. In the successful arm, `atKey` uses that evidence to turn `row.value : P row.key` into a value of `P k`. On a miss, the recursive call searches the tail. Every record projection in the function has a fixed field name. The caller can supply an unknown `k` and an unknown list. [Static record keys](core/index.md#generic-projection-keys) · [Comparison dictionaries with evidence](typeclasses.md#using-a-comparison-result-as-evidence)
 
 For example, let text keys carry natural numbers and numeric keys carry Booleans. The first row holds the text key `count` with 17. The second holds the numeric key zero with `True`, and the third holds `count` again with 42. With an exact comparison, searching for `count` returns `Some 17`, the numeric key zero returns `Some True`, and the text key `item` returns `None`. This function takes the first recognized row. A comparison that recognizes only text keys also returns `None` for numeric zero, although the row exists. The fixture proves a sufficient condition for interpreting a miss. If the supplied test recognizes the requested key `k` when compared with itself, `None` rules out every occurrence of `k` in the list. The caller needs this guarantee only for the key it queries. [Checked table examples and absence proof](../examples/PacketLookup.agda)
 
@@ -89,6 +113,8 @@ A caller can traverse any of these sequences by supplying a dictionary with a `f
 ```sigmal
 &{ foldLeft : (B -> U8 -> B) -> B -> C -> M B; }
 ```
+
+For a pure list of bytes, `ops = &{ foldLeft = .std.core.list.foldLeft U8 B; };` supplies that operation when `M B` reduces to `B`. The [Sigmal proof](../examples/list-proof.sigmal) checks that folding the list gives the same result as folding its vector for every step and seed. Each induction step uses the seed after processing the current head.
 
 The caller writes `ops.foldLeft step seed xs`. A pure list or length-indexed vector dictionary folds over the constructors with the identity result constructor, so `M B` reduces to `B`. For the [vector implementation](core/type-system.md#a-recursive-call-with-a-changing-accumulator), the dictionary applies the function computed from the vector to the caller's seed. For a slice of live memory, it produces a computation of type `M B` that reads elements in increasing index order when executed. A buffer can use that dictionary by lending a slice. The byte example passes each byte by value. A borrowed traversal of noncopyable elements must respect their ownership and supply borrowed access to the step. [Explicit dictionaries](typeclasses.md) · [Effect interpretation](effects.md#interpretation)
 
