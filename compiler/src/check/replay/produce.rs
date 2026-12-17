@@ -351,11 +351,11 @@ impl Writer<'_> {
             let name = self.k.family(head)?.constructors[i].0.clone();
             let ctor = self.k.constructor(head, i, fixed)?;
             let (ty, uses_children) = elimination::branch_type(self.k, ctor, i, elim.motive)?;
-            if uses_children && !elim.recursive {
-                return Err(Diagnostic::unsupported(
-                    "the recursor needs an induction hypothesis in this arm",
-                ));
-            }
+            let arm = if uses_children && !elim.recursive {
+                self.k.explicit_arm(head, i, arm)?
+            } else {
+                arm
+            };
             branches.push(Array(vec![
                 key(self.k, name)?,
                 self.term(arm, Some(ty), d)?,

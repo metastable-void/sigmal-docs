@@ -118,9 +118,32 @@ In C, use `SIGMAL_PROVE` with `sigmal_compile` or a [build request](#keeping-or-
 
 The writer reconstructs erased annotations, then replays its output and compares both the type and the value with the checked result. It uses the remaining steps and nodes from the check. The package must fit in `limits.source_bytes`. If any of these checks fail, the library returns a diagnostic and no bytes.
 
-The writer supports dependent functions and records, closed structural families and recursors. When a constructor has a recursive field, the corresponding arm must bind the induction hypothesis. A plain match that binds only the field can check in source but fail to export.
+The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
 The [identity example](#checking-an-identity-proof) defines `Unary` structurally. A proof that still mentions the standard `Nat` type needs a [verified brand](core/kernel.md#recognizing-an-imported-natural-number-type). The writer reports this case as unsupported, along with results that still contain machine operations.
+
+### Checking predecessor without a recursive call
+
+The [predecessor example](../examples/predecessor-proof.sigmal) uses a structural number type `N`. The two constructors of `Step` state exactly which output belongs to each input. At zero the output must be zero. At `Next k` it must be `k`.
+
+```sigmal
+{{#include ../examples/predecessor-proof.sigmal}}
+```
+
+In the `Next` arm of `correct`, the type checker reduces `pred (N.Next k)` to `k`. That makes `Step.Back k` a proof of the required type. The [consumer](../examples/predecessor-claim.sigmal) writes the expected computation directly in its claim.
+
+```sigmal
+{{#include ../examples/predecessor-claim.sigmal}}
+```
+
+```sh
+target/release/sigmalc prove < book/src/examples/predecessor-proof.sigmal |
+    target/release/sigmalc replay book/src/examples/predecessor-claim.sigmal
+```
+
+Change `Next(k) => k` in the claim to `Next(k) => N.Zero`. The claim still describes a function type, but the 420-byte proof fails to establish it.
+
+Both `pred` and `correct` inspect just the outer constructor. The source checker can select a branch without visiting the predecessor chain. The [proof format](checked-interfaces.md#a-portable-proof-package) uses the same eliminator for a plain match and a recursive function. Its `Next` branch takes `k` and then the recursive answer. The writer restores the unused binder in both matches. In `pred` the branch returns variable 1, the child. Variable 0 would select the recursive answer instead.
 
 ### Exporting a local family
 
@@ -2098,7 +2121,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel exports the [identity proof](#exporting-a-proof-from-source) and the [list copy function](#exporting-a-local-family) through both Rust and C. For each example it compares the bytes and replays the package against a separate claim.
+The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. For each example it compares the bytes and replays the package against a separate claim.
 
 The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 

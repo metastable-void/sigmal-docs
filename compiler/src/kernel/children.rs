@@ -50,6 +50,46 @@ impl Children {
 }
 
 impl Kernel {
+    // An optimized match binds only the constructor fields. The core
+    // eliminator also binds one unused answer per recursive field, before
+    // any lambdas belonging to the result. Classify fields on the original
+    // positive signature, just as in children().
+    pub fn explicit_arm(&mut self, head: Id, index: usize, arm: Id) -> Result<Id> {
+        let def = self.family(head)?;
+        let (binder, parameters) = (def.self_var, def.parameters);
+        let mut signature = def.constructors[index].1;
+        let mut arity = 0;
+        let mut answers = 0;
+        while let Node::Pi { domain, result, .. } = *self.get(signature) {
+            self.step(0)?;
+            if arity >= parameters && self.mentions(domain, binder)? {
+                answers += 1;
+            }
+            arity += 1;
+            signature = result;
+        }
+        if answers == 0 {
+            return Ok(arm);
+        }
+        let mut fields = Vec::new();
+        let mut body = arm;
+        for _ in parameters..arity {
+            let Node::Lam { var, body: next } = *self.get(body) else {
+                return Err(Diagnostic::new(0..0, "match arm lacks a field binder"));
+            };
+            fields.push(var);
+            body = next;
+        }
+        for _ in 0..answers {
+            let var = self.put(Node::Var)?;
+            body = self.put(Node::Lam { var, body })?;
+        }
+        for var in fields.into_iter().rev() {
+            body = self.put(Node::Lam { var, body })?;
+        }
+        Ok(body)
+    }
+
     // Classify children in the declaration, before substitution can make an
     // ordinary field's type look like the family being eliminated.
     pub fn children(

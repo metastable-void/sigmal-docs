@@ -18,6 +18,14 @@ theorem=book/src/examples/closed-identity.sigmal
 printf '.theorem\n' | "$cli" prove --unit "theorem=$theorem" > "$tmp/other"
 cmp "$tmp/proof" "$tmp/other"
 "$cli" replay "$claim" < "$tmp/proof"
+
+pred=book/src/examples/predecessor-claim.sigmal
+"$cli" prove < book/src/examples/predecessor-proof.sigmal > "$tmp/pred"
+"$cli" replay "$pred" < "$tmp/pred"
+sed 's/Next(k) => k;/Next(k) => N.Zero;/' "$pred" > "$tmp/all-zero"
+if "$cli" replay "$tmp/all-zero" < "$tmp/pred" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+
 copy=book/src/examples/captured-list.sigmal
 "$cli" prove < "$copy" > "$tmp/copy"
 "$cli" replay book/src/examples/captured-list-claim.sigmal < "$tmp/copy"

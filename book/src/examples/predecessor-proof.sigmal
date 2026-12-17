@@ -1,0 +1,15 @@
+N = #{ Zero; Next(k : N); };
+Step = \ (input : N) (output : N) -> $ { 0 } = #{
+    AtZero : Step N.Zero N.Zero;
+    Back : \ (k : N) -> Step (N.Next k) k;
+};
+pred = \ (n : N) -> N = ^ n {
+    Zero => N.Zero;
+    Next(k) => k;
+};
+Law = \ (n : N) -> $ { 0 } = Step n (pred n);
+correct = \ (n : N) -> Law n = ^ n : Law {
+    Zero => Step.AtZero;
+    Next(k) => Step.Back k;
+};
+correct

@@ -1303,6 +1303,9 @@ impl Kernel {
         }
         enum Task {
             Terms(Id, Id, usize),
+            // Compare an optimized match arm with a full recursor branch
+            // only after the family, subject and motive agree.
+            Arms(Id, Id, usize),
             Fields(Box<Fields>, usize),
         }
 
@@ -1310,6 +1313,23 @@ impl Kernel {
         while let Some(task) = next {
             let (left, right, depth) = match task {
                 Task::Terms(x, y, d) => (x, y, d),
+                Task::Arms(plain, full, d) => {
+                    let (Node::Cases { elim: l, .. }, Node::Cases { elim: r, .. }) =
+                        (self.get(plain), self.get(full))
+                    else {
+                        unreachable!()
+                    };
+                    let family = l.family;
+                    let pairs: Vec<_> =
+                        l.arms.iter().copied().zip(r.arms.iter().copied()).collect();
+                    let (head, _) = self.spine(family)?;
+                    for (i, (u, v)) in pairs.into_iter().enumerate().rev() {
+                        let arm = self.explicit_arm(head, i, u)?;
+                        pending.push(Task::Terms(arm, v, d));
+                    }
+                    next = pending.pop();
+                    continue;
+                }
                 Task::Fields(mut pair, d) => {
                     // Open only the next field, in the left declaration's
                     // order. A mismatch makes the remaining fields irrelevant.
@@ -1350,6 +1370,11 @@ impl Kernel {
                     }
                     (Node::Record(xs), Node::Record(ys)) if xs.len() == ys.len() => {
                         self.spend(xs.len())?
+                    }
+                    (Node::Cases { elim: l, .. }, Node::Cases { elim: r, .. })
+                        if l.arms.len() == r.arms.len() =>
+                    {
+                        self.spend(l.arms.len())?
                     }
                     _ => {}
                 }
@@ -1444,11 +1469,16 @@ impl Kernel {
                             elim: r,
                         },
                     ) => {
-                        if l.recursive != r.recursive || l.arms.len() != r.arms.len() {
+                        if l.arms.len() != r.arms.len() {
                             return Ok(false);
                         }
-                        for (&u, &v) in l.arms.iter().zip(&r.arms).rev() {
-                            pending.push(Task::Terms(u, v, level));
+                        if l.recursive != r.recursive {
+                            let (plain, full) = if l.recursive { (b, a) } else { (a, b) };
+                            pending.push(Task::Arms(plain, full, level));
+                        } else {
+                            for (&u, &v) in l.arms.iter().zip(&r.arms).rev() {
+                                pending.push(Task::Terms(u, v, level));
+                            }
                         }
                         pending.push(Task::Terms(l.motive, r.motive, level));
                         pending.push(Task::Terms(*x, *y, level));

@@ -169,6 +169,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             example!("captured-list").as_slice(),
             example!("captured-list-claim").as_slice(),
         ),
+        (
+            example!("predecessor-proof").as_slice(),
+            example!("predecessor-claim").as_slice(),
+        ),
     ] {
         let generated = compiler.check(source).unwrap().into_proof_package().unwrap();
         compiler.replay(&generated, request).unwrap();
@@ -179,7 +183,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     }
     write(
         0xe9,
-        b"Rust and C produced and replayed the identity and captured list proofs\n",
+        b"Rust and C produced and replayed identity, list and predecessor proofs\n",
     );
     let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
     let library = include_bytes!("../../../book/src/examples/identity-library.cbor");

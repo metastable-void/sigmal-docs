@@ -91,6 +91,77 @@ fn annotations_survive_reordered_fields_projections_and_constructor_arguments() 
 }
 
 #[test]
+fn a_plain_match_binds_the_child_before_its_unused_answer() {
+    let source = r"N = #{ Z; S(k : N); }; \ (n : N) -> N = ^ n { Z => N.Z; S(k) => k; }";
+    let claim = "N = #{ Z; S(k : N); }; N -> N";
+    let proof = round_trip(source, claim);
+    let mut p = decode(&proof).unwrap();
+    let branch = &[7, 2, 5, 0, 1];
+    assert_eq!(
+        *edit(&mut p, branch),
+        lam(family(0), lam(family(0), var(1)))
+    );
+    // The wire reader still requires a complete, well-typed branch.
+    *edit(&mut p, branch) = lam(family(0), var(0));
+    reject(&p, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+    *edit(&mut p, branch) = lam(family(0), lam(universe(0), var(1)));
+    reject(&p, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+
+    // Specializing a recursive branch can erase the last use of its answer.
+    let choose = r"N = #{ Z; S(k : N); };
+        B = #{ Yes; No; };
+        choose = \ (b : B) (n : N) -> N = ^ n {
+            Z => N.Z;
+            S(k) => ^ b { Yes => choose b k; No => k; };
+        };
+        choose B.No";
+    assert_eq!(proof, round_trip(choose, claim));
+    assert_ne!(proof, round_trip(&choose.replace("B.No", "B.Yes"), claim));
+}
+
+#[test]
+fn the_checked_claim_distinguishes_a_child_from_its_recursive_answer() {
+    let source = include_str!("../../../book/src/examples/predecessor-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/predecessor-claim.sigmal");
+    let proof = round_trip(source, claim);
+    let p = decode(&proof).unwrap();
+    let wrong = claim.replace("=> k;", "=> N.Zero;");
+    reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
+    let wrong = claim.replace(
+        r"\ (n : N) -> Step n (^ n { Zero => N.Zero; Next(k) => k; })",
+        r"rec = \ (n : N) -> N = ^ n { Zero => N.Zero; Next(k) => rec k; };
+          \ (n : N) -> Step n (rec n)",
+    );
+    reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
+}
+
+#[test]
+fn restored_answers_follow_all_fields_and_precede_the_result_function() {
+    let decl = r"T = \ (A : $ { 0 }) -> $ { 0 } = #{
+        Leaf;
+        Pair(left : T A)(tag : A)(right : T A);
+    };";
+    let src = format!(
+        r"{decl}
+        \ (A : $ {{ 0 }}) (t : T A) -> A -> T A = ^ t {{
+            Leaf => \ (_ : A) -> T A = (T A).Leaf;
+            Pair(x, tag, y) => \ (z : A) -> T A = (T A).Pair y z x;
+        }}"
+    );
+    let claim = format!(r"{decl} \ (A : $ {{ 0 }}) -> T A -> A -> T A");
+    round_trip(&src, &claim);
+    // A record containing several recursive children supplies just one
+    // hypothesis. The other field supplies a function of recursive answers.
+    let decl = r"T = #{ Leaf; Branch(pair : &{ x : T; y : T; })(f : &{} -> T); };";
+    let src = format!(
+        r"{decl} \ (t : T) -> T = ^ t {{
+        Leaf => t; Branch(pair, f) => T.Branch (&{{ x = f (&{{}}); y = pair.x; }}) f;
+    }}"
+    );
+    round_trip(&src, &format!("{decl} T -> T"));
+}
+
+#[test]
 fn induction_replays_with_both_indices_and_a_recursive_hypothesis() {
     // A structural carrier avoids assuming the identity of standard Nat.
     let proof = include_str!("../../../book/src/examples/zero-left.sigmal")

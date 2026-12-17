@@ -62,6 +62,23 @@ fn constructor_qualification_and_factories() {
 }
 
 #[test]
+fn a_specialized_fold_can_agree_with_a_plain_match_in_either_order() {
+    let definitions = r"N = #{ Z; S(k : N); };
+        B = #{ Yes; No; };
+        Eq = \ (x : N -> N) (y : N -> N) -> $ { 0 } = #{ Refl : Eq x x; };
+        pred = \ (n : N) -> N = ^ n { Z => N.Z; S(k) => k; };
+        choose = \ (b : B) (n : N) -> N = ^ n {
+            Z => N.Z;
+            S(k) => ^ b { Yes => choose b k; No => k; };
+        };";
+    for endpoints in ["pred (choose B.No)", "(choose B.No) pred"] {
+        let source = format!("{definitions} p : Eq {endpoints} = Eq.Refl pred; p");
+        check(&source);
+        rejects(&source.replace("B.No", "B.Yes"));
+    }
+}
+
+#[test]
 fn a_signature_cannot_recover_an_erased_index_from_an_outer_scope() {
     let src = example!("computed-constructor")
         .replace("D = ", "i = Unary.Zero; D = ")

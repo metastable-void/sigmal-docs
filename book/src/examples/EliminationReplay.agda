@@ -300,6 +300,40 @@ module Recursive where
     (keyed right use ∷ keyed left base ∷ []) ≡ ready (just (App (App (ren suc use) tips) hypothesis))
   callback = refl
 
+module Predecessor where
+  open import ClosedSymbols using (text)
+  open import SequenceLiterals using (scalar; yes)
+  open import FunctionConversion using (Seq; inside; here; contractApp; _then_; stop)
+  open import LocalDefinitions using (dropRaised)
+
+  -- The structural number type in predecessor-proof.sigmal, in key order.
+  nextKey zeroKey : Key
+  nextKey = text (scalar 78 yes ∷ scalar 101 yes ∷ scalar 120 yes ∷ scalar 116 yes ∷ [])
+  zeroKey = text (scalar 90 yes ∷ scalar 101 yes ∷ scalar 114 yes ∷ scalar 111 yes ∷ [])
+  cs = keyed nextKey (bind (var 0) (result (var 1))) ∷ keyed zeroKey tip ∷ []
+
+  -- Zero, Next and N occupy slots 0, 1 and 2. The branch binds k before the answer.
+  motive = Lam (var 2) (U 0) (var 3)
+  branch = Lam (var 2) (Pi (var 3) (var 4)) (Lam (var 3) (var 4) (var 1))
+  call : Term → Term → Result (Maybe Term)
+  call v arm = Run.run 6 nil kind 0 cs 0 [] [] motive [] v
+    (keyed nextKey arm ∷ keyed zeroKey (var 0) ∷ [])
+
+  at-zero : call (var 0) branch ≡ ready (just (var 1))
+  at-zero = refl
+  one = App (var 1) (var 0)
+  rec = App (App (App (var 0) (ren suc motive)) (ren suc branch)) (var 1)
+  at-one : call one branch ≡ ready (just (App (App (ren suc branch) (var 1)) (App rec (var 1))))
+  at-one = refl
+  missing-answer : call one (Lam (var 2) (var 3) (var 0)) ≡ invalid
+  missing-answer = refl
+
+  returns-child : ∀ k ih → Seq (App (App (ren suc branch) k) ih) k
+  returns-child k ih = inside (here contractApp) then contractApp then finish
+    where
+      finish : Seq ((ren suc k) [ ih ]) k
+      finish rewrite dropRaised ih k = stop
+
 module Direct where
   open import FamilyConstructors using (module Signal)
   -- Tip k : D k, Node k (d : D k) : D z. The child index need not be z.
