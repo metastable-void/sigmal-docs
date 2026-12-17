@@ -225,6 +225,37 @@ const ENTRY: &str = include_str!("../../book/src/examples/indexed-entry.sigmal")
 const REPEATED: &str = include_str!("../../book/src/examples/repeated-index.sigmal");
 
 #[test]
+fn inferred_transport_replays_when_the_second_index_depends_on_the_first() {
+    let claim = r"Bit = #{ Zero; One; };
+        At = \ (b : Bit) -> $ { 0 } = #{ Z : At Bit.Zero; O : At Bit.One; };
+        Tag = \ (b : Bit) (i : At b) -> $ { 0 } = #{
+            Here : Tag Bit.Zero At.Z;
+            There : Tag Bit.One At.O;
+        };
+        \ (f : Tag Bit.Zero At.Z -> Bit) (g : Tag Bit.One At.O -> Bit)
+          (b : Bit) (i : At b) (x : Tag b i) (t : Tag b i) -> Bit";
+    let package = |body: &str| {
+        Compiler::new()
+            .check(format!("{claim} = {body}").as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let inferred = package("^ t { Here => f x; There => g x; }");
+    let written = package(
+        r"{
+        P = \ (d : Bit) (j : At d) (_ : Tag d j) -> $ { 0 } = Tag d j -> Bit;
+        (^ t : P {
+            Here => \ (y : Tag Bit.Zero At.Z) -> Bit = f y;
+            There => \ (y : Tag Bit.One At.O) -> Bit = g y;
+        }) x
+    }",
+    );
+    assert_eq!(inferred, written);
+    Compiler::new().replay(&inferred, claim.as_bytes()).unwrap();
+}
+
+#[test]
 fn dependent_indices_keep_the_payload_and_length() {
     let mut c = compiler();
     c.add_unit("entries", ENTRY.as_bytes()).unwrap();

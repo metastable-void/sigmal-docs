@@ -564,6 +564,61 @@ fn transport_has_the_same_open_term_as_the_written_motive() {
 }
 
 #[test]
+fn two_indices_give_the_same_reader_with_names_defaults_or_an_explicit_motive() {
+    let source = include_str!("../../book/src/examples/adjacent-lengths.sigmal");
+    let c = Compiler::new();
+    let defaults = source.replace(
+        "^ p { Adjacent(n) => addHeads n xs ys; }",
+        "{ _ (Vec U32 a) = xs; _ (Vec U32 b) = ys; ^ p { Adjacent(n) => addHeads n _ _; } }",
+    );
+    assert_ne!(source, defaults);
+    // Renaming the first vector puts it last in lexical key order.
+    for program in [source, &defaults, &source.replace("xs", "zs")] {
+        assert_eq!(c.check(program.as_bytes()).unwrap().as_u32(), Some(42));
+    }
+    // A constant answer agrees on this input but fails the open proof.
+    let wrong = source.replace(
+        "Adjacent(n) => addHeads n;",
+        r"Adjacent(n) => \ (_ : Vec U32 (S n)) (_ : Vec U32 (S (S n))) -> U32 = 42;",
+    );
+    let err = c.check(wrong.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert_eq!(&wrong[err.span], "Eq.Refl Read read");
+    let without_proof = wrong
+        .replace("proof : Eq Read read expanded = Eq.Refl Read read;", "")
+        .replace("read 1 2", "expanded 1 2");
+    assert_eq!(
+        c.check(without_proof.as_bytes()).unwrap().as_u32(),
+        Some(42)
+    );
+    for bad in ["addHeads n ys xs", "addHeads (S n) xs ys"] {
+        let wrong = source.replace("addHeads n xs ys", bad);
+        let err = c.check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(matches!(&wrong[err.span], "xs" | "ys"));
+    }
+}
+
+#[test]
+fn one_local_can_follow_both_indices_in_reverse_order() {
+    let source = r"
+        Two = \ (A : $ { 0 }) (a : Nat) (b : Nat) -> $ { 0 } = #{
+            Left : A -> Two A 0 1;
+            Right : A -> Two A 1 0;
+        };
+        first = \ (x : Two Nat 1 0) -> Nat = ^ x { Right(n) => n; };
+        second = \ (x : Two Nat 0 1) -> Nat = ^ x { Left(n) => n; };
+        swap = \ (b : Nat) (a : Nat) (q : Two Nat b a) (p : Two Nat a b) -> Nat =
+            ^ p { Left(_) => first q; Right(_) => second q; };
+        l = Two.Left Nat 17;
+        r = Two.Right Nat 25;";
+    assert_eq!(check(&format!("{source} swap 0 1 l r")).as_nat(), Some(17));
+    assert_eq!(check(&format!("{source} swap 1 0 r l")).as_nat(), Some(25));
+    let wrong = source.replace("first q", "second q");
+    assert!(reject(&format!("{wrong} swap")).contains("expected type"));
+}
+
+#[test]
 fn constructor_fields_precede_transported_values_in_every_arm() {
     let source = r"&{ Nat; } = .std.core.prelude;
         V = .vector;

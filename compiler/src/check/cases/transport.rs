@@ -7,7 +7,20 @@ use super::*;
 pub(super) struct Argument {
     original: Item,
     family: Id,
+    positions: Vec<usize>,
     slots: Vec<Id>,
+}
+
+impl Argument {
+    // The local can use the subject's indices in a different order, or
+    // use only some of them. Keep the same positions in every arm.
+    fn domain(&self, kernel: &mut Kernel, indices: &[Id]) -> Result<Id> {
+        let mut ty = self.family;
+        for &i in &self.positions {
+            ty = kernel.apply(ty, indices[i], 0)?;
+        }
+        Ok(ty)
+    }
 }
 
 impl Checker<'_> {
@@ -18,17 +31,26 @@ impl Checker<'_> {
         result: Id,
     ) -> Result<Vec<Argument>> {
         let mut args = Vec::new();
-        let [index] = family.args[family.parameters..] else {
+        let indices = &family.args[family.parameters..];
+        if indices.is_empty() {
             return Ok(args);
-        };
-        let Node::App(subject, _) = *self.kernel.get(family.input.ty) else {
-            return Ok(args);
-        };
-        if !matches!(self.kernel.get(index), Node::Var)
-            || self.kernel.mentions(subject, index)?
-            || self.kernel.mentions(result, index)?
+        }
+        let mut positions = BTreeMap::new();
+        for (i, &index) in indices.iter().enumerate() {
+            self.kernel.step(0)?;
+            if !matches!(self.kernel.get(index), Node::Var) || positions.insert(index, i).is_some()
+            {
+                return Ok(args);
+            }
+        }
+        let varies = |id: &Id| positions.contains_key(id);
+        for &term in [family.head, result]
+            .iter()
+            .chain(&family.args[..family.parameters])
         {
-            return Ok(args);
+            if self.kernel.free_variables(term)?.iter().any(varies) {
+                return Ok(args);
+            }
         }
         let mut seen = BTreeSet::new();
         for &item in env
@@ -37,25 +59,36 @@ impl Checker<'_> {
             .chain(env.defaults.iter().map(|d| &d.item))
         {
             self.kernel.step(0)?;
-            let Node::App(base, last) = *self.kernel.get(item.ty) else {
-                continue;
-            };
-            if last != index
+            if !matches!(self.kernel.get(item.ty), Node::App(..))
                 || item.value == family.input.value
+                || varies(&item.value)
                 || !matches!(self.kernel.get(item.value), Node::Var)
                 || !seen.insert(item.value)
-                || self.kernel.mentions(base, index)?
                 || self.kernel.mentions(result, item.value)?
             {
                 continue;
             }
-            // With all parameters fixed, varying a family index preserves
-            // the result universe. An arbitrary function need not do so.
+            // Peel only direct index variables. Every remaining argument
+            // must be a fixed parameter, so the universe stays constant.
+            let mut base = item.ty;
+            let mut order = Vec::new();
+            while let Node::App(f, x) = *self.kernel.get(base)
+                && let Some(&i) = positions.get(&x)
+            {
+                self.kernel.step(0)?;
+                order.push(i);
+                base = f;
+            }
+            if order.is_empty() || self.kernel.free_variables(base)?.iter().any(varies) {
+                continue;
+            }
             let (head, params) = self.kernel.spine(base)?;
             if matches!(self.kernel.get(head), Node::Family(f) if f.parameters == params.len()) {
+                order.reverse();
                 args.push(Argument {
                     original: item,
                     family: base,
+                    positions: order,
                     slots: Vec::new(),
                 });
             }
@@ -66,6 +99,7 @@ impl Checker<'_> {
 
     pub(super) fn transport_arm(
         &mut self,
+        family: &Instance,
         args: &mut [Argument],
         scope: &mut Env,
         pattern: &Pattern,
@@ -73,11 +107,9 @@ impl Checker<'_> {
         if args.is_empty() {
             return Ok(());
         }
-        let Node::App(_, index) = *self.kernel.get(pattern.constructor.ty) else {
-            unreachable!()
-        };
+        let (_, args_ty) = self.kernel.spine(pattern.constructor.ty)?;
         for arg in args {
-            let ty = self.kernel.apply(arg.family, index, 0)?;
+            let ty = arg.domain(self.kernel, &args_ty[family.parameters..])?;
             let value = scope.fresh_binder(self.kernel, ty)?;
             scope
                 .transported
@@ -116,10 +148,13 @@ impl Checker<'_> {
         if used.is_empty() {
             return self.finish_match(family, motive, result, values, recursive);
         }
-        let index = self.kernel.put(Node::Var)?;
+        let indices = family.args[family.parameters..]
+            .iter()
+            .map(|_| self.kernel.put(Node::Var))
+            .collect::<Result<Vec<_>>>()?;
         let mut body = result;
         for arg in used.iter().rev() {
-            let domain = self.kernel.apply(arg.family, index, 0)?;
+            let domain = arg.domain(self.kernel, &indices)?;
             let var = self.kernel.put(Node::Var)?;
             body = self.kernel.put(Node::Pi {
                 var,
@@ -128,8 +163,10 @@ impl Checker<'_> {
             })?;
         }
         let subject = self.kernel.put(Node::Var)?;
-        let body = self.kernel.put(Node::Lam { var: subject, body })?;
-        let motive = self.kernel.put(Node::Lam { var: index, body })?;
+        let mut motive = self.kernel.put(Node::Lam { var: subject, body })?;
+        for var in indices.into_iter().rev() {
+            motive = self.kernel.put(Node::Lam { var, body: motive })?;
+        }
         let ty = self.kernel.apply_motive(motive, family.input, 0)?;
         let mut f = self.finish_match(family, Some(motive), ty, values, false)?;
         for arg in used {

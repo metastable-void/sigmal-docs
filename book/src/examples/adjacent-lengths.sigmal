@@ -10,13 +10,21 @@ addHeads = \ (n : Nat) (xs : Vec U32 (S n)) (ys : Vec U32 (S (S n))) -> U32 = {
     Cons(_, y, _) = ys;
     .machine.wrapAdd x y
 };
-read = \ (a : Nat) (b : Nat) (xs : Vec U32 a) (ys : Vec U32 b)
+expanded = \ (a : Nat) (b : Nat) (xs : Vec U32 a) (ys : Vec U32 b)
          (p : Lengths a b) -> U32 = {
     P = \ (i : Nat) (j : Nat) (_ : Lengths i j) -> $ { 0 } =
         Vec U32 i -> Vec U32 j -> U32;
     receive = ^ p : P { Adjacent(n) => addHeads n; };
     receive xs ys
 };
+
+read = \ (a : Nat) (b : Nat) (xs : Vec U32 a) (ys : Vec U32 b)
+         (p : Lengths a b) -> U32 =
+    ^ p { Adjacent(n) => addHeads n xs ys; };
+
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Read = \ (a : Nat) (b : Nat) -> Vec U32 a -> Vec U32 b -> Lengths a b -> U32;
+proof : Eq Read read expanded = Eq.Refl Read read;
 
 one = Vec.Cons U32 0 17 (Vec.Nil U32);
 two = Vec.Cons U32 1 25 one;

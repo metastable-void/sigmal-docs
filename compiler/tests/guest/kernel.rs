@@ -145,8 +145,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         let converted = compiler.check(example!("base-profile-client")).unwrap();
         let head = compiler.check(example!("constructor-default")).unwrap();
         let tail = compiler.check(example!("inferred-subject")).unwrap();
+        let adjacent = compiler.check(example!("adjacent-lengths")).unwrap();
         assert_eq!(head.as_u32(), Some(42));
         assert_eq!(tail.as_u32(), Some(42));
+        assert_eq!(adjacent.as_u32(), Some(42));
         let direct = compiler.check(example!("answer")).unwrap();
         for target in [Target::Wasm32, Target::X86_64] {
             if target.require_backend().is_ok() {
@@ -154,6 +156,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
                 assert_eq!(converted.object("answer", 0, target).unwrap(), expected);
                 assert_eq!(head.object("answer", 0, target).unwrap(), expected);
                 assert_eq!(tail.object("answer", 0, target).unwrap(), expected);
+                assert_eq!(adjacent.object("answer", 0, target).unwrap(), expected);
             }
         }
         assert_eq!(
@@ -164,7 +167,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     write(0xe9, b"Verified standard brands and explicit conversions\n");
     write(
         0xe9,
-        b"Both vector readers matched their proofs and compiled to 42\n",
+        b"Three vector readers matched their proofs and compiled to 42\n",
     );
     let package = include_bytes!("../../../book/src/examples/closed-identity.cbor");
     let claim = example!("identity-claim");

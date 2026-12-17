@@ -455,7 +455,9 @@ impl Checker<'_> {
             None => expected,
         };
         let mut extra = match (motive, fixed, expected) {
-            (None, None, Some(ty)) => self.transport_arguments(family, env, ty)?,
+            (None, None, Some(ty)) if !coverage.specialized() => {
+                self.transport_arguments(family, env, ty)?
+            }
             _ => Vec::new(),
         };
         let mut checked = Vec::with_capacity(ordered.len());
@@ -481,7 +483,7 @@ impl Checker<'_> {
                 Some(m) => Some(self.kernel.apply_motive(m, pattern.constructor, 0)?),
                 None => expected,
             };
-            self.transport_arm(&mut extra, &mut scope, &pattern)?;
+            self.transport_arm(family, &mut extra, &mut scope, &pattern)?;
             self.refine_arm(family, &pattern, &mut scope)?;
             let mut answers = Vec::new();
             if let Some(f) = definition

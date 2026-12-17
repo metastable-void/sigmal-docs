@@ -155,7 +155,7 @@ cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
 grep -Fxq 'Verified standard brands and explicit conversions' "$work/log"
-grep -Fxq 'Both vector readers matched their proofs and compiled to 42' "$work/log"
+grep -Fxq 'Three vector readers matched their proofs and compiled to 42' "$work/log"
 grep -Fxq 'Dependent fields agreed after selecting a Boolean default' "$work/log"
 grep -Fxq 'Checked arbitrary-width residues and the byte adapter' "$work/log"
 grep -Fxq 'Checked integer conversion limits and round trips' "$work/log"
