@@ -101,21 +101,47 @@ fn operation<'a>(option: &str, value: &'a str) -> Result<(&'a str, Operation), &
     })
 }
 
-fn typed_export<'a>(
-    name: &'a str,
-    parameters: &str,
-    result: &str,
-) -> Result<BoundExport<'a>, Box<dyn Error>> {
+fn signature_types(parameters: &str, result: &str) -> Result<(Vec<Scalar>, Scalar), &'static str> {
     let mut types = Vec::new();
     if !parameters.is_empty() {
         for parameter in parameters.split(',') {
             types.push(scalar(parameter)?);
             if types.len() > 64 {
-                return Err("export arity exceeds 64".into());
+                return Err("signature arity exceeds 64");
             }
         }
     }
-    Ok(Export::new(name, types.len()).with_scalars(&types, scalar(result)?)?)
+    Ok((types, scalar(result)?))
+}
+
+fn typed_export<'a>(
+    name: &'a str,
+    parameters: &str,
+    result: &str,
+) -> Result<BoundExport<'a>, Box<dyn Error>> {
+    let (types, result) = signature_types(parameters, result)?;
+    Ok(Export::new(name, types.len()).with_scalars(&types, result)?)
+}
+
+fn bind<'a>(
+    export: BoundExport<'a>,
+    option: &str,
+    value: &'a str,
+) -> Result<BoundExport<'a>, Box<dyn Error>> {
+    if matches!(option, "--call" | "--callback") {
+        let (key, signature) = value.rsplit_once('=').ok_or("expected NAME=SIGNATURE")?;
+        let (parameters, result) = signature
+            .split_once("->")
+            .ok_or("expected a scalar signature")?;
+        let (params, result) = signature_types(parameters, result)?;
+        return Ok(if option == "--call" {
+            export.with_call(key, &params, result)?
+        } else {
+            export.with_callback(key, &params, result)?
+        });
+    }
+    let (key, operation) = operation(option, value)?;
+    Ok(export.with_operation(key, operation)?)
 }
 
 fn record_field(spec: &str) -> Result<BoundExport<'_>, Box<dyn Error>> {
@@ -166,14 +192,15 @@ impl<'a> Build<'a> {
                 fields.push(record_field(value)?);
             } else if slice {
                 return Err(usage.into());
-            } else if signature.is_some() {
-                return Err("a scalar signature cannot have operation bindings".into());
             } else if option == "--import-u32" {
+                if signature.is_some() {
+                    return Err("a scalar signature cannot use --import-u32".into());
+                }
                 if import.replace(value).is_some() {
                     return Err("duplicate --import-u32".into());
                 }
             } else {
-                operations.push(operation(option, value)?);
+                operations.push((option, value));
             }
         }
         let binding = if !fields.is_empty() {
@@ -193,13 +220,16 @@ impl<'a> Build<'a> {
             if matches!(format, Format::SliceIr(_)) {
                 return Err(usage.into());
             }
-            let export = if let Some((parameters, result)) = signature {
+            let mut export = if let Some((parameters, result)) = signature {
                 typed_export(name, parameters, result)?
             } else {
                 let mut export = Export::new(name, spec.parse().map_err(|_| "invalid arity")?);
                 export.import_u32 = import;
-                export.with_operations(&operations)?
+                export.with_operations(&[])?
             };
+            for (option, value) in operations {
+                export = bind(export, option, value)?;
+            }
             Binding::Function(export)
         };
         if let Format::Object(t) | Format::Link(t) = format {

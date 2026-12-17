@@ -64,6 +64,24 @@ pub unsafe extern "C" fn sigmal_build_exports_into(
     unsafe { build_into(request, resolver, table, None, delivery) }
 }
 
+/// Bind a continuation-based entry with explicit scalar signatures.
+///
+/// # Safety
+/// Follow the requirements of [`sigmal_build_into`]. The binding table, keys
+/// and signature bytes must remain readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_typed_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    signature: Bytes,
+    bindings: *const super::TypedBinding,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Typed(signature, bindings), count));
+    unsafe { build_into(request, resolver, table, None, delivery) }
+}
+
 /// Build a pure entry with explicit scalar argument and result types.
 ///
 /// # Safety

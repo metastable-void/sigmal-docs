@@ -84,6 +84,18 @@ impl Scalar {
     }
 }
 
+// Internal control flow carries floating-point payloads in integer registers.
+fn scalar_width(ty: Id) -> &'static str {
+    match ty {
+        BOOL => "i1",
+        U8 | I8 => "i8",
+        U16 | I16 => "i16",
+        U32 | I32 | FLOAT32 => "i32",
+        U64 | I64 | FLOAT64 => "i64",
+        _ => unreachable!(),
+    }
+}
+
 fn scalar_inputs(
     k: &mut Kernel,
     parameters: impl Iterator<Item = Scalar>,
@@ -338,14 +350,7 @@ fn emit_value(
             }
             Select(subject, yes, no) => {
                 // All supported instructions are pure and defined for every input.
-                let ty = match ty {
-                    BOOL => "i1",
-                    U8 | I8 => "i8",
-                    U16 | I16 => "i16",
-                    U32 | I32 | FLOAT32 => "i32",
-                    U64 | I64 | FLOAT64 => "i64",
-                    _ => unreachable!(),
-                };
+                let ty = scalar_width(ty);
                 let reg = register();
                 writeln!(
                     ir,

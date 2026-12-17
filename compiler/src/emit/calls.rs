@@ -3,11 +3,27 @@
 //! request on its own control-flow path.
 use super::*;
 use crate::{
-    Binding, BoundExport, Operation,
+    Binding, BoundExport,
     kernel::{Field, TYPE, UNIT, UNIT_TYPE},
 };
 
-type Imports<'a> = BTreeMap<Id, (&'a str, Binding)>;
+type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding)>;
+
+// LLVM places the extension attribute before the result type and after
+// each parameter type, on both the declaration and the call.
+fn abi_result(ir: &mut String, ty: Scalar) {
+    if let Some(ext) = ty.extension() {
+        write!(ir, "{ext} ").unwrap();
+    }
+    ir.push_str(ty.abi());
+}
+
+fn abi_parameter(ir: &mut String, ty: Scalar) {
+    ir.push_str(ty.abi());
+    if let Some(ext) = ty.extension() {
+        write!(ir, " {ext}").unwrap();
+    }
+}
 
 pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     function(&mut unit.kernel.clone(), unit.result, bound)
@@ -45,6 +61,7 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
     let mut imports = Imports::new();
+    let nullary;
     let parameters = bound.parameters.iter().copied();
     let (inputs, args) = scalar_inputs(k, parameters.clone())?;
 
@@ -52,25 +69,21 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         let mut fields = Vec::new();
         let mut ops = Vec::new();
         let r = k.put(Node::Var)?;
-        let finish = k.arrows(&[U32], r)?;
-        let handler = k.arrows(&[finish], r)?;
-        for (&name, &binding) in calls {
+        let finish = k.arrows(&[bound.result.ty()], r)?;
+        for (&name, binding) in calls {
             let var = k.put(Node::Var)?;
-            let ty = match binding.operation {
-                Operation::FoldU8 => {
+            let reply = k.arrows(&[binding.reply_type()], r)?;
+            let ty = match binding {
+                Binding::FoldU8(_) => {
                     let step = k.arrows(&[U32, U8], U32)?;
-                    k.arrows(&[U32, U32, step, U32], handler)?
+                    k.arrows(&[U32, U32, step, U32, reply], r)?
                 }
-                Operation::LoadU8 => {
-                    let next = k.arrows(&[U8], r)?;
-                    k.arrows(&[U32, next], r)?
-                }
-                Operation::StoreU8 => {
-                    let next = k.arrows(&[UNIT_TYPE], r)?;
-                    k.arrows(&[U32, U8, next], r)?
-                }
-                Operation::CallU32(n) | Operation::CallbackU32(n) => {
-                    k.arrows(&vec![U32; n], handler)?
+                Binding::LoadU8(_) => k.arrows(&[U32, reply], r)?,
+                Binding::StoreU8(_) => k.arrows(&[U32, U8, reply], r)?,
+                Binding::Call { parameters, .. } => {
+                    let mut args: Vec<_> = parameters.iter().map(|p| p.ty()).collect();
+                    args.push(reply);
+                    k.arrows(&args, r)?
                 }
             };
             fields.push(Field {
@@ -83,7 +96,7 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
             ops.push((name.into(), op));
         }
         let row = k.put(Node::Row(fields))?;
-        let result = k.arrows(&vec![U32; args.len()], r)?;
+        let result = k.arrows(&parameters.map(Scalar::ty).collect::<Vec<_>>(), r)?;
         let result = k.arrows(&[finish, row], result)?;
         let expected = k.put(Node::Pi {
             var: r,
@@ -92,7 +105,7 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         })?;
         if !k.equal(item.ty, expected, 0)? {
             return Err(Diagnostic::unsupported(
-                "expected a generic result type, a U32 continuation, the declared operation record and the exported U32 parameters",
+                "expected a generic result type, the declared result continuation, the exact operation record and the exported scalar parameters",
             ));
         }
         let record = k.put(Node::Record(ops))?;
@@ -114,16 +127,12 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         let body = k.apply(done, value, 0)?;
         if let (Some(name), Some(var)) = (export.import_u32, result) {
             let op = k.put(Node::Var)?;
-            imports.insert(
-                op,
-                (
-                    name,
-                    Binding {
-                        operation: Operation::CallU32(0),
-                        first: 0,
-                    },
-                ),
-            );
+            nullary = Binding::Call {
+                parameters: Vec::new(),
+                result: Scalar::U32,
+                callback: None,
+            };
+            imports.insert(op, (name, &nullary));
             let cont = k.put(Node::Lam { var, body })?;
             k.apply(op, cont, 0)?
         } else {
@@ -132,25 +141,28 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
     };
 
     for &(symbol, binding) in imports.values() {
-        let Operation::CallU32(arity) = binding.operation else {
+        let Binding::Call {
+            parameters,
+            result,
+            callback: None,
+        } = binding
+        else {
             continue;
         };
-        write!(ir, "declare hidden i32 @{symbol}(").unwrap();
-        for i in 0..arity {
+        ir.push_str("declare hidden ");
+        abi_result(&mut ir, *result);
+        write!(ir, " @{symbol}(").unwrap();
+        for (i, &ty) in parameters.iter().enumerate() {
             if i > 0 {
                 ir.push_str(", ");
             }
-            ir.push_str("i32");
+            abi_parameter(&mut ir, ty);
         }
         ir.push_str(") nobuiltin\n");
     }
-    // LLVM puts the ABI attribute before a result type and after a parameter
-    // type. The body and ret use the original integer width.
     ir.push_str("define ");
-    if let Some(ext) = bound.result.extension() {
-        write!(ir, "{ext} ").unwrap();
-    }
-    write!(ir, "{} @{}(", bound.result.abi(), export.name).unwrap();
+    abi_result(&mut ir, bound.result);
+    write!(ir, " @{}(", export.name).unwrap();
     for i in 0..bound.pointers {
         if i > 0 {
             ir.push_str(", ");
@@ -161,10 +173,7 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         if i > 0 || bound.pointers > 0 {
             ir.push_str(", ");
         }
-        ir.push_str(param.abi());
-        if let Some(ext) = param.extension() {
-            write!(ir, " {ext}").unwrap();
-        }
+        abi_parameter(&mut ir, *param);
         write!(ir, " %arg{i}").unwrap();
     }
     ir.push_str(") {\n");
@@ -193,10 +202,15 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
     // Keep the table requirement with its entry, even if the optimizer
     // eliminates every call. A private table used by a dependency does
     // not grant the host permission to replace its functions.
-    if calls
-        .values()
-        .any(|b| matches!(b.operation, Operation::CallbackU32(_)))
-    {
+    if calls.values().any(|b| {
+        matches!(
+            b,
+            Binding::Call {
+                callback: Some(_),
+                ..
+            }
+        )
+    }) {
         writeln!(
             ir,
             "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.callbacks\", !\"{}\"}}",
@@ -254,17 +268,18 @@ impl Pending {
 
 struct Request<'a> {
     name: &'a str,
-    binding: Binding,
+    binding: &'a Binding,
     args: Vec<Id>,
     continuation: Id,
 }
 
-impl Request<'_> {
+impl Binding {
     fn reply_type(&self) -> Id {
-        match self.binding.operation {
-            Operation::LoadU8 => U8,
-            Operation::StoreU8 => UNIT_TYPE,
-            Operation::CallU32(_) | Operation::CallbackU32(_) | Operation::FoldU8 => U32,
+        match self {
+            Self::LoadU8(_) => U8,
+            Self::StoreU8(_) => UNIT_TYPE,
+            Self::FoldU8(_) => U32,
+            Self::Call { result, .. } => result.ty(),
         }
     }
 }
@@ -273,11 +288,11 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
     let Some(&(name, binding)) = imports.get(&head) else {
         return Ok(None);
     };
-    let arity = match binding.operation {
-        Operation::LoadU8 => 1,
-        Operation::StoreU8 => 2,
-        Operation::FoldU8 => 4,
-        Operation::CallU32(n) | Operation::CallbackU32(n) => n,
+    let arity = match binding {
+        Binding::LoadU8(_) => 1,
+        Binding::StoreU8(_) => 2,
+        Binding::FoldU8(_) => 4,
+        Binding::Call { parameters, .. } => parameters.len(),
     };
     if args.len() != arity + 1 {
         return Err(Diagnostic::unsupported("wrong operation arity"));
@@ -330,7 +345,7 @@ fn common_tail(k: &mut Kernel, imports: &Imports<'_>, mut arms: [Id; 2]) -> Resu
     }
     let [left, right] = ops;
     // The same unannotated lambda can ignore arguments of different types.
-    if left.reply_type() != right.reply_type() {
+    if left.binding.reply_type() != right.binding.reply_type() {
         return Ok(None);
     }
     let mut shared_request = left.name == right.name && left.args == right.args;
@@ -363,14 +378,13 @@ impl Body<'_> {
     fn issue(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<Reply> {
         let n = self.calls;
         self.calls += 1;
-        let Binding { operation, first } = op.binding;
         let reg = if n == 0 {
             "%import".into()
         } else {
             format!("%import{n}")
         };
-        match operation {
-            Operation::FoldU8 => {
+        match op.binding {
+            &Binding::FoldU8(first) => {
                 let range = ByteRange::Ram {
                     index: n,
                     pointer: first,
@@ -380,7 +394,7 @@ impl Body<'_> {
                 let result = self.fold(k, op.args[2], op.args[3], range)?;
                 Ok(Reply::Scalar(U32, result))
             }
-            Operation::LoadU8 | Operation::StoreU8 => {
+            Binding::LoadU8(first) | Binding::StoreU8(first) => {
                 let index = self.scalar(k, op.args[0], U32)?;
                 // GEP sign-extends narrower indices. Widen the unsigned
                 // offset first. Wasm32 takes the low 32 bits of the i64.
@@ -390,7 +404,7 @@ impl Body<'_> {
                     "  %addr{n} = getelementptr i8, ptr %ptr{first}, i64 %offset{n}"
                 )
                 .unwrap();
-                if operation == Operation::StoreU8 {
+                if matches!(op.binding, Binding::StoreU8(_)) {
                     let byte = self.scalar(k, op.args[1], U8)?;
                     writeln!(self.ir, "  store i8 {byte}, ptr %addr{n}, align 1").unwrap();
                     Ok(Reply::Unit)
@@ -399,25 +413,59 @@ impl Body<'_> {
                     Ok(Reply::Scalar(U8, reg))
                 }
             }
-            Operation::CallU32(_) | Operation::CallbackU32(_) => {
+            Binding::Call {
+                parameters,
+                result,
+                callback,
+            } => {
                 let mut operands = String::new();
-                let callee = if matches!(operation, Operation::CallbackU32(_)) {
+                let callee = if let Some(first) = callback {
                     write!(operands, "ptr %ptr{}", first + 1).unwrap();
                     format!("%ptr{first}")
                 } else {
                     format!("@{}", op.name)
                 };
-                for arg in op.args {
-                    let value = self.scalar(k, arg, U32)?;
+                for (arg, &ty) in op.args.into_iter().zip(parameters) {
+                    let value = self.abi_value(k, arg, ty)?;
                     if !operands.is_empty() {
                         operands.push_str(", ");
                     }
-                    write!(operands, "i32 {value}").unwrap();
+                    abi_parameter(&mut operands, ty);
+                    write!(operands, " {value}").unwrap();
                 }
-                writeln!(self.ir, "  {reg} = call i32 {callee}({operands}) nobuiltin").unwrap();
-                Ok(Reply::Scalar(U32, reg))
+                write!(self.ir, "  {reg} = call ").unwrap();
+                abi_result(self.ir, *result);
+                writeln!(self.ir, " {callee}({operands}) nobuiltin").unwrap();
+                if let Some(width) = result.bit_width() {
+                    let bits = format!("%reply{n}");
+                    writeln!(
+                        self.ir,
+                        "  {bits} = bitcast {} {reg} to {width}",
+                        result.abi()
+                    )
+                    .unwrap();
+                    Ok(Reply::Scalar(result.ty(), bits))
+                } else {
+                    Ok(Reply::Scalar(result.ty(), reg))
+                }
             }
         }
+    }
+
+    fn abi_value(&mut self, k: &mut Kernel, arg: Id, ty: Scalar) -> Result<String> {
+        let value = self.scalar(k, arg, ty.ty())?;
+        let Some(width) = ty.bit_width() else {
+            return Ok(value);
+        };
+        let cast = format!("%v{}", self.next);
+        self.next += 1;
+        writeln!(
+            self.ir,
+            "  {cast} = bitcast {width} {value} to {}",
+            ty.abi()
+        )
+        .unwrap();
+        Ok(cast)
     }
 
     fn resume(&mut self, k: &mut Kernel, continuation: Id, reply: Reply) -> Result<Id> {
@@ -446,7 +494,7 @@ impl Body<'_> {
         if incoming.len() == 1 || ty == UNIT_TYPE {
             return Ok(incoming.pop().unwrap().1);
         }
-        let width = if ty == U8 { "i8" } else { "i32" };
+        let width = scalar_width(ty);
         write!(self.ir, "  {name} = phi {width} ").unwrap();
         for (i, (block, reply)) in incoming.into_iter().enumerate() {
             let Reply::Scalar(_, value) = reply else {
@@ -582,16 +630,8 @@ impl Body<'_> {
                         let [result] = args[..] else {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
                         };
-                        let value = self.scalar(k, result, result_type.ty())?;
-                        let abi = result_type.abi();
-                        if let Some(width) = result_type.bit_width() {
-                            // Scalar signatures are pure and have a single exit.
-                            writeln!(self.ir, "  %result = bitcast {width} {value} to {abi}")
-                                .unwrap();
-                            writeln!(self.ir, "  ret {abi} %result").unwrap();
-                        } else {
-                            writeln!(self.ir, "  ret {abi} {value}").unwrap();
-                        }
+                        let value = self.abi_value(k, result, result_type)?;
+                        writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
                         break;
                     }
                     _ => {

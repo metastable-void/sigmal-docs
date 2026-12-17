@@ -50,7 +50,15 @@ pub struct FieldExport {
     signature: Bytes,
 }
 
+#[repr(C)]
+pub struct TypedBinding {
+    name: Bytes,
+    kind: i32,
+    signature: Bytes,
+}
+
 enum Bindings {
+    Typed(Bytes, *const TypedBinding),
     Exports(*const FieldExport),
     Words(*const WordImport),
     Operations(*const Binding),
@@ -145,10 +153,7 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
     }
 }
 
-unsafe fn scalar_binding<'a>(
-    name: &'a str,
-    signature: Bytes,
-) -> Result<sigmal::BoundExport<'a>, Failure> {
+unsafe fn signature_types(signature: Bytes) -> Result<(Vec<Scalar>, Scalar), Failure> {
     if !(1..=65).contains(&signature.len) {
         return Err(invalid(
             "expected at most 64 scalar parameters and one result",
@@ -163,8 +168,16 @@ unsafe fn scalar_binding<'a>(
         .copied()
         .map(scalar)
         .collect::<Result<Vec<_>, _>>()?;
-    sigmal::Export::new(name, args.len())
-        .with_scalars(&params, scalar(*result)?)
+    Ok((params, scalar(*result)?))
+}
+
+unsafe fn scalar_binding<'a>(
+    name: &'a str,
+    signature: Bytes,
+) -> Result<sigmal::BoundExport<'a>, Failure> {
+    let (params, result) = unsafe { signature_types(signature)? };
+    sigmal::Export::new(name, params.len())
+        .with_scalars(&params, result)
         .map_err(diag)
 }
 
@@ -431,6 +444,38 @@ unsafe fn run(
                     record = Some(sigmal::RecordExports::new(exports).map_err(diag)?);
                 }
                 None
+            }
+            Some((Bindings::Typed(signature, ptr), n)) => {
+                if arity > 64 || signature.len != arity + 1 {
+                    return Err(invalid(
+                        "expected one scalar type per argument and a result",
+                    ));
+                }
+                let mut bound = unsafe { scalar_binding(binding.name, signature)? };
+                for field in unsafe { table(ptr, n)? } {
+                    let name = unsafe { text(field.name)? };
+                    bound = match field.kind {
+                        5 | 6 => {
+                            let (params, result) = unsafe { signature_types(field.signature)? };
+                            if field.kind == 5 {
+                                bound.with_call(name, &params, result)
+                            } else {
+                                bound.with_callback(name, &params, result)
+                            }
+                        }
+                        2..=4 if field.signature.len == 0 => {
+                            let op = match field.kind {
+                                2 => Operation::LoadU8,
+                                3 => Operation::StoreU8,
+                                _ => Operation::FoldU8,
+                            };
+                            bound.with_operation(name, op)
+                        }
+                        _ => return Err(invalid("invalid typed operation or signature")),
+                    }
+                    .map_err(diag)?;
+                }
+                Some(bound)
             }
             Some((Bindings::Scalars(ptr), n)) => {
                 if arity > 64 || n != arity + 1 {

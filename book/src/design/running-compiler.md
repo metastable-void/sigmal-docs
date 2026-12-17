@@ -1076,7 +1076,7 @@ The result is 0.25. Change the first argument to `i32:1` and the second to `i64:
 | `Float32` | `float` | `f32` | `SIGMAL_FLOAT32` |
 | `Float64` | `double` | `f64` | `SIGMAL_FLOAT64` |
 
-List up to 64 input types separated by commas, then `->` and one result type. Omit spaces. A signature such as `'->Float64'` takes no arguments. A numeric arity still selects `U32` in every position. The signature describes a pure export. The [operation bindings](#calling-foreign-functions-in-sequence) and [byte folds](#folding-a-borrowed-byte-slice) have separate interfaces.
+List up to 64 input types separated by commas, then `->` and one result type. Omit spaces. A signature such as `'->Float64'` takes no arguments. A numeric arity still selects `U32` in every position. A signature can describe a pure export or the scalar part of an entry with [operation bindings](#calling-c-with-different-scalar-types). [Byte folds](#folding-a-borrowed-byte-slice) use a separate interface.
 
 In Rust, given the checked unit `unit`, the following binding requests the same LLVM IR as the first command.
 
@@ -1954,15 +1954,76 @@ wasm-interp transfer.wasm -r transfer -a i32:40 -a i32:2
 
 The call returns `42`. On a fresh device, `transfer(0, 2)` returns `0`. In the native test, calling `transfer(1, 99)` immediately after `transfer(40, 2)` returns the saved `42`. The host links the same C source as position-independent code for x86-64.
 
-The entry must accept `R : $ { 0 }`, `done : U32 -> R`, the exact structural record of operations, and the declared number of `U32` arguments, in that order. Its result has type `R`. Even an operation used only in a branch that reduces away must appear in the binding if it belongs to the record. The compiler checks field names and signatures by conversion, so the host can list them in any order. Names must be distinct, including the export, and follow the [export restrictions](#what-the-prototype-accepts). The ABI allows up to 64 word arguments per function. A long chain of arrows or applications can reach the source nesting limit first. For a 64-argument import, define `Eight T` as eight word arguments followed by `T`. Compose it eight times and give each group of eight applications a local name.
+For this all-word binding the entry must accept `R : $ { 0 }`, `done : U32 -> R`, the exact structural record of operations, and the declared number of `U32` arguments, in that order. Its result has type `R`. Even an operation used only in a branch that reduces away must appear in the binding if it belongs to the record. The compiler checks field names and signatures by conversion, so the host can list them in any order. Names must be distinct, including the export, and follow the [export restrictions](#what-the-prototype-accepts). The ABI allows up to 64 word arguments per function. A long chain of arrows or applications can reach the source nesting limit first. For a 64-argument import, define `Eight T` as eight word arguments followed by `T`. Compose it eight times and give each group of eight applications a local name.
 
 The host is responsible for the actual provider ABI. Both backends resolve calls against linked objects. If the symbol falls outside the supported alphabet, give it an adapter with an accepted name.
 
 The handler marks foreign declarations and their calls with [LLVM’s `nobuiltin` attribute](https://releases.llvm.org/20.1.0/docs/LangRef.html#function-attributes). A provider named `abs` can have observable effects even if the program ignores its answer. The Wasm link uses [LLD’s `--fatal-warnings` option](https://lld.llvm.org/WebAssembly.html#function-signatures) so a provider returning `void` where the continuation expects a word fails the build. The [ELF check](compiler-library.md#checking-a-linked-function) can catch a missing function, but it cannot detect that signature mismatch.
 
-The compiler supplies fresh placeholders for the operations. It never calls the provider during checking or emission. Reaching `done` returns its argument. Reaching an operation emits one call and applies the continuation to a fresh variable for the returned word. A runtime Boolean can choose an operation, its continuation or an entire computation. The compiler carries any pending applications into each branch and emits separate control flow. A pure choice of word arguments can still use `select`.
+The compiler supplies fresh placeholders for the operations. It never calls the provider during checking or emission. Reaching `done` returns its argument. Reaching an operation emits one call and applies the continuation to a fresh variable for the reply. A runtime Boolean can choose an operation, its continuation or an entire computation. The compiler carries any pending applications into each branch and emits separate control flow. A pure choice of word arguments can still use `select`.
 
 This adapter handles finite call sequences. When the branches have distinct continuations, the generated code can grow much faster than the source. The adapter charges the emitted function body against the work remaining after source checking. A limit diagnostic leaves the request incomplete.
+
+### Calling C with different scalar types
+
+A data logger reads a fresh sample or uses the last one, then asks the caller to record it. A sample has type `Float64`. The result of the whole computation is the writer’s signed 16-bit status.
+
+```sigmal
+{{#include ../examples/log-sample.sigmal}}
+```
+
+A zero `live` selects `lastSample`. Any other value selects `readSample`. Both pass a sample to `save`, so the generated code can join the two paths before calling `record` once. The compiler keeps the sample’s 64 bits through the join. The types of the continuation arguments determine which values may meet there.
+
+The [pure handler](../examples/log-sample-proof.sigmal) records each request and reply in a trace. For `live = 1` it proves the trace is a read, a write of the fresh sample and a return of the writer’s status. For `live = 0` the write uses the cached sample. Both proofs quantify over the channel, slot, two samples and status. They cover the Sigmal program under that handler. The target tests below exercise the actual ABI.
+
+```sh
+target/release/sigmalc check --unit logSample=book/src/examples/log-sample.sigmal \
+    < book/src/examples/log-sample-proof.sigmal
+```
+
+The checker accepts these proofs from source. The current [proof package](#exporting-a-proof-from-source) format does not yet cover their machine types.
+
+Give each operation its own [scalar signature](#passing-a-floating-point-value-across-a-call). For a linked function, `--call` uses the field key as the external symbol. For a callback, `--callback` adds a function pointer and a state pointer to the exported parameters. Omit those pointers from the scalar signatures. The callback receives its state first.
+
+On x86-64 Linux, run this example with the [C provider](../examples/sample-provider.c) and [C caller](../examples/log-sample.c).
+
+```sh
+cli=target/release/sigmalc
+src=book/src/examples/log-sample.sigmal
+set -- logSample 'U32,I8,U16->I16' \
+    --call 'readSample=I8,U16->Float64' --call 'lastSample=I8->Float64' \
+    --callback 'record=U16,Float64->I16'
+cc -std=c11 -O2 -fPIC -c book/src/examples/sample-provider.c -o samples.o
+"$cli" x86_64 "$@" --object samples=samples.o < "$src" > libsamples.so
+cc -std=c11 -O2 book/src/examples/log-sample.c ./libsamples.so -o log-sample
+./log-sample
+```
+
+The caller passes the writer and its state before the three scalar arguments.
+
+```c
+typedef int16_t (*writer)(void *, uint16_t, double);
+int16_t logSample(writer, void *, uint32_t live, int8_t channel, uint16_t slot);
+```
+
+The test uses channel −128 and slot 65,535. The cached sample carries the NaN bits `0x7ff8000000000042`. The live sample is negative zero. The writer checks the slot, saves the bits and returns −32,768. The [Wasm caller](../examples/log-sample.wast) installs the writer in the [function table](#calling-from-another-wasm-instance) and checks those bits, the call count and the sign-extended status. Run `sh compiler/check.sh --llvm` to exercise both callers.
+
+In Rust, build the same binding from the checked entry `unit`.
+
+```rust,ignore
+use sigmal::{Export, Scalar::*};
+
+let entry = Export::new("logSample", 3)
+    .with_scalars(&[U32, I8, U16], I16)?
+    .with_call("readSample", &[I8, U16], Float64)?
+    .with_call("lastSample", &[I8], Float64)?
+    .with_callback("record", &[U16, Float64], I16)?;
+let ir = entry.llvm_ir(&unit)?;
+```
+
+Use `with_operation` to add [RAM operations](#binding-an-operation-record) in the same chain. The `--call-u32` and `--callback-u32` forms still describe calls with `U32` in every scalar position. For example, `--call-u32 samplePort/1` and `--call 'samplePort=U32->U32'` use the same adapter.
+
+In C, give `sigmal_build_typed_into` the entry’s [signature bytes](#passing-a-floating-point-value-across-a-call) and an ordered array of `sigmal_typed_binding`. Use `SIGMAL_CALL` or `SIGMAL_CALLBACK` with the parameter tags followed by the reply tag. Memory operations take an empty signature. The request’s `arity` counts only scalar inputs. The caller must supply trusted objects, matching function signatures and live callback states. On Wasm, `I8` and `U8` both travel in an `i32`, so a successful link alone cannot establish the extension rule.
 
 ### Sharing a continuation across branches
 
@@ -2085,19 +2146,21 @@ With byte 4 initially 17, `store_delta(p, p + 4)` stores 42 and returns 25. With
 
 ### Binding an operation record
 
-Use the same generic entry shape as for [linked calls](#calling-foreign-functions-in-sequence). Here `R` is the entry’s result parameter. For calls with arity `n`, the field takes `n` curried `U32` arguments before the continuation.
+Use the same generic entry shape as for [linked calls](#calling-foreign-functions-in-sequence). Here `R` is the entry’s result parameter. A word call of arity `n` takes `n` curried `U32` arguments before the continuation. A [typed call](#calling-c-with-different-scalar-types) uses the parameter and result types from its signature.
 
-| CLI option | Rust operation | Field type after any word arguments for calls | Parameters added to the export |
+| CLI option | Rust operation or method | Field type after the call’s scalar arguments | Parameters added to the export |
 | --- | --- | --- | --- |
 | `--load-u8 key` | `LoadU8` | `U32 -> (U8 -> R) -> R` | Readable base pointer |
 | `--fold-u8 key` | `FoldU8` | `U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R` | Readable base pointer |
 | `--store-u8 key` | `StoreU8` | `U32 -> U8 -> (Unit -> R) -> R` | Writable base pointer |
 | `--callback-u32 key/n` | `CallbackU32(n)` | `(U32 -> R) -> R` | Function pointer, then state pointer |
 | `--call-u32 name/n` | `CallU32(n)` | `(U32 -> R) -> R` | None |
+| `--callback key=…->T` | `with_callback` | `(T -> R) -> R` | Function pointer, then state pointer |
+| `--call name=…->T` | `with_call` | `(T -> R) -> R` | None |
 
-The record must have exactly the named fields, including those that execution skips. Each key names one field. Only a linked call needs its field name to be a linker symbol. A callback receives the state pointer first and the word arguments in source order. It must use the target C calling convention and return a `uint32_t` normally. The caller must keep the callback and its state valid through every call. Each function can take at most 64 parameters, counting pointers. A callback therefore has room for 63 ordinary words.
+The record must have exactly the named fields, including those that execution skips. Each key names one field. Only a linked call needs its field name to be a linker symbol. A callback receives the state pointer first and the scalar arguments in source order. It must use the target C calling convention and return the declared type normally. The caller must keep the callback and its state valid through every call. Each function can take at most 64 parameters, counting pointers. A callback therefore has room for 63 scalar arguments.
 
-In Rust, pass the bindings to `Export::with_operations`. The order of fields in the Sigmal record has no effect on the ABI. The order of the bindings does.
+For word and memory bindings in Rust, pass the list to `Export::with_operations`. The order of fields in the Sigmal record has no effect on the ABI. The order of the bindings does.
 
 ```rust,ignore
 use sigmal::{Export, Operation};
@@ -2830,6 +2893,9 @@ The small kernel can emit IR for a [signed conversion](#converting-between-integ
 
 ```sh
 sh compiler/run-guest.sh ir checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal
+sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
+    --call 'lastSample=I8->Float64' --callback 'record=U16,Float64->I16' \
+    < book/src/examples/log-sample.sigmal
 sh compiler/run-guest.sh ir readWord 4 --load-u8 load --callback-u32 fail/1 \
     < book/src/examples/read-word.sigmal
 sh compiler/run-guest.sh wasm32-ir crcUpdate bytes/1 < book/src/examples/crc32-update.sigmal
@@ -2916,7 +2982,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 27 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 28 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) looks up the exports in each ELF image’s dynamic symbol table. It copies the whole code section to one page and removes write access before the first call.
 
@@ -2948,7 +3014,9 @@ The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice a
 
 The kernel also runs [`byteDigest`](#choosing-a-fold-before-reading-the-slice) with factors 0, 1 and 256. It checks all six results in the table, including the empty slice in each mode. The Rust and C interfaces must produce identical bytes for each target.
 
-The kernel runs these 27 functions from 26 code pages. The two byte arithmetic functions share a page. The kernel checks that their symbol ranges lie inside the same code section and do not overlap. It calls each function at its offset from the start of the copy. In the other images, the one function must fill the section.
+The kernel builds [`logSample`](#calling-c-with-different-scalar-types) with three callbacks through both the Rust and C interfaces. It compares their linked images and runs the native code with separate counters for the live reader, the cached reader and the writer. On another boot, the host asks the kernel to link two C functions and use a callback for the writer. It checks the guest’s bytes against the CLI and runs the result on each enabled target.
+
+The kernel runs these 28 functions from 27 code pages. The two byte arithmetic functions share a page. The kernel checks that their symbol ranges lie inside the same code section and do not overlap. It calls each function at its offset from the start of the copy. In the other images, the one function must fill the section.
 
 All these functions use the C calling convention and receive any data or callbacks through parameters. The test rejects relocations and unexpected code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
@@ -3043,7 +3111,7 @@ These limits describe this implementation. The [language specification](index.md
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
-| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
+| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.

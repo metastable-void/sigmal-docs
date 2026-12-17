@@ -66,7 +66,7 @@ set --
 for name in main host_call start_runtime sigmal_compile sigmal_replay \
     sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
     sigmal_build_operations sigmal_build_resolved sigmal_link_into sigmal_build_into \
-    sigmal_build_scalars_into sigmal_build_exports_into sigmal_artifact_view \
+    sigmal_build_scalars_into sigmal_build_typed_into sigmal_build_exports_into sigmal_artifact_view \
     sigmal_artifact_release
 do
     set -- "$@" -u "$name"
@@ -150,6 +150,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=f32wasm,path=$work/guest-binary32.wasm" -device isa-debugcon,iobase=0x56b,chardev=f32wasm \
     -chardev "file,id=ops0,path=$work/guest-ops.so" -device isa-debugcon,iobase=0x56c,chardev=ops0 \
     -chardev "file,id=ops1,path=$work/guest-ops.wasm" -device isa-debugcon,iobase=0x56d,chardev=ops1 \
+    -chardev "file,id=logelf,path=$work/log-x86_64" -device isa-debugcon,iobase=0x56e,chardev=logelf \
+    -chardev "file,id=logwasm,path=$work/log-wasm32" -device isa-debugcon,iobase=0x56f,chardev=logwasm \
     -chardev "file,id=convertelf,path=$work/guest-convert.so" -device isa-debugcon,iobase=0x570,chardev=convertelf \
     -chardev "file,id=convertwasm,path=$work/guest-convert.wasm" -device isa-debugcon,iobase=0x571,chardev=convertwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
@@ -337,6 +339,8 @@ save_kernel() {
 . ./compiler/tests/scalars.sh
 if [ "$selected" != wasm32 ]; then
     check_record_exports x86_64 "$work/kernel"
+    check_sample_calls x86_64 "$work/kernel"
+    grep -Fxq 'Native logSample preserved both replies across typed callbacks' "$work/log"
     grep -Fxq 'Native checkedByte distinguished 256 bytes and both range errors' "$work/log"
     "$cli" x86_64 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.so"
     cmp "$work/checked.so" "$work/guest-convert.so"
@@ -351,6 +355,7 @@ if [ "$selected" != wasm32 ]; then
 fi
 if [ "$selected" != x86_64 ]; then
     check_record_exports wasm32 "$work/kernel"
+    check_sample_calls wasm32 "$work/kernel"
     "$cli" wasm32 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.wasm"
     cmp "$work/checked.wasm" "$work/guest-convert.wasm"
     for pair in 18446744073709551615:256 0:0 255:255 256:257 4294967296:257; do

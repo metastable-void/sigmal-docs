@@ -242,6 +242,25 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        sigmal_bytes signature,
                                        sigmal_delivery delivery);
 
+/* Bind the exact nonempty operation record of a continuation-based entry.
+   Use the entry signature, arity, resolver and delivery rules of
+   sigmal_build_scalars_into. Each SIGMAL_CALL or SIGMAL_CALLBACK field
+   has a signature of its own, with the result last. A linked function
+   uses the field name as its external symbol. A callback receives a state
+   pointer before its scalar arguments. Omit that pointer from its signature.
+   Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8 and SIGMAL_FOLD_U8.
+   Pointers precede scalar arguments in table order as for sigmal_build_operations.
+   The 64-argument limit includes pointers on each side of the call.
+   Keep all descriptors and their byte ranges readable and unchanged until
+   return. The caller must supply functions matching the full C signatures. */
+enum { SIGMAL_CALL = 5, SIGMAL_CALLBACK = 6 };
+typedef struct { sigmal_bytes name; int32_t kind; sigmal_bytes signature; } sigmal_typed_binding;
+sigmal_status sigmal_build_typed_into(const sigmal_request *request,
+                                     const sigmal_resolver *resolver,
+                                     sigmal_bytes signature,
+                                     const sigmal_typed_binding *bindings, size_t count,
+                                     sigmal_delivery delivery);
+
 /* Select one or more pure scalar fields of a single record. Each name is
    both a text field key and the public function name and must be distinct.
    Names start with an ASCII letter, contain only ASCII letters, digits and

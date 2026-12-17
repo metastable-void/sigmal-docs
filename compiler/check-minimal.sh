@@ -39,6 +39,14 @@ if sh compiler/run-guest.sh ir --export answer=0 --export missing=0 \
 test ! -s "$image.bad"
 grep -q 'export missing' "$image.err"
 
+sh compiler/run-guest.sh check --unit logSample=book/src/examples/log-sample.sigmal \
+    < book/src/examples/log-sample-proof.sigmal
+sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
+    --call 'lastSample=I8->Float64' --callback 'record=U16,Float64->I16' \
+    < book/src/examples/log-sample.sigmal > "$image.log-sample.ll"
+grep -q 'phi i64' "$image.log-sample.ll"
+grep -q 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$image.log-sample.ll"
+
 # The host can supply another program without rebuilding this image.
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"
@@ -89,7 +97,8 @@ grep -Fq 'define i32 @answer()' "$image.import.ll"
 grep -Fq 'call i32 @other()' "$image.import.ll"
 reject_boot 'import and export names must differ' irx 0 --import-u32 irx < "$image.unit"
 reject_boot 'export arity exceeds 64' foo 65 < "$image.unit"
-reject_boot 'a scalar signature cannot have operation bindings' foo 'I64->U16' --load-u8 load < "$image.unit"
+reject_boot 'the exact operation record' foo 'I64->U16' --load-u8 load < "$image.unit"
+reject_boot 'a scalar signature cannot use --import-u32' foo 'I64->U16' --import-u32 other < "$image.unit"
 reject_boot 'expected NAME/ARITY' foo 0 --callback-u32 fail < "$image.unit"
 reject_boot 'invalid boot export binding' foo bytes --store-u8 store < "$image.unit"
 reject_boot 'cannot mix operations and import_u32' foo 0 --import-u32 other --load-u8 load < "$image.unit"

@@ -96,6 +96,10 @@ pub unsafe fn check(add: &[u8], packet: &[u8]) {
     }
 }
 
+pub unsafe fn log_sample(elf: &[u8]) -> *const u8 {
+    unsafe { runtime::install(26, code(elf, b"logSample\0")) }
+}
+
 pub unsafe fn sample_or(elf: &[u8]) -> *const u8 {
     unsafe { runtime::install(12, code(elf, b"sampleOr\0")) }
 }

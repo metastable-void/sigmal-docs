@@ -351,6 +351,77 @@ static void test_exports(int32_t operation, int32_t target) {
     sigmal_artifact_release(slot);
 }
 
+static void test_typed(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.source = B(".handler");
+    request.export_name = B("convert");
+    request.arity = 1;
+    request.operation = operation;
+    request.target = target;
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("handler"),
+        B("&{ ... } = .machine; \\ (R : $ { 0 }) (done : I16 -> R)"
+          " (io : &{ read : U32 -> (U8 -> R) -> R; use : U8 -> Float64 -> (I16 -> R) -> R; })"
+          " (v : Float64) -> R = io.read 0 \\ (n : U8) -> R = io.use n v done"), 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    const uint8_t entry[] = {SIGMAL_FLOAT64, SIGMAL_I16};
+    uint8_t use[] = {SIGMAL_U8, SIGMAL_FLOAT64, SIGMAL_I16};
+    sigmal_bytes signature = {entry, sizeof entry};
+    sigmal_typed_binding fields[] = {
+        {B("read"), SIGMAL_LOAD_U8, {0}},
+        {B("use"), SIGMAL_CALLBACK, {use, sizeof use}},
+    };
+    struct observed obs = {0};
+    sigmal_artifact *slot = NULL;
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_typed_into(&request, &resolver, signature, NULL, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[0].signature = signature;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[0].signature = (sigmal_bytes){0};
+    fields[1].kind = 123;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[1].kind = SIGMAL_CALLBACK;
+    use[0] = 255;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    request.arity = 2;
+    use[0] = SIGMAL_I8;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(!row.reads && !slot && obs.errors == 6);
+    request.arity = 1;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(row.reads == 1 && !slot && obs.errors == 7);
+    use[0] = SIGMAL_U8;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_OK);
+    assert(slot && row.reads == 2);
+    obs.expected.ptr = sigmal_artifact_view(slot, &obs.expected.len);
+    sigmal_delivery borrowed = {NULL, accept_artifact, report, &obs};
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, borrowed) == SIGMAL_OK);
+    assert(obs.offers == 1 && obs.errors == 7);
+    sigmal_artifact_release(slot);
+    fields[1].kind = SIGMAL_CALL;
+    sigmal_artifact *provider = NULL;
+    sigmal_bytes buffer;
+    sigmal_object input = {B("provider"), &buffer};
+    if (operation == SIGMAL_LINK) {
+        sigmal_request definition = {0};
+        definition.operation = SIGMAL_OBJECT;
+        definition.target = target;
+        definition.arity = 2;
+        definition.export_name = fields[1].name;
+        definition.source = B("&{ ... } = .machine; \\ (_ : U8) (_ : Float64) -> I16 = 42");
+        sigmal_delivery object = {&provider, NULL, report, &obs};
+        assert(sigmal_build_scalars_into(&definition, NULL, fields[1].signature, object) == SIGMAL_OK);
+        buffer.ptr = sigmal_artifact_view(provider, &buffer.len);
+        request.objects = &input;
+        request.object_count = 1;
+    }
+    slot = NULL;
+    assert(sigmal_build_typed_into(&request, &resolver, signature, fields, 2, output) == SIGMAL_OK);
+    assert(slot && obs.errors == 7);
+    sigmal_artifact_release(slot);
+    sigmal_artifact_release(provider);
+}
+
 static void test_scalars(int32_t operation, int32_t target) {
     sigmal_request request = {0};
     request.operation = operation;
@@ -518,6 +589,7 @@ static void test_streamed_link(int32_t target) {
 int main(void) {
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
+    test_typed(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery_selection();
     test_delivery(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
@@ -526,6 +598,8 @@ int main(void) {
         test_streamed_link(target);
         test_exports(SIGMAL_OBJECT, target);
         test_exports(SIGMAL_LINK, target);
+        test_typed(SIGMAL_OBJECT, target);
+        test_typed(SIGMAL_LINK, target);
         test_scalars(SIGMAL_OBJECT, target);
         test_scalars(SIGMAL_LINK, target);
         test_delivery(SIGMAL_OBJECT, target);

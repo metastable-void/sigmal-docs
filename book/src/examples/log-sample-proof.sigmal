@@ -1,0 +1,26 @@
+&{ U32; I8; U16; I16; Float64; } = .machine;
+Trace = #{
+    Read : I8 -> U16 -> Trace -> Trace;
+    Last : I8 -> Trace -> Trace;
+    Save : U16 -> Float64 -> Trace -> Trace;
+    Done : I16 -> Trace;
+};
+
+run = \ (fresh : Float64) (cached : Float64) (status : I16) -> U32 -> I8 -> U16 -> Trace =
+    .logSample Trace Trace.Done (&{
+        readSample = \ (c : I8) (s : U16) (k : Float64 -> Trace) -> Trace =
+            Trace.Read c s (k fresh);
+        lastSample = \ (c : I8) (k : Float64 -> Trace) -> Trace =
+            Trace.Last c (k cached);
+        record = \ (s : U16) (v : Float64) (k : I16 -> Trace) -> Trace =
+            Trace.Save s v (k status);
+    });
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+live = \ (c : I8) (s : U16) (x : Float64) (y : Float64) (r : I16) ->
+    Eq (run x y r 1 c s) (Trace.Read c s (Trace.Save s x (Trace.Done r)))
+    = Eq.Refl (run x y r 1 c s);
+cached = \ (c : I8) (s : U16) (x : Float64) (y : Float64) (r : I16) ->
+    Eq (run x y r 0 c s) (Trace.Last c (Trace.Save s y (Trace.Done r)))
+    = Eq.Refl (run x y r 0 c s);
+&{ live = live; cached = cached; }

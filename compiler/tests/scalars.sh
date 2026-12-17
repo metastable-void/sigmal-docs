@@ -70,6 +70,53 @@ wasm_module() {
     printf '")\n'
 }
 
+# Link two C functions and install a typed callback in the target caller.
+check_sample_calls() (
+    target=$1
+    kernel=${2-}
+    src=book/src/examples/log-sample.sigmal
+    provider=$work/samples.o
+    image=$work/samples.$target
+    case $target in
+        x86_64) set -- "$cc" -fPIC ;;
+        wasm32)
+            clang=${CLANG:-clang}
+            if ! command -v "$clang" >/dev/null; then
+                clang=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/clang
+            fi
+            set -- "$clang" --target=wasm32-unknown-unknown ;;
+        *) exit 1 ;;
+    esac
+    "$@" -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding \
+        -c book/src/examples/sample-provider.c -o "$provider"
+    set -- --call 'readSample=I8,U16->Float64' --call 'lastSample=I8->Float64' \
+        --callback 'record=U16,Float64->I16' --object "provider=$provider"
+    "$cli" "$target" logSample 'U32,I8,U16->I16' "$@" < "$src" > "$image"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$target" logSample 'U32,I8,U16->I16' "$kernel" "$@" \
+            < "$src" > "$work/samples.guest"
+        cmp "$image" "$work/samples.guest"
+        image=$work/samples.guest
+        "$cli" "$target" logSample 'U32,I8,U16->I16' --callback 'readSample=I8,U16->Float64' \
+            --callback 'lastSample=I8->Float64' --callback 'record=U16,Float64->I16' \
+            < "$src" > "$work/indirect"
+        cmp "$work/indirect" "$work/log-$target"
+    fi
+    if [ "$target" = x86_64 ]; then
+        "$cc" -std=c11 -O2 -Wall -Wextra -Werror book/src/examples/log-sample.c \
+            "$image" -o "$work/log-sample"
+        "$work/log-sample"
+    else
+        { wasm_module "$image"; cat book/src/examples/log-sample.wast; } > "$work/samples.wast"
+        cmp_image=$(basename "$image")
+        cd "$work" || exit 1
+        wast2json samples.wast -o samples.json
+        cmp "$cmp_image" samples.0.wasm
+        spectest-interp samples.json
+    fi
+    echo "Typed calls and callbacks preserved the NaN payload and negative zero on $target."
+)
+
 check_byte_arithmetic() (
     target=$1
     prefix=${2-}

@@ -1,0 +1,16 @@
+&{ U32; I8; U16; I16; Float64; eqWord; } = .machine;
+
+Samples = \ (R : $ { 0 }) -> $ { 0 } = &{
+    readSample : I8 -> U16 -> (Float64 -> R) -> R;
+    lastSample : I8 -> (Float64 -> R) -> R;
+    record : U16 -> Float64 -> (I16 -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : I16 -> R) (io : Samples R)
+  (live : U32) (channel : I8) (slot : U16) -> R = {
+    save = \ (value : Float64) -> R = io.record slot value done;
+    ^ eqWord live 0 {
+        True => io.lastSample channel save;
+        False => io.readSample channel slot save;
+    }
+}

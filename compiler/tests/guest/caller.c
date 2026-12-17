@@ -262,6 +262,73 @@ int check_reports(int32_t target, sigmal_bytes source, sigmal_bytes report, sigm
     return ok;
 }
 
+struct samples {
+    unsigned calls;
+    uint64_t bits;
+};
+
+static double read_sample(void *state, int8_t channel, uint16_t slot) {
+    struct samples *s = state;
+    ++s->calls;
+    return channel == -128 && slot == 65535 ? -0.0 : 1.0;
+}
+
+static double last_sample(void *state, int8_t channel) {
+    struct samples *s = state;
+    ++s->calls;
+    union { uint64_t bits; double value; } cached = {UINT64_C(0x7ff8000000000042)};
+    return channel == -128 ? cached.value : 2.0;
+}
+
+static int16_t record_sample(void *state, uint16_t slot, double value) {
+    struct samples *s = state;
+    ++s->calls;
+    memcpy(&s->bits, &value, sizeof value);
+    return slot == 65535 ? -32768 : 0;
+}
+
+int check_log(int32_t target, sigmal_bytes source, sigmal_bytes image, const uint8_t *entry) {
+    sigmal_request request = {0};
+    request.source = source;
+    request.operation = SIGMAL_LINK;
+    request.target = target;
+    request.export_name = TEXT("logSample");
+    request.arity = 3;
+    const uint8_t tags[] = {SIGMAL_U32, SIGMAL_I8, SIGMAL_U16, SIGMAL_I16};
+    const uint8_t read[] = {SIGMAL_I8, SIGMAL_U16, SIGMAL_FLOAT64};
+    const uint8_t last[] = {SIGMAL_I8, SIGMAL_FLOAT64};
+    const uint8_t record[] = {SIGMAL_U16, SIGMAL_FLOAT64, SIGMAL_I16};
+    const sigmal_typed_binding fields[] = {
+        {TEXT("readSample"), SIGMAL_CALLBACK, {read, sizeof read}},
+        {TEXT("lastSample"), SIGMAL_CALLBACK, {last, sizeof last}},
+        {TEXT("record"), SIGMAL_CALLBACK, {record, sizeof record}},
+    };
+    sigmal_artifact *artifact = NULL;
+    struct comparison test = {0};
+    sigmal_delivery output = {&artifact, NULL, receive, &test};
+    sigmal_status status = sigmal_build_typed_into(&request, NULL,
+        (sigmal_bytes){tags, sizeof tags}, fields, 3, output);
+    int ok = status == SIGMAL_OK && !test.calls && same_view(artifact, image);
+    sigmal_artifact_release(artifact);
+    if (!ok || target == SIGMAL_WASM32) return ok && !entry;
+    if (!entry) return 0;
+
+    typedef int16_t (*log_fn)(double (*)(void *, int8_t, uint16_t), void *,
+                              double (*)(void *, int8_t), void *,
+                              int16_t (*)(void *, uint16_t, double), void *,
+                              uint32_t, int8_t, uint16_t);
+    log_fn log = (log_fn)entry;
+    struct samples current = {0}, cached = {0}, output_log = {0};
+    for (uint32_t live = 0; live <= 1; ++live) {
+        if (log(read_sample, &current, last_sample, &cached, record_sample, &output_log,
+                live, -128, 65535) != -32768 ||
+            current.calls != live || cached.calls != 1 || output_log.calls != live + 1 ||
+            output_log.bits != (live ? UINT64_C(0x8000000000000000) : UINT64_C(0x7ff8000000000042)))
+            return 0;
+    }
+    return 1;
+}
+
 int check_scalar(int32_t target, const sigmal_bytes *cases, const uint8_t *entry) {
     sigmal_request request = {0};
     request.source = cases[0];

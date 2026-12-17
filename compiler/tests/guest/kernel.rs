@@ -27,6 +27,7 @@ unsafe extern "C" {
     fn free(ptr: *mut u8);
     fn check_machine(target: i32, cases: *const Bytes) -> i32;
     fn check_reports(target: i32, source: Bytes, report: Bytes, image: Bytes) -> i32;
+    fn check_log(target: i32, source: Bytes, image: Bytes, entry: *const u8) -> i32;
     fn check_scalar(target: i32, cases: *const Bytes, entry: *const u8) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
@@ -849,6 +850,43 @@ fn sat_add(compiler: &Compiler, target: Target) {
     }
 }
 
+fn log_sample(compiler: &Compiler, target: Target, tag: i32) {
+    use Scalar::*;
+    let source = include_bytes!("../../../book/src/examples/log-sample.sigmal");
+    let unit = compiler.check(source).unwrap();
+    let binding = Export::new("logSample", 3)
+        .with_scalars(&[U32, I8, U16], I16)
+        .unwrap()
+        .with_callback("readSample", &[I8, U16], Float64)
+        .unwrap()
+        .with_callback("lastSample", &[I8], Float64)
+        .unwrap()
+        .with_callback("record", &[U16, Float64], I16)
+        .unwrap();
+    // No external objects. The C caller supplies all three callback pairs.
+    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    let (entry, port) = match target {
+        Target::Wasm32 => (ptr::null(), 0x56f),
+        Target::X86_64 => (unsafe { native::log_sample(&image) }, 0x56e),
+    };
+    let range = |b: &[u8]| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    };
+    // The C side handles the hard-float ABI of the trusted native fixture.
+    assert_eq!(
+        unsafe { check_log(tag, range(source), range(&image), entry) },
+        1
+    );
+    if target == Target::X86_64 {
+        write(
+            0xe9,
+            b"Native logSample preserved both replies across typed callbacks\n",
+        );
+    }
+    write(port, &image);
+}
+
 fn scalar(compiler: &Compiler, target: Target, tag: i32) {
     use Scalar::*;
     let source = include_bytes!("../../../book/src/examples/sample-or.sigmal");
@@ -1414,6 +1452,7 @@ pub extern "C" fn main() -> i32 {
             write(0x553, &abs);
         }
         scalar(&compiler, target, tag);
+        log_sample(&compiler, target, tag);
         add_pair(&compiler, target);
         checked_byte(&compiler, target);
         sat_add8(&compiler, target);

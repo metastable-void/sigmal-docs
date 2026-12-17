@@ -336,10 +336,17 @@ pub enum Operation {
     FoldU8,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Binding {
-    operation: Operation,
-    first: usize,
+#[derive(Debug)]
+enum Binding {
+    Call {
+        parameters: Vec<Scalar>,
+        result: Scalar,
+        // The callback pointer and state occupy consecutive slots.
+        callback: Option<usize>,
+    },
+    LoadU8(usize),
+    StoreU8(usize),
+    FoldU8(usize),
 }
 
 /// A scalar type shared by the x86-64 and Wasm export adapters.
@@ -474,50 +481,17 @@ impl<'a> Export<'a> {
         operations: impl Iterator<Item = (&'a str, Operation)>,
     ) -> Result<BoundExport<'a>> {
         self.validate()?;
-        let mut imports = BTreeMap::new();
-        let mut pointers = 0;
-        for (name, operation) in operations {
-            if self.import_u32.is_some() {
-                return Err(Diagnostic::unsupported(
-                    "cannot mix operations and import_u32",
-                ));
-            }
-            let first = pointers;
-            match operation {
-                Operation::CallU32(n) => {
-                    validate_export(name, n)?;
-                    if name == self.name {
-                        return Err(Diagnostic::unsupported(
-                            "import and export names must differ",
-                        ));
-                    }
-                }
-                Operation::CallbackU32(n) => {
-                    if n >= 64 {
-                        return Err(Diagnostic::unsupported(
-                            "callback arity including state exceeds 64",
-                        ));
-                    }
-                    pointers += 2;
-                }
-                Operation::LoadU8 | Operation::StoreU8 | Operation::FoldU8 => pointers += 1,
-            }
-            if pointers + self.arity > 64 {
-                return Err(Diagnostic::unsupported(
-                    "export arity including pointers exceeds 64",
-                ));
-            }
-            if imports.insert(name, Binding { operation, first }).is_some() {
-                return Err(Diagnostic::unsupported("duplicate operation key"));
-            }
-        }
-        Ok(BoundExport {
+        let mut bound = BoundExport {
             export: self,
-            imports,
-            pointers,
+            imports: BTreeMap::new(),
+            pointers: 0,
             parameters: alloc::vec![Scalar::U32; self.arity],
             result: Scalar::U32,
-        })
+        };
+        for (name, operation) in operations {
+            bound = bound.with_operation(name, operation)?;
+        }
+        Ok(bound)
     }
 
     pub fn llvm_ir(self, unit: &Checked) -> Result<String> {
@@ -552,7 +526,93 @@ pub struct BoundExport<'a> {
     result: Scalar,
 }
 
-impl BoundExport<'_> {
+impl<'a> BoundExport<'a> {
+    /// Add one operation field. With any fields present, the entry must
+    /// take R, a continuation for the export result and the exact operation
+    /// record before its ordinary scalar parameters.
+    pub fn with_operation(self, name: &'a str, operation: Operation) -> Result<Self> {
+        let first = self.pointers;
+        let field = match operation {
+            Operation::CallU32(n) | Operation::CallbackU32(n) => {
+                let words = [Scalar::U32; 64];
+                let parameters = words
+                    .get(..n)
+                    .ok_or_else(|| Diagnostic::unsupported("call arity exceeds 64"))?;
+                return if matches!(operation, Operation::CallU32(_)) {
+                    self.with_call(name, parameters, Scalar::U32)
+                } else {
+                    self.with_callback(name, parameters, Scalar::U32)
+                };
+            }
+            Operation::LoadU8 => Binding::LoadU8(first),
+            Operation::StoreU8 => Binding::StoreU8(first),
+            Operation::FoldU8 => Binding::FoldU8(first),
+        };
+        self.insert(name, field, 1)
+    }
+
+    /// Add a linked C function. Its field key is also the external name.
+    pub fn with_call(self, name: &'a str, parameters: &[Scalar], result: Scalar) -> Result<Self> {
+        validate_export(name, parameters.len())?;
+        if name == self.export.name {
+            return Err(Diagnostic::unsupported(
+                "import and export names must differ",
+            ));
+        }
+        self.insert(
+            name,
+            Binding::Call {
+                parameters: parameters.to_vec(),
+                result,
+                callback: None,
+            },
+            0,
+        )
+    }
+
+    /// Add a function pointer and its state pointer to the exported ABI.
+    /// The callback receives the state before the listed parameters.
+    pub fn with_callback(
+        self,
+        name: &'a str,
+        parameters: &[Scalar],
+        result: Scalar,
+    ) -> Result<Self> {
+        if parameters.len() >= 64 {
+            return Err(Diagnostic::unsupported(
+                "callback arity including state exceeds 64",
+            ));
+        }
+        let first = self.pointers;
+        self.insert(
+            name,
+            Binding::Call {
+                parameters: parameters.to_vec(),
+                result,
+                callback: Some(first),
+            },
+            2,
+        )
+    }
+
+    fn insert(mut self, name: &'a str, field: Binding, slots: usize) -> Result<Self> {
+        if self.export.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "cannot mix operations and import_u32",
+            ));
+        }
+        self.pointers += slots;
+        if self.pointers + self.export.arity > 64 {
+            return Err(Diagnostic::unsupported(
+                "export arity including pointers exceeds 64",
+            ));
+        }
+        if self.imports.insert(name, field).is_some() {
+            return Err(Diagnostic::unsupported("duplicate operation key"));
+        }
+        Ok(self)
+    }
+
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
         emit::llvm_ir(unit, self)
     }

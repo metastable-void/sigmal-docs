@@ -224,6 +224,18 @@ for bad in 'U8,U8->U32' 'U32,U8->U8' 'U8,U32->U8' 2; do
     test -s "$tmp/err"
 done
 
+log=book/src/examples/log-sample.sigmal
+set -- ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
+    --call 'lastSample=I8->Float64'
+"$cli" "$@" --callback 'record=U16,Float64->I16' < "$log" > "$tmp/out"
+grep -Fq 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$tmp/out"
+for bad in 'record=U16,Float64->U16' 'record=I16,Float64->I16' 'record=U16,U64->I16' \
+           'lastSample=I8->Float64' 'record=2' 'record=->' 'record=U16,,Float64->I16'; do
+    if "$cli" "$@" --callback "$bad" < "$log" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+
 sample=book/src/examples/sample-or.sigmal
 "$cli" ir sampleOr 'U32,U64,Float64->Float64' < "$sample" > "$tmp/out"
 grep -Fq 'define double @sampleOr(i32 %arg0, i64 %arg1, double %arg2)' "$tmp/out"
@@ -233,10 +245,13 @@ for bad in 'U32,U64,Float64->U64' 'U32,Float64,U64->Float64' 'U32,,Float64->U64'
     test ! -s "$tmp/out"
     test -s "$tmp/err"
 done
-for option in --import-u32 --call-u32; do
+if "$cli" ir sampleOr 'U32,U64,Float64->Float64' --import-u32 getWord \
+        < "$sample" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -q 'scalar signature' "$tmp/err"
+for option in --call-u32 --call --callback; do
     if "$cli" ir sampleOr 'U32,U64,Float64->Float64' "$option" getWord \
             < "$sample" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
-    grep -q 'scalar signature' "$tmp/err"
+    test ! -s "$tmp/out"
 done
 printf '%s\n' 'x : .machine.U64 = 18446744073709551615; x' | \
     "$cli" ir top '->U64' > "$tmp/out"
