@@ -17,4 +17,5 @@ toVec = \ (s : ByteString) -> Vec U8 (length s) =
 
 &{
     bytes = &{ length = length; toVec = toVec; };
+    toU8 = low 256;
 }

@@ -267,8 +267,18 @@ impl Kernel {
             }
             self.step(0)?;
             match self.get(id) {
-                Var | Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..)
-                | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
+                Var
+                | Atom
+                | Parameter(_)
+                | Count(_)
+                | Literal(_)
+                | Natural(_)
+                | Position { .. }
+                | Word(..)
+                | Cast(..)
+                | Float32(_)
+                | Float64(_)
+                | Builtin(_) => {}
                 Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => {
                     work.push(*t)
                 }

@@ -2,6 +2,7 @@
 //! Terms and types share the same arena. Each parameter has a unique slot.
 //! A function body is checked once with a neutral parameter. Application
 //! substitutes an argument into that open normal form and contracts new redexes.
+mod bits;
 mod children;
 mod family;
 mod nat;
@@ -199,6 +200,8 @@ pub enum Node {
     Count(Nat),
     Literal(Literal),
     Natural(Nat),
+    // Both slots hold closed naturals, with index strictly below bound.
+    Position { bound: Id, index: Id },
     // The type identifies the carrier. Unused high bits are always zero.
     Word(Id, u64),
     // Source and destination are fixed scalar types.
@@ -270,6 +273,7 @@ pub struct Kernel {
     // Only the closed, checked prelude definition can take this shortcut.
     pub(crate) gcd: Option<Id>,
     pub(crate) distance_step: Option<Id>,
+    bits: Option<bits::BitProfile>,
     pub(crate) symbols: Option<Box<SymbolProfile>>,
     pub(crate) sequences: Option<SequenceProfile>,
 }
@@ -284,6 +288,7 @@ impl Kernel {
             remaining: limits.steps,
             gcd: None,
             distance_step: None,
+            bits: None,
             symbols: None,
             sequences: None,
         };
@@ -410,8 +415,17 @@ impl Kernel {
         };
         match node {
             Var => slots.push(self.terms.len()),
-            Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..) | Cast(..)
-            | Float32(_) | Float64(_) | Builtin(_) => {}
+            Atom
+            | Parameter(_)
+            | Count(_)
+            | Literal(_)
+            | Natural(_)
+            | Position { .. }
+            | Word(..)
+            | Cast(..)
+            | Float32(_)
+            | Float64(_)
+            | Builtin(_) => {}
             Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
@@ -597,10 +611,10 @@ impl Kernel {
         }
     }
 
-    // A partial gcd application stays intact until its divisor is known.
+    // Keep partially applied profile functions intact until their inputs are known.
     fn lambda(&self, f: Id) -> Option<(Id, Id)> {
         match *self.get(f) {
-            Node::Lam { var, body } if Some(f) != self.gcd => Some((var, body)),
+            Node::Lam { var, body } if !self.delayed_binary(f) => Some((var, body)),
             _ => None,
         }
     }
@@ -679,6 +693,18 @@ impl Kernel {
                 }
             }
             Node::Constructor(NAT, NAT_SUCCESSOR) => self.next(arg),
+            Node::App(head, width) if self.bits.is_some_and(|p| p.residue == head) => {
+                self.bit_residue(f, width, arg, depth)
+            }
+            Node::App(head, _) if self.bits.is_some_and(|p| p.value == head) => {
+                // Reading the index must not expand a pending residue while
+                // a generic function still has a width or payload to supply.
+                if self.is_bit_call(arg) {
+                    return self.put(Node::App(f, arg));
+                }
+                let partial = self.unfold_binary(f, depth + 1)?;
+                self.apply(partial, arg, depth + 1)
+            }
             Node::App(head, a) if Some(head) == self.gcd => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
                     let (x, y) = (x.clone(), y.clone());
@@ -689,7 +715,7 @@ impl Kernel {
                 // If it exposes a constructor, unfold even for an unknown
                 // dividend. Otherwise keep the call for later substitution.
                 if matches!(self.get(arg), Node::Natural(_) | Node::Next { .. }) {
-                    let partial = self.unfold_gcd(f, depth + 1)?;
+                    let partial = self.unfold_binary(f, depth + 1)?;
                     return self.apply(partial, arg, depth + 1);
                 }
                 self.put(Node::App(f, arg))
@@ -705,19 +731,22 @@ impl Kernel {
     }
 
     // Conversion can compare a suspended call with the ordinary recursor.
-    fn unfold_gcd(&mut self, term: Id, depth: usize) -> Result<Id> {
-        let Some(gcd) = self.gcd else { return Ok(term) };
+    fn delayed_binary(&self, f: Id) -> bool {
+        Some(f) == self.gcd || self.bits.is_some_and(|p| p.residue == f || p.value == f)
+    }
+
+    fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
         let Node::App(f, arg) = *self.get(term) else {
             return Ok(term);
         };
-        if f == gcd {
-            let Node::Lam { var, body } = *self.get(gcd) else {
-                return Err(Diagnostic::new(0..0, "expected the checked gcd function"));
+        if self.delayed_binary(f) {
+            let Node::Lam { var, body } = *self.get(f) else {
+                return Err(Diagnostic::new(0..0, "expected a checked binary function"));
             };
             return self.replace(body, var, arg, depth);
         }
-        if matches!(*self.get(f), Node::App(head, _) if head == gcd) {
-            let partial = self.unfold_gcd(f, depth + 1)?;
+        if matches!(*self.get(f), Node::App(head, _) if self.delayed_binary(head)) {
+            let partial = self.unfold_binary(f, depth + 1)?;
             return self.apply(partial, arg, depth + 1);
         }
         Ok(term)
@@ -734,8 +763,18 @@ impl Kernel {
 
     // Expose one layer of a constructor value. Even a very large literal only
     // supplies one predecessor. A neutral successor already knows its arm.
-    pub(crate) fn select_arm(&mut self, subject: Id) -> Result<Option<(usize, Vec<Id>)>> {
+    pub(crate) fn select_arm(
+        &mut self,
+        subject: Id,
+        depth: usize,
+    ) -> Result<Option<(usize, Vec<Id>)>> {
         let subject = self.expand_string(subject)?;
+        let subject = if self.is_bit_call(subject) {
+            self.unfold_binary(subject, depth + 1)?
+        } else {
+            subject
+        };
+        let subject = self.expand_position(subject)?;
         let (index, fields) = match *self.get(subject) {
             Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
             Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
@@ -910,7 +949,7 @@ impl Kernel {
                 }
             }
         }
-        let Some((index, fields)) = self.select_arm(subject)? else {
+        let Some((index, fields)) = self.select_arm(subject, depth)? else {
             return self.put(Node::Cases { subject, elim });
         };
         let arm = self.force_arm(elim.arm(index)?, depth)?;
@@ -1177,7 +1216,7 @@ impl Kernel {
                         let selected = if recursive {
                             None
                         } else {
-                            self.select_arm(value)?
+                            self.select_arm(value, depth)?
                         };
                         let Node::Cases { ref elim, .. } = *self.get(parent) else {
                             unreachable!()
@@ -1384,6 +1423,7 @@ impl Kernel {
             | Node::Count(_)
             | Node::Literal(_)
             | Node::Natural(_)
+            | Node::Position { .. }
             | Node::Word(..)
             | Node::Cast(..)
             | Node::Float32(_)
@@ -1488,8 +1528,8 @@ impl Kernel {
                 let d = depth + 1;
                 let left = self.force_arm(left, d)?;
                 let right = self.force_arm(right, d)?;
-                let a = self.unfold_gcd(left, d)?;
-                let b = self.unfold_gcd(right, d)?;
+                let a = self.unfold_binary(left, d)?;
+                let b = self.unfold_binary(right, d)?;
                 let (a, b) = self.constructor_forms(a, b)?;
                 // Structural descent uses the worklist. Unfolding code
                 // still consumes depth even if it exposes another match.
@@ -1675,6 +1715,9 @@ impl Kernel {
             | (Binary(..), Binary(..))
             | (Cases { .. }, Cases { .. }) => {
                 unreachable!("handled by the comparison stack")
+            }
+            (Position { bound: a, index: i }, Position { bound: b, index: j }) => {
+                self.equal(a, b, d)? && self.equal(i, j, d)?
             }
             (Natural(x), Natural(y)) | (Count(x), Count(y)) => {
                 if let (Nat::Large(a), Nat::Large(b)) = (&x, &y) {

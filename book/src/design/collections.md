@@ -51,7 +51,7 @@ In the reference compiler, `bytes.length s` counts the octets in `s : ByteString
 
 The packet contains 0, 42 and 255. The index `second : Fin 3` selects 42. The annotation `Vec U8 3` checks because the string has exactly three octets. Removing one byte makes that annotation fail. The [compiler example](running-compiler.md#reading-a-byte-string-as-a-vector) also selects between two strings of different lengths at runtime.
 
-The [standard declaration](../examples/sequence-types.sigmal) gives `ByteString` one field, `octets : List (Fin 256)`. The [conversion](../examples/byte-string.sigmal) first turns that list into a vector, then changes the element type while keeping the length. The helper `low` counts `Next` constructors using byte addition. Each closed position in `Fin 256` has at most 255 such constructors, so the result fits in `U8`.
+The [standard declaration](../examples/sequence-types.sigmal) gives `ByteString` one field, `octets : List (Fin 256)`. The [conversion](../examples/byte-string.sigmal) first turns that list into a vector, then changes the element type while keeping the length. The helper `low` counts `Next` constructors using byte addition. Each closed position in `Fin 256` has at most 255 such constructors, so the result fits in `U8`. The [low-bit library](running-compiler.md#extracting-the-low-bits-of-an-integer) exposes this same function at bound 256 as `toU8`.
 
 ```sigmal
 {{#include ../examples/byte-string.sigmal:4:16}}

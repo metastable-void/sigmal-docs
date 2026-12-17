@@ -6,7 +6,11 @@ use super::*;
 pub(super) fn constructor_head(k: &mut Kernel, value: Id) -> Result<bool> {
     if matches!(
         k.get(value),
-        Node::Natural(_) | Node::Next { .. } | Node::Count(_) | Node::Literal(_)
+        Node::Natural(_)
+            | Node::Position { .. }
+            | Node::Next { .. }
+            | Node::Count(_)
+            | Node::Literal(_)
     ) {
         return Ok(true);
     }
@@ -168,10 +172,10 @@ impl Comparison {
         if !small_family(k, self.ty)? {
             return Ok(None);
         }
-        let Some((key, left)) = k.select_arm(self.a)? else {
+        let Some((key, left)) = k.select_arm(self.a, 0)? else {
             return Ok(None);
         };
-        let Some((other, right)) = k.select_arm(self.b)? else {
+        let Some((other, right)) = k.select_arm(self.b, 0)? else {
             return Ok(None);
         };
         if key == other && left.is_empty() {

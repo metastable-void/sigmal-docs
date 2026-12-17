@@ -1,0 +1,65 @@
+:: This profile source receives Nat, Int, Fin, Result, Unit and unit.
+S = Nat.S;
+Positive = \ (n : Nat) -> $ { 0 } = #@{} {
+    Succ : \ (i : Nat) -> Positive (S i);
+};
+twice = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S(i) => S (S (twice i));
+};
+mask = \ (k : Nat) -> Nat = ^ k {
+    Zero => 0;
+    S(i) => S (twice (mask i));
+};
+pow2 = \ (k : Nat) -> Nat = S (mask k);
+value = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
+    First(_) => 0;
+    Next(k, j) => S (value k j);
+};
+
+:: Increment a position, reporting the end of its range.
+Step = \ (n : Nat) -> $ { 0 } = Result (Fin n) Unit;
+second = \ (k : Nat) -> Step (S k) = ^ k : (\ (j : Nat) -> $ { 0 } = Step (S j)) {
+    Zero => Result.Err (Fin 1) Unit unit;
+    S(j) => Result.Ok (Fin (S (S j))) Unit (Fin.Next (S j) (Fin.First j));
+};
+advance = \ (n : Nat) (i : Fin n) -> Step n = ^ i {
+    First(k) => second k;
+    Next(k, j) => ^ advance k j {
+        Ok(p) => Result.Ok (Fin (S k)) Unit (Fin.Next k p);
+        Err(_) => Result.Err (Fin (S k)) Unit unit;
+    };
+};
+cycle = \ (top : Nat) (n : Nat) -> Fin (S top) = ^ n {
+    Zero => Fin.First top;
+    S(i) => ^ advance (S top) (cycle top i) {
+        Ok(p) => p;
+        Err(_) => Fin.First top;
+    };
+};
+
+:: Reversing the finite order maps r to top - r.
+last = \ (k : Nat) -> Fin (S k) = ^ k {
+    Zero => Fin.First 0;
+    S(j) => Fin.Next (S j) (last j);
+};
+weaken = \ (n : Nat) (i : Fin n) -> Fin (S n) = ^ i {
+    First(k) => Fin.First (S k);
+    Next(k, j) => Fin.Next (S k) (weaken k j);
+};
+reverse = \ (n : Nat) (i : Fin n) -> Fin n = ^ i {
+    First(k) => last k;
+    Next(k, j) => weaken k (reverse k j);
+};
+residue = \ (k : Nat) (x : Int) -> Fin (pow2 k) = ^ x {
+    Nonnegative(n) => ^ k : (\ (j : Nat) -> $ { 0 } = Fin (pow2 j)) {
+        Zero => Fin.First 0;
+        S(j) => cycle (mask (S j)) n;
+    };
+    NegativeStep(n) => ^ k : (\ (j : Nat) -> $ { 0 } = Fin (pow2 j)) {
+        Zero => Fin.First 0;
+        S(j) => reverse (pow2 (S j)) (cycle (mask (S j)) n);
+    };
+};
+
+&{ Positive = Positive; twice = twice; pow2 = pow2; value = value; residue = residue; }

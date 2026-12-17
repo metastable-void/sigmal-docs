@@ -169,6 +169,44 @@ impl Nat {
         Ok(Self::from_bytes(bytes))
     }
 
+    pub(super) fn twice(&self, k: &mut Kernel) -> Result<Self> {
+        if let Some(n) = self.as_u128().and_then(|n| n.checked_mul(2)) {
+            return Ok(Self::Small(n));
+        }
+        let mut bytes = self.copy(k)?;
+        mul_add(&mut bytes, 2, 0);
+        Ok(Self::from_bytes(bytes))
+    }
+
+    // Return (2^width, x mod 2^width). A negative tag denotes -1 - self.
+    pub(super) fn residue(
+        &self,
+        k: &mut Kernel,
+        width: &Nat,
+        negative: bool,
+    ) -> Result<(Self, Self)> {
+        let bits = width
+            .as_u128()
+            .and_then(|w| usize::try_from(w).ok())
+            .ok_or_else(|| crate::Diagnostic::limit("checking step limit exceeded"))?;
+        let len = bits.div_ceil(8);
+        k.spend(len)?;
+        let bound = Self::denominator(k, bits as u64, 0)?;
+        let mut bytes = self.copy(k)?;
+        bytes.truncate(len);
+        if negative {
+            bytes.resize(len, 0);
+            for b in &mut bytes {
+                *b = !*b;
+            }
+        }
+        if !bits.is_multiple_of(8) && bytes.len() == len {
+            bytes[len - 1] &= (1 << (bits % 8)) - 1;
+        }
+        trim(&mut bytes);
+        Ok((bound, Self::from_bytes(bytes)))
+    }
+
     pub fn denominator(k: &mut Kernel, twos: u64, fives: u64) -> Result<Self> {
         let mut bytes = alloc::vec![1];
         scale(k, &mut bytes, 2, twos)?;

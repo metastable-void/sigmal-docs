@@ -237,13 +237,21 @@ impl Reduction {
             let start = self.values.len();
             match task {
                 Task::Visit(Children::Leaf(Item { value, ty })) => {
+                    if let Some(result) = k.bit_fold(&self.elim, value)? {
+                        self.values.push(result);
+                        continue;
+                    }
                     if let Some(result) = k.convert_count(&self.elim, value)? {
                         self.values.push(result);
                         continue;
                     }
                     // Recursion visits every predecessor. Reject an impossible
                     // budget before expanding a compact integer into frames.
-                    if let Node::Natural(n) = k.get(value) {
+                    let count = match *k.get(value) {
+                        Node::Position { index, .. } => index,
+                        _ => value,
+                    };
+                    if let Node::Natural(n) = k.get(count) {
                         // The checked distance step decrements the previous answer
                         // and leaves zero unchanged. Open limits still use the arms.
                         if ty == NAT
@@ -264,7 +272,7 @@ impl Reduction {
                             return Err(Diagnostic::limit("term limit exceeded"));
                         }
                     }
-                    let Some((index, fields)) = k.select_arm(value)? else {
+                    let Some((index, fields)) = k.select_arm(value, depth)? else {
                         let mut next = self.elim.clone();
                         next.family = ty;
                         self.values.push(k.put(Node::Cases {

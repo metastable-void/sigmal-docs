@@ -72,8 +72,11 @@ fn path(k: &mut Kernel, mut parent: Item, needle: Item) -> Result<Vec<Edge>> {
     loop {
         k.step(0)?;
         if seen.insert(parent.value)
-            && !matches!(k.get(parent.value), Node::Count(_) | Node::Literal(_))
-            && let Some((arm, args)) = k.select_arm(parent.value)?
+            && !matches!(
+                k.get(parent.value),
+                Node::Count(_) | Node::Literal(_) | Node::Position { .. }
+            )
+            && let Some((arm, args)) = k.select_arm(parent.value, 0)?
         {
             let children = k.children(parent.ty, arm, &args, 0)?;
             for (answer, (_, tree)) in children.into_iter().enumerate() {

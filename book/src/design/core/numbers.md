@@ -175,7 +175,7 @@ On the `Nat` side, `distance a b` computes `max(a − b, 0)`. After removing the
 
 ## Extracting a chosen number of bits
 
-For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. Both names stand for ordinary library bindings. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
+For a positive width *k*, extracting the low *k* bits of `x : Int` returns a `Fin (2ᵏ)`. Each value of `Fin M` represents one of the *M* positions starting at zero. Here that number is the least nonnegative residue of *x* modulo 2ᵏ. If `Positive k` supplies evidence that `k` is positive and `pow2` computes the power of two, the generic operation has the following type. The [reference compiler](../running-compiler.md#extracting-the-low-bits-of-an-integer) supplies both as ordinary library bindings under `.std.low.bits`. [The `Fin` family and vector lookup](../collections.md#indexing-a-vector-with-a-bounded-natural)
 
 ```sigmal
 \ (k : Nat) -> Positive k -> Int -> Fin (pow2 k)
@@ -189,9 +189,13 @@ At five bits, −1 gives the value 31 in `Fin 32`. At eight bits, −1 and 255 g
 \ (x : Int) -> U8 = toU8 (lowBits 8 eightPositive x)
 ```
 
-Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives. A [checked carrier with a distinct brand](kernel-literals.md#distinguishing-carriers-of-the-same-width) can give a machine integer its own type even when the bounded index has the same range.
+In the prototype, `eightPositive` can be `Positive.Succ 7`. Removing `toU8` leaves a `Fin 256` where the annotation requires `U8`. Extraction can discard high bits. The adapter preserves every value it receives. A [checked carrier with a distinct brand](kernel-literals.md#distinguishing-carriers-of-the-same-width) can give a machine integer its own type even when the bounded index has the same range.
 
 The checker can compute the residue from the finite [signed literal payload](kernel-literals.md#replaying-a-payload). Set *M* = 2ᵏ and divide the natural payload *n* as *n* = *qM* + *r*, with 0 ≤ *r* < *M*. The nonnegative tag denotes *n* and gives *r*. The negative tag denotes −(*n* + 1) and gives *M* − 1 − *r*. That value is in range and satisfies −(*n* + 1) = −(*q* + 1)*M* + (*M* − 1 − *r*). For example, the five-bit residues of −32 and −33 are 0 and 31. No step depends on the target word size. [Checked residue and quotient equations](../../examples/SignedResidues.agda)
+
+The [Sigmal definition](../../examples/low-bits.sigmal) starts at `Fin.First`, advances one position per successor of the payload and wraps from the last position back to the first. For a negative input it reverses the order of the positions. The [Agda proof](../../examples/PositionCycle.agda) shows that each step agrees with the remainder calculation and that reversing a position gives its complement. The theorem `agrees` identifies the resulting `Fin` value for every integer and positive width.
+
+The [checker](../running-compiler.md#keeping-the-width-in-the-type) can compute the same result directly from a closed width and payload. A pending call retains both arguments so that specialization can use the closed calculation.
 
 A freestanding caller can encode the result in exactly ⌈*k*/8⌉ bytes. At width 257, −(2²⁵⁶ + 1) gives 32 bytes of `FF` followed by `00`. The top byte contains one significant bit and seven padding bits, all zero. [Extracting low bits into a byte buffer](../llvm-lowering.md#extracting-low-bits-into-a-byte-buffer)
 

@@ -1,0 +1,10 @@
+:: The profile supplies the checked operations and the standard carriers.
+&{ Positive; pow2; residue; value; } = implementation;
+lowBits = \ (k : Nat) (_ : Positive k) (x : Int) -> Fin (pow2 k) = residue k x;
+&{
+    Positive = Positive;
+    pow2 = pow2;
+    lowBits = lowBits;
+    value = value;
+    toU8 = toU8;
+}

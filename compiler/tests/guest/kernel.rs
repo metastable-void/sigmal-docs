@@ -304,6 +304,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     drop(sum);
+    compiler.check(example!("low-bits-proof")).unwrap();
+    write(0xe9, b"Checked arbitrary-width residues and the byte adapter\n");
     compiler
         .check(example!("integer-conversion-proof"))
         .unwrap();
@@ -1263,6 +1265,11 @@ pub extern "C" fn main() -> i32 {
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, listed.link("addTwo", 1, target).unwrap());
+        let bits = compiler
+            .check(include_bytes!("../../../book/src/examples/low-bits-add.sigmal"))
+            .unwrap();
+        assert_eq!(bytes, bits.link("addTwo", 1, target).unwrap());
+        drop(bits);
         assert_eq!(bytes, copied.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, tree_edit.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());

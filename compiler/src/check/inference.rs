@@ -492,6 +492,7 @@ pub(super) fn candidate_type(
     let d = d + 1;
     let ty = match *k.get(term) {
         Node::Natural(_) => NAT,
+        Node::Position { bound, .. } => k.position_type(bound)?,
         Node::Next { base, .. } => {
             if candidate_type(k, env, base, local, d)? != Some(NAT) {
                 return Ok(None);

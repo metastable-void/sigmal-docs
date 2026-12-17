@@ -6,6 +6,10 @@ cli=${1:?usage: cli.sh PATH_TO_SIGMALC}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
+"$cli" check < book/src/examples/low-bits-proof.sigmal
+"$cli" ir addTwo 1 < book/src/examples/low-bits-add.sigmal > "$tmp/bits"
+"$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/add"
+cmp "$tmp/bits" "$tmp/add"
 "$cli" check --unit add=book/src/examples/narrow-add.sigmal < book/src/examples/narrow-add-proof.sigmal
 
 pack=book/src/examples/closed-identity.cbor

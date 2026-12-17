@@ -175,6 +175,8 @@ impl<'a> Checker<'a> {
                 let core = self.standard_core()?;
                 let mut env = Env::default();
                 env.names.insert("core".into(), core);
+                let bits = self.bit_operations(core).map_err(numeral::profile_error)?;
+                env.names.insert("bits".into(), bits);
                 let lib = self.coverage_library()?;
                 env.names
                     .insert("distance".into(), self.field(lib, &"distance".into())?);

@@ -1887,6 +1887,43 @@ The [Sigmal definitions](../examples/integer-conversions.sigmal) cover every pai
 
 The checker evaluates closed conversions involving `Nat` and `Int`. The [boundary proofs](../examples/integer-conversion-proof.sigmal) cover the largest `U64`, its successor and the smallest `I64`. The [addition proofs](../examples/narrow-add-proof.sigmal) check [narrowing before a saturating addition](core/numbers.md#widening-narrowing-and-saturating-in-one-call). Runtime scalar exports still require machine types. The [Rust caller](../examples/check-conversions.rs) compares all 64 machine integer conversions with `TryFrom` on x86-64 and Wasm. It checks every input at 8 and 16 bits and values near the limits at 32 and 64 bits.
 
+## Extracting the low bits of an integer
+
+A checked [conversion](#converting-between-integer-types) of −255 to `U8` reports `Below`. A caller that needs just the low byte can ask for the low eight bits instead. The result is 1 because −255 and 1 differ by 256.
+
+```sigmal
+{{#include ../examples/low-bits-add.sigmal}}
+```
+
+The [bit operations](../examples/bit-operations.sigmal) live under the provisional name `.std.low.bits`. The example uses `Int.NegativeStep 254` for −255. The constructor `Positive.Succ 7` witnesses that 8 is positive. It cannot supply evidence for width zero.
+
+| Expression | Type | Value in this example |
+| --- | --- | --- |
+| `lowBits 8 (Positive.Succ 7) (Int.NegativeStep 254)` | `Fin 256` | Position 1 |
+| `toU8` applied to that position | `U8` | 1 |
+| `widen` applied to that byte | `U32` | 1 |
+
+Only the first step discards high bits. The [byte adapter](collections.md#converting-a-byte-string-to-a-vector) accepts exactly `Fin 256`. A five-bit extraction gives `Fin 32`, even when the position itself fits in a byte.
+
+```sh
+target/release/sigmalc check < book/src/examples/low-bits-proof.sigmal
+target/release/sigmalc ir addTwo 1 < book/src/examples/low-bits-add.sigmal
+```
+
+The checker computes the byte before code generation. The IR contains the same two additions as [the original function](../examples/add-two.sigmal). In [QEMU](#booting-a-rust-kernel-in-qemu) the kernel compares the two linked images byte for byte on each enabled target.
+
+### Keeping the width in the type
+
+The [proof unit](../examples/low-bits-proof.sigmal) passes an unknown positive width through a function. Its result keeps that width in the bound.
+
+```sigmal
+{{#include ../examples/low-bits-proof.sigmal:1:5}}
+```
+
+Use `value (pow2 k) i` to read the natural number at position `i`. At 257 bits, −(2²⁵⁶ + 1) gives the position 2²⁵⁶ − 1. Expanding that value would require 2²⁵⁶ − 1 calls to `Fin.Next`. The checker keeps the bound and position as two closed naturals. A match exposes one constructor, and comparison with an explicit constructor uses the same expansion. The profile’s `value` function can read the position directly. A user-defined recursive traversal still visits every predecessor and can exhaust the checking budget.
+
+The [reference definitions](../examples/low-bits.sigmal) use ordinary recursion. The [Agda model](../examples/PositionCycle.agda) proves that the algorithm gives the specified position. The compiler tests compare the accelerated results with a separately checked copy of the Sigmal definitions at small widths. At larger widths they compare each output bit with the corresponding input bit or its complement. The compact representation stays inside the checker. Version 1 proof packages cannot export the branded `Fin` value. The scalar ABI still requires an explicit machine representation for runtime inputs and outputs.
+
 ## Adding signed bytes
 
 A signed byte can hold −128 through 127. The [saturating adder](../examples/saturating-add-i8.sigmal) widens two bytes to `I32` before adding them. Their sum lies between −256 and 254, so it fits exactly. The function clamps the sum at both ends and keeps the low byte of any result in range.
@@ -2359,6 +2396,8 @@ Rust and C each compile [`sampleOr`](#passing-a-floating-point-value-across-a-ca
 
 The kernel calls [`addPair`](#adding-a-network-byte-pair-to-a-checksum) on every byte pair with starting sums of `0`, `0x8000` and `0xffff`. It compares the result with a 32-bit sum folded back to 16 bits.
 
+The guest checks the [low-bit identities](#extracting-the-low-bits-of-an-integer), including the 257-bit case. It uses the low byte of −255 to rebuild `addTwo` and compares the linked images before calling the native function.
+
 The guest checks the [integer conversion proofs](#converting-between-integer-types) and compiles `checkedByte` for each enabled target. The native test calls it on every byte, −1, 256 and both `I64` endpoints. The host compares each linked image with the static CLI’s output and runs the Wasm export on both sides of the byte range.
 
 The kernel checks the [64-bit product proofs and buffer sizes](#choosing-an-overflow-policy). It also compiles [two byte operations](../examples/byte-arithmetic.sigmal) that each report all three overflow policies. For each signedness, it calls the native code on every pair of bytes for addition, subtraction and multiplication and on all 256 inputs for negation. The host runs the [same Rust caller](../examples/check-byte-arithmetic.rs) on each enabled target, including the single-target builds.
@@ -2463,9 +2502,10 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic and conversion libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
+| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic, conversion and low-bit libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
+| Low bits | [`.std.low.bits`](#extracting-the-low-bits-of-an-integer) extracts a positive number of bits from an `Int`, returns a bounded position and provides a byte adapter at width eight. |
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |

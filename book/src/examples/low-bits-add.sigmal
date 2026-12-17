@@ -1,0 +1,5 @@
+&{ U32; wrapAdd; widen; } = .machine;
+&{ Positive; lowBits; toU8; } = .std.low.bits;
+:: The low byte of −255 is 1.
+one = widen (toU8 (lowBits 8 (Positive.Succ 7) (.std.core.Int.NegativeStep 254)));
+\ (x : U32) -> U32 = wrapAdd one (wrapAdd one x)

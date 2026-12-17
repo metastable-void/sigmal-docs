@@ -1,0 +1,21 @@
+&{ Nat; Int; Fin; } = .std.core;
+&{ Positive; pow2; lowBits; value; toU8; } = .std.low.bits;
+U8 = .machine.U8;
+Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; };
+pass = \ (k : Nat) (p : Positive k) (x : Int) -> Fin (pow2 k) = lowBits k p x;
+neg = Int.NegativeStep;
+five = pass 5 (Positive.Succ 4);
+eight = pass 8 (Positive.Succ 7);
+short : Eq Nat (value 32 (five (neg 0))) 31 = Eq.Refl Nat 31;
+wrap : Eq (Fin 32) (five (neg 31)) (Fin.First 31) = Eq.Refl _ (Fin.First 31);
+again : Eq (Fin 32) (five (neg 32)) (five 31) = Eq.Refl _ (five 31);
+byte : Eq U8 (toU8 (eight (neg 0))) 255 = Eq.Refl U8 255;
+zero : Eq U8 (toU8 (eight 256)) 0 = Eq.Refl U8 0;
+smaller : Eq (Fin 32) (five (Int.Nonnegative (value 256 (eight (neg 0))))) (five (neg 0)) =
+    Eq.Refl _ (five 31);
+
+big = 0x1_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000;
+mask = 0xffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff_ffffffff;
+wide = pass 257 (Positive.Succ 256) (neg big);
+result : Eq Nat (value (pow2 257) wide) mask = Eq.Refl Nat mask;
+&{ short = short; wrap = wrap; again = again; byte = byte; zero = zero; smaller = smaller; result = result; }

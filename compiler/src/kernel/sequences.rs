@@ -104,6 +104,8 @@ impl Kernel {
     // Expose the same constructors there as in conversion.
     pub fn constructor_forms(&mut self, a: Id, b: Id) -> Result<(Id, Id)> {
         match (self.get(a), self.get(b)) {
+            (Node::Position { .. }, Node::App(..)) => Ok((self.expand_position(a)?, b)),
+            (Node::App(..), Node::Position { .. }) => Ok((a, self.expand_position(b)?)),
             (Node::Literal(_), Node::App(..) | Node::Constructor(..)) => {
                 Ok((self.expand_string(a)?, b))
             }

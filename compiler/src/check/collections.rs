@@ -10,6 +10,37 @@ fn standard_scope() -> Env {
 }
 
 impl Checker<'_> {
+    pub(super) fn bit_operations(&mut self, core: Item) -> Result<Item> {
+        let mut scope = standard_scope();
+        for key in ["Fin", "Int", "Result", "Unit", "unit"].map(Symbol::from) {
+            bind_field(&mut scope, &key, self.field(core, &key)?);
+        }
+        let source = parser::parse(include_str!("../../../book/src/examples/low-bits.sigmal"))?;
+        let ops = self.term(&source, &mut scope, None, 0)?;
+        let twice = self.field(ops, &"twice".into())?;
+        let value = self.field(ops, &"value".into())?;
+        let residue = self.field(ops, &"residue".into())?;
+        let int = self.field(core, &"Int".into())?;
+        let fin = self.field(core, &"Fin".into())?;
+        self.kernel.register_bits(
+            twice.value,
+            value.value,
+            residue.value,
+            int.value,
+            fin.value,
+        )?;
+        let to_byte = self
+            .byte_vector
+            .expect("standard collections loaded")
+            .to_byte;
+        scope.names.insert("toU8".into(), to_byte);
+        scope.names.insert("implementation".into(), ops);
+        let source = parser::parse(include_str!(
+            "../../../book/src/examples/bit-operations.sigmal"
+        ))?;
+        self.term(&source, &mut scope, None, 0)
+    }
+
     // Text and byte strings use the same List as the collection algorithms.
     pub(super) fn sequence_profile(&mut self) -> Result<&SequenceProfile> {
         if self.sequences.is_none() {
@@ -104,7 +135,10 @@ impl Checker<'_> {
             for field in row {
                 let item = self.field(collection, &field.name)?;
                 bind_field(&mut exports, &field.name, item);
-                fields.push((field.name, item));
+                // Only the bit operations publish the single-octet adapter.
+                if field.name != Symbol::from("toU8") {
+                    fields.push((field.name, item));
+                }
             }
         }
         for key in ["Scalar", "Holds", "validScalar"].map(Symbol::from) {
@@ -140,6 +174,7 @@ impl Checker<'_> {
         }
         self.byte_vector = Some(ByteVector {
             family,
+            to_byte: exports.names[&Symbol::from("toU8")],
             length: length.value,
             convert: convert.value,
             nil,
@@ -154,6 +189,7 @@ impl Checker<'_> {
 #[derive(Clone, Copy)]
 pub(super) struct ByteVector {
     family: Id,
+    to_byte: Item,
     length: Id,
     convert: Id,
     nil: Id,
