@@ -2101,13 +2101,15 @@ The generated IR has 72 conditional branches, 24 `phi` instructions and 119 call
 The [second proof](../examples/saturating-countdown-proof.sigmal) uses the counting handler from the first proof. After 22 steps, starting values 67 and 68 have fallen to 1 and 2. Step 23 takes one or two calls to reach zero. Step 24 resets the counter. The proof checks that both runs return the supplied reset value, with one reset and exactly 45 or 46 subtractions respectively.
 
 ```sh
-target/release/sigmalc check \
-    --unit countdown=book/src/examples/saturating-countdown.sigmal \
-    --unit counts=book/src/examples/countdown-proof.sigmal \
-    < book/src/examples/saturating-countdown-proof.sigmal
+cli=target/release/sigmalc
+examples=book/src/examples
+set -- --unit "countdown=$examples/saturating-countdown.sigmal" \
+    --unit "counts=$examples/countdown-proof.sigmal"
+"$cli" prove "$@" < "$examples/saturating-countdown-proof.sigmal" |
+    "$cli" replay "$examples/saturating-countdown-claim.sigmal" "$@"
 ```
 
-Try replacing `k 0` with `ops.mix 0 0 k`. The extra subtraction leaves the answer unchanged, but the proof for 67 fails.
+The [claim](../examples/saturating-countdown-claim.sigmal) specifies both counts for every reset value. Try replacing `k 0` with `ops.mix 0 0 k` in the verifier’s copy of the countdown. The extra subtraction leaves the answer unchanged, but replay fails because the run from 67 now makes 46 subtractions.
 
 The checker applies the countdown to the counting handler before it knows the starting value. At that point it cannot tell whether the second subtraction will use `ops.mix m 1 k` or `ops.mix m 2 k`. Expanding both paths at every step would exhaust the term budget. The checker can keep a pending substitution inside each arm of an undecided Boolean match. Once it knows the starting value, it can follow the selected path.
 
@@ -2870,6 +2872,16 @@ Both kernels repeat the [induction test](#checking-a-proof-by-induction) across 
 ```sh
 sh compiler/run-guest.sh prove < book/src/examples/zero-left.sigmal |
     sh compiler/run-guest.sh replay book/src/examples/zero-left-claim.sigmal
+```
+
+The [saturating countdown](#resuming-after-a-nested-decision) exercises the 16 MiB guest’s memory limit. The compiler stores terms and their free variables in blocks of 256 entries. When one block fills, it allocates another and keeps the existing term numbers. This avoids copying the whole table to a larger allocation while the old table is still live. The producer can check the countdown, encode its proof and recheck the bytes within the same 8 MiB heap.
+
+```sh
+examples=book/src/examples
+set -- --unit "countdown=$examples/saturating-countdown.sigmal" \
+    --unit "counts=$examples/countdown-proof.sigmal"
+sh compiler/run-guest.sh prove "$@" < "$examples/saturating-countdown-proof.sigmal" |
+    sh compiler/run-guest.sh replay "$examples/saturating-countdown-claim.sigmal" "$@"
 ```
 
 The guest also checks the [proof that copying preserves every element](#proving-that-the-copy-preserves-every-element). A caller can bind `.copy` to a different function with the same type. If it drops the tail, the original proof fails because the claim now refers to that different function.

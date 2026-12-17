@@ -1,0 +1,6 @@
+U32 = .machine.U32;
+&{ Totals; run; Eq; } = .counts;
+&{
+    one : \ (v : U32) -> Eq (run v 67 0 0) (Totals.End v 1 45);
+    two : \ (v : U32) -> Eq (run v 68 0 0) (Totals.End v 1 46);
+}

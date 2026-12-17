@@ -41,7 +41,10 @@ impl Kernel {
                 carrier = h;
             }
             let arm = elim.arm(step)?;
-            if !elim.recursive || subject != var || carrier != family || !self.free[arm].is_empty()
+            if !elim.recursive
+                || subject != var
+                || carrier != family
+                || !self.terms[arm].free.is_empty()
             {
                 return Err(invalid());
             }

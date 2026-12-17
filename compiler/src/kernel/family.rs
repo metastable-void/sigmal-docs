@@ -253,7 +253,7 @@ impl Kernel {
         use Node::*;
         if matches!(self.get(var), Var) {
             self.spend(1)?;
-            return Ok(self.free[term].binary_search(&var).is_ok());
+            return Ok(self.terms[term].free.binary_search(&var).is_ok());
         }
         // A branch assumption can refer to a whole expression in the emitter.
         let mut seen = BTreeSet::new();

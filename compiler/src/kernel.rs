@@ -259,11 +259,54 @@ pub fn bool_index(value: bool) -> usize {
         .expect("standard Bool constructor")
 }
 
+// Keep the node and its sorted free variables at the same slot. A growing
+// arena only moves the block directory, even when the next slot crosses
+// a power of two and the old nodes still occupy most of a guest's heap.
+#[derive(Debug, Clone)]
+struct StoredTerm {
+    node: Node,
+    free: Box<[Id]>,
+}
+
+const BLOCK: usize = 256;
+
+#[derive(Debug, Clone, Default)]
+struct Terms {
+    blocks: Vec<Vec<StoredTerm>>,
+    len: usize,
+}
+
+impl Terms {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn push(&mut self, term: StoredTerm) {
+        if self.len.is_multiple_of(BLOCK) {
+            self.blocks.push(Vec::with_capacity(BLOCK));
+        }
+        self.blocks[self.len / BLOCK].push(term);
+        self.len += 1;
+    }
+}
+
+impl core::ops::Index<Id> for Terms {
+    type Output = StoredTerm;
+
+    fn index(&self, id: Id) -> &StoredTerm {
+        &self.blocks[id / BLOCK][id % BLOCK]
+    }
+}
+
+impl core::ops::IndexMut<Id> for Terms {
+    fn index_mut(&mut self, id: Id) -> &mut StoredTerm {
+        &mut self.blocks[id / BLOCK][id % BLOCK]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Kernel {
-    terms: Vec<Node>,
-    // One sorted set of free variable slots per immutable arena term.
-    free: Vec<Box<[Id]>>,
+    terms: Terms,
     // A shared arm must stay shared when several branches use it.
     // (body, variable, argument) names the application until its first
     // demand, then the result of the same capture-avoiding substitution.
@@ -281,8 +324,7 @@ pub struct Kernel {
 impl Kernel {
     pub fn new(limits: Limits) -> Result<Self> {
         let mut k = Self {
-            terms: Vec::new(),
-            free: Vec::new(),
+            terms: Terms::default(),
             delayed_arms: BTreeMap::new(),
             max_nodes: limits.nodes,
             remaining: limits.steps,
@@ -337,7 +379,7 @@ impl Kernel {
         k.max_nodes = before + 4096;
         k.remaining = 32_768;
         for (slot, expansion) in crate::check::base::check(&mut k)? {
-            let Node::Family(def) = &mut k.terms[slot] else {
+            let Node::Family(def) = &mut k.terms[slot].node else {
                 unreachable!()
             };
             def.expansion = Some(expansion);
@@ -357,7 +399,7 @@ impl Kernel {
             && elim.family == NAT
             && elim.recursive
             && elim.arm(NAT_ZERO)? == limit
-            && self.free[elim.arm(NAT_SUCCESSOR)?].is_empty()
+            && self.terms[elim.arm(NAT_SUCCESSOR)?].free.is_empty()
         {
             return elim.arm(NAT_SUCCESSOR);
         }
@@ -380,7 +422,7 @@ impl Kernel {
     }
 
     pub fn get(&self, id: Id) -> &Node {
-        &self.terms[id]
+        &self.terms[id].node
     }
 
     pub fn step(&mut self, depth: usize) -> Result<()> {
@@ -404,9 +446,10 @@ impl Kernel {
         use Node::*;
         let mut slots = Vec::new();
         let mut add = |term: Id, bound: Option<Id>| -> Result<()> {
-            self.spend(self.free[term].len())?;
+            self.spend(self.terms[term].free.len())?;
             slots.extend(
-                self.free[term]
+                self.terms[term]
+                    .free
                     .iter()
                     .copied()
                     .filter(|s| Some(*s) != bound),
@@ -443,9 +486,10 @@ impl Kernel {
             Row(row) => {
                 let mut bound = BTreeSet::new();
                 for f in row {
-                    self.spend(self.free[f.ty].len())?;
+                    self.spend(self.terms[f.ty].free.len())?;
                     slots.extend(
-                        self.free[f.ty]
+                        self.terms[f.ty]
+                            .free
                             .iter()
                             .copied()
                             .filter(|s| !bound.contains(s)),
@@ -479,13 +523,14 @@ impl Kernel {
     }
 
     pub fn free_variables(&mut self, term: Id) -> Result<&[Id]> {
-        self.spend(self.free[term].len())?;
-        Ok(&self.free[term])
+        self.spend(self.terms[term].free.len())?;
+        Ok(&self.terms[term].free)
     }
 
     fn unaffected(&self, term: Id, key: Id) -> bool {
         term < key
-            || matches!(self.get(key), Node::Var) && self.free[term].binary_search(&key).is_err()
+            || matches!(self.get(key), Node::Var)
+                && self.terms[term].free.binary_search(&key).is_err()
     }
 
     // A variable substitution cannot change a closed subtree. The emitter
@@ -497,7 +542,7 @@ impl Kernel {
         if term < first {
             return Ok(true);
         }
-        if !self.free[term].is_empty() {
+        if !self.terms[term].free.is_empty() {
             return Ok(false);
         }
         // The visit already paid for the first key.
@@ -548,10 +593,8 @@ impl Kernel {
             return Err(Diagnostic::new(0..0, "duplicate record key"));
         }
         let id = self.terms.len();
-        debug_assert_eq!(self.free.len(), id);
         let free = self.free_slots(&node)?;
-        self.free.push(free);
-        self.terms.push(node);
+        self.terms.push(StoredTerm { node, free });
         Ok(id)
     }
 
@@ -929,7 +972,7 @@ impl Kernel {
         // The ordinary traversal skips that closed term while rewriting
         // the other arm. A whole-expression replacement must still run.
         for arm in [left, right] {
-            if let [var] = *self.free[*arm]
+            if let [var] = *self.terms[*arm].free
                 && var != *arm
                 && let Some(&n) = map.get(&var)
                 && matches!(self.get(n), Node::Natural(_))
@@ -1003,7 +1046,7 @@ impl Kernel {
             if matches!(self.get(arg), Node::Literal(_)) {
                 break;
             }
-            if self.free[arg].is_empty() {
+            if self.terms[arg].free.is_empty() {
                 count = i + 1;
             }
             body = next;
@@ -1045,7 +1088,7 @@ impl Kernel {
         projections: &mut BTreeMap<Symbol, Id>,
     ) -> Result<Id> {
         let ty = row[index].ty;
-        if self.free[ty].is_empty() {
+        if self.terms[ty].free.is_empty() {
             return Ok(ty);
         }
         self.spend(index)?;
@@ -1638,7 +1681,10 @@ impl Kernel {
                         }
                         let keys: BTreeMap<_, _> =
                             ys.iter().enumerate().map(|(i, y)| (&y.name, i)).collect();
-                        let dependent = xs.iter().chain(ys).any(|f| !self.free[f.ty].is_empty());
+                        let dependent = xs
+                            .iter()
+                            .chain(ys)
+                            .any(|f| !self.terms[f.ty].free.is_empty());
                         let mut positions = Vec::new();
                         for (i, x) in xs.iter().enumerate().rev() {
                             let Some(&j) = keys.get(&x.name) else {
@@ -1812,6 +1858,30 @@ mod tests {
         kind: Op::Sub,
         input: U32,
     };
+
+    #[test]
+    fn a_cloned_arena_can_grow_across_blocks_up_to_its_term_limit() -> Result<()> {
+        let mut kernel = Kernel::new(Limits::default())?;
+        let first = kernel.put(Node::Var)?;
+        let edge = kernel.terms.len().next_multiple_of(BLOCK) + BLOCK;
+        kernel.max_nodes = edge + 1;
+        while kernel.terms.len() < edge - 1 {
+            kernel.put(Node::Var)?;
+        }
+        let mut copy = kernel.clone();
+        let last = copy.put(Node::Var)?;
+        let pair = copy.put(Node::App(first, last))?;
+        assert_eq!((last, pair), (edge - 1, edge));
+        assert_eq!(copy.free_variables(pair)?, &[first, last]);
+        assert_eq!(
+            copy.put(Node::Var).unwrap_err().kind,
+            crate::ErrorKind::Limit
+        );
+        assert_eq!(kernel.put(Node::Word(U32, 7))?, last);
+        assert!(matches!(copy.get(last), Node::Var));
+        assert!(kernel.free_variables(last)?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn successor_composition_agrees_with_substitution() -> Result<()> {

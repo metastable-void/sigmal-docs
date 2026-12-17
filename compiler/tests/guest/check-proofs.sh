@@ -84,6 +84,24 @@ sed 's/0042/0043/' "$work/same" > "$work/other"
 reject 'proof claim differs' replay "$work/other" "$kernel" < "$work/nan"
 echo 'Replayed the logger trace laws and preserved the Float64 NaN payload.'
 
+# Growing the term table during export used to exhaust the 8 MiB heap.
+countdown=$examples/saturating-countdown.sigmal
+counts=$examples/countdown-proof.sigmal
+edges=$examples/saturating-countdown-proof.sigmal
+claim_counts=$examples/saturating-countdown-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "countdown=$countdown" --unit "counts=$counts" \
+    < "$edges" > "$work/counts"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "countdown=$countdown" --unit "counts=$counts" < "$edges" > "$work/host"
+    cmp "$work/counts" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$claim_counts" "$kernel" \
+    --unit "countdown=$countdown" --unit "counts=$counts" < "$work/counts"
+sed 's/True => k 0;/True => ops.mix 0 0 k;/' "$countdown" > "$work/extra"
+reject 'proof claim differs' replay "$claim_counts" "$kernel" \
+    --unit "countdown=$work/extra" --unit "counts=$counts" < "$work/counts"
+echo 'Replayed both countdown proofs and rejected an extra subtraction.'
+
 # A digest selects a proof dependency. Only the claim uses source names.
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
 client=$examples/identity-client.cbor
